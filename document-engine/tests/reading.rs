@@ -248,6 +248,119 @@ fn a_request_above_the_raster_ceiling_is_honoured() {
 }
 
 #[test]
+fn a_page_that_draws_one_code_twice_renders_both_of_them() {
+    // The reading's own raster goes through the same survey and plan the render arm does, so a code
+    // drawn twice is drawn at both positions here too: the record keeps one index for it, and the plan
+    // draws that index at every position the page reaches it from. `font::pdf::draw`'s own test pins
+    // the record's half of that — the code is charged once and its statement is kept.
+    let dir = scratch();
+    let path = write(
+        dir.path(),
+        "repeated.pdf",
+        &build::pdf_one_code_drawn_twice(),
+    );
+    let picture = render_page(&path, 1, 600, 2.0).expect("render");
+    // The first code is the Latin one, drawn at `x` 72 and `x` 96: two blocks of ink with a gap
+    // between them, wherever the machine's face puts the glyph inside its advance. One block would be
+    // the code drawn once. The page draws a second code twice as well, further right; the machine may
+    // or may not hold a face for it, so only the Latin pair is counted.
+    let width = usize::try_from(picture.width).expect("a width");
+    let within = width * 134 / 595;
+    let inked: Vec<bool> = (0..within)
+        .map(|column| {
+            (0..picture.height).any(|row| {
+                let column = u32::try_from(column).expect("a column");
+                let at = usize::try_from(row * picture.width + column).expect("a pixel") * 4;
+                let pixel = &picture.rgba[at..at + 4];
+                pixel[0] < 200 || pixel[1] < 200 || pixel[2] < 200
+            })
+        })
+        .collect();
+    let runs = inked
+        .split(|inked| !*inked)
+        .filter(|run| !run.is_empty())
+        .count();
+    assert_eq!(
+        runs, 2,
+        "the repeated code is drawn at both positions, not once"
+    );
+}
+
+#[test]
+fn a_page_pictures_limit_is_stated_in_the_reading() {
+    // The reading's raster goes through the same survey and plan the render arm does, and the lines
+    // the picture raises reach the reading: a map that states no character for the codes its page
+    // draws is named beside the picture rather than dropped with it.
+    let dir = scratch();
+    let path = write(
+        dir.path(),
+        "silent-map.pdf",
+        &build::pdf_map_that_states_no_character_for_its_codes(),
+    );
+    let Reading::Text { notes, images, .. } = read(&path, "silent-map.pdf", dir.path()) else {
+        panic!("the file reads");
+    };
+    assert_eq!(
+        images.len(),
+        1,
+        "the page has no text layer, so it is rasterised"
+    );
+    assert!(
+        notes
+            .iter()
+            .any(|note| note.contains("SongtiSC-Regular") && note.contains("character map")),
+        "the picture's limit is stated in the reading: {notes:?}"
+    );
+}
+
+#[test]
+fn a_page_pictures_note_reaches_the_reading() {
+    // The reading's raster goes through the same survey and plan the render arm does, and the note
+    // the plan raises — one glyph standing for the statements several codes make — reaches the
+    // reading's notes. The page's text is too short to keep, so it is rasterised and its picture is
+    // what says the codes share one glyph.
+    let dir = scratch();
+    let path = write(
+        dir.path(),
+        "shared.pdf",
+        &build::pdf_codes_sharing_one_glyph(&[1, 2], &[Some("A"), Some("B")]),
+    );
+    let Reading::Text { notes, images, .. } = read(&path, "shared.pdf", dir.path()) else {
+        panic!("the file reads");
+    };
+    assert_eq!(images.len(), 1, "the page is rasterised");
+    assert!(
+        notes
+            .iter()
+            .any(|note| note.contains("FixtureShared") && note.contains("A, B")),
+        "the picture's note reaches the reading: {notes:?}"
+    );
+}
+
+#[test]
+fn a_page_pictures_undrawn_characters_are_counted_in_the_reading() {
+    // A character no face draws is named by the picture, and the reading states once, for the
+    // document, how many its pictures do not draw. U+10FFFE is a noncharacter, so no conformant face
+    // maps it; the page's single character is too short to keep, so it is rasterised.
+    let dir = scratch();
+    let path = write(
+        dir.path(),
+        "undrawn.pdf",
+        &build::pdf_codes_sharing_one_glyph(&[1], &[Some("\u{10FFFE}")]),
+    );
+    let Reading::Text { notes, images, .. } = read(&path, "undrawn.pdf", dir.path()) else {
+        panic!("the file reads");
+    };
+    assert_eq!(images.len(), 1, "the page is rasterised");
+    assert!(
+        notes
+            .iter()
+            .any(|note| note.contains("1 character") && note.contains("pictures do not draw")),
+        "the picture's undrawn character is counted in the reading: {notes:?}"
+    );
+}
+
+#[test]
 fn a_degenerate_page_size_is_refused() {
     let dir = scratch();
     let path = write(dir.path(), "page.pdf", &page_pdf(200, 100));
@@ -469,6 +582,8 @@ fn plain_text_is_returned_as_it_is() {
             unshown: Vec::new(),
             all_page_text_lost: false,
             page_text: true,
+            // A plain text file draws no page, so no picture of it was drawn in any face.
+            faces: Vec::new(),
         }
     );
 }

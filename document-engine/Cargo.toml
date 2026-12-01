@@ -12,13 +12,19 @@ description = "The MahBot document engine: read documents, produce and edit them
 test-support = []
 
 [dependencies]
-# The PDF writer embeds a subset of the bundled NotoSans. The sfnt parser and subsetter live in
-# `src/writing/pdf/font.rs` rather than behind a font crate. `skrifa`/`read-fonts` are already
-# resolved through hayro and already recorded in the gate's codec list, so naming one would
-# change neither the lockfile nor the recorded identity; it would tie this manifest's exact pin to
-# whatever version hayro resolves, to replace the reading of one trusted asset the crate ships — the
-# cmap, the composite glyphs and the metrics — beside subset assembly, checksums and the PDF-side
-# font dictionary that are hand-written either way.
+# A produced PDF embeds a subset of every face its text was drawn in, and the page view draws with
+# the same set: the face a document embeds or names, a face the machine installs, a face the crate
+# carries, and only then is a character named undrawable — `src/font/set.rs` states that order once.
+# The sfnt and CFF parsers, the subsetter over `glyf` and the CFF subsetter live in `src/font/`, and
+# `src/writing/pdf/font.rs` keeps what a produced PDF needs of them: the glyph-level subset it embeds
+# and the widths it states. A font crate is not named. `skrifa`/`read-fonts` are already resolved
+# through hayro and already recorded in the gate's codec list, so naming one would change neither the
+# lockfile nor the recorded identity; it would tie this manifest's exact pin to whatever version hayro
+# resolves, and put a second parser beside the one the shaper reads. The faces this parser opens are
+# not the crate's own: a document embeds one and a machine supplies one, so a font is untrusted
+# input, and every count it states is read against the vocabulary and refused past its bound. A crate
+# written to trust the faces it is handed is the wrong parser for that, beside subset assembly,
+# checksums and the PDF-side font dictionary that are hand-written either way.
 #
 # Format classification opens a CFB's directory and a ZIP's central directory; no entry is
 # decompressed to decide a family. Every version here is the product's own (pinned by its lockfile)
@@ -41,6 +47,12 @@ flate2 = "=1.1.10"
 # `unicode-normalization`, is only a transitive dependency of `pdf-extract` and `lopdf`, so naming
 # it would add a second decomposition implementation beside the one the tree already carries.
 icu_normalizer = "=2.2.0"
+# The character properties the shaper and the line breaker read: a character's script, joining type,
+# combining class and mirrored pair. ICU is already the crate's decomposition provider above, so
+# these properties and that normaliser are one Unicode data set rather than two, and the crate is
+# already resolved through the link parser's `idna` tree — naming it changes nothing in the lockfile
+# but which of the tree's crates the crate reaches directly.
+icu_properties = "=2.2.0"
 image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg", "webp"] }
 # The PDF page actions' object model: parsing, page-tree walking, deep-copying a page's objects
 # between documents and writing the result back. Already resolved by `pdf-extract`; named here
@@ -63,6 +75,15 @@ strum = { version = "0.27", features = ["derive"] }
 # compared byte, and its version joins the comparison's recorded identity.
 url = "=2.5.8"
 tracing = "0.1"
+# The bidirectional algorithm (UAX #9) over a paragraph's characters: the order a right-to-left
+# sentence's runs are drawn in, and which of their characters are mirrored so that a bracket opens
+# towards the text it encloses. A hand-written subset of the algorithm diverges silently on the
+# shapes no case records, and the crate already carries this one through `lopdf`'s `stringprep`.
+unicode-bidi = "=0.3.18"
+# Extended grapheme clusters, the unit a face is chosen for and a line is measured in: a combining
+# mark belongs to the character before it, and a character sequence the standard draws as one
+# grapheme is never split across two faces or two lines.
+unicode-segmentation = "=1.13.3"
 zip = { version = "=8.6.0", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]

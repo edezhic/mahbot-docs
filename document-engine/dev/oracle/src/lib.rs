@@ -64,7 +64,8 @@
 //! [`compare`] has two halves. The Office half compares the engine's own renderer against the
 //! committed record — the page count, each page's size in points, every line's text, position and
 //! size, every picture's box, and whether a page drew text — and needs no outside software
-//! at compare time, so it runs on every machine. The PDF half compares the engine's own PDF pages
+//! at compare time, so it runs on a machine whose faces match the record's and says so when they do
+//! not. The PDF half compares the engine's own PDF pages
 //! against PDFium: the page count, the page's pixel dimensions, and the drawn page, at a fixed long
 //! side and with a per-content-class threshold. It is a report, not a gate: a divergence does not
 //! fail it, and only a failed mechanism does. It proves the engine's own output against both outside

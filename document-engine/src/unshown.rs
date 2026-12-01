@@ -122,10 +122,13 @@ fn reading_line(what: &str, count: usize) -> String {
 
 /// The rendering's line: the kind's own mark, with its count and its plural.
 fn render_line(key: &str, count: usize) -> String {
-    let plural = if count == 1 { "" } else { "s" };
-    crate::vocabulary::vocabulary()
-        .marks
-        .format(key, &[("count", &count.to_string()), ("s", plural)])
+    crate::vocabulary::vocabulary().marks.format(
+        key,
+        &[
+            ("count", &count.to_string()),
+            ("s", crate::support::plural(count)),
+        ],
+    )
 }
 
 /// The words a kind speaks in. Every kind is raised by the half its words name, or by both, so each

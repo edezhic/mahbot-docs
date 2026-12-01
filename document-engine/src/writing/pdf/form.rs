@@ -1,5 +1,5 @@
-//! `pdf_form_fill`: substitute values keyed by field name, regenerate each field's appearance with
-//! the embedded font, and optionally flatten the form into page content.
+//! `pdf_form_fill`: substitute values keyed by field name, regenerate each field's appearance in the
+//! faces its value is drawn in, and optionally flatten the form into page content.
 //!
 //! A field is addressed by its fully-qualified name. A checkbox takes a boolean, a radio group and an
 //! option list take one of their options, a dropdown takes a value of its own, and a text field takes
@@ -14,7 +14,7 @@
 //! that is not a page is not one of them: the reference falls back to the page whose annotation list
 //! names the widget, and `widget_page` does the same.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
 
 use lopdf::{Dictionary, Object, ObjectId};
@@ -22,9 +22,10 @@ use lopdf::{Dictionary, Object, ObjectId};
 use super::graph::{self, Document};
 
 use super::draw;
-use super::font::{self, Face, Subset};
+use super::font::Face;
 use super::page;
 use super::{Produced, editable};
+use crate::font::set;
 use crate::operation::{Failure, Request};
 use crate::vocabulary::{self, vocabulary};
 use crate::writing::{checked_values, entries, js_truthy};
@@ -116,7 +117,7 @@ pub(super) fn run(request: &Request, produced: &mut Produced) -> Result<(), Fail
     drop_xfa(&mut document);
     let flattened = request.values.get("flatten").is_some_and(js_truthy);
     let fields = parse(&mut document, flattened)?;
-    let face = Face::bundled();
+    let faces = set::Faces::writer();
     let mut dirty = HashSet::new();
     let mut unsupported = draw::Unsupported::default();
     for (name, value) in &values {
@@ -140,7 +141,9 @@ pub(super) fn run(request: &Request, produced: &mut Produced) -> Result<(), Fail
             field.kind,
             Kind::Text | Kind::Radio | Kind::Dropdown | Kind::OptionList
         ) {
-            unsupported.note(&string_of(value), face);
+            // The size a face is asked at decides no coverage, so the note asks at one point.
+            let drawn = draw::shape(faces, &string_of(value), 1.0);
+            unsupported.note(&drawn);
         }
     }
 
@@ -151,21 +154,23 @@ pub(super) fn run(request: &Request, produced: &mut Produced) -> Result<(), Fail
         return Err(Failure::engine());
     }
 
-    // The layout each regenerated widget draws is computed once: the subset takes its characters,
-    // and the appearance stream takes the same placed lines.
-    let layouts = appearance_layouts(&document, &fields, &dirty, face)?;
-    let characters: Vec<char> = layouts
-        .iter()
-        .flat_map(|(_, layout)| layout.lines.iter())
-        .flat_map(|line| line.text.chars())
-        .collect();
-    let subset = face.subset(&characters);
-    let font = draw::embed_font(&mut document, &subset, face);
-    write_appearances(&mut document, &fields, font, &subset, &layouts)?;
+    // The layout each regenerated widget draws is computed once, as the shaper placed it: the subset
+    // takes the glyphs its lines name, and the appearance stream takes the same placed runs.
+    let layouts = appearance_layouts(&document, &fields, &dirty, faces)?;
+    let draw::EmbeddedFonts { fonts, notes } = draw::embed_runs(
+        &mut document,
+        faces,
+        layouts
+            .iter()
+            .flat_map(|(_, layout)| layout.lines.iter())
+            .map(|line| (&line.drawn, line.text.as_str())),
+    );
+    write_appearances(&mut document, &fields, &fonts, &layouts, faces)?;
     if flattened {
         flatten(&mut document, &ids, &fields)?;
     }
     produced.push(&page::save(document, !ids.is_empty())?)?;
+    produced.notes.extend(notes);
     produced.unsupported = unsupported;
     Ok(())
 }
@@ -1147,11 +1152,13 @@ fn describe(field: &Field, options: &[String]) -> String {
 
 // ── appearances ────────────────────────────────────────────────────────────────────────────────
 
-/// One line of a regenerated appearance, where the reference's own layout draws it.
+/// One line of a regenerated appearance, where the reference's own layout draws it and as the shaper
+/// placed it.
 struct Placed {
     text: String,
     x: f64,
     y: f64,
+    drawn: set::Drawn,
 }
 
 /// The size and placed lines one widget's appearance draws, and the widget's own box.
@@ -1163,13 +1170,13 @@ struct Layout {
 }
 
 /// Every regenerated text or choice widget's layout, in field-tree and widget order, and every push
-/// button's caption. The subset and the appearance stream both read it, so the two passes cannot
+/// button's caption. The subsets and the appearance streams both read it, so the two passes cannot
 /// disagree.
 fn appearance_layouts(
     document: &Document,
     fields: &[Field],
     dirty: &HashSet<ObjectId>,
-    face: &Face,
+    faces: &set::Faces,
 ) -> Result<Vec<(ObjectId, Layout)>, Failure> {
     let mut layouts = Vec::new();
     for field in fields {
@@ -1188,7 +1195,7 @@ fn appearance_layouts(
                 for widget in &field.widgets {
                     layouts.push((
                         *widget,
-                        layout_widget(document, *widget, field, &marks, &source, multiline, face)?,
+                        layout_widget(document, *widget, field, &marks, &source, multiline, faces)?,
                     ));
                 }
             }
@@ -1200,7 +1207,7 @@ fn appearance_layouts(
                     let source = vec![draw::lines_of(&caption(document, *widget)).join(" ")];
                     layouts.push((
                         *widget,
-                        layout_widget(document, *widget, field, &marks, &source, false, face)?,
+                        layout_widget(document, *widget, field, &marks, &source, false, faces)?,
                     ));
                 }
             }
@@ -1278,6 +1285,10 @@ fn drawn_value(
 /// in its `/DA`, or the largest one the reference's own fitter chooses, then the value laid out in
 /// the widget's own box.
 ///
+/// The value is drawn in the faces the writer's set holds, so a line's ascent, height and leading are
+/// those of the face that draws it: a Chinese value is as tall as the machine's Han face and a Latin
+/// one as tall as the engine's own.
+///
 /// A widget the library cannot place is its own failure rather than a widget the fill skips: the
 /// reference reads the widget's rectangle before it lays anything out.
 fn layout_widget(
@@ -1287,7 +1298,7 @@ fn layout_widget(
     marks: &Marks,
     source: &[String],
     multiline: bool,
-    face: &Face,
+    faces: &set::Faces,
 ) -> Result<Layout, Failure> {
     let dictionary = graph::dictionary(document, widget).ok_or_else(Failure::engine)?;
     let [x0, y0, x1, y1] = draw::rectangle(document, dictionary).ok_or_else(Failure::engine)?;
@@ -1319,9 +1330,9 @@ fn layout_widget(
         .filter(|size| *size != 0.0)
         .unwrap_or_else(|| {
             if let Some(cells) = marks.cells {
-                combed_size(source, width, height, face, cells)
+                combed_size(source, width, height, faces, cells)
             } else {
-                fit_size(source, width, height, face, multiline)
+                fit_size(source, width, height, faces, multiline)
             }
         });
     // Only a text field reads its `/Q`: the reference's dropdown, option-list and push-button
@@ -1335,39 +1346,51 @@ fn layout_widget(
         // One cell per character, each centred in its own cell.
         let count = f64::from(u32::try_from(cells.max(0)).unwrap_or(u32::MAX));
         let cell = width / count;
-        let y = inset + (height / 2.0 - face.ascent(size) / 2.0);
         source
             .iter()
             .flat_map(|line| line.chars())
             .enumerate()
             .map(|(index, character)| {
                 let text = character.to_string();
+                let drawn = draw::shape(faces, &text, size);
+                let ascent = drawn_ascent(&drawn, size);
                 Placed {
-                    x: inset + cell * ordinal(index) + cell / 2.0 - face.width(&text, size) / 2.0,
-                    y,
+                    x: inset + cell * ordinal(index) + cell / 2.0 - drawn.width / 2.0,
+                    y: inset + (height / 2.0 - ascent / 2.0),
+                    drawn,
                     text,
                 }
             })
             .collect()
     } else if multiline {
-        let line_height = face.height(size) * LINE_HEIGHT_FACTOR;
-        wrapped(source, size, width, face)
+        wrapped(source, size, width, faces)
             .into_iter()
             .enumerate()
-            .map(|(index, text)| Placed {
-                x: inset + alignment_offset(alignment, width, face.width(&text, size)),
-                y: inset + height - line_height * (ordinal(index) + 1.0),
-                text,
+            .map(|(index, text)| {
+                let drawn = draw::shape(faces, &text, size);
+                // The leading is the height of the face the line is drawn in, so a line of Chinese
+                // is as tall as its own face rather than as tall as the engine's.
+                let line_height = drawn_height(&drawn, size) * LINE_HEIGHT_FACTOR;
+                Placed {
+                    x: inset + alignment_offset(alignment, width, drawn.width),
+                    y: inset + height - line_height * (ordinal(index) + 1.0),
+                    drawn,
+                    text,
+                }
             })
             .collect()
     } else {
-        let y = inset + (height / 2.0 - face.ascent(size) / 2.0);
         source
             .iter()
-            .map(|text| Placed {
-                x: inset + alignment_offset(alignment, width, face.width(text, size)),
-                y,
-                text: text.clone(),
+            .map(|text| {
+                let drawn = draw::shape(faces, text, size);
+                let ascent = drawn_ascent(&drawn, size);
+                Placed {
+                    x: inset + alignment_offset(alignment, width, drawn.width),
+                    y: inset + (height / 2.0 - ascent / 2.0),
+                    drawn,
+                    text: text.clone(),
+                }
             })
             .collect()
     };
@@ -1382,6 +1405,33 @@ fn layout_widget(
 /// An index as the number an appearance stream writes.
 fn ordinal(index: usize) -> f64 {
     f64::from(u32::try_from(index).unwrap_or(u32::MAX))
+}
+
+/// The ascent of the faces `drawn` is drawn in at `size`, in points: the tallest of them, because a
+/// line's band is the union of the faces its stretches are drawn in.
+///
+/// A value is drawn in the faces the writer's set holds — a Chinese value in the machine's Han face,
+/// a Latin one in the engine's own — so a line's height and baseline come from the faces that draw
+/// it rather than from the engine's own. Text no face draws is measured in the engine's face, which
+/// is the one a produced PDF always carries.
+fn drawn_ascent(drawn: &set::Drawn, size: f64) -> f64 {
+    drawn
+        .segments
+        .iter()
+        .map(|segment| segment.ascent_pt)
+        .reduce(f64::max)
+        .unwrap_or_else(|| Face::bundled().ascent(size))
+}
+
+/// The height of the faces `drawn` is drawn in at `size`: each one's ascent plus its descent, in
+/// points, and the tallest of them.
+fn drawn_height(drawn: &set::Drawn, size: f64) -> f64 {
+    drawn
+        .segments
+        .iter()
+        .map(|segment| segment.ascent_pt + segment.descent_pt)
+        .reduce(f64::max)
+        .unwrap_or_else(|| Face::bundled().height(size))
 }
 
 /// The width of the widget's own border: `/BS /W`, one point when `/BS` states no width, and none
@@ -1419,16 +1469,23 @@ fn alignment_offset(alignment: i64, box_width: f64, width: f64) -> f64 {
 
 /// The largest size at which each character fits one cell of a combed field: three quarters of the
 /// cell's width and the cell's whole height, as the reference's own combed fitter reads it.
-fn combed_size(source: &[String], width: f64, height: f64, face: &Face, cells: i64) -> f64 {
+///
+/// A cell's character is measured in the faces it is drawn in, so a Chinese character is as wide as
+/// the face that draws it and a combed field of them is sized to the glyphs the page shows — and as
+/// tall as that face too.
+fn combed_size(source: &[String], width: f64, height: f64, faces: &set::Faces, cells: i64) -> f64 {
     let cells = f64::from(u32::try_from(cells.max(0)).unwrap_or(u32::MAX));
     let cell_width = width / cells;
     let mut size = MIN_FONT_SIZE;
     while size < MAX_FONT_SIZE {
-        let too_wide = source
+        let too_big = source
             .iter()
             .flat_map(|line| line.chars())
-            .any(|character| face.width(&character.to_string(), size) > cell_width * 0.75);
-        if too_wide || face.ascent(size) > height {
+            .any(|character| {
+                let drawn = draw::shape(faces, &character.to_string(), size);
+                drawn.width > cell_width * 0.75 || drawn_ascent(&drawn, size) > height
+            });
+        if too_big {
             return size - 1.0;
         }
         size += 1.0;
@@ -1458,16 +1515,16 @@ fn da_size(object: &Object) -> Option<f64> {
         .and_then(|(index, _)| tokens[index - 1].parse().ok())
 }
 
-/// Write every appearance the call regenerated, from the layouts the subset was taken from.
+/// Write every appearance the call regenerated, from the layouts the subsets were taken from.
 fn write_appearances(
     document: &mut Document,
     fields: &[Field],
-    font: ObjectId,
-    subset: &Subset,
+    fonts: &BTreeMap<usize, draw::Embedded>,
     layouts: &[(ObjectId, Layout)],
+    faces: &set::Faces,
 ) -> Result<(), Failure> {
     for (widget, layout) in layouts {
-        let stream = text_appearance(document, layout, font, subset);
+        let stream = text_appearance(document, layout, fonts, faces);
         set_normal_appearance(document, *widget, Object::Reference(stream));
     }
     for field in fields {
@@ -1582,25 +1639,46 @@ fn set_appearances(document: &mut Document, widget: ObjectId, appearances: Dicti
 }
 
 /// A text field's, choice field's or push-button caption's appearance: the lines the layout placed,
-/// drawn inside the widget's own box with the embedded font the file states.
+/// drawn inside the widget's own box in the faces the shaper chose for them.
 fn text_appearance(
     document: &mut Document,
     layout: &Layout,
-    font: ObjectId,
-    subset: &Subset,
+    fonts: &BTreeMap<usize, draw::Embedded>,
+    faces: &set::Faces,
 ) -> ObjectId {
-    let mut content = format!("q BT 0 g /{} {} Tf", font::NAME, draw::number(layout.size));
+    // The appearance stream's own resources name every face the call drew in, so the runs of one
+    // appearance may state any of them. The name is the face's own as a resource dictionary states
+    // one — `add_resource`'s own reading of it — made unique here because two faces may state the
+    // same name, and the content stream and the dictionary below must state the same key.
+    let mut keys: BTreeMap<usize, String> = BTreeMap::new();
+    for (index, embedded) in fonts {
+        let stem = draw::resource_key(&embedded.base);
+        let mut key = stem.clone();
+        let mut suffix = 1_usize;
+        while keys.values().any(|taken| *taken == key) {
+            key = format!("{stem}{suffix}");
+            suffix += 1;
+        }
+        keys.insert(*index, key);
+    }
+    let mut content = String::from("q BT 0 g");
     for line in &layout.lines {
-        let _ = write!(
-            content,
-            " 1 0 0 1 {} {} Tm <{}> Tj",
-            draw::number(line.x),
-            draw::number(line.y),
-            draw::encode(subset, &line.text),
+        draw::line(
+            &mut content,
+            fonts,
+            &keys,
+            faces,
+            &line.drawn,
+            (line.x, line.y),
+            layout.size,
+            0.0,
         );
     }
     content.push_str(" ET Q\n");
-    let fonts = Dictionary::from_iter([(font::NAME, Object::Reference(font))]);
+    let fonts = Dictionary::from_iter(keys.iter().map(|(index, key)| {
+        let embedded = &fonts[index];
+        (key.clone(), Object::Reference(embedded.id))
+    }));
     let stream_dict = Dictionary::from_iter([
         ("Type", draw::name("XObject")),
         ("Subtype", draw::name("Form")),
@@ -1639,17 +1717,27 @@ const LINE_HEIGHT_FACTOR: f64 = 1.2;
 
 /// The largest size at which the value fits `width` by `height`, as the reference's own fitter
 /// chooses it: an estimate from the words of each line rather than a re-wrap, so a single-line
-/// value that fits word by word is drawn even when the whole line is wider than the box.
+/// value that fits word by word is drawn even when the whole line is wider than the box. A word is
+/// measured in the faces it is drawn in, so a value in a script the engine's own face cannot draw is
+/// fitted to the glyphs the page shows — and to the height of the face that draws it.
 #[expect(
     clippy::cast_precision_loss,
     reason = "a line count is far below a double's exact range"
 )]
-fn fit_size(source: &[String], width: f64, height: f64, face: &Face, multiline: bool) -> f64 {
+fn fit_size(
+    source: &[String],
+    width: f64,
+    height: f64,
+    faces: &set::Faces,
+    multiline: bool,
+) -> f64 {
     let mut size = MIN_FONT_SIZE;
     while size < MAX_FONT_SIZE {
         let mut lines_used = 0_usize;
+        let mut tallest: f64 = 0.0;
         for line in source {
             lines_used += 1;
+            tallest = tallest.max(drawn_height(&draw::shape(faces, line, size), size));
             let words: Vec<&str> = line.split(' ').collect();
             let mut remaining = width;
             for (index, word) in words.iter().enumerate() {
@@ -1658,7 +1746,7 @@ fn fit_size(source: &[String], width: f64, height: f64, face: &Face, multiline: 
                 } else {
                     format!("{word} ")
                 };
-                let word_width = face.width(&word, size);
+                let word_width = draw::measure(faces, &word, size);
                 remaining -= word_width;
                 if remaining <= 0.0 {
                     lines_used += 1;
@@ -1669,7 +1757,7 @@ fn fit_size(source: &[String], width: f64, height: f64, face: &Face, multiline: 
         if !multiline && lines_used > source.len() {
             return size - 1.0;
         }
-        let line_height = face.height(size) * LINE_HEIGHT_FACTOR;
+        let line_height = tallest * LINE_HEIGHT_FACTOR;
         if line_height * lines_used as f64 > height.abs() {
             return size - 1.0;
         }
@@ -1679,12 +1767,12 @@ fn fit_size(source: &[String], width: f64, height: f64, face: &Face, multiline: 
 }
 
 /// `source` wrapped to `width` at `size`, each piece split at the last whitespace that fits.
-fn wrapped(source: &[String], size: f64, width: f64, face: &Face) -> Vec<String> {
+fn wrapped(source: &[String], size: f64, width: f64, faces: &set::Faces) -> Vec<String> {
     let mut out = Vec::new();
     for line in source {
         let mut current = line.clone();
         loop {
-            let (piece, remainder) = split_line(&current, size, width, face);
+            let (piece, remainder) = split_line(&current, size, width, faces);
             out.push(piece);
             match remainder {
                 Some(rest) => current = rest,
@@ -1700,19 +1788,20 @@ fn wrapped(source: &[String], size: f64, width: f64, face: &Face) -> Vec<String>
 /// returned whole, and so is one whose only whitespace is its first character: the reference never
 /// breaks before the first character.
 ///
-/// One pass over the line: a width is a sum of advances, so the running sum is the same
-/// measurement the reference takes of every shrinking prefix — and the sum stops at the first
-/// character that overflows, so a wrapped value costs one pass per line rather than one per
-/// character.
-fn split_line(line: &str, size: f64, width: f64, face: &Face) -> (String, Option<String>) {
-    let mut units = 0;
+/// Every prefix is measured in the faces it is drawn in — the same measurement the appearance's own
+/// runs are placed by — so a value the engine's own face cannot draw wraps where the glyphs that are
+/// drawn put it. The walk stops at the first character that overflows, so a wrapped value costs the
+/// prefixes of one line rather than every prefix of the value.
+fn split_line(line: &str, size: f64, width: f64, faces: &set::Faces) -> (String, Option<String>) {
     let mut cut = None;
     for (index, character) in line.char_indices() {
-        if index > 0 && character.is_whitespace() && face.scaled(units, size) < width {
+        if index > 0
+            && character.is_whitespace()
+            && draw::measure(faces, &line[..index], size) < width
+        {
             cut = Some(index);
         }
-        units += face.units(character);
-        if face.scaled(units, size) >= width {
+        if draw::measure(faces, &line[..index + character.len_utf8()], size) >= width {
             let Some(index) = cut else {
                 return (line.to_string(), None);
             };

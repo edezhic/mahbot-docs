@@ -17,7 +17,10 @@ const NOTE: &str = "Recorded from the engine's own writer and reader by the gate
                     mode. The harness never rewrites this file: recording is a deliberate act, and \
                     a behaviour change is accepted by re-recording and reviewing the difference. \
                     The gate compares the engine with what was recorded last time, not with another \
-                    implementation.";
+                    implementation. The digest of the face set the run drew with is recorded so the \
+                    file says which faces its transcripts were recorded under; a case that declares \
+                    itself machine-dependent, and a reading whose page picture was rasterised, are \
+                    reported as not compared when the set differs.";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Baseline {
@@ -26,6 +29,17 @@ pub struct Baseline {
     pub recorded_at_unix: u64,
     pub writer: EngineIdentity,
     pub reader: EngineIdentity,
+    /// The digest of the face set the run drew with, from `Faces::writer().digest()`.
+    ///
+    /// A picture depends on the machine's faces: for a character the crate's own faces cannot draw
+    /// the writer draws in a face the machine installs, and a page without a usable text layer is
+    /// rasterised in the faces the machine supplies. So a case that draws such a character declares
+    /// itself machine-dependent ([`crate::corpus::Case::machine_faces`]), and a reading whose page
+    /// picture was rasterised names the families it was drawn in; both are reported as not compared
+    /// when this digest differs from the running set. The digest is recorded so the file says which
+    /// faces its transcripts were recorded under, and that comparison is the only thing it decides.
+    #[serde(default)]
+    pub faces: String,
     pub cases: BTreeMap<String, CaseTranscript>,
     pub readings: BTreeMap<String, ReadingTranscript>,
 }
@@ -79,6 +93,7 @@ impl Baseline {
                 .unwrap_or_default(),
             writer: run.writer.clone(),
             reader: run.reader.clone(),
+            faces: document_engine::render::Faces::writer().digest(),
             cases,
             readings,
         })

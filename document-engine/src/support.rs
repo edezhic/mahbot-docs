@@ -89,6 +89,25 @@ pub(crate) fn file_name_or_path(path: &str) -> &str {
         .unwrap_or(path)
 }
 
+/// The `s` a mark's sentence needs after a count: one is singular, everything else plural. A mark
+/// that states a count states this beside it, so no sentence prints a placeholder of its own.
+pub(crate) fn plural(count: usize) -> &'static str {
+    if count == 1 { "" } else { "s" }
+}
+
+/// The first `max` of `items`, and the rest: what a report prints whole, and what it counts instead.
+///
+/// A crafted document cannot grow a report without bound: the caller prints the first list and counts
+/// the second, so the count says what the report left out.
+pub(crate) fn capped<T>(mut items: Vec<T>, max: usize) -> (Vec<T>, Vec<T>) {
+    if items.len() > max {
+        let rest = items.split_off(max);
+        (items, rest)
+    } else {
+        (items, Vec::new())
+    }
+}
+
 /// `text` as one line: every break a text stack may take becomes `\n`.
 pub(crate) fn one_line(text: String) -> String {
     if !text.chars().any(is_line_break) {
@@ -155,6 +174,20 @@ pub(crate) fn hex_string(bytes: &[u8]) -> String {
             let _ = write!(acc, "{b:02x}");
             acc
         })
+}
+
+/// `name` without the six-character tag a subset states in front of it: a PDF that embeds a face's
+/// subset names it `ABCDEF+Baskerville`, and the face a machine installs is `Baskerville`. Every
+/// comparison of a file's `/BaseFont` against a face's own name reads the name through this, and the
+/// test is the one the renderer applies — any six characters before a `+`, not six upper-case ones —
+/// so a file it reads as `Baskerville` is not one this reader calls `ABCxyz+Baskerville`.
+pub(crate) fn without_subset_prefix(name: &str) -> &str {
+    // The tag is the six characters a subset states before its `+`: `ABCDEF+Baskerville` is a subset
+    // of `Baskerville`.
+    match name.split_once('+') {
+        Some((tag, rest)) if tag.len() == "ABCDEF".len() => rest,
+        _ => name,
+    }
 }
 
 /// `name` without its extension.

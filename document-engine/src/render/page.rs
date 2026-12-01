@@ -5,12 +5,18 @@
 //! at its top-left corner and y growing downward; the rasteriser turns them into the PDF model's
 //! bottom-left origin. A page never states pixels: the picture's size is the rasteriser's one
 //! decision for the whole document.
+//!
+//! A run of text is not measured here and never was: the page asks the set of faces for the glyphs
+//! the run is drawn as, keeps them beside the run, and every later question — its width, the face
+//! that drew it, the characters nothing could draw — is read from that answer rather than measured
+//! again. A run moved from the box a header, a footer or a footnote was laid out in carries the
+//! answer it was given there, so one run is shaped once however many pages it is drawn on.
 
+use crate::font::order::Direction;
+use crate::font::set::{Drawn, Event, Faces, Named, Run};
 use crate::unshown::{Unshown, UnshownKind};
 use crate::vocabulary::vocabulary;
-use crate::writing::docx::layout::text::tab_stop;
 use crate::writing::image::Picture as Embedded;
-use crate::writing::pdf::font::{self, Face};
 
 /// A colour's three channels, each in `0.0..=1.0`.
 pub(crate) type Colour = [f64; CHANNELS];
@@ -25,48 +31,12 @@ const HEX_RADIX: u32 = 16;
 /// The points one English Metric Unit is worth: a point is 12 700 of them.
 pub(crate) const EMU_PER_POINT: f64 = 12_700.0;
 
-/// The face every page is drawn in: the one face the crate carries, with weight stroked and italic
-/// sheared, so a page never depends on what a machine has installed.
-pub(crate) const FACE: &str = font::NAME;
-
 /// The black a page draws what states no colour of its own in.
 pub(crate) const BLACK: Colour = [0.0, 0.0, 0.0];
 
 /// The room a word may overrun the space it is placed in by and still count as fitting, in points:
 /// a measured width and a stated box never agree to the last bit.
 pub(crate) const FIT: f64 = 0.001;
-
-/// The width `text` is drawn at, in points, measured in [`FACE`] — the face the page is drawn in, so
-/// a run's placement, its line's breaking and the gap between two runs are all measured on the
-/// glyphs that are drawn.
-pub(crate) fn width(text: &str, size_pt: f64) -> f64 {
-    let face = Face::bundled();
-    let mut position = 0.0;
-    for character in text.chars() {
-        if character == '\t' {
-            let stop = tab_stop();
-            position = (position / stop).floor().mul_add(stop, stop);
-        } else {
-            position += face.scaled(face.units(character), size_pt);
-        }
-    }
-    position
-}
-
-/// One line's height at `size_pt`, in [`FACE`].
-pub(crate) fn line_height(size_pt: f64) -> f64 {
-    Face::bundled().height(size_pt)
-}
-
-/// The part of [`line_height`] above the baseline.
-pub(crate) fn ascent(size_pt: f64) -> f64 {
-    Face::bundled().ascent(size_pt)
-}
-
-/// The part of [`line_height`] below the baseline.
-pub(crate) fn descent(size_pt: f64) -> f64 {
-    line_height(size_pt) - ascent(size_pt)
-}
 
 /// Whether a part's own name states a vector drawing — EMF, WMF, SVG, PICT — which no rasteriser here
 /// draws: the kind a report names as [`UnshownKind::Drawing`] rather than a picture whose bytes it
@@ -140,8 +110,18 @@ pub(crate) struct Page {
     /// not name the same loss twice. Counted only for a run that really reaches past the page's side,
     /// by [`Page::past_side`], so the count is exactly what the finishing pass would otherwise name.
     named_outside: usize,
-    /// The faces the document names for the text on this page, as it spells them.
-    pub(crate) named_faces: Vec<String>,
+    /// The ids of the faces this page's runs drew text in, in first-use order, deduplicated — every
+    /// one of them, including those past the bound.
+    face_ids: Vec<usize>,
+    /// How many of [`Page::face_ids`] the page draws: the bound
+    /// [`faces_per_page_max`](crate::vocabulary::RenderBounds::faces_per_page_max) is applied to
+    /// these ids, and the rest are the faces the report names as not drawn.
+    drawn: usize,
+    /// The families the answer names, in first-use order, once each: a page drawing regular and bold
+    /// members of one family drew one family, and the answer says so.
+    pub(crate) faces: Vec<String>,
+    /// What the runs on this page said about the faces they were drawn in, deduplicated.
+    pub(crate) events: Vec<Event>,
 }
 
 /// One thing drawn on a page.
@@ -160,6 +140,10 @@ pub(crate) enum Item {
     reason = "a text run's own characters are its text"
 )]
 #[derive(Debug)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "a run states four independent settings, and each is the document's own bit"
+)]
 pub(crate) struct Text {
     /// The characters.
     pub(crate) text: String,
@@ -175,15 +159,89 @@ pub(crate) struct Text {
     pub(crate) italic: bool,
     /// Its fill colour, each channel in `0.0..=1.0`.
     pub(crate) colour: Colour,
-    /// The width it is drawn at, in points, measured in the face the page is drawn in when the run
-    /// is placed on the page — the same measurement its line breaking used, so the report never
-    /// measures a run twice. `None` until it is placed, which is what tells [`Page::push`] to
-    /// measure it; a run moved from the box a header, a footer or a footnote was laid out in
-    /// carries the width it was measured at there.
+    /// The width it is drawn at, in points, from the glyphs it is drawn with — the same answer its
+    /// line breaking used, so the report never measures a run twice. `None` until it is placed,
+    /// which is what tells [`Page::push`] to shape it; a run moved from the box a header, a footer
+    /// or a footnote was laid out in carries the width it was measured at there.
     pub(crate) width_pt: Option<f64>,
     /// Whether the document states a space before it: two runs the document separates are two words
     /// however narrow the gap between them, which a spreadsheet's adjacent cells always are.
     pub(crate) spaced: bool,
+    /// The faces the document states for this run, by slot: its Latin face, its East Asian face and
+    /// its complex-script face, with the theme's own names resolved where it names a theme
+    /// reference. A slot it states none for takes its Latin name, and a run that states none at all
+    /// is asked for the stated default.
+    pub(crate) named: Named,
+    /// The direction the paragraph this run stands in runs: what the document states for it, else
+    /// the first strong character's. It decides the order the run's characters are drawn in.
+    pub(crate) direction: Direction,
+    /// Whether the document states its kerning on.
+    pub(crate) kerning: bool,
+    /// Whether the document states its ligatures on.
+    pub(crate) ligatures: bool,
+    /// The glyphs the run was drawn as, once it is placed: its stretches in the faces that drew
+    /// them, the characters no face could draw, and what the choice said about itself. `None`
+    /// until [`Page::push`] shapes the run, which it does only for a run that carries no width.
+    pub(crate) drawn: Option<Drawn>,
+    /// The tallest face the run drew with, above the baseline, in points.
+    pub(crate) ascent_pt: f64,
+    /// ... and below it, in points, positive downwards.
+    pub(crate) descent_pt: f64,
+}
+
+impl Text {
+    /// What this run asks the set for: its characters, the faces it names by slot, its weight and
+    /// slant, the paragraph's direction, and its kerning and ligatures.
+    ///
+    /// One place decides what a run asks for, so the measurement a line breaker makes and the
+    /// drawing the page does can never ask for two different things.
+    pub(crate) fn run(&self) -> Run<'_> {
+        Run {
+            text: &self.text,
+            named: &self.named,
+            bold: self.bold,
+            italic: self.italic,
+            direction: self.direction,
+            kerning: self.kerning,
+            ligatures: self.ligatures,
+        }
+    }
+}
+
+/// What one run's answer says the page must note: the faces it drew in, and the events it states
+/// that the page has not recorded yet.
+fn noted(drawn: Option<&Drawn>, recorded: &[Event]) -> (Vec<usize>, Vec<Event>) {
+    let Some(drawn) = drawn else {
+        return (Vec::new(), Vec::new());
+    };
+    let mut events: Vec<Event> = Vec::new();
+    for event in &drawn.events {
+        if !recorded.contains(event) && !events.contains(event) {
+            events.push(event.clone());
+        }
+    }
+    (
+        drawn.segments.iter().map(|segment| segment.face).collect(),
+        events,
+    )
+}
+
+/// Shape one run in `faces`: the glyphs it is drawn as, its width, and the tallest face's ascent and
+/// descent. One place shapes a run, so [`Page::push`] and [`Page::restate`] cannot disagree.
+fn shape(faces: &Faces, text: &mut Text) {
+    let drawn = faces.draw(&text.run(), text.size_pt);
+    text.width_pt = Some(drawn.width);
+    text.ascent_pt = drawn
+        .segments
+        .iter()
+        .map(|segment| segment.ascent_pt)
+        .fold(0.0, f64::max);
+    text.descent_pt = drawn
+        .segments
+        .iter()
+        .map(|segment| segment.descent_pt)
+        .fold(0.0, f64::max);
+    text.drawn = Some(drawn);
 }
 
 /// A filled rectangle, in points from the page's top-left corner.
@@ -285,26 +343,156 @@ impl Page {
             dropped: 0,
             defaulted: 0,
             named_outside: 0,
-            named_faces: Vec::new(),
+            face_ids: Vec::new(),
+            drawn: 0,
+            faces: Vec::new(),
+            events: Vec::new(),
         }
     }
 
-    /// Draw one thing, or count it as not drawn when the page already holds its bound.
+    /// Draw one thing — a rule, a picture, a run of text — answering whether the page took it, and
+    /// counting it as not drawn when the page already holds its bound.
+    pub(crate) fn push(&mut self, item: Item) -> bool {
+        if self.full() {
+            self.dropped += 1;
+            return false;
+        }
+        self.items.push(item);
+        true
+    }
+
+    /// Whether the page holds as many things as it may.
+    fn full(&self) -> bool {
+        self.items.len() >= vocabulary().render.items_max_per_page
+    }
+
+    /// Draw one run of text, or count it as not drawn when the page already holds its bound.
     ///
-    /// A run's width is measured here, once, in the face the page is drawn in, unless the run
-    /// already carries one — it does when it is moved from the box a header, a footer or a footnote
-    /// was laid out in.
-    pub(crate) fn push(&mut self, mut item: Item) {
-        if self.items.len() >= vocabulary().render.items_max_per_page {
+    /// The run is shaped here, once, in the faces the set chooses for it: [`Faces::draw`] answers the
+    /// glyphs it is drawn as, and from that answer the page takes the run's width, the tallest face's
+    /// ascent and descent, and the faces it drew in. A run that already carries a width carries that
+    /// answer too — it does when it is moved from the box a header, a footer or a footnote was laid
+    /// out in — so it is never shaped twice.
+    ///
+    /// A run the bound drops drew nothing, so it is neither shaped nor named: shaping is what the
+    /// bound exists to bound, and a face named for a run the page does not hold is a face the page
+    /// did not draw.
+    pub(crate) fn push_text(&mut self, faces: &Faces, mut text: Text) {
+        if self.full() {
             self.dropped += 1;
             return;
         }
-        if let Item::Text(text) = &mut item
-            && text.width_pt.is_none()
-        {
-            text.width_pt = Some(width(&text.text, text.size_pt));
+        if text.width_pt.is_none() {
+            shape(faces, &mut text);
         }
-        self.items.push(item);
+        let (used, events) = noted(text.drawn.as_ref(), &self.events);
+        self.items.push(Item::Text(text));
+        self.note_drawn(faces, used, events);
+    }
+
+    /// Replace the characters of the text item at `at` and shape it again: a field whose result the
+    /// document states later than the run that holds it — a page count, which no pass knows until
+    /// the document's pages are settled — is placed empty and restated once its text is known.
+    ///
+    /// The runs that follow it on its line move by the width it gained: they were placed against the
+    /// width it had, which was nothing, and a count that arrives as `12` would otherwise be drawn
+    /// over the run beside it. A line drawn right to left grows to the left, so its runs move the
+    /// other way and the field's own left edge moves with them.
+    ///
+    /// One limit is stated rather than hidden: a line whose alignment would have placed the whole
+    /// line again — centred or right-aligned — is not re-aligned. The field keeps its place and what
+    /// follows moves by the difference, so no two runs overlap and the line stands up to half the
+    /// count's width away from where the document's alignment would put it.
+    pub(crate) fn restate(&mut self, faces: &Faces, at: usize, characters: String) {
+        let mut grew = None;
+        let mut answered = (Vec::new(), Vec::new());
+        if let Some(Item::Text(text)) = self.items.get_mut(at) {
+            let before = text.width_pt.unwrap_or_default();
+            text.text = characters;
+            text.width_pt = None;
+            shape(faces, text);
+            grew = Some((
+                text.width_pt.unwrap_or_default() - before,
+                text.baseline_pt,
+                text.direction,
+            ));
+            answered = noted(text.drawn.as_ref(), &self.events);
+        }
+        self.note_drawn(faces, answered.0, answered.1);
+        if let Some((grew, baseline_pt, direction)) = grew {
+            self.shift_line(at, baseline_pt, direction, grew);
+        }
+    }
+
+    /// Note what one run drew: the faces it was drawn in, once each per page, and the events it
+    /// states, once each however many runs meet them.
+    fn note_drawn(&mut self, faces: &Faces, used: Vec<usize>, events: Vec<Event>) {
+        for face in used {
+            self.use_face(faces, face);
+        }
+        self.events.extend(events);
+    }
+
+    /// Move the field at `at` and the runs after it on the same line by `grew`, in the direction the
+    /// line is drawn in: a left-to-right line grows to the right and a right-to-left one to the left.
+    fn shift_line(&mut self, at: usize, baseline_pt: f64, direction: Direction, grew: f64) {
+        if grew == 0.0 {
+            return;
+        }
+        let step = if direction == Direction::Rtl {
+            -grew
+        } else {
+            grew
+        };
+        if direction == Direction::Rtl
+            && let Some(Item::Text(text)) = self.items.get_mut(at)
+        {
+            text.x_pt += step;
+        }
+        for item in self.items.iter_mut().skip(at + 1) {
+            if let Item::Text(text) = item
+                && (text.baseline_pt - baseline_pt).abs() <= FIT
+            {
+                text.x_pt += step;
+            }
+        }
+    }
+
+    /// Note that this page drew text in the face at `id`, keeping the first-use order, cutting the
+    /// ids at the bound and naming each family once: a face past the bound is not drawn, so the
+    /// answer does not name it, and two members of one family are one family.
+    fn use_face(&mut self, faces: &Faces, id: usize) {
+        if self.face_ids.contains(&id) {
+            return;
+        }
+        self.face_ids.push(id);
+        if self.drawn < vocabulary().render.faces_per_page_max {
+            self.drawn += 1;
+            let name = faces.name(id);
+            if !self.faces.iter().any(|named| named == name) {
+                self.faces.push(name.to_owned());
+            }
+        }
+    }
+
+    /// The ids of the faces this page draws text in, in first-use order and cut at the bound: the
+    /// faces a picture of this page embeds.
+    pub(crate) fn face_ids(&self) -> &[usize] {
+        &self.face_ids[..self.drawn]
+    }
+
+    /// How many faces this page's text drew in past the bound: faces whose text the page does not
+    /// draw, and which the report names.
+    pub(crate) fn faces_past(&self) -> usize {
+        self.face_ids.len().saturating_sub(self.drawn)
+    }
+
+    /// Note what the face choice said about this page's text, once: a face that could not be
+    /// embedded in the page is stated by the drawing half, which is the one that knows.
+    pub(crate) fn event(&mut self, event: Event) {
+        if !self.events.contains(&event) {
+            self.events.push(event);
+        }
     }
 
     /// Note one more of a kind the renderer found and did not draw.
@@ -349,15 +537,6 @@ impl Page {
         }
     }
 
-    /// Note a face the document names for this page's text. A name a part states may carry a line
-    /// break, which is written as one line's escape so it cannot forge a line of the report.
-    pub(crate) fn name_face(&mut self, face: &str) {
-        let face = crate::support::one_line(face.to_string());
-        if !self.named_faces.contains(&face) {
-            self.named_faces.push(face);
-        }
-    }
-
     /// Whether a run's box reaches past the page's left or right edge: its ink, from where it is
     /// placed. The edge a column wider than the printable area pushes a value over, and the one test
     /// the arm that names such a value and the finishing pass both use.
@@ -367,12 +546,12 @@ impl Page {
     }
 
     /// Whether a run's box reaches past the page's own edge, on either axis: its ink, from the
-    /// baseline it is drawn on. The finishing pass names such a run; an arm that names one itself
-    /// asks [`Page::past_side`] and [`Page::drawable`] instead, so the two cannot disagree about the
-    /// same run.
+    /// baseline it is drawn on, measured by the faces that drew it. The finishing pass names such a
+    /// run; an arm that names one itself asks [`Page::past_side`] and [`Page::drawable`] instead, so
+    /// the two cannot disagree about the same run.
     pub(crate) fn outside(text: &Text, width: f64, height: f64) -> bool {
-        let top = text.baseline_pt - ascent(text.size_pt);
-        let bottom = text.baseline_pt + descent(text.size_pt);
+        let top = text.baseline_pt - text.ascent_pt;
+        let bottom = text.baseline_pt + text.descent_pt;
         Self::past_side(text, width) || top < -FIT || bottom > height + FIT
     }
 
@@ -386,7 +565,11 @@ impl Page {
     /// Fold another page's report and faces into this one: a flow over a box — a table cell, a
     /// header, a footer, a footnote — draws into a page of its own, and its findings belong to the
     /// page that carries it.
-    pub(crate) fn absorb(&mut self, other: Self) {
+    ///
+    /// Every per-page count is merged, the runs the arm's own line already named outside included: a
+    /// box folded into this page named the same out-of-page run, so the finishing pass must not name
+    /// it a second time.
+    pub(crate) fn absorb(&mut self, faces: &Faces, other: Self) {
         self.unshown.merge(&other.unshown);
         for line in other.stated {
             self.state(line);
@@ -394,17 +577,67 @@ impl Page {
         for line in other.notes {
             self.note(line);
         }
-        for face in &other.named_faces {
-            self.name_face(face);
+        for id in other.face_ids {
+            self.use_face(faces, id);
+        }
+        for event in other.events {
+            if !self.events.contains(&event) {
+                self.events.push(event);
+            }
         }
         self.dropped += other.dropped;
         self.defaulted += other.defaulted;
+        self.named_outside += other.named_outside;
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::font::set::Placed;
+    use crate::test_support::build;
+    use crate::test_support::font::Builder;
+    use crate::test_support::layout;
+
+    use crate::test_support::font::SQUARE_OUTLINE;
+
+    /// A run of `text` in the face `named` states for its Latin slot, drawn at ten points.
+    fn run(text: &str, named: Option<&str>, direction: Direction) -> Text {
+        Text {
+            text: text.to_string(),
+            x_pt: 0.0,
+            baseline_pt: 100.0,
+            size_pt: 10.0,
+            bold: false,
+            italic: false,
+            colour: BLACK,
+            width_pt: None,
+            spaced: false,
+            named: Named {
+                latin: named.map(str::to_string),
+                ..Named::default()
+            },
+            direction,
+            kerning: false,
+            ligatures: false,
+            drawn: None,
+            ascent_pt: 0.0,
+            descent_pt: 0.0,
+        }
+    }
+
+    /// The glyphs the first text item on `page` was drawn as.
+    fn glyphs(page: &Page) -> Vec<Placed> {
+        let Some(Item::Text(text)) = page.items.first() else {
+            panic!("the page holds a run");
+        };
+        let drawn = text.drawn.as_ref().expect("the run is shaped");
+        drawn
+            .segments
+            .iter()
+            .flat_map(|segment| segment.glyphs.iter().copied())
+            .collect()
+    }
 
     #[test]
     fn a_page_stops_at_the_item_bound() {
@@ -427,5 +660,197 @@ mod tests {
         page.push(rule());
         assert_eq!(page.items.len(), bound, "the page keeps its bound");
         assert_eq!(page.dropped, 1, "the thing past it is counted");
+    }
+
+    #[test]
+    fn a_right_to_left_run_places_its_glyphs_from_the_right() {
+        // The shaper answers a right-to-left run's glyphs in logical order and the first of them is
+        // its rightmost: the glyphs stand right to left while the characters keep the document's
+        // order, which is what makes an Arabic line read the way it was written.
+        let faces = Faces::carried();
+        let mut page = Page::new(600.0, 800.0);
+        page.push_text(
+            faces,
+            run(
+                "\u{0645}\u{0631}\u{062D}\u{0628}\u{0627}",
+                None,
+                Direction::Rtl,
+            ),
+        );
+        let glyphs = glyphs(&page);
+        assert!(glyphs.len() > 1);
+        assert!(
+            glyphs.windows(2).all(|pair| pair[0].x_pt > pair[1].x_pt),
+            "each glyph stands left of the one before it: {glyphs:?}"
+        );
+        assert!(
+            glyphs
+                .windows(2)
+                .all(|pair| pair[0].cluster <= pair[1].cluster),
+            "the glyphs keep the document's own character order: {glyphs:?}"
+        );
+        let Some(Item::Text(text)) = page.items.first() else {
+            panic!("the page holds a run");
+        };
+        let drawn = text.drawn.as_ref().expect("the run is shaped");
+        assert!(
+            !drawn.segments[0].level.is_multiple_of(2),
+            "the stretch is right-to-left"
+        );
+    }
+
+    #[test]
+    fn a_left_to_right_run_places_its_glyphs_from_the_left() {
+        let faces = Faces::carried();
+        let mut page = Page::new(600.0, 800.0);
+        page.push_text(faces, run("Hello", None, Direction::Ltr));
+        let glyphs = glyphs(&page);
+        assert!(glyphs.len() > 1);
+        assert!(
+            glyphs.windows(2).all(|pair| pair[0].x_pt < pair[1].x_pt),
+            "each glyph stands right of the one before it: {glyphs:?}"
+        );
+    }
+
+    #[test]
+    fn a_combining_mark_is_placed_at_the_face_s_anchor() {
+        // The mark belongs to the base it stands over: its position is the anchor the face states
+        // for the pair, not where the pen has reached. At ten points and a thousand units to the em,
+        // a base anchor at x 250, y 500 and a mark anchor at x 120, y 0 put the mark 1.3 points from
+        // the run's left edge and 5 points above the baseline, while the pen stands at 5 points.
+        let face = Builder::new("Anchored")
+            .glyph(1, 250, &[])
+            .map(' ', 1)
+            .glyph(2, 500, &SQUARE_OUTLINE)
+            .map('e', 2)
+            .glyph(3, 0, &SQUARE_OUTLINE)
+            .map('\u{0301}', 3)
+            .gpos(&layout::gpos(
+                *b"latn",
+                &[(b"mark", &[0])],
+                &[layout::Lookup {
+                    flag: 0,
+                    subtables: vec![layout::Subtable::MarkBase {
+                        marks: vec![3],
+                        bases: vec![2],
+                        mark_anchors: vec![(1, 120, 0)],
+                        base_anchors: vec![Some((250, 500))],
+                    }],
+                }],
+            ))
+            .gdef(&layout::gdef(&[(2, 1), (3, 3)]))
+            .build();
+        let faces = Faces::of(vec![face]);
+        let mut page = Page::new(600.0, 800.0);
+        page.push_text(&faces, run("e\u{0301}", Some("Anchored"), Direction::Ltr));
+        let glyphs = glyphs(&page);
+        assert_eq!(glyphs.len(), 2, "{glyphs:?}");
+        assert!(
+            (glyphs[0].x_pt - 0.0).abs() < 1e-9,
+            "the base stands at the pen"
+        );
+        assert!((glyphs[1].x_pt - 1.3).abs() < 1e-9, "{:?}", glyphs[1]);
+        assert!((glyphs[1].y_pt - 5.0).abs() < 1e-9, "{:?}", glyphs[1]);
+        assert_eq!(
+            glyphs[1].cluster, 1,
+            "the mark is drawn in its base's cluster"
+        );
+    }
+
+    #[test]
+    fn a_page_draws_in_the_faces_up_to_its_bound() {
+        // A face past the bound is not drawn: the page keeps the faces up to it and counts the rest,
+        // which the answer names rather than leaving the text silently undrawn.
+        let bound = vocabulary().render.faces_per_page_max;
+        let faces = Faces::of(
+            (0..=bound)
+                .map(|number| build::drawing_face(&format!("Family {number}"), "a"))
+                .collect(),
+        );
+        let mut page = Page::new(600.0, 800.0);
+        for number in 0..=bound {
+            let text = run("a", Some(&format!("Family {number}")), Direction::Ltr);
+            page.push_text(&faces, text);
+        }
+        assert_eq!(page.face_ids().len(), bound);
+        assert_eq!(page.faces.len(), bound);
+        assert_eq!(page.faces_past(), 1);
+        assert_eq!(page.faces[0], "Family 0");
+        assert_eq!(page.faces[bound - 1], format!("Family {}", bound - 1));
+    }
+
+    #[test]
+    fn a_page_names_each_family_once_however_many_members_it_draws() {
+        // A page drawing the regular and the bold member of one family drew one family: the bound is
+        // applied to the faces a picture embeds, and the answer names families, so the same family
+        // twice would be a page that says it drew two.
+        let faces = Faces::of(vec![
+            Builder::new("Family")
+                .glyph(1, 500, &SQUARE_OUTLINE)
+                .map('a', 1)
+                .build(),
+            Builder::new("Family")
+                .bold()
+                .glyph(1, 500, &SQUARE_OUTLINE)
+                .map('a', 1)
+                .build(),
+        ]);
+        let mut page = Page::new(600.0, 800.0);
+        page.push_text(&faces, run("a", Some("Family"), Direction::Ltr));
+        let mut bold = run("a", Some("Family"), Direction::Ltr);
+        bold.bold = true;
+        page.push_text(&faces, bold);
+        assert_eq!(page.face_ids().len(), 2, "the picture embeds both members");
+        assert_eq!(page.faces, vec!["Family".to_string()], "one family, once");
+        assert_eq!(page.faces_past(), 0);
+    }
+
+    #[test]
+    fn a_page_folded_into_another_carries_the_runs_its_own_line_named_outside() {
+        // A flow over a box — a table cell, a header, a footnote — draws into a page of its own, and
+        // the runs its own report already named as falling outside it belong to the page that carries
+        // it. Losing the count would name those runs a second time, in the finishing pass's sentence
+        // for the same loss.
+        let faces = Faces::carried();
+        let mut inner = Page::new(600.0, 800.0);
+        inner.name_outside();
+        let mut outer = Page::new(600.0, 800.0);
+        outer.name_outside();
+        outer.absorb(faces, inner);
+        assert_eq!(outer.named_outside(), 2);
+    }
+
+    #[test]
+    fn a_count_filled_in_after_its_line_moves_what_follows_it() {
+        // A page-count field is placed empty, because no pass knows the count while the page is being
+        // built, and filled in once the pages are settled. What follows it on the line was placed
+        // against the empty width, so it moves by the count's own width — and a line drawn right to
+        // left grows to the left, so the count's own left edge moves with it.
+        let faces = Faces::carried();
+        for direction in [Direction::Ltr, Direction::Rtl] {
+            let mut page = Page::new(600.0, 800.0);
+            page.push_text(faces, run("", None, direction));
+            page.push_text(faces, run("after", None, direction));
+            let Item::Text(before) = &page.items[1] else {
+                panic!("the page holds two runs");
+            };
+            let before = before.x_pt;
+            page.restate(faces, 0, "12".to_string());
+            let (Item::Text(count), Item::Text(after)) = (&page.items[0], &page.items[1]) else {
+                panic!("the page holds two runs");
+            };
+            let grew = count.width_pt.expect("the count is shaped");
+            assert!(grew > 0.0, "the count is wider than nothing");
+            let moved = after.x_pt - before;
+            let expected = if direction == Direction::Rtl {
+                -grew
+            } else {
+                grew
+            };
+            assert!(
+                (moved - expected).abs() < 1e-9,
+                "{direction:?}: the run after the count moved by {moved}, not {expected}"
+            );
+        }
     }
 }

@@ -23,9 +23,19 @@ pub mod build;
 pub mod coverage;
 pub mod documents;
 pub mod docx_fixture;
+pub mod font;
+pub mod layout;
 pub mod legacy_formats;
 pub mod marks;
 
+pub use crate::font::set::{Embedded, Faces};
+
+/// `faces` plus the faces a document carries: what an arm builds for a package, for a test that must
+/// state a document's own faces without a document.
+#[must_use]
+pub fn with_document(faces: &Faces, embedded: Vec<Embedded>) -> Faces {
+    faces.with_document(embedded)
+}
 pub use crate::writing::docx::layout::disposition::{Disposition, Row};
 pub use crate::writing::docx::layout::{Estimate, Layout, Summary};
 pub use docx_fixture::{arabic_case_heading, arabic_case_text, tall_cell_text};

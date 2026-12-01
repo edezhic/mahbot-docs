@@ -13,9 +13,9 @@ use crate::declared::DeclaredReadings;
 use crate::engine::{
     Coverage, EngineIdentity, Family, Key, Kind, Reader, Reading, Writer, WriterOutcome,
 };
-use crate::harness::{CaseOutcome, CutShort, Harness, Judgement, Run};
+use crate::harness::{CaseOutcome, CutShort, Harness, Judgement, ReadingOutcome, Run};
 use crate::reference::{CrateReader, CrateWriter, NoOpReader, NoOpWriter, ReferenceReader};
-use crate::transcript::{CaseTranscript, identity_line};
+use crate::transcript::{CaseTranscript, ReadingTranscript, identity_line};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -242,6 +242,7 @@ impl Reader for HangingReader {
             unshown: Vec::new(),
             all_page_text_lost: false,
             page_text: true,
+            faces: Vec::new(),
         })
     }
 
@@ -430,10 +431,12 @@ fn the_engine_matches_the_recorded_baseline() {
     );
     let report = &supervised.report;
     let mut failures = Vec::new();
-    for verdict in report.verdicts.iter().filter(|verdict| !verdict.passed()) {
+    // A verdict that was not judged is neither a pass nor a failure: it is counted apart, as
+    // `Report::failed` counts it, and a machine whose faces differ must not read as a failure.
+    for verdict in report.verdicts.iter().filter(|verdict| verdict.failed()) {
         failures.push(format!("{}: {}", verdict.key, verdict.problems.join("; ")));
     }
-    for reading in report.readings.iter().filter(|reading| !reading.passed) {
+    for reading in report.readings.iter().filter(|reading| reading.failed()) {
         failures.push(format!(
             "reading {}: {}",
             reading.document,
@@ -447,9 +450,9 @@ fn the_engine_matches_the_recorded_baseline() {
     assert!(
         failures.is_empty(),
         "{} of {} verdicts and {} of {} readings differ from the baseline:\n{}\n\n{}",
-        failures.len(),
+        report.failed(),
         report.verdicts.len(),
-        report.readings.iter().filter(|r| !r.passed).count(),
+        report.readings_failed(),
         report.readings.len(),
         failures.join("\n"),
         summary.join("\n"),
@@ -1004,6 +1007,203 @@ fn a_differing_identity_is_printed_as_a_note_and_is_not_a_verdict_failure() {
     assert!(
         !stdout.contains("FAIL the baseline was recorded from a different writer build"),
         "another engine's identity is not a verdict failure: {stdout}"
+    );
+}
+
+#[test]
+fn a_case_that_draws_with_the_machine_s_faces_is_not_compared_under_another_set() {
+    // A picture is only comparable under the face set it was drawn with. A baseline recorded under
+    // another set leaves the case that declares itself machine-dependent unjudged — neither a pass
+    // nor a failure, with the reason — and every other case judged. A baseline whose set is this
+    // machine's judges that case too, whatever its transcript then turns out to be.
+    let run = shared_crate_run();
+    let mut baseline = Baseline::load(&Baseline::default_path())
+        .expect("the baseline is recorded before the gate is used");
+    baseline.faces = "another machine's set".to_string();
+    let report = run.report(&baseline);
+    let verdict = |slug: &str| {
+        report
+            .verdicts
+            .iter()
+            .find(|verdict| verdict.key.slug() == slug)
+            .unwrap_or_else(|| panic!("the corpus holds {slug}"))
+    };
+    match &verdict("pdf/create@machine_faces").judgement {
+        Judgement::Unjudged(why) => {
+            assert!(why.contains("face set"), "the reason names the set: {why}");
+            assert!(
+                why.contains("another machine's set"),
+                "the reason states the recorded set: {why}"
+            );
+        }
+        other => panic!("a case drawn with the machine's faces is not compared: {other:?}"),
+    }
+    assert_eq!(
+        verdict("pdf/create@carried_face_and_astral").judgement,
+        Judgement::Judged,
+        "a case that draws only with the carried set is judged under any face set"
+    );
+
+    // A baseline stating this machine's own set: the case is judged rather than skipped, so the
+    // declaration cannot quietly excuse a case on the machine the record was taken on.
+    baseline.faces = document_engine::render::Faces::writer().digest();
+    let report = run.report(&baseline);
+    assert_eq!(
+        report
+            .verdicts
+            .iter()
+            .find(|verdict| verdict.key.slug() == "pdf/create@machine_faces")
+            .map(|verdict| verdict.judgement.clone()),
+        Some(Judgement::Judged),
+        "a baseline recorded under this machine's faces judges the case"
+    );
+}
+
+#[test]
+fn a_reading_whose_page_picture_was_drawn_with_the_machine_s_faces_is_not_compared_under_another_set()
+ {
+    // A reading whose page picture was rasterised names the families it was drawn in, and a picture
+    // is only comparable under the face set it was drawn with: a baseline recorded under another set
+    // leaves that reading unjudged — neither a pass nor a failure, with the reason — while the same
+    // reading under a baseline that states this machine's set is judged on its content. A reading
+    // that names no family holds the document's own pictures, so no set decides it.
+    let mut reading = common::reading_sample();
+    let Reading::Text { faces, .. } = &mut reading.reading else {
+        panic!("the sample is a text reading");
+    };
+    *faces = vec!["Noto Sans".to_string()];
+    let document = reading.document.clone();
+    // One fabricated case beside the reading, recorded from the answers the run gives: the report
+    // then has a judged case, so its aggregate says whether the reading decided the run rather than
+    // reporting that the run judged nothing at all.
+    let key = Key::new(Family::Docx, "create", Some("faces"));
+    let case = CaseTranscript {
+        status: crate::transcript::Status::Produced,
+        class: None,
+        reason: None,
+        notes: Vec::new(),
+        missing: Vec::new(),
+        placeholders: None,
+        unsupported: Vec::new(),
+        losses: Vec::new(),
+        outputs: BTreeMap::new(),
+    };
+    let run = |reading: &ReadingTranscript| Run {
+        writer: EngineIdentity::default(),
+        reader: EngineIdentity::default(),
+        outcomes: vec![CaseOutcome {
+            key: key.clone(),
+            transcript: Some(case.clone()),
+            problem: None,
+            judgement: Judgement::Judged,
+        }],
+        readings: vec![ReadingOutcome {
+            document: document.clone(),
+            transcript: Some(reading.clone()),
+            problem: None,
+        }],
+        cut_short: None,
+    };
+    // The record the run is compared with, under the face set it states.
+    let record = |reading: &ReadingTranscript, faces: &str| Baseline {
+        note: String::new(),
+        recorded_at_unix: 0,
+        writer: EngineIdentity::default(),
+        reader: EngineIdentity::default(),
+        faces: faces.to_string(),
+        cases: BTreeMap::from([(key.slug(), case.clone())]),
+        readings: BTreeMap::from([(document.clone(), reading.clone())]),
+    };
+
+    // A baseline stating this machine's own set: the reading is judged on its content, and passes.
+    let report = run(&reading).report(&record(
+        &reading,
+        &document_engine::render::Faces::writer().digest(),
+    ));
+    let verdict = &report.readings[0];
+    assert!(verdict.passed, "{:?}", verdict.problems);
+    assert!(
+        verdict.unjudged.is_none(),
+        "the face set is the recorded one, so the reading is compared"
+    );
+    assert_eq!(
+        (report.readings_judged(), report.readings_unjudged()),
+        (1, 0)
+    );
+    assert!(
+        report.passed(),
+        "a reading judged under its own set is a pass"
+    );
+
+    // A baseline recorded under another set: the reading is reported as not compared, with a reason
+    // naming the faces this machine drew with and the set the baseline states, and the report is
+    // still a pass — a reading nobody could compare is neither a pass nor a failure.
+    let report = run(&reading).report(&record(&reading, "another machine's set"));
+    let verdict = &report.readings[0];
+    assert!(
+        !verdict.passed,
+        "a reading that was not compared is not a pass"
+    );
+    assert_eq!(
+        (
+            report.readings_judged(),
+            report.readings_unjudged(),
+            report.readings_failed()
+        ),
+        (0, 1, 0),
+        "an unjudged reading is counted apart from the judged and the failed"
+    );
+    let why = verdict
+        .unjudged
+        .clone()
+        .expect("the reading is reported as not compared");
+    assert!(
+        why.contains("Noto Sans"),
+        "the reason names the faces the picture was drawn in: {why}"
+    );
+    assert!(
+        why.contains("another machine's set"),
+        "the reason states the set the baseline records: {why}"
+    );
+    assert_eq!(
+        verdict.lines(false),
+        vec![format!("SKIP reading {document} — {why}")],
+        "a reading that was not compared is printed as the writer's skips are"
+    );
+    assert!(
+        report.passed(),
+        "a reading nobody could compare must not fail the run"
+    );
+
+    // A reading that names no family holds the document's own pictures: it is judged under any set.
+    let mut own_pictures = reading.clone();
+    let Reading::Text { faces, .. } = &mut own_pictures.reading else {
+        panic!("the sample is a text reading");
+    };
+    faces.clear();
+    let report = run(&own_pictures).report(&record(&own_pictures, "another machine's set"));
+    assert!(
+        report.readings[0].passed && report.readings[0].unjudged.is_none(),
+        "a reading of the document's own pictures is machine-independent"
+    );
+
+    // The families are not compared even under the record's own set: they are the evidence the
+    // decision above reads, not the document's content, and a product reader that records none
+    // differs there on every reading whose page it rasterised. The picture's own digest is compared,
+    // so a picture that changed is still reported.
+    let mut other_families = reading.clone();
+    let Reading::Text { faces, .. } = &mut other_families.reading else {
+        panic!("the sample is a text reading");
+    };
+    *faces = vec!["Another Sans".to_string()];
+    let report = run(&reading).report(&record(
+        &other_families,
+        &document_engine::render::Faces::writer().digest(),
+    ));
+    assert!(
+        report.readings[0].passed,
+        "the families a picture was drawn in are not compared: {:?}",
+        report.readings[0].problems
     );
 }
 

@@ -68,6 +68,7 @@ impl Alter {
             unshown,
             all_page_text_lost,
             page_text,
+            ..
         } = &mut transcript.reading
         else {
             panic!("the sample is a text reading");

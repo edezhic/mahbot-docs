@@ -65,6 +65,12 @@ impl Reader for ReferenceReader {
                 unshown: unshown.lines(),
                 all_page_text_lost,
                 page_text,
+                // The product's own answer records no family for the page pictures it draws, so the
+                // adapter states none. The families are the evidence the comparability decision reads
+                // — a reading that names one is compared only under the set it was drawn with — and
+                // they are not part of what a reading is compared on, so stating none changes no
+                // verdict.
+                faces: Vec::new(),
             },
             crate::document::DocOutcome::Unreadable { reason } => Reading::Unreadable { reason },
             crate::document::DocOutcome::Unsupported => Reading::Unsupported,

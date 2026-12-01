@@ -282,6 +282,138 @@ fn every_corpus_operation_and_edit_is_in_the_engines_closed_set() {
     );
 }
 
+/// Every font program the crate carries is pinned by digest: the set of programs under `assets/` is
+/// exactly the set [`Faces::carried`] reads — one digest per carried program, NotoSans and the eight
+/// beside it — so a program added, removed or replaced fails here rather than shipping unpinned. The
+/// scan takes every container extension the crate can carry, so a program cannot slip past by naming
+/// another one.
+#[test]
+fn every_carried_font_program_is_pinned() {
+    use document_engine::render::Faces;
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let faces = Faces::carried();
+    let carried: BTreeSet<String> = (0..faces.names().len())
+        .map(|index| faces.face_digest(index))
+        .collect();
+    let mut programs = Vec::new();
+    programs_under(&root.join("assets"), &mut programs);
+    let on_disk: BTreeSet<String> = programs
+        .iter()
+        .map(|path| {
+            let bytes = std::fs::read(path)
+                .unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()));
+            sha256(&bytes)
+        })
+        .collect();
+    assert_eq!(
+        on_disk, carried,
+        "the programs under assets/ are not exactly the set the crate carries"
+    );
+}
+
+/// Every font program the crate carries states the licence it is conveyed under: a program added
+/// without a notice fails here rather than shipping unlicensed.
+#[test]
+fn every_carried_font_program_states_its_licence() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
+    let mut programs = Vec::new();
+    programs_under(&root, &mut programs);
+    for path in &programs {
+        let program = path
+            .strip_prefix(&root)
+            .expect("a program under assets")
+            .to_string_lossy()
+            .into_owned();
+        let notice = crate::notices::FONT_PROGRAMS
+            .iter()
+            .find(|(name, _)| *name == program)
+            .map(|(_, notice)| *notice)
+            .unwrap_or_else(|| panic!("the font program `{program}` has no licence entry"));
+        assert!(
+            path.with_file_name(notice).exists(),
+            "the notice `{notice}` beside `{program}` is missing"
+        );
+        assert!(
+            crate::notices::FONT_NOTICES.contains(&notice),
+            "the notice `{notice}` is not one the identity excludes"
+        );
+    }
+    for (program, _) in crate::notices::FONT_PROGRAMS {
+        assert!(
+            programs.iter().any(|path| path
+                .strip_prefix(&root)
+                .is_ok_and(|relative| relative == Path::new(program))),
+            "the notices name `{program}`, and the crate does not carry it"
+        );
+    }
+}
+
+/// Every font program under `directory`, recursively: a program is a file with one of the container
+/// extensions the crate can carry, so one added under another of them is scanned, licensed and pinned
+/// like every other rather than passing the two checks silently.
+fn programs_under(directory: &Path, found: &mut Vec<std::path::PathBuf>) {
+    /// The extensions a font program can be carried in: the two single-face containers and the two
+    /// collections that hold several faces.
+    const CONTAINERS: [&str; 4] = ["ttf", "otf", "ttc", "otc"];
+    let Ok(entries) = std::fs::read_dir(directory) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            programs_under(&path, found);
+        } else if path
+            .extension()
+            .and_then(std::ffi::OsStr::to_str)
+            .is_some_and(|extension| CONTAINERS.contains(&extension))
+        {
+            found.push(path);
+        }
+    }
+}
+
+/// The scan behind the two checks takes every container extension, so a program cannot be added in
+/// one the scan does not know and pass unlicensed and unpinned.
+#[test]
+fn the_font_program_scan_takes_every_container_the_crate_can_carry() {
+    let area = tempfile::TempDir::new().expect("a temporary directory");
+    let nested = area.path().join("fonts");
+    std::fs::create_dir_all(&nested).expect("a font directory");
+    for name in [
+        "a.ttf",
+        "b.otf",
+        "c.ttc",
+        "d.otc",
+        "a-licence.txt",
+        "e.ttf.bak",
+        "no-extension",
+    ] {
+        std::fs::write(nested.join(name), b"program").expect("a file");
+    }
+    let mut found = Vec::new();
+    programs_under(area.path(), &mut found);
+    let names: BTreeSet<String> = found
+        .iter()
+        .map(|path| {
+            path.file_name()
+                .expect("a program has a name")
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    assert_eq!(
+        names,
+        BTreeSet::from([
+            "a.ttf".to_string(),
+            "b.otf".to_string(),
+            "c.ttc".to_string(),
+            "d.otc".to_string(),
+        ]),
+        "the scan takes every container the crate can carry and nothing else"
+    );
+}
+
 /// The SHA-256 of `bytes`, as the crate reports an artifact's content.
 fn sha256(bytes: &[u8]) -> String {
     use sha2::Digest as _;

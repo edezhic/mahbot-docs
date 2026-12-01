@@ -8,14 +8,13 @@
 //! producer the caller supplies: the in-memory rasteriser for the Office arms, the file's own
 //! renderer for a PDF, so both are held to the same byte budget.
 
+use crate::font::set::{Event, Style};
 use crate::operation::Failure;
 use crate::reading::Picture;
 use crate::unshown::UnshownKind;
 use crate::vocabulary::{Family, vocabulary};
 
-use super::{
-    Item, Laid, Page, Rendered, RenderedPage, faces_of, lines_of, mark_value, pictures_of,
-};
+use super::{Item, Laid, Page, Rendered, RenderedPage, lines_of, mark_value, pictures_of};
 
 /// One page's picture, as the producer answered it.
 pub(crate) enum PagePicture {
@@ -112,7 +111,7 @@ fn gaps(page: &mut Page) {
             "render_scaled_away",
             &[
                 ("count", &scaled.len().to_string()),
-                ("s", if scaled.len() == 1 { "" } else { "s" }),
+                ("s", crate::support::plural(scaled.len())),
                 ("runs", &crate::support::one_line(scaled.join(", "))),
             ],
         ));
@@ -124,7 +123,22 @@ fn gaps(page: &mut Page) {
             "render_past_edge",
             &[
                 ("count", &past.to_string()),
-                ("s", if past == 1 { "" } else { "s" }),
+                ("s", crate::support::plural(past)),
+            ],
+        ));
+    }
+}
+
+/// State the faces a page's text drew in past the bound a page may draw in: a face past it is not
+/// drawn, so its text is a gap the page names rather than a loss nobody mentions.
+fn faces_past(page: &mut Page) {
+    let past = page.faces_past();
+    if past > 0 {
+        page.state(vocabulary().marks.format(
+            "render_faces_truncated",
+            &[
+                ("count", &past.to_string()),
+                ("max", &vocabulary().render.faces_per_page_max.to_string()),
             ],
         ));
     }
@@ -167,6 +181,7 @@ pub(crate) fn finish(
     for page in &mut pages {
         drop_undrawable(page);
         gaps(page);
+        faces_past(page);
     }
     let max = page_max();
     // Two different faults, two different sentences: a page of no size at all is one the document
@@ -215,6 +230,7 @@ pub(crate) fn finish(
     let Drawn {
         mut pictures,
         unsupported,
+        notes: drawn_notes,
     } = match draw(&mut pages, fit) {
         Ok(drawn) => drawn,
         Err(failure) => return Rendered::Refused(failure),
@@ -228,11 +244,14 @@ pub(crate) fn finish(
     // A page's own notes are the document's, once each: a note states what the page drew where the
     // document stated it differently, and the document states it once however many pages met it.
     let defaulted: usize = pages.iter().map(Page::defaulted).sum();
+    let (unsupported, more) = unsupported.capped();
     let mut seen_notes = std::collections::BTreeSet::new();
     let notes: Vec<String> = notes
         .into_iter()
+        .chain(drawn_notes)
         .chain(face_notes(&pages))
         .chain(page_defaulted(defaulted))
+        .chain(more)
         .chain(pages.iter().flat_map(|page| page.notes.iter().cloned()))
         .filter(|line| seen_notes.insert(line.clone()))
         .collect();
@@ -253,6 +272,37 @@ pub(crate) fn finish(
     }
 }
 
+/// The characters no face drew, and how many more there were than the answer names.
+///
+/// A document may hold more of them than a report should print — a hostile `/ToUnicode` map can name
+/// a million — so the list is capped at `report_names_max` and the rest is a count in the document's
+/// notes. Both producers collect through [`crate::font::unicode::Undrawn`], which stops listing at the
+/// same bound and counts distinct characters from its own bitmap, so no list of a file's own making is
+/// ever held whole. `listed` is in the order the characters were met.
+pub(crate) struct Unsupported {
+    pub(crate) listed: Vec<String>,
+    pub(crate) beyond: usize,
+}
+
+impl Unsupported {
+    /// The characters the answer names, and the line stating how many it does not.
+    fn capped(self) -> (Vec<String>, Option<String>) {
+        let max = vocabulary().render.report_names_max;
+        let (listed, rest) = crate::support::capped(self.listed, max);
+        let beyond = self.beyond + rest.len();
+        let more = (beyond > 0).then(|| {
+            vocabulary().marks.format(
+                "render_unsupported_more",
+                &[
+                    ("count", &beyond.to_string()),
+                    ("s", crate::support::plural(beyond)),
+                ],
+            )
+        });
+        (listed, more)
+    }
+}
+
 /// The one note a document whose pages drew a placeholder in a default area states: the page drew
 /// what the document stated, so it is not a loss, but where it stood is not what the document said.
 fn page_defaulted(count: usize) -> Option<String> {
@@ -261,47 +311,91 @@ fn page_defaulted(count: usize) -> Option<String> {
             "render_placeholder_default",
             &[
                 ("count", &count.to_string()),
-                ("s", if count == 1 { "" } else { "s" }),
+                ("s", crate::support::plural(count)),
             ],
         )
     })
 }
 
-/// What the document says about the faces it is drawn in: the crate's own face when it names none,
-/// and one line for each face it names, which the page draws in the crate's face instead.
+/// What the pages say about the faces they were drawn in: one line per event the choice of a face
+/// raised, in the order the pages met them.
+///
+/// The events are the face choice's own statement — the default that drew a run, the family a named
+/// face was substituted by, the face a script's text went to, a weight or a lean that was drawn
+/// rather than selected, a face that states no layout for a script, a face that could not be read,
+/// and a character a face carries only as a picture — and each one is printed through its mark, so a
+/// reader learns what was done rather than what was asked for. Nothing here is a loss: what a page
+/// could not draw is in its own report.
 fn face_notes(pages: &[Page]) -> Vec<String> {
-    let mut named: Vec<&str> = pages
-        .iter()
-        .flat_map(|page| page.named_faces.iter().map(String::as_str))
-        .collect();
-    named.sort_unstable();
-    named.dedup();
-    let any_text = pages.iter().any(|page| {
-        page.items
-            .iter()
-            .any(|item| matches!(item, super::Item::Text(_)))
-    });
     let mut notes = Vec::new();
-    if named.is_empty() && any_text {
-        notes.push(crate::support::mark("render_face_default").to_string());
-    }
-    for face in named {
-        notes.push(
-            vocabulary()
-                .marks
-                .format("render_face_substituted", &[("face", face)]),
-        );
+    for event in pages.iter().flat_map(|page| page.events.iter()) {
+        notes.push(event_note(event));
     }
     notes
 }
 
-/// What a page producer answered: one picture per page it drew, and the characters the pages draw
-/// that the carried face has no glyph for.
+/// The sentence one event of the face choice prints.
+///
+/// Every value in it is the document's own text — a family it names, a face's own name, a character,
+/// a reason read from a file — so each is flattened before it joins a line: a newline inside a name
+/// must not forge a line of the answer.
+fn event_note(event: &Event) -> String {
+    let marks = &vocabulary().marks;
+    let flat = |value: &str| crate::support::one_line(value.to_string());
+    match event {
+        Event::Default { drawn } => marks.format("render_face_default", &[("drawn", &flat(drawn))]),
+        Event::Substituted { named, drawn } => marks.format(
+            "render_face_substituted",
+            &[("named", &flat(named)), ("drawn", &flat(drawn))],
+        ),
+        Event::Absent { named } => marks.format("render_face_absent", &[("named", &flat(named))]),
+        Event::Script { script, drawn } => marks.format(
+            "render_face_script",
+            &[("script", &flat(script)), ("drawn", &flat(drawn))],
+        ),
+        Event::Synthesised { face, style } => {
+            let mark = match style {
+                Style::Bold => "render_face_synthetic_bold",
+                Style::Italic => "render_face_synthetic_italic",
+            };
+            marks.format(mark, &[("face", &flat(face))])
+        }
+        Event::Unshaped { face, script } => marks.format(
+            "render_face_unshaped",
+            &[("face", &flat(face)), ("script", &flat(script))],
+        ),
+        Event::Untrusted { name, form } => marks.format(
+            "render_face_untrusted",
+            &[("name", &flat(name)), ("form", &flat(form))],
+        ),
+        Event::NoOutline { face, character } => marks.format(
+            "render_face_no_outline",
+            &[
+                ("face", &flat(face)),
+                ("character", &flat(&character.to_string())),
+            ],
+        ),
+        Event::CutShort { face } => {
+            marks.format("render_shape_cut_short", &[("face", &flat(face))])
+        }
+        Event::Unembedded { face, reason } => marks.format(
+            "render_face_unembedded",
+            &[("face", &flat(face)), ("reason", &flat(reason))],
+        ),
+    }
+}
+
+/// What a page producer answered: one picture per page it drew, the characters the pages draw that
+/// no face the set holds has a glyph for, and the notes its own drawing raised.
 pub(crate) struct Drawn {
     /// One answer per page the budget afforded, in order.
     pub(crate) pictures: Vec<PagePicture>,
-    /// The characters no glyph covers, in the order the pages met them.
-    pub(crate) unsupported: Vec<String>,
+    /// The characters no glyph covers, once each: in the order the runs met them, and in code-point
+    /// order within one run.
+    pub(crate) unsupported: Unsupported,
+    /// What the producer did that the document's notes must say — for the PDF arm, the faces the file
+    /// stated and did not embed and the set supplied. Already one line per fact.
+    pub(crate) notes: Vec<String>,
 }
 
 /// One page's answer: its picture or the reason it has none, and the description the comparison
@@ -344,7 +438,7 @@ fn rendered_page(page_number: usize, page: &Page, picture: PagePicture) -> Rende
         picture,
         lines: lines_of(&page.items),
         pictures: pictures_of(&page.items),
-        faces: faces_of(&page.items),
+        faces: page.faces.clone(),
         unshown,
     }
 }

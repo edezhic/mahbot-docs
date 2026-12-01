@@ -1806,6 +1806,116 @@ pub const LINKED_VIDEO_DOCX: Document = Document {
     build: build::docx_linked_video,
 };
 
+/// A Word document whose one paragraph is Arabic and states itself right-to-left.
+pub const DOCX_ARABIC: Document = Document {
+    name: "arabic.docx",
+    build: build::docx_arabic,
+};
+
+/// A Word document whose one paragraph is Hebrew, which states no direction of its own.
+pub const DOCX_HEBREW: Document = Document {
+    name: "hebrew.docx",
+    build: build::docx_hebrew,
+};
+
+/// A Word document whose one paragraph mixes Latin and Hebrew.
+pub const DOCX_MIXED_DIRECTION: Document = Document {
+    name: "mixed-direction.docx",
+    build: build::docx_mixed_direction,
+};
+
+/// A Word document whose Chinese sentence has no spaces in it and whose face the package embeds.
+pub const DOCX_CHINESE: Document = Document {
+    name: "chinese.docx",
+    build: build::docx_chinese,
+};
+
+/// A Word document whose Thai word is longer than its column and whose script needs a dictionary the
+/// engine has not.
+pub const DOCX_THAI: Document = Document {
+    name: "thai.docx",
+    build: build::docx_thai,
+};
+
+/// A Word document whose Devanagari syllable is drawn by the face the package embeds.
+pub const DOCX_DEVANAGARI: Document = Document {
+    name: "devanagari.docx",
+    build: build::docx_devanagari,
+};
+
+/// A Word document whose combining mark is placed at the face's own anchor.
+pub const DOCX_COMBINING_MARK: Document = Document {
+    name: "combining-mark.docx",
+    build: build::docx_combining_mark,
+};
+
+/// One Arabic word, stated right-to-left and drawn by the face the package embeds: its letters take
+/// the face's joined forms.
+pub const DOCX_ARABIC_WORD: Document = Document {
+    name: "arabic-word.docx",
+    build: build::docx_arabic_word,
+};
+/// The same word in the same face's glyphs, drawn apart because the face states no joining table:
+/// the picture the joined one is measured against.
+pub const DOCX_ARABIC_UNJOINED: Document = Document {
+    name: "arabic-unjoined.docx",
+    build: build::docx_arabic_unjoined,
+};
+/// The combining-mark document's face with no mark table: the mark is drawn beside its base.
+pub const DOCX_COMBINING_MARK_UNANCHORED: Document = Document {
+    name: "combining-mark-unanchored.docx",
+    build: build::docx_combining_mark_unanchored,
+};
+/// A Word document whose own face the package carries, obfuscated with the key it states.
+pub const DOCX_EMBEDDED_FACE: Document = Document {
+    name: "embedded-face.docx",
+    build: build::docx_embedded_face,
+};
+
+/// A Word document whose embedded font member is not a font at all.
+pub const DOCX_UNREADABLE_FACE: Document = Document {
+    name: "unreadable-face.docx",
+    build: build::docx_unreadable_face,
+};
+
+/// A Word document whose embedded face states no units to the em.
+pub const DOCX_ZERO_EM: Document = Document {
+    name: "zero-em.docx",
+    build: build::docx_zero_em,
+};
+
+/// A Word document whose embedded face draws with CFF outlines, which the page embeds as a bare CFF
+/// program under `/FontFile3`.
+pub const DOCX_CFF_FACE: Document = Document {
+    name: "cff-face.docx",
+    build: build::docx_cff_face,
+};
+
+/// A Word document whose run states italic, which no carried family states a member for.
+pub const DOCX_ITALIC: Document = Document {
+    name: "italic.docx",
+    build: build::docx_italic,
+};
+
+/// A Word document whose combining mark is a glyph the embedded face maps and cannot draw.
+pub const DOCX_NO_OUTLINE: Document = Document {
+    name: "no-outline.docx",
+    build: build::docx_no_outline,
+};
+
+/// A Word document whose Arabic run is drawn by a face that states no Arabic layout.
+pub const DOCX_UNSHAPED_ARABIC: Document = Document {
+    name: "unshaped-arabic.docx",
+    build: build::docx_unshaped_arabic,
+};
+
+/// A Word document whose run names the Latin face for an Arabic line: the line stands on the Arabic
+/// face's height, which the run does not name.
+pub const DOCX_LINE_FACE: Document = Document {
+    name: "line-face.docx",
+    build: build::docx_line_face,
+};
+
 /// The documents the renderer's own tests render and no recorded reading names: the shapes a render
 /// reports — a loss, a header or footer kind the section references none for, a note about the page's
 /// own size — that no reading corpus document carries. They are kept out of the reader's list so the
@@ -1816,6 +1926,24 @@ pub fn render_documents() -> Vec<Document> {
         DOCX_JUSTIFIED,
         DOCX_GIANT_FONT,
         DOCX_MANY_TABS,
+        DOCX_ARABIC,
+        DOCX_HEBREW,
+        DOCX_MIXED_DIRECTION,
+        DOCX_CHINESE,
+        DOCX_THAI,
+        DOCX_DEVANAGARI,
+        DOCX_COMBINING_MARK,
+        DOCX_COMBINING_MARK_UNANCHORED,
+        DOCX_ARABIC_WORD,
+        DOCX_ARABIC_UNJOINED,
+        DOCX_EMBEDDED_FACE,
+        DOCX_UNREADABLE_FACE,
+        DOCX_ZERO_EM,
+        DOCX_UNSHAPED_ARABIC,
+        DOCX_LINE_FACE,
+        DOCX_CFF_FACE,
+        DOCX_ITALIC,
+        DOCX_NO_OUTLINE,
         XLSX_ABSURD_MARGINS,
         MEDIA_XLSX,
         WIDE_XLSX,

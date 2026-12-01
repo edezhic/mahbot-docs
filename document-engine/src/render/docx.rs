@@ -2,12 +2,13 @@
 //!
 //! A Word document is laid out from the package's own parts: `word/document.xml` states the body's
 //! blocks and the section's geometry, `word/styles.xml` and `word/numbering.xml` state what a
-//! paragraph and a run inherit, and the relationships list names the header, the footer, the
-//! footnotes and the pictures the body draws. Nothing outside the package is consulted: text is
-//! measured in the face the crate carries ([`page::width`]), the same face the page is drawn in, so
-//! a run's placement, its line's breaking and the gap between two runs are measured on the glyphs
-//! that are drawn, and one document lays out to the same lines on every machine. The writer's
-//! frozen width tables are its own page-count estimate and are not consulted here.
+//! paragraph and a run inherit, the relationships list names the header, the footer, the footnotes
+//! and the pictures the body draws, and `word/theme/theme1.xml` states the faces a theme reference
+//! resolves to. Nothing outside the package is consulted: every run is measured and drawn with the
+//! faces the set the arm was handed holds, which is the caller's set plus the faces the document
+//! embeds, so a run's placement, its line's breaking and the gap between two runs are measured on
+//! the glyphs that are drawn. The writer's frozen width tables are its own page-count estimate and
+//! are not consulted here.
 //!
 //! # What it lays out
 //!
@@ -36,9 +37,21 @@
 //!   many it stated: the flow does not balance text across columns.
 //! * A document stating more than one section is drawn on the last one — the section the body ends
 //!   with — and the notes say how many sections it stated.
-//! * A document's own face is substituted by the crate's, and the notes name each face it named.
-//!   Where the substitution moves a line break compared with the outside suite, the comparison
-//!   names the divergence rather than this arm borrowing another face's metrics.
+//! * A run is drawn in the face the document embeds for it, else the face it names for the run's
+//!   slot, else a face the set holds that can draw it, and the notes say which of those happened —
+//!   `src/font/set.rs` states the order, and what each step leaves undrawn. Where that moves a line
+//!   break compared with the outside suite, the comparison names the divergence rather than this arm
+//!   borrowing another face's metrics.
+//! * A word that does not fit on the line it stands on is broken at the last opportunity that fits
+//!   — after a zero-width space, after a dash, and between Chinese and Japanese characters — so a
+//!   sentence with no spaces in it is laid out rather than left running off the page. A word of a
+//!   script whose boundaries need a dictionary this engine has not is drawn as it stands and the
+//!   page says so once.
+//! * A paragraph the document states right-to-left, or one whose first strong character is, is
+//!   drawn right to left: its runs are placed from the column's right edge and each run's own
+//!   characters are ordered by the face that shaped them. A paragraph it states left-to-right with
+//!   `w:bidi w:val="0"` is drawn left to right however its characters read, because that is what the
+//!   document states.
 //! * A footnote's text is drawn in the space below the body's last line and never reflows the body:
 //!   a page whose notes would not fit under it still draws them, overlapping the body, rather than
 //!   being laid out again. A created document's one note is far shorter than the space it has.
@@ -63,6 +76,9 @@
 
 use std::collections::{BTreeMap, HashMap};
 
+use crate::font::order::{self, Direction};
+use crate::font::set::{Embedded, Faces, Metrics, Named, Run};
+use crate::font::unicode::Slot;
 use crate::operation::Failure;
 use crate::unshown::UnshownKind;
 use crate::vocabulary::vocabulary;
@@ -72,6 +88,7 @@ use crate::writing::docx::layout::text::{Font, tab_stop};
 use super::frame::{Holds, Media, Stated};
 use super::package::Package;
 use super::page::{self, ROTATION_UNITS};
+use super::theme::{self, Theme};
 use super::xml::{Node, TreeError, tree};
 use super::{Item, Laid, Page, Rule, Text, parsed};
 
@@ -82,7 +99,12 @@ use super::{Item, Laid, Page, Rule, Text, parsed};
 /// The package holds no readable `word/document.xml`. That is the caller's to fix and is refused with
 /// the vocabulary's own sentence; a page past the size bound is refused by the finishing pass every
 /// family shares.
-pub(crate) fn render(parts: &[(String, Vec<u8>)]) -> Result<Laid, Failure> {
+#[expect(
+    clippy::too_many_lines,
+    reason = "one document's whole layout: the faces it embeds, the theme its runs resolve through, \
+              the body's blocks and the report of what was not drawn"
+)]
+pub(crate) fn render(parts: &[(String, Vec<u8>)], faces: &Faces) -> Result<Laid, Failure> {
     let package = Package::new(parts);
     let document = match package.part("word/document.xml").map(tree) {
         Some(Ok(document)) => document,
@@ -103,6 +125,11 @@ pub(crate) fn render(parts: &[(String, Vec<u8>)]) -> Result<Laid, Failure> {
         return Ok(Laid::default());
     };
     let styles = Styles::read(&package);
+    // The faces the document embeds outrank everything the caller's set holds. The pages' glyphs and
+    // face ids are recorded against this set, so it is the one the drawing half is handed.
+    let faces = faces.with_document(embedded(&package));
+    let faces = &faces;
+    let ideographs = ideographs(&package);
     // The media parts an object's preview names, from the package's own statement before any page is
     // laid out: an object is one loss where the census counts the object's own part, so its preview
     // is not also a drawing, whether or not a page draws the part that holds it. An object states
@@ -145,7 +172,7 @@ pub(crate) fn render(parts: &[(String, Vec<u8>)]) -> Result<Laid, Failure> {
     };
     let footnotes = read_footnotes(&package, &styles);
 
-    let mut layout = Layout::new(&styles, &package, section);
+    let mut layout = Layout::new(&styles, &package, section, faces, ideographs);
     layout.open();
     layout.blocks(&blocks, section.column());
     layout.close();
@@ -200,10 +227,79 @@ pub(crate) fn render(parts: &[(String, Vec<u8>)]) -> Result<Laid, Failure> {
         unshown.push(line);
     }
     Ok(Laid {
+        faces: Some(faces.clone()),
         pages: layout.pages,
         unshown,
         notes,
     })
+}
+
+// ── the faces the document states ─────────────────────────────────────────────────────────────
+
+/// The faces a Word package embeds: `word/fontTable.xml` names each family and, beside it, the
+/// relationship of each member the package carries under `word/fonts/`.
+///
+/// A member's bytes are the package's, obfuscated with the key the font entry states: the first
+/// thirty-two bytes are XORed with that key, and the rest stand as they are. The deobfuscated bytes
+/// are tried first and the bytes as the package holds them second, because a package that states a
+/// key it did not use must still draw; a member that is neither is held as an unreadable face, which
+/// the answer names.
+fn embedded(package: &Package<'_>) -> Vec<Embedded> {
+    const MEMBERS: [(&str, bool, bool); 4] = [
+        ("w:embedRegular", false, false),
+        ("w:embedBold", true, false),
+        ("w:embedItalic", false, true),
+        ("w:embedBoldItalic", true, true),
+    ];
+    let Some(table) = package.tree("word/fontTable.xml") else {
+        return Vec::new();
+    };
+    let relationships = package.targets("word/fontTable.xml");
+    let mut faces = Vec::new();
+    for font in table.children_named("w:font") {
+        let Some(family) = font.attribute("w:name").filter(|name| !name.is_empty()) else {
+            continue;
+        };
+        for (element, bold, italic) in MEMBERS {
+            let Some(member) = font.child(element) else {
+                continue;
+            };
+            let Some(bytes) = member
+                .attribute("r:id")
+                .and_then(|id| relationships.get(id))
+                .and_then(|part| package.part(part))
+            else {
+                continue;
+            };
+            let key = member.attribute("w:fontKey").and_then(super::package::guid);
+            let bytes =
+                super::package::face_bytes(bytes, key, crate::font::FaceFile::deobfuscate, false);
+            faces.push(Embedded {
+                family: family.to_owned(),
+                bold,
+                italic,
+                bytes,
+            });
+        }
+    }
+    faces
+}
+
+/// Whether the document breaks between Chinese and Japanese characters: its compatibility mode,
+/// from `word/settings.xml`, is at or past Word 2010's. A document that states none is a modern one,
+/// and Word breaks between ideographs in it.
+fn ideographs(package: &Package<'_>) -> bool {
+    let Some(settings) = package.tree("word/settings.xml") else {
+        return true;
+    };
+    settings
+        .child("w:compat")
+        .into_iter()
+        .flat_map(|compat| compat.children_named("w:compatSetting"))
+        .find(|setting| setting.attribute("w:name") == Some("compatibilityMode"))
+        .and_then(|setting| setting.attribute("w:val"))
+        .and_then(|value| value.trim().parse::<u32>().ok())
+        .is_none_or(|mode| mode >= 14)
 }
 
 /// What a Word package states an embedded object by: the elements the arm reads a frame from —
@@ -477,11 +573,17 @@ impl Section {
 /// A run's own properties, before they are resolved against the styles.
 #[derive(Default, Clone)]
 struct RunStyle {
-    font: Option<String>,
+    /// The faces the run states, by slot, with each theme reference resolved through the theme.
+    named: Named,
     size: Option<f64>,
     bold: Option<bool>,
     italic: Option<bool>,
     colour: Option<page::Colour>,
+    /// What it states about kerning: `w:kern` names the smallest size it kerns at rather than a
+    /// switch, so the attribute's own value decides whether a run is kerned.
+    kerning: Option<Kern>,
+    /// Whether it states its ligatures on: `w:ligatures`, which states `none` to turn them off.
+    ligatures: Option<bool>,
 }
 
 /// A paragraph style's own properties, before they are resolved against the styles it is based on.
@@ -521,19 +623,24 @@ struct Styles {
     /// The room the default table style's cells take around their text.
     table_margins: CellMargins,
     numbering: Numbering,
+    /// The theme the document's runs resolve their face references through.
+    theme: Theme,
 }
 
 impl Styles {
     /// Read the style table and the numbering definitions a package states.
     fn read(package: &Package<'_>) -> Self {
-        let mut table = Self::default();
+        let mut table = Self {
+            theme: Theme::read(package, THEME_PART),
+            ..Self::default()
+        };
         if let Some(root) = package.tree("word/styles.xml") {
             if let Some(defaults) = root.child("w:docDefaults") {
                 if let Some(run) = defaults
                     .child("w:rPrDefault")
                     .and_then(|node| node.child("w:rPr"))
                 {
-                    table.default_run = read_run_style(run);
+                    table.default_run = read_run_style(run, &table.theme);
                 }
                 if let Some(paragraph) = defaults
                     .child("w:pPrDefault")
@@ -559,11 +666,17 @@ impl Styles {
                             .child("w:basedOn")
                             .and_then(|base| base.attribute("w:val"))
                             .map(str::to_string);
-                        read.run = style.child("w:rPr").map(read_run_style).unwrap_or_default();
+                        read.run = style
+                            .child("w:rPr")
+                            .map(|run| read_run_style(run, &table.theme))
+                            .unwrap_or_default();
                         table.paragraphs.insert(id.to_string(), read);
                     }
                     Some("character") => {
-                        let read = style.child("w:rPr").map(read_run_style).unwrap_or_default();
+                        let read = style
+                            .child("w:rPr")
+                            .map(|run| read_run_style(run, &table.theme))
+                            .unwrap_or_default();
                         table.runs.insert(id.to_string(), read);
                     }
                     Some("table") if matches!(style.attribute("w:default"), Some("1" | "true")) => {
@@ -648,6 +761,9 @@ impl Styles {
         if let Some(properties) = properties {
             apply(&read_paragraph_style(properties));
             format.alignment = alignment(properties);
+            format.bidi = properties
+                .child("w:bidi")
+                .map(|bidi| on(bidi.attribute("w:val")).unwrap_or(true));
         }
         if let Some(level) = level {
             format.indent_left = level.indent_left;
@@ -680,17 +796,47 @@ impl Styles {
             {
                 apply_run(&mut look, read);
             }
-            apply_run(&mut look, &read_run_style(properties));
+            apply_run(&mut look, &read_run_style(properties, &self.theme));
         }
         look
     }
 }
 
-/// The style and fill colour a run is drawn in. The style's face names what the document asks for,
-/// which the report states as a substitution; every page is drawn in the crate's own face.
+/// What a run states about kerning: `w:kern` names the smallest size it kerns at, in half-points,
+/// rather than a switch, so a run below that size is drawn unkerned however the attribute is set.
+#[derive(Clone, Copy)]
+enum Kern {
+    /// `w:kern w:val="0"`: the run is not kerned at all, whatever the style it inherits states.
+    Off,
+    /// The smallest size it kerns at, in points.
+    Above(f64),
+}
+
+impl Kern {
+    /// The smallest size a run is kerned at, or `None` when it is never kerned.
+    fn smallest(self) -> Option<f64> {
+        match self {
+            Self::Off => None,
+            Self::Above(size) => Some(size),
+        }
+    }
+}
+
+/// The style and fill colour a run is drawn in: its size, weight and slant, the faces it names by
+/// slot, its kerning and ligatures, and its colour.
 #[derive(Clone)]
 struct Look {
     font: Font,
+    /// The faces the document states for this run, by slot: the theme's own names where it states a
+    /// theme reference. A slot it states none for takes the run's Latin name, and a run that states
+    /// none at all is asked for the stated default.
+    named: Named,
+    /// The smallest size this look kerns at, in points, or `None` when the document states no
+    /// kerning for it: `w:kern` states a minimum rather than a switch, so a run below it is drawn
+    /// unkerned however the attribute is set.
+    kerning: Option<f64>,
+    /// Whether it states its ligatures on.
+    ligatures: bool,
     /// Its fill colour, each channel in `0.0..=1.0`.
     colour: page::Colour,
     /// How far above the line's baseline it stands, in points: a footnote's mark is raised.
@@ -701,16 +847,57 @@ impl Default for Look {
     fn default() -> Self {
         Self {
             font: Font::default(),
+            named: Named::default(),
+            kerning: None,
+            ligatures: false,
             colour: [0.0, 0.0, 0.0],
             rise_pt: 0.0,
         }
     }
 }
 
+impl Look {
+    /// What a run of `text` in this look asks the set for, in a paragraph running `direction`.
+    fn run<'a>(&'a self, text: &'a str, direction: Direction) -> Run<'a> {
+        Run {
+            text,
+            named: &self.named,
+            bold: self.font.bold,
+            italic: self.font.italic,
+            direction,
+            kerning: self.kerns(self.font.size()),
+            ligatures: self.ligatures,
+        }
+    }
+
+    /// Whether a run drawn at `size` is kerned: the document states the smallest size it kerns at,
+    /// and a run below that size is drawn unkerned.
+    fn kerns(&self, size: f64) -> bool {
+        self.kerning.is_some_and(|smallest| size >= smallest)
+    }
+
+    /// The width `text` is drawn at in this look, in points.
+    fn measure(&self, faces: &Faces, text: &str, direction: Direction) -> f64 {
+        faces.measure(&self.run(text, direction), self.font.size())
+    }
+}
+
 /// Apply one run style's properties over a look.
 fn apply_run(look: &mut Look, read: &RunStyle) {
-    if let Some(name) = &read.font {
-        look.font.name = Some(name.clone());
+    if read.named.latin.is_some() {
+        look.named.latin.clone_from(&read.named.latin);
+    }
+    if read.named.east_asian.is_some() {
+        look.named.east_asian.clone_from(&read.named.east_asian);
+    }
+    if read.named.complex.is_some() {
+        look.named.complex.clone_from(&read.named.complex);
+    }
+    if let Some(kerning) = read.kerning {
+        look.kerning = kerning.smallest();
+    }
+    if let Some(ligatures) = read.ligatures {
+        look.ligatures = ligatures;
     }
     if let Some(size) = read.size {
         look.font.size = Some(size);
@@ -726,17 +913,34 @@ fn apply_run(look: &mut Look, read: &RunStyle) {
     }
 }
 
-/// A run style's properties, from its `w:rPr`.
-fn read_run_style(properties: &Node) -> RunStyle {
+/// A run style's properties, from its `w:rPr`, with each face reference resolved through `theme`.
+fn read_run_style(properties: &Node, theme: &Theme) -> RunStyle {
+    let fonts = properties.child("w:rFonts");
     RunStyle {
-        font: properties
-            .child("w:rFonts")
-            .and_then(|fonts| {
-                fonts
-                    .attribute("w:ascii")
-                    .or_else(|| fonts.attribute("w:hAnsi"))
-            })
-            .map(str::to_string),
+        named: Named {
+            latin: face(fonts, "w:ascii", "w:asciiTheme", theme)
+                .or_else(|| face(fonts, "w:hAnsi", "w:hAnsiTheme", theme)),
+            east_asian: face(fonts, "w:eastAsia", "w:eastAsiaTheme", theme),
+            complex: face(fonts, "w:cs", "w:cstheme", theme),
+        },
+        kerning: properties
+            .child("w:kern")
+            .and_then(|kern| kern.attribute("w:val"))
+            .and_then(parsed)
+            .map(|half_points| {
+                if half_points == 0.0 {
+                    Kern::Off
+                } else {
+                    // The attribute states half-points, so the size it names is half its value.
+                    Kern::Above(half_points / 2.0)
+                }
+            }),
+        ligatures: properties.child("w:ligatures").map(|ligatures| {
+            !matches!(
+                ligatures.attribute("w:val"),
+                Some("none" | "0" | "false" | "off")
+            )
+        }),
         // A stated size is held to the largest page the vocabulary allows, as a stated row height
         // and column width are, so no size reaches the content stream that a page cannot hold.
         size: properties
@@ -756,6 +960,63 @@ fn read_run_style(properties: &Node) -> RunStyle {
                 .and_then(|colour| colour.attribute("w:val")),
         ),
     }
+}
+
+/// The face a run's `w:rFonts` states for one slot: the name it spells, or the theme's own typeface
+/// where it names the theme — by `w:asciiTheme="minorHAnsi"` on the element, or by the `+mn-lt` form
+/// a producer writes in the name itself. A reference the theme cannot resolve names no face.
+fn face(fonts: Option<&Node>, name: &str, themed: &str, theme: &Theme) -> Option<String> {
+    let fonts = fonts?;
+    if let Some(value) = fonts.attribute(themed).filter(|value| !value.is_empty()) {
+        return theme.resolve(value);
+    }
+    theme.resolve(fonts.attribute(name).filter(|value| !value.is_empty())?)
+}
+
+/// The part a Word package states its theme in: the font scheme its runs' references resolve through.
+const THEME_PART: &str = "word/theme/theme1.xml";
+
+/// The faces a run's text is drawn in: the run's own `w:rPr` resolved through the theme, with the
+/// theme's face for the run's script filling the slot the run left to the theme.
+///
+/// A Word run states `w:eastAsiaTheme="minorEastAsia"` for its Chinese text, and the theme names that
+/// face under `<a:font script="Hans" typeface="…"/>` rather than under `a:ea`, which a theme usually
+/// leaves empty. Reading the script entry is what makes such a run draw in the face its document
+/// names instead of in the Latin default.
+fn scripted_look(styles: &Styles, base: &Look, node: &Node) -> Look {
+    let mut look = styles.run_look(base, node.child("w:rPr"));
+    let properties = node.child("w:rPr");
+    let Some((slot, face)) = theme::scripted(&styles.theme, &run_text(node), |slot| {
+        themed_reference(properties, slot)
+    }) else {
+        return look;
+    };
+    theme::set_slot(&mut look.named, slot, face);
+    look
+}
+
+/// The characters a run states, which is what decides the script its theme's face is read for.
+fn run_text(node: &Node) -> String {
+    node.children
+        .iter()
+        .filter(|child| child.name == "w:t")
+        .map(|child| child.text.as_str())
+        .collect()
+}
+
+/// The theme set a run's `w:rFonts` names for `slot`, when it names the theme rather than a family:
+/// the set the theme's script entry is read from.
+fn themed_reference(properties: Option<&Node>, slot: Slot) -> Option<theme::Set> {
+    let fonts = properties?.child("w:rFonts")?;
+    let attributes: &[&str] = match slot {
+        Slot::Latin => &["w:asciiTheme", "w:hAnsiTheme"],
+        Slot::EastAsian => &["w:eastAsiaTheme"],
+        Slot::Complex => &["w:cstheme"],
+    };
+    attributes
+        .iter()
+        .find_map(|name| fonts.attribute(name).filter(|value| !value.is_empty()))
+        .map(theme::Set::of)
 }
 
 /// A paragraph style's properties, from its `w:pPr`.
@@ -1055,6 +1316,12 @@ struct ParagraphFormat {
     page_break_before: bool,
     tabs: Vec<TabStop>,
     alignment: Alignment,
+    /// What the document states about the paragraph's direction: `w:bidi` is `Some(true)` for a
+    /// paragraph it states right-to-left and `Some(false)` for one it states left-to-right, which
+    /// `w:bidi w:val="0"` is. A paragraph that states nothing is `None` and runs the way its first
+    /// strong character does — the two are different statements, so an explicit left-to-right
+    /// paragraph over Hebrew text is drawn left to right.
+    bidi: Option<bool>,
 }
 
 impl Default for ParagraphFormat {
@@ -1069,6 +1336,7 @@ impl Default for ParagraphFormat {
             page_break_before: false,
             tabs: Vec::new(),
             alignment: Alignment::Left,
+            bidi: None,
         }
     }
 }
@@ -1397,7 +1665,7 @@ fn read_run(
     fields: &mut Fields,
     context: &Context<'_>,
 ) {
-    let look = styles.run_look(base, node.child("w:rPr"));
+    let look = scripted_look(styles, base, node);
     for child in &node.children {
         if child.name == "mc:AlternateContent" {
             if let Some(branch) = alternate(child) {
@@ -1525,6 +1793,7 @@ fn small(look: &Look) -> Look {
         },
         colour: look.colour,
         rise_pt: look.font.size() * SUPERSCRIPT_RISE,
+        ..look.clone()
     }
 }
 
@@ -1953,30 +2222,65 @@ struct Line<'a> {
     start: f64,
     /// The text on it, each word at its own place.
     segments: Vec<(f64, String, Look, bool)>,
+    /// The page counts standing on it, which are placed empty and filled in once the document's
+    /// pages are settled: where each one stands, the look it is drawn in, and whether a space
+    /// precedes it.
+    counts: Vec<(f64, Look, bool)>,
     /// The pictures on it.
     pictures: Vec<(f64, &'a Drawing)>,
     /// The tallest picture on it, in points.
     tallest: f64,
-    /// The largest run's style, whose size the line's height and baseline are measured at.
-    font: Font,
+    /// The largest run's look, whose face the line's height and baseline are measured at.
+    look: Look,
+    /// The largest run's size, in points.
     size: f64,
     /// Where the last thing placed ends.
     end: f64,
+    /// The faces the line's text is measured in.
+    faces: &'a Faces,
+    /// The direction the paragraph runs in, which every run on the line is drawn in.
+    direction: Direction,
 }
 
 impl<'a> Line<'a> {
     /// A line that starts at `top` and `start`, measured with the paragraph's mark.
-    fn new(top: f64, start: f64, mark: &Look) -> Self {
+    fn new(top: f64, start: f64, mark: &Look, faces: &'a Faces, direction: Direction) -> Self {
         Self {
             top,
             start,
             segments: Vec::new(),
+            counts: Vec::new(),
             pictures: Vec::new(),
             tallest: 0.0,
-            font: mark.font.clone(),
+            look: mark.clone(),
             size: mark.font.size(),
             end: start,
+            faces,
+            direction,
         }
+    }
+
+    /// The width `text` is drawn at in `look`, in points.
+    fn measure(&self, look: &Look, text: &str) -> f64 {
+        look.measure(self.faces, text, self.direction)
+    }
+
+    /// The metrics of the face the line's own text is drawn in, and the family of that face when the
+    /// run named one the set holds and the line stands on another one's height instead.
+    fn metrics(&self) -> (Metrics, Option<String>) {
+        let text: String = self
+            .segments
+            .iter()
+            .map(|(_, text, _, _)| text.as_str())
+            .collect();
+        let (metrics, unnamed) = self.faces.metrics_face(
+            &self.look.named,
+            &text,
+            self.look.font.bold,
+            self.look.font.italic,
+            self.size,
+        );
+        (metrics, unnamed.map(str::to_owned))
     }
 
     /// Whether nothing stands on the line yet.
@@ -1989,10 +2293,22 @@ impl<'a> Line<'a> {
         if text.is_empty() {
             return;
         }
-        self.grow(look);
-        self.end = self.end.max(x + page::width(text, look.font.size()));
+        self.grow(look, text);
+        self.end = self.end.max(x + self.measure(look, text));
         self.segments
             .push((x, text.to_string(), look.clone(), spaced));
+    }
+
+    /// Place a page count at `x`: the run stands on the line empty, and the document fills it in once
+    /// its own page count is settled.
+    ///
+    /// It is part of the line rather than a run of its own, so it is placed on the line's baseline and
+    /// moves with the line, and the runs after it are the ones [`Page::restate`] moves when the count
+    /// arrives.
+    fn counted(&mut self, x: f64, look: &Look, spaced: bool) {
+        self.grow(look, "");
+        self.end = self.end.max(x);
+        self.counts.push((x, look.clone(), spaced));
     }
 
     /// Place one picture at `x`.
@@ -2002,14 +2318,52 @@ impl<'a> Line<'a> {
         self.pictures.push((x, drawing));
     }
 
-    /// Note a run's size, so the tallest thing on the line states the baseline.
-    fn grow(&mut self, look: &Look) {
+    /// Note a run's size and face, so the tallest thing on the line states the baseline.
+    ///
+    /// The line's height and descent are the tallest of the faces its runs are drawn with, so a run
+    /// grows the line when it is larger than what the line holds *and* when it is the same size in
+    /// another face that reaches higher above the baseline or lower below it: a same-size run in a
+    /// face with a deeper descent would otherwise stand on a baseline measured for the paragraph's
+    /// own face and run into the line below.
+    #[expect(
+        clippy::float_cmp,
+        reason = "two runs are the same size when the document gives them the same size"
+    )]
+    fn grow(&mut self, look: &Look, text: &str) {
         let size = look.font.size();
-        if size > self.size {
+        let grows = size > self.size
+            || (size == self.size
+                && !same_face(&self.look, look)
+                && self.taller_face(&self.look, look, text));
+        if grows {
             self.size = size;
-            self.font = look.font.clone();
+            self.look = look.clone();
         }
     }
+
+    /// Whether `candidate` reaches higher or lower at the line's own size than `held` does over
+    /// `text`, the run both are measured with.
+    fn taller_face(&self, held: &Look, candidate: &Look, text: &str) -> bool {
+        let at = |look: &Look| {
+            self.faces.metrics(
+                &look.named,
+                text,
+                look.font.bold,
+                look.font.italic,
+                self.size,
+            )
+        };
+        let (held, candidate) = (at(held), at(candidate));
+        candidate.ascent_pt > held.ascent_pt || candidate.descent_pt > held.descent_pt
+    }
+}
+
+/// Whether two looks name the same face at the same weight and slant, which is what decides whether
+/// one can stand for the other in a line's metrics.
+fn same_face(one: &Look, other: &Look) -> bool {
+    one.named == other.named
+        && one.font.bold == other.font.bold
+        && one.font.italic == other.font.italic
 }
 
 /// The flow that lays a document's blocks out as its pages.
@@ -2054,11 +2408,21 @@ struct Layout<'a> {
     number: usize,
     /// The document's page count, for a `NUMPAGES` field; `0` while it is not known yet.
     total: usize,
+    /// The faces the flow measures and draws with.
+    faces: &'a Faces,
+    /// Whether the document breaks between Chinese and Japanese characters.
+    ideographs: bool,
 }
 
 impl<'a> Layout<'a> {
     /// A flow over the body: it starts a page when it runs out of room.
-    fn new(styles: &'a Styles, package: &'a Package<'a>, section: Section) -> Self {
+    fn new(
+        styles: &'a Styles,
+        package: &'a Package<'a>,
+        section: Section,
+        faces: &'a Faces,
+        ideographs: bool,
+    ) -> Self {
         Self {
             styles,
             package,
@@ -2078,6 +2442,8 @@ impl<'a> Layout<'a> {
             truncated: false,
             number: 1,
             total: 0,
+            faces,
+            ideographs,
         }
     }
 
@@ -2089,6 +2455,8 @@ impl<'a> Layout<'a> {
         section: Section,
         left: f64,
         top: f64,
+        faces: &'a Faces,
+        ideographs: bool,
     ) -> Self {
         Self {
             styles,
@@ -2109,6 +2477,8 @@ impl<'a> Layout<'a> {
             truncated: false,
             number: 1,
             total: 0,
+            faces,
+            ideographs,
         }
     }
 
@@ -2183,11 +2553,13 @@ impl<'a> Layout<'a> {
             y,
             self.number,
             self.total,
+            self.faces,
+            self.ideographs,
         );
         let bottom = flow.y;
         // A footnote a box's text references belongs to the page that carries the box.
         self.footnotes.append(&mut flow.footnotes);
-        Self::carry(&mut self.page, flow, 0.0);
+        Self::carry(&mut self.page, self.faces, flow, 0.0);
         if anchored.is_none() {
             self.y = self.y.max(bottom);
         }
@@ -2195,7 +2567,7 @@ impl<'a> Layout<'a> {
 
     /// The height of the line being built, so a box that states no anchor starts below it.
     fn line_height(line: &Line<'_>) -> f64 {
-        page::line_height(line.font.size()).max(line.tallest)
+        line.metrics().0.line_height_pt.max(line.tallest)
     }
 
     /// Where an anchored drawing stands on the page, or `None` when its anchor names something this
@@ -2290,14 +2662,15 @@ impl<'a> Layout<'a> {
         let left = self.column_left + format.indent_left;
         let right = self.column_left + width - format.indent_right;
         let paragraph_top = self.y;
+        let direction = Self::direction(paragraph);
         let mut x = left + format.first_line;
-        let mut line = Line::new(self.y, left, &paragraph.mark);
+        let mut line = Line::new(self.y, left, &paragraph.mark, self.faces, direction);
         let mut pending: Option<f64> = None;
         // Whether the paragraph's last atom was a page break with nothing after it: such a
         // paragraph puts nothing on the page it breaks to, so it must not leave an empty line there.
         let mut ended_on_break = false;
         let atoms = atoms_of(&paragraph.items);
-        let measure = self.measure(&atoms);
+        let measure = self.measure(&atoms, direction);
         let mut tabs = 0_usize;
         for (index, atom) in atoms.iter().enumerate() {
             if self.stopped {
@@ -2305,22 +2678,22 @@ impl<'a> Layout<'a> {
             }
             match atom {
                 Atom::Space(look) => {
-                    pending = Some(page::width(" ", look.font.size()));
+                    pending = Some(line.measure(look, " "));
                 }
                 Atom::Word(text, look) => {
                     ended_on_break = false;
                     let space = pending.take().unwrap_or(0.0);
-                    let advance = space + page::width(text, look.font.size());
-                    if !line.empty() && x + advance > right + page::FIT {
-                        self.flush(&mut line, format, &paragraph.mark, left, right);
-                        x = left;
-                        line.text(x, text, look, false);
-                        x += advance - space;
-                    } else {
-                        x += space;
-                        line.text(x, text, look, space > 0.0);
-                        x += advance - space;
-                    }
+                    x = self.place_word(
+                        &mut line,
+                        x,
+                        text,
+                        look,
+                        space,
+                        format,
+                        &paragraph.mark,
+                        left,
+                        right,
+                    );
                 }
                 Atom::Tab(look) => {
                     ended_on_break = false;
@@ -2354,14 +2727,16 @@ impl<'a> Layout<'a> {
                                 .as_deref()
                                 .and_then(|part| self.package.picture(part))
                             {
-                                Some(picture) => self.page.push(Item::Image(super::page::Image {
-                                    x_pt,
-                                    y_pt,
-                                    width_pt: drawing.width,
-                                    height_pt: drawing.height,
-                                    rotation_deg: drawing.rotation_deg,
-                                    picture,
-                                })),
+                                Some(picture) => {
+                                    self.page.push(Item::Image(super::page::Image {
+                                        x_pt,
+                                        y_pt,
+                                        width_pt: drawing.width,
+                                        height_pt: drawing.height,
+                                        rotation_deg: drawing.rotation_deg,
+                                        picture,
+                                    }));
+                                }
                                 None => self.page.add_unshown(UnshownKind::Picture, 1),
                             }
                             continue;
@@ -2392,7 +2767,7 @@ impl<'a> Layout<'a> {
                     ended_on_break = false;
                     let space = pending.take().unwrap_or(0.0);
                     let text = id.to_string();
-                    let advance = space + page::width(&text, look.font.size());
+                    let advance = space + line.measure(look, &text);
                     if !line.empty() && x + advance > right + page::FIT {
                         self.flush(&mut line, format, &paragraph.mark, left, right);
                         x = left;
@@ -2406,14 +2781,14 @@ impl<'a> Layout<'a> {
                 Atom::Unshown(kind) => {
                     ended_on_break = false;
                     pending = None;
-                    line.grow(&paragraph.mark);
+                    line.grow(&paragraph.mark, "");
                     self.page.add_unshown(*kind, 1);
                 }
                 Atom::Footnote(id, look) => {
                     ended_on_break = false;
                     let space = pending.take().unwrap_or(0.0);
                     let text = id.to_string();
-                    let advance = space + page::width(&text, look.font.size());
+                    let advance = space + line.measure(look, &text);
                     // A mark belongs to its word but is not part of it: the line the report states
                     // separates it by a space, as it separates any two runs that do not touch.
                     if !line.empty() && x + advance > right + page::FIT {
@@ -2433,7 +2808,7 @@ impl<'a> Layout<'a> {
                     ended_on_break = false;
                     let space = pending.take().unwrap_or(0.0);
                     let text = self.field_text(field);
-                    let advance = space + page::width(&text, look.font.size());
+                    let advance = space + line.measure(look, &text);
                     let mut spaced = space > 0.0;
                     if !line.empty() && x + advance > right + page::FIT {
                         self.flush(&mut line, format, &paragraph.mark, left, right);
@@ -2444,20 +2819,10 @@ impl<'a> Layout<'a> {
                     }
                     if text.is_empty() && matches!(field, Field::PageCount) {
                         // A page count the body's own pass cannot know yet stands where the field
-                        // is, and is filled in once the document's pages are settled.
-                        line.grow(look);
-                        self.page.push(Item::Text(Text {
-                            text: String::new(),
-                            x_pt: x,
-                            baseline_pt: line.top,
-                            size_pt: look.font.size(),
-                            bold: look.font.bold,
-                            italic: look.font.italic,
-                            colour: look.colour,
-                            width_pt: None,
-                            spaced,
-                        }));
-                        self.counted.push((self.number, self.page.items.len() - 1));
+                        // is, and is filled in once the document's pages are settled. It joins the
+                        // line it stands on, so it is placed with the line's own baseline and the
+                        // runs after it can be moved when its own width arrives.
+                        line.counted(x, look, spaced);
                     } else {
                         line.text(x, &text, look, spaced);
                     }
@@ -2504,8 +2869,11 @@ impl<'a> Layout<'a> {
 
     /// Measure a paragraph's atoms once: what each advances by, where the tabs stand, and the
     /// running total the rest of the paragraph takes from any point.
-    fn measure(&self, atoms: &[Atom<'_>]) -> Measure {
-        let advances: Vec<f64> = atoms.iter().map(|atom| self.advance(atom)).collect();
+    fn measure(&self, atoms: &[Atom<'_>], direction: Direction) -> Measure {
+        let advances: Vec<f64> = atoms
+            .iter()
+            .map(|atom| self.advance(atom, direction))
+            .collect();
         let mut rest = vec![0.0; advances.len() + 1];
         for (index, advance) in advances.iter().enumerate().rev() {
             rest[index] = rest[index + 1] + advance;
@@ -2527,18 +2895,120 @@ impl<'a> Layout<'a> {
 
     /// The points one atom advances a line by. A tab advances to a stop rather than by a width, so
     /// its own advance is nothing here.
-    fn advance(&self, atom: &Atom<'_>) -> f64 {
+    fn advance(&self, atom: &Atom<'_>, direction: Direction) -> f64 {
         match atom {
-            Atom::Word(text, look) => page::width(text, look.font.size()),
-            Atom::Space(look) => page::width(" ", look.font.size()),
+            Atom::Word(text, look) => look.measure(self.faces, text, direction),
+            Atom::Space(look) => look.measure(self.faces, " ", direction),
             Atom::Picture(drawing) => drawing.width,
             Atom::Footnote(id, look) | Atom::Mark(id, look) => {
-                page::width(&id.to_string(), look.font.size())
+                look.measure(self.faces, &id.to_string(), direction)
             }
-            Atom::Field(field, look) => page::width(&self.field_text(field), look.font.size()),
+            Atom::Field(field, look) => {
+                look.measure(self.faces, &self.field_text(field), direction)
+            }
             Atom::Tab(_) | Atom::LineBreak | Atom::PageBreak | Atom::Unshown(_) | Atom::Box(_) => {
                 0.0
             }
+        }
+    }
+
+    /// The direction a paragraph runs in: what its own properties state with `w:bidi` — including
+    /// the explicit `w:val="0"`, which is a paragraph stated left-to-right and not one that states
+    /// nothing — else the direction of its first strong character.
+    fn direction(paragraph: &Paragraph) -> Direction {
+        if let Some(stated) = paragraph.format.bidi {
+            return if stated {
+                Direction::Rtl
+            } else {
+                Direction::Ltr
+            };
+        }
+        let characters: Vec<char> = paragraph
+            .items
+            .iter()
+            .filter_map(|piece| match piece {
+                Piece::Text(text, _) => Some(text.chars()),
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        order::base(&characters, None)
+    }
+
+    /// Place one word at `x`, breaking it at its own opportunities when it does not fit where it
+    /// stands, and answer where the pen ends.
+    ///
+    /// A word that does not fit on the line it stands on is broken at the last opportunity that
+    /// fits, and the rest of it is carried to the next line: a Chinese sentence has no spaces in it,
+    /// so without this a page of Chinese is one line running off the page. A word whose script needs
+    /// a dictionary this engine has not, and which does not fit even alone on its line, is drawn as
+    /// it stands and the page says so once.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one word of one paragraph: the line it stands on, the pen, the word and its look, \
+                  the space before it, and the column it is laid out in"
+    )]
+    fn place_word(
+        &mut self,
+        line: &mut Line<'_>,
+        mut x: f64,
+        text: &str,
+        look: &Look,
+        space: f64,
+        format: &ParagraphFormat,
+        mark: &Look,
+        left: f64,
+        right: f64,
+    ) -> f64 {
+        let mut rest = text;
+        let mut space = space;
+        loop {
+            let advance = space + line.measure(look, rest);
+            if x + advance <= right + page::FIT {
+                x += space;
+                line.text(x, rest, look, space > 0.0);
+                return x + advance - space;
+            }
+            let characters: Vec<char> = rest.chars().collect();
+            let fits = crate::font::r#break::opportunities(&characters, self.ideographs)
+                .into_iter()
+                .rev()
+                .find(|at| {
+                    let prefix: String = characters[..*at].iter().collect();
+                    x + space + line.measure(look, &prefix) <= right + page::FIT
+                });
+            if let Some(at) = fits.filter(|at| *at > 0) {
+                let prefix: String = characters[..at].iter().collect();
+                x += space;
+                line.text(x, &prefix, look, space > 0.0);
+                self.flush(line, format, mark, left, right);
+                let offset: usize = characters[..at]
+                    .iter()
+                    .map(|character| character.len_utf8())
+                    .sum();
+                rest = &rest[offset..];
+                space = 0.0;
+                x = left;
+                continue;
+            }
+            if !line.empty() {
+                self.flush(line, format, mark, left, right);
+                x = left;
+                space = 0.0;
+                continue;
+            }
+            // The word stands alone on its line and is still too wide: it is drawn as it stands, and
+            // a script whose words this engine cannot find the boundaries of is named.
+            if let Some(script) = crate::font::r#break::unsegmented(&characters) {
+                self.page.state(
+                    vocabulary()
+                        .marks
+                        .format("render_script_unsegmented", &[("script", script)]),
+                );
+            }
+            x += space;
+            line.text(x, rest, look, space > 0.0);
+            return x + advance - space;
         }
     }
 
@@ -2583,7 +3053,7 @@ impl<'a> Layout<'a> {
             + (self.section.page.width - self.section.page.left - self.section.page.right);
         let reach = reach.min(right.max(x));
         if stop.leader == Leader::Dot {
-            let dot = page::width(".", look.font.size());
+            let dot = line.measure(look, ".");
             let mut dots = String::new();
             let mut at = x;
             while dot > 0.0 && at + dot <= reach + page::FIT {
@@ -2617,6 +3087,45 @@ impl<'a> Layout<'a> {
         }
     }
 
+    /// Place the page counts the line carries, before its runs: each stands empty on the line's own
+    /// baseline and is filled in once the document's pages are settled.
+    fn place_counts(
+        &mut self,
+        line: &mut Line<'_>,
+        baseline: f64,
+        shift: f64,
+        left: f64,
+        right: f64,
+    ) {
+        let right_to_left = line.direction == Direction::Rtl;
+        for (x, look, spaced) in std::mem::take(&mut line.counts) {
+            let x = if right_to_left { left + right - x } else { x };
+            let size = look.font.size().min(self.page.height_pt);
+            self.page.push_text(
+                self.faces,
+                Text {
+                    text: String::new(),
+                    x_pt: x + shift,
+                    baseline_pt: baseline - look.rise_pt,
+                    size_pt: size,
+                    bold: look.font.bold,
+                    italic: look.font.italic,
+                    colour: look.colour,
+                    width_pt: None,
+                    spaced,
+                    named: look.named.clone(),
+                    direction: line.direction,
+                    kerning: look.kerns(size),
+                    ligatures: look.ligatures,
+                    drawn: None,
+                    ascent_pt: 0.0,
+                    descent_pt: 0.0,
+                },
+            );
+            self.counted.push((self.number, self.page.items.len() - 1));
+        }
+    }
+
     /// Draw one line, and move the flow below it.
     fn flush(
         &mut self,
@@ -2642,11 +3151,28 @@ impl<'a> Layout<'a> {
             self.page
                 .note(vocabulary().marks.get("render_justified").to_string());
         }
-        let baseline = line.top + height - page::descent(line.font.size());
+        let (metrics, unnamed) = line.metrics();
+        // A line whose height comes from a face the run does not name says so: the page is taller
+        // than the document's own face would make it, and the face that set it is named rather than
+        // left as an unexplained gap. Stated once per page, however many lines stand on it.
+        if let Some(face) = unnamed {
+            self.page.note(vocabulary().marks.format(
+                "render_line_face",
+                &[("face", &crate::support::one_line(face))],
+            ));
+        }
+        let baseline = line.top + height - metrics.descent_pt;
+        // A right-to-left paragraph reads from the column's right edge: every run's place is
+        // mirrored across the column, and each run's own characters are ordered by the face that
+        // shaped them.
+        let right_to_left = line.direction == Direction::Rtl;
+        self.place_counts(line, baseline, shift, left, right);
         for (x, text, look, spaced) in std::mem::take(&mut line.segments) {
-            if let Some(name) = &look.font.name {
-                self.page.name_face(name);
-            }
+            let x = if right_to_left {
+                left + right - (x + line.measure(&look, &text))
+            } else {
+                x
+            };
             // A run taller than the page it stands on is drawn at the page's height: the text stays
             // on the page, and the size the document states is named rather than drawn off it.
             let size = look.font.size().min(self.page.height_pt);
@@ -2657,17 +3183,27 @@ impl<'a> Layout<'a> {
                         .format("render_size_clamped", &[("pt", &super::mark_value(size))]),
                 );
             }
-            self.page.push(Item::Text(Text {
-                text,
-                x_pt: x + shift,
-                baseline_pt: baseline - look.rise_pt,
-                size_pt: size,
-                bold: look.font.bold,
-                italic: look.font.italic,
-                colour: look.colour,
-                width_pt: None,
-                spaced,
-            }));
+            self.page.push_text(
+                self.faces,
+                Text {
+                    text,
+                    x_pt: x + shift,
+                    baseline_pt: baseline - look.rise_pt,
+                    size_pt: size,
+                    bold: look.font.bold,
+                    italic: look.font.italic,
+                    colour: look.colour,
+                    width_pt: None,
+                    spaced,
+                    named: look.named.clone(),
+                    direction: line.direction,
+                    kerning: look.kerns(size),
+                    ligatures: look.ligatures,
+                    drawn: None,
+                    ascent_pt: 0.0,
+                    descent_pt: 0.0,
+                },
+            );
         }
         for (x, drawing) in std::mem::take(&mut line.pictures) {
             match drawing
@@ -2675,21 +3211,24 @@ impl<'a> Layout<'a> {
                 .as_deref()
                 .and_then(|part| self.package.picture(part))
             {
-                Some(picture) => self.page.push(Item::Image(super::page::Image {
-                    x_pt: x + shift,
-                    y_pt: line.top,
-                    width_pt: drawing.width,
-                    height_pt: drawing.height,
-                    rotation_deg: drawing.rotation_deg,
-                    picture,
-                })),
+                Some(picture) => {
+                    self.page.push(Item::Image(super::page::Image {
+                        x_pt: x + shift,
+                        y_pt: line.top,
+                        width_pt: drawing.width,
+                        height_pt: drawing.height,
+                        rotation_deg: drawing.rotation_deg,
+                        picture,
+                    }));
+                }
                 None => self.page.add_unshown(UnshownKind::Picture, 1),
             }
         }
         // A box drawn while the line was being built may already have moved the flow past itself.
         self.y = self.y.max(line.top + height);
         self.at_top = false;
-        *line = Line::new(self.y, left, mark);
+        let (faces, direction) = (line.faces, line.direction);
+        *line = Line::new(self.y, left, mark, faces, direction);
     }
 
     /// Lay one table out: its rows' cells, then the borders each row draws.
@@ -2734,8 +3273,15 @@ impl<'a> Layout<'a> {
             for (column, cell) in &placed {
                 let column = *column;
                 let room = (column - margin_left - margin_right).max(page::FIT);
-                let mut inside =
-                    Layout::boxed(styles, self.package, self.section, x + margin_left, 0.0);
+                let mut inside = Layout::boxed(
+                    styles,
+                    self.package,
+                    self.section,
+                    x + margin_left,
+                    0.0,
+                    self.faces,
+                    self.ideographs,
+                );
                 inside.blocks(&cell.blocks, room);
                 content = content.max(inside.y);
                 cells.push(inside);
@@ -2761,7 +3307,7 @@ impl<'a> Layout<'a> {
                     }
                     self.page.push(item);
                 }
-                self.page.absorb(inside.page);
+                self.page.absorb(self.faces, inside.page);
             }
             // Each cell draws its own four sides, taking the table's where it states none: the top
             // line above it, the bottom line under the table's last row, and the vertical at its
@@ -2826,20 +3372,22 @@ impl<'a> Layout<'a> {
 
     /// Fill in the page counts the body placed, now that the document's own page count is known.
     fn settle(&mut self) {
-        let total = self.pages.len();
+        let total = self.pages.len().to_string();
         for (page, at) in std::mem::take(&mut self.counted) {
-            if let Some(page) = self.pages.get_mut(page.saturating_sub(1))
-                && let Some(Item::Text(text)) = page.items.get_mut(at)
-            {
-                // The run is measured again in the face it is drawn in: the field's cached result
-                // was the width it was placed with, and the count is a different number of digits.
-                text.width_pt = Some(page::width(&total.to_string(), text.size_pt));
-                text.text = total.to_string();
+            if let Some(page) = self.pages.get_mut(page.saturating_sub(1)) {
+                // The run is shaped again in the faces it is drawn in: the field's cached result was
+                // the width it was placed with, and the count is a different number of digits.
+                page.restate(self.faces, at, total.clone());
             }
         }
     }
 
     /// Lay `blocks` in a box of their own at `top`, with the page's own number and count.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one box of blocks: what it holds, where it stands, the page it belongs to and the \
+                  faces it is drawn with"
+    )]
     fn lay_boxed(
         styles: &'a Styles,
         package: &'a Package<'a>,
@@ -2848,8 +3396,18 @@ impl<'a> Layout<'a> {
         top: f64,
         number: usize,
         total: usize,
+        faces: &'a Faces,
+        ideographs: bool,
     ) -> Self {
-        let mut flow = Self::boxed(styles, package, section, section.page.left, top);
+        let mut flow = Self::boxed(
+            styles,
+            package,
+            section,
+            section.page.left,
+            top,
+            faces,
+            ideographs,
+        );
         flow.number = number;
         flow.total = total;
         flow.blocks(blocks, section.column());
@@ -2857,11 +3415,11 @@ impl<'a> Layout<'a> {
     }
 
     /// Move a box's own items onto `page`, shifted by `shift`, and fold its report into the page's.
-    fn carry(page: &mut Page, mut flow: Layout<'_>, shift: f64) {
+    fn carry(page: &mut Page, faces: &Faces, mut flow: Layout<'_>, shift: f64) {
         for item in std::mem::take(&mut flow.page.items) {
             page.push(moved(item, shift));
         }
-        page.absorb(flow.page);
+        page.absorb(faces, flow.page);
     }
 
     /// Draw the header and the footer each page belongs to, and its footnotes below its body.
@@ -2871,6 +3429,8 @@ impl<'a> Layout<'a> {
         let section = self.section;
         let total = self.pages.len();
         let column = section.column();
+        let faces = self.faces;
+        let ideographs = self.ideographs;
         for (index, page) in self.pages.iter_mut().enumerate() {
             let number = index + 1;
             let (header, footer) = furniture.of(number);
@@ -2883,13 +3443,17 @@ impl<'a> Layout<'a> {
                     section.page.header,
                     number,
                     total,
+                    faces,
+                    ideographs,
                 );
-                Self::carry(page, flow, 0.0);
+                Self::carry(page, faces, flow, 0.0);
             }
             if !footer.is_empty() {
-                let flow = Self::lay_boxed(styles, package, section, footer, 0.0, number, total);
+                let flow = Self::lay_boxed(
+                    styles, package, section, footer, 0.0, number, total, faces, ideographs,
+                );
                 let shift = (section.page.height - section.page.footer) - flow.y;
-                Self::carry(page, flow, shift);
+                Self::carry(page, faces, flow, shift);
             }
             let carried = self.carried.get(index).cloned().unwrap_or_default();
             if carried.is_empty() {
@@ -2901,11 +3465,12 @@ impl<'a> Layout<'a> {
                 let Some((_, blocks)) = notes.iter().find(|(note, _)| *note == id) else {
                     continue;
                 };
-                let mut flow =
-                    Self::lay_boxed(styles, package, section, blocks, top, number, total);
+                let mut flow = Self::lay_boxed(
+                    styles, package, section, blocks, top, number, total, faces, ideographs,
+                );
                 top = flow.y;
                 items.extend(std::mem::take(&mut flow.page.items));
-                page.absorb(flow.page);
+                page.absorb(faces, flow.page);
             }
             let shift = (section.page.height - section.page.bottom) - top;
             let rule = shift - NOTE_GAP;
@@ -2932,7 +3497,7 @@ const NOTE_RULE: f64 = 1.0 / 2.0;
 /// How tall a line is: its own font's height under the paragraph's line rule, and never less than the
 /// tallest picture on it.
 fn line_height(line: &Line<'_>, format: &ParagraphFormat) -> f64 {
-    let natural = page::line_height(line.font.size());
+    let natural = line.metrics().0.line_height_pt;
     let rule = match format.line_spacing {
         Some(LineSpacing::Exact(points)) => points,
         Some(LineSpacing::AtLeast(points)) => natural.max(points),
@@ -3030,7 +3595,7 @@ mod tests {
             "word/document.xml",
             body("<w:p><w:r><w:t>Alpha</w:t></w:r></w:p>", section).as_bytes(),
         )]);
-        let laid = render(&parts).expect("it renders");
+        let laid = render(&parts, Faces::carried()).expect("it renders");
         assert!(
             laid.notes
                 .iter()
@@ -3041,12 +3606,13 @@ mod tests {
         assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
     }
 
-    /// The baseline a line at the top of a page's text column has, measured with the layout's own
-    /// font at the size a document naming none is measured at.
+    /// The baseline a line at the top of a page's text column has, measured with the face the
+    /// document naming no face is drawn in at the size it is drawn at.
     fn first_baseline() -> f64 {
-        let font = Font::default();
+        let size = Font::default().size();
+        let metrics = Faces::carried().metrics(&Named::default(), "Alpha", false, false, size);
         let top = 72.0;
-        top + page::line_height(font.size()) - page::descent(font.size())
+        top + metrics.line_height_pt - metrics.descent_pt
     }
 
     /// A style table holding the default table style a created document carries, whose cells take
@@ -3061,7 +3627,11 @@ mod tests {
 
     #[test]
     fn a_paragraph_is_one_line_at_the_page_s_own_margin() {
-        let laid = render(&alone(r"<w:p><w:r><w:t>Hello</w:t></w:r></w:p>")).expect("it renders");
+        let laid = render(
+            &alone(r"<w:p><w:r><w:t>Hello</w:t></w:r></w:p>"),
+            Faces::carried(),
+        )
+        .expect("it renders");
         assert_eq!(laid.pages.len(), 1);
         let page = &laid.pages[0];
         assert!((page.width_pt - 595.3).abs() < 0.01, "{}", page.width_pt);
@@ -3080,13 +3650,324 @@ mod tests {
         assert!(!page.items.is_empty());
     }
 
+    /// The first run on a page, which every test below that reads one places first.
+    fn first_run(page: &Page) -> &Text {
+        page.items
+            .iter()
+            .find_map(|item| match item {
+                Item::Text(text) => Some(text),
+                _ => None,
+            })
+            .expect("the page holds a run")
+    }
+
+    #[test]
+    fn a_paragraph_stating_bidi_zero_is_drawn_left_to_right_over_hebrew_text() {
+        // `w:bidi w:val="0"` states a left-to-right paragraph, which is not the same as stating
+        // nothing: a paragraph that states nothing runs the way its first strong character does, and
+        // this one's is Hebrew. A left-to-right paragraph is placed from the column's left edge; a
+        // right-to-left one is mirrored across it, so the two stand at opposite ends of the page.
+        let stated = render(
+            &alone(concat!(
+                r#"<w:p><w:pPr><w:bidi w:val="0"/></w:pPr>"#,
+                r"<w:r><w:t>שלום</w:t></w:r></w:p>",
+            )),
+            Faces::carried(),
+        )
+        .expect("it renders");
+        let lines = lines_of(&stated.pages[0].items);
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(
+            (lines[0].x_pt - 72.0).abs() < 0.01,
+            "the line stands at the column's left edge: {}",
+            lines[0].x_pt
+        );
+
+        // The same paragraph stating nothing runs the way its characters do, which is what makes the
+        // statement above the thing that placed it.
+        let silent = render(
+            &alone(r"<w:p><w:r><w:t>שלום</w:t></w:r></w:p>"),
+            Faces::carried(),
+        )
+        .expect("it renders");
+        let lines = lines_of(&silent.pages[0].items);
+        assert!(
+            lines[0].x_pt > 300.0,
+            "a paragraph that states nothing is mirrored: {}",
+            lines[0].x_pt
+        );
+    }
+
+    /// A theme part stating the two faces a test's font scheme names.
+    const THEME: &str = concat!(
+        r#"<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">"#,
+        r#"<a:themeElements><a:fontScheme name="Test">"#,
+        r#"<a:majorFont><a:latin typeface="Noto Sans Georgian"/></a:majorFont>"#,
+        r#"<a:minorFont><a:latin typeface="DejaVu Sans"/></a:minorFont>"#,
+        r"</a:fontScheme></a:themeElements></a:theme>",
+    );
+
+    #[test]
+    fn a_theme_reference_is_read_from_the_theme_s_font_scheme() {
+        // The theme's two font sets stand inside its font scheme, which is where the format puts
+        // them: a document whose default face is the theme's minor Latin one is drawn in the face the
+        // theme states, not in the engine's own default.
+        let styles = concat!(
+            r"<w:styles><w:docDefaults><w:rPrDefault><w:rPr>",
+            r#"<w:rFonts w:asciiTheme="minorHAnsi" w:hAnsiTheme="minorHAnsi"/>"#,
+            r"</w:rPr></w:rPrDefault></w:docDefaults></w:styles>",
+        );
+        let parts = package(&[
+            (
+                "word/document.xml",
+                body(r"<w:p><w:r><w:t>Alpha</w:t></w:r></w:p>", SECTION).as_bytes(),
+            ),
+            ("word/styles.xml", styles.as_bytes()),
+            ("word/theme/theme1.xml", THEME.as_bytes()),
+        ]);
+        let laid = render(&parts, Faces::carried()).expect("it renders");
+        assert_eq!(laid.pages[0].faces, vec!["DejaVu Sans".to_string()]);
+    }
+
+    #[test]
+    fn an_east_asian_theme_reference_takes_the_theme_s_face_for_the_script() {
+        // A Word run states its Chinese face by reference — `w:eastAsiaTheme="minorEastAsia"` — and
+        // the theme names that face under `a:font script="Hans"` rather than under `a:ea`, which it
+        // leaves empty. Reading the script entry is what draws the run in the face the document
+        // names instead of in the Latin default.
+        let theme = concat!(
+            r#"<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">"#,
+            r#"<a:themeElements><a:fontScheme name="Test">"#,
+            r#"<a:majorFont><a:latin typeface="Noto Sans Georgian"/></a:majorFont>"#,
+            r#"<a:minorFont><a:ea typeface=""/><a:font script="Hans" typeface="Fixture Han"/>"#,
+            r#"</a:minorFont></a:fontScheme></a:themeElements></a:theme>"#,
+        );
+        let blocks = concat!(
+            r#"<w:p><w:r><w:rPr><w:rFonts w:eastAsiaTheme="minorEastAsia"/></w:rPr>"#,
+            r"<w:t>漢</w:t></w:r></w:p>",
+        );
+        let parts = package(&[
+            ("word/document.xml", body(blocks, SECTION).as_bytes()),
+            ("word/theme/theme1.xml", theme.as_bytes()),
+        ]);
+        // The face the theme names draws the character, so the page's own list says which face the
+        // run was drawn in: the script's, not the theme's empty East Asian slot.
+        let faces = Faces::of(vec![
+            crate::test_support::font::Builder::new("Fixture Han")
+                .glyph(1, 500, &crate::test_support::font::SQUARE_OUTLINE)
+                .map('漢', 1)
+                .build(),
+        ]);
+        let laid = render(&parts, &faces).expect("it renders");
+        assert_eq!(laid.pages[0].faces, vec!["Fixture Han".to_string()]);
+    }
+
+    #[test]
+    fn a_kerning_size_is_a_threshold_rather_than_a_switch() {
+        // `w:kern` names the smallest size a run is kerned at, in half-points: `w:val="24"` is twelve
+        // points, so a ten-point run is drawn unkerned and a sixteen-point one is kerned. The words
+        // are a pair the carried face kerns, so the two widths differ by more than rounding.
+        let width = |size: &str, kern: &str| {
+            let blocks = format!(
+                r#"<w:p><w:r><w:rPr><w:sz w:val="{size}"/>{kern}</w:rPr><w:t>AVATAR</w:t></w:r></w:p>"#
+            );
+            let laid = render(&alone(&blocks), Faces::carried()).expect("it renders");
+            first_run(&laid.pages[0])
+                .width_pt
+                .expect("the run is shaped")
+        };
+        let small = width("20", r#"<w:kern w:val="24"/>"#);
+        let small_plain = width("20", "");
+        assert!(
+            (small - small_plain).abs() < 1e-9,
+            "a run below the stated size is not kerned: {small} against {small_plain}"
+        );
+        let large = width("32", r#"<w:kern w:val="24"/>"#);
+        let large_plain = width("32", "");
+        assert!(
+            large < large_plain - 0.01,
+            "a run at or above the stated size is kerned: {large} against {large_plain}"
+        );
+
+        // `w:val="0"` states no kerning at all, at any size.
+        let off = width("32", r#"<w:kern w:val="0"/>"#);
+        assert!(
+            (off - large_plain).abs() < 1e-9,
+            "a stated zero is no kerning: {off} against {large_plain}"
+        );
+    }
+
+    /// The style table a test states the paragraph mark's face in: the document's own default face,
+    /// which every paragraph's mark is drawn in when its runs state nothing else.
+    const MARK_STYLES: &str = concat!(
+        r"<w:styles><w:docDefaults><w:rPrDefault><w:rPr>",
+        r#"<w:rFonts w:ascii="Noto Sans" w:hAnsi="Noto Sans"/>"#,
+        r"</w:rPr></w:rPrDefault></w:docDefaults></w:styles>",
+    );
+
+    #[test]
+    fn a_same_size_run_in_another_face_grows_the_line() {
+        // The line's height and descent are the tallest of the faces its runs are drawn with, not the
+        // paragraph mark's: the Arabic face reaches further above and below the baseline than the
+        // mark's does, so a run stating it at the mark's own size still lifts the line's baseline
+        // below it. The run below states the Arabic face for the complex slot and nothing else, so
+        // the mark's own face is what the line would be measured at without the run's statement.
+        let blocks = concat!(
+            r#"<w:p><w:r><w:rPr><w:rFonts w:cs="Noto Sans Arabic"/></w:rPr>"#,
+            r"<w:t>مرحبا</w:t></w:r></w:p>",
+        );
+        let parts = package(&[
+            ("word/document.xml", body(blocks, SECTION).as_bytes()),
+            ("word/styles.xml", MARK_STYLES.as_bytes()),
+        ]);
+        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let lines = lines_of(&laid.pages[0].items);
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        let arabic = Faces::carried().metrics(
+            &Named {
+                complex: Some("Noto Sans Arabic".to_string()),
+                ..Named::default()
+            },
+            "مرحبا",
+            false,
+            false,
+            10.0,
+        );
+        let top = 72.0;
+        let baseline = top + arabic.line_height_pt - arabic.descent_pt;
+        assert!(
+            (lines[0].y_pt - baseline).abs() < 0.01,
+            "the line's baseline is the taller face's: {} is not {baseline}",
+            lines[0].y_pt
+        );
+    }
+
+    #[test]
+    fn a_line_set_by_a_face_the_run_does_not_name_says_so() {
+        // The paragraph mark names the Latin face, which cannot draw Arabic, and the run names that
+        // same face for the complex slot at a size that makes it the tallest thing on the line. The
+        // line's height is the Arabic face's — taller than the mark's — so the page says which face
+        // it stands on instead of leaving the extra height unexplained. A paragraph whose run and
+        // mark name one face that draws its text stands on its own face and says nothing.
+        let blocks = concat!(
+            r#"<w:p><w:r><w:rPr><w:rFonts w:cs="Noto Sans"/><w:sz w:val="28"/></w:rPr>"#,
+            r"<w:t>مرحبا</w:t></w:r></w:p>",
+        );
+        let parts = package(&[
+            ("word/document.xml", body(blocks, SECTION).as_bytes()),
+            ("word/styles.xml", MARK_STYLES.as_bytes()),
+        ]);
+        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let arabic = Faces::carried().metrics(
+            &Named {
+                complex: Some("Noto Sans Arabic".to_string()),
+                ..Named::default()
+            },
+            "مرحبا",
+            false,
+            false,
+            14.0,
+        );
+        let mark = Faces::carried().metrics(
+            &Named {
+                latin: Some("Noto Sans".to_string()),
+                ..Named::default()
+            },
+            "Alpha",
+            false,
+            false,
+            14.0,
+        );
+        assert!(
+            arabic.line_height_pt > mark.line_height_pt,
+            "the face the line stands on is the taller one: {arabic:?} against {mark:?}"
+        );
+        assert_eq!(
+            laid.pages[0].notes,
+            ["a line stands on Noto Sans Arabic's height, which the run does not name"]
+        );
+        let lines = lines_of(&laid.pages[0].items);
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        let baseline = 72.0 + arabic.line_height_pt - arabic.descent_pt;
+        assert!(
+            (lines[0].y_pt - baseline).abs() < 0.01,
+            "the line's baseline is the face it stands on: {} is not {baseline}",
+            lines[0].y_pt
+        );
+
+        // The same paragraph with the run naming the face that draws it: the line stands on the face
+        // its text names, so there is nothing to say.
+        let own = package(&[
+            (
+                "word/document.xml",
+                body(
+                    r#"<w:p><w:r><w:rPr><w:rFonts w:cs="Noto Sans Arabic"/><w:sz w:val="28"/></w:rPr><w:t>مرحبا</w:t></w:r></w:p>"#,
+                    SECTION,
+                )
+                .as_bytes(),
+            ),
+            ("word/styles.xml", MARK_STYLES.as_bytes()),
+        ]);
+        let laid = render(&own, Faces::carried()).expect("it renders");
+        assert!(laid.pages[0].notes.is_empty(), "{:?}", laid.pages[0].notes);
+    }
+
+    #[test]
+    fn a_page_count_filled_in_after_its_line_moves_what_follows_it() {
+        // A body `NUMPAGES` field is placed empty, because the page count is not known while the body
+        // is being laid out, and filled in once the pages are settled. The runs after it were placed
+        // against the empty width, so they move by the count's own width and the count stands between
+        // them on the line's own baseline rather than over the word beside it.
+        let blocks = concat!(
+            r"<w:p><w:r><w:t>Page </w:t></w:r>",
+            r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
+            r"<w:r><w:instrText>NUMPAGES</w:instrText></w:r>",
+            r#"<w:r><w:fldChar w:fldCharType="separate"/></w:r>"#,
+            r#"<w:r><w:fldChar w:fldCharType="end"/></w:r>"#,
+            r#"<w:r><w:t xml:space="preserve"> of all</w:t></w:r></w:p>"#,
+        );
+        let laid = render(&alone(blocks), Faces::carried()).expect("it renders");
+        let runs: Vec<&Text> = laid.pages[0]
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Text(text) => Some(text),
+                _ => None,
+            })
+            .collect();
+        let count = runs
+            .iter()
+            .find(|text| text.text == "1")
+            .expect("the count is filled in");
+        let after = runs
+            .iter()
+            .find(|text| text.text.contains("of"))
+            .unwrap_or_else(|| panic!("the word after the count is drawn: {runs:?}"));
+        let width = count.width_pt.expect("the count is shaped");
+        assert!(
+            after.x_pt >= count.x_pt + width - 1e-9,
+            "the word after the count starts past it: {} against {}",
+            after.x_pt,
+            count.x_pt + width
+        );
+        assert!(
+            (count.baseline_pt - after.baseline_pt).abs() < 1e-9,
+            "the count stands on the line's own baseline: {} against {}",
+            count.baseline_pt,
+            after.baseline_pt
+        );
+    }
+
     #[test]
     fn a_page_break_in_a_paragraph_starts_the_next_page() {
-        let laid = render(&alone(concat!(
-            r"<w:p><w:r><w:t>First</w:t></w:r></w:p>",
-            r#"<w:p><w:r><w:br w:type="page"/></w:r></w:p>"#,
-            r"<w:p><w:r><w:t>Second</w:t></w:r></w:p>",
-        )))
+        let laid = render(
+            &alone(concat!(
+                r"<w:p><w:r><w:t>First</w:t></w:r></w:p>",
+                r#"<w:p><w:r><w:br w:type="page"/></w:r></w:p>"#,
+                r"<w:p><w:r><w:t>Second</w:t></w:r></w:p>",
+            )),
+            Faces::carried(),
+        )
         .expect("it renders");
         assert_eq!(laid.pages.len(), 2);
         assert_eq!(lines_of(&laid.pages[0].items)[0].text, "First");
@@ -3109,7 +3990,7 @@ mod tests {
             ("word/document.xml", body(table, SECTION).as_bytes()),
             ("word/styles.xml", STYLES.as_bytes()),
         ]);
-        let laid = render(&parts).expect("it renders");
+        let laid = render(&parts, Faces::carried()).expect("it renders");
         let page = &laid.pages[0];
         let lines = lines_of(&page.items);
         assert_eq!(lines.len(), 1, "{lines:?}");
@@ -3152,7 +4033,7 @@ mod tests {
             ("word/document.xml", body(table, SECTION).as_bytes()),
             ("word/styles.xml", STYLES.as_bytes()),
         ]);
-        let laid = render(&parts).expect("it renders");
+        let laid = render(&parts, Faces::carried()).expect("it renders");
         let page = &laid.pages[0];
         assert_eq!(lines_of(&page.items).len(), 1);
         let third = page
@@ -3234,7 +4115,7 @@ mod tests {
             ),
             ("word/media/picture.png", &picture),
         ]);
-        let laid = render(&parts).expect("it renders");
+        let laid = render(&parts, Faces::carried()).expect("it renders");
         let page = &laid.pages[0];
         let pictures = pictures_of(&page.items);
         assert_eq!(pictures.len(), 1);
@@ -3290,7 +4171,7 @@ mod tests {
             ),
             ("word/media/picture.png", &picture),
         ]);
-        let laid = render(&parts).expect("it renders");
+        let laid = render(&parts, Faces::carried()).expect("it renders");
         let pictures = pictures_of(&laid.pages[0].items);
         assert_eq!(pictures.len(), 1, "{pictures:?}");
         assert!(
@@ -3325,7 +4206,7 @@ mod tests {
             ),
             ("word/media/picture.png", &picture),
         ]);
-        let laid = render(&parts).expect("it renders");
+        let laid = render(&parts, Faces::carried()).expect("it renders");
         assert_eq!(pictures_of(&laid.pages[0].items).len(), 1);
         // The picture is drawn, so the line states what was done rather than what was lost: it is a
         // note, and the page's report of what was not drawn stays empty.
@@ -3347,7 +4228,7 @@ mod tests {
             "word/document.xml",
             body(r"<w:p><w:r><w:t>Column text</w:t></w:r></w:p>", &section).as_bytes(),
         )]);
-        let laid = render(&parts).expect("it renders");
+        let laid = render(&parts, Faces::carried()).expect("it renders");
         assert_eq!(lines_of(&laid.pages[0].items)[0].text, "Column text");
         assert!(
             laid.notes.iter().any(|line| line.contains("2 columns")),
@@ -3369,7 +4250,7 @@ mod tests {
             r"<w:p><w:r><w:t>Landscape page</w:t></w:r></w:p>"
         );
         let parts = package(&[("word/document.xml", body(blocks, &landscape).as_bytes())]);
-        let laid = render(&parts).expect("it renders");
+        let laid = render(&parts, Faces::carried()).expect("it renders");
         assert_eq!(laid.pages.len(), 2, "the section break starts a page");
         // Both pages are drawn on the last section's page: the document's own first section states
         // a portrait page, and the report says the document states two rather than drawing it.
@@ -3400,7 +4281,7 @@ mod tests {
             ),
             ("word/media/picture.png", b"not a picture"),
         ]);
-        let laid = render(&parts).expect("it renders");
+        let laid = render(&parts, Faces::carried()).expect("it renders");
         let page = &laid.pages[0];
         assert_eq!(pictures_of(&page.items), Vec::new());
         assert_eq!(
@@ -3414,10 +4295,13 @@ mod tests {
         // A VML shape that names no picture of its own draws nothing this arm can name: it is a
         // shape, as the workbook and PowerPoint arms name a frame holding nothing — not a picture
         // whose part is missing.
-        let laid = render(&alone(concat!(
-            r#"<w:p><w:r><w:pict><v:shape style="width:10pt;height:10pt">"#,
-            r"<v:fill/></v:shape></w:pict></w:r></w:p>",
-        )))
+        let laid = render(
+            &alone(concat!(
+                r#"<w:p><w:r><w:pict><v:shape style="width:10pt;height:10pt">"#,
+                r"<v:fill/></v:shape></w:pict></w:r></w:p>",
+            )),
+            Faces::carried(),
+        )
         .expect("it renders");
         assert_eq!(laid.pages[0].unshown.count(UnshownKind::Shape), 1);
         assert_eq!(laid.pages[0].unshown.count(UnshownKind::Picture), 0);
@@ -3446,7 +4330,7 @@ mod tests {
             "word/charts/chart1.xml".to_string(),
             b"<c:chartSpace/>".to_vec(),
         ));
-        let laid = render(&parts).expect("it renders");
+        let laid = render(&parts, Faces::carried()).expect("it renders");
         let page = &laid.pages[0];
         assert_eq!(page.unshown.drawn(), Vec::<String>::new());
         assert_eq!(
@@ -3466,7 +4350,7 @@ mod tests {
         // count, so the frame itself is the page's loss.
         let mut parts = alone(&chart("rIdChart"));
         parts.push(chart_rels("charts/gone.xml"));
-        let laid = render(&parts).expect("it renders");
+        let laid = render(&parts, Faces::carried()).expect("it renders");
         assert_eq!(laid.pages[0].unshown.count(UnshownKind::MissingPart), 1);
         assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
     }
@@ -3482,7 +4366,7 @@ mod tests {
             "word/charts/chart1.xml".to_string(),
             b"<c:chartSpace/>".to_vec(),
         ));
-        let laid = render(&parts).expect("it renders");
+        let laid = render(&parts, Faces::carried()).expect("it renders");
         assert_eq!(laid.pages[0].unshown.drawn(), Vec::<String>::new());
         assert_eq!(
             laid.unshown,
@@ -3532,7 +4416,7 @@ mod tests {
             ("word/header1.xml", header.as_bytes()),
             ("word/footer1.xml", footer.as_bytes()),
         ]);
-        let laid = render(&parts).expect("it renders");
+        let laid = render(&parts, Faces::carried()).expect("it renders");
         assert_eq!(laid.pages.len(), 2);
         for (index, page) in laid.pages.iter().enumerate() {
             let lines = lines_of(&page.items);
@@ -3569,7 +4453,7 @@ mod tests {
             ),
             ("word/header1.xml", header.as_bytes()),
         ]);
-        let laid = render(&parts).expect("it renders");
+        let laid = render(&parts, Faces::carried()).expect("it renders");
         let lines = lines_of(&laid.pages[0].items);
         let header = lines
             .iter()
@@ -3612,7 +4496,7 @@ mod tests {
             ),
             ("word/header1.xml", header.as_bytes()),
         ]);
-        let laid = render(&parts).expect("it renders");
+        let laid = render(&parts, Faces::carried()).expect("it renders");
         assert_eq!(laid.pages.len(), 2);
         let texts = |page: &Page| -> Vec<String> {
             lines_of(&page.items)
@@ -3653,7 +4537,7 @@ mod tests {
             ("word/header1.xml", header.as_bytes()),
             ("word/settings.xml", settings.as_bytes()),
         ]);
-        let laid = render(&parts).expect("it renders");
+        let laid = render(&parts, Faces::carried()).expect("it renders");
         assert_eq!(laid.pages.len(), 2);
         let texts = |page: &Page| -> Vec<String> {
             lines_of(&page.items)
@@ -3716,7 +4600,7 @@ mod tests {
                     settings.as_bytes().to_vec(),
                 ));
             }
-            let laid = render(&parts).expect("it renders");
+            let laid = render(&parts, Faces::carried()).expect("it renders");
             assert_eq!(laid.pages.len(), 2);
             let texts = |page: &Page| -> Vec<String> {
                 lines_of(&page.items)
@@ -3779,7 +4663,7 @@ mod tests {
             ("word/media/image1.emf", b"x"),
             ("word/embeddings/oleObject1.bin", b"x"),
         ]);
-        let laid = render(&parts).expect("it renders");
+        let laid = render(&parts, Faces::carried()).expect("it renders");
         let lines: Vec<&str> = laid.unshown.iter().map(String::as_str).collect();
         assert!(
             lines
@@ -3816,7 +4700,7 @@ mod tests {
             ("word/_rels/document.xml.rels", rels.as_bytes()),
             ("word/media/preview.png", &crate::test_support::build::png()),
         ]);
-        let laid = render(&parts).expect("it renders");
+        let laid = render(&parts, Faces::carried()).expect("it renders");
         assert_eq!(
             pictures_of(&laid.pages[0].items).len(),
             1,
@@ -3843,7 +4727,7 @@ mod tests {
                 b"<Relationships></Relationships>",
             ),
         ]);
-        let laid = render(&parts).expect("it renders");
+        let laid = render(&parts, Faces::carried()).expect("it renders");
         assert_eq!(laid.pages[0].unshown.count(UnshownKind::MissingPart), 1);
         assert_eq!(laid.pages[0].unshown.count(UnshownKind::Shape), 0);
         assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
@@ -3882,7 +4766,7 @@ mod tests {
         for (name, bytes) in [preview, inner] {
             parts.push((format!("word/media/{name}"), bytes.to_vec()));
         }
-        render(&parts).expect("it renders")
+        render(&parts, Faces::carried()).expect("it renders")
     }
 
     #[test]
@@ -3949,7 +4833,7 @@ mod tests {
         );
         let blocks = format!(r"<w:p><w:r>{drawing}</w:r></w:p>");
         let parts = package(&[("word/document.xml", body(&blocks, SECTION).as_bytes())]);
-        let laid = render(&parts).expect("it renders");
+        let laid = render(&parts, Faces::carried()).expect("it renders");
         assert_eq!(
             lines_of(&laid.pages[0].items)[0].text,
             "Below",
@@ -3964,6 +4848,7 @@ mod tests {
                     fit,
                     vocabulary().reading.raster_long_side_px,
                     vocabulary().reading.raster_max_scale,
+                    Faces::carried(),
                 )
             });
         let crate::render::Rendered::Pages { pages, .. } = rendered else {
@@ -3982,7 +4867,7 @@ mod tests {
     #[test]
     fn a_package_with_no_document_part_is_refused() {
         let parts = package(&[("word/styles.xml", b"<w:styles/>")]);
-        let Err(failure) = render(&parts) else {
+        let Err(failure) = render(&parts, Faces::carried()) else {
             panic!("the package is refused");
         };
         assert_eq!(failure.class, "usage");
@@ -4002,7 +4887,7 @@ mod tests {
         }
         deep.push_str("</w:body></w:document>");
         let parts = package(&[("word/document.xml", deep.as_bytes())]);
-        let Err(failure) = render(&parts) else {
+        let Err(failure) = render(&parts, Faces::carried()) else {
             panic!("the body is refused");
         };
         assert_eq!(failure.class, "usage");
@@ -4021,7 +4906,7 @@ mod tests {
     #[test]
     fn a_document_with_no_body_is_empty_not_unreadable() {
         let parts = package(&[("word/document.xml", b"<w:document/>")]);
-        let laid = render(&parts).expect("it reads");
+        let laid = render(&parts, Faces::carried()).expect("it reads");
         assert!(laid.pages.is_empty(), "there is no page to draw");
     }
 
@@ -4045,7 +4930,7 @@ mod tests {
             ),
         ]);
         parts.push(("word/media/drawing.emf".to_string(), b"EMF bytes".to_vec()));
-        let laid = render(&parts).expect("it renders");
+        let laid = render(&parts, Faces::carried()).expect("it renders");
         assert_eq!(
             laid.pages[0].unshown.drawn(),
             Vec::<String>::new(),
@@ -4079,7 +4964,7 @@ mod tests {
             ),
         ]);
         parts.push(("word/media/drawing.emf".to_string(), b"EMF bytes".to_vec()));
-        let laid = render(&parts).expect("it renders");
+        let laid = render(&parts, Faces::carried()).expect("it renders");
         assert_eq!(laid.pages[0].unshown.drawn(), Vec::<String>::new());
         assert_eq!(
             laid.unshown,
@@ -4106,7 +4991,7 @@ mod tests {
                 relationships(&[("rIdDrawing", "media/drawing.emf")]).as_bytes(),
             ),
         ]);
-        let laid = render(&parts).expect("it renders");
+        let laid = render(&parts, Faces::carried()).expect("it renders");
         assert_eq!(
             laid.pages[0].unshown.drawn(),
             vec![
@@ -4137,7 +5022,7 @@ mod tests {
             ),
             ("word/media/movie.mp4", b"video"),
         ]);
-        let laid = render(&parts).expect("it renders");
+        let laid = render(&parts, Faces::carried()).expect("it renders");
         assert_eq!(
             laid.unshown,
             vec![
@@ -4169,7 +5054,7 @@ mod tests {
             ("word/document.xml", body(drawing, SECTION).as_bytes()),
             ("word/_rels/document.xml.rels", rels.as_bytes()),
         ]);
-        let laid = render(&parts).expect("it renders");
+        let laid = render(&parts, Faces::carried()).expect("it renders");
         assert_eq!(laid.pages[0].unshown.count(UnshownKind::Link), 1);
         assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
     }
@@ -4198,7 +5083,7 @@ mod tests {
             ("word/media/preview.emf", b"EMF bytes"),
             ("word/embeddings/oleObject1.bin", b"OLE bytes"),
         ]);
-        let laid = render(&parts).expect("it renders");
+        let laid = render(&parts, Faces::carried()).expect("it renders");
         assert_eq!(
             laid.unshown,
             vec![
@@ -4233,7 +5118,7 @@ mod tests {
             ("word/_rels/document.xml.rels", rels.as_bytes()),
             ("word/media/image1.png", &crate::test_support::build::png()),
         ]);
-        let laid = render(&parts).expect("it renders");
+        let laid = render(&parts, Faces::carried()).expect("it renders");
         assert_eq!(laid.pages[0].unshown.count(UnshownKind::Picture), 1);
         assert_eq!(laid.pages[0].unshown.count(UnshownKind::Shape), 0);
     }
@@ -4263,7 +5148,7 @@ mod tests {
             ("word/_rels/document.xml.rels", rels.as_bytes()),
             ("word/media/image1.png", &crate::test_support::build::png()),
         ]);
-        let laid = render(&parts).expect("it renders");
+        let laid = render(&parts, Faces::carried()).expect("it renders");
         assert_eq!(laid.pages[0].unshown.count(UnshownKind::Link), 1);
         assert_eq!(pictures_of(&laid.pages[0].items).len(), 1);
         assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
@@ -4295,7 +5180,7 @@ mod tests {
             ("word/media/image1.png", &crate::test_support::build::png()),
             ("word/media/movie.mp4", b"MP4 bytes"),
         ]);
-        let laid = render(&parts).expect("it renders");
+        let laid = render(&parts, Faces::carried()).expect("it renders");
         assert_eq!(laid.pages[0].unshown.count(UnshownKind::Link), 0);
         assert_eq!(pictures_of(&laid.pages[0].items).len(), 1);
         assert_eq!(laid.unshown.len(), 1, "{:?}", laid.unshown);
@@ -4320,7 +5205,7 @@ mod tests {
             ("word/_rels/document.xml.rels", rels.as_bytes()),
             ("word/media/image1.png", &crate::test_support::build::png()),
         ]);
-        let laid = render(&parts).expect("it renders");
+        let laid = render(&parts, Faces::carried()).expect("it renders");
         assert_eq!(laid.pages[0].unshown.count(UnshownKind::Link), 1);
         assert_eq!(pictures_of(&laid.pages[0].items).len(), 1);
     }

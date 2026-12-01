@@ -1,7 +1,7 @@
 # The gate
 
 The instrument that judges the document engine against **what was recorded last time**. It runs a
-corpus generated in code — 850 writer cases and 93 readings — through the engine's own writer and
+corpus generated in code — 851 writer cases and 93 readings — through the engine's own writer and
 reader, compares each transcript with `dev/baseline/baseline.json` by a declared canonical model per
 format, and checks each case's declared effect.
 
@@ -63,11 +63,13 @@ oracle is the crate's other development-only target, `dev/oracle_target.rs`: it 
 LibreOffice lays out for the documents the engine writes, and it compares the engine's own pages
 against two outside opinions — the Office pages against that committed record, on content, and the
 PDF pages against PDFium, on pixels (`dev/oracle/compare/README.md`). The Office half needs no
-outside program at compare time, so an ordinary run compares all four families; only the PDF half is
-skipped, with a stated reason, on a machine without PDFium. It is a report, not a gate.
+outside program at compare time, so an ordinary run compares all four families on a machine whose
+faces match the record's; only the PDF half is skipped, with a stated reason, on a machine without
+PDFium, and only the Office half is reported as not compared, with a stated reason, on a machine
+whose faces differ. It is a report, not a gate.
 
 The harness needs no external runtime: it drives the crate's own writer and reader, and the
-product's reader sources compiled in. A pass — 850 cases and 93 readings — is bounded by the run
+product's reader sources compiled in. A pass — 851 cases and 93 readings — is bounded by the run
 budget below, a backstop rather than a target; a crate run makes two passes, the engine's own and the
 product-reader replay's, each with its own budget. The whole test suite runs the corpus several times
 (once per determinism check, once for the gate test, once per bound test), so it is much slower than
@@ -76,15 +78,27 @@ a single pass.
 The baseline is a record of the engine's own writer and reader: a behaviour change is accepted by
 re-recording and reviewing the difference, not by matching another implementation. `record_baseline`
 loads the baseline on disk, prints how many cases and readings were added, removed and changed and
-whether either identity moved, and only then writes the file. This baseline was recorded on this
-machine; another machine with another build digest is a deliberate re-record of its own, and a
-differing identity is a printed note rather than a verdict failure. The strict identity check a
-run against the kit once had is gone with it: there is no second build a run could be required to
-match, so the identity is **provenance** — it says which build recorded the file, and nothing more.
-It is computed when this target runs, from the working tree, and the crate has no build script: an
-ordinary `cargo build` digests no source, reads no lockfile and spawns no compiler, so a consumer of
-the crate pays nothing for the identity. The product reader's own identity is printed beside a run
-as provenance too; the baseline records the engine's identity for both roles.
+whether either identity or the face set moved, and only then writes the file. This baseline was
+recorded on this machine; another machine with another build digest is a deliberate re-record of its
+own, and a differing identity is a printed note rather than a verdict failure. The strict identity
+check a run against the kit once had is gone with it: there is no second build a run could be
+required to match, so the identity is **provenance** — it says which build recorded the file, and
+nothing more. It is computed when this target runs, from the working tree, and the crate has no
+build script: an ordinary `cargo build` digests no source, reads no lockfile and spawns no compiler,
+so a consumer of the crate pays nothing for the identity. The product reader's own identity is
+printed beside a run as provenance too; the baseline records the engine's identity for both roles.
+
+The baseline also records the digest of the **face set** the run drew with. The writer draws a
+character its own face cannot in a face the machine installs, so a case that draws such a character
+answers a transcript of its own on another machine. Such a case declares itself machine-dependent
+(`Case::machine_faces`), and a run whose set differs reports it as **not compared**, with the reason,
+rather than passing or failing on a picture nobody asked about: `pdf/create@machine_faces` is the one
+case that declares it. A reading is machine-dependent the same way when a page without a usable text
+layer was rasterised: it names the families its picture was drawn in (`Reading::Text::faces`), and
+such a reading is reported as **not compared**, with the reason, when the run's set differs from the
+baseline's. A reading that names no family is the document's own pictures — every reading but those
+with a rasterised page — and is compared under any set. That is why the set is recorded and printed
+beside the two identities: the file says which faces its transcripts were recorded under.
 
 The gate exits `0` when the run passes, `1` when a case verdict or a replay reading fails or a
 declaration is stale, `2` when the invocation or the harness is wrong, and `3` when the run was cut
@@ -97,7 +111,10 @@ declared effect happened, and a no-op satisfies neither. `gate --engine crate` (
 the engine crate's own writer and reader; an (operation, family) pair the crate's writer has not
 landed yet is shown as `SKIP`, not failed, and a run that judged no case at all is not a pass.
 `--engine helper:<path>` is for the harness's own tests only. The engine's identity is printed beside
-every run and recorded in the baseline; a difference is a `note`, never a `FAIL`.
+every run and recorded in the baseline; a difference is a `note`, never a `FAIL`. The face set is
+printed beside it, and a difference there is not a verdict either: the cases that draw with the
+machine's faces, and the readings whose page picture was drawn with them, are reported as not
+compared.
 
 ## What is here
 
@@ -590,7 +607,8 @@ The replay runs in the gate command's crate run and in `the_product_reader_answe
 both print every declared divergence with its reason and a bounded list of the field-level differences
 it forgave, with a count of those past the bound, under a `product reader:` header so its lines cannot
 be mistaken for the crate run's, and the summary states how many readings the record holds, how many
-were replayed, what agreed, what was declared, what failed and how many declarations are stale. A
+were replayed, what agreed, what was declared, what failed and how many declarations are stale. The
+product reader states no family for a picture, so no reading here is ever reported as not compared. A
 reading that agrees is counted, not printed, so the report is the divergences and nothing else.
 
 Re-recording and declaring are two deliberate acts, in that order: the record moves first, the replay
@@ -621,12 +639,20 @@ loss stays named instead of being recorded away.
 The policy applies to the product-reader replay alone. The crate's own reading against the record and
 the no-op control compare with no declarations at all: a control that can be forgiven forgives
 nothing. `dev/declared.rs` holds the shape the file must have, the matching rule and the replay; the
-readings that agree with the product stay byte-identical, and the one that does not is the corpus
-document `page-dictionary-inline-beside-a-reference.pdf`, whose page tree states a page inline beside a
-reference: the product reader's text pass knows only the referenced page and draws it alone, while the
-engine draws both pages from the tree's own entries and notes that the text's numbering is not the
-tree's. That note is the mark `note_pages_unaligned`, which the reading ledger witnesses from this
-document because the corpus can now hold a shape the product reader answers differently.
+readings that agree with the product stay byte-identical, and five do not:
+
+- `page-dictionary-inline-beside-a-reference.pdf`, whose page tree states a page inline beside a
+  reference: the product reader's text pass knows only the referenced page and draws it alone, while
+  the engine draws both pages from the tree's own entries and notes that the text's numbering is not
+  the tree's. That note is the mark `note_pages_unaligned`, which the reading ledger witnesses from
+  this document because the corpus can now hold a shape the product reader answers differently;
+- `basic.pdf`, `lost-text.pdf`, `partial-text.pdf` and `without-media-box.pdf`, whose page pictures
+  differ and nothing else: a page without a usable text layer is rasterised so the document is still
+  delivered, the engine draws that picture with the faces the document embeds, the machine installs
+  and the crate carries, and the product reader draws it with its library's own resolver — so a page
+  whose file names a face and embeds none shows that face in the engine's picture and the library's
+  substitute in the product's. The declaration names `["reading"]["images"]` alone, so the text,
+  notes and report those readings state stay compared.
 
 ## The canonical model
 
@@ -731,30 +757,42 @@ case, and each is a verdict problem rather than an abort:
 
 A verdict is keyed by `(family, operation, sub-operation)`, plus a case identifier when several
 cases share one, and says pass, fail or unjudged; a failure lists what differed, in terms a person
-can act on, bounded and without dumping two documents. An unjudged case is one the engine's
-`coverage` says it does not carry out for the case's family: it is reported as
-`SKIP <key> — <why>`, counted apart, and never read as a pass — a run that judged no case at all
-fails with `no writer case was judged: the engine carries out none of the pairs the corpus
-exercises`. A case naming a pair the engine does not accept fails instead: it never ran, so it is
-counted as failed rather than judged, and its problem names the pair.
+can act on, bounded and without dumping two documents. A case is not judged for one of two reasons:
+the engine's `coverage` says it does not carry out the case's family, or the case declares its
+transcript a picture drawn with the machine's faces and the baseline was recorded under another face
+set. Either way it is reported as `SKIP <key> — <why>`, counted apart, and never read as a pass — a
+run that judged no case at all fails with `no writer case was judged: the engine carries out none of
+the pairs the corpus exercises`. A case naming a pair the engine does not accept fails instead: it
+never ran, so it is counted as failed rather than judged, and its problem names the pair.
 
 The summary counts cases per (operation, family) pair — judged and unjudged — and lists every pair
 with unjudged cases, in the `family/operation` spelling a verdict key uses and the order the block is
 sorted in. The counts describe the run, so they are honest for any engine: a pair the engine does not
 carry out shows as unjudged rather than passing, and a no-op engine's cases are judged and fail.
-Today every pair the crate can accept is carried out, so the crate's run has no unjudged case; the
-counts are printed after the per-verdict lines and before the aggregate, and `--quiet` does not
-suppress them. Refusals are compared by the class the engine reports (`usage` for the caller's to
-fix, `internal` otherwise) and by the reason, with volatile parts normalised; the sentence the
-product prints around it is not the harness's business. A reason declared as a template records a
-third-party library's message as `{{variable}}`, so a different message inside the same engine words
-is the same reason.
+Today every pair the crate can accept is carried out, so the crate's run has no unjudged case on the
+machine the baseline was recorded on; on a machine whose face set differs, the one case that draws
+with those faces is unjudged and every other case is judged. The counts are printed after the
+per-verdict lines and before the aggregate, and `--quiet` does not suppress them. Refusals are
+compared by the class the engine reports (`usage` for the caller's to fix, `internal` otherwise) and
+by the reason, with volatile parts normalised; the sentence the product prints around it is not the
+harness's business. A reason declared as a template records a third-party library's message as
+`{{variable}}`, so a different message inside the same engine words is the same reason.
 
-The aggregate line states the verdict counts, the readings, the stale entries and whether the
-identity matches. A crate run also states the product-reader replay's counts on a line of its own
-(§"Declared reading divergences"). The replay is a second comparison of the same record rather than a
-second set of cases, so its readings are counted apart from the crate reader's and its agreeing
-readings are not printed; a failure or a stale declaration anywhere fails the run with exit `1`.
+The aggregate line states the verdict counts, the readings' own judged, unjudged and failed counts,
+the stale entries and whether the identity matches. A reading is not judged for the same reason a
+case is not: its page picture was drawn with the machine's faces and the baseline was recorded under
+another set. It is reported as `SKIP reading <document> — <why>`, counted apart, and never read as a
+pass or a failure — a run on another machine therefore still passes on everything it could compare.
+The families a page picture was drawn in are not part of what a reading is compared on: they are the
+evidence that decision reads, a record made on another machine states other ones, and a reader that
+records none would differ there on every page it rasterised. The picture's own digest is compared, so
+a picture that changed is still reported. Both halves of the rule are held by one test in
+`dev/tests/gate.rs`:
+`a_reading_whose_page_picture_was_drawn_with_the_machine_s_faces_is_not_compared_under_another_set`.
+A crate run also states the product-reader replay's counts on a line of its own (§"Declared reading
+divergences"). The replay is a second comparison of the same record rather than a second set of
+cases, so its readings are counted apart from the crate reader's and its agreeing readings are not
+printed; a failure or a stale declaration anywhere fails the run with exit `1`.
 
 `dev/baseline/baseline.json` is recorded from the engine's own writer and reader and kept with
 their identity: one build digest over every Rust source in `document-engine/src`, its

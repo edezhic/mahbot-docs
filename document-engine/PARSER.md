@@ -971,6 +971,120 @@ states nor names, because no index can state a number past the ceiling. **Matche
 `...::an_inline_catalog_beside_an_object_at_the_number_ceiling_is_turned` and
 `pdf_tolerance.rs::placing_many_objects_past_the_model_costs_the_objects_they_are`.
 
+## 7. The writer's font
+
+The reference's library draws a call's text with one font, embedded as a subset of the characters the
+call states, and writes one `Tj` per line at the line's own matrix. The engine shapes each line and
+embeds one subset per face the shaped text was drawn in, and writes one positioned run per stretch of
+glyphs that continue each other. What the produced file states *about* a font is the reference's own
+shape, and this section states it entry by entry because a reader that misreads it draws boxes where
+the text should be.
+
+**7.1 The two programs a face is embedded as.** A face draws with `glyf` outlines or with CFF
+charstrings, and a PDF states the two differently. A `glyf` face's subset is an sfnt under
+`/FontFile2` with a `CIDFontType2` descendant and `/CIDToGIDMap /Identity`, carrying `head`, `hhea`,
+`loca`, `maxp`, `glyf` and `hmtx`, the hinting tables the reference's library also keeps (`cvt `,
+`prep`, `fpgm`) when the face states them, and no `cmap`, `post`, `name` or `OS/2` — with glyph 0
+first and the requested glyphs renumbered in first-use order. A CFF face's subset is a bare CFF
+program under `/FontFile3` with `/Subtype /CIDFontType0C` and a `CIDFontType0` descendant, which
+states no `/CIDToGIDMap` because such a descendant maps a CID to a glyph through the program's own
+charset. Both state the same `/W` array and the same `/ToUnicode` map, because both carry the glyphs
+in CID order. **Stated**: the reference's library embeds the `glyf` form alone, since
+the one face it draws with is TrueType; the CFF path is this engine's own, and is witnessed by
+`writing::pdf::font::tests::a_cff_face_embeds_as_a_cid_font_program`.
+
+**7.2 The name a subset is stated under.** The `/FontName` and `/BaseFont` of an embedded subset carry
+six upper-case letters and a `+` in front of the face's own name. A reader identifies an embedded
+subset by that tag, and two subsets of one face on one page must not share a name: the tag is derived
+from the program the subset wrote — the face reduced to exactly the glyphs it carries — so the same
+face and the same glyphs always answer the same tag and two different subsets of one face answer
+different ones. The resource name a page draws the font by is the face's own name, without the tag.
+**Stated**: the reference's library states the name alone, which is right only while one font per page
+is embedded.
+
+**7.3 The metrics a descriptor states.** `/Ascent`, `/Descent`, `/FontBBox`, `/CapHeight` and
+`/XHeight` are in the 1000-unit glyph space a PDF's font dictionary states metrics in, whatever the
+face's own units to the em; a face with 2048 units to the em would otherwise state an ascent a reader
+reads as a thousandth of the em. **Stated**: the reference's library writes the face's own units,
+which is right for the one 1000-unit face it embeds and wrong for any other. No case moves: the face
+the engine's own text is drawn in states 1000 units to the em.
+
+**7.4 The face a call draws in.** A produced PDF's runs name the engine's own face, and a character
+that face cannot draw is drawn from a face the machine installs: the writer's set is the crate's own
+faces first and the machine's after them (`font::set::Faces::writer`), so the engine's own face draws
+what it can and a Latin call's bytes and advances are exactly what they were. A character no available
+face can draw is named in the answer's unsupported list and left undrawn, and every face the call drew
+in other than the engine's own is named too (`write_face_drawn`): a call that needed a script's face
+says which one drew it, because that is the fact a reader cannot recover from the file. **Stated**: the
+reference
+draws a character its one font lacks as CID 0, the font's own blank box. A character one of the
+crate's own faces carries is drawn in that face, so the cases that draw only with the carried set —
+`pdf/pdf_text/carried_face@carried_face`, `pdf/create@carried_face_and_astral` and
+`pdf/pdf_form_fill/carried_face@carried_face` — answer the same transcript on every machine; the
+crate's own witnesses are `writing::pdf::tests::a_chinese_mark_is_drawn_in_a_face_that_carries_it` and
+`...::pdf_text_notes_an_off_page_mark_and_lists_an_undrawable_character`, the second of which asks the
+writer's own set which character no face draws rather than assuming one. A character no face the
+crate carries can draw — CJK, which none of them does — is drawn from whatever face the machine
+installs, so a case whose text states one declares its transcript machine-dependent
+(`pdf/create@machine_faces`): a run whose face set differs from the baseline's reports it as not
+compared rather than passing or failing on a picture nobody asked about, and the baseline records the
+face set its transcripts were recorded under.
+
+**7.5 The runs a line is written as.** A line is written as one positioned run per stretch of glyphs
+that continue each other, at the positions the shaper answered: a `Tj` draws its glyphs one after
+another along the text line, so a glyph the face's anchor moved — a mark over its base — and every
+glyph of a right-to-left stretch, whose glyphs are answered in logical order and placed to the left of
+each other, starts a run of its own. A line of no characters is still one empty run at the line's own
+place, which is what the reference writes. **Stated**: the reference writes one `Tj` per line at the
+line's own matrix, so a mark it would draw at the pen is drawn at the pen. No Latin case moves, because
+a left-to-right Latin line is one stretch, and so one run at the same place with the same characters.
+Witnessed by
+`writing::pdf::tests::a_combining_mark_lands_at_the_face_s_anchor_rather_than_at_the_pen` and
+`...::an_arabic_mark_is_drawn_in_its_shaped_forms_from_the_right`.
+
+**7.5a What a glyph's `/ToUnicode` entry states.** The map states the characters of the *unit* a glyph
+draws — one grapheme cluster, one joining run or one Indic syllable — at the first glyph that draws
+it and nothing at the rest, not one character per glyph: a conjunct drawn as one glyph is several
+characters, and a pre-base vowel sign is drawn before the consonant it follows in memory. A map
+stating one character per glyph loses the virama of a conjunct and reads `हिन्दी` as `िहनदी`; the
+unit's characters are stated where the unit is drawn, so the word reads back as it was written, and
+the same rule states a ligature's second letter. The glyphs are still drawn in the order the page
+shows, so a script whose *units* are reordered against each other reads back in drawing order — none
+of the scripts the engine reorders moves one syllable past another, so no such script is affected.
+Witnessed by
+`tests/pdf_text_drawing.rs::a_conjunct_round_trips_through_the_written_file` and
+`...::a_ligature_round_trips_through_the_written_file`.
+
+**7.5b An extractor and a right-to-left line.** A right-to-left stretch's glyphs are written in the
+document's order at visual positions, so an extractor that follows the drawing order reads the words in
+the document's order, at the cost of the space it inserts where the pen steps left. **Stated**: writing
+the glyphs in visual order would read back reversed instead, and the engine keeps the order the
+document holds.
+
+**7.6 The order a line is drawn in, and the forms a joining script's letters take.** The engine
+orders a produced PDF's runs by the bidirectional algorithm and draws a joining script's letters in the
+forms its face states — the shaper the rendering half draws with, asked by the writer through
+`font::set::Faces::writer` — where the reference draws a call's characters in the order the caller
+wrote them and in whatever isolated forms its one font maps. A right-to-left call, and an Arabic one,
+therefore produces a file that reads the way a person reads the page, and the reference's produces one
+whose characters stand in the caller's order with its letters apart. **Stated**, deliberately, because
+the page shows what a person reads, which is what a produced document is for. No corpus case records
+it yet: every recorded `pdf_text` and `create` case states left-to-right text in a script that does not
+join, so no case can tell the two answers apart, and the divergence is witnessed by the crate's own
+tests — `writing::pdf::tests::an_arabic_mark_is_drawn_in_its_shaped_forms_from_the_right` for the
+forms and the right-to-left order, and `...::a_chinese_line_is_measured_at_the_advances_it_is_drawn_with`
+for the width a reordered or substituted run is laid out by. A case that states such text is the
+record's to add, and the baseline is recorded again when it is.
+
+**7.7 The faces a produced file may not carry.** A face's `OS/2` table states the licence its vendor
+grants for embedding it, and a produced file obeys it: a face whose licence forbids embedding, permits
+it only to preview or print, forbids a subset, or permits only a bitmap is not embedded, its text is
+not drawn, and the answer says which licence refused it (`write_face_*`). **Stated**: the reference
+embeds its one face unconditionally, so it never meets the question. The refusal is the writer's alone
+— a page's own picture is a transient intermediate and not a delivered document, so the page view
+embeds what it draws — and it is witnessed by
+`writing::pdf::font::tests::a_faces_licence_decides_whether_its_text_is_drawn`.
+
 ## What is not in this list
 
 A file whose bytes do not begin with a header anywhere (§1.1's failure) is refused by both sides and

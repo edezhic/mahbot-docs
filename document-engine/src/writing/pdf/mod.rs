@@ -12,9 +12,10 @@
 //! refused rather than rewritten; one whose *objects* do not all parse is not, because the reference
 //! reads it: an object the walk cannot parse — and one nested past the depth the walk builds — is
 //! carried as the bytes it states and written back verbatim, so the produced file is as damaged as its
-//! input and no more. The three drawing actions share [`draw`] for the embedded font, the subset it
-//! carries and the content stream they append; [`create()`] shares it too, and [`font`] is the bundled
-//! face and its glyph-level subset.
+//! input and no more. The three drawing actions share [`draw`] for the faces their text is drawn in, the
+//! subset each one embeds and the runs it is written as, and the content stream they append;
+//! [`create()`] shares it too, and [`font`] is the subset a face's glyphs make and the two programs a
+//! PDF states one as.
 //!
 //! The reference's answers for these actions carry notes and no losses — a resize says which
 //! annotations could not follow the content, and a drawing says which pages a mark reached past —
@@ -773,10 +774,11 @@ mod tests {
 
     use lopdf::{Dictionary, Document as Parsed, Object, ObjectId, Stream};
 
+    use crate::font::Face;
     use crate::writing::pdf::graph;
     use serde_json::{Value, json};
 
-    use super::page;
+    use super::{draw, page};
     use crate::operation::{Destination, Failure, Outcome, Request, execute};
     use crate::reading::{Reading, read};
     use crate::test_support::build;
@@ -4724,12 +4726,18 @@ mod tests {
     fn pdf_text_notes_an_off_page_mark_and_lists_an_undrawable_character() {
         let directory = scratch();
         let input = fixture(directory.path(), "basic.pdf", build::pdf_basic());
+        // The off-page note is the same answer on every machine. The undrawable half is the probe's:
+        // the answer names exactly the characters no face the call draws with can draw, and a machine
+        // whose faces draw every candidate answers the empty list — which is asserted rather than
+        // assumed, so both machines check the report.
+        let probe = undrawable();
+        let text = format!("AB{}CD", probe.iter().collect::<String>());
         let outcome = run(
             directory.path(),
             "pdf_text",
             json!({
                 "input": input.to_string_lossy(),
-                "text": "AB漢CD",
+                "text": text,
                 "pages": [1],
                 "x": -100,
                 "y": 100,
@@ -4746,7 +4754,14 @@ mod tests {
                     .to_string()
             ]
         );
-        assert_eq!(outcome.unsupported, vec!["漢".to_string()]);
+        // A run's undrawn characters are held as a set, so the answer names them once each in
+        // code-point order: the expectation is sorted to say so rather than to excuse an order.
+        let mut expected: Vec<String> = probe.iter().map(ToString::to_string).collect();
+        expected.sort();
+        assert_eq!(
+            outcome.unsupported, expected,
+            "every character the text holds and no face draws is named, once each"
+        );
     }
 
     #[test]
@@ -5133,20 +5148,54 @@ mod tests {
     fn form_values_are_read_in_request_order() {
         let directory = scratch();
         let input = fixture(directory.path(), "form.pdf", build::pdf_form());
+        // The request's own order decides which character the answer names first: `name`'s value
+        // before `colour`'s. Which characters are named is the probe's — this machine's faces may
+        // draw any code point — so the values are the probe's characters, and a machine that draws
+        // them all asserts the empty list the answer must then hold rather than returning early.
+        let probe = undrawable();
+        let (name, colour, expected): (String, String, Vec<String>) = match probe.as_slice() {
+            [first, second, ..] => (
+                first.to_string(),
+                second.to_string(),
+                vec![first.to_string(), second.to_string()],
+            ),
+            [first] => (
+                first.to_string(),
+                "Ada".to_string(),
+                vec![first.to_string()],
+            ),
+            [] => ("Ada".to_string(), "Blue".to_string(), Vec::new()),
+        };
         let outcome = run(
             directory.path(),
             "pdf_form_fill",
             json!({
                 "input": input.to_string_lossy(),
-                "values": { "name": "漢", "colour": "字" },
+                "values": { "name": name, "colour": colour },
             }),
             "out",
         );
         produced(&outcome);
         assert_eq!(
-            outcome.unsupported,
-            vec!["漢".to_string(), "字".to_string()],
+            outcome.unsupported, expected,
             "the characters are listed in the order the request names the fields"
+        );
+    }
+
+    #[test]
+    fn the_characters_no_face_draws_are_named_in_the_order_the_call_meets_them() {
+        // The answer names the characters in the order the call meets them, whatever this machine's
+        // faces draw: two characters no face in the carried set draws are noted first and second,
+        // and answered in that order.
+        let carried = crate::font::set::Faces::carried();
+        let mut unsupported = super::draw::Unsupported::default();
+        for character in ['\u{6F22}', '\u{3042}'] {
+            unsupported.note(&super::draw::shape(carried, &character.to_string(), 12.0));
+        }
+        assert_eq!(
+            unsupported.into_strings(),
+            ["\u{6F22}".to_string(), "\u{3042}".to_string()],
+            "the characters are listed in the order the call meets them"
         );
     }
 
@@ -5175,6 +5224,49 @@ mod tests {
             _ => panic!("the normal appearance is a stream"),
         };
         String::from_utf8_lossy(&stream.decompressed_content().expect("decoded")).into_owned()
+    }
+
+    /// Which of the probe characters no face the writer draws with can draw, on this machine:
+    /// unassigned code points, a noncharacter and the private-use planes. The set is the machine's
+    /// own with the crate's faces after them, so a machine whose faces map one of them draws it and
+    /// a machine holding a face that maps a whole private-use plane draws all of that plane's: which
+    /// characters come back is the machine's business, and a machine may answer none. What is the
+    /// crate's own is asserted here — [`Faces::carried`](crate::font::set::Faces::carried) maps none
+    /// of them — so a caller uses this as a probe and asserts what holds either way: the characters
+    /// it answers are the ones the call names, and an empty answer is a call that named none.
+    fn undrawable() -> Vec<char> {
+        const CANDIDATES: [char; 7] = [
+            '\u{0378}',   // unassigned
+            '\u{05FF}',   // unassigned
+            '\u{FDD0}',   // a noncharacter
+            '\u{2FE0}',   // unassigned
+            '\u{F0000}',  // private use, plane 15
+            '\u{10FFFD}', // private use, plane 16
+            '\u{10FFFF}', // a noncharacter
+        ];
+        let carried = crate::font::set::Faces::carried();
+        let drawn: Vec<char> = CANDIDATES
+            .iter()
+            .filter(|character| {
+                super::draw::shape(carried, &character.to_string(), 12.0)
+                    .undrawn
+                    .is_empty()
+            })
+            .copied()
+            .collect();
+        assert!(
+            drawn.is_empty(),
+            "the crate's own faces must not draw a code point no face is expected to map: {drawn:?}"
+        );
+        let faces = crate::font::set::Faces::writer();
+        CANDIDATES
+            .into_iter()
+            .filter(|character| {
+                !super::draw::shape(faces, &character.to_string(), 12.0)
+                    .undrawn
+                    .is_empty()
+            })
+            .collect()
     }
 
     /// The `(x, y)` every `Tm` in `body` places a line at.
@@ -5486,11 +5578,278 @@ mod tests {
         );
         let document = parsed(produced(&outcome));
         let body = content(&document, 1);
-        assert!(body.contains("24 TL"), "the fixed leading is 24:\n{body}");
+        // The leading is the lines' own: each line's matrix stands one leading below the last, and no
+        // operator states it — nothing in the block consumes a text leading, because every run states
+        // its own matrix.
+        assert!(!body.contains("TL"), "no leading is stated:\n{body}");
+        let placed = placements(&body);
+        assert_eq!(placed.len(), 2, "both lines are drawn:\n{body}");
+        assert_eq!(placed[0].0, placed[1].0, "both lines start at the same x");
         assert_eq!(
-            body.matches(" T*").count(),
-            2,
-            "both lines are drawn:\n{body}"
+            placed[0].1 - placed[1].1,
+            24.0,
+            "the second line stands one leading below the first:\n{body}"
         );
+    }
+
+    #[test]
+    fn a_chinese_mark_is_drawn_in_a_face_that_carries_it() {
+        // The engine's own face carries no Chinese character, so the mark is drawn from a face the
+        // machine installs. A machine that installs none draws what the engine's own face carries
+        // and names the rest: the test asks the call's own answer which of the two it checked.
+        let directory = scratch();
+        let input = fixture(directory.path(), "basic.pdf", build::pdf_basic());
+        let outcome = run(
+            directory.path(),
+            "pdf_text",
+            json!({
+                "input": input.to_string_lossy(),
+                "text": "AB漢CD",
+                "pages": [1],
+                "x": 100,
+                "y": 200,
+            }),
+            "out",
+        );
+        let path = produced(&outcome);
+        let read = reading(path, &directory.path().join("reading"));
+        if !outcome.unsupported.is_empty() {
+            // No face the machine installs draws 漢: the call names it and draws the rest, so this
+            // is the half of the rule the engine's own face alone states.
+            assert_eq!(outcome.unsupported, vec!["漢".to_string()]);
+            assert!(
+                read.contains("ABCD"),
+                "the rest of the mark is drawn: {read:?}"
+            );
+            return;
+        }
+        let document = parsed(path);
+        let fonts = page_fonts(&document, 1);
+        assert!(
+            fonts.len() > 1,
+            "the mark is drawn in more than one face: {fonts:?}"
+        );
+        let body = content(&document, 1);
+        let placed = placements(&body);
+        assert_eq!(
+            placed.len(),
+            3,
+            "one run per face, in the order the text meets them:\n{body}"
+        );
+        // The shaped advances: the Chinese run starts exactly where the engine's own face ends the
+        // Latin before it, so the run is not measured by the face that cannot draw it.
+        let latin = Face::bundled().width("AB", 12.0);
+        assert!(
+            (placed[1].0 - placed[0].0 - latin).abs() < 0.01,
+            "the second run starts where the first ends: {placed:?}, {latin}"
+        );
+        assert!(
+            placed[2].0 > placed[1].0,
+            "the Latin after the Chinese run follows it: {placed:?}"
+        );
+        assert!(
+            read.contains("AB漢CD"),
+            "the characters a reading of the produced file states are the caller's: {read:?}"
+        );
+    }
+
+    #[test]
+    fn a_chinese_line_is_measured_at_the_advances_it_is_drawn_with() {
+        // The engine's own face draws no Chinese character, so each is drawn from a face the machine
+        // installs at that face's own advance, and the line is as wide as the glyphs the page shows.
+        // The mark below is inside the page measured at the engine's own face's missing glyph and
+        // past it measured at the faces that draw it, so the note it raises is the drawn advances'
+        // answer and the bundled face's would have been silent.
+        let directory = scratch();
+        let input = fixture(directory.path(), "basic.pdf", build::pdf_basic());
+        let text = "漢".repeat(50);
+        let outcome = run(
+            directory.path(),
+            "pdf_text",
+            json!({
+                "input": input.to_string_lossy(),
+                "text": text,
+                "pages": [1],
+                "size": 12,
+            }),
+            "out",
+        );
+        produced(&outcome);
+        if !outcome.unsupported.is_empty() {
+            // No face this machine installs draws a Chinese character: the call names it and draws
+            // around it, so there is no drawn advance for the line to be measured at.
+            assert_eq!(outcome.unsupported, vec!["漢".to_string()]);
+            return;
+        }
+        let across = page::a4()[0];
+        let faces = crate::font::set::Faces::writer();
+        assert!(
+            draw::MARGIN + Face::bundled().width(&text, 12.0) <= across,
+            "measured in the engine's own face the line ends inside the page"
+        );
+        assert!(
+            draw::MARGIN + draw::measure(faces, &text, 12.0) > across,
+            "measured in the faces that draw it the line reaches past the page"
+        );
+        assert!(
+            outcome.notes.iter().any(|note| note
+                == "[the text's box reaches past the visible area of page 1 — the part beyond is \
+                    not shown on it]"),
+            "the box reaches past the page: {:?}",
+            outcome.notes
+        );
+        // Which face drew the text is the machine's own for a Chinese line, so its name is the
+        // machine's: the answer says which one rather than leaving it to be guessed.
+        assert!(
+            outcome
+                .notes
+                .iter()
+                .any(|note| note.starts_with("the produced file draws text in ")),
+            "the face that drew the line is named: {:?}",
+            outcome.notes
+        );
+    }
+
+    #[test]
+    fn an_arabic_mark_is_drawn_in_its_shaped_forms_from_the_right() {
+        // The carried Arabic face states the script's layout, so the mark is drawn in the forms the
+        // shaper substituted and placed from the run's right edge inwards — one run per glyph,
+        // because a `Tj` can only advance to the right.
+        let directory = scratch();
+        let input = fixture(directory.path(), "basic.pdf", build::pdf_basic());
+        let text = "مرحبا";
+        let outcome = run(
+            directory.path(),
+            "pdf_text",
+            json!({
+                "input": input.to_string_lossy(),
+                "text": text,
+                "pages": [1],
+                "x": 100,
+                "y": 200,
+                "size": 24,
+            }),
+            "out",
+        );
+        let path = produced(&outcome);
+        assert!(
+            outcome.unsupported.is_empty(),
+            "the carried Arabic face draws it: {outcome:?}"
+        );
+        assert!(
+            outcome
+                .notes
+                .iter()
+                .any(|note| note == "the produced file draws text in Noto Sans Arabic"),
+            "the face that drew the line is named: {:?}",
+            outcome.notes
+        );
+        // The writer's own answer: a glyph the character map does not state for its character is a
+        // contextual form the shaper chose, and the first glyph is the rightmost.
+        let faces = crate::font::set::Faces::writer();
+        let drawn = super::draw::shape(faces, text, 24.0);
+        let characters: Vec<char> = text.chars().collect();
+        let face = faces
+            .face(drawn.segments[0].face)
+            .expect("the face the mark was drawn in");
+        let glyphs: Vec<(u16, usize, f64)> = drawn
+            .segments
+            .iter()
+            .flat_map(|segment| &segment.glyphs)
+            .map(|glyph| (glyph.id, glyph.cluster, glyph.x_pt))
+            .collect();
+        assert_eq!(glyphs.len(), characters.len(), "one glyph per character");
+        assert!(
+            glyphs
+                .iter()
+                .any(|(id, cluster, _)| *id != face.mapped(characters[*cluster])),
+            "a contextual form the shaper chose is drawn: {glyphs:?}"
+        );
+        assert!(
+            glyphs.windows(2).all(|pair| pair[0].2 > pair[1].2),
+            "the first glyph stands to the right of the second: {glyphs:?}"
+        );
+        let body = content(&parsed(path), 1);
+        let placed = placements(&body);
+        assert!(
+            placed.len() > 1 && placed.windows(2).all(|pair| pair[0].0 > pair[1].0),
+            "the runs stand right to left:\n{body}"
+        );
+    }
+
+    #[test]
+    fn a_combining_mark_lands_at_the_face_s_anchor_rather_than_at_the_pen() {
+        // The mark is a glyph of its own, and the face's anchor places it above the base: the two
+        // stand at different heights, which a pen that only advanced could never state.
+        let directory = scratch();
+        let input = fixture(directory.path(), "basic.pdf", build::pdf_basic());
+        let outcome = run(
+            directory.path(),
+            "pdf_text",
+            json!({
+                "input": input.to_string_lossy(),
+                // A ring over a capital: the face's own anchor moves it, which a pen that only
+                // advanced could never state.
+                "text": "A\u{30a}",
+                "pages": [1],
+                "x": 100,
+                "y": 200,
+                "size": 24,
+            }),
+            "out",
+        );
+        let body = content(&parsed(produced(&outcome)), 1);
+        let placed = placements(&body);
+        assert_eq!(
+            placed.len(),
+            2,
+            "the base and its mark are two runs:\n{body}"
+        );
+        assert_eq!(placed[0].1, 200.0, "the base stands on the baseline");
+        assert!(
+            placed[1].1 > placed[0].1 + 0.5,
+            "the mark is drawn at the face's anchor, above the base: {placed:?}"
+        );
+        let pen = placed[0].0 + Face::bundled().width("A", 24.0);
+        assert!(
+            (placed[1].0 - pen).abs() > 0.5,
+            "the mark stands at the anchor rather than at the pen: {placed:?}"
+        );
+    }
+
+    /// The font names a page's own `/Font` resources hold.
+    fn page_fonts(document: &Parsed, number: u32) -> Vec<String> {
+        let page = document
+            .get_pages()
+            .get(&number)
+            .copied()
+            .expect("the page the call names");
+        let mut fonts = Vec::new();
+        if let Ok(resources) = document
+            .get_dictionary(page)
+            .and_then(|dictionary| dictionary.get(b"Resources"))
+        {
+            let resources = match resources.as_reference() {
+                Ok(id) => document.get_dictionary(id),
+                Err(_) => resources.as_dict(),
+            };
+            if let Ok(resources) = resources
+                && let Ok(stated) = resources.get(b"Font")
+            {
+                let stated = match stated.as_reference() {
+                    Ok(id) => document.get_dictionary(id),
+                    Err(_) => stated.as_dict(),
+                };
+                if let Ok(stated) = stated {
+                    fonts.extend(
+                        stated
+                            .iter()
+                            .map(|(name, _)| String::from_utf8_lossy(name).into_owned()),
+                    );
+                }
+            }
+        }
+        fonts.sort();
+        fonts
     }
 }

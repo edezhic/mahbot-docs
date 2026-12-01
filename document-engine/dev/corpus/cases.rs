@@ -100,6 +100,7 @@ fn produced(
         outputs,
         effects,
         expect: Expect::Produced,
+        machine_faces: false,
     }
 }
 
@@ -124,6 +125,7 @@ fn declined(
         outputs,
         effects: Vec::new(),
         expect,
+        machine_faces: false,
     }
 }
 
@@ -3667,8 +3669,11 @@ fn create_cases() -> Vec<Case> {
             ],
         )
         .named("size_ignored"),
-        // Two distinct characters the bundled face cannot draw, one of them repeated, and an astral
-        // character: the answer's unsupported list is in first-encounter order and holds each once.
+        // A Latin run with a Georgian letter in it, drawn in the two faces the crate carries for them,
+        // and one astral character no face carries: a plane-15 private-use code point, which no face
+        // maps, so the answer's unsupported list names it while the run beside it is drawn rather
+        // than left as boxes. Every face the call draws in is one the crate carries, so the
+        // transcript is the same on every machine.
         produced(
             Family::Pdf,
             "create",
@@ -3678,7 +3683,7 @@ fn create_cases() -> Vec<Case> {
                 "op": "create",
                 "format": "pdf",
                 "content": [
-                    { "type": "paragraph", "text": "\u{6f22}\u{5b57}\u{6f22} \u{10000}" },
+                    { "type": "paragraph", "text": "Hello \u{10d0}\u{f0000}" },
                 ],
                 "output": "$out/undrawable.pdf",
             }),
@@ -3688,7 +3693,35 @@ fn create_cases() -> Vec<Case> {
                 count: 1,
             }],
         )
-        .named("undrawable"),
+        .named("carried_face_and_astral"),
+        // Chinese text: a heading and a paragraph, in characters no face the crate carries can draw.
+        // They come from whatever face the machine installs for CJK, so the page is a picture drawn
+        // with the machine's faces and its transcript is only comparable under the set the baseline
+        // was recorded with — hence the declaration, which has a run on another set report this case
+        // as not compared rather than fail a difference nobody asked about. What the case promises
+        // about the document holds on any machine, drawn or undrawn: one page, produced.
+        produced(
+            Family::Pdf,
+            "create",
+            None,
+            Vec::new(),
+            json!({
+                "op": "create",
+                "format": "pdf",
+                "content": [
+                    { "type": "heading", "level": 1, "text": "中文文档" },
+                    { "type": "paragraph", "text": "这是一个用中文字体排版的段落。" },
+                ],
+                "output": "$out/chinese.pdf",
+            }),
+            vec!["chinese.pdf"],
+            vec![Effect::PageCount {
+                output: None,
+                count: 1,
+            }],
+        )
+        .named("machine_faces")
+        .machine_faces(),
         // A picture whose extension the shared reader refuses.
         declined(
             Family::Pdf,
@@ -15637,28 +15670,39 @@ fn pdf_cases() -> Vec<Case> {
             }],
         )
         .named("turned"),
+        // A Latin run with a Georgian letter between its halves: the letter is drawn from the face
+        // the crate carries for Georgian, in its own run, so the page reads as the document wrote it
+        // rather than as the two Latin runs the writer's own face alone could draw. Both faces are
+        // the crate's own, so the transcript is the same on every machine.
         produced(
             Family::Pdf,
             "pdf_text",
-            Some("missing_glyphs"),
+            Some("carried_face"),
             vec![BASIC_PDF],
             json!({
                 "op": "pdf_text",
                 "input": "$in/basic.pdf",
-                "text": "AB漢CD",
+                "text": "AB\u{10d0}CD",
                 "pages": [1],
                 "x": 100,
                 "y": 200,
                 "output": "$out/text.pdf",
             }),
             vec!["text.pdf"],
-            vec![Effect::PageText {
-                output: None,
-                page: 0,
-                text: "AB",
-            }],
+            vec![
+                Effect::PageText {
+                    output: None,
+                    page: 0,
+                    text: "AB",
+                },
+                Effect::PageText {
+                    output: None,
+                    page: 0,
+                    text: "\u{10d0}",
+                },
+            ],
         )
-        .named("missing_glyphs"),
+        .named("carried_face"),
         produced(
             Family::Pdf,
             "pdf_text",
@@ -16033,26 +16077,44 @@ fn pdf_cases() -> Vec<Case> {
             ],
         )
         .named("greek"),
+        // A Latin value with a Georgian letter in it, which the engine's own face cannot draw: the
+        // value is drawn in the face the crate carries for Georgian, and the appearance the fill
+        // regenerates draws it too. Both faces are the crate's own, so the transcript is the same on
+        // every machine.
         produced(
             Family::Pdf,
             "pdf_form_fill",
-            Some("undrawable"),
+            Some("carried_face"),
             vec![FORM_PDF],
             json!({
                 "op": "pdf_form_fill",
                 "input": "$in/form.pdf",
-                "values": { "name": "漢字" },
+                "values": { "name": "Hello \u{10d0}" },
                 "flatten": false,
                 "output": "$out/filled.pdf",
             }),
             vec!["filled.pdf"],
-            vec![Effect::FormValue {
-                output: None,
-                field: "name",
-                value: "漢字",
-            }],
+            vec![
+                Effect::FormValue {
+                    output: None,
+                    field: "name",
+                    value: "Hello \u{10d0}",
+                },
+                // The appearance draws the Latin and the Georgian letter in two faces, so the
+                // transcript states them as two runs: each is drawn, in the face that carries it.
+                Effect::FormAppearance {
+                    output: None,
+                    field: "name",
+                    text: "Hello ",
+                },
+                Effect::FormAppearance {
+                    output: None,
+                    field: "name",
+                    text: "\u{10d0}",
+                },
+            ],
         )
-        .named("undrawable"),
+        .named("carried_face"),
         produced(
             Family::Pdf,
             "pdf_form_fill",

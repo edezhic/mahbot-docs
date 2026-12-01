@@ -6,7 +6,7 @@
 //!   committed record — the pages the outside reference laid out for the same documents. Page
 //!   count, page size, every line's text, position and size, every picture's box and whether a page
 //!   drew text at all are compared; pixels are not. It needs no outside software at compare time
-//!   and runs on every machine ([`office`]);
+//!   and runs on a machine whose faces match the record's, saying so when they do not ([`office`]);
 //! - a **PDF** is compared against PDFium, an independent rasteriser: the page count, the page's
 //!   pixel dimensions and the drawn page. It needs the rasteriser, and a machine without one
 //!   reports the PDF half as not compared and still runs the Office half ([`render`], [`metric`]).
@@ -103,7 +103,7 @@ pub const NOT_COMPARED: &[(&str, &str)] = &[
 pub const OFFICE_NOT_COMPARED: &[(&str, &str)] = &[
     (
         "face identity",
-        "the engine draws with the one face the crate carries, a bold or italic run being that face stroked or leaned, and the record states the faces the outside reference used; only whether a page drew text at all is compared",
+        "the record states the set the engine drew with and the digest of every face its pages drew text in, and a run whose set differs reports the Office cases as not compared; a face's shape and a glyph's outline are still not compared, so two faces that name the same family and draw different outlines pass",
     ),
     (
         "glyph shapes",
@@ -508,17 +508,27 @@ where
         outcome.redact(&machine_paths);
         outcomes.push(outcome);
     }
-    // The Office half: always, and without an outside program.
-    outcomes.extend(office::run(
+    // The Office half: without an outside program, and reported as not compared when this machine's
+    // face set is not the record's.
+    let office = office::run(
         &prepared.calibration.office,
         &crate::oracle::run::record_root(),
-    )?);
+    )?;
+    // A machine whose face set is not the record's drew another picture, so the Office cases are
+    // not compared and their decisions are not checked: neither a pass nor a failure.
+    let office_absence = office.not_compared.clone();
+    outcomes.extend(office.outcomes);
 
     let mut counts = BTreeMap::new();
     for outcome in &outcomes {
         outcome.counts(&mut counts);
     }
-    let (used, stale) = prepared.decisions.check(&counts);
+    let unjudged: &[Family] = if office_absence.is_some() {
+        &[Family::Docx, Family::Pptx, Family::Xlsx]
+    } else {
+        &[]
+    };
+    let (used, stale) = prepared.decisions.check_without(&counts, unjudged);
     let mut report = Report::new(
         prepared.identity.clone(),
         Scope::new(SCOPE, NOT_COMPARED, DOES_NOT_PROVE).with_office(
@@ -533,6 +543,11 @@ where
     );
     if let Some(reason) = &prepared.pdf_absence {
         report.not_compared(Family::Pdf, reason);
+    }
+    if let Some(reason) = &office_absence {
+        for family in [Family::Docx, Family::Pptx, Family::Xlsx] {
+            report.not_compared(family, reason);
+        }
     }
     if let Err(error) = report::write(
         &mut report,

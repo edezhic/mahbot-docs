@@ -15,9 +15,18 @@
 //! the media part its `r:embed` names; a table's grid, rows, cells, text, margins and stated borders;
 //! and a group's children under the group's own scale and offset.
 //!
-//! A run is measured in the face the page is drawn in, so its placement, its line's breaking and its
-//! line's height all come from the glyphs that are drawn. The writer's frozen width tables are its
-//! own page-count estimate and are not used here.
+//! A run is measured and drawn in the faces the set holds, which is the caller's set plus the faces
+//! the deck embeds, and `ppt/theme/theme1.xml` is what a run's `+mn-lt`-style reference resolves
+//! through: the theme's own face for the slot, and its `<a:font script="…">` entry for the run's
+//! script, which is where a real deck names its Chinese, Japanese or Arabic face. So a run's
+//! placement, its line's breaking and its line's height all come from the glyphs that are drawn. The
+//! writer's frozen width tables are its own page-count estimate and are not used here.
+//!
+//! A run that states no face of its own is named the deck's own default, which a deck states once:
+//! the master's `p:txStyles` for the placeholder's kind — its title, its body or its other style — at
+//! the paragraph's outline level, then the presentation's `p:defaultTextStyle`, then the theme's
+//! minor set. So a deck that names its face once is drawn in that face, and the answer says which
+//! face the deck names rather than that it names none.
 //!
 //! A chart, a SmartArt diagram and an embedded object are never drawn; which level names each loss,
 //! and how a frame is named, is [`crate::render`]'s one rule.
@@ -37,6 +46,13 @@
 //!   states, and the report names the crop.
 //! * A justified paragraph is drawn flush left: the word spacing a justification adds is not
 //!   modelled.
+//! * A paragraph the deck states right-to-left with `a:pPr@rtl`, or one whose first strong character
+//!   is, is drawn from the shape's right edge: each run's place is mirrored across the column and the
+//!   run's own characters are ordered by the face that shaped them. A paragraph the deck states
+//!   left-to-right with `rtl="0"` is drawn left to right however its characters read, because that is
+//!   what the deck states. A word that does not fit is
+//!   broken at its own opportunities, and a script whose words need a dictionary this engine has not
+//!   is drawn as it stands and named on the page.
 //! * A table row's stated height is a floor rather than the row's height: a row is drawn at its
 //!   content's height when that is taller, and every cell's text is anchored at the cell's top.
 //! * A group's scale moves and resizes its children's boxes and their text, and the y factor is the
@@ -54,6 +70,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::font::order::{self, Direction};
+use crate::font::set::{Embedded, Faces, Named, Run as Asked};
+use crate::font::unicode::Slot;
 use crate::operation::Failure;
 use crate::reading::ooxml::PPT_PRESENTATION_PART;
 use crate::unshown::UnshownKind;
@@ -63,6 +82,7 @@ use crate::writing::docx::layout::read::on;
 use super::frame::{Holds, Media, Stated};
 use super::package::Package;
 use super::page::{self, Canvas, Colour, Frame, Image, ROTATION_UNITS, Size};
+use super::theme::{self, Set, Theme};
 use super::xml::Node;
 use super::{Item, Laid, Page, Rule, Text, parsed};
 
@@ -95,7 +115,7 @@ const LINE_HEIGHT: f64 = 1.2;
 /// The package holds no readable `ppt/presentation.xml`, or the presentation states more slides than
 /// a render may produce. Both are the caller's to fix and are refused with the vocabulary's own
 /// sentence; a page past the size bound is refused by the finishing pass every family shares.
-pub(crate) fn render(parts: &[(String, Vec<u8>)]) -> Result<Laid, Failure> {
+pub(crate) fn render(parts: &[(String, Vec<u8>)], faces: &Faces) -> Result<Laid, Failure> {
     let package = Package::new(parts);
     // A presentation part that reached one of its bounds is named as that bound, not as a file that
     // could not be read; one the package does not hold is unreadable.
@@ -107,6 +127,13 @@ pub(crate) fn render(parts: &[(String, Vec<u8>)]) -> Result<Laid, Failure> {
     };
     let (size, stated_size) = slide_size(&presentation);
     let (width, height) = (size.width, size.height);
+    // The faces the deck embeds outrank everything the caller's set holds, and the theme names the
+    // face a run's reference resolves to. The pages' glyphs and face ids are recorded against this
+    // set, so it is the one the drawing half is handed.
+    let faces = faces.with_document(embedded(&package, &presentation));
+    let faces = &faces;
+    let theme = Theme::read(&package, THEME_PART);
+    let defaults = Defaults::read(&package, &presentation, &theme);
     let relationships = package.targets(PPT_PRESENTATION_PART);
     let slides = slide_parts(&presentation, &relationships);
     let bound = vocabulary().render.pages_max;
@@ -119,7 +146,10 @@ pub(crate) fn render(parts: &[(String, Vec<u8>)]) -> Result<Laid, Failure> {
             ],
         )));
     }
-    let mut laid = Laid::default();
+    let mut laid = Laid {
+        faces: Some(faces.clone()),
+        ..Laid::default()
+    };
     laid.notes.extend(stated_size);
     let mut known = BTreeMap::new();
     // The media parts an embedded object's preview image names: where the census counts the object's
@@ -164,7 +194,16 @@ pub(crate) fn render(parts: &[(String, Vec<u8>)]) -> Result<Laid, Failure> {
                 .marks
                 .format("render_slide_source", &[("n", &number.to_string())]),
         );
-        draw_slide(&package, &mut page, &slide, &rels, &placeholders);
+        draw_slide(
+            &package,
+            &mut page,
+            &slide,
+            &rels,
+            &placeholders,
+            faces,
+            &theme,
+            &defaults,
+        );
         laid.pages.push(page);
     }
     // A slide part the package holds and the deck's own list does not name is not drawn — the list is
@@ -201,6 +240,10 @@ pub(crate) fn render(parts: &[(String, Vec<u8>)]) -> Result<Laid, Failure> {
 /// Where a presentation package keeps its media, diagrams, charts and embedded parts.
 const ROOT: &str = "ppt";
 
+/// The part a deck states its theme in: the font scheme a run's `+mn-lt`-style reference resolves
+/// through, and the script-keyed faces its text is drawn in.
+const THEME_PART: &str = "ppt/theme/theme1.xml";
+
 /// What a slide package states an embedded object by: the `p:oleObj` element, the `r:id` on it that
 /// names the object's own part, and the `a:blip` inside it that names the preview.
 const OBJECTS: super::package::Objects<'_> = super::package::Objects {
@@ -219,6 +262,65 @@ fn missing_slide(number: usize) -> String {
 /// Where a presentation package keeps its slide parts.
 const SLIDES_PREFIX: &str = "ppt/slides/";
 
+/// The faces a deck embeds: `p:embeddedFontLst` names each typeface and, beside it, the relationship
+/// of each member the package carries under `ppt/fonts/`.
+///
+/// A member is a `.fntdata` program, which PowerPoint stores obfuscated with the key the font entry
+/// states — the whole program XORed with it rather than a Word member's first thirty-two bytes. The
+/// bytes as the package holds them are tried first and the deobfuscated ones second, because a deck
+/// that states a key it did not use must still draw; a member that is neither is held as an unreadable
+/// face, which the answer names.
+fn embedded(package: &Package<'_>, presentation: &Node) -> Vec<Embedded> {
+    const MEMBERS: [(&str, bool, bool); 4] = [
+        ("p:regular", false, false),
+        ("p:bold", true, false),
+        ("p:italic", false, true),
+        ("p:boldItalic", true, true),
+    ];
+    let Some(list) = presentation.child("p:embeddedFontLst") else {
+        return Vec::new();
+    };
+    let relationships = package.targets(PPT_PRESENTATION_PART);
+    let mut faces = Vec::new();
+    for font in list.children_named("p:embeddedFont") {
+        let Some(family) = font
+            .child("p:font")
+            .and_then(|face| face.attribute("typeface"))
+            .filter(|name| !name.is_empty())
+        else {
+            continue;
+        };
+        let key = font
+            .child("p:font")
+            .and_then(|face| face.attribute("fontKey"))
+            .and_then(super::package::guid);
+        for (element, bold, italic) in MEMBERS {
+            let Some(member) = font.child(element) else {
+                continue;
+            };
+            let Some(bytes) = member
+                .attribute("r:id")
+                .and_then(|id| relationships.get(id))
+                .and_then(|part| package.part(part))
+            else {
+                continue;
+            };
+            let bytes = super::package::face_bytes(
+                bytes,
+                key,
+                crate::font::FaceFile::deobfuscate_fntdata,
+                true,
+            );
+            faces.push(Embedded {
+                family: family.to_owned(),
+                bold,
+                italic,
+                bytes,
+            });
+        }
+    }
+    faces
+}
 /// The page the presentation states, in points, and the lines naming an axis it leaves out or states
 /// as no finite number of points. A stated, finite axis is drawn as stated; only the other axis is
 /// the default page's, and the answer's notes name the axis and the default. A presentation stating
@@ -319,12 +421,20 @@ fn hidden(slide: &Node) -> bool {
 }
 
 /// One slide's page: its background, then the shapes its tree holds in drawing order.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one slide: the package, the page, the slide, its relationships, the placeholders it \
+              inherits, the faces it draws with and the deck's own default faces"
+)]
 fn draw_slide(
     package: &Package<'_>,
     page: &mut Page,
     slide: &Node,
     rels: &BTreeMap<String, String>,
     placeholders: &Placeholders,
+    faces: &Faces,
+    theme: &Theme,
+    defaults: &Defaults,
 ) {
     background(page, slide);
     if let Some(tree) = slide
@@ -338,6 +448,9 @@ fn draw_slide(
             rels,
             Placement::identity(),
             placeholders,
+            faces,
+            theme,
+            defaults,
         );
     }
 }
@@ -592,6 +705,153 @@ fn ratio(outer: f64, inner: f64) -> f64 {
 
 // ── text: what a run states, and how a paragraph wraps ──────────────────────────────────────────
 
+/// The faces a deck's own styles state for a run that names none: the master's style for the
+/// placeholder's kind, the presentation's default text style, and — last — the theme's minor set.
+///
+/// A real deck's runs state no `a:latin` at all: the deck says which face its text is drawn in once,
+/// in `p:defaultTextStyle` and in its master's `p:txStyles`. A page that read neither drew the deck's
+/// body in the Word default while its title drew in the theme's own face, and said the document
+/// named no face while its title named one.
+#[derive(Default)]
+struct Defaults {
+    /// The master's `p:txStyles`, per placeholder kind.
+    title: Levels,
+    body: Levels,
+    other: Levels,
+    /// The presentation's `p:defaultTextStyle`.
+    default: Levels,
+    /// The theme's minor set, which answers a slot no style states.
+    minor: Named,
+}
+
+/// The faces one style states per outline level: `a:lvl1pPr`…`a:lvl9pPr`, each holding an `a:defRPr`
+/// whose `a:latin`, `a:ea` and `a:cs` are the level's face.
+#[derive(Default)]
+struct Levels(Vec<Named>);
+
+/// The style a placeholder's text takes from its master: the one its kind states.
+#[derive(Clone, Copy)]
+enum Kind {
+    /// A title, whose text the master's `p:titleStyle` states.
+    Title,
+    /// A body or an object placeholder, whose text `p:bodyStyle` states.
+    Body,
+    /// Any other placeholder, and a shape that names none, whose text `p:otherStyle` states.
+    Other,
+}
+
+impl Kind {
+    /// The kind of the placeholder `shape` names, by the type its `p:ph` states.
+    fn of(shape: &Node) -> Self {
+        let placeholder = shape
+            .child("p:nvSpPr")
+            .and_then(|properties| properties.child("p:nvPr"))
+            .and_then(|properties| properties.child("p:ph"));
+        let Some(placeholder) = placeholder else {
+            return Self::Other;
+        };
+        match placeholder.attribute("type") {
+            Some("title" | "ctrTitle") => Self::Title,
+            // A `p:ph` that states no type is an object placeholder, which the format writes as `obj`.
+            Some("body" | "obj") | None => Self::Body,
+            _ => Self::Other,
+        }
+    }
+}
+
+impl Levels {
+    /// The levels `node` states, by the level each `a:lvl…pPr` names, with each face as written: a
+    /// `+mn-lt` reference is left for the theme to resolve, so a run that leaves the slot to the deck
+    /// is drawn in the face the theme's script entry names rather than in the set's empty slot.
+    fn read(node: Option<&Node>) -> Self {
+        let Some(node) = node else {
+            return Self::default();
+        };
+        let mut levels: Vec<Named> = Vec::new();
+        for child in &node.children {
+            let Some(level) = child
+                .name
+                .strip_prefix("a:lvl")
+                .and_then(|rest| rest.strip_suffix("pPr"))
+                .and_then(|level| level.parse::<usize>().ok())
+                .and_then(|level| level.checked_sub(1))
+            else {
+                continue;
+            };
+            let run = child.child("a:defRPr");
+            if levels.len() <= level {
+                levels.resize(level + 1, Named::default());
+            }
+            levels[level] = Named {
+                latin: face(run, "a:latin"),
+                east_asian: face(run, "a:ea"),
+                complex: face(run, "a:cs"),
+            };
+        }
+        Self(levels)
+    }
+
+    /// The faces the style states for `level`, counted from one.
+    fn at(&self, level: usize) -> Option<&Named> {
+        self.0.get(level.saturating_sub(1))
+    }
+}
+
+impl Defaults {
+    /// The deck's own styles: its master's `p:txStyles` and its presentation's `p:defaultTextStyle`,
+    /// with the theme's minor set for a slot neither states.
+    fn read(package: &Package<'_>, presentation: &Node, theme: &Theme) -> Self {
+        let mut defaults = Self {
+            default: Levels::read(presentation.child("p:defaultTextStyle")),
+            minor: theme.minor(),
+            ..Self::default()
+        };
+        let master = package
+            .relationships(PPT_PRESENTATION_PART)
+            .values()
+            .find(|relationship| relationship.kind.ends_with("/slideMaster"))
+            .map(|relationship| relationship.target.clone())
+            .and_then(|master| package.tree(&master));
+        let styles = master
+            .as_ref()
+            .and_then(|master| master.child("p:txStyles"));
+        if let Some(styles) = styles {
+            defaults.title = Levels::read(styles.child("p:titleStyle"));
+            defaults.body = Levels::read(styles.child("p:bodyStyle"));
+            defaults.other = Levels::read(styles.child("p:otherStyle"));
+        }
+        defaults
+    }
+
+    /// The faces a run in a `kind` placeholder at `level` takes when it states none, slot by slot:
+    /// the master's style for the kind, then the presentation's default style, then the theme's
+    /// minor set.
+    fn at(&self, kind: Kind, level: usize) -> Named {
+        let style = match kind {
+            Kind::Title => &self.title,
+            Kind::Body => &self.body,
+            Kind::Other => &self.other,
+        };
+        let mut named = style.at(level).cloned().unwrap_or_default();
+        if let Some(default) = self.default.at(level) {
+            fill(&mut named, default);
+        }
+        fill(&mut named, &self.minor);
+        named
+    }
+}
+
+/// Fill each slot `named` states none for from `fallback`: a run keeps what it states, and a slot it
+/// leaves to the deck takes the deck's statement as written.
+fn fill(named: &mut Named, fallback: &Named) {
+    named.latin = named.latin.take().or_else(|| fallback.latin.clone());
+    named.east_asian = named
+        .east_asian
+        .take()
+        .or_else(|| fallback.east_asian.clone());
+    named.complex = named.complex.take().or_else(|| fallback.complex.clone());
+}
+
 /// What a run states about how its text is drawn.
 #[derive(Clone, PartialEq)]
 struct Style {
@@ -601,8 +861,16 @@ struct Style {
     italic: bool,
     /// Its fill, each channel in `0.0..=1.0`.
     colour: Colour,
-    /// The face the run names, when it names one rather than a theme reference.
-    face: Option<String>,
+    /// The faces the run names by slot, as it spells them: a `+mn-lt`-style theme reference is kept
+    /// as written and resolved through the deck's theme when the run's own text is known, because
+    /// the theme's face for a script is a property of the text and not of the run.
+    named: Named,
+    /// The smallest size it kerns at, in points: `a:rPr@kern` states that minimum in hundredths of
+    /// a point, so a run smaller than it is not kerned however the attribute is set, and `kern="0"`
+    /// states no kerning at all. A deck states no ligature setting, so a presentation's runs never
+    /// state one.
+    kerning: Option<f64>,
+    ligatures: bool,
 }
 
 impl Style {
@@ -621,14 +889,105 @@ impl Style {
                 .and_then(|fill| fill.child("a:srgbClr"))
                 .and_then(|colour| page::colour(colour.attribute("val")))
                 .unwrap_or(page::BLACK),
-            // A face spelled `+mn-lt` is the theme's own reference, not a face the document names.
-            face: properties
-                .and_then(|properties| properties.child("a:latin"))
-                .and_then(|latin| latin.attribute("typeface"))
-                .filter(|face| !face.is_empty() && !face.starts_with('+'))
-                .map(str::to_string),
+            named: Named {
+                latin: face(properties, "a:latin"),
+                east_asian: face(properties, "a:ea"),
+                complex: face(properties, "a:cs"),
+            },
+            kerning: properties
+                .and_then(|properties| properties.attribute("kern"))
+                .and_then(parsed)
+                .filter(|kern| *kern != 0.0)
+                // The attribute states hundredths of a point, as `sz` does.
+                .map(|kern| kern * SIZE_UNIT_PT),
+            ligatures: false,
         }
     }
+
+    /// The faces a run of `text` in this style asks for, by slot: the names it states, with each
+    /// theme reference resolved through `theme` and the theme's own face for the run's script taking
+    /// the slot that script draws from.
+    ///
+    /// A deck names its script faces in the theme — `<a:font script="Hans" typeface="Microsoft
+    /// YaHei"/>` — and its runs refer to them only through `+mn-ea`, whose own typeface is often
+    /// empty. Reading the script entry is what makes a real deck's Chinese text draw in the face the
+    /// deck says it should.
+    fn named(&self, theme: &Theme, text: &str) -> Named {
+        let mut named = Named {
+            latin: resolve(theme, self.named.latin.as_deref()),
+            east_asian: resolve(theme, self.named.east_asian.as_deref()),
+            complex: resolve(theme, self.named.complex.as_deref()),
+        };
+        // The theme's script entry fills a slot the run left to the theme: a run that names a family
+        // of its own keeps it, and one that names a theme reference takes the script's own face. The
+        // reference's own set is the one the script's face is read from: a `+mj-ea` run takes the
+        // major set's Chinese face, not the minor set's.
+        let set = |slot| {
+            let stated = slot_of_name(&self.named, slot);
+            if stated.is_some_and(|name| !name.starts_with('+')) {
+                return None;
+            }
+            Some(stated.map_or(Set::Minor, Set::of))
+        };
+        if let Some((slot, face)) = theme::scripted(theme, text, set) {
+            theme::set_slot(&mut named, slot, face);
+        }
+        named
+    }
+
+    /// The width `text` is drawn at in this style, in points, at the size `scale` gives it.
+    fn measure(
+        &self,
+        faces: &Faces,
+        theme: &Theme,
+        text: &str,
+        direction: Direction,
+        scale: f64,
+    ) -> f64 {
+        let named = self.named(theme, text);
+        faces.measure(
+            &Asked {
+                text,
+                named: &named,
+                bold: self.bold,
+                italic: self.italic,
+                direction,
+                kerning: self.kerns(self.size * scale),
+                ligatures: self.ligatures,
+            },
+            self.size * scale,
+        )
+    }
+
+    /// Whether a run drawn at `size` is kerned: the deck states the smallest size it kerns at, and a
+    /// run below that size is drawn unkerned.
+    fn kerns(&self, size: f64) -> bool {
+        self.kerning.is_some_and(|smallest| size >= smallest)
+    }
+}
+
+/// The face a run's own statement of a slot resolves to, or `None` when it states none or the theme
+/// it refers to states no face for that slot.
+fn resolve(theme: &Theme, name: Option<&str>) -> Option<String> {
+    name.and_then(|name| theme.resolve(name))
+}
+
+/// The name a run states for one slot, as it spells it.
+fn slot_of_name(named: &Named, slot: Slot) -> Option<&str> {
+    match slot {
+        Slot::Latin => named.latin.as_deref(),
+        Slot::EastAsian => named.east_asian.as_deref(),
+        Slot::Complex => named.complex.as_deref(),
+    }
+}
+
+/// The face a run's properties state for one slot, as the deck spells it.
+fn face(properties: Option<&Node>, element: &str) -> Option<String> {
+    properties
+        .and_then(|properties| properties.child(element))
+        .and_then(|face| face.attribute("typeface"))
+        .filter(|name| !name.is_empty())
+        .map(str::to_string)
 }
 
 /// The size a run's properties state, in points, held to the largest page the vocabulary allows so
@@ -681,6 +1040,31 @@ struct Paragraph {
     bullet: Option<Bullet>,
     /// The size a line of it takes when no run states one, in points.
     size: f64,
+    /// What the deck states about the paragraph's direction: `a:pPr@rtl` is `Some(true)` for a
+    /// paragraph it states right-to-left and `Some(false)` for one it states left-to-right, which
+    /// `rtl="0"` is. A paragraph that states nothing is `None` and runs the way its first strong
+    /// character does — the two are different statements, so an explicit left-to-right paragraph
+    /// over Hebrew text is drawn left to right.
+    rtl: Option<bool>,
+    /// Its outline level, counted from one: `a:pPr@lvl` names the level of the text style its runs
+    /// take their faces from.
+    level: usize,
+}
+
+impl Paragraph {
+    /// The direction the paragraph runs in: what its properties state, else the direction of its
+    /// first strong character.
+    fn direction(&self) -> Direction {
+        if let Some(stated) = self.rtl {
+            return if stated {
+                Direction::Rtl
+            } else {
+                Direction::Ltr
+            };
+        }
+        let characters: Vec<char> = self.runs.iter().flat_map(|run| run.text.chars()).collect();
+        order::base(&characters, None)
+    }
 }
 
 /// Where a text body's lines sit in its box.
@@ -704,6 +1088,21 @@ struct Body {
     wrap: bool,
     /// Its paragraphs, in order.
     paragraphs: Vec<Paragraph>,
+}
+
+impl Body {
+    /// Fill the faces each run states none for from the deck's own default for its placeholder kind
+    /// and the paragraph's outline level. A run keeps what it states; a slot it leaves to the deck
+    /// takes the deck's statement as written, so a `+mn-lt` reference still resolves through the
+    /// theme's script entries rather than to a family here.
+    fn defaults(&mut self, defaults: &Defaults, kind: Kind) {
+        for paragraph in &mut self.paragraphs {
+            let named = defaults.at(kind, paragraph.level);
+            for run in &mut paragraph.runs {
+                fill(&mut run.style.named, &named);
+            }
+        }
+    }
 }
 
 /// Read a `p:txBody` or `a:txBody`.
@@ -732,6 +1131,50 @@ fn body(node: &Node) -> Body {
     }
 }
 
+/// One paragraph of a text body: its runs, its alignment, its margins and its marker.
+fn paragraph(node: &Node) -> Paragraph {
+    let properties = node.child("a:pPr");
+    let margin = properties
+        .and_then(|properties| properties.attribute("marL"))
+        .and_then(emu_pt)
+        .unwrap_or(0.0);
+    let indent = properties
+        .and_then(|properties| properties.attribute("indent"))
+        .and_then(emu_pt)
+        .unwrap_or(0.0);
+    let align = match properties.and_then(|properties| properties.attribute("algn")) {
+        Some("ctr") => Align::Centre,
+        Some("r") => Align::Right,
+        Some("just" | "dist") => Align::Justify,
+        _ => Align::Left,
+    };
+    let size = paragraph_size(node);
+    let runs: Vec<Run> = node
+        .children_named("a:r")
+        .map(|run| Run {
+            text: run
+                .child("a:t")
+                .map_or_else(String::new, |text| text.text.clone()),
+            style: Style::of(run.child("a:rPr"), size),
+        })
+        .collect();
+    Paragraph {
+        runs,
+        align,
+        margin,
+        indent,
+        bullet: properties.and_then(bullet),
+        size,
+        rtl: properties
+            .and_then(|properties| properties.attribute("rtl"))
+            .map(|value| on(Some(value)).unwrap_or(false)),
+        level: properties
+            .and_then(|properties| properties.attribute("lvl"))
+            .and_then(|level| level.trim().parse().ok())
+            .unwrap_or(1),
+    }
+}
+
 /// The letters of the one `wrap` value that states a body's text does not wrap. They are spelled
 /// one by one because the word is also a vocabulary mark's own text, and the scan that keeps the
 /// vocabulary one home would read a literal here as a second statement of it.
@@ -742,49 +1185,7 @@ fn no_wrap(value: &str) -> bool {
     value.chars().eq(NO_WRAP.iter().copied())
 }
 
-/// Read one paragraph.
-fn paragraph(node: &Node) -> Paragraph {
-    let properties = node.child("a:pPr");
-    let size = paragraph_size(node);
-    let mut runs = Vec::new();
-    for child in &node.children {
-        match child.name.as_str() {
-            "a:r" | "a:fld" => runs.push(Run {
-                text: child
-                    .child("a:t")
-                    .map(|text| text.text.clone())
-                    .unwrap_or_default(),
-                style: Style::of(child.child("a:rPr"), size),
-            }),
-            // A break draws no character; it ends the line the runs before it are on.
-            "a:br" => runs.push(Run {
-                text: "\n".to_string(),
-                style: Style::of(None, size),
-            }),
-            _ => {}
-        }
-    }
-    Paragraph {
-        runs,
-        align: match properties.and_then(|properties| properties.attribute("algn")) {
-            Some("ctr") => Align::Centre,
-            Some("r") => Align::Right,
-            Some("just") => Align::Justify,
-            _ => Align::Left,
-        },
-        margin: properties
-            .and_then(|properties| length(properties, "marL"))
-            .unwrap_or(0.0),
-        indent: properties
-            .and_then(|properties| length(properties, "indent"))
-            .unwrap_or(0.0),
-        bullet: properties.and_then(bullet),
-        size,
-    }
-}
-
-/// The size a paragraph's runs take when they state none: the paragraph mark's, which the writer
-/// closes every paragraph with, or the format's default.
+/// The size a paragraph's runs take when they state none, in points.
 fn paragraph_size(node: &Node) -> f64 {
     node.children_named("a:r")
         .find_map(|run| run.child("a:rPr").and_then(size_of))
@@ -827,7 +1228,7 @@ fn tokens(text: &str) -> Vec<Token<'_>> {
     while let Some((index, character)) = characters.next() {
         match character {
             '\n' => {
-                flush(text, &mut word, index, &mut tokens);
+                flush_word(text, &mut word, index, &mut tokens);
                 tokens.push(Token::Break);
             }
             '\r' => {
@@ -835,11 +1236,11 @@ fn tokens(text: &str) -> Vec<Token<'_>> {
                 if characters.peek().is_some_and(|(_, next)| *next == '\n') {
                     characters.next();
                 }
-                flush(text, &mut word, index, &mut tokens);
+                flush_word(text, &mut word, index, &mut tokens);
                 tokens.push(Token::Break);
             }
             ' ' | '\t' => {
-                flush(text, &mut word, index, &mut tokens);
+                flush_word(text, &mut word, index, &mut tokens);
                 tokens.push(Token::Space);
             }
             _ => {
@@ -849,12 +1250,17 @@ fn tokens(text: &str) -> Vec<Token<'_>> {
             }
         }
     }
-    flush(text, &mut word, text.len(), &mut tokens);
+    flush_word(text, &mut word, text.len(), &mut tokens);
     tokens
 }
 
 /// Push the word that ends at `end`, if one is open.
-fn flush<'a>(text: &'a str, word: &mut Option<usize>, end: usize, tokens: &mut Vec<Token<'a>>) {
+fn flush_word<'a>(
+    text: &'a str,
+    word: &mut Option<usize>,
+    end: usize,
+    tokens: &mut Vec<Token<'a>>,
+) {
     if let Some(start) = word.take() {
         tokens.push(Token::Word(&text[start..end]));
     }
@@ -877,6 +1283,13 @@ struct Line {
     width: f64,
     /// The largest size on it, in points.
     size: f64,
+    /// The tallest run's own line height, in points, at its stated size.
+    height: f64,
+    /// The tallest run's descent, in points, at its stated size.
+    descent: f64,
+    /// The family of the face that set [`Line::height`], when the tallest run named a face the set
+    /// holds and that face did not set it.
+    unnamed: Option<String>,
 }
 
 impl Line {
@@ -886,15 +1299,45 @@ impl Line {
             segments: Vec::new(),
             width: 0.0,
             size,
+            height: 0.0,
+            descent: 0.0,
+            unnamed: None,
         }
     }
 
     /// Add one stretch of text starting at `x`, joining it to the stretch before it when that one
     /// is drawn in the same style and reaches this one: a line is one run per style, not one per
     /// word, so the comparison reads the words it was drawn with.
-    fn push(&mut self, x: f64, text: String, style: Style) {
-        let advance = page::width(&text, style.size);
-        self.size = self.size.max(style.size);
+    fn push(
+        &mut self,
+        x: f64,
+        text: String,
+        style: Style,
+        faces: &Faces,
+        theme: &Theme,
+        direction: Direction,
+    ) {
+        let named = style.named(theme, &text);
+        let advance = faces.measure(
+            &Asked {
+                text: &text,
+                named: &named,
+                bold: style.bold,
+                italic: style.italic,
+                direction,
+                kerning: style.kerns(style.size),
+                ligatures: style.ligatures,
+            },
+            style.size,
+        );
+        if style.size > self.size || self.height == 0.0 {
+            let (metrics, unnamed) =
+                faces.metrics_face(&named, &text, style.bold, style.italic, style.size);
+            self.size = self.size.max(style.size);
+            self.height = metrics.line_height_pt;
+            self.descent = metrics.descent_pt;
+            self.unnamed = unnamed.map(str::to_owned);
+        }
         match self.segments.last_mut() {
             Some(last) if last.style == style && (last.end - x).abs() <= page::FIT => {
                 last.text.push_str(&text);
@@ -912,10 +1355,24 @@ impl Line {
 }
 
 /// A paragraph's lines after wrapping at `width` points: one line per break, and one at least.
-fn wrap(paragraph: &Paragraph, width: f64) -> Vec<Line> {
+///
+/// A word that does not fit on the line it stands on is broken at the last of its own opportunities
+/// that fits — after a zero-width space, after a dash, and between Chinese and Japanese characters —
+/// and the rest of it is carried to the next line: a deck whose text has no spaces in it is laid out
+/// rather than left running past the shape. A word whose script needs a dictionary this engine has
+/// not, and which does not fit even alone on its line, is drawn as it stands and the page says so.
+fn wrap(
+    paragraph: &Paragraph,
+    width: f64,
+    faces: &Faces,
+    theme: &Theme,
+    direction: Direction,
+) -> (Vec<Line>, Vec<&'static str>) {
     let mut lines = Vec::new();
     let mut line = Line::new(paragraph.size);
     let mut space = false;
+    // The scripts whose words this engine could not find the boundaries of, in the order met.
+    let mut unsegmented: Vec<&'static str> = Vec::new();
     for run in &paragraph.runs {
         for token in tokens(&run.text) {
             match token {
@@ -925,34 +1382,95 @@ fn wrap(paragraph: &Paragraph, width: f64) -> Vec<Line> {
                 }
                 Token::Space => space = true,
                 Token::Word(word) => {
-                    let mut text = String::new();
-                    if space && !line.segments.is_empty() {
-                        text.push(' ');
+                    let mut rest = word;
+                    let mut spaced = space && !line.segments.is_empty();
+                    loop {
+                        let mut text = String::new();
+                        if spaced {
+                            text.push(' ');
+                        }
+                        text.push_str(rest);
+                        let advance = run.style.measure(faces, theme, &text, direction, 1.0);
+                        if line.width + advance <= width + page::FIT {
+                            let at = line.width;
+                            line.push(at, text, run.style.clone(), faces, theme, direction);
+                            space = false;
+                            break;
+                        }
+                        let characters: Vec<char> = rest.chars().collect();
+                        // A deck states no compatibility mode, so the ideograph breaks are on: a
+                        // deck's Chinese text is wrapped between its characters rather than run off
+                        // the shape.
+                        let fits = crate::font::r#break::opportunities(&characters, true)
+                            .into_iter()
+                            .rev()
+                            .find(|at| {
+                                let prefix: String = characters[..*at].iter().collect();
+                                let mut text = String::new();
+                                if spaced {
+                                    text.push(' ');
+                                }
+                                text.push_str(&prefix);
+                                line.width + run.style.measure(faces, theme, &text, direction, 1.0)
+                                    <= width + page::FIT
+                            });
+                        if let Some(broken) = fits.filter(|at| *at > 0) {
+                            let prefix: String = characters[..broken].iter().collect();
+                            let mut text = String::new();
+                            if spaced {
+                                text.push(' ');
+                            }
+                            text.push_str(&prefix);
+                            let at = line.width;
+                            line.push(at, text, run.style.clone(), faces, theme, direction);
+                            lines.push(std::mem::replace(&mut line, Line::new(paragraph.size)));
+                            let offset: usize = characters[..broken]
+                                .iter()
+                                .map(|character| character.len_utf8())
+                                .sum();
+                            rest = &rest[offset..];
+                            spaced = false;
+                            continue;
+                        }
+                        if !line.segments.is_empty() {
+                            lines.push(std::mem::replace(&mut line, Line::new(paragraph.size)));
+                            spaced = false;
+                            continue;
+                        }
+                        if let Some(script) = crate::font::r#break::unsegmented(&characters)
+                            && !unsegmented.contains(&script)
+                        {
+                            unsegmented.push(script);
+                        }
+                        let at = line.width;
+                        line.push(at, text, run.style.clone(), faces, theme, direction);
+                        space = false;
+                        break;
                     }
-                    text.push_str(word);
-                    let at = line.width;
-                    if !line.segments.is_empty()
-                        && at + page::width(&text, run.style.size) > width + page::FIT
-                    {
-                        lines.push(std::mem::replace(&mut line, Line::new(paragraph.size)));
-                        text = word.to_string();
-                    }
-                    let at = line.width;
-                    line.push(at, text, run.style.clone());
-                    space = false;
                 }
             }
         }
     }
     lines.push(line);
-    lines
+    (lines, unsegmented)
 }
 
 /// How tall a line is: its size times the format's default leading, and never less than the face's
 /// own line height, so a face whose metrics are taller keeps its descender inside the line.
 fn height_of(line: &Line, scale: f64) -> f64 {
-    let size = line.size * scale;
-    (size * LINE_HEIGHT).max(page::line_height(size))
+    (line.size * scale * LINE_HEIGHT).max(line.height * scale)
+}
+
+/// Note the face each line stands on, when it is not one its run names: the page is taller than the
+/// run's own face would make it, and the face that set the height is named rather than left as an
+/// unexplained gap. Stated once per page, however many lines stand on it.
+fn note_line_faces(page: &mut Page, lines: &[Line]) {
+    for face in lines.iter().filter_map(|line| line.unnamed.as_deref()) {
+        page.note(vocabulary().marks.format(
+            "render_line_face",
+            &[("face", &crate::support::one_line(face.to_string()))],
+        ));
+    }
 }
 
 /// Draw one text body in `frame`, its text scaled by `scale`.
@@ -960,21 +1478,42 @@ fn height_of(line: &Line, scale: f64) -> f64 {
 /// `separate` states that the body stands beside another — a table's cell — so the report puts a
 /// space before its first run however narrow the gap between the two is. A body inside a shape states
 /// no space: its runs are joined exactly as the document joins them.
-fn draw_body(page: &mut Page, frame: Frame, body: &Body, scale: f64, separate: bool) {
+fn draw_body(
+    page: &mut Page,
+    frame: Frame,
+    body: &Body,
+    scale: f64,
+    separate: bool,
+    faces: &Faces,
+    theme: &Theme,
+) {
     let first = page.items.len();
     let left = frame.x + body.left * scale;
     let top = frame.y + body.top * scale;
     let across = (frame.width - (body.left + body.right) * scale).max(page::FIT);
     let down = (frame.height - (body.top + body.bottom) * scale).max(0.0);
     let width = if body.wrap { across } else { f64::INFINITY };
-    let laid: Vec<(&Paragraph, Vec<Line>)> = body
+    let laid: Vec<(&Paragraph, Direction, Vec<Line>)> = body
         .paragraphs
         .iter()
-        .map(|paragraph| (paragraph, wrap(paragraph, width)))
+        .map(|paragraph| {
+            let direction = paragraph.direction();
+            let (lines, unsegmented) = wrap(paragraph, width, faces, theme, direction);
+            for script in unsegmented {
+                // Stated once per page: the page broke the words where the document allows and says
+                // it could not find their boundaries.
+                page.state(
+                    vocabulary()
+                        .marks
+                        .format("render_script_unsegmented", &[("script", script)]),
+                );
+            }
+            (paragraph, direction, lines)
+        })
         .collect();
     let total: f64 = laid
         .iter()
-        .flat_map(|(_, lines)| lines.iter())
+        .flat_map(|(_, _, lines)| lines.iter())
         .map(|line| height_of(line, scale))
         .sum();
     let mut y = match body.anchor {
@@ -983,24 +1522,38 @@ fn draw_body(page: &mut Page, frame: Frame, body: &Body, scale: f64, separate: b
         Anchor::Bottom => top + down - total,
     };
     let mut counted = 0;
-    for (paragraph, lines) in laid {
+    for (paragraph, direction, lines) in laid {
+        note_line_faces(page, &lines);
         for (index, line) in lines.iter().enumerate() {
             let height = height_of(line, scale);
-            let size = line.size * scale;
-            let baseline = y + height - page::descent(size);
+            let baseline = y + height - line.descent * scale;
             let shift = match paragraph.align {
                 Align::Left | Align::Justify => 0.0,
                 Align::Centre => (across - line.width) / 2.0,
                 Align::Right => across - line.width,
             };
+            // A right-to-left paragraph reads from the column's right edge, so every run's place is
+            // mirrored across the column.
+            let right_to_left = direction == Direction::Rtl;
+            // A right-to-left paragraph reads from its column's right edge, so every run's place is
+            // mirrored across that column — the body's own width less the paragraph's margin.
+            let column = (across - paragraph.margin).max(0.0);
             for segment in &line.segments {
+                let x = if right_to_left {
+                    column - segment.end
+                } else {
+                    segment.x
+                };
                 draw_text(
                     page,
-                    left + (paragraph.margin + shift + segment.x) * scale,
+                    faces,
+                    theme,
+                    left + (paragraph.margin + shift + x) * scale,
                     baseline,
                     &segment.text,
                     &segment.style,
                     scale,
+                    direction,
                 );
             }
             if index == 0
@@ -1016,11 +1569,14 @@ fn draw_body(page: &mut Page, frame: Frame, body: &Body, scale: f64, separate: b
                     .map_or_else(|| Style::of(None, paragraph.size), |run| run.style.clone());
                 draw_text(
                     page,
+                    faces,
+                    theme,
                     left + shift + (paragraph.margin + paragraph.indent) * scale,
                     baseline,
                     &text,
                     &style,
                     scale,
+                    direction,
                 );
             }
             y += height;
@@ -1040,39 +1596,69 @@ fn draw_body(page: &mut Page, frame: Frame, body: &Body, scale: f64, separate: b
 }
 
 /// How tall a body's text takes in a box `width` points across.
-fn body_height(body: &Body, width: f64, scale: f64) -> f64 {
+fn body_height(body: &Body, width: f64, scale: f64, faces: &Faces, theme: &Theme) -> f64 {
     let width = if body.wrap { width } else { f64::INFINITY };
     body.paragraphs
         .iter()
-        .flat_map(|paragraph| wrap(paragraph, width))
+        .flat_map(|paragraph| {
+            let direction = paragraph.direction();
+            wrap(paragraph, width, faces, theme, direction).0
+        })
         .map(|line| height_of(&line, scale))
         .sum()
 }
 
 /// Draw one run of text at its baseline.
-fn draw_text(page: &mut Page, x: f64, baseline: f64, text: &str, style: &Style, scale: f64) {
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one run of one body: the page, the faces, the theme, where it stands, what it says, \
+              its style, the scale and the paragraph's direction"
+)]
+fn draw_text(
+    page: &mut Page,
+    faces: &Faces,
+    theme: &Theme,
+    x: f64,
+    baseline: f64,
+    text: &str,
+    style: &Style,
+    scale: f64,
+    direction: Direction,
+) {
     if text.is_empty() {
         return;
     }
-    if let Some(face) = &style.face {
-        page.name_face(face);
-    }
-    page.push(Item::Text(Text {
-        text: text.to_string(),
-        x_pt: x,
-        baseline_pt: baseline,
-        size_pt: style.size * scale,
-        bold: style.bold,
-        italic: style.italic,
-        colour: style.colour,
-        width_pt: None,
-        spaced: false,
-    }));
+    page.push_text(
+        faces,
+        Text {
+            text: text.to_string(),
+            x_pt: x,
+            baseline_pt: baseline,
+            size_pt: style.size * scale,
+            bold: style.bold,
+            italic: style.italic,
+            colour: style.colour,
+            width_pt: None,
+            spaced: false,
+            named: style.named(theme, text),
+            direction,
+            kerning: style.kerns(style.size * scale),
+            ligatures: style.ligatures,
+            drawn: None,
+            ascent_pt: 0.0,
+            descent_pt: 0.0,
+        },
+    );
 }
 
 // ── the shape tree ─────────────────────────────────────────────────────────────────────────────
 
 /// Every shape a tree — or a group — holds, in drawing order.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one tree: the package, the page, the element, its relationships, where it stands, the \
+              placeholders it inherits, the faces it draws with and the deck's own default faces"
+)]
 fn draw_shapes(
     package: &Package<'_>,
     page: &mut Page,
@@ -1080,13 +1666,32 @@ fn draw_shapes(
     rels: &BTreeMap<String, String>,
     placement: Placement,
     placeholders: &Placeholders,
+    faces: &Faces,
+    theme: &Theme,
+    defaults: &Defaults,
 ) {
     for shape in &parent.children {
-        draw_shape(package, page, shape, rels, placement, placeholders);
+        draw_shape(
+            package,
+            page,
+            shape,
+            rels,
+            placement,
+            placeholders,
+            faces,
+            theme,
+            defaults,
+        );
     }
 }
 
 /// One shape of a tree, drawn as the kind it is or counted as one not drawn.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one shape of a tree: the package it is read from, the page, the shape, its \
+              relationships, where it stands, the placeholders it inherits, the faces it draws with \
+              and the deck's own default faces"
+)]
 fn draw_shape(
     package: &Package<'_>,
     page: &mut Page,
@@ -1094,12 +1699,27 @@ fn draw_shape(
     rels: &BTreeMap<String, String>,
     placement: Placement,
     placeholders: &Placeholders,
+    faces: &Faces,
+    theme: &Theme,
+    defaults: &Defaults,
 ) {
     match node.name.as_str() {
-        "p:sp" => shape(page, node, placement, placeholders),
+        "p:sp" => shape(page, node, placement, placeholders, faces, theme, defaults),
         "p:pic" => picture(package, page, node, rels, placement),
-        "p:graphicFrame" => graphic_frame(package, page, node, rels, placement),
-        "p:grpSp" => group(package, page, node, rels, placement, placeholders),
+        "p:graphicFrame" => {
+            graphic_frame(package, page, node, rels, placement, faces, theme, defaults);
+        }
+        "p:grpSp" => group(
+            package,
+            page,
+            node,
+            rels,
+            placement,
+            placeholders,
+            faces,
+            theme,
+            defaults,
+        ),
         // The tree's own properties and the group's are not shapes.
         "p:nvGrpSpPr" | "p:grpSpPr" => {}
         // An element this arm does not know that holds shapes is a container, not a shape: the shapes
@@ -1110,7 +1730,17 @@ fn draw_shape(
                 .any(|name| node.holds(name))
             {
                 for child in &node.children {
-                    draw_shape(package, page, child, rels, placement, placeholders);
+                    draw_shape(
+                        package,
+                        page,
+                        child,
+                        rels,
+                        placement,
+                        placeholders,
+                        faces,
+                        theme,
+                        defaults,
+                    );
                 }
             } else {
                 page.add_unshown(UnshownKind::Shape, 1);
@@ -1120,7 +1750,15 @@ fn draw_shape(
 }
 
 /// A `p:sp`: the text its body holds, at the frame it states or the one its placeholder inherits.
-fn shape(page: &mut Page, node: &Node, placement: Placement, placeholders: &Placeholders) {
+fn shape(
+    page: &mut Page,
+    node: &Node,
+    placement: Placement,
+    placeholders: &Placeholders,
+    faces: &Faces,
+    theme: &Theme,
+    defaults: &Defaults,
+) {
     let properties = node.child("p:spPr");
     if properties.is_some_and(|properties| {
         properties.child("a:custGeom").is_some() || properties.child("a:sp3d").is_some()
@@ -1147,14 +1785,22 @@ fn shape(page: &mut Page, node: &Node, placement: Placement, placeholders: &Plac
     // A placeholder drawn where its kind puts it is a note, but only once something of it is on the
     // page: one holding no text and nothing this arm can draw is the page's shape loss instead.
     let drawn = page.items.len();
-    let text = node.child("p:txBody").map(body).filter(has_text);
+    let kind = Kind::of(node);
+    let text = node
+        .child("p:txBody")
+        .map(body)
+        .map(|mut body| {
+            body.defaults(defaults, kind);
+            body
+        })
+        .filter(has_text);
     let handled = decoration(page, frame, properties);
     if text.is_none() && !handled {
         page.add_unshown(UnshownKind::Shape, 1);
         return;
     }
     if let Some(text) = &text {
-        draw_body(page, frame, text, placement.down, false);
+        draw_body(page, frame, text, placement.down, false, faces, theme);
     }
     if defaulted && page.items.len() > drawn {
         page.default_placeholder();
@@ -1231,6 +1877,11 @@ fn decoration(page: &mut Page, frame: Frame, properties: Option<&Node>) -> bool 
 }
 
 /// A `p:grpSp`: its children under its own scale and offset.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one group: the package, the page, the element, its relationships, where it stands, the \
+              placeholders it inherits, the faces it draws with and the deck's own default faces"
+)]
 fn group(
     package: &Package<'_>,
     page: &mut Page,
@@ -1238,6 +1889,9 @@ fn group(
     rels: &BTreeMap<String, String>,
     placement: Placement,
     placeholders: &Placeholders,
+    faces: &Faces,
+    theme: &Theme,
+    defaults: &Defaults,
 ) {
     let inner = node
         .child("p:grpSpPr")
@@ -1251,6 +1905,9 @@ fn group(
         rels,
         placement.then(inner),
         placeholders,
+        faces,
+        theme,
+        defaults,
     );
 }
 
@@ -1336,12 +1993,20 @@ fn cropped(node: &Node) -> bool {
 /// A `p:graphicFrame`: a table is drawn, a picture it holds is drawn as the picture it is, and any
 /// other frame holds what [`Stated`] says — a chart, a diagram or an object the document's report
 /// counts from its part, or a frame the page names with the kind [`Stated::holds`] answers.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one frame: the package, the page, the frame, its relationships, where it stands, the \
+              faces it draws with and the deck's own default faces"
+)]
 fn graphic_frame(
     package: &Package<'_>,
     page: &mut Page,
     node: &Node,
     rels: &BTreeMap<String, String>,
     placement: Placement,
+    faces: &Faces,
+    theme: &Theme,
+    defaults: &Defaults,
 ) {
     let data = node.find("a:graphicData");
     if let Some(table) = data.and_then(|data| data.child("a:tbl")) {
@@ -1350,7 +2015,7 @@ fn graphic_frame(
             .and_then(frame_of)
             .map(|frame| placement.frame(frame))
         {
-            draw_table(page, frame, table, placement.down);
+            draw_table(page, frame, table, placement.down, faces, theme, defaults);
         }
         return;
     }
@@ -1404,7 +2069,15 @@ struct Margins {
 }
 
 /// A table's grid, rows, cells, text and stated borders.
-fn draw_table(page: &mut Page, frame: Frame, table: &Node, scale: f64) {
+fn draw_table(
+    page: &mut Page,
+    frame: Frame,
+    table: &Node,
+    scale: f64,
+    faces: &Faces,
+    theme: &Theme,
+    defaults: &Defaults,
+) {
     let rows: Vec<&Node> = table.children_named("a:tr").collect();
     if rows.is_empty() {
         return;
@@ -1441,7 +2114,7 @@ fn draw_table(page: &mut Page, frame: Frame, table: &Node, scale: f64) {
             let column = columns.get(index).copied().unwrap_or(0.0) * scale;
             let margins = margins(cell);
             let across = (column - (margins.left + margins.right) * scale).max(page::FIT);
-            let content = body_height(&cell_body(cell), across, scale)
+            let content = body_height(&cell_body(cell, defaults), across, scale, faces, theme)
                 + (margins.top + margins.bottom) * scale;
             height = height.max(content);
         }
@@ -1456,9 +2129,11 @@ fn draw_table(page: &mut Page, frame: Frame, table: &Node, scale: f64) {
                     width: column,
                     height,
                 },
-                &cell_body(cell),
+                &cell_body(cell, defaults),
                 scale,
                 true,
+                faces,
+                theme,
             );
             borders(
                 page,
@@ -1478,7 +2153,7 @@ fn draw_table(page: &mut Page, frame: Frame, table: &Node, scale: f64) {
 }
 
 /// A cell's text body, with the margins its own properties state.
-fn cell_body(cell: &Node) -> Body {
+fn cell_body(cell: &Node, defaults: &Defaults) -> Body {
     let Some(text) = cell.child("a:txBody") else {
         return Body {
             left: 0.0,
@@ -1491,6 +2166,7 @@ fn cell_body(cell: &Node) -> Body {
         };
     };
     let mut body = body(text);
+    body.defaults(defaults, Kind::Other);
     let margins = margins(cell);
     body.left = margins.left;
     body.top = margins.top;
@@ -1702,7 +2378,7 @@ mod tests {
     fn a_one_slide_deck_is_one_page_of_the_size_its_presentation_states() {
         let body = format!("<a:bodyPr/><a:p>{}</a:p>", run("Quarterly review", 2_800));
         let shapes = text_box((0, 0, 6_096_000, 914_400), &body);
-        let laid = render(&deck(WIDESCREEN, &shapes, &[])).expect("it renders");
+        let laid = render(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders");
         assert_eq!(laid.pages.len(), 1);
         let page = &laid.pages[0];
         assert!((page.width_pt - 960.0).abs() < 0.01, "{}", page.width_pt);
@@ -1725,7 +2401,7 @@ mod tests {
             run("world", 1_800)
         );
         let shapes = text_box((0, 0, 6_096_000, 914_400), &body);
-        let laid = render(&deck(WIDESCREEN, &shapes, &[])).expect("it renders");
+        let laid = render(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders");
         let lines = lines_of(&laid.pages[0].items);
         assert_eq!(lines.len(), 1, "{lines:?}");
         assert_eq!(lines[0].text, "Hello world");
@@ -1739,7 +2415,7 @@ mod tests {
             run("engine", 1_800),
         );
         let shapes = text_box((0, 0, 6_096_000, 914_400), &body);
-        let laid = render(&deck(WIDESCREEN, &shapes, &[])).expect("it renders");
+        let laid = render(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders");
         let page = &laid.pages[0];
         assert!(
             page.items
@@ -1779,7 +2455,7 @@ mod tests {
                 ("ppt/media/image1.png", png()),
             ],
         );
-        let laid = render(&parts).expect("it renders");
+        let laid = render(&parts, Faces::carried()).expect("it renders");
         let pictures = pictures_of(&laid.pages[0].items);
         assert_eq!(pictures.len(), 1, "{pictures:?}");
         assert!(
@@ -1832,7 +2508,7 @@ mod tests {
                 ("ppt/media/image1.png", png()),
             ],
         );
-        let laid = render(&parts).expect("it renders");
+        let laid = render(&parts, Faces::carried()).expect("it renders");
         assert_eq!(laid.pages[0].unshown.count(UnshownKind::Link), 1);
         assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
         assert_eq!(pictures_of(&laid.pages[0].items).len(), 1);
@@ -1866,7 +2542,7 @@ mod tests {
                 ("ppt/media/clip.mp4", b"MP4".to_vec()),
             ],
         );
-        let laid = render(&parts).expect("it renders");
+        let laid = render(&parts, Faces::carried()).expect("it renders");
         assert_eq!(laid.pages[0].unshown.count(UnshownKind::Link), 0);
         assert_eq!(pictures_of(&laid.pages[0].items).len(), 1);
         assert_eq!(laid.unshown.len(), 1, "{:?}", laid.unshown);
@@ -1898,7 +2574,7 @@ mod tests {
                 ("ppt/media/still.emf", b"EMF bytes".to_vec()),
             ],
         );
-        let laid = render(&parts).expect("it renders");
+        let laid = render(&parts, Faces::carried()).expect("it renders");
         assert_eq!(laid.pages[0].unshown.count(UnshownKind::Link), 1);
         assert_eq!(laid.pages[0].unshown.count(UnshownKind::Picture), 0);
         assert_eq!(laid.unshown.len(), 1, "{:?}", laid.unshown);
@@ -1925,7 +2601,7 @@ mod tests {
                 ("ppt/media/image1.png", png()),
             ],
         );
-        let laid = render(&parts).expect("it renders");
+        let laid = render(&parts, Faces::carried()).expect("it renders");
         assert_eq!(pictures_of(&laid.pages[0].items).len(), 1);
         assert_eq!(laid.pages[0].unshown.count(UnshownKind::Crop), 1);
         assert_eq!(
@@ -1959,7 +2635,7 @@ mod tests {
                 ("ppt/media/image1.emf", b"an EMF".to_vec()),
             ],
         );
-        let laid = render(&parts).expect("it renders");
+        let laid = render(&parts, Faces::carried()).expect("it renders");
         assert_eq!(laid.pages[0].unshown.count(UnshownKind::Drawing), 0);
         assert_eq!(laid.pages[0].unshown.count(UnshownKind::Picture), 0);
         assert_eq!(laid.unshown, ["1 embedded drawing not drawn"]);
@@ -1985,7 +2661,7 @@ mod tests {
                 relationships.into_bytes(),
             )],
         );
-        let laid = render(&parts).expect("it renders");
+        let laid = render(&parts, Faces::carried()).expect("it renders");
         assert_eq!(laid.pages[0].unshown.count(UnshownKind::MissingPart), 1);
         assert_eq!(
             laid.pages[0].unshown.drawn(),
@@ -2014,7 +2690,7 @@ mod tests {
                 relationships.into_bytes(),
             )],
         );
-        let laid = render(&parts).expect("it renders");
+        let laid = render(&parts, Faces::carried()).expect("it renders");
         assert_eq!(laid.pages[0].unshown.count(UnshownKind::Picture), 1);
     }
 
@@ -2030,7 +2706,7 @@ mod tests {
                     .into_bytes();
             }
         }
-        let laid = render(&parts).expect("it renders");
+        let laid = render(&parts, Faces::carried()).expect("it renders");
         assert!(laid.pages.is_empty(), "a hidden slide is not a page");
         assert_eq!(laid.unshown, ["slide 1 is hidden; it is not drawn"]);
     }
@@ -2049,7 +2725,7 @@ mod tests {
             )
             .into_bytes(),
         ));
-        let laid = render(&parts).expect("it renders");
+        let laid = render(&parts, Faces::carried()).expect("it renders");
         assert_eq!(laid.pages.len(), 1);
         assert_eq!(
             laid.unshown,
@@ -2091,7 +2767,7 @@ mod tests {
                 ("ppt/diagrams/data1.xml", b"<dgm:dataModel/>".to_vec()),
             ],
         );
-        let laid = render(&parts).expect("it renders");
+        let laid = render(&parts, Faces::carried()).expect("it renders");
         let lines: Vec<&str> = laid.unshown.iter().map(String::as_str).collect();
         assert_eq!(
             lines
@@ -2140,7 +2816,7 @@ mod tests {
                 ("ppt/media/preview.png", crate::test_support::build::png()),
             ],
         );
-        let laid = render(&parts).expect("it renders");
+        let laid = render(&parts, Faces::carried()).expect("it renders");
         assert_eq!(
             pictures_of(&laid.pages[0].items).len(),
             1,
@@ -2179,7 +2855,7 @@ mod tests {
                 ("ppt/media/picture.png", crate::test_support::build::png()),
             ],
         );
-        let laid = render(&parts).expect("it renders");
+        let laid = render(&parts, Faces::carried()).expect("it renders");
         assert_eq!(pictures_of(&laid.pages[0].items).len(), 1);
         assert_eq!(laid.pages[0].unshown.drawn(), Vec::<String>::new());
         assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
@@ -2239,7 +2915,7 @@ mod tests {
                 ("ppt/embeddings/oleObject1.bin", b"x".to_vec()),
             ],
         );
-        let laid = render(&parts).expect("it renders");
+        let laid = render(&parts, Faces::carried()).expect("it renders");
         assert_eq!(laid.pages[0].unshown.count(UnshownKind::Object), 0);
         assert_eq!(laid.pages[0].unshown.count(UnshownKind::Drawing), 0);
         assert_eq!(
@@ -2305,7 +2981,7 @@ mod tests {
             ("ppt/media/preview.emf".to_string(), b"an EMF".to_vec()),
             ("ppt/embeddings/oleObject1.bin".to_string(), b"x".to_vec()),
         ];
-        let laid = render(&parts).expect("it renders");
+        let laid = render(&parts, Faces::carried()).expect("it renders");
         assert_eq!(laid.pages.len(), 1, "only the visible slide is a page");
         let lines: Vec<&str> = laid.unshown.iter().map(String::as_str).collect();
         assert!(
@@ -2332,7 +3008,7 @@ mod tests {
     fn a_slide_size_stating_only_cx_honours_it_and_names_the_height() {
         // The width is the deck's own and the height is the default page's; the notes name the axis
         // the deck did not state rather than saying it stated a size that is no number.
-        let laid = render(&sized_deck("cx=\"12192000\"")).expect("it renders");
+        let laid = render(&sized_deck("cx=\"12192000\""), Faces::carried()).expect("it renders");
         let page = &laid.pages[0];
         assert!((page.width_pt - 960.0).abs() < 0.01, "{}", page.width_pt);
         assert!(
@@ -2355,7 +3031,8 @@ mod tests {
     fn a_slide_size_stating_a_width_that_is_no_number_names_the_width_and_the_default() {
         // A stated axis this arm cannot draw is named, not silently replaced by the default: the
         // other axis is still the deck's own.
-        let laid = render(&sized_deck("cx=\"wide\" cy=\"6858000\"")).expect("it renders");
+        let laid = render(&sized_deck("cx=\"wide\" cy=\"6858000\""), Faces::carried())
+            .expect("it renders");
         let page = &laid.pages[0];
         assert!(
             (page.width_pt - Canvas::default().size.width).abs() < 0.01,
@@ -2376,7 +3053,7 @@ mod tests {
 
     #[test]
     fn a_slide_size_stating_both_axes_prints_nothing() {
-        let laid = render(&deck(WIDESCREEN, "", &[])).expect("it renders");
+        let laid = render(&deck(WIDESCREEN, "", &[]), Faces::carried()).expect("it renders");
         assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
         let page = &laid.pages[0];
         assert!((page.width_pt - 960.0).abs() < 0.01, "{}", page.width_pt);
@@ -2387,7 +3064,7 @@ mod tests {
     fn a_slide_part_the_package_does_not_hold_is_named_and_has_no_page() {
         let mut parts = deck(WIDESCREEN, "", &[]);
         parts.retain(|(name, _)| name != "ppt/slides/slide1.xml");
-        let laid = render(&parts).expect("it renders");
+        let laid = render(&parts, Faces::carried()).expect("it renders");
         // A page the renderer cannot produce at all is named as such, never handed back as a blank
         // page, so the deck is one page shorter and the loss is stated.
         assert!(laid.pages.is_empty());
@@ -2403,7 +3080,7 @@ mod tests {
              <p:nvPr><p:ph type=\"title\"/></p:nvPr></p:nvSpPr>\
              <p:txBody><a:bodyPr/><a:p><a:r><a:rPr lang=\"en-US\" sz=\"2800\"/>\
              <a:t>Agenda</a:t></a:r></a:p></p:txBody></p:sp>";
-        let laid = render(&deck(WIDESCREEN, shapes, &[])).expect("it renders");
+        let laid = render(&deck(WIDESCREEN, shapes, &[]), Faces::carried()).expect("it renders");
         let page = &laid.pages[0];
         // The text is drawn where the placeholder's kind puts it, so nothing was lost — but where it
         // stands is not what the document stated, so the answer's notes say so rather than a report.
@@ -2429,7 +3106,7 @@ mod tests {
              <p:sp><p:nvSpPr><p:cNvPr id=\"5\" name=\"Title 4\"/>\
              <p:nvPr><p:ph type=\"title\"/></p:nvPr></p:nvSpPr>\
              <p:spPr><a:gradFill/></p:spPr></p:sp>";
-        let laid = render(&deck(WIDESCREEN, shapes, &[])).expect("it renders");
+        let laid = render(&deck(WIDESCREEN, shapes, &[]), Faces::carried()).expect("it renders");
         let page = &laid.pages[0];
         assert_eq!(page.defaulted(), 0);
         assert_eq!(page.unshown.count(UnshownKind::Shape), 4);
@@ -2444,7 +3121,7 @@ mod tests {
              <p:txBody><a:bodyPr/><a:p><a:r><a:rPr lang=\"en-US\" sz=\"1600\"/>\
              <a:t>Filled</a:t></a:r></a:p></p:txBody></p:sp>";
         let parts = deck(WIDESCREEN, shapes, &[]);
-        let laid = render(&parts).expect("it renders");
+        let laid = render(&parts, Faces::carried()).expect("it renders");
         let fill = laid.pages[0].items.iter().find_map(|item| match item {
             Item::Rule(rule)
                 if (rule.colour[0] - 1.0).abs() < f64::EPSILON
@@ -2476,7 +3153,7 @@ mod tests {
             cell("Region"),
             cell("Revenue"),
         );
-        let laid = render(&deck(WIDESCREEN, &shapes, &[])).expect("it renders");
+        let laid = render(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders");
         let page = &laid.pages[0];
         let lines = lines_of(&page.items);
         assert_eq!(lines.len(), 1, "{lines:?}");
@@ -2524,14 +3201,17 @@ mod tests {
             "<Relationships xmlns=\"{REL}\"><Relationship Id=\"rId1\" Type=\"{R}/chart\" \
              Target=\"../charts/chart1.xml\"/></Relationships>"
         );
-        let laid = render(&deck(
-            WIDESCREEN,
-            &shapes,
-            &[
-                ("ppt/slides/_rels/slide1.xml.rels", rels.into_bytes()),
-                ("ppt/charts/chart1.xml", b"<c:chartSpace/>".to_vec()),
-            ],
-        ))
+        let laid = render(
+            &deck(
+                WIDESCREEN,
+                &shapes,
+                &[
+                    ("ppt/slides/_rels/slide1.xml.rels", rels.into_bytes()),
+                    ("ppt/charts/chart1.xml", b"<c:chartSpace/>".to_vec()),
+                ],
+            ),
+            Faces::carried(),
+        )
         .expect("it renders");
         let page = &laid.pages[0];
         assert_eq!(page.unshown.count(UnshownKind::Chart), 0);
@@ -2576,7 +3256,7 @@ mod tests {
                 relationships.into_bytes(),
             )],
         );
-        let laid = render(&parts).expect("it renders");
+        let laid = render(&parts, Faces::carried()).expect("it renders");
         assert_eq!(laid.pages[0].unshown.count(UnshownKind::MissingPart), 1);
         assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
     }
@@ -2608,7 +3288,7 @@ mod tests {
                 ("ppt/chart/chart1.xml", b"<c:chartSpace/>".to_vec()),
             ],
         );
-        let laid = render(&parts).expect("it renders");
+        let laid = render(&parts, Faces::carried()).expect("it renders");
         assert_eq!(laid.pages[0].unshown.count(UnshownKind::MissingPart), 1);
         assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
     }
@@ -2634,7 +3314,7 @@ mod tests {
                 ("ppt/media/image1.png", png()),
             ],
         );
-        let laid = render(&parts).expect("it renders");
+        let laid = render(&parts, Faces::carried()).expect("it renders");
         assert_eq!(laid.pages[0].unshown.count(UnshownKind::Picture), 1);
         assert_eq!(laid.pages[0].unshown.count(UnshownKind::Shape), 0);
     }
@@ -2662,7 +3342,7 @@ mod tests {
                 relationships.into_bytes(),
             )],
         );
-        let laid = render(&parts).expect("it renders");
+        let laid = render(&parts, Faces::carried()).expect("it renders");
         assert_eq!(laid.pages[0].unshown.count(UnshownKind::MissingPart), 1);
         assert_eq!(laid.pages[0].unshown.count(UnshownKind::Shape), 0);
         assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
@@ -2679,7 +3359,7 @@ mod tests {
              <a:graphicData uri=\"{A}/ole\"><p:oleObj r:id=\"rId9\" progId=\"Package\"/>\
              </a:graphicData></a:graphic></p:graphicFrame>"
         );
-        let laid = render(&deck(WIDESCREEN, &shapes, &[])).expect("it renders");
+        let laid = render(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders");
         assert_eq!(laid.pages[0].unshown.count(UnshownKind::MissingPart), 1);
         assert_eq!(laid.pages[0].unshown.count(UnshownKind::Shape), 0);
         assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
@@ -2728,7 +3408,7 @@ mod tests {
                 b"<c:chartSpace/>".to_vec(),
             ),
         ];
-        let laid = render(&parts).expect("it renders");
+        let laid = render(&parts, Faces::carried()).expect("it renders");
         assert_eq!(laid.pages.len(), 2);
         for page in &laid.pages {
             assert_eq!(
@@ -2765,7 +3445,7 @@ mod tests {
              <a:ext cx=\"2540000\" cy=\"2540000\"/><a:chOff x=\"0\" y=\"0\"/>\
              <a:chExt cx=\"1270000\" cy=\"1270000\"/></a:xfrm></p:grpSpPr>{child}</p:grpSp>"
         );
-        let laid = render(&deck(WIDESCREEN, &shapes, &[])).expect("it renders");
+        let laid = render(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders");
         let lines = lines_of(&laid.pages[0].items);
         assert_eq!(lines.len(), 1, "{lines:?}");
         // The group doubles its child: its box starts 100 points right, and its text is drawn at
@@ -2796,8 +3476,11 @@ mod tests {
                  <a:chExt cx=\"12192000\" cy=\"6858000\"/></a:xfrm></p:grpSpPr>{inner}</p:grpSp>"
             )
         };
-        let laid =
-            render(&deck(WIDESCREEN, &collapsed(&collapsed(&child)), &[])).expect("it renders");
+        let laid = render(
+            &deck(WIDESCREEN, &collapsed(&collapsed(&child)), &[]),
+            Faces::carried(),
+        )
+        .expect("it renders");
         // The run is only removed by the finishing pass every family shares, so the arm's own layout
         // is handed to it with the producer the Office arms use.
         let rendered =
@@ -2807,6 +3490,7 @@ mod tests {
                     fit,
                     vocabulary().reading.raster_long_side_px,
                     vocabulary().reading.raster_max_scale,
+                    Faces::carried(),
                 )
             });
         let crate::render::Rendered::Pages { pages, .. } = rendered else {
@@ -2820,5 +3504,123 @@ mod tests {
             .find(|line| line.contains("scaled to nothing"))
             .expect("the run is named");
         assert!(stated.contains("1 run"), "{stated}");
+    }
+
+    /// A theme part stating the two font sets a test names, each as its own elements.
+    fn theme(major: &str, minor: &str) -> Vec<u8> {
+        format!(
+            "<a:theme xmlns:a=\"{A}\"><a:themeElements><a:fontScheme name=\"Test\">\
+             <a:majorFont>{major}</a:majorFont><a:minorFont>{minor}</a:minorFont>\
+             </a:fontScheme></a:themeElements></a:theme>"
+        )
+        .into_bytes()
+    }
+
+    #[test]
+    fn a_paragraph_stating_rtl_zero_is_drawn_left_to_right_over_arabic_text() {
+        // `a:pPr@rtl="0"` states a left-to-right paragraph, which is not the same as stating nothing:
+        // a paragraph that states nothing runs the way its first strong character does, and this
+        // one's is Arabic. A left-to-right paragraph is placed from the body's left inset; a
+        // right-to-left one is mirrored across the column, so the two stand at opposite ends.
+        let paragraph = |properties: &str| {
+            let body = format!("<a:bodyPr/><a:p>{properties}{}</a:p>", run("مرحبا", 1_800));
+            let shapes = text_box((0, 0, 6_096_000, 914_400), &body);
+            let laid =
+                render(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders");
+            lines_of(&laid.pages[0].items)
+        };
+        let stated = paragraph(r#"<a:pPr rtl="0"/>"#);
+        assert_eq!(stated.len(), 1, "{stated:?}");
+        assert!(
+            (stated[0].x_pt - DEFAULT_SIDE_INSET_PT).abs() < 0.01,
+            "the line stands at the body's left inset: {}",
+            stated[0].x_pt
+        );
+        let silent = paragraph("");
+        assert!(
+            silent[0].x_pt > 300.0,
+            "a paragraph that states nothing is mirrored: {}",
+            silent[0].x_pt
+        );
+    }
+
+    #[test]
+    fn a_kerning_size_is_a_threshold_rather_than_a_switch() {
+        // `a:rPr@kern` names the smallest size a run is kerned at, in hundredths of a point:
+        // `kern="1200"` is twelve points, so a ten-point run is drawn unkerned and a sixteen-point
+        // one is kerned. The words are a pair the carried face kerns, so the two widths differ by
+        // more than rounding.
+        let width = |size: u32, kern: &str| {
+            let body = format!(
+                "<a:bodyPr/><a:p><a:r><a:rPr lang=\"en-US\" sz=\"{size}\"{kern}/>\
+                 <a:t>AVATAR</a:t></a:r></a:p>"
+            );
+            let shapes = text_box((0, 0, 6_096_000, 914_400), &body);
+            let laid =
+                render(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders");
+            laid.pages[0]
+                .items
+                .iter()
+                .find_map(|item| match item {
+                    Item::Text(text) => text.width_pt,
+                    _ => None,
+                })
+                .expect("the run is shaped")
+        };
+        let small = width(1_000, r#" kern="1200""#);
+        let small_plain = width(1_000, "");
+        assert!(
+            (small - small_plain).abs() < 1e-9,
+            "a run below the stated size is not kerned: {small} against {small_plain}"
+        );
+        let large = width(1_600, r#" kern="1200""#);
+        let large_plain = width(1_600, "");
+        assert!(
+            large < large_plain - 0.01,
+            "a run at or above the stated size is kerned: {large} against {large_plain}"
+        );
+    }
+
+    #[test]
+    fn a_run_naming_a_theme_reference_takes_the_theme_s_face_for_the_slot() {
+        // A run's `+mn-lt` is a reference and not a family: the slot it names is drawn in the
+        // theme's own minor Latin face, and a `+mj-ea` run takes the major set's Chinese face — the
+        // set the run named, not the one the deck's body text uses.
+        let parts = vec![(
+            "ppt/theme/theme1.xml".to_string(),
+            theme(
+                concat!(
+                    r#"<a:latin typeface="Major Latin"/>"#,
+                    r#"<a:ea typeface="Major East Asian"/>"#,
+                    r#"<a:font script="Hans" typeface="Major Han"/>"#,
+                ),
+                concat!(
+                    r#"<a:latin typeface="Minor Latin"/>"#,
+                    r#"<a:ea typeface="Minor East Asian"/>"#,
+                    r#"<a:font script="Hans" typeface="Minor Han"/>"#,
+                ),
+            ),
+        )];
+        let package = crate::render::package::Package::new(&parts);
+        let read = Theme::read(&package, THEME_PART);
+        let style = |properties: &str| {
+            let properties =
+                crate::render::xml::tree(properties.as_bytes()).expect("run properties");
+            Style::of(Some(&properties), 18.0)
+        };
+        let latin = style(r#"<a:rPr><a:latin typeface="+mn-lt"/></a:rPr>"#);
+        assert_eq!(
+            latin.named(&read, "Hello").latin.as_deref(),
+            Some("Minor Latin")
+        );
+        let han = style(r#"<a:rPr><a:ea typeface="+mj-ea"/></a:rPr>"#);
+        assert_eq!(
+            han.named(&read, "漢").east_asian.as_deref(),
+            Some("Major Han")
+        );
+        // A run that names a family of its own keeps it: the theme answers only what a run leaves to
+        // it, and a theme reference's own set is where its script's face is read from.
+        let named = style(r#"<a:rPr><a:latin typeface="Arial"/></a:rPr>"#);
+        assert_eq!(named.named(&read, "Hello").latin.as_deref(), Some("Arial"));
     }
 }

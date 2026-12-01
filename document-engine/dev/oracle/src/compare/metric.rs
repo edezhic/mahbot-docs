@@ -458,8 +458,9 @@ named! {
         /// box, or the engine draws a picture the record does not hold.
         Picture => "picture",
         /// An Office page drew text on one side and none on the other. Whether a page drew text at
-        /// all is the only face question compared: the engine substitutes its own face, so identity
-        /// is not compared.
+        /// all is the only per-page face question: the set the engine drew with is checked once,
+        /// against the set the record names, and a run whose set differs reports the Office cases as
+        /// not compared.
         Faces => "faces",
     }
 }

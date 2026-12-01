@@ -138,6 +138,7 @@ impl Reader for Helper {
             unshown: Vec::new(),
             all_page_text_lost: false,
             page_text: true,
+            faces: Vec::new(),
         })
     }
 

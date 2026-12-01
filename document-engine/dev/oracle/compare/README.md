@@ -6,7 +6,7 @@ Two halves, because the two sides can be read two ways.
   pages the outside reference laid out for the same documents. Compared on content: page count, page
   size, every line's text, position and size, every picture's box, and whether a page drew text.
   Pixels are not compared. It reads the record and the engine's renderer, so it needs no
-  outside software at compare time and runs on every machine.
+  outside software at compare time and runs on a machine whose faces' files match the record's.
 - **PDF**: the engine's own pages against **PDFium**, an independent rasteriser. Compared on the
   drawing: page count, pixel dimensions and the drawn page.
 
@@ -16,16 +16,20 @@ a recorded decision no longer attaches, the outside tool produced nothing, the o
 be driven, it answered in a shape this comparison does not know, or a document the record covers
 could not be rendered. An invocation that cannot mean anything refuses before it judges a page.
 
-The Office half always runs. A machine without PDFium prints the PDF half as `pdf: not compared —
+The Office half runs whenever this machine's faces match the record's: the digest of the whole set
+folds in every face's family, PostScript name, weight, slant and file digest, so a set holding another
+face, or another version of one, is another picture. A machine whose set differs prints the Office
+families as `not compared — <reason>`, stating the set it holds and the set the record states, because
+another set is another picture. A machine without PDFium prints the PDF half as `pdf: not compared —
 <reason>` and still compares the Office pages.
 
 ## What it proves, and what it does not
 
 The Office half compares two independent descriptions of the same document: the engine's renderer and
 the outside reference's layout. It proves that the engine places the same content, at the same size
-and in the same place, draws the same pictures and covers the same pages. It does not prove that the
-pages look alike — the faces differ, the pixels are not compared, and the reference is a second
-opinion rather than the truth.
+and in the same place, draws the same pictures and covers the same pages, under a face set the record
+states. It does not prove that the pages look alike — a face's shape is not compared, the pixels are
+not compared, and the reference is a second opinion rather than the truth.
 
 The PDF half reads one file with two renderers, so the text and the faces are the same input by
 construction. What it proves is the **drawing**: that the engine renders the pages the file holds, at
@@ -42,7 +46,7 @@ output; a file the engine did not write is not its business here.
 | page size | each page's width and height in points, within `office.page_size_pt` |
 | line text, position and size | each recorded line against an engine line whose words are the same words in the same order — a run of whitespace counts as one space, and a word glued to its neighbour is a different line — and whose start is within `office.line_position_tolerance_pt` and size within `office.line_size_tolerance_pt`. A line drawn at another size is a `resized` divergence, apart from one drawn at another place. Matching is one-to-one, greedy by nearest position, so two identical lines on a page are never counted twice. An empty line is not compared |
 | pictures drawn | every picture's box, matched one-to-one within `office.picture_position_tolerance_pt` and `office.picture_size_tolerance_pt` |
-| faces used | whether a page drew text at all, not counting the faces in `office.symbol_faces` (a bullet or a check box is a symbol, and the engine draws it in the text face it carries) |
+| faces used | whether a page drew text at all, not counting the faces in `office.symbol_faces` (a bullet or a check box is a symbol, and its own face is a substitution rather than a difference) |
 
 A recorded line the engine does not draw is a `text` divergence of the sub-quantity `missing`; a
 line the engine draws where the record does not hold one is `extra`; and a line drawn somewhere else
@@ -72,12 +76,17 @@ values were reviewed against the first run's divergences, not chosen to make the
 
 ## Not compared for Office, and stated in the report
 
-- **Face identity.** The engine draws with the one face the crate carries; the record states the face
-  the outside reference used. Only whether a page drew text is compared — symbol faces
-  excepted, because a bullet's own face is a substitution, not a difference — so a page drawn in one
-  text face on each side passes whatever the faces are called, and so does a page whose text is
-  bold on one side and drawn by stroking the one face on the other.
-- **Glyph shapes.** The faces differ, so the same characters have different outlines.
+- **Face identity.** The record states the set the engine drew with, the digest of every face its
+  pages drew text in and the digest of each of those faces' files. A run whose set differs reports the
+  Office cases as **not compared** — the same honesty the PDF half applies to a missing rasteriser —
+  because another set is another picture; and a run that draws text in a face whose file is not the
+  recorded one is not compared either, with the face named and both digests stated, because a newer
+  release of a substitute face moves every line break without moving a name. A face's shape and a
+  glyph's outline are still not compared: two faces that name the same family and draw different
+  outlines pass, and only whether a page drew text is compared — symbol faces excepted, because a
+  bullet's own face is a substitution, not a difference.
+- **Glyph shapes.** A face's outline is not compared, so the same characters may be drawn with
+  different outlines under the same set.
 - **Pixel appearance.** The Office pages are compared on content, not on pixels.
 - **The distance between two words.** A line's words are compared as words, so a glued or a dropped
   word is a difference; how far apart the words stand inside the line is not compared.
@@ -301,24 +310,23 @@ attaches to:
 - **`xlsx/workbook/2/text/missing`** and **`/moved`** — `out-of-scope`, cause `formula-value`. A
   formula without a cached value, which the engine does not evaluate and names as a formula gap, so
   the suite's `3,720.00` is missing by design and every other word on the page agrees.
-- **`docx/<document>/<page>/text/moved`** and **`pptx/deck/<page>/text/moved`** — `out-of-scope`,
-  cause `words-agree`. The document names a face the engine does not carry, so its pages are drawn
-  in the engine's own face: that face is wider and its line height is taller, so a line sits lower
-  than the suite's. The words, their order and their sizes agree. This is the substitution the
-  renderer states and this comparison accepts, not a metric borrowed from another face.
-- **`docx/report/1/text/missing`** and **`/extra`** — `out-of-scope`, cause `words-agree`. The same
-  substitution's other effect: the wider face breaks one recorded line into two engine lines, so a
-  recorded line is the engine's two and an engine line is the record's one.
-- **`docx/report/2/text/missing`**, **`/extra`** and **`/moved`** — `out-of-scope`, cause
-  `dots-differ`. A contents entry's dot leader is filled with as many dots as the face allows: the
-  engine's wider face fits fewer, and the two extractors space the page number differently, so the
-  entry's characters differ and it sits at a different x. The words themselves agree.
-- **`docx/<document>/<page>/picture/missing`** and **`/extra`** — `out-of-scope`, cause
-  `picture-moved`. A picture stands on a line whose baseline moves with the substituted face's line
-  height, so its box sits a few points lower than the record's; its size agrees. A moved picture is
-  reported as one missing and one extra.
+- **`docx/report/1/text/moved`** — `out-of-scope`, cause `words-agree`. The engine draws in the
+  record's own Times New Roman, but its line height and first baseline for that face are a little
+  shorter than the reference's: the first line sits about two points higher, each line after it gains
+  a fraction more, and the difference accumulates down the page. The words, their order and their
+  sizes agree.
+- **`docx/report/2/text/missing`** and **`/extra`** — `out-of-scope`, cause `dots-differ`. A contents
+  entry's dot leader is filled with the engine's own count of dots to the tab stop, and the
+  reference's count differs by one, so the entry's characters differ and the space before the page
+  number differs with them. The footnote's mark is one line more: the engine separates the mark from
+  the word it belongs to, so the line reads `footnote. 1` where the record glues the two. The words
+  themselves agree.
+- **`docx/report/1/picture/missing`** and **`/extra`** — `out-of-scope`, cause `picture-moved`. A
+  picture stands on a line whose baseline moves with the engine's shorter line height, so its box
+  sits a few points higher than the record's; its size agrees. A moved picture is reported as one
+  missing and one extra.
 
-Every divergence the run reports today attaches to one of those twenty decisions. A divergence a
+Every divergence the run reports today attaches to one of those twelve decisions. A divergence a
 later run reports without one — or one more of a kind than a decision states, or one the comparison
 now shows to be another cause — stays reported rather than passing: a decision attaches to a
 divergence a reviewer has judged, and a divergence without one is what the next review reads.
@@ -340,13 +348,15 @@ caller's own instead, run as it is.
 
 The oracle's own tests need neither PDFium nor LibreOffice: the controls, the calibration's
 consistency, the digest check, the stale-decision check and the whole Office half run without
-either. The comparison itself is invoked deliberately; the Office half runs on any machine, and a
-machine with no rasteriser prints the PDF half as `pdf: not compared — <reason>` and still passes
-when the Office pages were compared — the comparison is a report, and an ordinary `cargo test` run
-must not require PDFium.
+either. The comparison itself is invoked deliberately; the Office half runs on a machine whose faces'
+files match the record's, and a machine whose set differs prints the Office families as not compared
+with the reason. A machine with no rasteriser prints the PDF half as `pdf: not compared — <reason>`
+and still passes when the Office pages were compared — the comparison is a report, and an ordinary
+`cargo test` run must not require PDFium.
 
 The exit code is the verdict: `0` when something was compared and the mechanism held, including a
-run whose PDF half was skipped because the rasteriser is absent; `1` when the
+run whose PDF half was skipped because the rasteriser is absent or whose Office half was not compared
+because this machine's faces are not the record's; `1` when the
 mechanism failed — nothing compared, a control that did not fire, a stale decision, a document the
 record covers that the engine refused to render, the outside tool
 produced nothing, the outside tool drew pure background where the engine drew ink, the outside tool

@@ -2,7 +2,8 @@
 //!
 //! It compares the engine's own Office pages against the committed record and, when the rasteriser
 //! is there, the engine's own PDF pages against PDFium. The Office half needs no outside software,
-//! so it runs on every machine; a machine without PDFium prints the PDF half as not compared, with
+//! so it runs on a machine whose faces match the record's, and reports the Office cases as not
+//! compared when they do not; a machine without PDFium prints the PDF half as not compared, with
 //! the reason, and still compares the Office pages.
 //!
 //! It is a report, not a gate: a divergence does not fail it. The exit code is the mechanism's

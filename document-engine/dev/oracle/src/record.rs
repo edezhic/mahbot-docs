@@ -33,7 +33,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 /// The shape version of the record, so a change to it is deliberate rather than silent.
-pub const SCHEMA: u32 = 8;
+pub const SCHEMA: u32 = 9;
 
 /// Everything the record states once for the whole corpus.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -71,6 +71,10 @@ pub struct Identity {
     pub re_record_tolerance_pt: f64,
     /// The font set the reference was given.
     pub fonts: FontIdentity,
+    /// The face set the engine drew with, and the faces its pages drew text in. A picture is only
+    /// comparable under the set it was drawn with: another set draws another picture for a
+    /// character the crate's own face cannot.
+    pub engine_fonts: EngineFontIdentity,
 }
 
 /// The outside reference's own identity.
@@ -126,6 +130,33 @@ pub struct FontIdentity {
     /// face that is not the one recorded refuses the run: installing a newer substitute beside the
     /// bundled one would silently move every line break.
     pub faces: Vec<FaceIdentity>,
+}
+
+/// The face set the engine drew with, and the faces its pages drew text in.
+///
+/// The engine's writer draws with the machine's faces for a character its own face cannot, so a
+/// picture is only comparable under the set it was drawn with. The digest is the set's identity;
+/// the faces a page drew text in pin the files that decided its glyphs.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct EngineFontIdentity {
+    /// The digest of the whole set, from `Faces::digest`: every face's family, PostScript name,
+    /// weight, slant and the digest of the file it is in, sorted. Two sets holding the same files
+    /// answer the same digest, and a set holding one more face, another face, or another version of
+    /// one answers another — so a run under another set is reported as not compared rather than
+    /// judged on a picture it did not draw.
+    pub digest: String,
+    /// Every face an engine page drew text in, by the family the set spells it with, and the digest
+    /// of the file it was read from, sorted by name.
+    pub faces: Vec<DrawnFace>,
+}
+
+/// One face an engine page drew text in.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DrawnFace {
+    /// The family the set spells for the face.
+    pub face: String,
+    /// The digest of the file the face was read from.
+    pub digest: String,
 }
 
 /// The probe that shows the reference could see the machine's own font set.
@@ -673,6 +704,45 @@ impl Identity {
             {
                 out.push(format!(
                     "the record states the face {}, which no page draws in now",
+                    recorded.face
+                ));
+            }
+        }
+        // The engine's half: the set it drew with and the files that decided its pages. A picture
+        // is only comparable under the set it was drawn with, so another set is another record.
+        if self.engine_fonts.digest != current.engine_fonts.digest {
+            out.push(format!(
+                "the engine's face set is now {} and the record states {}",
+                current.engine_fonts.digest, self.engine_fonts.digest
+            ));
+        }
+        for face in &current.engine_fonts.faces {
+            match self
+                .engine_fonts
+                .faces
+                .iter()
+                .find(|recorded| recorded.face == face.face)
+            {
+                Some(recorded) if recorded.digest != face.digest => out.push(format!(
+                    "the face {} is now {} and the record states {}",
+                    face.face, face.digest, recorded.digest
+                )),
+                Some(_) => {}
+                None => out.push(format!(
+                    "the engine's pages draw in {}, which the record does not state",
+                    face.face
+                )),
+            }
+        }
+        for recorded in &self.engine_fonts.faces {
+            if !current
+                .engine_fonts
+                .faces
+                .iter()
+                .any(|face| face.face == recorded.face)
+            {
+                out.push(format!(
+                    "the record states the engine face {}, which no page draws in now",
                     recorded.face
                 ));
             }

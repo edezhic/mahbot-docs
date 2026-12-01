@@ -10,20 +10,27 @@ writer produces:
 The gate judges **files**. It cannot say what a page of a document this system produces looks like.
 The record captures that shape from the **outside reference** — LibreOffice, driven headless — and
 the comparison judges the engine's own renderer against it, family by family. All four families are
-compared: Word, PowerPoint and Excel pages page by page against the committed record, and a PDF
-against PDFium. Only the PDF half needs outside software at compare time; the Office half reads the
-record and the engine's renderer and runs on every machine. `compare/README.md` states the
-comparison's whole contract: what is compared, what is not, the rasteriser, the tolerances and
-thresholds, the controls, the report and its decisions.
+compared on a machine whose faces match the record's: Word, PowerPoint and Excel pages page by page
+against the committed record, and a PDF against PDFium. Only the PDF half needs outside software at
+compare time; the Office half reads the record and the engine's renderer, and runs on a machine whose
+faces match the record's, saying so when they do not. `compare/README.md` states the comparison's
+whole contract: what is compared, what is not, the rasteriser, the tolerances and thresholds, the
+controls, the report and its decisions.
+
+The engine's writer draws a character its own face cannot in a face this machine installs, so the
+Office half runs on a machine whose faces match the record's, and says so when they do not: a
+differing set reports the Office cases as not compared — neither a pass nor a failure — because a
+picture is only comparable under the set it was drawn with.
 
 The JavaScript document kit has retired, so here the reference is the **outside programs**:
 LibreOffice for the record, PDFium for the PDF half of the comparison (`../../../INVENTORY.md`
 defines the word). They are a **second opinion, not the truth**. LibreOffice rounds line heights to
 whole twips, so its page boundaries can differ from what Word would show; PDFium and the engine round
-a page's edges differently; the faces differ, so the Office pages are compared on where their content
-sits rather than on how it looks. What is recorded and what is compared is what they show. Both are
-used for development only and never reach the product: the oracle is a test target, its dependencies
-are dev-dependencies, nothing here is part of what the crate ships, and no product file changes.
+a page's edges differently; a face's shape and a glyph's outline are not compared, so the Office pages
+are compared on where their content sits rather than on how it looks. What is recorded and what is
+compared is what they show. Both are used for development only and never reach the product: the oracle
+is a test target, its dependencies are dev-dependencies, nothing here is part of what the crate ships,
+and no product file changes.
 
 This is a **report, not a gate**. It disagrees visibly, and a disagreement is reviewed by a person,
 not by an exit code. After the kit retired it is the only external opinion the tree has left: the
@@ -60,8 +67,9 @@ cargo test -p document-engine --test oracle
 
 `verify` needs LibreOffice and `measure` needs PDFium; where a machine has none, they print one
 sentence naming what is missing and pass, so `cargo test -p document-engine` never requires either.
-`compare` needs only the committed record: its Office half compares every Office family on this
-machine, and its PDF half is reported as not compared, with the reason, when PDFium is absent.
+`compare` needs only the committed record: its Office half compares every Office family on a machine
+whose faces match the record's, and reports them as not compared, with the reason, when they do not;
+its PDF half is reported as not compared, with the reason, when PDFium is absent.
 `record` and `measure` are the two that rewrite something, and both are explicit; `record` also
 refuses without `DOCUMENT_ENGINE_RECORD=1`: `--ignored` alone reaches every hidden mode, and a
 routine `cargo test -- --ignored` must not rewrite the committed record. `--exact` is required
@@ -78,8 +86,9 @@ launcher survives: a launcher that is found and cannot run is a refusal, not an 
 `compare` needs PDFium fetched once into `~/.cache/page-oracle/pdfium/` for its PDF half; `--library
 <file>` names a copy elsewhere. `compare/fetch-pdfium.sh` fetches and verifies the recorded archive
 and library digests. It never runs as part of a build or a test, and a machine without it reports the
-PDF half as not run rather than passing it silently — the Office half still compares. The comparison
-is a report, not a gate: a divergence does not fail it, and only a failed mechanism does.
+PDF half as not run rather than passing it silently — the Office half still compares when the faces
+match. The comparison is a report, not a gate: a divergence does not fail it, and only a failed
+mechanism does.
 `compare/README.md` states the exit contract, the fixed set, the tolerances, the coverage and the
 evidence.
 
@@ -109,7 +118,11 @@ The oracle's own tests need no network, no LibreOffice and no PDFium: every test
 code, except the ones that read the committed record — to prove it is whole, to bind it to the
 engine's current output, and to state a font configuration that is a real one. The comparison's
 controls, calibration consistency, digest check, stale-decision check, Office comparison and
-determinism all run through the engine's own renderer. Four other tests read what this machine
+determinism all run through the engine's own renderer, and the Office half renders the corpus
+documents with this machine's own faces (`Faces::system`): those tests — the ones that compare a
+corpus document's pages with an entry, and the one that asserts the Office half still compares without
+a rasteriser — depend on the host's face set, and on a machine whose set is not the record's the
+Office cases come back not compared rather than judged. Four other tests read what this machine
 happens to have — one asks a LibreOffice installation for its version, two read a system face and one
 the reference's own bundled Carlito — and each passes whether or not it is there, because the
 installation test asserts the sentence a run without one gives. The reference is otherwise exercised
@@ -147,7 +160,9 @@ record/
   identity.json                  the tool that wrote it, the page reading's source digest (the walk
                                  and the page it walks) and the line band it grouped by, the
                                  reference, the invocation, the pinned locale and paper, the font
-                                 set and the digest of every face a page drew in
+                                 set the reference was given and the digest of every face a page
+                                 drew in, and the engine's own face set with the digest of every
+                                 face its pages drew text in
   fonts.conf                     the font configuration the reference was given, byte for byte
   README.md                      how to read an entry
   documents/<family>/<name>/
@@ -160,6 +175,17 @@ committing sample documents is unaffected, because a sample document is an input
 judged on, and this is an output an outside producer was judged on. Reading a record entry, and
 later comparing against it, needs nothing but the workspace. `record/README.md` reads an entry field
 by field; `src/record.rs` is its shape, and the only place the shape is stated.
+
+`identity.json` states the face set **twice**: the set the reference was given, and the set the
+engine drew with. The reference's half is the configuration and the digest of every face a page drew
+a glyph in; the engine's half is the digest of its whole set — every face's family, style and file —
+and the digest of every face's *file* its pages drew text in. A picture is only comparable under the
+set it was drawn with, because the engine draws a character its own face cannot in a face the machine
+installs, so another set is another picture. The comparison reads the engine's half once: a set digest
+that differs reports the Office cases as not compared. The digest folds in the digest of every face's
+file, so a machine that installs another version of the same family answers another set digest and is
+another picture even though the names agree; a verification compares the per-face digests too, so a
+record whose drawn faces moved is refused rather than read as this machine's.
 
 ### Equality
 

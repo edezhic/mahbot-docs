@@ -7,7 +7,35 @@
         "[\"reading\"][\"images\"]",
         "[\"reading\"][\"notes\"]"
       ],
-      "reason": "The page tree states one page inline beside a reference. The product reader's text pass knows only the referenced page, so it draws that page alone and says nothing about the other; the engine draws both pages from the tree's own entries and notes that the text's numbering is not the tree's."
+      "reason": "The page tree states one page inline beside a reference. The product reader's text pass knows only the referenced page, so it draws that page alone and says nothing about the other; the engine draws both pages from the tree's own entries and notes that the text's numbering is not the tree's. The engine draws a page's picture with the faces the document embeds, the machine installs and the crate carries, and the product reader draws it with its library's own resolver, so a page whose file names a face and embeds none is drawn in that face by the engine and as the library's substitute by the product reader: the two pictures differ in their bytes and agree in everything the reading states about them."
+    },
+    {
+      "document": "basic.pdf",
+      "fields": [
+        "[\"reading\"][\"images\"]"
+      ],
+      "reason": "The engine draws a page's picture with the faces the document embeds, the machine installs and the crate carries, and the product reader draws it with its library's own resolver, so a page whose file names a face and embeds none is drawn in that face by the engine and as the library's substitute by the product reader: the two pictures differ in their bytes and agree in everything the reading states about them."
+    },
+    {
+      "document": "lost-text.pdf",
+      "fields": [
+        "[\"reading\"][\"images\"]"
+      ],
+      "reason": "The engine draws a page's picture with the faces the document embeds, the machine installs and the crate carries, and the product reader draws it with its library's own resolver, so a page whose file names a face and embeds none is drawn in that face by the engine and as the library's substitute by the product reader: the two pictures differ in their bytes and agree in everything the reading states about them."
+    },
+    {
+      "document": "partial-text.pdf",
+      "fields": [
+        "[\"reading\"][\"images\"]"
+      ],
+      "reason": "The engine draws a page's picture with the faces the document embeds, the machine installs and the crate carries, and the product reader draws it with its library's own resolver, so a page whose file names a face and embeds none is drawn in that face by the engine and as the library's substitute by the product reader: the two pictures differ in their bytes and agree in everything the reading states about them."
+    },
+    {
+      "document": "without-media-box.pdf",
+      "fields": [
+        "[\"reading\"][\"images\"]"
+      ],
+      "reason": "The engine draws a page's picture with the faces the document embeds, the machine installs and the crate carries, and the product reader draws it with its library's own resolver, so a page whose file names a face and embeds none is drawn in that face by the engine and as the library's substitute by the product reader: the two pictures differ in their bytes and agree in everything the reading states about them."
     }
   ]
 }

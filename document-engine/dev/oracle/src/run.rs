@@ -17,7 +17,7 @@
 //! **verdict** (`FAIL`, exit `1`): a document the reference cannot open is a finding, never a reason
 //! to stop judging the rest. A recording run writes nothing while any document fails.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -29,8 +29,9 @@ use crate::oracle::corpus::{self, Document};
 use crate::oracle::engine::{self, Built};
 use crate::oracle::fonts::{self, FontSet};
 use crate::oracle::record::{
-    Ambient, BlankPageRecord, DocumentRecord, FontIdentity, Identity, Invocation, Paper, Produced,
-    Record, ReferenceIdentity, Source, Visibility, numbers, used_faces,
+    Ambient, BlankPageRecord, DocumentRecord, DrawnFace, EngineFontIdentity, FontIdentity,
+    Identity, Invocation, Paper, Produced, Record, ReferenceIdentity, Source, Visibility, numbers,
+    used_faces,
 };
 use crate::oracle::reference::{Converter, Reference};
 use crate::oracle::{Format, LOCALE, RE_RECORD_TOLERANCE_PT, TempArea, pages, reference};
@@ -63,8 +64,9 @@ struct Survey {
 
 /// What became of one corpus document.
 enum Outcome {
-    /// The reference laid it out and its pages were described.
-    Laid(Box<DocumentRecord>, Vec<u8>),
+    /// The reference laid it out and its pages were described, and the faces the engine's own pages
+    /// drew text in.
+    Laid(Box<DocumentRecord>, Vec<u8>, Vec<DrawnFace>),
     /// The reference could not open it, laid it out into nothing, or laid it out against what the
     /// corpus declares. A failure of the run, never a document quietly left out.
     Failed(String),
@@ -74,7 +76,7 @@ impl Outcome {
     /// The record, when the document was laid out.
     fn laid(&self) -> Option<&DocumentRecord> {
         match self {
-            Self::Laid(document, _) => Some(document.as_ref()),
+            Self::Laid(document, _, _) => Some(document.as_ref()),
             Self::Failed(_) => None,
         }
     }
@@ -161,7 +163,7 @@ pub fn verify(root: &Path, out: &mut dyn Write) -> Result<Summary, String> {
     let mut failed = 0;
     for (id, outcome) in &survey.documents {
         let current = match outcome {
-            Outcome::Laid(current, _) => current,
+            Outcome::Laid(current, _, _) => current,
             Outcome::Failed(reason) => {
                 failed += 1;
                 failed_line(out, id, reason);
@@ -257,7 +259,7 @@ pub fn record(root: &Path, out: &mut dyn Write) -> Result<Summary, String> {
         .documents
         .into_iter()
         .filter_map(|(_, outcome)| match outcome {
-            Outcome::Laid(document, pdf) => Some((*document, pdf)),
+            Outcome::Laid(document, pdf, _) => Some((*document, pdf)),
             Outcome::Failed(_) => None,
         })
         .collect();
@@ -314,7 +316,7 @@ fn reproduced<'a>(
             .find(|(other, _)| other == id)
             .map(|(_, outcome)| outcome)
         {
-            Some(Outcome::Laid(right, _)) => differences.extend(
+            Some(Outcome::Laid(right, _, _)) => differences.extend(
                 left.differences(right, tolerance_pt)
                     .into_iter()
                     .map(|difference| format!("{id}: {difference}")),
@@ -451,7 +453,7 @@ fn survey(
         let outcome = lay_out(document, &root.join("corpus"), &assets, &converter, set);
         if progress {
             match &outcome {
-                Outcome::Laid(record, _) => {
+                Outcome::Laid(record, _, _) => {
                     let _ = writeln!(out, "  {} — {}", record.id, describe(record));
                 }
                 Outcome::Failed(reason) => {
@@ -466,7 +468,14 @@ fn survey(
         .iter()
         .all(|(_, outcome)| matches!(outcome, Outcome::Laid(..)))
     {
-        Some(identity(&documents, reference, set, visible, ambient)?)
+        Some(identity(
+            &documents,
+            reference,
+            set,
+            visible,
+            ambient,
+            drawn_faces(&documents),
+        )?)
     } else {
         None
     };
@@ -474,6 +483,24 @@ fn survey(
         identity,
         documents,
     })
+}
+
+/// Every face any engine page of the survey drew text in, sorted by name.
+fn drawn_faces(documents: &[(String, Outcome)]) -> Vec<DrawnFace> {
+    let mut faces: BTreeMap<String, String> = BTreeMap::new();
+    for (_, outcome) in documents {
+        if let Outcome::Laid(_, _, drawn) = outcome {
+            for face in drawn {
+                faces
+                    .entry(face.face.clone())
+                    .or_insert_with(|| face.digest.clone());
+            }
+        }
+    }
+    faces
+        .into_iter()
+        .map(|(face, digest)| DrawnFace { face, digest })
+        .collect()
 }
 
 /// The tool that writes a record, as the record names it. The name is preserved rather than derived:
@@ -517,6 +544,7 @@ fn identity(
     set: &FontSet,
     visible: Visibility,
     ambient: Ambient,
+    drawn_faces: Vec<DrawnFace>,
 ) -> Result<Identity, String> {
     let laid: Vec<&DocumentRecord> = documents
         .iter()
@@ -550,6 +578,10 @@ fn identity(
             visibility: visible,
             faces: set.identities(&survey_faces(&laid))?,
         },
+        engine_fonts: EngineFontIdentity {
+            digest: document_engine::render::Faces::system().digest(),
+            faces: drawn_faces,
+        },
     })
 }
 
@@ -572,9 +604,36 @@ fn lay_out(
         Err(reason) => return Outcome::Failed(reason),
     };
     match document_record(document, &built, &pdf, set) {
-        Ok(record) => Outcome::Laid(Box::new(record), pdf),
+        Ok(record) => Outcome::Laid(Box::new(record), pdf, engine_faces(&built, document)),
         Err(reason) => Outcome::Failed(reason),
     }
+}
+
+/// The faces the engine's own pages of `built` drew text in, with the digest of each face's file.
+///
+/// The engine draws a produced page with `Faces::system`, the set the comparison renders with, so
+/// these are the files that decided the picture the Office half judges. A page names the family
+/// each face was chosen as; the set's own order resolves that name to the face it holds.
+fn engine_faces(built: &Built, document: &Document) -> Vec<DrawnFace> {
+    let faces = document_engine::render::Faces::system();
+    let document_engine::render::Rendered::Pages { pages, .. } =
+        document_engine::render::render(&built.path, document.name(), faces)
+    else {
+        return Vec::new();
+    };
+    let names = faces.names();
+    let mut drawn: BTreeMap<String, String> = BTreeMap::new();
+    for name in pages.iter().flat_map(|page| page.faces.iter()) {
+        if let Some(index) = names.iter().position(|held| held == name) {
+            drawn
+                .entry(name.clone())
+                .or_insert_with(|| faces.face_digest(index));
+        }
+    }
+    drawn
+        .into_iter()
+        .map(|(face, digest)| DrawnFace { face, digest })
+        .collect()
 }
 
 /// Whether the reference could see the machine's own font set, shown by a probe document that names
@@ -818,6 +877,10 @@ mod tests {
                     },
                     faces: Vec::new(),
                 },
+                engine_fonts: EngineFontIdentity {
+                    digest: "sha256-set".to_string(),
+                    faces: Vec::new(),
+                },
             }),
             documents: documents
                 .into_iter()
@@ -828,7 +891,7 @@ mod tests {
 
     /// A laid-out outcome for `id` holding `text`.
     fn laid(id: &str, text: &str) -> Outcome {
-        Outcome::Laid(Box::new(document(id, text)), Vec::new())
+        Outcome::Laid(Box::new(document(id, text)), Vec::new(), Vec::new())
     }
 
     #[test]

@@ -3,8 +3,11 @@
 //! Every document the corpus declares is produced by the engine's writer, rendered by
 //! [`document_engine::render`], and compared page by page with the entry the record holds for it.
 //! Nothing outside the workspace is needed: the record is committed, the renderer is the engine's,
-//! and this half of the comparison reads no rasteriser and starts no process. It is therefore the
-//! half that runs on every machine.
+//! and this half of the comparison reads no rasteriser and starts no process. It therefore runs on a
+//! machine whose faces match the record's — the set's own digest, and the digest of every face's file
+//! the record pins — and reports the Office cases as not compared when they do not: the engine draws
+//! a character its own face cannot in a face this machine installs, so another set, or another
+//! version of a face in it, is another picture.
 //!
 //! # What is compared
 //!
@@ -21,10 +24,13 @@
 //!
 //! # What is not compared, and why
 //!
-//! Face **identity** is not compared: the engine draws with the one face the crate carries, and a
-//! bold or italic run is that face stroked or leaned rather than another face selected. Only whether
-//! a page drew text at all is compared, so a page whose text is drawn in one face on one side and in
-//! two on the other passes, and a page that draws text on one side and none on the other does not.
+//! A face's **shape** is not compared: the record states the set the engine drew with and the digest
+//! of every face its pages drew text in, and a run whose set differs — or whose copy of a face is
+//! another file — reports the Office cases as not compared, but two faces that name the same family
+//! and draw different outlines still pass. Only whether a page drew text at all is compared, so a
+//! page whose text is drawn in one face on one side and in two on the other passes, and a page that
+//! draws text on one side and none on the other does not. Glyph outlines are outside what this
+//! comparison can see, as [`super::OFFICE_NOT_COMPARED`] states.
 //!
 //! Nothing here is a pixel comparison: the Office pages are compared on content, not on appearance.
 //! Glyph shapes, the exact break of a paragraph and a page's colour are outside what this comparison
@@ -50,7 +56,7 @@ use std::collections::BTreeSet;
 
 use serde::Serialize;
 
-use document_engine::render::{PlacedLine, Rendered, RenderedPage};
+use document_engine::render::{Faces, PlacedLine, Rendered, RenderedPage};
 use document_engine::vocabulary::Family;
 
 use crate::oracle::chain::Assets;
@@ -159,6 +165,13 @@ pub const COVERAGE: &[(&str, Option<&str>, Option<&str>)] = &[
         ),
     ),
     (
+        "the engine's face set",
+        None,
+        Some(
+            "the record states the set the engine drew with and the digest of every face its pages drew text in and of each of those faces' files; a run whose set differs, or whose copy of a drawn face is another file, reports the Office cases as not compared, so a picture is only compared under the set it was drawn with",
+        ),
+    ),
+    (
         "charts, diagrams and OLE objects",
         None,
         Some("the writer emits none, so no recorded page carries one"),
@@ -240,6 +253,17 @@ pub(crate) fn checked(
     Ok(rows)
 }
 
+/// What the Office half judged.
+#[derive(Debug)]
+pub struct Judged {
+    /// Each corpus document's outcome.
+    pub outcomes: Vec<DocumentOutcome>,
+    /// Why the Office half judged nothing, when this machine's face set is not the record's. The
+    /// Office cases are then reported as not compared — neither a pass nor a failure — because a
+    /// picture is only comparable under the set it was drawn with.
+    pub not_compared: Option<String>,
+}
+
 /// Compare every corpus document against the record at `root`.
 ///
 /// The engine's writer produces each document in a temporary area that is removed when the call
@@ -253,16 +277,21 @@ pub(crate) fn checked(
 /// numbers, so judging with different ones would report the difference as a drawing defect. The
 /// refusal is the same one `verify` answers, and it is answered before a page is judged.
 ///
+/// The Office half runs on a machine whose faces match the record's, and says so when they do not:
+/// the engine draws a character its own face cannot in a face this machine installs, so another set
+/// is another picture, and its pages are reported as not compared rather than judged. The set's own
+/// digest is the whole check: it folds in every face's family, weight, slant and file digest, so a set
+/// that holds another face, or another version of one, is another picture whatever its pages do. A
+/// run whose digest matches therefore draws with the files the record drew with, and its pages are
+/// compared.
+///
 /// # Errors
 ///
 /// The record was produced under another identity ([`Error::Refused`]); the temporary area cannot be
 /// created, the corpus's assets cannot be written, or the engine's writer does not produce a
 /// document the corpus declares ([`Error::Failed`]). A render the engine refuses is a mechanism
 /// failure in the document's outcome, not an error of the run.
-pub fn run(
-    tolerances: &OfficeTolerances,
-    root: &std::path::Path,
-) -> Result<Vec<DocumentOutcome>, Error> {
+pub fn run(tolerances: &OfficeTolerances, root: &std::path::Path) -> Result<Judged, Error> {
     let temp = TempArea::new("office").map_err(Error::Failed)?;
     let assets =
         Assets::write(&temp.path().join("assets"), corpus::ASSETS).map_err(Error::Failed)?;
@@ -277,6 +306,18 @@ pub fn run(
                     ambient.join("; ")
                 )));
             }
+            let set = Faces::system().digest();
+            if identity.engine_fonts.digest != set {
+                return Ok(Judged {
+                    outcomes: Vec::new(),
+                    not_compared: Some(format!(
+                        "the engine's face set is {set}, and the record states {}; a picture is only \
+                         comparable under the set it was drawn with, so run the oracle's `record` \
+                         mode on a machine whose faces match",
+                        identity.engine_fonts.digest
+                    )),
+                });
+            }
             Record::read(root, identity)
         }
         Err(reason) => Err(reason),
@@ -289,7 +330,10 @@ pub fn run(
                 document.id
             ))
         })?;
-        let rendered = document_engine::render::render(&built.path, document.name());
+        // The record was written by an outside program drawing with this machine's own faces, so the
+        // engine draws with them too: the comparison is of two pictures of one machine's fonts.
+        let rendered =
+            document_engine::render::render(&built.path, document.name(), Faces::system());
         let mut outcome = match &record {
             Ok(record) => compare_entry(
                 document,
@@ -307,7 +351,10 @@ pub fn run(
         outcome.redact(&[temp.path()]);
         outcomes.push(outcome);
     }
-    Ok(outcomes)
+    Ok(Judged {
+        outcomes,
+        not_compared: None,
+    })
 }
 
 /// Compare one corpus document with its record entry.
@@ -846,9 +893,9 @@ fn names_formula(engine: &RenderedPage) -> bool {
 }
 
 /// Whether a page drew text at all, not counting the faces that draw a symbol rather than the
-/// document's text. The faces themselves are not compared: the engine draws with the one face it
-/// carries and a bold or italic run is that face stroked or leaned, so a count would report a
-/// difference in face strategy rather than in content.
+/// document's text. A face's shape is not compared, so a page drawn in one face on one side and in
+/// two on the other still agrees on this quantity; the set the engine drew with is recorded, and a
+/// run whose set differs is not compared at all.
 fn drew_text(stated: &[String], tolerances: &OfficeTolerances) -> bool {
     stated
         .iter()

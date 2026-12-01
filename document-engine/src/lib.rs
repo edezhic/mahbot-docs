@@ -13,9 +13,11 @@
 //!   that reads but holds something the renderer cannot draw still renders, and the gap is named on
 //!   the page that could not draw it or in the document's own report, in the reading half's own
 //!   shape — a part no page draws being the document's loss, and a line stating what *was* drawn
-//!   being a note rather than either report. The renderer is native and deterministic: it draws
-//!   with the face the crate carries and consults no outside program. The legacy binary formats are
-//!   read but not rendered; that exclusion is a stated gap, not an omission.
+//!   being a note rather than either report. The renderer is native: it consults no outside program,
+//!   and it draws each run in the face the set the caller hands in chooses for it, by the order
+//!   `font::set`'s module doc states — so a caller chooses between what a person on this machine
+//!   sees and one picture for every machine. The legacy binary formats are read but not rendered;
+//!   that exclusion is a stated gap, not an omission.
 //! - [`operation`]: one call carries out one of the thirteen operations and answers with the
 //!   outcome and the files it wrote. The request is the operation's name, its values as data, and
 //!   the caller's destination; the engine appends the extension, derives the names when one call
@@ -34,10 +36,32 @@
 //!   workbook and presentation edits, the five PDF page actions, the three PDF drawing actions, all
 //!   four families of `create`, and all three OOXML families of `fill_template` — and the dispatch
 //!   reads that statement and nothing else.
-//! - [`vocabulary`]: every reading and rendering bound the engine enforces, every mark it prints,
-//!   who enforces and who prints each one, the enumerations it shares between reading and
-//!   producing, and the embedded font the producing half draws with — one file, embedded at build
-//!   time, read from there rather than restated in code.
+//! - [`vocabulary`]: every reading, rendering and writing bound the engine enforces, every mark it
+//!   prints, who enforces and who prints each one, and the enumerations it shares between reading
+//!   and producing. The faces the crate carries are assets rather than vocabulary: each is embedded
+//!   at build time, read from there rather than restated in code, and drawn with only after the
+//!   faces the document and the machine supply have been tried.
+//!
+//! Beneath both halves sits the engine's own font layer (`font`): what a font file states, face by
+//! face — its containers, its tables, its character maps, its outlines and its names — the CFF
+//! parser and subsetter, and the bounds every count in a font is held to. Beside the parser it
+//! carries the character data a shaper reads: the script a character belongs to and which of a
+//! run's three faces draws it, how it joins and combines, which characters are never drawn, where a
+//! paragraph's runs stand in visual order and where a line may break, and the shaper that turns a
+//! run of them into positioned glyphs through the face's own layout tables. A font is not the
+//! crate's asset: a document or a machine supplies it, so the layer answers a hostile file rather
+//! than trusting one, and the one recursion in it — a context lookup calling another — is bounded
+//! both in depth and in the work one shaped run may ask for. One thing of it crosses the crate's
+//! surface, and it is re-exported there: the set of faces [`render`] draws with, as
+//! [`render::Faces`], because a caller chooses the set its picture is drawn from — the machine's own
+//! for what a person on that machine sees, the crate's own for one picture on every machine. Nothing
+//! else of the layer is public; the accessors a test needs are compiled under `test-support`, which
+//! also re-exports the set and the face a document embeds. The writing half draws through the same
+//! layer: a produced PDF's runs are shaped and placed by it, in the face the call names, else in
+//! the crate's own, else in a face the machine installs — and never in a face whose licence
+//! forbids the produced file to carry it, which the answer names instead. A file produced on two
+//! machines whose faces differ differs where such a character is drawn, and the answer names the
+//! characters no face drew.
 //!
 //! This documentation calls the behaviour the crate was built to match **the reference**; the
 //! workspace's `INVENTORY.md` defines the word. For this crate it is the product's own readers for
@@ -78,11 +102,12 @@
 //! Two limits of the reading half are stated rather than implied: a reading's pictures are
 //! byte-identical to the reference's except on the shapes the reading module names — a page that
 //! draws a downscaled image, one that draws an annotation appearance, one whose own `/Resources`
-//! states only part of what it inherits — and the public page renderer answers from the structure
-//! reader's page list, so it differs wherever the library declines a page. Both are stated with
-//! their witnesses in `reading`'s "Divergences from the reference", which is their one home; a
-//! reading that rasterized one of those shapes is named with its reason rather than recorded again
-//! quietly.
+//! states only part of what it inherits, and one whose text is in a face the file names and does not
+//! embed, which this engine draws in the machine's face and the reference draws in its library's
+//! substitute — and the public page renderer answers from the structure reader's page list, so it
+//! differs wherever the library declines a page. All are stated with their witnesses in `reading`'s
+//! "Divergences from the reference", which is their one home; a reading that rasterized one of those
+//! shapes is named with its reason rather than recorded again quietly.
 //!
 //! The first containment installs a panic hook that keeps a contained panic silent; a caller that
 //! installs its own hook afterwards replaces it, so that hook must chain to the one it found.
@@ -114,6 +139,15 @@ mod support;
 mod unshown;
 pub mod vocabulary;
 mod writing;
+
+/// The engine's own font layer: the parser, the shaper, the character data and the set of faces a
+/// page draws with.
+///
+/// Nothing of it is public. The one thing a caller draws with crosses the surface through
+/// [`render`]'s own [`Faces`](render::Faces); a test that must hold a set of its own, or state the
+/// faces a document embeds, reaches them through `test_support`, which is where the accessors a
+/// product never asks for are compiled.
+mod font;
 
 /// The scaffolding the crate's own tests share.
 #[cfg(test)]

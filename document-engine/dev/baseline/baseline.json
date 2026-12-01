@@ -1,19 +1,37 @@
 {
-  "note": "Recorded from the engine's own writer and reader by the gate's `record_baseline` mode. The harness never rewrites this file: recording is a deliberate act, and a behaviour change is accepted by re-recording and reviewing the difference. The gate compares the engine with what was recorded last time, not with another implementation.",
-  "recorded_at_unix": 1795695491,
+  "note": "Recorded from the engine's own writer and reader by the gate's `record_baseline` mode. The harness never rewrites this file: recording is a deliberate act, and a behaviour change is accepted by re-recording and reviewing the difference. The gate compares the engine with what was recorded last time, not with another implementation. The digest of the face set the run drew with is recorded so the file says which faces its transcripts were recorded under; a case that declares itself machine-dependent, and a reading whose page picture was rasterised, are reported as not compared when the set differs.",
+  "recorded_at_unix": 1796096675,
   "writer": {
     "engine": "document-engine",
-    "build": "cef7a50410a4e3523a55244d76d3b4dfdaacb8e369892f8469af57d6f751cb46",
+    "build": "36e64b6c4ae5df37e54f3dc42fa99e78250f9eeb0f8073fb51db4dd9b9a66ce4",
     "components": {
-      "codecs": "8f5955bd7191dd02e553b82a22e944a288746025d02cc33ae4eedf191cd69751",
+      "codecs": "2eeec121d40bdb69844ae8c11672f83fe2bc65ea412298bd2b8e65a5b9152108",
       "document-engine/assets/NotoSans-Regular.ttf": "b85c38ecea8a7cfb39c24e395a4007474fa5a4fc864f6ee33309eb4948d232d5",
       "document-engine/src/contained.rs": "4a0b2a4a0942890d6fcd5084a92c798557087037146da45e66b22313151a30ea",
       "document-engine/src/detect.rs": "f808c12195db060d022c089ee70f936f3c86344d7eaface935b2d0de0183d180",
-      "document-engine/src/lib.rs": "83f3956b1bc5943456f5ebd7868063150623e1ac0aef652166ece827395cf16b",
+      "document-engine/src/font/break.rs": "f3f84c1cd4c6cf87216b8002f00a83e99f709a87d60a718667e94227e2f39caa",
+      "document-engine/src/font/carried.rs": "47c999d45e8efb5c03259238a13235a776426785ec125392667935f0d893792e",
+      "document-engine/src/font/cff.rs": "dda930d8134fb9ed9df15b0a558d43220731faa9f158a6e5c3cf17fa4a763b3c",
+      "document-engine/src/font/cmap.rs": "3e0a16ed0a67f8b94d595a1fa4a50c8ae08deccb49539020bfa3c3614f5825af",
+      "document-engine/src/font/glyf.rs": "3ade142a8cff7a1b19a374fe44d04b1c415127af64dd662c722eef9739cef8d5",
+      "document-engine/src/font/layout.rs": "4417dc9bc98eeaf4dbcba8fa593c6b73c9b57933b3f4dbf112721542c3cec335",
+      "document-engine/src/font/mod.rs": "efe8d9a398735276f44e7f84c2ded4da628e42470ead0631ee75987200416408",
+      "document-engine/src/font/order.rs": "5072e1214b89d9e793242c4be55d5d4d20e2b45bb23952d3e34e71766b041240",
+      "document-engine/src/font/pdf/draw.rs": "077c325eeb515a31419509056d4781fd5c4c1bafd34ab6263b2b4ed0c2a94679",
+      "document-engine/src/font/pdf/mod.rs": "3a637862831890bea1ecd7f43e2e1aaa9494d796bae2a4d688b53c7d9bc1ad75",
+      "document-engine/src/font/pdf/names.rs": "d33c81232b6a7208c75a634e8ec6ae580b5bf6ff6ae5011e965d193b34d90e7b",
+      "document-engine/src/font/pdf/synth.rs": "8d4f5346fdb9a66306230bd02ffad99a52898ce5db8c296a01b75727106fa702",
+      "document-engine/src/font/set.rs": "8e051bd265f92c81c152005ecf529af6cead1859c9974a5a4d839dd35d1ab8b7",
+      "document-engine/src/font/sfnt.rs": "6c2997d229ed0e5fbf67f059cb3697165587ad192548f112d062b55e718db807",
+      "document-engine/src/font/shape.rs": "98e9545173a9ae7dd26f44ccaa69a0391660cb55b19d70d641d413b694977f8d",
+      "document-engine/src/font/system.rs": "03f9d023e5684df6c2006da7ed681a7f0e9c2d7fc1a8edda77c578244e8d3bb7",
+      "document-engine/src/font/tables.rs": "169bb78f7f598f4f5e2f2136fb2c9635ba34435b6e13170868e68a2b8c5fa939",
+      "document-engine/src/font/unicode.rs": "e1ff0089ff55db942f6fd7584edc6c7d6bcb3712e68ea26c07b2464b68991550",
+      "document-engine/src/lib.rs": "27c81ccf9250bb046a6c87b787b0f22a70d4baa8a08f2986a8eb41c681ceed2c",
       "document-engine/src/operation.rs": "d51c72bbb072f3cae4511d113ffa39d28f1677edec54bb3d2c6f12766c53be67",
       "document-engine/src/reading/legacy.rs": "a6ca7dc98b55f1c900e28d317d5d019acc74a6e7173130fa9e7be29fa6ce080a",
       "document-engine/src/reading/marks.rs": "c68d57960dab9a78d849b16bf89738eedf985b27353c54c86bfb9cf4c1083652",
-      "document-engine/src/reading/mod.rs": "bea8291262d33436c7b62f4beae7d490c13891e5e58a264b506c14da3c37c575",
+      "document-engine/src/reading/mod.rs": "ed201163bba582a1f80294b7fbb03f69ff724c90d2bbdf9dc61f24bfffb486ec",
       "document-engine/src/reading/ooxml.rs": "9fdf0eebfd3a88c772432e947c746558a0eb5186a276c2c7affb3080c8e3129d",
       "document-engine/src/reading/ooxml/chart.rs": "bbdcb2f693163a260cc34ef4fa67afeba427cd7e9e7feca62f2995a21779fbb3",
       "document-engine/src/reading/ooxml/docx.rs": "50625dfb638878f9f6a5f5a6d08269bfc4333be85e0b8ca63f4754c6ac4d7eb2",
@@ -21,28 +39,31 @@
       "document-engine/src/reading/ooxml/xlsx.rs": "d112031ac70c130083c10559919db74d8e2c17ff61dbaec58dcb53820c2eba81",
       "document-engine/src/reading/output.rs": "b8ae891398f51403e91182e868adce15d2737a51aac0dda0b56a9680888b51ca",
       "document-engine/src/reading/page_tree.rs": "40ccf1974b3c959e3ca6d56ed1268678b64e4244a8a2ed441820b2c37535a5a2",
-      "document-engine/src/render/docx.rs": "3781f5def5938628e05b84e4ff4741dc377008dcf723130a05fefaa65d1b568d",
-      "document-engine/src/render/draw.rs": "78b9c6d1039498c8ec448cc6f557e4eeba8711f46096eb1b089bbd8dc14ad283",
-      "document-engine/src/render/finish.rs": "2b6ca94dd967081b2aa7578de06d76265e5cff851cd15639f8ef97bdb8850d08",
+      "document-engine/src/render/docx.rs": "2c02ff76203f57f410d6bfd028506c246fd3c8ecf4f4939c76317b6f549c2663",
+      "document-engine/src/render/draw.rs": "0788381bc6e6233b1539fad864026af2e5ef95aac690dfe1b1c5fb4d972e3a25",
+      "document-engine/src/render/finish.rs": "791e27a8544d1880ce05bc08fa26b4e1d67ebc6c2e23f07254065d99bc756dd5",
       "document-engine/src/render/frame.rs": "d076f34b5cacc54e470c6cd11ef5f24ff03f1546cb11ef8c9f8b3ba3c7c25e98",
-      "document-engine/src/render/mod.rs": "feba9e4dc0a32b3fc738c68793524959eee1c635d9c141a26bf68cd0f9a6884f",
-      "document-engine/src/render/package.rs": "2f69a5f94cc589c7b783e5e546b6628c1e7495912199fe9c76550aaccb9022ca",
-      "document-engine/src/render/page.rs": "02d999bf4b82436e475dd51983b7bc9e93c010ff428e2eb835f53ce9aa772571",
-      "document-engine/src/render/pdf.rs": "d14c4ac4a2ac65675d29dcfe53a657dba1fddcf69243da48c2ed0fd17f5956a6",
-      "document-engine/src/render/pptx.rs": "8bd69b0424c08d14cd748847bbb1129343510cca5228405303d1192fe43cdb34",
-      "document-engine/src/render/xlsx.rs": "6241ad5df89450d79dba5020f49f2d9af2dec5229eb3326d470a989f3974d1b5",
+      "document-engine/src/render/mod.rs": "b91e08ca6e71185ef14bb5b567d4d25f50202a891b2f9e5b164b855e9f86383d",
+      "document-engine/src/render/package.rs": "52e2d76d7f6f49c0bc1b80d36ab29f556a5cded2899f519c6234fdc1a117de66",
+      "document-engine/src/render/page.rs": "ab73bc5340a7a44abc63f83689131ae14630e1cbfe6a2792bc938cab166ff6d4",
+      "document-engine/src/render/pdf.rs": "1b90a824e74ee2095f5a9c1c8b2fe10db3d59eafd0d2854862ddd1bc785d0d5f",
+      "document-engine/src/render/pptx.rs": "c19a1a35c15ed1fae812b5b2d5d4d170a1ea9a3a810871907c40477d450b1417",
+      "document-engine/src/render/theme.rs": "7c532cac30498246b1bb6cfae60436c3f2ac92505d28d8d2b96ee53178f7d0cb",
+      "document-engine/src/render/xlsx.rs": "7e8e97fc1181a62caf8a0127fb83c71c1466e0a5f4e4508e69047dc777b6a46c",
       "document-engine/src/render/xml.rs": "99d2125b42b5afdec7332d614cfb17e37fb615b8706449d39d803e9400315240",
-      "document-engine/src/support.rs": "f58efd7365e290d0003c4d3de2dad8b6d133f0d3346d5206322926904b7d507c",
-      "document-engine/src/test_support/build.rs": "008e76a6a7cc5acaf8d5fb70d4561518bcd6ebc8fcbe9d649c78aa6ca6df52a5",
-      "document-engine/src/test_support/coverage.rs": "7384d7bf873cba4253d189329a405c4d6bbc3f7152f39511b1493c9331056168",
-      "document-engine/src/test_support/documents.rs": "15bbeef8af043e1ede4c1bb05402306ff7466ab9e1e0f751c8bfc4f8d19bf4f8",
+      "document-engine/src/support.rs": "8d92b99bf73bb320fa74e3cedc6e1b0e3b401a79ce3e478fd63150df47a2efdd",
+      "document-engine/src/test_support/build.rs": "0f36c3ba50cab9f8a6281f1645d9ad0a22976b47e60cc4965ec01dae6937a100",
+      "document-engine/src/test_support/coverage.rs": "410fb448b0e4caddd4d95b2e2b300ab8e37ce5b43394bd618ca70f5aaacb4469",
+      "document-engine/src/test_support/documents.rs": "aa1aaca18de300b4eb1aec1cc5c2488e91917d55ff0d713fefbe40d40998c76b",
       "document-engine/src/test_support/docx_fixture.rs": "bf31275ad1e6c7874655f7532fd883c2164a49cf0be092443e9ead8d1cc9aa5a",
+      "document-engine/src/test_support/font.rs": "401404c3d49bcc8e8e32053f8ec7ccdcc0352db1de3effbfbfa1b97ce70e9e7c",
+      "document-engine/src/test_support/layout.rs": "081a1d7c8cd3f8a3e33d864c947f20d186a9d491e68609096eaec3756d0e213a",
       "document-engine/src/test_support/legacy_formats.rs": "5963ab59b092910c05ce8e1a96ee08290c969fa6bf209595340804135edb57cd",
       "document-engine/src/test_support/marks.rs": "ee1e9cc050311f478e930ff62b3faf88852fdefed3dda273dc9122feaed76d71",
-      "document-engine/src/test_support/mod.rs": "f4ab562c8f858e1ff946ac3f176a3287af5a1556fbba63eb2dee41126b26003a",
+      "document-engine/src/test_support/mod.rs": "e4f861bb1c6d9b535a7ec853a8d9fba2acd73aec96279aff9ae3772966387009",
       "document-engine/src/testing.rs": "e08def9f1b810249e96c667b8c89a02baeb4a8bc3504953378415f9932e348d7",
-      "document-engine/src/unshown.rs": "96a13a6cb7f369152c9067d9bf083df0a16f1b9c7299dcb7da5b4a0f3e8ed003",
-      "document-engine/src/vocabulary.rs": "e8d1a43d42509d2585e9719b96c092362fa0b36e8e36bebeab9d89c44070e313",
+      "document-engine/src/unshown.rs": "171f32d1d158c2ab6f6c8f0e7b4efabe0d89e85897555ff6a2dd3a048d57b31f",
+      "document-engine/src/vocabulary.rs": "6d160a8449438dd2ce35a21026a13412bdfef733cc5347ec3745a2f127c2f979",
       "document-engine/src/writing/create.rs": "f9d57ad7308443435b9639608caf53c52a13b2fc9f2625da9b72ca422dc259ad",
       "document-engine/src/writing/date.rs": "ce2e43522219c0fcd5416dada72aa37e8ea388ef0e0e3c27a244d116e881d66c",
       "document-engine/src/writing/docx/blocks.rs": "f0456f9a34e89c2cea75a188c69ea00d69572c9d740e7c564dfe8882418906f1",
@@ -62,7 +83,7 @@
       "document-engine/src/writing/docx/layout/mod.rs": "3ee9f4008d65f2d552c04b69598a8477abc1f979f945d9a460cb14a1ae5afa70",
       "document-engine/src/writing/docx/layout/paginate.rs": "7a318afb83f4c8ab31fc3d996761f1aa606a6171d6883765d0ab8ed3803db51f",
       "document-engine/src/writing/docx/layout/read.rs": "da9a7206c7161896b8e26bf575cb833735313d3424378b89f699ca75f9ec61d0",
-      "document-engine/src/writing/docx/layout/text.rs": "52f657f27cdb4338678b553a5bdb8fb4c54f0e503bd5d33fc6695b9c752a8540",
+      "document-engine/src/writing/docx/layout/text.rs": "024468d3363d89e1b282693016003232b1d4ed308dd0576cac0243395a6e361a",
       "document-engine/src/writing/docx/marks.rs": "0c21bc9bb562043507134287e572170357dc15f542fd6cfc3c32431928ff9386",
       "document-engine/src/writing/docx/mod.rs": "eea08c143a5b87438af43bc24d327e4988ecf089fd786436ec459b324ba39a2e",
       "document-engine/src/writing/docx/numbering.rs": "a5747e2a01e130ae631fdfce835098dae3072d7db4edc16a50d59f6c74065e41",
@@ -80,18 +101,18 @@
       "document-engine/src/writing/mod.rs": "a61b034ad6bdce5bea11cad52ac4f7e6670188020c37a86aa3bb1a7d71d062c1",
       "document-engine/src/writing/opc.rs": "88897ddf416fb59cce6c2eaea2dbccb38e5609550dbcada92929202b1351e9dc",
       "document-engine/src/writing/package.rs": "333f9a471c2c2efd4dad7350a1517953f4a70c71cbd0935891b95e6c247e1b9c",
-      "document-engine/src/writing/pdf/create.rs": "daeaa2e61a12a2e42beb6adcb296f1faf3fed8e85b8965ce2189b99904d9fefb",
-      "document-engine/src/writing/pdf/draw.rs": "1d91c8f4929c595abfdc0bbf3518b96ba92e28ff8b77865365ff4144b0c827c3",
-      "document-engine/src/writing/pdf/font.rs": "77046bd353f4d1c512d97716ecc33c4667fc1b57392f2ba86607fcccdc959a19",
-      "document-engine/src/writing/pdf/form.rs": "50bc95ed966cdef0a9ccfacf1034bddf2cd24ffa851eace9fc158f0a2b074e0e",
+      "document-engine/src/writing/pdf/create.rs": "91871103a31a0d7954b2148153fff8bbb4f67f25306c153ca7e333bde0e44ea5",
+      "document-engine/src/writing/pdf/draw.rs": "7698eec8afe58c25aa85ef65e44d87619c6e78cd79a8beb9aeb0d8076c67d779",
+      "document-engine/src/writing/pdf/font.rs": "3619cff7e6fba25996999a99587e5295fb6c8ca514ca3e669e72d63cfb488364",
+      "document-engine/src/writing/pdf/form.rs": "40fcaef80c124d4479790355cffc672e63d24fb534045a536f527e84595ed53f",
       "document-engine/src/writing/pdf/graph.rs": "1515c414629744dbc2d8fde9adeb60c72e9721aca434ea6a7d42d4489faa7242",
       "document-engine/src/writing/pdf/lzw.rs": "a92839a02e61eb212d993428bc48d50278a067b2d4c61e6121a05077edb4f238",
-      "document-engine/src/writing/pdf/mod.rs": "1a11019b082115963dc9a1b2fb55a038b7a8e1af1f9df0ba596b28fa9b749370",
+      "document-engine/src/writing/pdf/mod.rs": "b3986895430d1f08eeaca0770e69e8030057aa22507c1a1c6d6c4e34ea72148e",
       "document-engine/src/writing/pdf/page.rs": "d7ef48d00f053b201290df12ba7f55ac8da0ac19b53d97def398f6961a212a89",
       "document-engine/src/writing/pdf/picture.rs": "0ae6997fce40209add3962b35f2168a7c2cbeaa42dcdd5f865c4847acb53a93a",
       "document-engine/src/writing/pdf/scan.rs": "12290c4cc9af4032b9baadf1327b985bedb9db66498fea443890a89d784c7735",
       "document-engine/src/writing/pdf/serialise.rs": "d0949ba8a145bdb6ee04adc2b75f407a307e9b33b9666cacfe14791bbc5d89c1",
-      "document-engine/src/writing/pdf/text.rs": "19050fadd54f829c2d6fd275e08ba32fe8ba1f073e2e4394546e98346e3cffe6",
+      "document-engine/src/writing/pdf/text.rs": "dab1ebc5811b746c7364748c7917c5f8c6d03591b700d16bd2f7d70b01cac6ab",
       "document-engine/src/writing/pptx/create/complete.rs": "7d38415f005affc08e70930fb1757a05d0bfbd9d910156bd211c40c3010cf8a8",
       "document-engine/src/writing/pptx/create/mod.rs": "eea9119e3435b38b3bddea6204643f8bfeb1f42281e768891787ef8007bd0759",
       "document-engine/src/writing/pptx/create/parts.rs": "cf3cc5e30ad5134c7ad224b697bc99e6afced9f07ef824dcad8283fb367cffb1",
@@ -103,11 +124,11 @@
       "document-engine/src/writing/text.rs": "dea437c49e6bee79d9a34d158b536d0e1fb2f375e189a288e62dc63b146a08d1",
       "document-engine/src/writing/xlsx/create.rs": "1e94304506e3d54e4b29bfd3e69694853be8e1016b6b05e4e8c98a370bd1c20e",
       "document-engine/src/writing/xlsx/mod.rs": "636161831ac268f733ef16756f7c2a58c830b05ad51f4ce1cbfa39aa53bcca0f",
-      "document-engine/src/writing/xlsx/sheets.rs": "f036abd2cdfb9735224820b21f5b84de83c3bc1c72f570dfc2a982e59f44a9e9",
+      "document-engine/src/writing/xlsx/sheets.rs": "06bb9a676aafbd96d0deb32b4ccb668a19c60eba53cdf88fa50bb110afd0ba26",
       "document-engine/src/writing/xlsx/shift.rs": "d200c30a45a1e86fac2503fca6f2c0f9b7e0eb90c4deb113e44fd63caf18654d",
       "document-engine/src/writing/xlsx/styles.rs": "236836720ab23611fce4a228e7e3d8ef19cea72d0b518559a4b6f18c8b01ad0c",
       "document-engine/src/writing/xml.rs": "ab15fa5d7ce26a7b22ec54485c5ff12366d0758c5ef8b2395d0c750c5a612c11",
-      "document-engine/vocabulary.json": "cfee5b7408d102c27086a4a44569ac890681807cb5eebf99936b1ec3122ea2f1",
+      "document-engine/vocabulary.json": "a5575571b8ad8c567895392fff0f2ce529e97d932d9d708ea16db3dd72810dc3",
       "docx-create:_rels/.rels": "641d22a23aa9eb550103a7a01471eaeda5e84c69413e6e03e7fd290b4811a756",
       "docx-create:app.xml": "579eba9a8d602575736c3880cf5b529aabbadee0e8cc0e4df8573db0ceadbd4b",
       "docx-create:content-types.xml": "7052d2df1dd93d4e297d715d56bf08fbc5b2072cc6a75e7a5b73c4406ab1e52c",
@@ -137,6 +158,15 @@
       "docx-layout:more_widths.json": "e02d47f88d2fb1ad741307d0d48533a91fc082979bad418b587e4c4b1260726b",
       "docx-layout:unicode.json": "009920122576e1c597f35209cc41ed14e9e9cbea8850bff8f2fada4931a044ed",
       "docx-layout:widths.json": "3edfd4f264fb2afcc09f18e8ff279d5b3761b9dd4d32f88ebcbca2e7828a829a",
+      "fonts:DejaVuSans.ttf": "7da195a74c55bef988d0d48f9508bd5d849425c1770dba5d7bfc6ce9ed848954",
+      "fonts:NotoSansArabic-Regular.ttf": "d6efa4c9fac8ecefd2de19676acc3a396ba7aee99ba7a2d513950246841b6725",
+      "fonts:NotoSansArmenian-Regular.ttf": "ae242d055bb82f7c00ae02f10e8880197725805b0e4586d1b33b384a099f362a",
+      "fonts:NotoSansDevanagari-Regular.ttf": "4e3c66638958c3e2ab5d37f47a8deb89fffeb7be9985c665a519bbc7ba762313",
+      "fonts:NotoSansEthiopic-Regular.ttf": "f6f7fc379db9438959a2b0527e7a2cf36ea9c84626d56ec444fff37fc24c3c10",
+      "fonts:NotoSansGeorgian-Regular.ttf": "89207521ae620f9988e85f0afc26070af34fffd454c3f0cb0655e494f3f3364d",
+      "fonts:NotoSansHebrew-Regular.ttf": "671951828bd5c95db818e5bb12dcea2d0c0dda00311888522be061ee6835125e",
+      "fonts:NotoSansThai-Regular.ttf": "61cf814eec46b294d6ea4401ac295d0cecd5207bd2331dcc5a15e7301d30ee44",
+      "linebreak:kinsoku.json": "ef21dd706107c4cd611b24dc372b65f14b6c699ad4074cde7ee72aa0e1d97edd",
       "pptx-create:_rels/.rels": "a73dc65f1cb1959ca09044852c3697385e6124853bf5a0fa3f0215f608e86b47",
       "pptx-create:ppt/notesMasters/_rels/notesMaster1.xml.rels": "92eb9005ae03705d1db0f1da37f89e4c77f61b2026efa66bdbf610d01116f2b9",
       "pptx-create:ppt/notesMasters/notesMaster1.xml": "c2c0255a24d45ef3ad633078fd8a2dca43fc6db1b3eb36244a934eb0b9d97c57",
@@ -152,17 +182,35 @@
   },
   "reader": {
     "engine": "document-engine",
-    "build": "cef7a50410a4e3523a55244d76d3b4dfdaacb8e369892f8469af57d6f751cb46",
+    "build": "36e64b6c4ae5df37e54f3dc42fa99e78250f9eeb0f8073fb51db4dd9b9a66ce4",
     "components": {
-      "codecs": "8f5955bd7191dd02e553b82a22e944a288746025d02cc33ae4eedf191cd69751",
+      "codecs": "2eeec121d40bdb69844ae8c11672f83fe2bc65ea412298bd2b8e65a5b9152108",
       "document-engine/assets/NotoSans-Regular.ttf": "b85c38ecea8a7cfb39c24e395a4007474fa5a4fc864f6ee33309eb4948d232d5",
       "document-engine/src/contained.rs": "4a0b2a4a0942890d6fcd5084a92c798557087037146da45e66b22313151a30ea",
       "document-engine/src/detect.rs": "f808c12195db060d022c089ee70f936f3c86344d7eaface935b2d0de0183d180",
-      "document-engine/src/lib.rs": "83f3956b1bc5943456f5ebd7868063150623e1ac0aef652166ece827395cf16b",
+      "document-engine/src/font/break.rs": "f3f84c1cd4c6cf87216b8002f00a83e99f709a87d60a718667e94227e2f39caa",
+      "document-engine/src/font/carried.rs": "47c999d45e8efb5c03259238a13235a776426785ec125392667935f0d893792e",
+      "document-engine/src/font/cff.rs": "dda930d8134fb9ed9df15b0a558d43220731faa9f158a6e5c3cf17fa4a763b3c",
+      "document-engine/src/font/cmap.rs": "3e0a16ed0a67f8b94d595a1fa4a50c8ae08deccb49539020bfa3c3614f5825af",
+      "document-engine/src/font/glyf.rs": "3ade142a8cff7a1b19a374fe44d04b1c415127af64dd662c722eef9739cef8d5",
+      "document-engine/src/font/layout.rs": "4417dc9bc98eeaf4dbcba8fa593c6b73c9b57933b3f4dbf112721542c3cec335",
+      "document-engine/src/font/mod.rs": "efe8d9a398735276f44e7f84c2ded4da628e42470ead0631ee75987200416408",
+      "document-engine/src/font/order.rs": "5072e1214b89d9e793242c4be55d5d4d20e2b45bb23952d3e34e71766b041240",
+      "document-engine/src/font/pdf/draw.rs": "077c325eeb515a31419509056d4781fd5c4c1bafd34ab6263b2b4ed0c2a94679",
+      "document-engine/src/font/pdf/mod.rs": "3a637862831890bea1ecd7f43e2e1aaa9494d796bae2a4d688b53c7d9bc1ad75",
+      "document-engine/src/font/pdf/names.rs": "d33c81232b6a7208c75a634e8ec6ae580b5bf6ff6ae5011e965d193b34d90e7b",
+      "document-engine/src/font/pdf/synth.rs": "8d4f5346fdb9a66306230bd02ffad99a52898ce5db8c296a01b75727106fa702",
+      "document-engine/src/font/set.rs": "8e051bd265f92c81c152005ecf529af6cead1859c9974a5a4d839dd35d1ab8b7",
+      "document-engine/src/font/sfnt.rs": "6c2997d229ed0e5fbf67f059cb3697165587ad192548f112d062b55e718db807",
+      "document-engine/src/font/shape.rs": "98e9545173a9ae7dd26f44ccaa69a0391660cb55b19d70d641d413b694977f8d",
+      "document-engine/src/font/system.rs": "03f9d023e5684df6c2006da7ed681a7f0e9c2d7fc1a8edda77c578244e8d3bb7",
+      "document-engine/src/font/tables.rs": "169bb78f7f598f4f5e2f2136fb2c9635ba34435b6e13170868e68a2b8c5fa939",
+      "document-engine/src/font/unicode.rs": "e1ff0089ff55db942f6fd7584edc6c7d6bcb3712e68ea26c07b2464b68991550",
+      "document-engine/src/lib.rs": "27c81ccf9250bb046a6c87b787b0f22a70d4baa8a08f2986a8eb41c681ceed2c",
       "document-engine/src/operation.rs": "d51c72bbb072f3cae4511d113ffa39d28f1677edec54bb3d2c6f12766c53be67",
       "document-engine/src/reading/legacy.rs": "a6ca7dc98b55f1c900e28d317d5d019acc74a6e7173130fa9e7be29fa6ce080a",
       "document-engine/src/reading/marks.rs": "c68d57960dab9a78d849b16bf89738eedf985b27353c54c86bfb9cf4c1083652",
-      "document-engine/src/reading/mod.rs": "bea8291262d33436c7b62f4beae7d490c13891e5e58a264b506c14da3c37c575",
+      "document-engine/src/reading/mod.rs": "ed201163bba582a1f80294b7fbb03f69ff724c90d2bbdf9dc61f24bfffb486ec",
       "document-engine/src/reading/ooxml.rs": "9fdf0eebfd3a88c772432e947c746558a0eb5186a276c2c7affb3080c8e3129d",
       "document-engine/src/reading/ooxml/chart.rs": "bbdcb2f693163a260cc34ef4fa67afeba427cd7e9e7feca62f2995a21779fbb3",
       "document-engine/src/reading/ooxml/docx.rs": "50625dfb638878f9f6a5f5a6d08269bfc4333be85e0b8ca63f4754c6ac4d7eb2",
@@ -170,28 +218,31 @@
       "document-engine/src/reading/ooxml/xlsx.rs": "d112031ac70c130083c10559919db74d8e2c17ff61dbaec58dcb53820c2eba81",
       "document-engine/src/reading/output.rs": "b8ae891398f51403e91182e868adce15d2737a51aac0dda0b56a9680888b51ca",
       "document-engine/src/reading/page_tree.rs": "40ccf1974b3c959e3ca6d56ed1268678b64e4244a8a2ed441820b2c37535a5a2",
-      "document-engine/src/render/docx.rs": "3781f5def5938628e05b84e4ff4741dc377008dcf723130a05fefaa65d1b568d",
-      "document-engine/src/render/draw.rs": "78b9c6d1039498c8ec448cc6f557e4eeba8711f46096eb1b089bbd8dc14ad283",
-      "document-engine/src/render/finish.rs": "2b6ca94dd967081b2aa7578de06d76265e5cff851cd15639f8ef97bdb8850d08",
+      "document-engine/src/render/docx.rs": "2c02ff76203f57f410d6bfd028506c246fd3c8ecf4f4939c76317b6f549c2663",
+      "document-engine/src/render/draw.rs": "0788381bc6e6233b1539fad864026af2e5ef95aac690dfe1b1c5fb4d972e3a25",
+      "document-engine/src/render/finish.rs": "791e27a8544d1880ce05bc08fa26b4e1d67ebc6c2e23f07254065d99bc756dd5",
       "document-engine/src/render/frame.rs": "d076f34b5cacc54e470c6cd11ef5f24ff03f1546cb11ef8c9f8b3ba3c7c25e98",
-      "document-engine/src/render/mod.rs": "feba9e4dc0a32b3fc738c68793524959eee1c635d9c141a26bf68cd0f9a6884f",
-      "document-engine/src/render/package.rs": "2f69a5f94cc589c7b783e5e546b6628c1e7495912199fe9c76550aaccb9022ca",
-      "document-engine/src/render/page.rs": "02d999bf4b82436e475dd51983b7bc9e93c010ff428e2eb835f53ce9aa772571",
-      "document-engine/src/render/pdf.rs": "d14c4ac4a2ac65675d29dcfe53a657dba1fddcf69243da48c2ed0fd17f5956a6",
-      "document-engine/src/render/pptx.rs": "8bd69b0424c08d14cd748847bbb1129343510cca5228405303d1192fe43cdb34",
-      "document-engine/src/render/xlsx.rs": "6241ad5df89450d79dba5020f49f2d9af2dec5229eb3326d470a989f3974d1b5",
+      "document-engine/src/render/mod.rs": "b91e08ca6e71185ef14bb5b567d4d25f50202a891b2f9e5b164b855e9f86383d",
+      "document-engine/src/render/package.rs": "52e2d76d7f6f49c0bc1b80d36ab29f556a5cded2899f519c6234fdc1a117de66",
+      "document-engine/src/render/page.rs": "ab73bc5340a7a44abc63f83689131ae14630e1cbfe6a2792bc938cab166ff6d4",
+      "document-engine/src/render/pdf.rs": "1b90a824e74ee2095f5a9c1c8b2fe10db3d59eafd0d2854862ddd1bc785d0d5f",
+      "document-engine/src/render/pptx.rs": "c19a1a35c15ed1fae812b5b2d5d4d170a1ea9a3a810871907c40477d450b1417",
+      "document-engine/src/render/theme.rs": "7c532cac30498246b1bb6cfae60436c3f2ac92505d28d8d2b96ee53178f7d0cb",
+      "document-engine/src/render/xlsx.rs": "7e8e97fc1181a62caf8a0127fb83c71c1466e0a5f4e4508e69047dc777b6a46c",
       "document-engine/src/render/xml.rs": "99d2125b42b5afdec7332d614cfb17e37fb615b8706449d39d803e9400315240",
-      "document-engine/src/support.rs": "f58efd7365e290d0003c4d3de2dad8b6d133f0d3346d5206322926904b7d507c",
-      "document-engine/src/test_support/build.rs": "008e76a6a7cc5acaf8d5fb70d4561518bcd6ebc8fcbe9d649c78aa6ca6df52a5",
-      "document-engine/src/test_support/coverage.rs": "7384d7bf873cba4253d189329a405c4d6bbc3f7152f39511b1493c9331056168",
-      "document-engine/src/test_support/documents.rs": "15bbeef8af043e1ede4c1bb05402306ff7466ab9e1e0f751c8bfc4f8d19bf4f8",
+      "document-engine/src/support.rs": "8d92b99bf73bb320fa74e3cedc6e1b0e3b401a79ce3e478fd63150df47a2efdd",
+      "document-engine/src/test_support/build.rs": "0f36c3ba50cab9f8a6281f1645d9ad0a22976b47e60cc4965ec01dae6937a100",
+      "document-engine/src/test_support/coverage.rs": "410fb448b0e4caddd4d95b2e2b300ab8e37ce5b43394bd618ca70f5aaacb4469",
+      "document-engine/src/test_support/documents.rs": "aa1aaca18de300b4eb1aec1cc5c2488e91917d55ff0d713fefbe40d40998c76b",
       "document-engine/src/test_support/docx_fixture.rs": "bf31275ad1e6c7874655f7532fd883c2164a49cf0be092443e9ead8d1cc9aa5a",
+      "document-engine/src/test_support/font.rs": "401404c3d49bcc8e8e32053f8ec7ccdcc0352db1de3effbfbfa1b97ce70e9e7c",
+      "document-engine/src/test_support/layout.rs": "081a1d7c8cd3f8a3e33d864c947f20d186a9d491e68609096eaec3756d0e213a",
       "document-engine/src/test_support/legacy_formats.rs": "5963ab59b092910c05ce8e1a96ee08290c969fa6bf209595340804135edb57cd",
       "document-engine/src/test_support/marks.rs": "ee1e9cc050311f478e930ff62b3faf88852fdefed3dda273dc9122feaed76d71",
-      "document-engine/src/test_support/mod.rs": "f4ab562c8f858e1ff946ac3f176a3287af5a1556fbba63eb2dee41126b26003a",
+      "document-engine/src/test_support/mod.rs": "e4f861bb1c6d9b535a7ec853a8d9fba2acd73aec96279aff9ae3772966387009",
       "document-engine/src/testing.rs": "e08def9f1b810249e96c667b8c89a02baeb4a8bc3504953378415f9932e348d7",
-      "document-engine/src/unshown.rs": "96a13a6cb7f369152c9067d9bf083df0a16f1b9c7299dcb7da5b4a0f3e8ed003",
-      "document-engine/src/vocabulary.rs": "e8d1a43d42509d2585e9719b96c092362fa0b36e8e36bebeab9d89c44070e313",
+      "document-engine/src/unshown.rs": "171f32d1d158c2ab6f6c8f0e7b4efabe0d89e85897555ff6a2dd3a048d57b31f",
+      "document-engine/src/vocabulary.rs": "6d160a8449438dd2ce35a21026a13412bdfef733cc5347ec3745a2f127c2f979",
       "document-engine/src/writing/create.rs": "f9d57ad7308443435b9639608caf53c52a13b2fc9f2625da9b72ca422dc259ad",
       "document-engine/src/writing/date.rs": "ce2e43522219c0fcd5416dada72aa37e8ea388ef0e0e3c27a244d116e881d66c",
       "document-engine/src/writing/docx/blocks.rs": "f0456f9a34e89c2cea75a188c69ea00d69572c9d740e7c564dfe8882418906f1",
@@ -211,7 +262,7 @@
       "document-engine/src/writing/docx/layout/mod.rs": "3ee9f4008d65f2d552c04b69598a8477abc1f979f945d9a460cb14a1ae5afa70",
       "document-engine/src/writing/docx/layout/paginate.rs": "7a318afb83f4c8ab31fc3d996761f1aa606a6171d6883765d0ab8ed3803db51f",
       "document-engine/src/writing/docx/layout/read.rs": "da9a7206c7161896b8e26bf575cb833735313d3424378b89f699ca75f9ec61d0",
-      "document-engine/src/writing/docx/layout/text.rs": "52f657f27cdb4338678b553a5bdb8fb4c54f0e503bd5d33fc6695b9c752a8540",
+      "document-engine/src/writing/docx/layout/text.rs": "024468d3363d89e1b282693016003232b1d4ed308dd0576cac0243395a6e361a",
       "document-engine/src/writing/docx/marks.rs": "0c21bc9bb562043507134287e572170357dc15f542fd6cfc3c32431928ff9386",
       "document-engine/src/writing/docx/mod.rs": "eea08c143a5b87438af43bc24d327e4988ecf089fd786436ec459b324ba39a2e",
       "document-engine/src/writing/docx/numbering.rs": "a5747e2a01e130ae631fdfce835098dae3072d7db4edc16a50d59f6c74065e41",
@@ -229,18 +280,18 @@
       "document-engine/src/writing/mod.rs": "a61b034ad6bdce5bea11cad52ac4f7e6670188020c37a86aa3bb1a7d71d062c1",
       "document-engine/src/writing/opc.rs": "88897ddf416fb59cce6c2eaea2dbccb38e5609550dbcada92929202b1351e9dc",
       "document-engine/src/writing/package.rs": "333f9a471c2c2efd4dad7350a1517953f4a70c71cbd0935891b95e6c247e1b9c",
-      "document-engine/src/writing/pdf/create.rs": "daeaa2e61a12a2e42beb6adcb296f1faf3fed8e85b8965ce2189b99904d9fefb",
-      "document-engine/src/writing/pdf/draw.rs": "1d91c8f4929c595abfdc0bbf3518b96ba92e28ff8b77865365ff4144b0c827c3",
-      "document-engine/src/writing/pdf/font.rs": "77046bd353f4d1c512d97716ecc33c4667fc1b57392f2ba86607fcccdc959a19",
-      "document-engine/src/writing/pdf/form.rs": "50bc95ed966cdef0a9ccfacf1034bddf2cd24ffa851eace9fc158f0a2b074e0e",
+      "document-engine/src/writing/pdf/create.rs": "91871103a31a0d7954b2148153fff8bbb4f67f25306c153ca7e333bde0e44ea5",
+      "document-engine/src/writing/pdf/draw.rs": "7698eec8afe58c25aa85ef65e44d87619c6e78cd79a8beb9aeb0d8076c67d779",
+      "document-engine/src/writing/pdf/font.rs": "3619cff7e6fba25996999a99587e5295fb6c8ca514ca3e669e72d63cfb488364",
+      "document-engine/src/writing/pdf/form.rs": "40fcaef80c124d4479790355cffc672e63d24fb534045a536f527e84595ed53f",
       "document-engine/src/writing/pdf/graph.rs": "1515c414629744dbc2d8fde9adeb60c72e9721aca434ea6a7d42d4489faa7242",
       "document-engine/src/writing/pdf/lzw.rs": "a92839a02e61eb212d993428bc48d50278a067b2d4c61e6121a05077edb4f238",
-      "document-engine/src/writing/pdf/mod.rs": "1a11019b082115963dc9a1b2fb55a038b7a8e1af1f9df0ba596b28fa9b749370",
+      "document-engine/src/writing/pdf/mod.rs": "b3986895430d1f08eeaca0770e69e8030057aa22507c1a1c6d6c4e34ea72148e",
       "document-engine/src/writing/pdf/page.rs": "d7ef48d00f053b201290df12ba7f55ac8da0ac19b53d97def398f6961a212a89",
       "document-engine/src/writing/pdf/picture.rs": "0ae6997fce40209add3962b35f2168a7c2cbeaa42dcdd5f865c4847acb53a93a",
       "document-engine/src/writing/pdf/scan.rs": "12290c4cc9af4032b9baadf1327b985bedb9db66498fea443890a89d784c7735",
       "document-engine/src/writing/pdf/serialise.rs": "d0949ba8a145bdb6ee04adc2b75f407a307e9b33b9666cacfe14791bbc5d89c1",
-      "document-engine/src/writing/pdf/text.rs": "19050fadd54f829c2d6fd275e08ba32fe8ba1f073e2e4394546e98346e3cffe6",
+      "document-engine/src/writing/pdf/text.rs": "dab1ebc5811b746c7364748c7917c5f8c6d03591b700d16bd2f7d70b01cac6ab",
       "document-engine/src/writing/pptx/create/complete.rs": "7d38415f005affc08e70930fb1757a05d0bfbd9d910156bd211c40c3010cf8a8",
       "document-engine/src/writing/pptx/create/mod.rs": "eea9119e3435b38b3bddea6204643f8bfeb1f42281e768891787ef8007bd0759",
       "document-engine/src/writing/pptx/create/parts.rs": "cf3cc5e30ad5134c7ad224b697bc99e6afced9f07ef824dcad8283fb367cffb1",
@@ -252,11 +303,11 @@
       "document-engine/src/writing/text.rs": "dea437c49e6bee79d9a34d158b536d0e1fb2f375e189a288e62dc63b146a08d1",
       "document-engine/src/writing/xlsx/create.rs": "1e94304506e3d54e4b29bfd3e69694853be8e1016b6b05e4e8c98a370bd1c20e",
       "document-engine/src/writing/xlsx/mod.rs": "636161831ac268f733ef16756f7c2a58c830b05ad51f4ce1cbfa39aa53bcca0f",
-      "document-engine/src/writing/xlsx/sheets.rs": "f036abd2cdfb9735224820b21f5b84de83c3bc1c72f570dfc2a982e59f44a9e9",
+      "document-engine/src/writing/xlsx/sheets.rs": "06bb9a676aafbd96d0deb32b4ccb668a19c60eba53cdf88fa50bb110afd0ba26",
       "document-engine/src/writing/xlsx/shift.rs": "d200c30a45a1e86fac2503fca6f2c0f9b7e0eb90c4deb113e44fd63caf18654d",
       "document-engine/src/writing/xlsx/styles.rs": "236836720ab23611fce4a228e7e3d8ef19cea72d0b518559a4b6f18c8b01ad0c",
       "document-engine/src/writing/xml.rs": "ab15fa5d7ce26a7b22ec54485c5ff12366d0758c5ef8b2395d0c750c5a612c11",
-      "document-engine/vocabulary.json": "cfee5b7408d102c27086a4a44569ac890681807cb5eebf99936b1ec3122ea2f1",
+      "document-engine/vocabulary.json": "a5575571b8ad8c567895392fff0f2ce529e97d932d9d708ea16db3dd72810dc3",
       "docx-create:_rels/.rels": "641d22a23aa9eb550103a7a01471eaeda5e84c69413e6e03e7fd290b4811a756",
       "docx-create:app.xml": "579eba9a8d602575736c3880cf5b529aabbadee0e8cc0e4df8573db0ceadbd4b",
       "docx-create:content-types.xml": "7052d2df1dd93d4e297d715d56bf08fbc5b2072cc6a75e7a5b73c4406ab1e52c",
@@ -286,6 +337,15 @@
       "docx-layout:more_widths.json": "e02d47f88d2fb1ad741307d0d48533a91fc082979bad418b587e4c4b1260726b",
       "docx-layout:unicode.json": "009920122576e1c597f35209cc41ed14e9e9cbea8850bff8f2fada4931a044ed",
       "docx-layout:widths.json": "3edfd4f264fb2afcc09f18e8ff279d5b3761b9dd4d32f88ebcbca2e7828a829a",
+      "fonts:DejaVuSans.ttf": "7da195a74c55bef988d0d48f9508bd5d849425c1770dba5d7bfc6ce9ed848954",
+      "fonts:NotoSansArabic-Regular.ttf": "d6efa4c9fac8ecefd2de19676acc3a396ba7aee99ba7a2d513950246841b6725",
+      "fonts:NotoSansArmenian-Regular.ttf": "ae242d055bb82f7c00ae02f10e8880197725805b0e4586d1b33b384a099f362a",
+      "fonts:NotoSansDevanagari-Regular.ttf": "4e3c66638958c3e2ab5d37f47a8deb89fffeb7be9985c665a519bbc7ba762313",
+      "fonts:NotoSansEthiopic-Regular.ttf": "f6f7fc379db9438959a2b0527e7a2cf36ea9c84626d56ec444fff37fc24c3c10",
+      "fonts:NotoSansGeorgian-Regular.ttf": "89207521ae620f9988e85f0afc26070af34fffd454c3f0cb0655e494f3f3364d",
+      "fonts:NotoSansHebrew-Regular.ttf": "671951828bd5c95db818e5bb12dcea2d0c0dda00311888522be061ee6835125e",
+      "fonts:NotoSansThai-Regular.ttf": "61cf814eec46b294d6ea4401ac295d0cecd5207bd2331dcc5a15e7301d30ee44",
+      "linebreak:kinsoku.json": "ef21dd706107c4cd611b24dc372b65f14b6c699ad4074cde7ee72aa0e1d97edd",
       "pptx-create:_rels/.rels": "a73dc65f1cb1959ca09044852c3697385e6124853bf5a0fa3f0215f608e86b47",
       "pptx-create:ppt/notesMasters/_rels/notesMaster1.xml.rels": "92eb9005ae03705d1db0f1da37f89e4c77f61b2026efa66bdbf610d01116f2b9",
       "pptx-create:ppt/notesMasters/notesMaster1.xml": "c2c0255a24d45ef3ad633078fd8a2dca43fc6db1b3eb36244a934eb0b9d97c57",
@@ -299,6 +359,7 @@
       "pptx-create:ppt/viewProps.xml": "4cc12863620049069daeb39b14b4aba98a5e3048318be16a5af5879f6e4b2ac8"
     }
   },
+  "faces": "f66ab5569fa57816586158052a834b3e4336f2d0b87fab653abefeca9968e01e",
   "cases": {
     "docx/create": {
       "status": "produced",
@@ -351202,6 +351263,79 @@
       "class": "usage",
       "reason": "a bullet must be text, a number or a boolean"
     },
+    "pdf/create@carried_face_and_astral": {
+      "status": "produced",
+      "notes": [
+        "the produced file draws text in Noto Sans Georgian"
+      ],
+      "unsupported": [
+        "󰀀"
+      ],
+      "outputs": {
+        "undrawable.pdf": {
+          "attachments": [],
+          "form": {
+            "fields": []
+          },
+          "info": {
+            "author": null,
+            "keywords": null,
+            "subject": null,
+            "title": null
+          },
+          "pages": [
+            {
+              "annots": [],
+              "appearance_text": [],
+              "crop": null,
+              "forms": 0,
+              "images": [],
+              "media": [
+                0.0,
+                0.0,
+                595.28,
+                841.89
+              ],
+              "rotate": 0,
+              "text": [
+                {
+                  "colour": [
+                    0.0,
+                    0.0,
+                    0.0
+                  ],
+                  "position": [
+                    56.0,
+                    785.89
+                  ],
+                  "rotation": 0.0,
+                  "size": 12.0,
+                  "text": "Hello "
+                },
+                {
+                  "colour": [
+                    0.0,
+                    0.0,
+                    0.0
+                  ],
+                  "position": [
+                    88.232,
+                    785.89
+                  ],
+                  "rotation": 0.0,
+                  "size": 12.0,
+                  "text": "ა"
+                }
+              ],
+              "vector": {
+                "count": 0,
+                "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+              }
+            }
+          ]
+        }
+      }
+    },
     "pdf/create@cell_null": {
       "status": "refused",
       "class": "usage",
@@ -351663,6 +351797,76 @@
                   "rotation": 0.0,
                   "size": 12.0,
                   "text": "• Alpha"
+                }
+              ],
+              "vector": {
+                "count": 0,
+                "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+              }
+            }
+          ]
+        }
+      }
+    },
+    "pdf/create@machine_faces": {
+      "status": "produced",
+      "notes": [
+        "the produced file draws text in Hiragino Sans GB W3"
+      ],
+      "outputs": {
+        "chinese.pdf": {
+          "attachments": [],
+          "form": {
+            "fields": []
+          },
+          "info": {
+            "author": null,
+            "keywords": null,
+            "subject": null,
+            "title": null
+          },
+          "pages": [
+            {
+              "annots": [],
+              "appearance_text": [],
+              "crop": null,
+              "forms": 0,
+              "images": [],
+              "media": [
+                0.0,
+                0.0,
+                595.28,
+                841.89
+              ],
+              "rotate": 0,
+              "text": [
+                {
+                  "colour": [
+                    0.0,
+                    0.0,
+                    0.0
+                  ],
+                  "position": [
+                    56.0,
+                    777.09
+                  ],
+                  "rotation": 0.0,
+                  "size": 22.0,
+                  "text": "中文文档"
+                },
+                {
+                  "colour": [
+                    0.0,
+                    0.0,
+                    0.0
+                  ],
+                  "position": [
+                    56.0,
+                    745.19
+                  ],
+                  "rotation": 0.0,
+                  "size": 12.0,
+                  "text": "这是一个用中文字体排版的段落。"
                 }
               ],
               "vector": {
@@ -357871,64 +358075,6 @@
         }
       }
     },
-    "pdf/create@undrawable": {
-      "status": "produced",
-      "unsupported": [
-        "漢",
-        "字",
-        "𐀀"
-      ],
-      "outputs": {
-        "undrawable.pdf": {
-          "attachments": [],
-          "form": {
-            "fields": []
-          },
-          "info": {
-            "author": null,
-            "keywords": null,
-            "subject": null,
-            "title": null
-          },
-          "pages": [
-            {
-              "annots": [],
-              "appearance_text": [],
-              "crop": null,
-              "forms": 0,
-              "images": [],
-              "media": [
-                0.0,
-                0.0,
-                595.28,
-                841.89
-              ],
-              "rotate": 0,
-              "text": [
-                {
-                  "colour": [
-                    0.0,
-                    0.0,
-                    0.0
-                  ],
-                  "position": [
-                    56.0,
-                    785.89
-                  ],
-                  "rotation": 0.0,
-                  "size": 12.0,
-                  "text": "\u0000\u0000\u0000 \u0000"
-                }
-              ],
-              "vector": {
-                "count": 0,
-                "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-              }
-            }
-          ]
-        }
-      }
-    },
     "pdf/create@whitespace_paragraph": {
       "status": "produced",
       "outputs": {
@@ -362459,6 +362605,194 @@
         }
       }
     },
+    "pdf/pdf_form_fill/carried_face@carried_face": {
+      "status": "produced",
+      "notes": [
+        "the produced file draws text in Noto Sans Georgian"
+      ],
+      "outputs": {
+        "filled.pdf": {
+          "attachments": [],
+          "form": {
+            "fields": [
+              {
+                "appearance": [
+                  {
+                    "colour": [
+                      0.0,
+                      0.0,
+                      0.0
+                    ],
+                    "position": [
+                      1.0,
+                      5.0515
+                    ],
+                    "rotation": 0.0,
+                    "size": 13.0,
+                    "text": "Hello "
+                  },
+                  {
+                    "colour": [
+                      0.0,
+                      0.0,
+                      0.0
+                    ],
+                    "position": [
+                      35.918,
+                      5.0515
+                    ],
+                    "rotation": 0.0,
+                    "size": 13.0,
+                    "text": "ა"
+                  }
+                ],
+                "kind": "text",
+                "name": "name",
+                "options": [],
+                "state": null,
+                "value": "Hello ა"
+              },
+              {
+                "appearance": [],
+                "kind": "checkbox",
+                "name": "agree",
+                "options": [],
+                "state": "Off",
+                "value": "Off"
+              },
+              {
+                "appearance": [],
+                "kind": "radio",
+                "name": "choice",
+                "options": [],
+                "state": "Off",
+                "value": "Off"
+              },
+              {
+                "appearance": [
+                  {
+                    "colour": [
+                      0.0,
+                      0.0,
+                      0.0
+                    ],
+                    "position": [
+                      1.0,
+                      5.0515
+                    ],
+                    "rotation": 0.0,
+                    "size": 13.0,
+                    "text": "red"
+                  }
+                ],
+                "kind": "choice",
+                "name": "colour",
+                "options": [
+                  "red",
+                  "green",
+                  "blue"
+                ],
+                "state": null,
+                "value": "red"
+              }
+            ]
+          },
+          "info": {
+            "author": null,
+            "keywords": null,
+            "subject": null,
+            "title": null
+          },
+          "pages": [
+            {
+              "annots": [
+                {
+                  "contents": "",
+                  "rect": [
+                    72.0,
+                    700.0,
+                    272.0,
+                    724.0
+                  ],
+                  "subtype": "Widget"
+                },
+                {
+                  "contents": "",
+                  "rect": [
+                    72.0,
+                    660.0,
+                    86.0,
+                    674.0
+                  ],
+                  "subtype": "Widget"
+                },
+                {
+                  "contents": "",
+                  "rect": [
+                    72.0,
+                    620.0,
+                    86.0,
+                    634.0
+                  ],
+                  "subtype": "Widget"
+                },
+                {
+                  "contents": "",
+                  "rect": [
+                    72.0,
+                    600.0,
+                    86.0,
+                    614.0
+                  ],
+                  "subtype": "Widget"
+                },
+                {
+                  "contents": "",
+                  "rect": [
+                    72.0,
+                    560.0,
+                    220.0,
+                    584.0
+                  ],
+                  "subtype": "Widget"
+                }
+              ],
+              "appearance_text": [],
+              "crop": null,
+              "forms": 0,
+              "images": [],
+              "media": [
+                0.0,
+                0.0,
+                595.28,
+                841.89
+              ],
+              "rotate": 0,
+              "text": [
+                {
+                  "colour": [
+                    0.0,
+                    0.0,
+                    0.0
+                  ],
+                  "position": [
+                    72.0,
+                    780.0
+                  ],
+                  "rotation": 0.0,
+                  "size": 14.0,
+                  "text": "A form with one field of each kind"
+                }
+              ],
+              "vector": {
+                "count": 0,
+                "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+              }
+            }
+          ]
+        }
+      }
+    },
     "pdf/pdf_form_fill/checkbox_state@refused_checkbox_state": {
       "status": "refused",
       "class": "usage",
@@ -364850,166 +365184,6 @@
       "status": "refused",
       "class": "usage",
       "reason": "the value for \"name\" must be text, a number or a boolean, not a structure"
-    },
-    "pdf/pdf_form_fill/undrawable@undrawable": {
-      "status": "produced",
-      "unsupported": [
-        "漢",
-        "字"
-      ],
-      "outputs": {
-        "filled.pdf": {
-          "attachments": [],
-          "form": {
-            "fields": [
-              {
-                "appearance": [],
-                "kind": "text",
-                "name": "name",
-                "options": [],
-                "state": null,
-                "value": "漢字"
-              },
-              {
-                "appearance": [],
-                "kind": "checkbox",
-                "name": "agree",
-                "options": [],
-                "state": "Off",
-                "value": "Off"
-              },
-              {
-                "appearance": [],
-                "kind": "radio",
-                "name": "choice",
-                "options": [],
-                "state": "Off",
-                "value": "Off"
-              },
-              {
-                "appearance": [
-                  {
-                    "colour": [
-                      0.0,
-                      0.0,
-                      0.0
-                    ],
-                    "position": [
-                      1.0,
-                      5.0515
-                    ],
-                    "rotation": 0.0,
-                    "size": 13.0,
-                    "text": "red"
-                  }
-                ],
-                "kind": "choice",
-                "name": "colour",
-                "options": [
-                  "red",
-                  "green",
-                  "blue"
-                ],
-                "state": null,
-                "value": "red"
-              }
-            ]
-          },
-          "info": {
-            "author": null,
-            "keywords": null,
-            "subject": null,
-            "title": null
-          },
-          "pages": [
-            {
-              "annots": [
-                {
-                  "contents": "",
-                  "rect": [
-                    72.0,
-                    700.0,
-                    272.0,
-                    724.0
-                  ],
-                  "subtype": "Widget"
-                },
-                {
-                  "contents": "",
-                  "rect": [
-                    72.0,
-                    660.0,
-                    86.0,
-                    674.0
-                  ],
-                  "subtype": "Widget"
-                },
-                {
-                  "contents": "",
-                  "rect": [
-                    72.0,
-                    620.0,
-                    86.0,
-                    634.0
-                  ],
-                  "subtype": "Widget"
-                },
-                {
-                  "contents": "",
-                  "rect": [
-                    72.0,
-                    600.0,
-                    86.0,
-                    614.0
-                  ],
-                  "subtype": "Widget"
-                },
-                {
-                  "contents": "",
-                  "rect": [
-                    72.0,
-                    560.0,
-                    220.0,
-                    584.0
-                  ],
-                  "subtype": "Widget"
-                }
-              ],
-              "appearance_text": [],
-              "crop": null,
-              "forms": 0,
-              "images": [],
-              "media": [
-                0.0,
-                0.0,
-                595.28,
-                841.89
-              ],
-              "rotate": 0,
-              "text": [
-                {
-                  "colour": [
-                    0.0,
-                    0.0,
-                    0.0
-                  ],
-                  "position": [
-                    72.0,
-                    780.0
-                  ],
-                  "rotation": 0.0,
-                  "size": 14.0,
-                  "text": "A form with one field of each kind"
-                }
-              ],
-              "vector": {
-                "count": 0,
-                "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-              }
-            }
-          ]
-        }
-      }
     },
     "pdf/pdf_form_fill/unfillable@refused_unfillable": {
       "status": "refused",
@@ -373121,6 +373295,138 @@
         }
       }
     },
+    "pdf/pdf_text/carried_face@carried_face": {
+      "status": "produced",
+      "notes": [
+        "the produced file draws text in Noto Sans Georgian"
+      ],
+      "outputs": {
+        "text.pdf": {
+          "attachments": [],
+          "form": {
+            "fields": []
+          },
+          "info": {
+            "author": null,
+            "keywords": null,
+            "subject": null,
+            "title": null
+          },
+          "pages": [
+            {
+              "annots": [],
+              "appearance_text": [],
+              "crop": null,
+              "forms": 0,
+              "images": [],
+              "media": [
+                0.0,
+                0.0,
+                595.28,
+                841.89
+              ],
+              "rotate": 0,
+              "text": [
+                {
+                  "colour": [
+                    0.0,
+                    0.0,
+                    0.0
+                  ],
+                  "position": [
+                    72.0,
+                    760.0
+                  ],
+                  "rotation": 0.0,
+                  "size": 24.0,
+                  "text": "Page one text"
+                },
+                {
+                  "colour": [
+                    0.0,
+                    0.0,
+                    0.0
+                  ],
+                  "position": [
+                    100.0,
+                    200.0
+                  ],
+                  "rotation": 0.0,
+                  "size": 12.0,
+                  "text": "AB"
+                },
+                {
+                  "colour": [
+                    0.0,
+                    0.0,
+                    0.0
+                  ],
+                  "position": [
+                    115.468,
+                    200.0
+                  ],
+                  "rotation": 0.0,
+                  "size": 12.0,
+                  "text": "ა"
+                },
+                {
+                  "colour": [
+                    0.0,
+                    0.0,
+                    0.0
+                  ],
+                  "position": [
+                    122.056,
+                    200.0
+                  ],
+                  "rotation": 0.0,
+                  "size": 12.0,
+                  "text": "CD"
+                }
+              ],
+              "vector": {
+                "count": 0,
+                "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+              }
+            },
+            {
+              "annots": [],
+              "appearance_text": [],
+              "crop": null,
+              "forms": 0,
+              "images": [],
+              "media": [
+                0.0,
+                0.0,
+                595.28,
+                841.89
+              ],
+              "rotate": 0,
+              "text": [
+                {
+                  "colour": [
+                    0.0,
+                    0.0,
+                    0.0
+                  ],
+                  "position": [
+                    72.0,
+                    736.0
+                  ],
+                  "rotation": 0.0,
+                  "size": 24.0,
+                  "text": "Page two text"
+                }
+              ],
+              "vector": {
+                "count": 0,
+                "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+              }
+            }
+          ]
+        }
+      }
+    },
     "pdf/pdf_text/color@refused_color": {
       "status": "refused",
       "class": "usage",
@@ -373288,110 +373594,6 @@
                   "rotation": 0.0,
                   "size": 12.0,
                   "text": "Hello"
-                }
-              ],
-              "vector": {
-                "count": 0,
-                "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-              }
-            },
-            {
-              "annots": [],
-              "appearance_text": [],
-              "crop": null,
-              "forms": 0,
-              "images": [],
-              "media": [
-                0.0,
-                0.0,
-                595.28,
-                841.89
-              ],
-              "rotate": 0,
-              "text": [
-                {
-                  "colour": [
-                    0.0,
-                    0.0,
-                    0.0
-                  ],
-                  "position": [
-                    72.0,
-                    736.0
-                  ],
-                  "rotation": 0.0,
-                  "size": 24.0,
-                  "text": "Page two text"
-                }
-              ],
-              "vector": {
-                "count": 0,
-                "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-              }
-            }
-          ]
-        }
-      }
-    },
-    "pdf/pdf_text/missing_glyphs@missing_glyphs": {
-      "status": "produced",
-      "unsupported": [
-        "漢"
-      ],
-      "outputs": {
-        "text.pdf": {
-          "attachments": [],
-          "form": {
-            "fields": []
-          },
-          "info": {
-            "author": null,
-            "keywords": null,
-            "subject": null,
-            "title": null
-          },
-          "pages": [
-            {
-              "annots": [],
-              "appearance_text": [],
-              "crop": null,
-              "forms": 0,
-              "images": [],
-              "media": [
-                0.0,
-                0.0,
-                595.28,
-                841.89
-              ],
-              "rotate": 0,
-              "text": [
-                {
-                  "colour": [
-                    0.0,
-                    0.0,
-                    0.0
-                  ],
-                  "position": [
-                    72.0,
-                    760.0
-                  ],
-                  "rotation": 0.0,
-                  "size": 24.0,
-                  "text": "Page one text"
-                },
-                {
-                  "colour": [
-                    0.0,
-                    0.0,
-                    0.0
-                  ],
-                  "position": [
-                    100.0,
-                    200.0
-                  ],
-                  "rotation": 0.0,
-                  "size": 12.0,
-                  "text": "AB\u0000CD"
                 }
               ],
               "vector": {
@@ -875868,19 +876070,22 @@
         "images": [
           {
             "name": "page_1.jpg",
-            "sha256": "df5c5f7fda664a50ebc829b9c9ae2b36a87238a282e0ad126b3843bde5bb092f",
-            "len": 55703
+            "sha256": "40808f7aa6db09bd78cbc5aacdb37639a92f08f39b2a2e08cda6d264352a5aa1",
+            "len": 55714
           },
           {
             "name": "page_2.jpg",
-            "sha256": "b6253f92a8ec77bb36b3c475d3aa23d5deff499c5b763615fc39eb3f7619ae5f",
-            "len": 55468
+            "sha256": "0db13521290d760ebb76f7d842eca5f9832fd2f324454c9b79f37f6acd832a16",
+            "len": 55479
           }
         ],
         "notes": [],
         "unshown": [],
         "all_page_text_lost": false,
-        "page_text": true
+        "page_text": true,
+        "faces": [
+          "Helvetica"
+        ]
       },
       "detection": "pdf"
     },
@@ -876130,7 +876335,10 @@
         "notes": [],
         "unshown": [],
         "all_page_text_lost": false,
-        "page_text": true
+        "page_text": true,
+        "faces": [
+          "Helvetica"
+        ]
       },
       "detection": "pdf"
     },
@@ -876520,8 +876728,8 @@
         "images": [
           {
             "name": "page_1.jpg",
-            "sha256": "aa09a5fb5f364303aea3ad707901bc3bd3acf0870ee3341d417f9f57ef38b883",
-            "len": 58945
+            "sha256": "c593adf896dcaf129dd29001ca34ea353d51a2321ea9875660fabb595edd15af",
+            "len": 58905
           }
         ],
         "notes": [
@@ -876529,7 +876737,10 @@
         ],
         "unshown": [],
         "all_page_text_lost": true,
-        "page_text": false
+        "page_text": false,
+        "faces": [
+          "Helvetica"
+        ]
       },
       "detection": "pdf"
     },
@@ -876763,13 +876974,13 @@
         "images": [
           {
             "name": "page_1.jpg",
-            "sha256": "61b8fe0fb2bf9f2bb21b9d7b32a35b7b079b9cd7f25c8dcd23b89e8bd2824d9a",
-            "len": 54642
+            "sha256": "6348451c16ad458e33b0d5304d0a1a551fb9b7ca26ac103d8e4b77f12a718602",
+            "len": 54671
           },
           {
             "name": "page_2.jpg",
-            "sha256": "3bdd1ab53245ee2888bbd670b99bedd6df546e9ecdef19369070b6fad9c936d9",
-            "len": 59296
+            "sha256": "f88288d1facad4fbb0ed5ca1826fe23bcbb87905d1bd5195e94eefe58315cd03",
+            "len": 59230
           }
         ],
         "notes": [
@@ -876777,7 +876988,10 @@
         ],
         "unshown": [],
         "all_page_text_lost": false,
-        "page_text": true
+        "page_text": true,
+        "faces": [
+          "Helvetica"
+        ]
       },
       "detection": "pdf"
     },
@@ -876789,8 +877003,8 @@
         "images": [
           {
             "name": "page_1.jpg",
-            "sha256": "09c1415b6033b210c55af20d76fe1be869e3826ea7eba51c664c707be4647af3",
-            "len": 61113
+            "sha256": "8dd2feffae504fec3cd077af3b065f087059acbea00a9811c5adc41fea8af943",
+            "len": 61197
           }
         ],
         "notes": [
@@ -876798,7 +877012,10 @@
         ],
         "unshown": [],
         "all_page_text_lost": false,
-        "page_text": true
+        "page_text": true,
+        "faces": [
+          "Helvetica"
+        ]
       },
       "detection": "pdf"
     },
@@ -877092,13 +877309,13 @@
         "images": [
           {
             "name": "page_1.jpg",
-            "sha256": "3278a5cbfed31437a99a7d71e843f16db0edb7feb6883fa38584f2fe9b5ad3eb",
-            "len": 61883
+            "sha256": "41d9f5c89cb077a6c398b5bdb4550811ea9c4b8a70ee7241e02e252edb679edc",
+            "len": 61788
           },
           {
             "name": "page_2.jpg",
-            "sha256": "4e1f39e7cfaab93e86d3e9d4edf0f310bb0c169ec6a051127a3b3e94b02e5e4d",
-            "len": 62057
+            "sha256": "3502364ac5f384cf3d5f3c71c10c5a3305633b8b5113860e61a54c4030df7b84",
+            "len": 62097
           }
         ],
         "notes": [
@@ -877106,7 +877323,10 @@
         ],
         "unshown": [],
         "all_page_text_lost": true,
-        "page_text": false
+        "page_text": false,
+        "faces": [
+          "Helvetica"
+        ]
       },
       "detection": "pdf"
     }

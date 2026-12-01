@@ -11,9 +11,9 @@ use crate::oracle::RE_RECORD_TOLERANCE_PT;
 use crate::oracle::canonical;
 use crate::oracle::corpus;
 use crate::oracle::record::{
-    BlankPageRecord, DocumentRecord, FaceReport, FontIdentity, Identity, Invocation, LineRecord,
-    PageRecord, Pages, Paper, PictureRecord, Produced, Record, ReferenceIdentity, Source,
-    Visibility,
+    BlankPageRecord, DocumentRecord, EngineFontIdentity, FaceReport, FontIdentity, Identity,
+    Invocation, LineRecord, PageRecord, Pages, Paper, PictureRecord, Produced, Record,
+    ReferenceIdentity, Source, Visibility,
 };
 
 /// A document record holding one page of the stated size and text.
@@ -110,6 +110,10 @@ fn identity(version: &str, locale: &str, paper: (f64, f64), face: &str) -> Ident
                 file: "/fonts/LiberationSerif.ttf".to_string(),
                 digest: face.to_string(),
             }],
+        },
+        engine_fonts: EngineFontIdentity {
+            digest: "sha256-set".to_string(),
+            faces: Vec::new(),
         },
     }
 }

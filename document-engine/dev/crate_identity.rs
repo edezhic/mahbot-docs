@@ -10,7 +10,7 @@
 //! baseline, and a difference is a note a person reads.
 
 use crate::codecs;
-use crate::notices::{LAYOUT_NOTICES, NOTICES};
+use crate::notices::{FONT_NOTICES, LAYOUT_NOTICES, NOTICES};
 use sha2::{Digest as _, Sha256};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -55,14 +55,17 @@ pub fn crate_identity() -> &'static Identity {
                 Sha256::digest(&bytes)
             ));
         }
-        // The parts a created deck and a created Word document are captured from, and the layout
-        // data the Word port reads: a captured byte is a byte the crate's writer produces, so a
-        // change there is a change to what it writes. The crate's reader and writer share one build
-        // digest — one crate, one digest.
+        // The parts a created deck and a created Word document are captured from, the layout data
+        // the Word port reads, the faces the page view draws with, and the line-break prohibitions
+        // the breaker reads: a captured byte is a byte the crate's writer produces, and a data file
+        // is a byte it reads, so a change in either is a change to what it writes. The crate's
+        // reader and writer share one build digest — one crate, one digest.
         for (directory, prefix) in [
             ("assets/pptx-create", "pptx-create"),
             ("assets/docx-create", "docx-create"),
             ("assets/docx-layout", "docx-layout"),
+            ("assets/fonts", "fonts"),
+            ("assets/linebreak", "linebreak"),
         ] {
             let captured_root = root.join(directory);
             let mut captured = Vec::new();
@@ -172,7 +175,7 @@ const READER_SOURCES: &[&str] = &[
 
 /// Whether a file beside the captured parts is a notice rather than a part.
 fn notices_exclude(name: &str) -> bool {
-    NOTICES.contains(&name) || LAYOUT_NOTICES.contains(&name)
+    NOTICES.contains(&name) || LAYOUT_NOTICES.contains(&name) || FONT_NOTICES.contains(&name)
 }
 
 /// A file's bytes, or a panic naming it: a source the identity cannot read is a defect, not a

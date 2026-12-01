@@ -1,14 +1,23 @@
 //! `pdf_text`: draw one line (or several) into the pages a request names, optionally inside a
-//! stamped box, with the one embedded general-text font. Existing text is never reflowed; a mark
-//! that reaches past the visible area is drawn anyway and named in a note.
+//! stamped box, in the faces the writer draws with. Existing text is never reflowed; a mark that
+//! reaches past the visible area is drawn anyway and named in a note.
+//!
+//! A line is drawn as the shaper placed it: every face the line's characters were chosen in carries
+//! one subset of exactly the glyphs the line names, and the line is written as one positioned run per
+//! stretch of glyphs that continue each other. The engine's own face draws every character it can, so
+//! a Latin call's bytes and advances are the ones the engine has always written, and a character it
+//! cannot draw is drawn from a face the machine installs — a Chinese mark is Chinese, not a blank box.
+//! A character no available face can draw is named in the answer's `unsupported` list and left
+//! undrawn.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use super::draw;
-use super::font::{self, Face};
+use super::font::Face;
 use super::page;
 use super::{Produced, editable, page_indices};
+use crate::font::set;
 use crate::operation::{Failure, Request};
 use crate::vocabulary;
 use crate::writing::js_truthy;
@@ -62,9 +71,20 @@ pub(super) fn run(request: &Request, produced: &mut Produced) -> Result<(), Fail
     let any_page = !indices.is_empty();
     let face = Face::bundled();
     let lines = draw::lines_of(&text);
-    let characters: Vec<char> = lines.iter().flat_map(|line| line.chars()).collect();
-    let subset = face.subset(&characters);
-    let font = draw::embed_font(&mut document, &subset, face);
+    let faces = set::Faces::writer();
+    let drawn: Vec<set::Drawn> = lines
+        .iter()
+        .map(|line| draw::shape(faces, line, size))
+        .collect();
+    let draw::EmbeddedFonts { fonts, notes } = draw::embed_runs(
+        &mut document,
+        faces,
+        drawn
+            .iter()
+            .zip(&lines)
+            .map(|(drawn, line)| (drawn, line.as_str())),
+    );
+    produced.notes.extend(notes);
     // The reference's own graphics state: text states a fill alpha, the stamp's border both. A
     // state is built only where it is named, so a solid mark or a call that reaches no page leaves
     // no unreferenced graphics state behind.
@@ -75,10 +95,12 @@ pub(super) fn run(request: &Request, produced: &mut Produced) -> Result<(), Fail
         .filter(|_| any_page && stamp)
         .map(|alpha| draw::graphics_state(&mut document, alpha, Some(alpha)));
 
-    // The marks a page could not show whole: the text's own line, or the stamp's box around it.
+    // The marks a page could not show whole: the text's own line, or the stamp's box around it. The
+    // width is the widest line's, in the faces the lines are drawn in: a Chinese mark is as wide as
+    // the face that draws it, not as the missing glyph the engine's own face would give it.
     let mut past = BTreeSet::new();
     let mut stamp_cut = false;
-    let width = face.width(&text, size);
+    let width = drawn.iter().map(|drawn| drawn.width).fold(0.0, f64::max);
     let height = face.height(size);
     for index in indices {
         let id = ids[index];
@@ -140,7 +162,15 @@ pub(super) fn run(request: &Request, produced: &mut Produced) -> Result<(), Fail
             past.insert(index + 1);
         }
 
-        let key = draw::add_resource(&mut document, id, "Font", font, font::NAME)?;
+        // Every face the call draws in is named on this page, once: the run below states the one it
+        // is drawn with, and the reference's own header states the first of them.
+        let mut keys: BTreeMap<usize, String> = BTreeMap::new();
+        for (index, embedded) in &fonts {
+            keys.insert(
+                *index,
+                draw::add_resource(&mut document, id, "Font", embedded.id, &embedded.base)?,
+            );
+        }
         let text_state = text_alpha
             .map(|state| draw::add_resource(&mut document, id, "ExtGState", state, "GS"))
             .transpose()?;
@@ -169,27 +199,38 @@ pub(super) fn run(request: &Request, produced: &mut Produced) -> Result<(), Fail
                 draw::number(box_width),
             );
         }
+        // The header states the fill and the alpha only: every run states its own font and size in
+        // the `Tf` [`draw::placed`] writes, and no operator here consumes a leading, so neither a
+        // `Tf` nor a `TL` belongs at the top of the block.
         let _ = write!(
             content,
-            "q {}BT {} {} {} rg /{} {} Tf {} TL {} Tm",
+            "q {}BT {} {} {} rg",
             state_of(&text_state),
             draw::number(red),
             draw::number(green),
             draw::number(blue),
-            key,
-            draw::number(size),
-            draw::number(LINE_HEIGHT),
-            matrix(anchor, rotate),
         );
-        for line in &lines {
-            let _ = write!(content, " <{}> Tj T*", draw::encode(&subset, line));
+        for (number, drawn) in drawn.iter().enumerate() {
+            let origin = draw::turned(anchor, rotate, 0.0, -LINE_HEIGHT * ordinal(number));
+            draw::line(
+                &mut content,
+                &fonts,
+                &keys,
+                faces,
+                drawn,
+                origin,
+                size,
+                rotate,
+            );
         }
         content.push_str(" ET Q\n");
         draw::push_content(&mut document, id, content.as_bytes())?;
     }
     produced.push(&page::save(document, !ids.is_empty())?)?;
     if any_page {
-        produced.unsupported.note(&text, face);
+        for drawn in &drawn {
+            produced.unsupported.note(drawn);
+        }
     }
     if !past.is_empty() {
         produced.notes.push(draw::past_note(
@@ -213,4 +254,13 @@ fn matrix(origin: (f64, f64), rotate: f64) -> String {
         draw::number(origin.0),
         draw::number(origin.1),
     )
+}
+
+/// A line's own number, as the multiple of the leading its baseline stands below the mark's anchor.
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "a line count is far below the integers a double states exactly"
+)]
+fn ordinal(number: usize) -> f64 {
+    number as f64
 }

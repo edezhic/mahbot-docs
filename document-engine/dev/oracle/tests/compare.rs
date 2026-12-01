@@ -231,28 +231,37 @@ fn a_stale_decision_is_reported_and_a_live_one_is_used() {
             reason: "a decision for this test".to_string(),
         }],
     };
-    let (used, stale) = decisions.check(&BTreeMap::new());
+    let (used, stale) = decisions.check_without(&BTreeMap::new(), &[]);
     assert!(used.is_empty());
     assert_eq!(stale, ["pdf/text/1/pixels"]);
-    let (used, stale) = decisions.check(&BTreeMap::from([(
-        "pdf/text/1/pixels".to_string(),
-        occurrences(1, Cause::Unexplained),
-    )]));
+    let (used, stale) = decisions.check_without(
+        &BTreeMap::from([(
+            "pdf/text/1/pixels".to_string(),
+            occurrences(1, Cause::Unexplained),
+        )]),
+        &[],
+    );
     assert_eq!(used.len(), 1);
     assert!(stale.is_empty());
     // The same key with a different number of divergences is a page the reviewer did not see.
-    let (used, stale) = decisions.check(&BTreeMap::from([(
-        "pdf/text/1/pixels".to_string(),
-        occurrences(2, Cause::Unexplained),
-    )]));
+    let (used, stale) = decisions.check_without(
+        &BTreeMap::from([(
+            "pdf/text/1/pixels".to_string(),
+            occurrences(2, Cause::Unexplained),
+        )]),
+        &[],
+    );
     assert!(used.is_empty());
     assert_eq!(stale.len(), 1, "{stale:?}");
     // The same key with the same count and another cause is another finding: the decision accepts
     // a placement difference and the run now shows the words themselves changed.
-    let (used, stale) = decisions.check(&BTreeMap::from([(
-        "pdf/text/1/pixels".to_string(),
-        occurrences(1, Cause::WordsAgree),
-    )]));
+    let (used, stale) = decisions.check_without(
+        &BTreeMap::from([(
+            "pdf/text/1/pixels".to_string(),
+            occurrences(1, Cause::WordsAgree),
+        )]),
+        &[],
+    );
     assert!(used.is_empty());
     assert_eq!(stale.len(), 1, "{stale:?}");
     assert!(stale[0].contains("words-agree"), "{stale:?}");
@@ -679,7 +688,11 @@ fn rendered(id: &str) -> document_engine::render::Rendered {
     let assets = Assets::write(&area.path().join("assets"), crate::oracle::corpus::ASSETS).unwrap();
     let document = corpus_document(id);
     let built = crate::oracle::engine::build(document, area.path(), &assets).unwrap();
-    document_engine::render::render(&built.path, document.name())
+    document_engine::render::render(
+        &built.path,
+        document.name(),
+        document_engine::render::Faces::system(),
+    )
 }
 
 /// Compare one corpus document with an entry a test may have changed.
@@ -1045,6 +1058,40 @@ fn a_record_grouped_by_another_line_band_is_refused_before_a_page_is_judged() {
             "the refusal names the band: {reason}"
         ),
         other => panic!("a record grouped by another band must be refused: {other:?}"),
+    }
+}
+
+#[test]
+fn a_record_drawn_under_another_face_set_is_not_compared() {
+    // A picture is only comparable under the set it was drawn with. A record whose engine face set
+    // is not this machine's is neither a pass nor a failure: the Office cases are reported as not
+    // compared, with the reason, and no page is judged.
+    let area = TempArea::new("compare-face-set").unwrap();
+    let root = area.path().join("record");
+    std::fs::create_dir_all(&root).unwrap();
+    let committed = crate::oracle::run::record_root();
+    std::fs::copy(committed.join("fonts.conf"), root.join("fonts.conf")).unwrap();
+    let mut identity: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(committed.join("identity.json")).unwrap()).unwrap();
+    identity["engine_fonts"]["digest"] = serde_json::json!("another machine's set");
+    std::fs::write(
+        root.join("identity.json"),
+        serde_json::to_vec_pretty(&identity).unwrap(),
+    )
+    .unwrap();
+    match crate::oracle::compare::office::run(&tolerances(), &root) {
+        Ok(judged) => {
+            assert!(
+                judged.outcomes.is_empty(),
+                "a differing face set judges no page"
+            );
+            let reason = judged
+                .not_compared
+                .expect("a differing face set states why the Office half did not run");
+            assert!(reason.contains("face set"), "{reason}");
+            assert!(reason.contains("another machine's set"), "{reason}");
+        }
+        Err(error) => panic!("a differing face set is not a refusal: {error:?}"),
     }
 }
 

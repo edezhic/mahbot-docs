@@ -11,6 +11,11 @@ use std::sync::{Condvar, Mutex};
 /// One reading with every compared field populated: text, two pictures, two notes, two report lines,
 /// both flags and a detection. The comparison's teeth and the declared reading divergences are
 /// tested on it, so neither can stop looking at a field the other still compares.
+///
+/// The families a page picture was drawn in are left empty, as they are for every reading whose
+/// pictures are the document's own: a reading that names one is compared under the face set it was
+/// drawn with rather than on its content, which is a rule of its own and not a field this sample
+/// decides.
 pub fn reading_sample() -> ReadingTranscript {
     ReadingTranscript {
         document: "sample.pdf".to_string(),
@@ -35,6 +40,7 @@ pub fn reading_sample() -> ReadingTranscript {
             unshown: vec!["annotations: 1".to_string(), "attachments: 1".to_string()],
             all_page_text_lost: false,
             page_text: true,
+            faces: Vec::new(),
         },
         detection: Some(Kind::Pdf),
     }

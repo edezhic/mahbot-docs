@@ -1208,6 +1208,31 @@ const SENTENCES: &[(&str, &str)] = &[
         "the value for \"{name}\" must be text, a number or a boolean, not a structure",
     ),
     (
+        "write_face_bitmap_only",
+        "the produced file does not draw {face}'s text: the face states it may be embedded only as a bitmap",
+    ),
+    ("write_face_drawn", "the produced file draws text in {face}"),
+    (
+        "write_faces_more",
+        "{count} more face{s} the produced file states",
+    ),
+    (
+        "write_face_no_subset",
+        "the produced file does not draw {face}'s text: the face's licence forbids embedding a subset of it",
+    ),
+    (
+        "write_face_preview",
+        "the produced file does not draw {face}'s text: the face's licence allows it only for preview or printing",
+    ),
+    (
+        "write_face_restricted",
+        "the produced file does not draw {face}'s text: the face's licence forbids embedding it",
+    ),
+    (
+        "write_face_unembedded",
+        "the produced file does not draw {face}'s text: {reason}",
+    ),
+    (
         "write_leftover",
         "the call failed ({message}) and what it had already written could not be removed: {files}",
     ),

@@ -259,6 +259,11 @@ const FORMAT_NAMES: &[(&str, &[(&str, &str)])] = &[
                 "line",
                 "a `wp:positionV` reference, format knowledge rather than a printed word",
             ),
+            (
+                "none",
+                "the `w:val` a run's `w:ligatures` states for no ligatures, format knowledge rather \
+                 than a printed word",
+            ),
         ],
     ),
     (
@@ -701,7 +706,7 @@ const EXEMPTIONS: &[Exemption] = &[
         file: "src/writing/docx/layout/text.rs",
         value: 64.0,
         count: 1,
-        quantity: "the base of the width tables' digit encoding",
+        quantity: "the base of the width digits' encoding",
         reason: "the base of the width tables' own base-64 digit encoding, not a bound",
     },
     Exemption {
@@ -767,168 +772,418 @@ const EXEMPTIONS: &[Exemption] = &[
         reason: "the codes one block of the reference's decoder holds, which is how many zero codes a \
          stream that ends inside a block is padded with",
     },
-    // ── the embedded PDF font ────────────────────────────────────────────────────────────────────
+    // ── the subset a produced PDF embeds ────────────────────────────────────────────────────────
     // An sfnt's own record sizes and field offsets: none is a bound the vocabulary states.
     Exemption {
         file: "src/writing/pdf/font.rs",
-        value: 4.0,
-        count: 2,
-        quantity: "",
-        reason: "the four bytes of a 32-bit word, the unit `ALIGN` and `WORD` name",
-    },
-    Exemption {
-        file: "src/writing/pdf/font.rs",
-        value: 4.0,
-        count: 2,
-        quantity: "",
-        reason: "the four fields of a font bounding box, read from `head` and answered",
-    },
-    Exemption {
-        file: "src/writing/pdf/font.rs",
-        value: 4.0,
-        count: 4,
-        quantity: "",
-        reason: "the four bytes a table record's 32-bit fields span and the four-byte step between them",
-    },
-    Exemption {
-        file: "src/writing/pdf/font.rs",
-        value: 4.0,
-        count: 4,
-        quantity: "",
-        reason: "`loca`'s four bytes per glyph offset and the four-byte step through a glyph's records",
-    },
-    Exemption {
-        file: "src/writing/pdf/font.rs",
-        value: 4.0,
-        count: 2,
-        quantity: "",
-        reason: "format 4's four-field header",
-    },
-    Exemption {
-        file: "src/writing/pdf/font.rs",
-        value: 4.0,
-        count: 2,
-        quantity: "",
-        reason: "the four bytes of a format-12 group's first field",
-    },
-    Exemption {
-        file: "src/writing/pdf/font.rs",
-        value: 4.0,
-        count: 3,
-        quantity: "",
-        reason: "the four fields of a format-12 group",
-    },
-    Exemption {
-        file: "src/writing/pdf/font.rs",
-        value: 4.0,
-        count: 1,
-        quantity: "",
-        reason: "the four bytes of a `maxp` table's version",
-    },
-    Exemption {
-        file: "src/writing/pdf/font.rs",
-        value: 8.0,
-        count: 2,
-        quantity: "",
-        reason: "`head`'s checksum adjustment at byte 8 and a table record's offset at byte 8",
-    },
-    Exemption {
-        file: "src/writing/pdf/font.rs",
-        value: 8.0,
-        count: 1,
-        quantity: "",
-        reason: "a format-12 group's third field at byte 8",
-    },
-    Exemption {
-        file: "src/writing/pdf/font.rs",
-        value: 8.0,
-        count: 4,
-        quantity: "",
-        reason: "the four F2Dot14 scales a composite glyph may state",
-    },
-    Exemption {
-        file: "src/writing/pdf/font.rs",
         value: 6.0,
         count: 1,
         quantity: "",
-        reason: "`hhea`'s descent at byte 6",
-    },
-    Exemption {
-        file: "src/writing/pdf/font.rs",
-        value: 6.0,
-        count: 1,
-        quantity: "",
-        reason: "`maxp`'s glyph count at byte 6",
-    },
-    Exemption {
-        file: "src/writing/pdf/font.rs",
-        value: 6.0,
-        count: 1,
-        quantity: "",
-        reason: "cmap format 4's `segCountX2` at byte 6",
-    },
-    Exemption {
-        file: "src/writing/pdf/font.rs",
-        value: 16.0,
-        count: 1,
-        quantity: "",
-        reason: "one sfnt table record",
-    },
-    Exemption {
-        file: "src/writing/pdf/font.rs",
-        value: 16.0,
-        count: 1,
-        quantity: "",
-        reason: "the format-12 header",
-    },
-    Exemption {
-        file: "src/writing/pdf/font.rs",
-        value: 16.0,
-        count: 1,
-        quantity: "",
-        reason: "a format-12 group's first group offset",
-    },
-    Exemption {
-        file: "src/writing/pdf/font.rs",
-        value: 10.0,
-        count: 1,
-        quantity: "",
-        reason: "a composite glyph's header length",
-    },
-    Exemption {
-        file: "src/writing/pdf/font.rs",
-        value: 10.0,
-        count: 1,
-        quantity: "",
-        reason: "cmap platform 3's UCS-4 encoding id",
-    },
-    Exemption {
-        file: "src/writing/pdf/font.rs",
-        value: 50.0,
-        count: 2,
-        quantity: "",
-        reason: "`head`'s `indexToLocFormat` at byte 50, read and written",
-    },
-    Exemption {
-        file: "src/writing/pdf/font.rs",
-        value: 3.0,
-        count: 1,
-        quantity: "",
-        reason: "cmap platform 3, the Microsoft platform the bundled font's map is read from",
-    },
-    Exemption {
-        file: "src/writing/pdf/font.rs",
-        value: 32.0,
-        count: 1,
-        quantity: "",
-        reason: "the `maxp` table's 32 bytes",
+        reason: "the six letters a subset tag is",
     },
     Exemption {
         file: "src/writing/pdf/font.rs",
         value: 1000.0,
+        count: 2,
+        quantity: "",
+        reason: "PDF glyph space: a width is stated in thousandths of an em, and a face that states \
+         no em is read in that space's own",
+    },
+    // ── the engine's font layer ─────────────────────────────────────────────────────────────────
+    // A page's passes are one picture, and a pixel is the four channels a picture is written in.
+    Exemption {
+        file: "src/font/pdf/draw.rs",
+        value: 4.0,
+        count: 3,
+        quantity: "",
+        reason: "the four channels of one RGBA pixel: a pass's picture read against the page's own, \
+         and the pass's own pixels written over it",
+    },
+    // A font file's own record sizes, field offsets, format numbers and operand encodings: none is
+    // a bound the vocabulary states, and each is the format's rather than this engine's.
+    Exemption {
+        file: "src/font/tables.rs",
+        value: 16.0,
         count: 1,
         quantity: "",
-        reason: "PDF glyph space: a width is stated in thousandths of an em",
+        reason: "the sixteen bytes of one sfnt table record",
+    },
+    Exemption {
+        file: "src/font/tables.rs",
+        value: 6.0,
+        count: 3,
+        quantity: "",
+        reason: "the six bytes of the `name` table's header before its records, the name id of the \
+         PostScript name, and the byte a `name` record's id sits at",
+    },
+    Exemption {
+        file: "src/font/tables.rs",
+        value: 4.0,
+        count: 11,
+        quantity: "",
+        reason: "the four bytes of a 32-bit word and of a table tag, and the byte offsets a `name`, \
+         `OS/2` and `post` record states at byte 4",
+    },
+    Exemption {
+        file: "src/font/tables.rs",
+        value: 8.0,
+        count: 3,
+        quantity: "",
+        reason: "a table record's offset, a `name` record's length at byte 8, and the byte `OS/2` \
+         states its embedding permission at",
+    },
+    Exemption {
+        file: "src/font/tables.rs",
+        value: 3.0,
+        count: 7,
+        quantity: "",
+        reason: "the Microsoft platform id a `name` record is read from, the score its Unicode \
+         record earns, the three name ids the reader keeps, and the three bytes a 24-bit number \
+         states a code point in",
+    },
+    Exemption {
+        file: "src/font/tables.rs",
+        value: 10.0,
+        count: 2,
+        quantity: "",
+        reason: "a `name` record's string offset at byte 10, and the UCS-4 encoding id whose \
+         records are read",
+    },
+    Exemption {
+        file: "src/font/tables.rs",
+        value: 128.0,
+        count: 1,
+        quantity: "",
+        reason: "the 128 characters a MacRoman name record states above ASCII",
+    },
+    // The scan reads the same records at the same offsets, from a file rather than from bytes in
+    // hand: an sfnt table record, a layout table's header and its script records. Each is the
+    // format's own arithmetic, not a bound the vocabulary states.
+    Exemption {
+        file: "src/font/system.rs",
+        value: 16.0,
+        count: 2,
+        quantity: "",
+        reason: "the sixteen bytes of one sfnt table record, and the stride between two of them",
+    },
+    Exemption {
+        file: "src/font/system.rs",
+        value: 10.0,
+        count: 2,
+        quantity: "",
+        reason: "the ten bytes of a `GSUB` or `GPOS` header before its script list, and the length \
+         that header must have",
+    },
+    Exemption {
+        file: "src/font/system.rs",
+        value: 8.0,
+        count: 1,
+        quantity: "",
+        reason: "the byte a table record states its offset at",
+    },
+    Exemption {
+        file: "src/font/system.rs",
+        value: 6.0,
+        count: 3,
+        quantity: "",
+        reason: "the six bytes of a script record, the stride between two of them, and how many fit \
+         in a table",
+    },
+    Exemption {
+        file: "src/font/system.rs",
+        value: 4.0,
+        count: 8,
+        quantity: "",
+        reason: "the four bytes of a tag and of a 32-bit word, and the byte a layout table states its \
+         script list offset at",
+    },
+    Exemption {
+        file: "src/font/cmap.rs",
+        value: 3.0,
+        count: 4,
+        quantity: "",
+        reason: "the Microsoft platform id whose subtables are read, and the bytes a variation \
+         selector record, a default range and a variation mapping state their second field at",
+    },
+    Exemption {
+        file: "src/font/cmap.rs",
+        value: 4.0,
+        count: 10,
+        quantity: "",
+        reason: "the format of the basic plane's segmented map — in the order the formats are tried \
+         and as the name the subtable is read by — the byte a subtable's offset sits at, and the \
+         four bytes of a variation default table's count, of its first record and of one mapping",
+    },
+    Exemption {
+        file: "src/font/cmap.rs",
+        value: 6.0,
+        count: 6,
+        quantity: "",
+        reason: "the format of the trimmed list map, the byte a format 6 subtable's first code and a \
+         format 4 subtable's segment count sit at, and the byte a format 14 subtable states its \
+         selector count at",
+    },
+    Exemption {
+        file: "src/font/cmap.rs",
+        value: 8.0,
+        count: 5,
+        quantity: "",
+        reason: "the eight bytes of one encoding record, the byte a format 6 subtable's entry count \
+         sits at, and the format-8 name in a refusal",
+    },
+    Exemption {
+        file: "src/font/cmap.rs",
+        value: 10.0,
+        count: 5,
+        quantity: "",
+        reason: "the UCS-4 encoding id, the byte a format 6 subtable's glyph ids start at, the \
+         format-10 name in a refusal, and the ten bytes a format 14 subtable states its header and \
+         its first selector record in",
+    },
+    Exemption {
+        file: "src/font/cmap.rs",
+        value: 16.0,
+        count: 2,
+        quantity: "",
+        reason: "the sixteen bytes of a format-12 subtable's header, and where its first group \
+         starts",
+    },
+    Exemption {
+        file: "src/font/glyf.rs",
+        value: 4.0,
+        count: 4,
+        quantity: "",
+        reason: "the four bytes of a 32-bit word, the four-byte step between component records, and \
+         the four bytes two word-sized arguments take",
+    },
+    Exemption {
+        file: "src/font/glyf.rs",
+        value: 8.0,
+        count: 1,
+        quantity: "",
+        reason: "the eight bytes four `F2Dot14` scales take",
+    },
+    Exemption {
+        file: "src/font/glyf.rs",
+        value: 10.0,
+        count: 1,
+        quantity: "",
+        reason: "a composite glyph's ten-byte header",
+    },
+    Exemption {
+        file: "src/font/mod.rs",
+        value: 4.0,
+        count: 9,
+        quantity: "",
+        reason: "the four fields of a font bounding box, the four bytes of a table tag (five reads of \
+         one), and the byte `hhea`'s ascent and `maxp`'s glyph count sit at",
+    },
+    Exemption {
+        file: "src/font/mod.rs",
+        value: 6.0,
+        count: 1,
+        quantity: "",
+        reason: "the byte `hhea`'s descent sits at",
+    },
+    Exemption {
+        file: "src/font/mod.rs",
+        value: 50.0,
+        count: 1,
+        quantity: "",
+        reason: "`head`'s `indexToLocFormat` at byte 50",
+    },
+    Exemption {
+        file: "src/font/sfnt.rs",
+        value: 32.0,
+        count: 2,
+        quantity: "",
+        reason: "the 32 bytes a Word-embedded font has obfuscated, and the `maxp` table's 32 bytes",
+    },
+    Exemption {
+        file: "src/font/sfnt.rs",
+        value: 16.0,
+        count: 3,
+        quantity: "",
+        reason: "the sixteen bytes of a font key, and of one sfnt table record, and the byte a \
+         program's em sits at in `head`",
+    },
+    Exemption {
+        file: "src/font/sfnt.rs",
+        value: 4.0,
+        count: 14,
+        quantity: "",
+        reason: "the four bits a nibble holds, the byte a collection's version sits at, the four-byte \
+         offsets a collection states, the four bytes of a word and of the alignment tables take, the \
+         four bytes of a table's tag, and the four-byte fields `maxp` states its version and its \
+         glyph count in, in both the program a blank page draws and the one a CFF face's is",
+    },
+    Exemption {
+        file: "src/font/sfnt.rs",
+        value: 8.0,
+        count: 4,
+        quantity: "",
+        reason: "the byte a collection's face count sits at, `head`'s checksum adjustment at byte 8 \
+         in both the writer and the assembler, and the byte a blank program's descent ends at",
+    },
+    Exemption {
+        file: "src/font/sfnt.rs",
+        value: 6.0,
+        count: 6,
+        quantity: "",
+        reason: "the byte `maxp`'s glyph count field ends at, the bytes a blank program's ascender, \
+         descent and glyph count end at, and the six bytes a version 0.5 `maxp` states",
+    },
+    Exemption {
+        file: "src/font/sfnt.rs",
+        value: 50.0,
+        count: 2,
+        quantity: "",
+        reason: "`head`'s `indexToLocFormat` at byte 50, copied from a face and written for a blank \
+         program",
+    },
+    Exemption {
+        file: "src/font/cff.rs",
+        value: 16.0,
+        count: 2,
+        quantity: "",
+        reason: "the Top DICT operator that states the encoding, and the passes the subset's layout \
+         is solved in",
+    },
+    Exemption {
+        file: "src/font/cff.rs",
+        value: 3.0,
+        count: 13,
+        quantity: "",
+        reason: "the format-3 FDSelect and the three bytes each of its ranges takes, the three-byte \
+         stride of a format 1 charset range and of an encoding supplement, the three bytes an \
+         INDEX's offsets begin at, and the three-byte operand and the fourth byte of the two longer \
+         ones a DICT states",
+    },
+    Exemption {
+        file: "src/font/cff.rs",
+        value: 4.0,
+        count: 5,
+        quantity: "",
+        reason: "the four-byte offset size an INDEX states at most, the format-4 name in a refusal, \
+         and the four bits a nibble holds",
+    },
+    Exemption {
+        file: "src/font/cff.rs",
+        value: 8.0,
+        count: 2,
+        quantity: "",
+        reason: "the eight bits an offset is shifted by, one byte at a time",
+    },
+    Exemption {
+        file: "src/font/cff.rs",
+        value: 30.0,
+        count: 1,
+        quantity: "",
+        reason: "the DICT byte that states a real operand",
+    },
+    Exemption {
+        file: "src/font/cff.rs",
+        value: 32.0,
+        count: 1,
+        quantity: "",
+        reason: "the first of the one-byte DICT integer encodings",
+    },
+    Exemption {
+        file: "src/font/cff.rs",
+        value: 255.0,
+        count: 1,
+        quantity: "",
+        reason: "the DICT byte that states a fixed-point operand",
+    },
+    Exemption {
+        file: "src/font/cff.rs",
+        value: 256.0,
+        count: 6,
+        quantity: "",
+        reason: "the base of the two-byte DICT integer encoding, read and written in both of its \
+         forms",
+    },
+    // The layout tables and the shaper: a lookup's type numbers, the offsets the format states its
+    // fields at, and the sizes of its records. None is a bound the vocabulary states; each is the
+    // OpenType format's own arithmetic.
+    Exemption {
+        file: "src/font/layout.rs",
+        value: 3.0,
+        count: 6,
+        quantity: "",
+        reason: "the lookup type of an alternate substitution, of a cursive attachment and of a \
+         positioning context, the last of the anchor formats, and the glyph class a mark is",
+    },
+    Exemption {
+        file: "src/font/layout.rs",
+        value: 4.0,
+        count: 53,
+        quantity: "",
+        reason: "the four bytes of a tag — including the tag set the head keeps — and the byte \
+         offsets the format states a coverage's glyph count, a lookup's subtable count, a feature's \
+         lookup count, a rule's record count and a value format at",
+    },
+    Exemption {
+        file: "src/font/layout.rs",
+        value: 6.0,
+        count: 29,
+        quantity: "",
+        reason: "the six bytes of a script, language system or feature record and of a coverage or \
+         class range, and the byte offsets a subtable count, a coverage's glyphs and a rule's \
+         lookup records are stated at",
+    },
+    Exemption {
+        file: "src/font/layout.rs",
+        value: 8.0,
+        count: 13,
+        quantity: "",
+        reason: "the eight bytes of an extension subtable's header, and the byte offsets a script's \
+         language systems, a mark array's anchor and a pair's class definition are stated at",
+    },
+    Exemption {
+        file: "src/font/layout.rs",
+        value: 9.0,
+        count: 1,
+        quantity: "",
+        reason: "the lookup type of a positioning extension",
+    },
+    Exemption {
+        file: "src/font/layout.rs",
+        value: 10.0,
+        count: 7,
+        quantity: "",
+        reason: "the byte offsets a chained rule's lookahead count, a pair adjustment's pair sets, a \
+         mark attachment's base array and a glyph definition's mark attachment class are stated at",
+    },
+    Exemption {
+        file: "src/font/layout.rs",
+        value: 16.0,
+        count: 1,
+        quantity: "",
+        reason: "the sixteen bytes of a pair adjustment's header, which its value records follow",
+    },
+    Exemption {
+        file: "src/font/shape.rs",
+        value: 3.0,
+        count: 1,
+        quantity: "",
+        reason: "the three features a final form may be drawn by: `fina`, `fin2` and `fin3`",
+    },
+    Exemption {
+        file: "src/font/shape.rs",
+        value: 4.0,
+        count: 10,
+        quantity: "",
+        reason: "the four bytes of an OpenType tag, which is how a script, a feature and a lookup's \
+         type are named, and the tag set the head's answer reads",
+    },
+    Exemption {
+        file: "src/font/shape.rs",
+        value: 8.0,
+        count: 1,
+        quantity: "",
+        reason: "the lookup type of a reverse chaining substitution, which runs from the end of the \
+         segment",
     },
     Exemption {
         file: "src/writing/pdf/draw.rs",
@@ -956,7 +1211,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 4.0,
         count: 1,
         quantity: "",
-        reason: "the four hex digits one glyph code is written as",
+        reason: "the bytes one glyph code takes in a string's own capacity, which is four",
     },
     Exemption {
         file: "src/writing/pdf/draw.rs",
@@ -978,6 +1233,14 @@ const EXEMPTIONS: &[Exemption] = &[
         count: 1,
         quantity: "",
         reason: "the top of one colour channel, which a hex byte is divided by",
+    },
+    Exemption {
+        file: "src/writing/pdf/draw.rs",
+        value: 1000.0,
+        count: 2,
+        quantity: "",
+        reason: "PDF glyph space: a font descriptor's metrics are stated in thousandths of an em, \
+         and a face that states no em is read in that space's own",
     },
     Exemption {
         file: "src/writing/pdf/text.rs",
@@ -1553,6 +1816,55 @@ const EXEMPTIONS: &[Exemption] = &[
         quantity: "",
         reason: "the smallest percentage a `pageSetup` scale may state: the format's own range, not a \
          bound this engine enforces",
+    },
+    // ── the faces a package embeds ───────────────────────────────────────────────────────────────
+    Exemption {
+        file: "src/render/docx.rs",
+        value: 4.0,
+        count: 1,
+        quantity: "the members a font entry states",
+        reason: "a `w:font` states four members — regular, bold, italic and bold-italic — which is the \
+         format's own shape, not a bound this engine enforces",
+    },
+    Exemption {
+        file: "src/render/pptx.rs",
+        value: 4.0,
+        count: 1,
+        quantity: "the members a font entry states",
+        reason: "a `p:embeddedFont` states four members — regular, bold, italic and bold-italic — which \
+         is the format's own shape, not a bound this engine enforces",
+    },
+    Exemption {
+        file: "src/render/package.rs",
+        value: 4.0,
+        count: 1,
+        quantity: "the high nibble a GUID's second hexadecimal digit is shifted by",
+        reason: "a GUID's byte is two hexadecimal digits, the high one shifted by four: the key an \
+         obfuscated font is stored under, not a bound this engine enforces",
+    },
+    Exemption {
+        file: "src/render/package.rs",
+        value: 16.0,
+        count: 5,
+        quantity: "the bytes of a package's font-key GUID, and the base its digits are read in",
+        reason: "a GUID is sixteen bytes and hexadecimal is its base: the key an obfuscated font is \
+         stored under, not a bound this engine enforces",
+    },
+    // ── the names a PDF's own dictionaries state ─────────────────────────────────────────────────
+    Exemption {
+        file: "src/font/pdf/names.rs",
+        value: 3.0,
+        count: 2,
+        quantity: "the bytes of a PDF name's `#`-escape",
+        reason: "a name's escaped byte is written `#` and two hexadecimal digits, which is the \
+         format's own spelling and not a bound this engine enforces",
+    },
+    Exemption {
+        file: "src/font/pdf/names.rs",
+        value: 16.0,
+        count: 1,
+        quantity: "the base an escaped name's digits are read in",
+        reason: "hexadecimal is the base a `#`-escape states, not a bound this engine enforces",
     },
 ];
 
@@ -2341,15 +2653,20 @@ fn entries(section: &str) -> Vec<String> {
 /// typed field access can be searched for across a line break.
 fn half_sources() -> Vec<(Producer, String)> {
     let mut halves = Vec::new();
-    for (half, directory) in [
-        (Producer::Reading, "reading"),
-        (Producer::Writing, "writing"),
-        (Producer::Rendering, "render"),
+    for (half, directories) in [
+        (Producer::Reading, &["reading"][..]),
+        (Producer::Writing, &["writing"][..]),
+        // The rendering half draws with the font layer, and the layer states the bounds a face is
+        // parsed under, so its sources are the rendering half's own.
+        (Producer::Rendering, &["render", "font"][..]),
     ] {
         let mut own: Vec<PathBuf> = sources()
             .into_iter()
             .filter(|path| {
-                let own = [directory.to_string(), format!("{directory}.rs")];
+                let own: Vec<String> = directories
+                    .iter()
+                    .flat_map(|directory| [directory.to_string(), format!("{directory}.rs")])
+                    .collect();
                 path.strip_prefix(root().join("src")).is_ok_and(|rest| {
                     rest.components().next().is_some_and(|first| {
                         own.iter().any(|name| first.as_os_str() == name.as_str())

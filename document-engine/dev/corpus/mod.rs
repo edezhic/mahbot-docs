@@ -120,6 +120,15 @@ pub struct Case {
     pub outputs: Vec<&'static str>,
     pub effects: Vec<Effect>,
     pub expect: Expect,
+    /// Whether the transcript is a picture drawn with the machine's faces.
+    ///
+    /// A case declares this when the engine draws a character no face the crate carries can draw, so
+    /// it comes from a face the machine installs: its transcript is the same on every machine only
+    /// under the face set the baseline was recorded with. A run whose set differs reports such a case
+    /// as not compared, with the reason, rather than comparing a picture nobody asked about. Its
+    /// declared effect must be one that holds on any machine — a page count, not a picture — so the
+    /// declaration never stands for a case whose outcome depends on the faces.
+    pub machine_faces: bool,
 }
 
 impl Case {
@@ -139,6 +148,14 @@ impl Case {
     #[must_use]
     pub fn named(mut self, id: &'static str) -> Self {
         self.id = Some(id);
+        self
+    }
+
+    /// The same case, declared to draw with the machine's faces: its transcript is a picture, and
+    /// only comparable under the face set the baseline was recorded with.
+    #[must_use]
+    pub fn machine_faces(mut self) -> Self {
+        self.machine_faces = true;
         self
     }
 }

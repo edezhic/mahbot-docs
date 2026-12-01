@@ -141,6 +141,7 @@ fn record(path: &Path) -> anyhow::Result<()> {
     ));
     out(&format!("writer   {}", identity_line(&baseline.writer)));
     out(&format!("reader   {}", identity_line(&baseline.reader)));
+    out(&format!("faces    {}", baseline.faces));
     out(&format!("baseline {}", path.display()));
     Ok(())
 }
@@ -185,6 +186,11 @@ fn review(previous: &Baseline, recorded: &Baseline) -> Vec<String> {
             identity_line(&previous.reader),
             identity_line(&recorded.reader)
         )
+    });
+    lines.push(if previous.faces == recorded.faces {
+        "face set unchanged".to_string()
+    } else {
+        format!("face set moved: {} -> {}", previous.faces, recorded.faces)
     });
     lines
 }

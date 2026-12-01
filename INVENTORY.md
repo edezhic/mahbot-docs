@@ -101,8 +101,9 @@ place. Document code inside them:
 
 - No binary sample documents: every test document is synthesized in code. Captured XML text parts
   live under `document-engine/assets/docx-create/`, derived JSON data under
-  `document-engine/assets/docx-layout/`, and the embedded font is the existing exception; none of
-  them is a sample document.
+  `document-engine/assets/docx-layout/`, and the font programs the engine carries under
+  `document-engine/assets/fonts/` — the exception, because a face is an asset and not a document;
+  none of them is a sample document.
 - No sample document is recorded either, but `document-engine/dev/oracle/record/` does hold binary
   PDFs. They are a **captured artefact**: a sample document is an input the writer is judged on, and
   these are an outside producer's output for the writer's own documents, kept so the pages can be
@@ -120,7 +121,7 @@ compile them and the crate's isolated copy leaves them out; they are never binar
 never reaches them, and their dependencies are dev-dependencies.
 
 The **gate** judges the engine against what was recorded last time. It runs a corpus generated in
-code — 850 writer cases and 93 readings — in a child process of its own per entry, the product-reader
+code — 851 writer cases and 93 readings — in a child process of its own per entry, the product-reader
 replay beside it being the one pass that runs in process, compares each transcript with
 `dev/baseline/baseline.json` by a declared canonical model per format, and checks each case's declared
 effect. It used to judge the engine against the JavaScript kit; the kit retired, so "correct" now
@@ -132,7 +133,13 @@ of correctness. The product's own reader sources stay as byte-for-byte copies un
 recorded readings through them, so the engine is still held to reading as the product does, apart
 from the differences `dev/baseline/declared-readings.json` declares — each with its document, the
 fields it lies in and its reason — and a declaration the readings no longer bear out fails the run
-as stale.
+as stale. Five readings are declared: one whose page tree states a page inline beside a reference, and
+four whose page pictures are rasterised with the engine's own face set while the product reader draws
+them with its library's resolver. Two kinds of entry depend on the machine's faces and say so: a
+writer case declares it (`Case::machine_faces`), and a reading whose page picture was rasterised
+carries the families it was drawn in. A run whose face set differs from the baseline's reports both
+as not compared rather than passing or failing them — the baseline records the digest of the set it
+was recorded under, and that digest pins each face's *file*, not only its name.
 
 A case that writes without limit, hangs or exhausts memory costs that case: `dev/supervisor.rs` bounds
 each child (memory footprint where the platform reports it, file size, directory entries, wall time)
@@ -151,14 +158,16 @@ Nothing in the product was changed to build either.
 
 ## `document-engine/` — the document engine crate (new work, not copied from the product)
 
-The crate the product will depend on instead of its own document modules. It owns four things and
+The crate the product will depend on instead of its own document modules. It owns five things and
 nothing of the tool interface: reading (`detect`, `read`, `render_page`), rendering (one `render`
 call turning any of the four families into its pages, each with its size in points and a picture,
-plus the description and the named gaps), operations (one `execute` call for the thirteen
-operations, returning the neutral outcome the gate records), and the vocabulary (`vocabulary.json`
-plus the embedded font; a mark the `rules` section states is read from there at load time, never
-copied). It depends on nothing in this workspace but itself: the gate and the oracle are its own
-development-only targets.
+plus the description and the named gaps, drawn with a face set the caller states), operations (one
+`execute` call for the thirteen operations, returning the neutral outcome the gate records), the
+vocabulary (`vocabulary.json` plus the embedded font; a mark the `rules` section states is read from
+there at load time, never copied), and the font layer beneath all three — one parser for the
+containers a document and a platform state, one shaper, one bidirectional ordering, one line breaker
+and one set of faces (`src/font/`). It depends on nothing in this workspace but itself: the gate and
+the oracle are its own development-only targets.
 
 The reading half has landed: whole-file content-first detection, every family the product reads
 (PDF, Word, Excel, PowerPoint and the legacy binary formats), the pictures, notes and unshown report,
@@ -168,13 +177,62 @@ file it reads.
 
 The rendering half has landed beside it: `src/render/` lays a Word document, a workbook and a
 presentation out as their pages with their own geometry, and a PDF keeps the pages it already has.
-The page is built in points, drawn with the face the crate carries and rasterised by the same
-renderer the reading uses; it never consults a host font or an outside program, so the same document
-draws the same picture on any machine. Text is laid out in that same face, never in a table
-describing another one, so a run is placed where the glyphs that are drawn put it; a bullet or a mark
-the face has no glyph for is drawn as the shape it names, and a character outside the face's
-repertoire is named through the answer's unsupported-character channel — a page of the engine's own
-output shows no placeholder box.
+The page is built in points and rasterised by the same renderer the reading uses; it consults no
+outside program. Text is drawn in the faces the document, the machine and the crate provide, chosen
+per shaped unit in the order `src/font/set.rs` states: the face the document embeds, the face it names
+or the metric substitute a suite draws that name with, a face the machine installs, a face the crate
+carries, and only then is the character named undrawable — so a run is placed where the glyphs that
+are drawn put it, and a machine's faces decide a character the crate's own cannot draw: the same
+document draws the same picture only under the same set of faces. A bullet or a mark is drawn as the
+shape it names, and a character no face in the set can draw is named through the answer's
+unsupported-character channel — a page of the engine's own output shows no placeholder box.
+
+The font layer beneath the page view is the engine's own and the only source of a glyph: a face
+comes from the document, from the machine or from the crate, and no platform text stack is
+consulted. For the Office families it resolves a face a document names but does not embed through
+the document's own theme, so a deck whose runs state no face is drawn in the face its master names;
+a PDF page is drawn by hayro from the program the file states, the file's own font dictionaries
+read first (`src/font/pdf/`), so a name the renderer would take for a standard face is redirected to
+the resolver, a simple font's standard-face question is traced back to the name the file states, and
+a composite font is drawn one character at a time — each character its own map states is resolved by
+the one face order above, the page is drawn once per face those choices need, and the passes make one
+picture. A code whose map states several characters is a ligature: the face whose own layout forms
+them into one glyph draws it, and where none does the characters are named — and where a face places
+every character but would draw them as several, the page's losses say one position holds one glyph.
+Several of a font's codes that reach one index can carry only one glyph there, which a viewer shows at
+every one of their positions: the index is drawn from the fullest statement the chosen face can form
+into one glyph, in an order that does not depend on the order the page draws the codes in, and nothing
+at the index is named undrawn — where the glyph stands for other statements, the document's notes say
+so. The same code drawn twice is drawn at every position and charged the page's bound once; a code
+whose map states no character records no statement, but its index is still one the page reaches, so a
+program's composite components start past it. A page's survey spends `render.items_max_per_page` on
+reading its codes — one for each composite font it reads, one for each distinct code it reads and one
+for each character a statement retains past its first — and its face choice spends the same number
+again on its own: one for each face it tests and one for each scan of the set a font's names cost. The
+two are separate spends of one stated number, never one budget covering both, and the page draws in at
+most `render.faces_per_page_max` faces. A character either bound leaves out is named. A font the
+record's bound cut short draws nothing at all and is named as this reader's limit rather than as a map
+that states nothing, with every character it stated named, and so is a composite font the page's bound
+leaves out. A pass states the face's own glyph at the index the renderer falls back to for each code it
+owns and nothing at every other index, so a code it does not own, and a code the file's own map states
+no character for, draws nothing whatever form the face's program is in — unless the font's map states
+no character for any of the codes its pages draw, when its codes are the glyph numbers of the face the
+file names and that face draws them. The programs one page states are bounded by
+`render.program_glyphs_max`, one glyph per index and one more for each composite component: a font
+whose program does not fit is named with the face it was to be drawn in
+(`render_face_program_beyond_bound`), and a face whose outlines cannot be stated in a program at all
+is named with the font it leaves out (`render_face_program_unstatable`). Both are per program,
+because one font's text can be split across faces and the program that fits draws the rest; the
+programs past the names one report line prints are counted, with the fonts they belong to
+(`render_programs_more`).
+
+Two composite fonts the file states under one name are each given a name of their own, so neither map
+is lost to the other. Every face the file states is named — absent, damaged, unmappable, out of reach,
+stating a map that states no character for the codes its pages draw, or cut short by the page's own
+bound — and so is every character the face that drew it drew as its missing glyph or as an empty
+outline, rather than either being passed over in silence. What a produced PDF states about a font is
+`PARSER.md` §7; the bounds the layer enforces, and the order it chooses a face in, are
+`VOCABULARY.md`'s and `src/font/set.rs`'s module doc.
 
 The report of what was not drawn obeys one rule, stated once in `src/render/mod.rs`.
 
@@ -251,8 +309,8 @@ file fails rather than passing quietly, and a shape both sides refuse is a case 
 The nine PDF operations are carried out end to end — `pdf_merge` and `pdf_split` build a fresh
 document out of the pages, `pdf_rotate`, `pdf_crop` and `pdf_resize` change what the pages they name
 show and keep everything else the file holds, `pdf_text`, `pdf_image` and `pdf_form_fill` draw text,
-a placed picture or a filled form into the pages they name, with one embedded general-text font
-subset to the glyphs the call draws, and `create` makes a new PDF from one ordered content list — one
+a placed picture or a filled form into the pages they name, with one subset per face the text was
+shaped in and the glyphs that call draws, and `create` makes a new PDF from one ordered content list — one
 page per picture when the list is pictures alone, a text column otherwise — or a PowerPoint deck from
 the same kind of list, laid out down a slide's flow and written through the pinned presentation
 library's own serialiser, or a workbook made from one list of sheets, each with its name, rows and
@@ -294,7 +352,10 @@ lockfile and build script are gone, so the provenance hash that covered them no 
 gate copies the product's reader sources rather than linking them, so nothing in this workspace can
 rewrite the product's.
 
-The crate's own asset directory holds four things: the face; `pptx-create/` — the parts a created
+The crate's own asset directory holds six things: the writer's face; `fonts/` — the faces the engine
+carries beside it, so that a machine with no fonts of its own still draws the scripts a document most
+often needs (see below); `linebreak/` — the line-start and line-end prohibitions the breaker applies,
+read as data; `pptx-create/` — the parts a created
 deck does not vary in, captured from the kit's own output before it retired and written exactly as
 captured; `docx-create/` — the same for a created Word document, plus the fragments its
 footnotes, numbering and content-types parts are built around; and `docx-layout/` — the pinned
@@ -309,6 +370,22 @@ ships under the MIT licence), and `docx-layout/LICENSE` for the `docx` 9.12.0 ta
 Word parts captured in `docx-create/`, which the same library writes. `docx-create/` holds no licence
 file of its own, and `docx-layout/README.md` is where the pointer to the licence that covers it
 lives. The `docx` tables' provenance and unresolved licence question are that README's too.
+
+The carried faces, and what they are for. `assets/NotoSans-Regular.ttf` is the writer's own face and
+draws Latin, Greek and Cyrillic; `assets/fonts/` holds one Noto Sans program each for Arabic, Hebrew,
+Armenian, Georgian, Devanagari, Thai and Ethiopic, and DejaVu Sans, which carries the symbols, the
+arrows and the check marks and a broad Latin, Greek and Cyrillic repertoire of its own. Each is
+embedded at build time and each ships with the licence that covers it (`NotoSans-LICENSE.txt` for the
+eight Noto programs, each stating its own copyright record, and `DejaVu-LICENSE.txt` for DejaVu's
+Bitstream Vera and Arev notices). The set is a floor, not a ceiling: it exists so that a machine with
+no fonts draws the scripts a document most often needs, and a face the machine installs outranks it
+for a character the machine's face can draw. What it does not carry is CJK, whose program alone is ten
+to sixteen megabytes — the package's size budget does not afford it — so those scripts come from the
+machine, and a script neither carried nor installed is named in the answer rather than drawn as boxes.
+The line-break prohibitions the breaker applies are data of their own, in `assets/linebreak/`, and the
+build identity digests them beside the programs because both are bytes the crate reads. A font program
+is an asset and not a sample document, and the `.gitattributes` rules that pin the captured-part
+directories are scoped to them alone so these programs keep their own bytes.
 
 The width data's provenance, exactly as established: the pinned package says its Arabic and
 supplementary width tables were generated from the proprietary application's own PDFs, and that its

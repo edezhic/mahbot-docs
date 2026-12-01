@@ -10,9 +10,18 @@ use std::path::{Path, PathBuf};
 use document_engine::operation::{Destination, Request, execute};
 use document_engine::reading::{self, Reading};
 use document_engine::render::{Rendered, RenderedPage, render};
+use document_engine::test_support::font::Builder;
 use document_engine::test_support::marks::sentence;
-use document_engine::test_support::{build, coverage, documents};
+use document_engine::test_support::{Faces, build, coverage, documents};
 use document_engine::vocabulary::{Producer, vocabulary};
+
+/// The set every test draws with: the faces the crate carries, so a test's picture is the same on
+/// every machine. A document that names a face the crate does not carry draws in a face it does, and
+/// the document's notes say which; a test that needs another face builds one and hands in a set of
+/// its own.
+fn faces() -> &'static Faces {
+    Faces::carried()
+}
 
 /// A temporary directory the test owns.
 fn scratch() -> tempfile::TempDir {
@@ -28,7 +37,7 @@ fn write(directory: &Path, name: &str, bytes: &[u8]) -> PathBuf {
 
 /// Render one document, requiring its pages.
 fn pages(path: &Path, name: &str) -> (document_engine::vocabulary::Family, Vec<RenderedPage>) {
-    match render(path, name) {
+    match render(path, name, faces()) {
         Rendered::Pages { family, pages, .. } => (family, pages),
         Rendered::Refused(failure) => {
             panic!(
@@ -89,7 +98,7 @@ fn words(line: &str) -> Vec<String> {
 
 /// The refusal of one document, requiring one.
 fn refusal(path: &Path, name: &str) -> (String, String) {
-    match render(path, name) {
+    match render(path, name, faces()) {
         Rendered::Refused(failure) => (failure.class, failure.reason),
         Rendered::Pages { pages, .. } => {
             panic!(
@@ -377,45 +386,6 @@ fn a_table_border_is_drawn_in_the_colour_it_states() {
 }
 
 #[test]
-fn a_character_the_carried_face_lacks_is_named_and_a_bullet_is_drawn() {
-    // A bullet is drawn as the circle it names, so it is not a gap; a character outside the face's
-    // repertoire is named through the answer's unsupported channel rather than drawn as a blank box.
-    let directory = scratch();
-    let body = format!(
-        concat!(
-            r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>"#,
-            r"<w:p><w:r><w:t>{} bullet</w:t></w:r></w:p>",
-            r"<w:p><w:r><w:t>an arrow {} and a check {}</w:t></w:r></w:p>",
-            r#"<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr>"#,
-            r"</w:body></w:document>",
-        ),
-        '\u{25CF}', '\u{2192}', '\u{2713}',
-    );
-    let bytes = zip_parts(&[("word/document.xml", body.as_bytes())]);
-    let path = write(directory.path(), "characters.docx", &bytes);
-    match render(&path, "characters.docx") {
-        Rendered::Pages {
-            pages, unsupported, ..
-        } => {
-            assert_eq!(
-                unsupported,
-                vec!["\u{2192}".to_string(), "\u{2713}".to_string()]
-            );
-            let lines: Vec<&str> = pages
-                .iter()
-                .flat_map(|page| page.lines.iter())
-                .map(|line| line.text.as_str())
-                .collect();
-            assert!(
-                lines.iter().any(|line| line.contains("bullet")),
-                "{lines:?}"
-            );
-        }
-        Rendered::Refused(failure) => panic!("refused {}: {}", failure.class, failure.reason),
-    }
-}
-
-#[test]
 fn every_document_the_engine_wrote_renders_without_a_blank_box() {
     // The corpus documents whose render is a refusal rather than pages. The list is reviewed here
     // rather than read from the corpus: no corpus document declares that its own render is a
@@ -447,7 +417,7 @@ fn every_document_the_engine_wrote_renders_without_a_blank_box() {
             continue;
         }
         let path = write(directory.path(), document.name, &(document.build)());
-        let unsupported = match render(&path, document.name) {
+        let unsupported = match render(&path, document.name, faces()) {
             Rendered::Pages { unsupported, .. } => unsupported,
             // A refusal is collected and compared with the stated list below, so a document the
             // renderer refuses is never skipped in silence.
@@ -708,7 +678,7 @@ fn a_document_with_a_chart_renders_and_names_the_gap() {
         "chart.docx",
         &(documents::CHART_DOCX.build)(),
     );
-    let Rendered::Pages { unshown, .. } = render(&path, "chart.docx") else {
+    let Rendered::Pages { unshown, .. } = render(&path, "chart.docx", faces()) else {
         panic!("chart.docx renders");
     };
     // A chart is a part of the package, so its loss is the document's: one sentence however many
@@ -730,7 +700,7 @@ fn a_workbook_names_its_embedded_object_once_and_its_frames_on_their_page() {
         "media.xlsx",
         &(documents::MEDIA_XLSX.build)(),
     );
-    let Rendered::Pages { pages, unshown, .. } = render(&path, "media.xlsx") else {
+    let Rendered::Pages { pages, unshown, .. } = render(&path, "media.xlsx", faces()) else {
         panic!("media.xlsx renders");
     };
     let document: Vec<&str> = unshown.iter().map(String::as_str).collect();
@@ -767,7 +737,7 @@ fn a_workbook_of_empty_sheets_still_draws_its_pages_and_names_what_it_left_out()
         "many-sheets.xlsx",
         &(documents::MANY_SHEETS_XLSX.build)(),
     );
-    let Rendered::Pages { pages, unshown, .. } = render(&path, "many-sheets.xlsx") else {
+    let Rendered::Pages { pages, unshown, .. } = render(&path, "many-sheets.xlsx", faces()) else {
         panic!("many-sheets.xlsx renders");
     };
     assert_eq!(
@@ -865,7 +835,7 @@ fn a_workbook_formula_is_named_not_drawn() {
         },
     };
     let path = execute(&edit).outputs.first().expect("one file").clone();
-    match render(&path, "book-2.xlsx") {
+    match render(&path, "book-2.xlsx", faces()) {
         Rendered::Pages { pages, notes, .. } => {
             let named: Vec<&str> = pages
                 .iter()
@@ -957,7 +927,7 @@ fn a_computed_page_count_is_stopped_at_the_bound() {
     );
     let bytes = zip_parts(&[("word/document.xml", body.as_bytes())]);
     let path = write(directory.path(), "breaks.docx", &bytes);
-    match render(&path, "breaks.docx") {
+    match render(&path, "breaks.docx", faces()) {
         Rendered::Pages { pages, unshown, .. } => {
             assert_eq!(pages.len(), bound);
             assert!(
@@ -976,6 +946,50 @@ fn a_computed_page_count_is_stopped_at_the_bound() {
         }
         Rendered::Refused(failure) => panic!("refused {}: {}", failure.class, failure.reason),
     }
+}
+
+#[test]
+fn a_page_past_the_picture_budget_is_still_named() {
+    // The picture budget is the document's, not the answer's: a page it leaves undrawn still has its
+    // characters named, because a character nothing can draw is a fact about the document. The last
+    // page of this file draws a Han character the carried set cannot draw, and the budget has been
+    // spent by the blank pages before it — the naming must reach it all the same, and the programs a
+    // picture would need are not built for a page that will not have one.
+    let side = vocabulary().reading.raster_long_side_px;
+    // A square page as wide as the raster's long side renders one pixel per point, so one page's
+    // raster is that whole square and this many of them spend the document's picture budget.
+    let raster = u64::from(side).pow(2) * 4;
+    let fit = usize::try_from(vocabulary().render.picture_bytes_max / raster)
+        .expect("a page count this machine can hold");
+    assert!(
+        fit > 1,
+        "the budget affords more than one page of {raster} bytes"
+    );
+    let directory = scratch();
+    let path = write(
+        directory.path(),
+        "later.pdf",
+        &pdf_pages_then_a_composite_font(fit, side),
+    );
+    let Rendered::Pages {
+        pages, unsupported, ..
+    } = render(&path, "later.pdf", faces())
+    else {
+        panic!("the file renders");
+    };
+    assert_eq!(pages.len(), fit + 1, "every page the file states");
+    assert!(
+        pages[0].picture.is_some(),
+        "the budget affords the pages before it"
+    );
+    assert!(
+        pages[fit].picture.is_none(),
+        "and leaves the last one undrawn"
+    );
+    assert!(
+        unsupported.iter().any(|character| character == "\u{4E2D}"),
+        "the undrawn page's character is named all the same: {unsupported:?}"
+    );
 }
 
 #[test]
@@ -1107,7 +1121,7 @@ fn render_parts(
         documents::document(name).unwrap_or_else(|| panic!("`{name}` is not a corpus document"));
     let path = write(directory.path(), name, &(document.build)());
     let (mut reports, mut notes, mut sources) = (Vec::new(), Vec::new(), Vec::new());
-    match render(&path, name) {
+    match render(&path, name, faces()) {
         Rendered::Pages {
             pages,
             unshown,
@@ -1133,12 +1147,21 @@ fn render_parts(
 /// losses: the report of what was not drawn holds losses only, and its name is its contract. The list
 /// is kept by hand, so the test below also checks the other direction — every line a corpus render
 /// puts in its notes is one of these — and a new mark of this kind therefore cannot slip in unlisted.
-const NOTES: [&str; 13] = [
+const NOTES: [&str; 22] = [
     "render_anchor_unresolved",
     "render_columns",
+    "render_face_absent",
     "render_face_default",
+    "render_face_no_outline",
+    "render_face_script",
     "render_face_substituted",
+    "render_face_synthetic_bold",
+    "render_face_synthetic_italic",
+    "render_face_unshaped",
+    "render_face_untrusted",
+    "render_faces_cut_short",
     "render_justified",
+    "render_line_face",
     "render_margins_refused",
     "render_page_size_ignored",
     "render_paper_unknown",
@@ -1265,6 +1288,61 @@ fn pdf_with_pages(count: usize, width: f32, height: f32) -> Vec<u8> {
     let mut bytes = Vec::new();
     document.save_to(&mut bytes).expect("a written PDF");
     bytes
+}
+
+/// A PDF of `count` blank square pages of `side` points and one more drawing a composite font the
+/// file does not embed, whose one code states a character no face the crate carries draws.
+///
+/// The blank pages are the picture budget's own: enough of them spend the document's budget before
+/// the page that draws text.
+fn pdf_pages_then_a_composite_font(count: usize, side: u32) -> Vec<u8> {
+    let mut pdf = build::PdfObjects::default();
+    let content = pdf.stream("", b"BT /F1 24 Tf 1 0 0 1 72 700 Tm <0001> Tj ET");
+    let map = pdf.stream(
+        "",
+        b"begincmap\n\
+          1 begincodespacerange <0000> <FFFF> endcodespacerange\n\
+          1 beginbfchar <0001> <4E2D> endbfchar\n\
+          endcmap",
+    );
+    let descriptor = pdf.reserve();
+    let descendant = pdf.push(format!(
+        "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /FixtureLater /CIDSystemInfo \
+         << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor {descriptor} \
+         /DW 1000 >>"
+    ));
+    let font = pdf.push(format!(
+        "<< /Type /Font /Subtype /Type0 /BaseFont /FixtureLater /Encoding /Identity-H \
+         /DescendantFonts [{descendant}] /ToUnicode {map} >>"
+    ));
+    pdf.set(
+        &descriptor,
+        "<< /Type /FontDescriptor /FontName /FixtureLater /Flags 4 /FontBBox [0 0 1000 1000] \
+         /ItalicAngle 0 /Ascent 880 /Descent -120 /CapHeight 700 /StemV 80 >>",
+    );
+    let pages = pdf.reserve();
+    let media = format!("[0 0 {side} {side}]");
+    let mut kids: Vec<String> = (0..count)
+        .map(|_| {
+            pdf.push(format!(
+                "<< /Type /Page /Parent {pages} /MediaBox {media} >>"
+            ))
+        })
+        .collect();
+    kids.push(pdf.push(format!(
+        "<< /Type /Page /Parent {pages} /MediaBox {media} /Resources << /Font << /F1 {font} >> >> \
+         /Contents {content} >>"
+    )));
+    pdf.set(
+        &pages,
+        format!(
+            "<< /Type /Pages /Kids [{}] /Count {} >>",
+            kids.join(" "),
+            kids.len()
+        ),
+    );
+    let catalog = pdf.push(format!("<< /Type /Catalog /Pages {pages} >>"));
+    pdf.finish(&catalog, "")
 }
 
 /// A one-sheet workbook whose worksheet part is `sheet`, for a hand-built document.
@@ -1398,7 +1476,7 @@ fn every_word_a_document_holds_is_drawn_or_named() {
             unshown,
             notes,
             ..
-        } = render(&path, document.name)
+        } = render(&path, document.name, faces())
         else {
             let held = content_words(&text, &std::collections::BTreeSet::new());
             if held.is_empty() {
@@ -1461,7 +1539,19 @@ fn every_word_a_document_holds_is_drawn_or_named() {
             .flat_map(|line| tokens(&line.text))
             .chain(reported.iter().cloned())
             .collect();
-        let missing: Vec<&String> = held.iter().filter(|word| !drawn.contains(*word)).collect();
+        // A word may be broken between two lines — a Chinese sentence has no spaces in it, so a
+        // line breaks inside a word — and the page then draws it as the two pieces of one run. The
+        // page's own text is read as that run, so a word that is split is still a word the page
+        // holds, while a word the page dropped is in neither the tokens nor the text.
+        let text_of_pages: String = pages
+            .iter()
+            .flat_map(|page| page.lines.iter())
+            .map(|line| line.text.as_str())
+            .collect();
+        let missing: Vec<&String> = held
+            .iter()
+            .filter(|word| !drawn.contains(*word) && !text_of_pages.contains(word.as_str()))
+            .collect();
         assert!(
             missing.is_empty(),
             "{}: the reading gives {missing:?}, which no page draws and no line of either report \
@@ -1847,4 +1937,2517 @@ fn date_line(line: &str) -> bool {
 /// Whether a word is a four-digit year.
 fn year(word: &str) -> bool {
     word.len() == 4 && word.chars().all(|character| character.is_ascii_digit())
+}
+
+// ── the faces a page draws with ──────────────────────────────────────────────────────────────
+//
+// The rule these prove is stated in `render`'s module doc: a page draws each run in the face the
+// document embeds for it, else the face it names for that script, else a face the machine has, else
+// one the crate carries; the face's own layout shapes the run; the paragraph's direction orders it;
+// and the answer names the faces it drew and the characters nothing could draw. Every fixture below
+// is generated in code — a face a document needs is built by `test_support::font::Builder` and
+// embedded in the package — so these numbers are the same on every machine.
+
+use document_engine::test_support::font::{SQUARE_OUTLINE, TALL_OUTLINE, composite};
+
+/// Where the ink on a page is: the columns and rows holding a pixel no channel leaves white, as
+/// `(left, top, right, bottom)`, right and bottom exclusive. `None` for a page with no ink at all.
+///
+/// A page's picture is what a person sees, so a test that claims a script was drawn asks this rather
+/// than the placed lines: a line the layout states and the page does not draw is exactly the defect
+/// the page view exists to rule out.
+fn ink(picture: &document_engine::reading::Picture) -> Option<(u32, u32, u32, u32)> {
+    let (mut left, mut top) = (u32::MAX, u32::MAX);
+    let (mut right, mut bottom) = (0, 0);
+    for index in 0..picture.rgba.as_chunks::<4>().0.len() {
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "a pixel index inside a page picture"
+        )]
+        let (x, y) = (
+            (index as u32) % picture.width,
+            (index as u32) / picture.width,
+        );
+        if !marked(picture, x, y) {
+            continue;
+        }
+        left = left.min(x);
+        top = top.min(y);
+        right = right.max(x + 1);
+        bottom = bottom.max(y + 1);
+    }
+    (left != u32::MAX).then_some((left, top, right, bottom))
+}
+
+/// The columns of a picture whose pixels `carries`, each run of them as `(first, last)`: what a page
+/// drawing two characters at two places shows, and what a page drawing one of them does not.
+fn columns(
+    picture: &document_engine::reading::Picture,
+    carries: impl Fn(&[u8]) -> bool,
+) -> Vec<(u32, u32)> {
+    let mut seen = std::collections::BTreeSet::new();
+    for (index, pixel) in picture.rgba.as_chunks::<4>().0.iter().enumerate() {
+        if carries(pixel) {
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "a pixel index inside a page picture"
+            )]
+            let x = (index as u32) % picture.width;
+            seen.insert(x);
+        }
+    }
+    let mut runs: Vec<(u32, u32)> = Vec::new();
+    for x in seen {
+        match runs.last_mut() {
+            Some(last) if last.1 + 1 == x => last.1 = x,
+            _ => runs.push((x, x)),
+        }
+    }
+    runs
+}
+
+/// The columns of a picture that carry ink: what a page drawing two characters at two places shows.
+fn ink_columns(picture: &document_engine::reading::Picture) -> Vec<(u32, u32)> {
+    columns(picture, |pixel| {
+        pixel[0] < 200 || pixel[1] < 200 || pixel[2] < 200
+    })
+}
+
+/// How tall the ink one run of columns carries is: what the glyph drawn at one place reaches, so a
+/// test can say which glyph a page drew where.
+fn ink_height(picture: &document_engine::reading::Picture, (left, right): (u32, u32)) -> u32 {
+    let mut top = u32::MAX;
+    let mut bottom = 0;
+    for y in 0..picture.height {
+        for x in left..=right {
+            if marked(picture, x, y) {
+                top = top.min(y);
+                bottom = bottom.max(y + 1);
+            }
+        }
+    }
+    bottom.saturating_sub(top)
+}
+
+/// The columns of a picture that carry light pixels: the text of a page drawn white on a black
+/// ground, where the ground itself is every column.
+fn light_columns(picture: &document_engine::reading::Picture) -> Vec<(u32, u32)> {
+    columns(picture, |pixel| {
+        pixel[0] > 200 && pixel[1] > 200 && pixel[2] > 200
+    })
+}
+
+/// How many pixels of `picture` between `left` and `right` are light: the text of a page drawn white
+/// on a black ground.
+fn light_pixels(picture: &document_engine::reading::Picture, (left, right): (u32, u32)) -> usize {
+    let mut light = 0;
+    for y in 0..picture.height {
+        for x in left..=right {
+            let at = usize::try_from(y * picture.width + x).expect("a pixel index") * 4;
+            let pixel = &picture.rgba[at..at + 4];
+            if pixel[0] > 200 && pixel[1] > 200 && pixel[2] > 200 {
+                light += 1;
+            }
+        }
+    }
+    light
+}
+
+/// The ink's own height and width, for a test that compares two pictures of the same page rather
+/// than naming a pixel.
+fn ink_size(picture: &document_engine::reading::Picture) -> (u32, u32) {
+    let (left, top, right, bottom) = ink(picture).expect("the page carries ink");
+    (right - left, bottom - top)
+}
+
+/// The share of its own box the first line's ink fills: a face that draws squares filling an advance
+/// fills it, one that draws narrow bars spaced an advance apart does not, so the picture alone says
+/// which face drew the page.
+fn first_line_share(picture: &document_engine::reading::Picture) -> f64 {
+    let (left, top, right, bottom) = ink(picture).expect("the page carries ink");
+    let mut line = top;
+    while line < bottom && (left..right).any(|x| marked(picture, x, line)) {
+        line += 1;
+    }
+    let filled = (left..right)
+        .flat_map(|x| (top..line).map(move |y| (x, y)))
+        .filter(|&(x, y)| marked(picture, x, y))
+        .count();
+    let box_pixels = usize::try_from((right - left) * (line - top)).expect("a pixel count");
+    f64::from(u32::try_from(filled).expect("a pixel count")) / box_pixels as f64
+}
+
+/// Whether one pixel of a picture is ink rather than the white page.
+fn marked(picture: &document_engine::reading::Picture, x: u32, y: u32) -> bool {
+    let at = usize::try_from(y * picture.width + x).expect("a pixel index") * 4;
+    let pixel = &picture.rgba[at..at + 4];
+    pixel[0] < 200 || pixel[1] < 200 || pixel[2] < 200
+}
+
+/// The picture of one of the renderer's own documents, written and rendered in `directory`.
+fn word_picture(directory: &Path, name: &str) -> document_engine::reading::Picture {
+    word_render(directory, name).0
+}
+
+/// The same document's first page's picture, beside the families the answer says it was drawn in.
+fn word_render(directory: &Path, name: &str) -> (document_engine::reading::Picture, Vec<String>) {
+    let document = documents::render_documents()
+        .into_iter()
+        .find(|document| document.name == name)
+        .expect("a named document");
+    let path = write(directory, name, &(document.build)());
+    match render(&path, name, faces()) {
+        Rendered::Pages { pages, .. } => (
+            pages[0].picture.clone().expect("a picture"),
+            pages[0].faces.clone(),
+        ),
+        Rendered::Refused(failure) => {
+            panic!("{name}: refused {}: {}", failure.class, failure.reason)
+        }
+    }
+}
+
+/// The topmost inked row of the left and of the right half of the ink, for a test that states which
+/// glyph stands where: a taller glyph reaches a smaller row.
+fn ink_tops(picture: &document_engine::reading::Picture) -> ((u32, u32), (u32, u32)) {
+    let (left, top, right, bottom) = ink(picture).expect("the page carries ink");
+    let middle = u32::midpoint(left, right);
+    let mut halves = [(u32::MAX, u32::MAX), (u32::MAX, u32::MAX)];
+    for index in 0..picture.rgba.as_chunks::<4>().0.len() {
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "a pixel index inside a page picture"
+        )]
+        let (x, y) = (
+            (index as u32) % picture.width,
+            (index as u32) / picture.width,
+        );
+        if x < left || x >= right || y < top || y >= bottom || !marked(picture, x, y) {
+            continue;
+        }
+        let half = usize::from(x >= middle);
+        if y < halves[half].0 {
+            halves[half] = (y, x);
+        }
+    }
+    (halves[0], halves[1])
+}
+
+#[test]
+fn a_chinese_paragraph_draws_and_breaks_between_its_characters() {
+    // A Chinese sentence has no spaces in it, so a line can break only between its characters: the
+    // paragraph is drawn in the face the package embeds, and its second line starts one character
+    // after the first ends rather than at the column's right edge.
+    let directory = scratch();
+    let path = write(
+        directory.path(),
+        "chinese.docx",
+        &(documents::DOCX_CHINESE.build)(),
+    );
+    let Rendered::Pages {
+        pages,
+        unsupported,
+        notes,
+        ..
+    } = render(&path, "chinese.docx", faces())
+    else {
+        panic!("the document renders");
+    };
+    assert!(unsupported.is_empty(), "{unsupported:?}");
+    assert!(notes.is_empty(), "{notes:?}");
+    assert_eq!(pages.len(), 1);
+    assert_eq!(pages[0].faces, ["Fixture Han"]);
+    let lines = &pages[0].lines;
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert_eq!(
+        lines[0].text,
+        "中文段落需要在一行之内断开否则它会跑出页面边缘所以必须逐字断开中文段落需要在一行之内断开否则它会跑出页面边缘所以必须逐字断"
+    );
+    assert_eq!(
+        lines[1].text,
+        "开中文段落需要在一行之内断开否则它会跑出页面边缘所以必须逐字断开"
+    );
+    assert_eq!(lines[0].x_pt, 144.0);
+    assert_eq!(lines[1].x_pt, 144.0);
+    // A line's height is the height of the face its own text is drawn in, so a Chinese line is
+    // measured in the East Asian face the paragraph embeds rather than in the Latin one.
+    assert_eq!(lines[0].y_pt, 81.282_226_562_5);
+    assert_eq!(lines[1].y_pt, 92.922_851_562_5);
+    // And the page carries the ink the lines state: a Chinese page drawn in boxes, or drawn blank,
+    // is the defect this whole arm exists to rule out. The ink stands inside the column, and it is
+    // taller than one line because the sentence was broken rather than run off the page.
+    let picture = pages[0].picture.as_ref().expect("a picture");
+    let (left, top, right, bottom) = ink(picture).expect("a Chinese page carries ink");
+    let (width, height) = (right - left, bottom - top);
+    let page = picture.width;
+    assert!(
+        left > page / 8 && right < page - page / 8,
+        "the ink stands inside the column: {left}..{right} of {page}"
+    );
+    // One line of ten-point glyphs is about ten pixels of ink; two lines are a line's pitch apart, so
+    // ink this tall is the picture's own statement that the sentence was broken between characters.
+    assert!(
+        height > 25,
+        "the ink covers more than one line: {width} wide, {height} tall"
+    );
+}
+
+#[test]
+fn an_arabic_paragraph_is_drawn_from_its_right_edge() {
+    // The paragraph states `w:bidi`, so it runs right to left: its one line stands against the
+    // column's right edge and its words are the document's own — the first word is the rightmost on
+    // the page, and the answer states them in the order the document holds them.
+    let directory = scratch();
+    let path = write(
+        directory.path(),
+        "arabic.docx",
+        &(documents::DOCX_ARABIC.build)(),
+    );
+    let Rendered::Pages { pages, notes, .. } = render(&path, "arabic.docx", faces()) else {
+        panic!("the document renders");
+    };
+    assert_eq!(
+        notes,
+        ["the document names no face; its pages are drawn in Noto Sans Arabic"]
+    );
+    assert_eq!(pages[0].faces, ["Noto Sans Arabic"]);
+    assert_eq!(pages[0].lines.len(), 1);
+    let line = &pages[0].lines[0];
+    assert_eq!(line.text, "مرحبا بالعالم");
+    assert!(
+        (line.x_pt - 402.72).abs() < 0.01,
+        "the line stands against the right edge: {}",
+        line.x_pt
+    );
+    // The line's height is the Arabic face's own: the complex-script slot's face, not the Latin one.
+    assert!(
+        (line.y_pt - 85.74).abs() < 0.01,
+        "the line stands on the Arabic face's height: {}",
+        line.y_pt
+    );
+    // The picture states what the line only claims: the word is joined. The same letters in the same
+    // face's glyphs, drawn by a face with no joining table, are the measure — the two documents state
+    // the same text and the same advances, so only the shaping can differ.
+    let (joined_width, joined_height) =
+        ink_size(&word_picture(directory.path(), "arabic-word.docx"));
+    let (apart_width, _) = ink_size(&word_picture(directory.path(), "arabic-unjoined.docx"));
+    assert!(
+        joined_width < apart_width,
+        "the joined word is narrower than the same letters drawn apart: {joined_width} against \
+         {apart_width}"
+    );
+    assert!(
+        joined_height > joined_width / 4,
+        "the word is drawn at a readable size: {joined_width} wide, {joined_height} tall"
+    );
+}
+
+#[test]
+fn a_hebrew_paragraph_is_drawn_from_its_right_edge() {
+    // The paragraph states no direction of its own, so its first strong character's decides it: a
+    // Hebrew line is drawn from the column's right edge exactly as the stated one is.
+    let directory = scratch();
+    let path = write(
+        directory.path(),
+        "hebrew.docx",
+        &(documents::DOCX_HEBREW.build)(),
+    );
+    let Rendered::Pages { pages, notes, .. } = render(&path, "hebrew.docx", faces()) else {
+        panic!("the document renders");
+    };
+    assert_eq!(
+        notes,
+        ["the document names no face; its pages are drawn in Noto Sans Hebrew"]
+    );
+    assert_eq!(pages[0].faces, ["Noto Sans Hebrew"]);
+    let line = &pages[0].lines[0];
+    assert_eq!(line.text, "שלום עולם");
+    assert!(
+        (line.x_pt - 405.33).abs() < 0.01,
+        "the line stands against the right edge: {}",
+        line.x_pt
+    );
+    let (width, height) = ink_size(pages[0].picture.as_ref().expect("a picture"));
+    assert!(
+        width > 20 && height > 4,
+        "a Hebrew page carries ink: {width}x{height}"
+    );
+}
+
+#[test]
+fn a_mixed_direction_paragraph_keeps_the_latin_first_and_the_hebrew_after_it() {
+    // A left-to-right paragraph holding a Hebrew run: the Latin stands where the document puts it,
+    // the Hebrew run follows it, and the line reads the way the document wrote it.
+    let directory = scratch();
+    let path = write(
+        directory.path(),
+        "mixed-direction.docx",
+        &(documents::DOCX_MIXED_DIRECTION.build)(),
+    );
+    let Rendered::Pages { pages, .. } = render(&path, "mixed-direction.docx", faces()) else {
+        panic!("the document renders");
+    };
+    assert_eq!(pages[0].faces, ["Noto Sans", "Noto Sans Hebrew"]);
+    let line = &pages[0].lines[0];
+    assert_eq!(line.text, "abc \u{05D0}\u{05D1}\u{05D2} def");
+    assert_eq!(line.x_pt, 144.0);
+}
+
+#[test]
+fn a_devanagari_syllable_is_drawn_in_one_face() {
+    // A syllable is one unit of the shaper, so the face chosen for it draws all of it: the answer
+    // names one face, and the page holds no character nothing could draw.
+    let directory = scratch();
+    let path = write(
+        directory.path(),
+        "devanagari.docx",
+        &(documents::DOCX_DEVANAGARI.build)(),
+    );
+    let Rendered::Pages {
+        pages, unsupported, ..
+    } = render(&path, "devanagari.docx", faces())
+    else {
+        panic!("the document renders");
+    };
+    assert!(unsupported.is_empty(), "{unsupported:?}");
+    assert_eq!(pages[0].faces, ["Fixture Devanagari"]);
+    assert_eq!(pages[0].lines.len(), 1);
+    assert_eq!(pages[0].lines[0].text, "कि");
+    // The picture states the reordering the line cannot: the face draws the consonant twice the
+    // sign's height, and the shaper puts the pre-base sign first, so the taller ink stands on the
+    // right of the syllable.
+    let picture = pages[0].picture.as_ref().expect("a picture");
+    let (left_half, right_half) = ink_tops(picture);
+    assert!(
+        left_half.0 > right_half.0,
+        "the sign is drawn before its consonant: the left ink reaches {} and the right {}",
+        left_half.0,
+        right_half.0
+    );
+}
+
+#[test]
+fn a_thai_run_that_does_not_fit_is_named() {
+    // Thai states its word boundaries through a dictionary this engine has not, so a Thai word
+    // longer than its column is drawn as it stands and the page says once that it could not find
+    // them: the alternative is a line running off the page in silence.
+    let directory = scratch();
+    let path = write(
+        directory.path(),
+        "thai.docx",
+        &(documents::DOCX_THAI.build)(),
+    );
+    let Rendered::Pages { pages, .. } = render(&path, "thai.docx", faces()) else {
+        panic!("the document renders");
+    };
+    let named = vocabulary()
+        .marks
+        .format("render_script_unsegmented", &[("script", "Thai")]);
+    assert!(
+        pages.iter().any(|page| page.unshown.contains(&named)),
+        "the page names the script it could not segment: {:?}",
+        pages.iter().map(|page| &page.unshown).collect::<Vec<_>>()
+    );
+    assert_eq!(pages[0].faces, ["Fixture Thai"]);
+    // A Thai page drawn in boxes is the complaint this arm answers, so the ink is the claim.
+    let picture = pages[0].picture.as_ref().expect("a picture");
+    let (width, height) = ink_size(picture);
+    assert!(
+        width > 20 && height > 4,
+        "a Thai page carries ink: {width}x{height}"
+    );
+}
+
+#[test]
+fn a_combining_mark_is_drawn_in_the_cluster_of_its_base() {
+    // The mark belongs to the base it stands over: it is drawn in the base's cluster, at the
+    // position the face's own anchor states rather than where the pen has reached.
+    let directory = scratch();
+    let path = write(
+        directory.path(),
+        "combining-mark.docx",
+        &(documents::DOCX_COMBINING_MARK.build)(),
+    );
+    let Rendered::Pages {
+        pages, unsupported, ..
+    } = render(&path, "combining-mark.docx", faces())
+    else {
+        panic!("the document renders");
+    };
+    assert!(unsupported.is_empty(), "{unsupported:?}");
+    assert_eq!(pages[0].faces, ["Fixture Mark"]);
+    assert_eq!(pages[0].lines.len(), 1);
+    assert_eq!(pages[0].lines[0].text, "e\u{0301}");
+    // The same face without a mark table is the measure: a mark drawn at the pen's place stands
+    // beside its base and makes the ink wide and short, and one drawn at the face's anchor stands
+    // over it and makes the ink narrow and tall.
+    let anchored = ink_size(pages[0].picture.as_ref().expect("a picture"));
+    let unanchored = ink_size(&word_picture(
+        directory.path(),
+        "combining-mark-unanchored.docx",
+    ));
+    assert!(
+        anchored.0 < unanchored.0 && anchored.1 > unanchored.1,
+        "the anchored mark is drawn over its base: {anchored:?} against {unanchored:?}"
+    );
+}
+
+#[test]
+fn a_face_that_states_no_units_to_the_em_is_named_rather_than_dividing_by_it() {
+    // A face a document supplies states its own em, and an em outside the range a face may state is
+    // refused when the face is read: the answer says what about the face cannot be read, nothing on
+    // the page is drawn in it, and the text falls to a face that can draw it.
+    let directory = scratch();
+    let path = write(
+        directory.path(),
+        "zero-em.docx",
+        &(documents::DOCX_ZERO_EM.build)(),
+    );
+    let Rendered::Pages {
+        pages,
+        notes,
+        unsupported,
+        ..
+    } = render(&path, "zero-em.docx", faces())
+    else {
+        panic!("the document renders");
+    };
+    assert!(
+        notes.iter().any(|note| note.contains("Fixture Zero Em")
+            && note.contains("em outside the range a face may state")),
+        "{notes:?}"
+    );
+    assert!(
+        !notes.iter().any(|note| note.contains("engine_failed")),
+        "the engine's own sentence is printed, not its failure: {notes:?}"
+    );
+    // The face draws nothing, so the text falls to a face that can: what the document's own face
+    // cannot be read as is named, and the page is not drawn in it.
+    assert!(unsupported.is_empty(), "{unsupported:?}");
+    assert!(
+        pages
+            .iter()
+            .all(|page| !page.faces.iter().any(|face| face == "Fixture Zero Em")),
+        "{:?}",
+        pages.iter().map(|page| &page.faces).collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn a_document_carrying_its_own_face_draws_in_it_and_names_it() {
+    // The package embeds a face and states the key it obfuscated it with: the page draws in that
+    // face, and the answer names it — no substitution, no note, nothing named undrawable.
+    let directory = scratch();
+    let path = write(
+        directory.path(),
+        "embedded-face.docx",
+        &(documents::DOCX_EMBEDDED_FACE.build)(),
+    );
+    let Rendered::Pages {
+        pages,
+        notes,
+        unsupported,
+        ..
+    } = render(&path, "embedded-face.docx", faces())
+    else {
+        panic!("the document renders");
+    };
+    assert_eq!(pages[0].faces, ["Fixture Own"]);
+    assert_eq!(pages[0].lines[0].text, "Own face");
+    assert!(notes.is_empty(), "{notes:?}");
+    assert!(unsupported.is_empty(), "{unsupported:?}");
+    // The face the document carries is the face the page draws in, and the page carries its ink.
+    let (width, height) = ink_size(pages[0].picture.as_ref().expect("a picture"));
+    assert!(
+        width > 20 && height > 4,
+        "the embedded face draws: {width}x{height}"
+    );
+}
+
+#[test]
+fn a_cff_face_is_embedded_as_a_cff_program() {
+    // A CFF face's glyphs are charstrings: the page embeds them as a bare CFF program under
+    // `/FontFile3` rather than as a `glyf` table, and draws the run in the face the document states.
+    let directory = scratch();
+    let path = write(
+        directory.path(),
+        "cff-face.docx",
+        &(documents::DOCX_CFF_FACE.build)(),
+    );
+    let Rendered::Pages { pages, unshown, .. } = render(&path, "cff-face.docx", faces()) else {
+        panic!("the document renders");
+    };
+    assert_eq!(pages[0].faces, ["Fixture CFF"]);
+    assert_eq!(pages[0].lines[0].text, "Cff face");
+    assert!(unshown.is_empty(), "{unshown:?}");
+}
+
+#[test]
+fn every_character_a_carried_face_draws_is_drawn_by_a_set_that_holds_it() {
+    // The carried set is the same on every machine, so this answer is exact: its symbol face draws
+    // the bullet as the circle it names, the arrow and the check, its Thai face the Thai letter,
+    // its Devanagari face the Devanagari letter and its Ethiopic face the Ethiopic one, and nothing
+    // this document holds is left undrawn. The machine's set holds the carried faces after its own,
+    // so it draws at least what they draw and names nothing either.
+    let directory = scratch();
+    let body = format!(
+        concat!(
+            r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>"#,
+            r"<w:p><w:r><w:t>{} bullet</w:t></w:r></w:p>",
+            r"<w:p><w:r><w:t>an arrow {} and a check {}</w:t></w:r></w:p>",
+            r"<w:p><w:r><w:t>and Thai {}</w:t></w:r></w:p>",
+            r"<w:p><w:r><w:t>and Devanagari {} and Ethiopic {}</w:t></w:r></w:p>",
+            r#"<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr>"#,
+            r"</w:body></w:document>",
+        ),
+        '\u{25CF}', '\u{2192}', '\u{2713}', '\u{0E01}', '\u{0915}', '\u{1200}',
+    );
+    let bytes = zip_parts(&[("word/document.xml", body.as_bytes())]);
+    let path = write(directory.path(), "characters.docx", &bytes);
+    let Rendered::Pages {
+        pages, unsupported, ..
+    } = render(&path, "characters.docx", faces())
+    else {
+        panic!("the document renders");
+    };
+    assert!(
+        unsupported.is_empty(),
+        "every character is one the carried set draws: {unsupported:?}"
+    );
+    let lines: Vec<&str> = pages
+        .iter()
+        .flat_map(|page| page.lines.iter())
+        .map(|line| line.text.as_str())
+        .collect();
+    assert!(
+        lines.iter().any(|line| line.contains("bullet")),
+        "{lines:?}"
+    );
+
+    let Rendered::Pages {
+        unsupported: on_this_machine,
+        ..
+    } = render(&path, "characters.docx", Faces::system())
+    else {
+        panic!("the document renders");
+    };
+    assert!(
+        on_this_machine.is_empty(),
+        "the machine's set holds the carried faces, so it draws what they draw: {on_this_machine:?}"
+    );
+}
+
+#[test]
+fn a_character_no_available_face_draws_is_named_and_not_drawn() {
+    // The carried set carries no CJK face, so a Han character is one no face in it can draw: the
+    // answer is the same on every machine, which is what makes this exact. It is named through the
+    // answer's `unsupported` channel rather than drawn as a blank box, and the page draws no ink at
+    // all — the character is the page's only text, so its picture is bare paper.
+    let directory = scratch();
+    let body = format!(
+        concat!(
+            r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>"#,
+            r"<w:p><w:r><w:t>{}</w:t></w:r></w:p>",
+            r#"<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr>"#,
+            r"</w:body></w:document>",
+        ),
+        '\u{6771}',
+    );
+    let bytes = zip_parts(&[("word/document.xml", body.as_bytes())]);
+    let path = write(directory.path(), "undrawable.docx", &bytes);
+    let Rendered::Pages {
+        pages, unsupported, ..
+    } = render(&path, "undrawable.docx", faces())
+    else {
+        panic!("the document renders");
+    };
+    assert_eq!(
+        unsupported,
+        ["\u{6771}".to_string()],
+        "the one character no face draws is named, and named once"
+    );
+    let picture = pages[0].picture.as_ref().expect("a picture");
+    assert!(
+        picture.rgba.chunks(4).all(|pixel| pixel[0] >= 128),
+        "the page draws no ink for a character no face draws"
+    );
+}
+
+#[test]
+fn a_composite_font_inside_an_object_stream_is_named_and_never_passed_over() {
+    // The shape Word and Acrobat write: the font dictionary is compressed into an object stream, so
+    // its name cannot be replaced in the body. The file names a composite face it embeds no program
+    // for, and the answer says so on every machine — a page quietly drawn in a standard face because
+    // the name resembles one is the outcome this rules out.
+    let directory = scratch();
+    let path = write(
+        directory.path(),
+        "object-stream.pdf",
+        &build::pdf_object_stream_composite_font(),
+    );
+    // The carried set holds no Han face, so this half is the same on every machine: the face the file
+    // names is named absent, and the simple face it names and does not embed is named with it.
+    let Rendered::Pages { notes, .. } = render(&path, "object-stream.pdf", faces()) else {
+        panic!("the file renders");
+    };
+    assert!(
+        notes
+            .iter()
+            .any(|note| note.contains("NotoSansCJKsc-Regular")),
+        "the face the file names is named: {notes:?}"
+    );
+    assert!(
+        notes.iter().any(|note| note.contains("Baskerville")),
+        "a face the file names beside it is named too: {notes:?}"
+    );
+    // And no face the file never named: the renderer's own classification of an unknown simple font
+    // is its reading, not the file's statement, so the answer must not report a face called Helvetica
+    // that the document never mentions.
+    assert!(
+        !notes.iter().any(|note| note.contains("Helvetica")),
+        "no face the file does not name is reported: {notes:?}"
+    );
+    // The machine's own set holds Helvetica on most machines, and still nothing names it: a standard
+    // query is the renderer's classification of a simple font, never the file's statement, so no
+    // answer may turn one into a face the document named.
+    let Rendered::Pages { notes, .. } = render(&path, "object-stream.pdf", Faces::system()) else {
+        panic!("the file renders");
+    };
+    assert!(
+        !notes.iter().any(|note| note.contains("Helvetica")),
+        "no face the file does not name is reported: {notes:?}"
+    );
+    // A set that holds the face the file names draws the character in it: the name reached the
+    // resolver through a dictionary the file compressed, which is what the second path is for. A
+    // file whose name never reached it is drawn in the standard face its name resembles, and that
+    // substitution is named — so a note naming the composite face at all is what would prove it was
+    // not drawn in it.
+    let mut builder = Builder::new("NotoSansCJKsc-Regular")
+        .glyph(1, 250, &[])
+        .map(' ', 1);
+    builder = builder.glyph(2, 1000, &SQUARE_OUTLINE).map('\u{4E2D}', 2);
+    let held = Faces::of(vec![builder.build()]);
+    let Rendered::Pages {
+        pages,
+        notes,
+        unsupported,
+        ..
+    } = render(&path, "object-stream.pdf", &held)
+    else {
+        panic!("the file renders");
+    };
+    assert!(
+        !notes
+            .iter()
+            .any(|note| note.contains("NotoSansCJKsc-Regular")),
+        "the face the file names drew it, so nothing is substituted: {notes:?}"
+    );
+    assert!(
+        notes.iter().any(|note| note.contains("Baskerville")),
+        "the simple face the file names is still named after the file is written again: {notes:?}"
+    );
+    assert!(unsupported.is_empty(), "{unsupported:?}");
+    let picture = pages[0].picture.as_ref().expect("a picture");
+    assert!(
+        picture.rgba.chunks(4).any(|pixel| pixel[0] < 128),
+        "the page draws the character"
+    );
+    // And a character the face draws nothing for is named: the same face with an empty glyph for it
+    // draws no ink and says which character it could not draw.
+    let mut empty = Builder::new("NotoSansCJKsc-Regular")
+        .glyph(1, 250, &[])
+        .map(' ', 1);
+    empty = empty.glyph(2, 1000, &[]).map('\u{4E2D}', 2);
+    let blank = Faces::of(vec![empty.build()]);
+    let Rendered::Pages { unsupported, .. } = render(&path, "object-stream.pdf", &blank) else {
+        panic!("the file renders");
+    };
+    assert_eq!(
+        unsupported,
+        ["\u{4E2D}".to_string()],
+        "the character nothing drew is named, from the file's own map"
+    );
+}
+
+#[test]
+fn a_composite_face_the_file_maps_nothing_for_is_named_with_its_text() {
+    // The file states no character map, so its codes are glyph ids of the face it names and of no
+    // other: drawing them in any other face puts letters on the page the document never held. The
+    // answer names the face absent and says why the text cannot be drawn in its place.
+    let directory = scratch();
+    let path = write(
+        directory.path(),
+        "no-map.pdf",
+        &build::pdf_composite_font_without_a_map(),
+    );
+    let Rendered::Pages { notes, .. } = render(&path, "no-map.pdf", faces()) else {
+        panic!("the file renders");
+    };
+    assert!(
+        notes
+            .iter()
+            .any(|note| note.contains("SimSun") && note.contains("character map")),
+        "the face and its text are named: {notes:?}"
+    );
+    // A set that holds the very face the file names draws its own glyphs, so nothing is called
+    // unmappable: the codes were written for that face's glyph order.
+    let mut builder = Builder::new("SimSun").glyph(1, 1000, &SQUARE_OUTLINE);
+    builder = builder.map('\u{4E2D}', 1);
+    let held = Faces::of(vec![builder.build()]);
+    let Rendered::Pages { notes, .. } = render(&path, "no-map.pdf", &held) else {
+        panic!("the file renders");
+    };
+    assert!(
+        !notes.iter().any(|note| note.contains("character map")),
+        "the face the file names drew it, so its text is not called undrawable: {notes:?}"
+    );
+}
+
+#[test]
+fn more_unreadable_faces_than_one_report_names_are_counted_in_a_sentence() {
+    // A set whose face files cannot be read is a fact the answer states, and the list of them is
+    // capped like every other list of names: the rest is a sentence that states its own plural.
+    let directory = scratch();
+    let path = write(
+        directory.path(),
+        "plain.docx",
+        &(documents::DOCX_EDIT.build)(),
+    );
+    let broken = Faces::of(vec![
+        vec![0_u8; 64];
+        vocabulary().render.report_names_max + 1
+    ]);
+    let Rendered::Pages { notes, .. } = render(&path, "plain.docx", &broken) else {
+        panic!("the document renders");
+    };
+    assert!(
+        notes
+            .iter()
+            .any(|note| note == "1 more face could not be read"),
+        "the list is capped and the rest is counted: {notes:?}"
+    );
+}
+
+#[test]
+fn a_simple_face_the_file_names_and_the_set_holds_is_drawn_in_it() {
+    // The file states `/Baskerville` and embeds no program, so the renderer asks about it as a
+    // standard face; the flags it states are how that question is traced back to the font that asked
+    // it. The set's own Baskerville draws the text, and no sentence about a standard face standing in
+    // is printed, because none did.
+    let directory = scratch();
+    let path = write(
+        directory.path(),
+        "simple.pdf",
+        &build::pdf_simple_font_without_a_program(),
+    );
+    let mut builder = Builder::new("Baskerville");
+    for (number, character) in "Helo".chars().enumerate() {
+        let id = u16::try_from(number).expect("a glyph id") + 1;
+        builder = builder.glyph(id, 900, &SQUARE_OUTLINE).map(character, id);
+    }
+    let held = Faces::of(vec![builder.build()]);
+    let Rendered::Pages { pages, notes, .. } = render(&path, "simple.pdf", &held) else {
+        panic!("the file renders");
+    };
+    assert!(
+        ink(pages[0].picture.as_ref().expect("a picture")).is_some(),
+        "the page draws the text"
+    );
+    assert!(
+        !notes.iter().any(|note| note.contains("Baskerville")),
+        "the face the file names drew it: {notes:?}"
+    );
+    // A set that holds nothing for it says so, and the picture is the standard face's.
+    let Rendered::Pages { notes, .. } = render(&path, "simple.pdf", faces()) else {
+        panic!("the file renders");
+    };
+    assert!(
+        notes.iter().any(|note| note.contains("Baskerville")),
+        "a face the set holds nothing for is named: {notes:?}"
+    );
+}
+
+#[test]
+fn a_page_whose_codes_fall_back_to_the_last_index_is_bounded_work() {
+    // A pass states one glyph per index the renderer falls back to, so a code at the last index a
+    // program can state costs the page 65 535 glyphs however short its text is. Four of them are all
+    // `render.program_glyphs_max` affords, and the fifth font is named rather than drawn from a
+    // program that was cut short: the picture and the answer agree, and a page of such codes is
+    // bounded work rather than a program the size of the file.
+    let directory = scratch();
+    let path = write(
+        directory.path(),
+        "last.pdf",
+        &build::pdf_fonts_reaching_the_last_index(),
+    );
+    let fonts = build::fonts_at_the_last_index();
+    let mut builder = Builder::new("Fixture Last").glyph(1, 250, &[]).map(' ', 1);
+    builder = builder.glyph(2, 1000, &SQUARE_OUTLINE);
+    for index in 0..fonts {
+        builder = builder.map(build::character_at(index), 2);
+    }
+    let held = Faces::of(vec![builder.build()]);
+    let Rendered::Pages {
+        pages,
+        unsupported,
+        notes,
+        ..
+    } = render(&path, "last.pdf", &held)
+    else {
+        panic!("the file renders");
+    };
+    assert_eq!(
+        unsupported,
+        [build::character_at(fonts - 1).to_string()],
+        "the font past the page's glyph bound is named: {notes:?}"
+    );
+    assert!(
+        pages[0]
+            .unshown
+            .iter()
+            .any(|line| line.contains("program") && line.contains("glyphs")),
+        "and the page says its own program bound left that font out: {:?}",
+        pages[0].unshown
+    );
+    // The sentence states the budget the program actually failed against, not the page's total: the
+    // fonts that fit spent it, so the last one is left the remainder.
+    let left =
+        vocabulary().render.program_glyphs_max - (fonts - 1) * (usize::from(build::LAST_INDEX) + 1);
+    assert!(
+        pages[0]
+            .unshown
+            .iter()
+            .any(|line| line.contains(&format!("page has left ({left})"))),
+        "the remaining budget is stated, not the page's total: {:?}",
+        pages[0].unshown
+    );
+    assert_eq!(
+        ink_columns(pages[0].picture.as_ref().expect("a picture")).len(),
+        fonts - 1,
+        "and every font within it is drawn"
+    );
+}
+
+#[test]
+fn a_code_drawn_twice_is_drawn_twice() {
+    // The same code drawn twice is the same code drawn twice, not two characters reaching one index:
+    // the map states one character for it, so the index keeps that statement and the page draws it at
+    // every position. `font::pdf::draw`'s own test pins the record's half — the code is charged once
+    // and its statement is kept — and this one pins the picture: four positions, four blocks of ink.
+    let directory = scratch();
+    let path = write(
+        directory.path(),
+        "repeated.pdf",
+        &build::pdf_one_code_drawn_twice(),
+    );
+    let held = Faces::of(vec![
+        Builder::new("Fixture Han")
+            .glyph(1, 250, &[])
+            .map(' ', 1)
+            .glyph(2, 1000, &SQUARE_OUTLINE)
+            .map('A', 2)
+            .glyph(3, 1000, &TALL_OUTLINE)
+            .map('\u{4E2D}', 3)
+            .build(),
+    ]);
+    let Rendered::Pages {
+        pages, unsupported, ..
+    } = render(&path, "repeated.pdf", &held)
+    else {
+        panic!("the file renders");
+    };
+    assert!(
+        unsupported.is_empty(),
+        "a character drawn twice is drawn, not named: {unsupported:?}"
+    );
+    let picture = pages[0].picture.as_ref().expect("a picture");
+    let runs = ink_columns(picture);
+    assert_eq!(
+        runs.len(),
+        4,
+        "each code drew at both of its positions: {runs:?}"
+    );
+    // The first code states the square and the second the bar, so both positions of the first carry
+    // the square's ink and both of the second the bar's.
+    let (square, other) = (ink_height(picture, runs[0]), ink_height(picture, runs[1]));
+    assert_eq!(square, other, "both positions of one code draw one glyph");
+    let (bar, also) = (ink_height(picture, runs[2]), ink_height(picture, runs[3]));
+    assert_eq!(bar, also, "and so do both positions of the other");
+    assert!(
+        bar >= square + square / 2,
+        "the second code's glyph is the tall one: {bar} against {square}"
+    );
+}
+
+#[test]
+fn a_file_mapping_two_codes_to_one_glyph_draws_that_glyph_at_both() {
+    // A font whose own `/CIDToGIDMap` sends two CIDs to one glyph states one glyph for two
+    // characters, and a viewer shows it at every position the codes reach. The page draws the
+    // statement the chosen face forms at both positions and names nothing; two single characters are
+    // ordered by their own text, so the square `A` is the one drawn, not the tall `B`. A reader that
+    // named either would say the page lost text it drew.
+    let directory = scratch();
+    let path = write(
+        directory.path(),
+        "aliased.pdf",
+        &build::pdf_two_codes_one_glyph(),
+    );
+    let held = Faces::of(vec![
+        Builder::new("Fixture Aliased")
+            .glyph(1, 250, &[])
+            .map(' ', 1)
+            .glyph(2, 1000, &SQUARE_OUTLINE)
+            .map('A', 2)
+            .glyph(3, 1000, &TALL_OUTLINE)
+            .map('B', 3)
+            .build(),
+    ]);
+    let Rendered::Pages {
+        pages, unsupported, ..
+    } = render(&path, "aliased.pdf", &held)
+    else {
+        panic!("the file renders");
+    };
+    assert!(
+        unsupported.is_empty(),
+        "a glyph the file's map leads to is drawn, not named: {unsupported:?}"
+    );
+    let picture = pages[0].picture.as_ref().expect("a picture");
+    let runs = ink_columns(picture);
+    assert_eq!(
+        runs.len(),
+        3,
+        "all three codes carry ink, the shared glyph at the first two: {runs:?}"
+    );
+    let (first, second, own) = (
+        ink_height(picture, runs[0]),
+        ink_height(picture, runs[1]),
+        ink_height(picture, runs[2]),
+    );
+    assert_eq!(
+        first, second,
+        "the shared index draws one glyph at both positions"
+    );
+    assert!(
+        own >= second + second / 2,
+        "and it is the square the ordered statements put first, not the bar: {own} against {second}"
+    );
+}
+
+#[test]
+fn a_shared_glyph_is_the_same_picture_whatever_order_the_codes_come_in() {
+    // Two codes reach one glyph, and a viewer shows that glyph at both positions. The shape is the
+    // fullest statement the chosen face forms, decided the same way whatever order the page draws
+    // the codes in: the same file with its codes in the other order draws one picture, and nothing at
+    // the index is named undrawn.
+    let directory = scratch();
+    let one = write(
+        directory.path(),
+        "ab.pdf",
+        &build::pdf_codes_sharing_one_glyph(&[1, 2], &[Some("A"), Some("B")]),
+    );
+    let two = write(
+        directory.path(),
+        "ba.pdf",
+        &build::pdf_codes_sharing_one_glyph(&[2, 1], &[Some("B"), Some("A")]),
+    );
+    let held = Faces::of(vec![
+        Builder::new("Fixture Shared")
+            .glyph(1, 250, &[])
+            .map(' ', 1)
+            .glyph(2, 1000, &SQUARE_OUTLINE)
+            .map('A', 2)
+            .glyph(3, 1000, &TALL_OUTLINE)
+            .map('B', 3)
+            .build(),
+    ]);
+    let Rendered::Pages {
+        pages,
+        unsupported,
+        notes,
+        ..
+    } = render(&one, "ab.pdf", &held)
+    else {
+        panic!("the file renders");
+    };
+    let Rendered::Pages {
+        pages: other,
+        unsupported: also,
+        ..
+    } = render(&two, "ba.pdf", &held)
+    else {
+        panic!("the file renders");
+    };
+    assert!(
+        unsupported.is_empty() && also.is_empty(),
+        "nothing at a shared index is named: {unsupported:?} {also:?}"
+    );
+    assert_eq!(
+        pages[0].picture.as_ref().expect("a picture").rgba,
+        other[0].picture.as_ref().expect("a picture").rgba,
+        "the order the codes are drawn in does not change the picture"
+    );
+    let picture = pages[0].picture.as_ref().expect("a picture");
+    let runs = ink_columns(picture);
+    assert_eq!(
+        runs.len(),
+        2,
+        "the glyph is shown at both positions: {runs:?}"
+    );
+    assert_eq!(
+        ink_height(picture, runs[0]),
+        ink_height(picture, runs[1]),
+        "one glyph at both"
+    );
+    assert!(
+        notes.iter().any(|note| note.contains("one glyph")),
+        "the answer says the one glyph stands for both statements: {notes:?}"
+    );
+}
+
+#[test]
+fn a_prefix_and_a_sequence_reaching_one_glyph_draw_the_sequence_either_way() {
+    // A code stating `f` beside one stating `fi` reaches one glyph. The shape is the ligature a person
+    // looking at the file would see — the fullest statement the face forms — in either draw order,
+    // not a letter for one order and a ligature for the other.
+    let directory = scratch();
+    let one = write(
+        directory.path(),
+        "f-first.pdf",
+        &build::pdf_codes_sharing_one_glyph(&[1, 2], &[Some("f"), Some("fi")]),
+    );
+    let two = write(
+        directory.path(),
+        "fi-first.pdf",
+        &build::pdf_codes_sharing_one_glyph(&[2, 1], &[Some("fi"), Some("f")]),
+    );
+    let gsub = document_engine::test_support::layout::gsub(
+        *b"latn",
+        &[(b"liga", &[0])],
+        &[document_engine::test_support::layout::Lookup {
+            flag: 0,
+            subtables: vec![document_engine::test_support::layout::Subtable::Ligature {
+                glyphs: vec![2],
+                sets: vec![vec![(5, vec![3])]],
+            }],
+        }],
+    );
+    let held = Faces::of(vec![
+        Builder::new("Fixture Ligature")
+            .glyph(1, 250, &[])
+            .map(' ', 1)
+            .glyph(2, 500, &SQUARE_OUTLINE)
+            .map('f', 2)
+            .glyph(3, 500, &SQUARE_OUTLINE)
+            .map('i', 3)
+            .glyph(5, 1000, &TALL_OUTLINE)
+            .gsub(&gsub)
+            .build(),
+    ]);
+    let Rendered::Pages {
+        pages,
+        unsupported,
+        notes,
+        ..
+    } = render(&one, "f-first.pdf", &held)
+    else {
+        panic!("the file renders");
+    };
+    let Rendered::Pages {
+        pages: other,
+        unsupported: also,
+        ..
+    } = render(&two, "fi-first.pdf", &held)
+    else {
+        panic!("the file renders");
+    };
+    assert!(
+        unsupported.is_empty() && also.is_empty(),
+        "nothing at the index is named: {unsupported:?} {also:?}"
+    );
+    assert_eq!(
+        pages[0].picture.as_ref().expect("a picture").rgba,
+        other[0].picture.as_ref().expect("a picture").rgba,
+        "the order the codes are drawn in does not change the picture"
+    );
+    let picture = pages[0].picture.as_ref().expect("a picture");
+    let runs = ink_columns(picture);
+    assert_eq!(
+        runs.len(),
+        2,
+        "the ligature is shown at both positions: {runs:?}"
+    );
+    // The ligature's glyph is the tall bar: both positions are taller than the letters' squares.
+    for run in runs {
+        assert!(
+            ink_height(picture, run) >= 40,
+            "the ligature, not a letter, is drawn"
+        );
+    }
+    assert!(
+        notes.iter().any(|note| note.contains("f, fi")),
+        "the answer says one glyph stands for both statements: {notes:?}"
+    );
+}
+
+#[test]
+fn three_codes_reaching_one_glyph_draw_it_three_times() {
+    // Three codes reach one glyph. The page shows that glyph at all three positions and names no
+    // character the page shows: a reader that named the second and third would say the page lost text
+    // it drew.
+    let directory = scratch();
+    let path = write(
+        directory.path(),
+        "three.pdf",
+        &build::pdf_codes_sharing_one_glyph(&[1, 2, 3], &[Some("A"), Some("B"), Some("C")]),
+    );
+    let held = Faces::of(vec![
+        Builder::new("Fixture Shared")
+            .glyph(1, 250, &[])
+            .map(' ', 1)
+            .glyph(2, 1000, &SQUARE_OUTLINE)
+            .map('A', 2)
+            .glyph(3, 1000, &TALL_OUTLINE)
+            .map('B', 3)
+            .glyph(4, 1000, &SQUARE_OUTLINE)
+            .map('C', 4)
+            .build(),
+    ]);
+    let Rendered::Pages {
+        pages,
+        unsupported,
+        notes,
+        ..
+    } = render(&path, "three.pdf", &held)
+    else {
+        panic!("the file renders");
+    };
+    assert!(
+        unsupported.is_empty(),
+        "nothing the page shows is named: {unsupported:?}"
+    );
+    let picture = pages[0].picture.as_ref().expect("a picture");
+    let runs = ink_columns(picture);
+    assert_eq!(
+        runs.len(),
+        3,
+        "all three positions carry the glyph: {runs:?}"
+    );
+    let height = ink_height(picture, runs[0]);
+    for run in &runs[1..] {
+        assert_eq!(ink_height(picture, *run), height, "one glyph at all three");
+    }
+    assert!(
+        notes.iter().any(|note| note.contains("A, B, C")),
+        "the answer states the statements the one glyph stands for: {notes:?}"
+    );
+}
+
+#[test]
+fn a_code_the_map_states_nothing_for_draws_nothing_at_a_composites_component() {
+    // A silent code's index is still one the page reaches, so a program's composite components start
+    // past it. A reader that placed them past the last *stated* index would draw a piece of another
+    // glyph's outline where the file stated nothing, and the page would show ink at a position with no
+    // text.
+    let directory = scratch();
+    let path = write(
+        directory.path(),
+        "silent.pdf",
+        &build::pdf_silent_code_at_a_composite_glyph(),
+    );
+    let held = Faces::of(vec![
+        Builder::new("Fixture Silent")
+            .glyph(1, 250, &[])
+            .map(' ', 1)
+            .glyph(2, 500, &SQUARE_OUTLINE)
+            .glyph(3, 500, &SQUARE_OUTLINE)
+            .glyph(4, 1000, &composite(&[2, 3]))
+            .map('A', 4)
+            .build(),
+    ]);
+    let Rendered::Pages {
+        pages, unsupported, ..
+    } = render(&path, "silent.pdf", &held)
+    else {
+        panic!("the file renders");
+    };
+    assert!(unsupported.is_empty(), "nothing is named: {unsupported:?}");
+    let picture = pages[0].picture.as_ref().expect("a picture");
+    let runs = ink_columns(picture);
+    assert_eq!(
+        runs.len(),
+        1,
+        "the character draws once and the silent code draws nothing: {runs:?}"
+    );
+    // The stated character is at `x` 72 and the silent code at `x` 172: the ink is the first.
+    let scale = f64::from(picture.width) / 595.0;
+    assert!(
+        f64::from(runs[0].0) <= 72.0 * scale + 4.0,
+        "the ink is where the character was stated, not where the silent code stands"
+    );
+}
+
+#[test]
+fn a_map_is_not_lost_because_two_fonts_state_one_name() {
+    // A query carries a font's name alone, so two composite fonts stating one name are one font to
+    // the renderer unless each is given a name of its own. Each is, so each map is read from its own
+    // dictionary and each character is drawn in its own glyph: the square the first map states at
+    // `x` 72, the tall bar the second states at `x` 172. A reader that let the name stand would draw
+    // the first map's glyph at both positions, and the second run would be as wide and as short as
+    // the first.
+    let directory = scratch();
+    let path = write(
+        directory.path(),
+        "twins.pdf",
+        &build::pdf_two_fonts_one_name(),
+    );
+    let held = Faces::of(vec![
+        Builder::new("Fixture Han")
+            .glyph(1, 250, &[])
+            .map(' ', 1)
+            .glyph(2, 1000, &SQUARE_OUTLINE)
+            .map('\u{4E2D}', 2)
+            .glyph(3, 1000, &TALL_OUTLINE)
+            .map('\u{6587}', 3)
+            .build(),
+    ]);
+    let Rendered::Pages {
+        pages, unsupported, ..
+    } = render(&path, "twins.pdf", &held)
+    else {
+        panic!("the file renders");
+    };
+    assert!(
+        unsupported.is_empty(),
+        "both maps were read, so both characters are drawn"
+    );
+    let picture = pages[0].picture.as_ref().expect("a picture");
+    let runs = ink_columns(picture);
+    assert_eq!(runs.len(), 2, "one glyph at each of the two positions");
+    let (first_width, first_height) = (runs[0].1 - runs[0].0 + 1, ink_height(picture, runs[0]));
+    let (second_width, second_height) = (runs[1].1 - runs[1].0 + 1, ink_height(picture, runs[1]));
+    assert!(
+        first_width >= 3 * second_width,
+        "the first map's square is the wide one: {first_width} against {second_width}"
+    );
+    assert!(
+        second_height >= first_height + first_height / 2,
+        "and the second map's bar is the tall one: {second_height} against {first_height}"
+    );
+}
+
+#[test]
+fn a_map_draws_its_characters_whatever_order_it_states_them_in() {
+    // A legal map may state its Han range before its Latin labels or after them. The face is chosen
+    // for each character the page draws, so the order the map states its entries in cannot change
+    // which face draws what — the two files draw one picture and name nothing undrawn.
+    let directory = scratch();
+    let labels_first = build::pdf_map_stating_its_latin_before_its_chinese();
+    let han_first = build::pdf_map_stating_its_chinese_before_its_latin();
+    assert_ne!(
+        labels_first, han_first,
+        "the two files state different maps"
+    );
+    let one = write(directory.path(), "labels-first.pdf", &labels_first);
+    let two = write(directory.path(), "han-first.pdf", &han_first);
+    let held = Faces::of(vec![
+        Builder::new("Fixture Han")
+            .glyph(1, 250, &[])
+            .map(' ', 1)
+            .glyph(2, 1000, &SQUARE_OUTLINE)
+            .map('\u{4E01}', 2)
+            .glyph(3, 1000, &SQUARE_OUTLINE)
+            .map('\u{4E02}', 3)
+            .build(),
+        Builder::new("Fixture Latin")
+            .glyph(1, 250, &[])
+            .map(' ', 1)
+            .glyph(2, 600, &SQUARE_OUTLINE)
+            .map('!', 2)
+            .glyph(3, 600, &SQUARE_OUTLINE)
+            .map('"', 3)
+            .build(),
+    ]);
+    let Rendered::Pages {
+        pages, unsupported, ..
+    } = render(&one, "labels-first.pdf", &held)
+    else {
+        panic!("the file renders");
+    };
+    let Rendered::Pages {
+        pages: other,
+        unsupported: also,
+        ..
+    } = render(&two, "han-first.pdf", &held)
+    else {
+        panic!("the file renders");
+    };
+    assert!(unsupported.is_empty() && also.is_empty());
+    assert_eq!(
+        pages[0].picture.as_ref().expect("a picture").rgba,
+        other[0].picture.as_ref().expect("a picture").rgba,
+        "the order a map states its entries in does not change the picture"
+    );
+}
+
+#[test]
+fn a_space_a_composite_font_draws_is_not_a_glyph() {
+    // A space is a code like any other and states a character like any other, but the face draws
+    // nothing for it: the pass owns the index and states an empty glyph there, so the space leaves no
+    // ink. The advance the next glyph lands at is the file's own `/DW` — a CID font's widths are read
+    // from the file, not from the program a pass states — so the Han character lands where the file
+    // put it rather than at the text's origin.
+    let directory = scratch();
+    let path = write(
+        directory.path(),
+        "space.pdf",
+        &build::pdf_composite_with_a_space_code(),
+    );
+    let held = Faces::of(vec![
+        Builder::new("Fixture Han")
+            .glyph(1, 250, &[])
+            .map(' ', 1)
+            .glyph(2, 1000, &SQUARE_OUTLINE)
+            .map('\u{4E2D}', 2)
+            .build(),
+    ]);
+    let Rendered::Pages {
+        pages, unsupported, ..
+    } = render(&path, "space.pdf", &held)
+    else {
+        panic!("the file renders");
+    };
+    assert!(unsupported.is_empty(), "nothing is named: {unsupported:?}");
+    let picture = pages[0].picture.as_ref().expect("a picture");
+    let columns = ink_columns(picture);
+    assert_eq!(
+        columns.len(),
+        1,
+        "the space draws nothing and the Han character draws once: {columns:?}"
+    );
+    // The page states no `/W`, so the space's advance is the `/DW` of a thousand units: the Han
+    // character starts one em — twenty-four points at this size — past the text's origin.
+    let scale = f64::from(picture.height) / 841.89;
+    let expected = (72.0 + 24.0) * scale;
+    let left = f64::from(columns[0].0);
+    assert!(
+        (left - expected).abs() <= 2.0,
+        "the glyph lands where the file's own advance puts it: {left} against {expected}"
+    );
+}
+
+#[test]
+fn a_code_the_map_states_nothing_for_draws_nothing() {
+    // A code the file's map states no character for reaches no character map at all: the renderer
+    // draws the glyph at the code's own id. The pass places a blank there, so the picture shows the
+    // one letter the file stated rather than a second glyph it never stated — and there is no
+    // character to name, because the file stated none.
+    let directory = scratch();
+    let path = write(
+        directory.path(),
+        "unmapped-code.pdf",
+        &build::pdf_composite_with_a_code_its_map_states_nothing_for(),
+    );
+    let held = Faces::of(vec![
+        Builder::new("Fixture Latin")
+            .glyph(1, 250, &[])
+            .map(' ', 1)
+            .glyph(2, 600, &SQUARE_OUTLINE)
+            .map('A', 2)
+            .build(),
+    ]);
+    let Rendered::Pages {
+        pages, unsupported, ..
+    } = render(&path, "unmapped-code.pdf", &held)
+    else {
+        panic!("the file renders");
+    };
+    assert!(unsupported.is_empty(), "nothing is named: {unsupported:?}");
+    let columns = ink_columns(pages[0].picture.as_ref().expect("a picture"));
+    assert_eq!(
+        columns.len(),
+        1,
+        "the letter draws once and the code that states no character draws nothing: {columns:?}"
+    );
+}
+
+#[test]
+fn a_composite_font_drawn_in_a_cff_face_draws_one_character_at_a_time() {
+    // The same page and the same two scripts, with the outlines a CFF program keeps instead of a
+    // `glyf` one. The index a code falls back to is the renderer's own, not a name the program
+    // states, so a CFF face draws exactly the characters it owns: a pass that owns the letter draws
+    // the letter and nothing at the Han character's position.
+    let directory = scratch();
+    let path = write(
+        directory.path(),
+        "mixed-cff.pdf",
+        &build::pdf_mixed_script_composite(),
+    );
+    let latin = || {
+        Builder::new("Fixture Latin")
+            .glyph(1, 250, &[])
+            .map(' ', 1)
+            .glyph(2, 600, &SQUARE_OUTLINE)
+            .map('A', 2)
+            .build_cff()
+    };
+    let han = || {
+        Builder::new("Fixture Han")
+            .glyph(1, 250, &[])
+            .map(' ', 1)
+            .glyph(2, 1000, &SQUARE_OUTLINE)
+            .map('\u{4E2D}', 2)
+            .build_cff()
+    };
+    let Rendered::Pages {
+        pages, unsupported, ..
+    } = render(&path, "mixed-cff.pdf", &Faces::of(vec![latin(), han()]))
+    else {
+        panic!("the file renders");
+    };
+    assert!(
+        unsupported.is_empty(),
+        "both characters are drawn: {unsupported:?}"
+    );
+    let both = ink_columns(pages[0].picture.as_ref().expect("a picture"));
+    assert_eq!(both.len(), 2, "each character is drawn at its own position");
+    let Rendered::Pages {
+        pages: only_latin,
+        unsupported: named,
+        ..
+    } = render(&path, "mixed-cff.pdf", &Faces::of(vec![latin()]))
+    else {
+        panic!("the file renders");
+    };
+    assert_eq!(
+        named,
+        ["\u{4E2D}".to_string()],
+        "the Han character is named"
+    );
+    assert_eq!(
+        ink_columns(only_latin[0].picture.as_ref().expect("a picture")),
+        [both[0]],
+        "one CFF face draws the letter and nothing at the Han character's position"
+    );
+}
+
+#[test]
+fn a_code_that_states_two_characters_draws_the_glyph_its_face_forms_them_into() {
+    // A map entry stating two characters is a ligature or a sequence, not one glyph at the code's own
+    // number. The face that draws it is the one whose own layout forms the two into one glyph, and the
+    // page states that glyph at the code's index: the ink is the ligature's, and nothing is named.
+    let directory = scratch();
+    let path = write(
+        directory.path(),
+        "ligature.pdf",
+        &build::pdf_composite_font_stating_two_characters_for_one_code(),
+    );
+    // `f` and `i` form one glyph of their own, a bar taller than either of them.
+    let gsub = document_engine::test_support::layout::gsub(
+        *b"latn",
+        &[(b"liga", &[0])],
+        &[document_engine::test_support::layout::Lookup {
+            flag: 0,
+            subtables: vec![document_engine::test_support::layout::Subtable::Ligature {
+                glyphs: vec![2],
+                sets: vec![vec![(5, vec![3])]],
+            }],
+        }],
+    );
+    let held = Faces::of(vec![
+        Builder::new("Fixture Ligature")
+            .glyph(1, 250, &[])
+            .map(' ', 1)
+            .glyph(2, 500, &SQUARE_OUTLINE)
+            .map('f', 2)
+            .glyph(3, 500, &SQUARE_OUTLINE)
+            .map('i', 3)
+            .glyph(4, 600, &SQUARE_OUTLINE)
+            .map('A', 4)
+            .glyph(5, 800, &TALL_OUTLINE)
+            .gsub(&gsub)
+            .build(),
+    ]);
+    let Rendered::Pages {
+        pages, unsupported, ..
+    } = render(&path, "ligature.pdf", &held)
+    else {
+        panic!("the file renders");
+    };
+    assert!(
+        unsupported.is_empty(),
+        "the face forms the code's characters into one glyph, so they are drawn"
+    );
+    let picture = pages[0].picture.as_ref().expect("a picture");
+    let runs = ink_columns(picture);
+    assert_eq!(runs.len(), 2, "the ligature and the letter beside it");
+    let ligature = ink_height(picture, runs[0]);
+    let letter = ink_height(picture, runs[1]);
+    assert!(
+        ligature > letter,
+        "the first position carries the ligature's tall bar, not the square of `f`: \
+         {ligature} against {letter}"
+    );
+}
+
+#[test]
+fn a_code_that_states_two_characters_a_face_cannot_form_draws_nothing_and_is_named() {
+    // A face that draws `f` and `i` as two glyphs draws no glyph for the code: the page states
+    // nothing at its index and the answer names the characters, because a glyph the file never
+    // stated must not appear.
+    let directory = scratch();
+    let path = write(
+        directory.path(),
+        "ligature.pdf",
+        &build::pdf_composite_font_stating_two_characters_for_one_code(),
+    );
+    let held = Faces::of(vec![
+        Builder::new("Fixture Ligature")
+            .glyph(1, 250, &[])
+            .map(' ', 1)
+            .glyph(2, 500, &SQUARE_OUTLINE)
+            .map('f', 2)
+            .glyph(3, 500, &SQUARE_OUTLINE)
+            .map('i', 3)
+            .glyph(4, 600, &SQUARE_OUTLINE)
+            .map('A', 4)
+            .build(),
+    ]);
+    let Rendered::Pages {
+        pages, unsupported, ..
+    } = render(&path, "ligature.pdf", &held)
+    else {
+        panic!("the file renders");
+    };
+    assert_eq!(
+        unsupported,
+        ["f".to_string(), "i".to_string()],
+        "the characters the code states are named"
+    );
+    assert!(
+        pages[0]
+            .unshown
+            .iter()
+            .any(|line| line.contains("one glyph")),
+        "the page says one position holds one glyph: {:?}",
+        pages[0].unshown
+    );
+    assert_eq!(
+        ink_columns(pages[0].picture.as_ref().expect("a picture")).len(),
+        1,
+        "the code that states two characters draws nothing, and the one beside it draws its letter"
+    );
+}
+
+#[test]
+fn a_composite_fonts_characters_are_drawn_one_at_a_time() {
+    // One page, one composite font, two scripts: a Latin letter at the page's first position and a
+    // Han character at its second. The letter is drawn by the face the order reaches for Latin and
+    // the Han character by the face it reaches for Han, so a set holding both draws the whole page —
+    // and a set holding one of them draws that one's character and names the other, whose position
+    // stays blank: a character the answer names draws nothing where it was stated, whatever the page
+    // draws elsewhere.
+    let directory = scratch();
+    let path = write(
+        directory.path(),
+        "mixed.pdf",
+        &build::pdf_mixed_script_composite(),
+    );
+    let latin = || {
+        Builder::new("Fixture Latin")
+            .glyph(1, 250, &[])
+            .map(' ', 1)
+            .glyph(2, 600, &SQUARE_OUTLINE)
+            .map('A', 2)
+            .build()
+    };
+    let han = || {
+        Builder::new("Fixture Han")
+            .glyph(1, 250, &[])
+            .map(' ', 1)
+            .glyph(2, 1000, &SQUARE_OUTLINE)
+            .map('\u{4E2D}', 2)
+            .build()
+    };
+    let Rendered::Pages {
+        pages,
+        notes,
+        unsupported,
+        ..
+    } = render(&path, "mixed.pdf", &Faces::of(vec![latin(), han()]))
+    else {
+        panic!("the file renders");
+    };
+    assert!(
+        unsupported.is_empty(),
+        "both characters are drawn: {unsupported:?}"
+    );
+    assert!(
+        notes.iter().any(|note| note.contains("Fixture Latin"))
+            && notes.iter().any(|note| note.contains("Fixture Han")),
+        "each face that drew is named: {notes:?}"
+    );
+    let both = ink_columns(pages[0].picture.as_ref().expect("a picture"));
+    assert_eq!(both.len(), 2, "each character is drawn at its own position");
+    // The letter's face alone: the Han character is named, and the second position is blank.
+    let Rendered::Pages {
+        pages: only_latin,
+        unsupported: named,
+        ..
+    } = render(&path, "mixed.pdf", &Faces::of(vec![latin()]))
+    else {
+        panic!("the file renders");
+    };
+    assert_eq!(
+        named,
+        ["\u{4E2D}".to_string()],
+        "the Han character is named"
+    );
+    assert_eq!(
+        ink_columns(only_latin[0].picture.as_ref().expect("a picture")),
+        [both[0]],
+        "one face draws the letter and nothing at the Han character's position"
+    );
+    // The Han face alone: the letter is named, and the first position is blank.
+    let Rendered::Pages {
+        pages: only_han,
+        unsupported: named,
+        ..
+    } = render(&path, "mixed.pdf", &Faces::of(vec![han()]))
+    else {
+        panic!("the file renders");
+    };
+    assert_eq!(named, ["A".to_string()], "the letter is named");
+    assert_eq!(
+        ink_columns(only_han[0].picture.as_ref().expect("a picture")),
+        [both[1]],
+        "one face draws the Han character and nothing at the letter's position"
+    );
+}
+
+#[test]
+fn a_glyph_a_pass_draws_is_not_erased_by_the_ground_another_pass_lays_down() {
+    // White text on a black page, drawn in two passes. The pass that draws nothing at a character's
+    // position paints the black ground there, so a picture that kept the darker pixel of the two
+    // would draw the ground over the text. What a pass contributes is what it changed: its own ink,
+    // in the colour it was drawn.
+    let directory = scratch();
+    let path = write(
+        directory.path(),
+        "dark.pdf",
+        &build::pdf_mixed_script_composite_on_a_dark_page(),
+    );
+    let held = Faces::of(vec![
+        Builder::new("Fixture Latin")
+            .glyph(1, 250, &[])
+            .map(' ', 1)
+            .glyph(2, 600, &SQUARE_OUTLINE)
+            .map('A', 2)
+            .build(),
+        Builder::new("Fixture Han")
+            .glyph(1, 250, &[])
+            .map(' ', 1)
+            .glyph(2, 1000, &SQUARE_OUTLINE)
+            .map('\u{4E2D}', 2)
+            .build(),
+    ]);
+    let Rendered::Pages {
+        pages, unsupported, ..
+    } = render(&path, "dark.pdf", &held)
+    else {
+        panic!("the file renders");
+    };
+    assert!(unsupported.is_empty(), "{unsupported:?}");
+    let picture = pages[0].picture.as_ref().expect("a picture");
+    let columns = light_columns(picture);
+    assert_eq!(columns.len(), 2, "both characters are drawn: {columns:?}");
+    for run in columns {
+        assert!(
+            light_pixels(picture, run) > 0,
+            "the text at {run:?} is white, not the ground the other pass laid down"
+        );
+    }
+}
+
+#[test]
+fn a_page_draws_the_same_picture_whatever_its_map_states_beyond_it() {
+    // A page's picture is a fact about the characters it draws. A map that states a thousand
+    // characters the page never shows cannot change which face the page's own characters are drawn
+    // in, so the two files draw one picture — the face is chosen per character, never by what the
+    // map as a whole states.
+    let directory = scratch();
+    let plain = build::pdf_mixed_script_composite();
+    let wide = build::pdf_mixed_script_composite_with_a_wide_map();
+    assert_ne!(plain, wide, "the two files state different maps");
+    let page = write(directory.path(), "plain.pdf", &plain);
+    let narrow = write(directory.path(), "wide.pdf", &wide);
+    let held = Faces::of(vec![
+        Builder::new("Fixture Latin")
+            .glyph(1, 250, &[])
+            .map(' ', 1)
+            .glyph(2, 600, &SQUARE_OUTLINE)
+            .map('A', 2)
+            .build(),
+        Builder::new("Fixture Han")
+            .glyph(1, 250, &[])
+            .map(' ', 1)
+            .glyph(2, 1000, &SQUARE_OUTLINE)
+            .map('\u{4E2D}', 2)
+            .build(),
+    ]);
+    let Rendered::Pages {
+        pages, unsupported, ..
+    } = render(&page, "plain.pdf", &held)
+    else {
+        panic!("the file renders");
+    };
+    let Rendered::Pages {
+        pages: other,
+        unsupported: also,
+        ..
+    } = render(&narrow, "wide.pdf", &held)
+    else {
+        panic!("the file renders");
+    };
+    assert!(unsupported.is_empty() && also.is_empty());
+    assert_eq!(
+        pages[0].picture.as_ref().expect("a picture").rgba,
+        other[0].picture.as_ref().expect("a picture").rgba,
+        "the map states what the page does not draw, and the picture does not change"
+    );
+}
+
+#[test]
+fn a_pdf_the_engine_wrote_names_nothing_undrawn_for_the_text_it_drew() {
+    // The answer is a fact about the face that drew the glyph, and a PDF this engine writes embeds
+    // every face it drew with. So a character of such a file is never named as one nothing drew —
+    // under the carried set, under the machine's, and under a set that can draw none of it: the
+    // file's own program drew the text, and a set that could not draw a character of it must not make
+    // the answer say the file did not. The file's composite fonts are named after the face they
+    // carry, and the crate's own face is `NotoSans-Regular`: a name a renderer reads as a standard
+    // family's word, which is exactly the case the name rewrite exists for.
+    let directory = scratch();
+    let input = write(
+        directory.path(),
+        "input.pdf",
+        &(documents::BASIC_PDF.build)(),
+    );
+    // A face that places nothing the files draw: if the embedded programs were not recognised as the
+    // file's own, every character would be resolved in this one and named undrawn.
+    let blank = Faces::of(vec![
+        Builder::new("Fixture Blank")
+            .glyph(1, 250, &[])
+            .map(' ', 1)
+            .build(),
+    ]);
+    for (label, text) in [
+        ("latin", "Draft report"),
+        ("arabic", "مرحبا بالعالم"),
+        ("indic", "नमस्ते दुनिया"),
+    ] {
+        let outcome = execute(&Request {
+            operation: "pdf_text".to_string(),
+            values: serde_json::json!({ "input": input.to_string_lossy(), "text": text })
+                .as_object()
+                .expect("an object")
+                .clone(),
+            destination: Destination {
+                directory: directory.path().to_path_buf(),
+                base_name: label.to_string(),
+            },
+        });
+        assert_eq!(outcome.failure, None, "{label}: {outcome:?}");
+        let path = outcome.outputs.first().expect("one file").clone();
+        for (set, named) in [
+            (Faces::carried(), "the carried set"),
+            (Faces::system(), "the machine's set"),
+            (&blank, "a set that draws none of it"),
+        ] {
+            let Rendered::Pages { unsupported, .. } = render(&path, &format!("{label}.pdf"), set)
+            else {
+                panic!("{label}: the written file renders")
+            };
+            assert!(
+                unsupported.is_empty(),
+                "{label}: {named} named {unsupported:?} undrawn of text the file drew: {text:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_composite_face_the_set_does_not_hold_is_drawn_in_the_face_that_covers_its_characters() {
+    // The file names a composite face and states no character collection, but its own map says which
+    // characters its codes stand for: a face covering them draws the text, and the answer names the
+    // substitution. A set holding no such face names the character rather than drawing the renderer's
+    // fallback letters in its place.
+    let directory = scratch();
+    let path = write(
+        directory.path(),
+        "cjk.pdf",
+        &build::pdf_object_stream_composite_font(),
+    );
+    let mut builder = Builder::new("Fixture Han").glyph(1, 250, &[]);
+    builder = builder
+        .map(' ', 1)
+        .glyph(2, 1000, &SQUARE_OUTLINE)
+        .map('\u{4E2D}', 2);
+    let held = Faces::of(vec![builder.build()]);
+    let Rendered::Pages {
+        pages,
+        notes,
+        unsupported,
+        ..
+    } = render(&path, "cjk.pdf", &held)
+    else {
+        panic!("the file renders");
+    };
+    assert!(unsupported.is_empty(), "{unsupported:?}");
+    assert!(
+        ink(pages[0].picture.as_ref().expect("a picture")).is_some(),
+        "the character is drawn"
+    );
+    assert!(
+        notes
+            .iter()
+            .any(|note| note.contains("NotoSansCJKsc-Regular") && note.contains("Fixture Han")),
+        "the face the file names and the face that drew it are both stated: {notes:?}"
+    );
+    let Rendered::Pages {
+        pages, unsupported, ..
+    } = render(&path, "cjk.pdf", faces())
+    else {
+        panic!("the file renders");
+    };
+    assert_eq!(
+        unsupported,
+        ["\u{4E2D}".to_string()],
+        "a character no face draws is named, from the file's own map"
+    );
+    assert!(
+        ink(pages[0].picture.as_ref().expect("a picture")).is_none(),
+        "and the page draws nothing at its position rather than a box the file never stated"
+    );
+}
+
+#[test]
+fn a_map_that_states_no_character_for_the_codes_is_named() {
+    // A composite font whose `/ToUnicode` map states no character for the code the page draws names
+    // nothing per character — there is no character to name — and silence would read as a page that
+    // is fine when the page is boxes.
+    let directory = scratch();
+    let path = write(
+        directory.path(),
+        "silent-map.pdf",
+        &build::pdf_map_that_states_no_character_for_its_codes(),
+    );
+    let Rendered::Pages {
+        notes,
+        pages,
+        unsupported,
+        ..
+    } = render(&path, "silent-map.pdf", faces())
+    else {
+        panic!("the file renders");
+    };
+    assert!(
+        notes
+            .iter()
+            .any(|note| note.contains("SongtiSC-Regular") && note.contains("character map")),
+        "the map that states no character for the codes is named: {notes:?}"
+    );
+    // The picture the note explains: the file's map states no character, so its code is a glyph id of
+    // a face this set does not hold, and the page shows the fallback's box rather than the character.
+    // A page that drew nothing at all would make the note the only evidence of the text.
+    assert!(
+        ink(pages[0].picture.as_ref().expect("a picture")).is_some(),
+        "the page shows the box the map leaves it, which is what the note explains"
+    );
+    assert!(
+        unsupported.is_empty(),
+        "the file states no character for the code, so there is none to name: {unsupported:?}"
+    );
+}
+
+#[test]
+fn an_embedded_face_that_drew_its_characters_names_nothing_of_them() {
+    // A character is named when the face that was asked to draw it drew nothing, never because
+    // another font of the same file could not be drawn: the file's own program drew its glyph, so
+    // nothing of its text is named, while the face nothing holds names its own character.
+    let directory = scratch();
+    let path = write(
+        directory.path(),
+        "embedded-and-absent.pdf",
+        &build::pdf_embedded_face_beside_one_nothing_draws(),
+    );
+    // A set that holds neither face: the embedded program is the file's own, and the other font's
+    // character is one nothing draws.
+    let empty = Faces::of(vec![build::drawing_face("Nothing", "e")]);
+    let Rendered::Pages {
+        unsupported, notes, ..
+    } = render(&path, "embedded-and-absent.pdf", &empty)
+    else {
+        panic!("the file renders");
+    };
+    assert_eq!(
+        unsupported,
+        ["\u{4E03}".to_string()],
+        "the character nothing drew, and not the one the file's own program drew: {notes:?}"
+    );
+}
+
+#[test]
+fn a_composite_font_named_after_a_standard_face_is_drawn_one_character_at_a_time() {
+    // A composite font is never one of the fourteen, whatever its name resembles: the file states a
+    // font of its own, its own map says what its codes stand for, and each character is resolved on
+    // its own. A reader that took the name for a standard face would draw the page in the renderer's
+    // own face and name nothing, and the Han character would be drawn as a letter the file never
+    // held.
+    let directory = scratch();
+    let path = write(
+        directory.path(),
+        "standard-named.pdf",
+        &build::pdf_standard_named_composite(),
+    );
+    let latin = Builder::new("Fixture Latin")
+        .glyph(1, 250, &[])
+        .map(' ', 1)
+        .glyph(2, 600, &SQUARE_OUTLINE)
+        .map('A', 2)
+        .build();
+    let held = Faces::of(vec![latin]);
+    let Rendered::Pages {
+        pages,
+        notes,
+        unsupported,
+        ..
+    } = render(&path, "standard-named.pdf", &held)
+    else {
+        panic!("the file renders");
+    };
+    assert_eq!(
+        unsupported,
+        ["\u{4E2D}".to_string()],
+        "the letter is drawn and the Han character is named: {notes:?}"
+    );
+    assert!(
+        ink(pages[0].picture.as_ref().expect("a picture")).is_some(),
+        "the letter is drawn"
+    );
+}
+
+#[test]
+fn a_named_face_that_cannot_draw_a_character_falls_through_to_the_face_that_can() {
+    // A composite font's characters are resolved by the one face order, so a face the file names
+    // that the set holds but which cannot draw a character does not end the walk: the machine's face
+    // for that character draws it, exactly as it would for the same character in an OOXML document.
+    // The control is the same set without the Han face: the letter is still drawn and the Han
+    // character is named, which is what proves the character was not drawn in the named face.
+    let directory = scratch();
+    let path = write(
+        directory.path(),
+        "mixed.pdf",
+        &build::pdf_mixed_script_composite(),
+    );
+    let latin = Builder::new("FixtureMixed")
+        .glyph(1, 250, &[])
+        .map(' ', 1)
+        .glyph(2, 600, &SQUARE_OUTLINE)
+        .map('A', 2)
+        .build();
+    let han = Builder::new("Fixture Han")
+        .glyph(1, 250, &[])
+        .map(' ', 1)
+        .glyph(2, 1000, &SQUARE_OUTLINE)
+        .map('\u{4E2D}', 2)
+        .build();
+    let both = Faces::of(vec![latin, han]);
+    let Rendered::Pages {
+        pages,
+        notes,
+        unsupported,
+        ..
+    } = render(&path, "mixed.pdf", &both)
+    else {
+        panic!("the file renders");
+    };
+    assert!(
+        unsupported.is_empty(),
+        "both characters are drawn: {notes:?}"
+    );
+    assert!(
+        notes.iter().any(|note| note.contains("Fixture Han")),
+        "the face that drew the character the named one could not is named: {notes:?}"
+    );
+    assert!(
+        ink(pages[0].picture.as_ref().expect("a picture")).is_some(),
+        "the page draws its text"
+    );
+    let only_named = Faces::of(vec![
+        Builder::new("FixtureMixed")
+            .glyph(1, 250, &[])
+            .map(' ', 1)
+            .glyph(2, 600, &SQUARE_OUTLINE)
+            .map('A', 2)
+            .build(),
+    ]);
+    let Rendered::Pages { unsupported, .. } = render(&path, "mixed.pdf", &only_named) else {
+        panic!("the file renders");
+    };
+    assert_eq!(
+        unsupported,
+        ["\u{4E2D}".to_string()],
+        "a character no face in the set draws is named"
+    );
+}
+
+#[test]
+fn a_character_the_files_own_program_drew_as_nothing_is_named() {
+    // The file's own program drew one code as its own glyph and had no glyph for the other, so the
+    // first character is not named and the second — the one the program drew nothing for — is. A
+    // file is not excused by embedding a program: what it drew is a fact about the glyph.
+    let directory = scratch();
+    let path = write(
+        directory.path(),
+        "embedded-nothing.pdf",
+        &build::pdf_embedded_face_drawing_nothing_for_one_code(),
+    );
+    let Rendered::Pages {
+        pages,
+        unsupported,
+        notes,
+        ..
+    } = render(&path, "embedded-nothing.pdf", faces())
+    else {
+        panic!("the file renders");
+    };
+    assert_eq!(
+        unsupported,
+        ["\u{4E2D}".to_string()],
+        "the character the program drew nothing for, and not the one it drew: {notes:?}"
+    );
+    assert!(
+        ink(pages[0].picture.as_ref().expect("a picture")).is_some(),
+        "the glyph the program drew is drawn"
+    );
+}
+
+#[test]
+fn a_map_of_thousands_of_characters_is_drawn() {
+    // A map of nine thousand characters is nine thousand codes the page draws, and every one of them
+    // is drawn: the survey's bound is spent on codes, the plan picks a face for each, and the pass
+    // states one glyph per index — so a map far larger than a page's text is still one picture.
+    let directory = scratch();
+    let path = write(
+        directory.path(),
+        "many.pdf",
+        &build::pdf_map_of_many_characters(),
+    );
+    let mut builder = Builder::new("Fixture Many").glyph(1, 250, &[]).map(' ', 1);
+    builder = builder.glyph(2, 500, &SQUARE_OUTLINE);
+    for code in build::MANY_CHARACTERS {
+        builder = builder.map(char::from_u32(code).expect("a Han character"), 2);
+    }
+    let held = Faces::of(vec![builder.build()]);
+    let Rendered::Pages {
+        pages,
+        unsupported,
+        notes,
+        ..
+    } = render(&path, "many.pdf", &held)
+    else {
+        panic!("the file renders");
+    };
+    assert!(
+        unsupported.is_empty(),
+        "every character is drawn: {notes:?}"
+    );
+    assert!(
+        ink(pages[0].picture.as_ref().expect("a picture")).is_some(),
+        "the page draws its text"
+    );
+    // A set that draws none of them names them all, and the list is capped like every other: the
+    // page is an answer rather than a crash, however many characters its map states.
+    let Rendered::Pages {
+        unsupported, notes, ..
+    } = render(&path, "many.pdf", faces())
+    else {
+        panic!("the file renders");
+    };
+    assert_eq!(
+        unsupported.len(),
+        vocabulary().render.report_names_max,
+        "the names are capped: {unsupported:?}"
+    );
+    let beyond = build::MANY_CHARACTERS.clone().count() - vocabulary().render.report_names_max;
+    let counted = vocabulary().marks.format(
+        "render_unsupported_more",
+        &[("count", &beyond.to_string()), ("s", "s")],
+    );
+    assert!(
+        notes.iter().any(|note| note == &counted),
+        "the rest are counted in a sentence: {notes:?}"
+    );
+}
+
+#[test]
+fn a_map_stating_its_latin_before_its_chinese_draws_the_chinese() {
+    // A real file's map is written in CID order — its Latin labels first, then its Han characters —
+    // and a reader that took the first entries for the page's text would draw the labels in a Latin
+    // face and name every Han character the page draws undrawable. Each character the page draws is
+    // resolved on its own, whatever order the map states them in.
+    let directory = scratch();
+    let path = write(
+        directory.path(),
+        "real-cjk.pdf",
+        &build::pdf_map_stating_its_latin_before_its_chinese(),
+    );
+    // A face that draws the map's Han characters and the two labels the page also shows, so the run
+    // with a Han face names nothing at all.
+    let mut builder = Builder::new("Fixture Han").glyph(1, 250, &[]);
+    for (at, character) in ['\u{4E01}', '\u{4E02}', '\u{4E03}', '!', '"']
+        .into_iter()
+        .enumerate()
+    {
+        let id = u16::try_from(at).expect("a glyph id") + 2;
+        builder = builder.glyph(id, 1000, &SQUARE_OUTLINE).map(character, id);
+    }
+    let held = Faces::of(vec![builder.build()]);
+    let Rendered::Pages {
+        pages,
+        notes,
+        unsupported,
+        ..
+    } = render(&path, "real-cjk.pdf", &held)
+    else {
+        panic!("the file renders");
+    };
+    assert!(unsupported.is_empty(), "{unsupported:?}");
+    assert!(
+        ink(pages[0].picture.as_ref().expect("a picture")).is_some(),
+        "the Chinese text is drawn"
+    );
+    assert!(
+        notes.iter().any(|note| note.contains("Fixture Han")),
+        "the face that drew it is named: {notes:?}"
+    );
+    // A set holding no Han face names the characters the page drew of that script, and nothing else:
+    // the two labels the page also shows are placed by the carried face that holds them, and the 298
+    // Han characters the page never shows are not the document's undrawn text.
+    let Rendered::Pages { unsupported, .. } = render(&path, "real-cjk.pdf", faces()) else {
+        panic!("the file renders");
+    };
+    assert_eq!(
+        unsupported,
+        ["\u{4E01}", "\u{4E02}"],
+        "the characters the page drew and no face draws, and no others"
+    );
+}
+
+#[test]
+fn two_sets_draw_two_pictures_and_each_names_the_faces_it_drew() {
+    // A document naming no face is asked for the stated default, and the stated default is a family
+    // like any other: a set holding it draws the document in it, a set that does not draws it in a
+    // face of its own. Two sets, two pictures, and each answer names the faces it used.
+    let directory = scratch();
+    let body = concat!(
+        r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>"#,
+        r"<w:p><w:r><w:t>Hello world</w:t></w:r></w:p>",
+        r#"<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr>"#,
+        r"</w:body></w:document>",
+    );
+    let path = write(
+        directory.path(),
+        "two-sets.docx",
+        &zip_parts(&[("word/document.xml", body.as_bytes())]),
+    );
+    let mut builder = Builder::new("Times New Roman")
+        .glyph(1, 250, &[])
+        .map(' ', 1);
+    for (number, character) in "Helowrd".chars().enumerate() {
+        let id = u16::try_from(number).expect("a glyph id") + 2;
+        builder = builder.glyph(id, 900, &SQUARE_OUTLINE).map(character, id);
+    }
+    let stated = Faces::of(vec![builder.build()]);
+    let carried = render(&path, "two-sets.docx", faces());
+    let drawn = render(&path, "two-sets.docx", &stated);
+    let faces_of = |rendered: &Rendered| match rendered {
+        Rendered::Pages { pages, .. } => pages[0].faces.clone(),
+        Rendered::Refused(failure) => panic!("refused {}: {}", failure.class, failure.reason),
+    };
+    assert_eq!(faces_of(&carried), ["Noto Sans"]);
+    assert_eq!(faces_of(&drawn), ["Times New Roman"]);
+    let picture = |rendered: &Rendered| match rendered {
+        Rendered::Pages { pages, .. } => pages[0]
+            .picture
+            .as_ref()
+            .expect("the page is drawn")
+            .rgba
+            .clone(),
+        Rendered::Refused(_) => panic!("the document renders"),
+    };
+    assert_ne!(
+        picture(&carried),
+        picture(&drawn),
+        "two sets draw two pictures"
+    );
+    // Neither picture is blank, so the difference is the faces' own shapes rather than one of them
+    // drawing nothing: a blank page would satisfy `assert_ne!` and prove the opposite.
+    let ink_of = |rendered: &Rendered| match rendered {
+        Rendered::Pages { pages, .. } => {
+            ink_size(pages[0].picture.as_ref().expect("the page is drawn"))
+        }
+        Rendered::Refused(_) => panic!("the document renders"),
+    };
+    for (label, size) in [("carried", ink_of(&carried)), ("stated", ink_of(&drawn))] {
+        assert!(
+            size.0 > 20 && size.1 > 4,
+            "the {label} set draws ink: {size:?}"
+        );
+    }
+}
+
+#[test]
+fn two_scripts_draw_two_pictures_because_each_draws_its_own() {
+    // Two pages of the same size, each drawn by the face its own package embeds: the pictures differ
+    // in their ink, and the answer says which face drew each one — two different faces drawing two
+    // different scripts is the reason the pictures differ, and it is what a reader of either sees.
+    let directory = scratch();
+    let (chinese, chinese_faces) = word_render(directory.path(), "chinese.docx");
+    let (thai, thai_faces) = word_render(directory.path(), "thai.docx");
+    assert_eq!(
+        chinese_faces,
+        ["Fixture Han"],
+        "the Chinese page is drawn in the face its package embeds"
+    );
+    assert_eq!(
+        thai_faces,
+        ["Fixture Thai"],
+        "the Thai page is drawn in the face its package embeds"
+    );
+    assert_ne!(
+        chinese_faces, thai_faces,
+        "the two pages are drawn in two faces, not one"
+    );
+    let (chinese_size, thai_size) = (ink_size(&chinese), ink_size(&thai));
+    assert!(
+        chinese_size.0 > 20 && thai_size.0 > 20,
+        "both pages carry ink: {chinese_size:?} and {thai_size:?}"
+    );
+    // The faces' own shapes, not the amount of text: the Chinese face draws solid squares that tile
+    // a line, the Thai one narrow bars spaced an advance apart, so the ink's share of its box tells
+    // which face drew which page even where both pages hold as much text.
+    let (chinese_share, thai_share) = (first_line_share(&chinese), first_line_share(&thai));
+    assert!(
+        chinese_share > 3.0 * thai_share,
+        "each page is drawn in its own face's shape: {chinese_share} against {thai_share}"
+    );
+}
+
+#[test]
+fn more_characters_than_one_report_names_are_counted_in_the_notes() {
+    // A document holding more characters than a face can draw than the answer names is answered with
+    // the first ones and a note stating the rest: a sentence about characters is a note, never an
+    // entry in the list of characters, and the sentence states its own plural.
+    let directory = scratch();
+    let text = "\u{6771}\u{4E2D}\u{897F}\u{5357}\u{5317}\u{4E0A}\u{4E0B}\u{5DE6}\u{53F3}\u{5927}";
+    let body = format!(
+        concat!(
+            r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>"#,
+            r"<w:p><w:r><w:t>{}</w:t></w:r></w:p>",
+            r#"<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr>"#,
+            r"</w:body></w:document>",
+        ),
+        text
+    );
+    let path = write(
+        directory.path(),
+        "many-undrawable.docx",
+        &zip_parts(&[("word/document.xml", body.as_bytes())]),
+    );
+    let Rendered::Pages {
+        unsupported, notes, ..
+    } = render(&path, "many-undrawable.docx", faces())
+    else {
+        panic!("the document renders");
+    };
+    let max = vocabulary().render.report_names_max;
+    assert_eq!(unsupported.len(), max, "the list is the bound's own length");
+    assert!(
+        unsupported
+            .iter()
+            .all(|character| character.chars().count() == 1),
+        "every entry is a character: {unsupported:?}"
+    );
+    let rest = text.chars().count() - max;
+    let counted = vocabulary().marks.format(
+        "render_unsupported_more",
+        &[("count", &rest.to_string()), ("s", "s")],
+    );
+    assert!(
+        notes.contains(&counted),
+        "the note states the rest, with its plural: {notes:?}"
+    );
+    assert!(
+        !notes.iter().any(|note| note.contains("{s}")),
+        "no sentence prints a placeholder: {notes:?}"
+    );
+}
+
+#[test]
+fn more_faces_than_one_report_names_are_counted_in_the_notes() {
+    // The same bound on a file's list of faces: a PDF naming ten faces it embeds no program for is
+    // answered with the first ones and one line stating the rest.
+    let directory = scratch();
+    let path = write(
+        directory.path(),
+        "many-faces.pdf",
+        &build::pdf_many_simple_faces(),
+    );
+    let Rendered::Pages { notes, .. } = render(&path, "many-faces.pdf", faces()) else {
+        panic!("the file renders");
+    };
+    let max = vocabulary().render.report_names_max;
+    let named = notes
+        .iter()
+        .filter(|note| note.contains("embeds no program"))
+        .count();
+    assert_eq!(named, max, "the list is the bound's own length: {notes:?}");
+    let rest = 10 - max;
+    let counted = vocabulary().marks.format(
+        "render_faces_more",
+        &[("count", &rest.to_string()), ("s", "s")],
+    );
+    assert!(notes.contains(&counted), "{notes:?}");
+    assert!(
+        !notes.iter().any(|note| note.contains("{s}")),
+        "no sentence prints a placeholder: {notes:?}"
+    );
+}
+
+#[test]
+fn a_created_deck_is_drawn_in_the_face_its_theme_names() {
+    // A deck states which face its text is drawn in once — in its theme, its master's text styles and
+    // its default text style — and its runs name none. A page that read none of them drew the body in
+    // the Word default while the title drew in the theme's own face, and said the document named no
+    // face: the deck's own default is now what the answer names, and the page draws in its substitute.
+    let directory = scratch();
+    let request = Request {
+        operation: "create".to_string(),
+        values: serde_json::json!({
+            "format": "pptx",
+            "size": "widescreen",
+            "content": [
+                { "type": "heading", "level": 1, "text": "Deck title" },
+                { "type": "paragraph", "text": "Body text" },
+            ]
+        })
+        .as_object()
+        .expect("a request object")
+        .clone(),
+        destination: Destination {
+            directory: directory.path().to_path_buf(),
+            base_name: "deck".to_string(),
+        },
+    };
+    let path = execute(&request).outputs.first().expect("one file").clone();
+    let Rendered::Pages { pages, notes, .. } = render(&path, "deck.pptx", faces()) else {
+        panic!("the deck renders");
+    };
+    // The theme's minor Latin face is the deck's body default, and the answer names it rather than
+    // saying the document names none.
+    let named = vocabulary()
+        .marks
+        .format("render_face_absent", &[("named", "Calibri")]);
+    assert!(
+        notes.contains(&named),
+        "the body is named the theme's minor face: {notes:?}"
+    );
+    assert!(
+        !notes.iter().any(|note| note.contains("names no face")),
+        "a run with a deck default is not a run that names nothing: {notes:?}"
+    );
+    assert_eq!(
+        pages[0].faces,
+        ["Noto Sans"],
+        "the substitute draws the page"
+    );
+    let lines: Vec<&str> = pages[0]
+        .lines
+        .iter()
+        .map(|line| line.text.as_str())
+        .collect();
+    assert!(
+        lines.iter().any(|line| line.contains("Body text")),
+        "the body is drawn: {lines:?}"
+    );
+}
+
+#[test]
+fn ordinary_latin_text_is_drawn_in_one_family() {
+    // The carried set is the same on every machine, so this answer is exact: a line of ordinary Latin
+    // is drawn in the crate's own face and nothing on it is left undrawn. It is the machine's set that
+    // is asked below, and only for the one thing a machine can change.
+    let directory = scratch();
+    let body = concat!(
+        r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>"#,
+        r"<w:p><w:r><w:t>first (a) 42% done</w:t></w:r></w:p>",
+        r#"<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr>"#,
+        r"</w:body></w:document>",
+    );
+    let path = write(
+        directory.path(),
+        "latin.docx",
+        &zip_parts(&[("word/document.xml", body.as_bytes())]),
+    );
+    let Rendered::Pages {
+        pages, unsupported, ..
+    } = render(&path, "latin.docx", faces())
+    else {
+        panic!("the document renders");
+    };
+    assert!(unsupported.is_empty(), "{unsupported:?}");
+    assert_eq!(
+        pages[0].faces,
+        ["Noto Sans"],
+        "one family draws the whole line"
+    );
+}
+
+#[test]
+fn the_machine_set_draws_latin_in_no_hidden_face() {
+    // The one test here whose answer depends on what this machine installs. The font layer ranks a
+    // hidden `.`-named face last and resolves a Common-script unit's script from its neighbours, so
+    // where a real face draws the line the answer names no hidden one. A machine holding no face for
+    // the line has nothing to say about that, and says nothing — it does not fail, and it does not
+    // quietly pass a claim it never checked.
+    let directory = scratch();
+    let body = concat!(
+        r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>"#,
+        r"<w:p><w:r><w:t>first (a) 42% done</w:t></w:r></w:p>",
+        r#"<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr>"#,
+        r"</w:body></w:document>",
+    );
+    let path = write(
+        directory.path(),
+        "latin-system.docx",
+        &zip_parts(&[("word/document.xml", body.as_bytes())]),
+    );
+    let Rendered::Pages {
+        pages, unsupported, ..
+    } = render(&path, "latin-system.docx", Faces::system())
+    else {
+        panic!("the document renders");
+    };
+    let drawn = &pages[0].faces;
+    assert!(
+        drawn.iter().all(|family| !family.starts_with('.')),
+        "every family is a real one, not a hidden face: {drawn:?}"
+    );
+    if unsupported.is_empty() {
+        assert!(
+            !drawn.is_empty(),
+            "a line no face refused is drawn in some family"
+        );
+    }
 }

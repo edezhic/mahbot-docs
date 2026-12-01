@@ -529,7 +529,7 @@ pub(super) fn move_sheet(editor: &mut Editor, edit: &Value) -> Result<(), Failur
             &[
                 ("to", &stringified(edit.get("to"))),
                 ("count", &total.to_string()),
-                ("s", if entries.len() == 1 { "" } else { "s" }),
+                ("s", crate::support::plural(entries.len())),
             ],
         )));
     };

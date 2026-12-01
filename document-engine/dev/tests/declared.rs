@@ -22,6 +22,7 @@ fn record() -> Baseline {
         recorded_at_unix: 0,
         writer: EngineIdentity::default(),
         reader: EngineIdentity::default(),
+        faces: String::new(),
         cases: BTreeMap::new(),
         readings: BTreeMap::new(),
     }
@@ -61,6 +62,14 @@ fn declarations(readings: Vec<DeclaredReading>) -> DeclaredReadings {
     }
 }
 
+/// The digest of the face set this machine draws with, as the gate reads it. Every reading this file
+/// states names no family, so none of them is decided by it: a reading whose page picture was drawn
+/// with the machine's faces is the rule [`crate::harness::compare_reading`] states, and
+/// `tests/gate.rs` proves it.
+fn machine_faces() -> String {
+    document_engine::render::Faces::writer().digest()
+}
+
 /// The sample with its first picture dropped and its first note reworded: two fields differ.
 fn two_fields_differ() -> ReadingTranscript {
     let mut transcript = common::reading_sample();
@@ -80,6 +89,7 @@ fn an_undeclared_difference_fails_the_replay() {
         None,
         &baseline(&recorded),
         &declarations(Vec::new()),
+        &machine_faces(),
     );
     assert!(!replay.passed(), "an undeclared difference must fail");
     assert_eq!(replay.failed(), 1);
@@ -114,6 +124,7 @@ fn a_declared_field_passes_and_the_reason_is_listed() {
         None,
         &baseline(&recorded),
         &declared,
+        &machine_faces(),
     );
     assert!(replay.passed(), "{:?}", replay.lines());
     assert_eq!(
@@ -151,6 +162,7 @@ fn a_difference_outside_a_declared_field_fails() {
         None,
         &baseline(&recorded),
         &declared,
+        &machine_faces(),
     );
     assert!(
         !replay.passed(),
@@ -227,6 +239,7 @@ fn a_declared_field_that_stopped_differing_is_stale_while_another_still_differs(
         None,
         &baseline(&recorded),
         &declared,
+        &machine_faces(),
     );
     assert!(!replay.passed(), "the stale field fails the run");
     assert_eq!(replay.declared(), 1, "the picture difference is declared");
@@ -263,6 +276,7 @@ fn a_reading_the_product_answers_as_unreadable_is_declarable() {
         None,
         &baseline(&recorded),
         &declared,
+        &machine_faces(),
     );
     assert!(replay.passed(), "{:?}", replay.lines());
     assert_eq!(replay.declared(), 1);
@@ -286,6 +300,7 @@ fn a_declared_document_is_compared_past_the_comparisons_cap() {
         None,
         &baseline(&recorded),
         &declarations(Vec::new()),
+        &machine_faces(),
     );
     assert!(!replay.passed(), "an undeclared difference must fail");
     assert!(
@@ -306,6 +321,7 @@ fn a_declared_document_is_compared_past_the_comparisons_cap() {
         None,
         &baseline(&recorded),
         &notes_only,
+        &machine_faces(),
     );
     assert!(replay.passed(), "{:?}", replay.lines());
     assert_eq!(replay.declared(), 1);
@@ -328,6 +344,7 @@ fn a_declared_document_is_compared_past_the_comparisons_cap() {
         None,
         &baseline(&recorded),
         &notes_only,
+        &machine_faces(),
     );
     assert!(
         !replay.passed(),
@@ -346,7 +363,13 @@ fn a_declared_document_is_compared_past_the_comparisons_cap() {
         "sample.pdf",
         &[r#"["reading"]["notes"]"#, r#"["reading"]["unshown"]"#],
     )]);
-    let replay = judge(&[outcome(past)], None, &baseline(&recorded), &both);
+    let replay = judge(
+        &[outcome(past)],
+        None,
+        &baseline(&recorded),
+        &both,
+        &machine_faces(),
+    );
     assert!(replay.passed(), "{:?}", replay.lines());
 }
 
@@ -372,6 +395,7 @@ fn nested_declared_fields_are_each_borne_out_by_the_difference_under_them() {
         None,
         &baseline(&recorded),
         &declarations(vec![declaration("sample.pdf", &fields)]),
+        &machine_faces(),
     );
     assert!(replay.passed(), "{:?}", replay.lines());
     assert!(replay.stale.is_empty(), "{:?}", replay.stale);
@@ -388,6 +412,7 @@ fn nested_declared_fields_are_each_borne_out_by_the_difference_under_them() {
         None,
         &baseline(&recorded),
         &declarations(vec![declaration("sample.pdf", &fields)]),
+        &machine_faces(),
     );
     assert_eq!(replay.stale.len(), 1, "{:?}", replay.stale);
     assert_eq!(
@@ -405,6 +430,7 @@ fn a_declaration_whose_readings_agree_is_stale() {
         None,
         &baseline(&recorded),
         &declared,
+        &machine_faces(),
     );
     assert_eq!(
         (replay.agreed(), replay.declared()),
@@ -430,7 +456,7 @@ fn a_declaration_whose_readings_agree_is_stale() {
 fn a_declaration_for_a_document_the_corpus_no_longer_reads_is_stale() {
     let recorded = common::reading_sample();
     let declared = declarations(vec![declaration("gone.pdf", &[r#"["reading"]["text"]"#])]);
-    let replay = judge(&[], None, &baseline(&recorded), &declared);
+    let replay = judge(&[], None, &baseline(&recorded), &declared, &machine_faces());
     assert!(
         !replay.passed(),
         "a declaration for an unread document fails"
@@ -450,7 +476,13 @@ fn a_declaration_for_a_document_the_record_does_not_hold_is_stale() {
     let mut baseline = baseline(&recorded);
     baseline.readings.clear();
     let declared = declarations(vec![declaration("sample.pdf", &[r#"["reading"]["text"]"#])]);
-    let replay = judge(&[outcome(two_fields_differ())], None, &baseline, &declared);
+    let replay = judge(
+        &[outcome(two_fields_differ())],
+        None,
+        &baseline,
+        &declared,
+        &machine_faces(),
+    );
     assert_eq!(replay.failed(), 1, "a missing record is never forgiven");
     assert_eq!(replay.stale.len(), 1, "{:?}", replay.stale);
     assert!(
@@ -469,7 +501,13 @@ fn a_reading_that_produced_no_transcript_is_never_forgiven() {
         transcript: None,
         problem: Some("the reader failed: cannot read the document".to_string()),
     };
-    let replay = judge(&[broken], None, &baseline(&recorded), &declared);
+    let replay = judge(
+        &[broken],
+        None,
+        &baseline(&recorded),
+        &declared,
+        &machine_faces(),
+    );
     assert!(
         !replay.passed(),
         "a reader failure is not a declared difference"
@@ -498,6 +536,7 @@ fn a_detection_difference_is_never_forgiven() {
         None,
         &baseline(&recorded),
         &declared,
+        &machine_faces(),
     );
     assert!(
         !replay.passed(),
@@ -518,8 +557,12 @@ fn the_engine_own_comparison_forgives_nothing() {
     // The crate's reading against the record and the no-op control take the comparison with no
     // declarations: the same difference a declaration forgives fails there.
     let recorded = common::reading_sample();
-    let verdict =
-        crate::harness::compare_reading(&outcome(two_fields_differ()), &baseline(&recorded), None);
+    let verdict = crate::harness::compare_reading(
+        &outcome(two_fields_differ()),
+        &baseline(&recorded),
+        None,
+        &machine_faces(),
+    );
     assert!(
         !verdict.passed,
         "a comparison without declarations forgives nothing"
@@ -650,6 +693,7 @@ fn the_summary_counts_what_agreed_what_was_declared_and_what_failed() {
         None,
         &baseline,
         &declared,
+        &machine_faces(),
     );
     assert_eq!(
         replay.summary(),

@@ -503,6 +503,7 @@
     "pages_max": 1000,
     "page_pt_max": 14400.0,
     "items_max_per_page": 131072,
+    "program_glyphs_max": 262144,
     "line_band_pt": 4.0,
     "picture_bytes_max": 268435456,
     "picture_part_bytes_max": 268435456,
@@ -511,7 +512,21 @@
     "package_bytes_max": 268435456,
     "part_elements_max": 1000000,
     "tabs_max": 64,
-    "report_names_max": 8
+    "report_names_max": 8,
+    "faces_scanned_max": 2048,
+    "face_bytes_max": 67108864,
+    "face_tables_max": 64,
+    "face_glyphs_max": 65535,
+    "units_per_em_min": 16,
+    "units_per_em_max": 16384,
+    "collection_faces_max": 64,
+    "face_composite_depth_max": 8,
+    "faces_per_page_max": 16,
+    "shape_glyphs_max": 2048,
+    "shape_context_depth_max": 8,
+    "shape_work_max": 65536,
+    "faces_retained_max": 32,
+    "faces_retained_bytes_max": 134217728
   },
   "page": {
     "width_pt": 595.28,
@@ -4059,13 +4074,198 @@
       ]
     },
     "render_face_substituted": {
-      "text": "the document names {face}; its pages are drawn in the engine's own face",
+      "text": "the document names {named}; its pages are drawn in {drawn} instead",
       "printed_by": [
         "rendering"
       ]
     },
     "render_face_default": {
-      "text": "the document names no face; its pages are drawn in the engine's own face",
+      "text": "the document names no face; its pages are drawn in {drawn}",
+      "printed_by": [
+        "rendering"
+      ]
+    },
+    "render_face_absent": {
+      "text": "the document names {named}, which the faces available to this page do not have",
+      "printed_by": [
+        "rendering"
+      ]
+    },
+    "render_face_script": {
+      "text": "the page drew {script} text in {drawn}",
+      "printed_by": [
+        "rendering"
+      ]
+    },
+    "render_face_synthetic_bold": {
+      "text": "{face} states no bold; the weight was drawn as a stroke",
+      "printed_by": [
+        "rendering"
+      ]
+    },
+    "render_face_synthetic_italic": {
+      "text": "{face} states no italic; the text was drawn as a lean",
+      "printed_by": [
+        "rendering"
+      ]
+    },
+    "render_face_unshaped": {
+      "text": "{face} states no layout for {script}; the text was drawn as it stands",
+      "printed_by": [
+        "rendering"
+      ]
+    },
+    "render_face_untrusted": {
+      "text": "{name} could not be read as a face: {form}",
+      "printed_by": [
+        "rendering"
+      ]
+    },
+    "render_face_no_outline": {
+      "text": "{face} carries {character} as a picture the page cannot place",
+      "printed_by": [
+        "rendering"
+      ]
+    },
+    "render_face_damaged": {
+      "text": "the document states a program for {named}, which could not be read",
+      "printed_by": [
+        "rendering"
+      ]
+    },
+    "render_face_unmappable": {
+      "text": "the document names {named} and states no character map for it, so its text cannot be drawn in another face",
+      "printed_by": [
+        "rendering"
+      ]
+    },
+    "render_face_map_silent": {
+      "text": "the document names {named} and the character map it states does not state the characters its pages draw",
+      "printed_by": [
+        "reading",
+        "rendering"
+      ]
+    },
+    "render_face_one_glyph": {
+      "text": "the document states one glyph for {statements} in {named}; the page draws that glyph wherever any of them stands",
+      "printed_by": [
+        "reading",
+        "rendering"
+      ]
+    },
+    "render_face_one_glyph_more": {
+      "text": "{count} more place{s} of one glyph for more than one character, in {fonts}",
+      "printed_by": [
+        "reading",
+        "rendering"
+      ]
+    },
+    "render_face_one_index": {
+      "text": "the document states {characters} at one position of {named}, and a page holds one glyph there, so the text is not drawn",
+      "printed_by": [
+        "reading",
+        "rendering"
+      ]
+    },
+    "render_face_one_index_more": {
+      "text": "{count} more position{s} where the document states more text than one glyph holds, in {fonts}",
+      "printed_by": [
+        "reading",
+        "rendering"
+      ]
+    },
+    "render_face_text_beyond_bound": {
+      "text": "the document names {named} and one page asks for more than the {max} items this reader reads, so none of that font's text is drawn",
+      "printed_by": [
+        "reading",
+        "rendering"
+      ]
+    },
+    "render_face_program_beyond_bound": {
+      "text": "the program that would draw {named} in {face} needs more glyphs than the page has left ({max}), so that text is not drawn",
+      "printed_by": [
+        "reading",
+        "rendering"
+      ]
+    },
+    "render_face_program_unstatable": {
+      "text": "the program that would draw {named} in {face} cannot be stated, so that text is not drawn: {reason}",
+      "printed_by": [
+        "reading",
+        "rendering"
+      ]
+    },
+    "render_programs_more": {
+      "text": "{count} more program{s} this reader could not state, in {fonts}",
+      "printed_by": [
+        "reading",
+        "rendering"
+      ]
+    },
+    "render_limits_more": {
+      "text": "{count} more limit{s} this reader states, in {fonts}",
+      "printed_by": [
+        "reading",
+        "rendering"
+      ]
+    },
+    "render_picture_notes_more": {
+      "text": "{count} more finding{s} about the pictures",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "render_picture_undrawn": {
+      "text": "{count} character{s} the pictures do not draw where the document states them",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "render_faces_more": {
+      "text": "{count} more face{s} the document names",
+      "printed_by": [
+        "rendering"
+      ]
+    },
+    "render_face_unreachable": {
+      "text": "the document names {named} and its font dictionary is out of this reader's reach, so its text is drawn in a standard face",
+      "printed_by": [
+        "rendering"
+      ]
+    },
+    "render_unsupported_more": {
+      "text": "{count} more character{s} the answer does not name",
+      "printed_by": [
+        "rendering"
+      ]
+    },
+    "render_face_standard": {
+      "text": "the document names {named} and embeds no program for it; its single-byte text is drawn in a standard face",
+      "printed_by": [
+        "rendering"
+      ]
+    },
+    "render_faces_unreadable_more": {
+      "text": "{count} more face{s} could not be read",
+      "printed_by": [
+        "rendering"
+      ]
+    },
+    "render_script_unsegmented": {
+      "text": "the {script} words were not segmented: this engine has no dictionary for {script}, so the page broke them where the document allows",
+      "printed_by": [
+        "rendering"
+      ]
+    },
+    "render_faces_truncated": {
+      "text": "{count} faces on a page were not drawn, past the {max} a page may draw in",
+      "printed_by": [
+        "reading",
+        "rendering"
+      ]
+    },
+    "render_faces_cut_short": {
+      "text": "the faces past the first {max} were not looked at, so text this renderer could not draw may have a face installed",
       "printed_by": [
         "rendering"
       ]
@@ -4334,6 +4534,12 @@
         "rendering"
       ]
     },
+    "render_line_face": {
+      "text": "a line stands on {face}'s height, which the run does not name",
+      "printed_by": [
+        "rendering"
+      ]
+    },
     "render_size_clamped": {
       "text": "a run states a size taller than its page; it is drawn at {pt} points",
       "printed_by": [
@@ -4373,7 +4579,62 @@
     "render_names_more": {
       "text": ", and {count} more",
       "printed_by": [
+        "reading",
         "rendering"
+      ]
+    },
+    "render_shape_cut_short": {
+      "text": "{face}'s layout asked for more work than the engine does; the text in it is drawn as it stands",
+      "printed_by": [
+        "rendering"
+      ]
+    },
+    "render_face_unembedded": {
+      "text": "{face} could not be embedded in the page, so the text in it is not drawn: {reason}",
+      "printed_by": [
+        "rendering"
+      ]
+    },
+    "write_face_restricted": {
+      "text": "the produced file does not draw {face}'s text: the face's licence forbids embedding it",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "write_face_unembedded": {
+      "text": "the produced file does not draw {face}'s text: {reason}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "write_face_preview": {
+      "text": "the produced file does not draw {face}'s text: the face's licence allows it only for preview or printing",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "write_face_no_subset": {
+      "text": "the produced file does not draw {face}'s text: the face's licence forbids embedding a subset of it",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "write_face_bitmap_only": {
+      "text": "the produced file does not draw {face}'s text: the face states it may be embedded only as a bitmap",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "write_face_drawn": {
+      "text": "the produced file draws text in {face}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "write_faces_more": {
+      "text": "{count} more face{s} the produced file states",
+      "printed_by": [
+        "writing"
       ]
     }
   },
@@ -4556,6 +4817,9 @@
     "items_max_per_page": [
       "rendering"
     ],
+    "program_glyphs_max": [
+      "rendering"
+    ],
     "picture_bytes_max": [
       "rendering"
     ],
@@ -4581,6 +4845,50 @@
       "rendering"
     ],
     "report_names_max": [
+      "reading",
+      "rendering",
+      "writing"
+    ],
+    "faces_scanned_max": [
+      "rendering"
+    ],
+    "face_bytes_max": [
+      "rendering"
+    ],
+    "face_tables_max": [
+      "rendering"
+    ],
+    "face_glyphs_max": [
+      "rendering"
+    ],
+    "units_per_em_min": [
+      "rendering"
+    ],
+    "units_per_em_max": [
+      "rendering"
+    ],
+    "collection_faces_max": [
+      "rendering"
+    ],
+    "face_composite_depth_max": [
+      "rendering"
+    ],
+    "faces_per_page_max": [
+      "rendering"
+    ],
+    "shape_glyphs_max": [
+      "rendering"
+    ],
+    "shape_context_depth_max": [
+      "rendering"
+    ],
+    "shape_work_max": [
+      "rendering"
+    ],
+    "faces_retained_max": [
+      "rendering"
+    ],
+    "faces_retained_bytes_max": [
       "rendering"
     ]
   }

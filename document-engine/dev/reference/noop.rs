@@ -75,6 +75,7 @@ impl Reader for NoOpReader {
             unshown: Vec::new(),
             all_page_text_lost: false,
             page_text: false,
+            faces: Vec::new(),
         })
     }
 

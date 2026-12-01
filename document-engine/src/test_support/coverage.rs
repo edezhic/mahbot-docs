@@ -1251,6 +1251,43 @@ pub const UNPRODUCIBLE: &[Unproducible] = &[
             "picture_invalid_size",
         ],
     },
+    Unproducible {
+        reason: "a page without a usable text layer would have to state several characters at one position, so the glyph it draws stands for them; no generated document does, and `tests/reading.rs`'s `a_page_pictures_note_reaches_the_reading` builds one. `render_face_one_glyph_more` counts the places past the ones a line names, needing more than `report_names_max` of them — `src/font/pdf/draw.rs`'s `a_page_names_so_many_shared_glyphs_and_counts_the_rest` builds them. `render_names_more` is the note's own list bound, needing a glyph standing for more statements than a line names; no generated document states one",
+        marks: &[
+            "render_face_one_glyph",
+            "render_face_one_glyph_more",
+            "render_names_more",
+        ],
+    },
+    Unproducible {
+        reason: "a page without a usable text layer would have to state more text at one position than one glyph holds; no generated document does, and `src/font/pdf/draw.rs`'s `a_statement_one_index_cannot_hold_is_named_as_the_pages_loss` and `a_page_names_so_many_positions_one_glyph_cannot_hold_and_counts_the_rest` build the shapes",
+        marks: &["render_face_one_index", "render_face_one_index_more"],
+    },
+    Unproducible {
+        reason: "a page without a usable text layer would have to spend its program budget, state a program the page cannot hold, or draw in seventeen faces; no generated document comes near any of them, and `tests/render.rs`'s `a_page_whose_codes_fall_back_to_the_last_index_is_bounded_work` with `src/font/pdf/draw.rs`'s `a_program_the_page_cannot_state_is_named_with_its_font`, `a_page_names_so_many_programs_it_cannot_state_and_counts_the_rest` and `a_face_the_page_drops_does_not_claim_its_shared_glyph` build them",
+        marks: &[
+            "render_face_program_beyond_bound",
+            "render_face_program_unstatable",
+            "render_programs_more",
+            "render_faces_truncated",
+        ],
+    },
+    Unproducible {
+        reason: "a page without a usable text layer would have to state a map that says nothing, more fonts than the item bound reads, or more limits than a report line names; no generated document does, and `tests/render.rs`'s `a_map_that_states_no_character_for_the_codes_is_named`, `src/font/pdf/draw.rs`'s `a_font_the_bound_stopped_names_every_character_it_states` and `src/font/pdf/mod.rs`'s `a_page_of_more_limits_than_a_report_names_is_counted` build them",
+        marks: &[
+            "render_face_text_beyond_bound",
+            "render_face_map_silent",
+            "render_limits_more",
+        ],
+    },
+    Unproducible {
+        reason: "the reading states a picture's findings once for the document, capped at `report_names_max`; no generated document raises a picture's findings past the cap, and `src/reading/mod.rs`'s `a_documents_picture_lines_are_stated_once_and_bounded` builds one that does",
+        marks: &["render_picture_notes_more"],
+    },
+    Unproducible {
+        reason: "a rasterised page would have to draw nothing for a character no face holds; the carried set draws every character of every generated document, and `tests/reading.rs`'s `a_page_pictures_undrawn_characters_are_counted_in_the_reading` builds a page whose character no face maps",
+        marks: &["render_picture_undrawn"],
+    },
 ];
 
 /// One writing mark and the corpus case whose recorded answer renders it.
@@ -1987,6 +2024,11 @@ pub const WRITING_WITNESSES: &[WritingWitness] = &[
         witness: "\"size\" must be greater than 0 and at most 20000 points, got 0",
     },
     WritingWitness {
+        mark: "write_face_drawn",
+        case: "pdf/pdf_text/carried_face@carried_face",
+        witness: "the produced file draws text in Noto Sans Georgian",
+    },
+    WritingWitness {
         mark: "pdf_text_opacity",
         case: "pdf/pdf_text/opacity@refused_opacity",
         witness: "\"opacity\" must be greater than 0 and at most 1, got: 0",
@@ -2482,6 +2524,23 @@ pub const WRITING_WITNESSES: &[WritingWitness] = &[
 
 pub const WRITING_UNREACHED: &[Unreached] = &[
     Unreached {
+        reason: "a produced file would have to draw text in a face whose `OS/2` licence forbids embedding it, permits only preview or printing, forbids a subset, or permits only a bitmap; the corpus embeds no face of its own and this machine's faces are installable, and the writer's own test builds each licence with a synthetic face",
+        marks: &[
+            "write_face_bitmap_only",
+            "write_face_no_subset",
+            "write_face_preview",
+            "write_face_restricted",
+        ],
+    },
+    Unreached {
+        reason: "a produced file would have to draw text in a face that cannot be parsed or whose glyphs do not fit a subset's own ids; the corpus embeds no face of its own and every face it draws in is readable, and the writer's own test raises the mark from a synthetic face",
+        marks: &["write_face_unembedded"],
+    },
+    Unreached {
+        reason: "a call would have to draw text in more faces than one report line names; no corpus case writes in more than a handful of scripts, and the writer's own test raises the mark from a text that names nine",
+        marks: &["write_faces_more"],
+    },
+    Unreached {
         reason: "the bound is the crate's own: the reference draws one column per whole step below a stated length and never returns from a large one, so a case would hang the recorder instead of recording an answer; the writer's own test raises the refusal from a literal",
         marks: &["create_row_length"],
     },
@@ -2789,14 +2848,54 @@ pub const RENDER_WITNESSES: &[Witness] = &[
         witness: "the legacy binary format is read but not rendered",
     },
     Witness {
-        mark: "render_face_substituted",
+        mark: "render_face_absent",
         document: "basic.docx",
-        witness: "the document names Calibri; its pages are drawn in the engine's own face",
+        witness: "the document names Calibri, which the faces available to this page do not have",
+    },
+    Witness {
+        mark: "render_face_substituted",
+        document: "zero-em.docx",
+        witness: "the document names Fixture Zero Em; its pages are drawn in Noto Sans instead",
+    },
+    Witness {
+        mark: "render_face_script",
+        document: "line-face.docx",
+        witness: "the page drew Arabic text in Noto Sans Arabic",
+    },
+    Witness {
+        mark: "render_face_synthetic_bold",
+        document: "basic.docx",
+        witness: "Noto Sans states no bold; the weight was drawn as a stroke",
+    },
+    Witness {
+        mark: "render_face_synthetic_italic",
+        document: "italic.docx",
+        witness: "Noto Sans states no italic; the text was drawn as a lean",
+    },
+    Witness {
+        mark: "render_face_unshaped",
+        document: "unshaped-arabic.docx",
+        witness: "Fixture Plain Arabic states no layout for Arabic; the text was drawn as it stands",
+    },
+    Witness {
+        mark: "render_face_untrusted",
+        document: "unreadable-face.docx",
+        witness: "Fixture Broken could not be read as a face: not a font",
+    },
+    Witness {
+        mark: "render_face_no_outline",
+        document: "no-outline.docx",
+        witness: "Fixture Blank Mark carries \u{308} as a picture the page cannot place",
+    },
+    Witness {
+        mark: "render_script_unsegmented",
+        document: "thai.docx",
+        witness: "the Thai words were not segmented: this engine has no dictionary for Thai, so the page broke them where the document allows",
     },
     Witness {
         mark: "render_face_default",
-        document: "basic.pptx",
-        witness: "the document names no face; its pages are drawn in the engine's own face",
+        document: "arabic.docx",
+        witness: "the document names no face; its pages are drawn in Noto Sans Arabic",
     },
     Witness {
         mark: "render_unshown_chart",
@@ -2867,6 +2966,11 @@ pub const RENDER_WITNESSES: &[Witness] = &[
         mark: "render_justified",
         document: "justified.docx",
         witness: "the document justifies its text; its pages draw it left-aligned",
+    },
+    Witness {
+        mark: "render_line_face",
+        document: "line-face.docx",
+        witness: "a line stands on Noto Sans Arabic's height, which the run does not name",
     },
     Witness {
         mark: "render_size_clamped",
@@ -3068,5 +3172,89 @@ pub const UNRENDERED: &[Unproducible] = &[
     Unproducible {
         reason: "the presentation arm's own test states a picture crop; no reading deck does",
         marks: &["render_unshown_crop"],
+    },
+    Unproducible {
+        reason: "a page would have to draw text in seventeen faces to reach the bound; the Office arm's `push` reads it and counts the rest, the PDF arm's `names` does the same for a page of faces, and `src/font/pdf/draw.rs`'s `a_face_the_page_drops_does_not_claim_its_shared_glyph` builds a page that reaches it — no generated document comes near",
+        marks: &["render_faces_truncated"],
+    },
+    Unproducible {
+        reason: "the scan would have to open two thousand and forty-eight font files before the one a page needed; the crate's own set is a handful of faces and this machine's is a few hundred, so no render reaches the bound",
+        marks: &["render_faces_cut_short"],
+    },
+    Unproducible {
+        reason: "a face's layout would have to ask for more than sixty-five thousand lookup applications on one unit; the shaper's own test builds that table, and no generated document embeds one",
+        marks: &["render_shape_cut_short"],
+    },
+    Unproducible {
+        reason: "a face the page drew in would have to parse and then fail to fit a subset's own glyph ids when the Office arm embeds it; the face layer's own test builds one, and no generated document embeds one. The PDF arm's program-field failure is `render_face_program_unstatable`'s",
+        marks: &["render_face_unembedded"],
+    },
+    Unproducible {
+        reason: "a PDF would have to state a program for a composite font and the program be unreadable; every PDF the corpus writes embeds a program the renderer reads, and the render arm's own test damages one",
+        marks: &["render_face_damaged"],
+    },
+    Unproducible {
+        reason: "a PDF would have to name a composite font, embed no program for it, and state neither a `/ToUnicode` map nor a character collection the renderer maps its codes through; the writer states one or the other for every face it embeds, and `tests/render.rs`'s `a_composite_face_the_file_maps_nothing_for_is_named_with_its_text` covers both halves — the face absent and the face held",
+        marks: &["render_face_unmappable"],
+    },
+    Unproducible {
+        reason: "a PDF would have to name a simple font that is not one of the fourteen standard faces and embed no program for it; every PDF the corpus writes embeds a program or states a standard face",
+        marks: &["render_face_standard"],
+    },
+    Unproducible {
+        reason: "a PDF would have to state a `/ToUnicode` map for a composite font that states no character for the codes its pages draw; no generated document writes one — the writer states every character it draws — and `tests/render.rs`'s `a_map_that_states_no_character_for_the_codes_is_named` builds one",
+        marks: &["render_face_map_silent"],
+    },
+    Unproducible {
+        reason: "a PDF would have to ask for more on one page than the items this reader reads before the survey's record is cut short; no generated document comes near it, and `src/font/pdf/draw.rs`'s `a_font_the_bound_stopped_names_every_character_it_states` builds the record by hand",
+        marks: &["render_face_text_beyond_bound"],
+    },
+    Unproducible {
+        reason: "a PDF would have to send several codes to one glyph, so the page shows that glyph at each of their positions; no generated document does, and `src/font/pdf/draw.rs`'s `an_index_several_statements_reach_draws_the_fullest_the_face_forms` builds one",
+        marks: &["render_face_one_glyph"],
+    },
+    Unproducible {
+        reason: "a PDF would have to state more places sharing one glyph than a report line names; no generated document states one, and `src/font/pdf/draw.rs`'s `a_page_names_so_many_shared_glyphs_and_counts_the_rest` builds them",
+        marks: &["render_face_one_glyph_more"],
+    },
+    Unproducible {
+        reason: "a PDF would have to state several characters for one code and a face would have to place every one but draw them as several glyphs; no generated document does, and `src/font/pdf/draw.rs`'s `a_statement_one_index_cannot_hold_is_named_as_the_pages_loss` builds one",
+        marks: &["render_face_one_index"],
+    },
+    Unproducible {
+        reason: "a PDF would have to state more positions a single glyph cannot hold than a report line names; no generated document does, and `src/font/pdf/draw.rs`'s `a_page_names_so_many_positions_one_glyph_cannot_hold_and_counts_the_rest` builds them",
+        marks: &["render_face_one_index_more"],
+    },
+    Unproducible {
+        reason: "a PDF's codes would have to fall back to indices whose programs state more glyphs than a page may hold; no generated document comes near the bound, and `tests/render.rs`'s `a_page_whose_codes_fall_back_to_the_last_index_is_bounded_work` builds the shape",
+        marks: &["render_face_program_beyond_bound"],
+    },
+    Unproducible {
+        reason: "a PDF's codes would have to fall back to an index no program can state — the glyph count is a `u16`, so the last index has none; no generated document states one, and `src/font/pdf/draw.rs`'s `a_program_the_page_cannot_state_is_named_with_its_font` builds it",
+        marks: &["render_face_program_unstatable"],
+    },
+    Unproducible {
+        reason: "a page would have to leave more programs unstated than a report line names; no generated document comes near it, and `src/font/pdf/draw.rs`'s `a_page_names_so_many_programs_it_cannot_state_and_counts_the_rest` builds them",
+        marks: &["render_programs_more"],
+    },
+    Unproducible {
+        reason: "a PDF would have to state more fonts whose map is silent or whose text the item bound stopped than a report line names; no generated document comes near it, and `src/font/pdf/mod.rs`'s `a_page_of_more_limits_than_a_report_names_is_counted` builds them",
+        marks: &["render_limits_more"],
+    },
+    Unproducible {
+        reason: "the machine's own set would have to hold more faces it cannot read than one report line names; the scan reads what this machine installs and none of it is unreadable, and `tests/render.rs`'s `more_unreadable_faces_than_one_report_names_are_counted_in_a_sentence` builds a set that does",
+        marks: &["render_faces_unreadable_more"],
+    },
+    Unproducible {
+        reason: "a PDF would have to state more faces than one report line names; no generated document states that many, and the render arm's own test names ten",
+        marks: &["render_faces_more"],
+    },
+    Unproducible {
+        reason: "a PDF would have to compress a composite font's dictionary into an object stream and be a file the engine's own re-save cannot write; the re-save writes every generated document again, so only a file the writer refuses reaches it",
+        marks: &["render_face_unreachable"],
+    },
+    Unproducible {
+        reason: "a document would have to hold more than eight characters no face draws; the carried set draws every character of every generated document that names one, and the render arm's own test builds one that holds ten",
+        marks: &["render_unsupported_more"],
     },
 ];

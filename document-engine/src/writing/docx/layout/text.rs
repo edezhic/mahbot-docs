@@ -31,12 +31,11 @@ use std::sync::LazyLock;
 
 use serde::Deserialize;
 
-/// The face a run with no font of its own is measured in: the reference's default.
-const DEFAULT_FONT: &str = "Times New Roman";
-
-/// The face the layout draws East Asian text in when the run names no East Asian face of its own: the
-/// reference's fallback.
-const FALLBACK_EAST_ASIAN_FONT: &str = "MS Mincho";
+// The two families a run with no face of its own is measured in: the font layer's, which the page
+// view asks a set for, so the two halves cannot disagree about what "no face" means.
+use crate::font::{
+    DEFAULT_FAMILY as DEFAULT_FONT, FALLBACK_EAST_ASIAN_FAMILY as FALLBACK_EAST_ASIAN_FONT,
+};
 
 /// The size a run with no size of its own is measured at, in points.
 const DEFAULT_SIZE: f64 = 10.0;

@@ -11,18 +11,29 @@
 //! not draw it, or in the document's report for a part no page draws. The two are never the same
 //! answer.
 //!
-//! The renderer is native and deterministic: it draws with the face the crate carries, never with a
-//! host font, and consults no outside program. Its lines are measured in that same face (the
-//! renderer's own `page::width`), so a run's placement, its line's breaking and the gap between two
-//! runs are measured on the glyphs that are drawn, and one document renders to the same picture on
-//! every machine. The writer's frozen width tables are its own page-count estimate and are not
-//! consulted here. A document naming a face the crate does not carry is drawn in the crate's and the
-//! report names the substitution; where that moves a line break compared with the outside suite, the
-//! comparison names the divergence.
+//! # The rule a page's text is drawn by
 //!
-//! A character the carried face has no glyph for is drawn as the shape it names when it is a bullet
-//! or a mark, and is named through [`Rendered::Pages::unsupported`] otherwise — never as a blank
-//! box.
+//! A page draws each run of text in the face the document embeds for it, else the face it names for
+//! that script, else a face the machine has that can draw it, else a face the crate carries, else
+//! the characters are named undrawable; the face's own layout shapes the run; the paragraph's
+//! direction orders it; and the answer names the faces it drew and the characters nothing could
+//! draw. That choice is the set's own (`font::set`'s rule, stated in its module doc) and nothing here
+//! decides it twice: the page asks the set for the glyphs a run is drawn as and places what it
+//! answers.
+//!
+//! The renderer is native and consults no outside program. A run's placement, its line's breaking
+//! and the gap between two runs are all measured on the glyphs that are drawn, so a document lays
+//! out to the lines its own faces make, and the writer's frozen width tables — its page-count
+//! estimate — are not consulted here. What the picture is therefore depends on the faces the caller
+//! hands in: the machine's own set draws what a person on that machine sees, and the crate's set
+//! draws the same picture everywhere. Which faces drew, which were substituted, which were
+//! synthesised and which could not be read is stated once in the document's notes; where the choice
+//! moves a line break compared with the outside suite, the comparison names the divergence.
+//!
+//! A character no available face can draw is drawn as the shape it names when it is a bullet or a
+//! mark, and is named through [`Rendered::Pages::unsupported`] otherwise — never as a blank box. A
+//! face a page draws text in is embedded as a subset of exactly the glyphs that page names, by the
+//! path its own outlines take: a TrueType program or a CFF one.
 //!
 //! What a page cannot draw is stated in the same report as a reading's: a kind and its count. What
 //! has no kind — a run that lands outside the page, a run a group's scale collapsed to nothing, the
@@ -37,7 +48,7 @@
 //! counted once at document level, however many references name it and whichever pages a render chose
 //! to draw; content that sits on a page is named on that page; a frame is named by what it holds; and
 //! nothing the document states is left undrawn without being named. What a frame holds is one
-//! decision for all three Office families ([`frame`]): the element names, the relationship kinds and
+//! decision for all three Office families (`frame`): the element names, the relationship kinds and
 //! the folder each family keeps its parts in are its data, not its rule.
 //!
 //! The cases are not listed here. The kinds state what each is for (`UnshownKind`), and the sentence
@@ -62,6 +73,7 @@ mod package;
 mod page;
 mod pdf;
 mod pptx;
+mod theme;
 mod xlsx;
 mod xml;
 
@@ -74,12 +86,21 @@ use crate::writing::package::PackageError;
 
 pub(crate) use page::{Image, Item, Page, Rule, Text};
 
+/// The faces a page may draw with.
+///
+/// A caller hands [`render`] the set the page's text is drawn from: [`Faces::system`] for what the
+/// machine itself installs, or [`Faces::carried`] for the crate's own faces alone. A document's
+/// embedded faces join the set the arm builds for it, so they outrank everything the caller's set
+/// holds.
+pub use crate::font::set::Faces;
+
 /// One line of text the renderer placed, as the outside comparison reads it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PlacedLine {
     /// The line's characters, with a space between runs that do not touch.
     pub text: String,
-    /// The left edge of its first run, from the page's left edge, in points.
+    /// The left edge of its leftmost run, from the page's left edge, in points — for a right-to-left
+    /// line, the last run in reading order.
     pub x_pt: f64,
     /// Its baseline, from the page's top edge, in points.
     pub y_pt: f64,
@@ -125,8 +146,15 @@ pub struct RenderedPage {
     pub lines: Vec<PlacedLine>,
     /// The pictures drawn on it. Empty for a PDF, as [`lines`](Self::lines) is.
     pub pictures: Vec<PlacedImage>,
-    /// The faces it drew text in, as the engine spells them. Empty for a PDF, as
-    /// [`lines`](Self::lines) is.
+    /// The faces it drew text in, in the order it first drew each, as the engine spells them — the
+    /// family name a face states, named once however many members of the family drew text here.
+    /// Empty for a PDF, as [`lines`](Self::lines) is.
+    ///
+    /// This is the page's half of the answer's attribution: *which* faces drew text here. The
+    /// document's notes state the other half — the script each face drew when it was not the face the
+    /// run named, the face that drew a run naming none, the named face the set does not hold, the
+    /// weight that was synthesised, and the face whose layout the script needed and which states
+    /// none — and [`Rendered::Pages::unsupported`] names the characters no face drew at all.
     pub faces: Vec<String>,
     /// What was found on it and not drawn — one line per kind, and one per fault no kind covers, such
     /// as a run that lands outside the page. The one kind that also names a fault where the page drew
@@ -149,15 +177,22 @@ pub enum Rendered {
         /// What was found in the document and not drawn, one line per kind, and the faults no kind
         /// covers — a hidden slide, a sheet the workbook states and the package does not hold.
         unshown: Vec<String>,
-        /// The characters the document draws that the engine's face does not carry, in the order
-        /// the pages met them: the same channel an operation's `unsupported` field names a character
-        /// its embedded font cannot draw with. Each is named here rather than drawn as a blank box;
-        /// a character that names a shape — a bullet, a mark — is drawn as that shape and is not
-        /// listed. Every page's text is read for them, including the pages whose pictures the byte
-        /// budget did not reach.
+        /// The characters nothing drew at the position where they were stated, in the order the pages
+        /// met them: the same channel an operation's `unsupported` field names a character its embedded
+        /// font cannot draw with. A character is listed where this reader drew nothing for it at the
+        /// position where it was stated — never because another font of the file could not be drawn —
+        /// so the same character drawn elsewhere on the page may appear there while it is named here.
+        /// Each is named rather than drawn as a blank box; a character that names a shape — a bullet,
+        /// a mark — is drawn as that shape and is not listed, and one a face carries as a picture it
+        /// cannot place is named in the document's notes instead. Every page's text is read for them,
+        /// including the pages whose pictures the byte budget did not reach. The list is capped at
+        /// `report_names_max`, and the document's notes carry the one line that states how many were
+        /// not named: a character is a character here, so a sentence about the rest is a note rather
+        /// than an entry.
         unsupported: Vec<String>,
-        /// What the document stated differently from the way it was drawn, one line each: a face it
-        /// names and the crate's own that replaced it, a slide size one axis of which it left out, a
+        /// What the document stated differently from the way it was drawn, one line each: the face a
+        /// named one was drawn in, the face a script's text went to, a weight or a lean that was
+        /// drawn rather than selected, a slide size one axis of which it left out, a
         /// paper code this renderer does not know, a placeholder drawn where its kind puts it, an
         /// anchor resolved to the text's own place. Not losses — the report of what was not drawn
         /// holds those — so a reader learns what was done and neither list contradicts the other.
@@ -168,27 +203,28 @@ pub enum Rendered {
     Refused(Failure),
 }
 
-/// Render the document at `path`, named `file_name`, into its pages.
+/// Render the document at `path`, named `file_name`, into its pages, drawing with `faces`.
 ///
 /// `file_name` decides only what the content cannot, exactly as [`crate::reading::detect`] does.
 /// The picture's long side and the page's bounds are the vocabulary's; a caller does not choose
-/// them, so one document renders to the same picture on every machine.
+/// them. `faces` is the set the document's text is drawn from, and the faces the document embeds
+/// join it, so one document drawn with one set is one picture.
 #[must_use]
-pub fn render(path: &Path, file_name: &str) -> Rendered {
-    crate::contained::contain_panics(|| render_inner(path, file_name))
+pub fn render(path: &Path, file_name: &str, faces: &Faces) -> Rendered {
+    crate::contained::contain_panics(|| render_inner(path, file_name, faces))
         .unwrap_or_else(|_| Rendered::Refused(Failure::internal(crate::contained::engine_failed())))
 }
 
 /// [`render`] inside its panic boundary.
-fn render_inner(path: &Path, file_name: &str) -> Rendered {
+fn render_inner(path: &Path, file_name: &str, faces: &Faces) -> Rendered {
     let Ok(kind) = crate::reading::detect(path, file_name) else {
         return refused_mark("render_unreadable");
     };
     match kind {
-        crate::reading::Kind::Pdf => pdf::render(path),
-        crate::reading::Kind::Docx => office(path, Family::Docx, docx::render),
-        crate::reading::Kind::Xlsx => office(path, Family::Xlsx, xlsx::render),
-        crate::reading::Kind::Pptx => office(path, Family::Pptx, pptx::render),
+        crate::reading::Kind::Pdf => pdf::render(path, faces),
+        crate::reading::Kind::Docx => office(path, Family::Docx, docx::render, faces),
+        crate::reading::Kind::Xlsx => office(path, Family::Xlsx, xlsx::render, faces),
+        crate::reading::Kind::Pptx => office(path, Family::Pptx, pptx::render, faces),
         crate::reading::Kind::LegacyDoc
         | crate::reading::Kind::LegacyXls
         | crate::reading::Kind::LegacyPpt => refused_mark("render_legacy"),
@@ -254,6 +290,10 @@ impl PartBound {
 /// The pages one family's arm laid out, with the report it built.
 #[derive(Default)]
 pub(crate) struct Laid {
+    /// The set the pages were drawn with, when the arm built one from the faces the document embeds:
+    /// the pages' glyphs and face ids belong to it, so the drawing half must be handed the same set.
+    /// `None` for a family that draws nothing of its own — a PDF, whose pages the file holds.
+    pub(crate) faces: Option<Faces>,
     /// Its pages, in order.
     pub(crate) pages: Vec<Page>,
     /// What was found in the whole document and not drawn.
@@ -265,11 +305,12 @@ pub(crate) struct Laid {
     pub(crate) notes: Vec<String>,
 }
 
-/// The arm that lays one family's package out as its pages.
-type Arm = fn(&[(String, Vec<u8>)]) -> Result<Laid, Failure>;
+/// The arm that lays one family's package out as its pages, drawing with the set it is given and
+/// answering the set it drew with — the caller's plus the faces the document embeds.
+type Arm = fn(&[(String, Vec<u8>)], &Faces) -> Result<Laid, Failure>;
 
 /// Render an OOXML package with the arm that lays its family out.
-fn office(path: &Path, family: Family, arm: Arm) -> Rendered {
+fn office(path: &Path, family: Family, arm: Arm, faces: &Faces) -> Rendered {
     let Ok(bytes) = crate::reading::read_whole(path) else {
         return refused_mark("render_unreadable");
     };
@@ -304,16 +345,53 @@ fn office(path: &Path, family: Family, arm: Arm) -> Rendered {
             ));
         }
     };
-    let laid = arm(&parts);
-    match laid {
-        Ok(laid) => finish::finish(family, laid, |pages, pictures_for| {
-            draw::draw_pages(
-                pages,
-                pictures_for,
-                vocabulary().reading.raster_long_side_px,
-                vocabulary().reading.raster_max_scale,
-            )
-        }),
+    match arm(&parts, faces) {
+        Ok(mut laid) => {
+            // The pages' glyphs and face ids were recorded against the set the arm drew with, which
+            // holds the faces the document embeds as well as the caller's.
+            let drawn_with = laid.faces.take().unwrap_or_else(|| faces.clone());
+            // What the set itself says is the document's note, not a page's loss: a face that could
+            // not be read draws nothing, and a scan that stopped at its bound may have left a face
+            // the text needed unfound. A machine may install a great many unreadable files, so the
+            // list is capped like every other list of names the report prints.
+            let max = vocabulary().render.report_names_max;
+            let mut unreadable = drawn_with.unreadable().into_iter();
+            for (name, form) in unreadable.by_ref().take(max) {
+                let line = vocabulary().marks.format(
+                    "render_face_untrusted",
+                    &[
+                        ("name", &crate::support::one_line(name)),
+                        ("form", &crate::support::one_line(form)),
+                    ],
+                );
+                laid.notes.push(line);
+            }
+            let rest = unreadable.count();
+            if rest > 0 {
+                laid.notes.push(vocabulary().marks.format(
+                    "render_faces_unreadable_more",
+                    &[
+                        ("count", &rest.to_string()),
+                        ("s", crate::support::plural(rest)),
+                    ],
+                ));
+            }
+            if drawn_with.cut_short() {
+                laid.notes.push(vocabulary().marks.format(
+                    "render_faces_cut_short",
+                    &[("max", &vocabulary().render.faces_scanned_max.to_string())],
+                ));
+            }
+            finish::finish(family, laid, |pages, pictures_for| {
+                draw::draw_pages(
+                    pages,
+                    pictures_for,
+                    vocabulary().reading.raster_long_side_px,
+                    vocabulary().reading.raster_max_scale,
+                    &drawn_with,
+                )
+            })
+        }
         Err(failure) => Rendered::Refused(failure),
     }
 }
@@ -330,6 +408,11 @@ fn office(path: &Path, family: Family, arm: Arm) -> Rendered {
 /// them is wider than [`line_gap_pt`]. The first rule is what a run the document states separately
 /// says — a spreadsheet's adjacent cells are two values however narrow the gap between them; the
 /// second is the record's own, which is all a PDF's content stream says about a space.
+///
+/// A line of a right-to-left paragraph is read from its right edge, so its runs are joined in that
+/// order: the line's text is the document's own (logical) one, not the mirror of it that a reader
+/// scanning the page left to right would spell. A mixed paragraph is left-to-right at the line's own
+/// level — the Hebrew inside it is one run of its own — so its text is joined the way it reads.
 ///
 /// [`line_band_pt`]: crate::vocabulary::RenderBounds::line_band_pt
 /// [`line_gap_pt`]: crate::vocabulary::RenderBounds::line_gap_pt
@@ -375,15 +458,39 @@ pub(crate) fn lines_of(items: &[Item]) -> Vec<PlacedLine> {
             y_pt: anchor.1.baseline_pt,
             size_pt: 0.0,
         };
+        let right_to_left = band[0].1.direction == crate::font::order::Direction::Rtl;
         let gap = vocabulary().render.line_gap_pt;
-        let mut end = band[0].1.x_pt;
-        for (run_width, run) in band {
-            if !line.text.is_empty() && (run.spaced || run.x_pt > end + gap) {
-                line.text.push(' ');
+        // The first run in reading order: the leftmost of a left-to-right line and the rightmost of a
+        // right-to-left one.
+        let mut end = if right_to_left {
+            let (width, last) = band[band.len() - 1];
+            last.x_pt + width
+        } else {
+            band[0].1.x_pt
+        };
+        let ordered: Vec<(f64, &Text)> = if right_to_left {
+            band.into_iter().rev().collect()
+        } else {
+            band
+        };
+        for (run_width, run) in ordered {
+            if !line.text.is_empty() {
+                let space = if right_to_left {
+                    end - (run.x_pt + run_width)
+                } else {
+                    run.x_pt - end
+                };
+                if run.spaced || space > gap {
+                    line.text.push(' ');
+                }
             }
             line.text.push_str(&run.text);
             line.size_pt = line.size_pt.max(run.size_pt);
-            end = run.x_pt + run_width;
+            end = if right_to_left {
+                run.x_pt
+            } else {
+                run.x_pt + run_width
+            };
         }
         lines.push(line);
     }
@@ -424,18 +531,4 @@ pub(crate) fn parsed(text: &str) -> Option<f64> {
 pub(crate) fn mark_value(value: f64) -> String {
     let text = format!("{value:.2}");
     text.trim_end_matches('0').trim_end_matches('.').to_string()
-}
-
-/// The faces a page drew text in. The crate carries one face, so a page with text answers it and a
-/// page without answers none; a bold or an italic run is that face stroked or leaned, not another
-/// face.
-pub(crate) fn faces_of(items: &[Item]) -> Vec<String> {
-    let drew_text = items
-        .iter()
-        .any(|item| matches!(item, Item::Text(text) if !text.text.is_empty()));
-    if drew_text {
-        vec![page::FACE.to_string()]
-    } else {
-        Vec::new()
-    }
 }

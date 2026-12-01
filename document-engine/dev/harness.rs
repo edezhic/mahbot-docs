@@ -321,6 +321,8 @@ impl Harness {
         // and no sweep may take it. The run removes the directory itself, however it ends.
         let transcripts = Transcripts::create(&self.root)?;
         let started = Instant::now();
+        // Read once: the digest reads every face's file, and every case asks the same question.
+        let faces = document_engine::render::Faces::writer().digest();
         let mut verdicts = Vec::with_capacity(cases.len());
         let mut outcomes = Vec::new();
         let mut readings = Vec::with_capacity(documents.len());
@@ -334,7 +336,7 @@ impl Harness {
                     break;
                 }
             };
-            let verdict = judge(&outcome, Some(case), baseline);
+            let verdict = judge(&outcome, Some(case), baseline, &faces);
             // Every outcome is collected, whether the case ran or was classified without running:
             // a collected report recomputes staleness from these, so an unjudged case must be here
             // too, or it would read as a stale baseline entry.
@@ -357,7 +359,7 @@ impl Harness {
                 // The engine's own comparison forgives nothing: a declared reading divergence
                 // belongs to the product-reader replay alone, and a control that can be forgiven
                 // forgives nothing.
-                let verdict = compare_reading(&outcome, baseline, None);
+                let verdict = compare_reading(&outcome, baseline, None, &faces);
                 if supervision.collect {
                     reading_outcomes.push(outcome);
                 }
@@ -1308,7 +1310,9 @@ fn normalise_reading(transcript: &mut ReadingTranscript, root: &Path) {
 pub enum Judgement {
     /// The engine carries the case's (operation, family) pair out, so its transcript is compared.
     Judged,
-    /// The engine does not carry the pair out. One sentence says so; the case is neither passed nor
+    /// The case is not judged, for one of two reasons: the engine does not carry its pair out, or the
+    /// case declares its transcript a picture drawn with the machine's faces and the baseline was
+    /// recorded under another face set. One sentence says which; the case is neither passed nor
     /// failed on content.
     Unjudged(String),
     /// The corpus names a pair the engine does not accept: the case never ran, so it is not a
@@ -1370,6 +1374,28 @@ fn unjudged_reason(key: &Key) -> String {
             key.family.as_str()
         ),
     }
+}
+
+/// Why a case that draws with the machine's own faces is not judged: its transcript is a picture, and
+/// a picture is only comparable under the face set it was drawn with. The same honesty the pair
+/// ledger applies to an operation the engine does not carry out.
+fn machine_faces_reason(recorded: &str) -> String {
+    format!(
+        "the baseline was recorded under another face set ({recorded}), so a picture drawn with this \
+         machine's faces is not comparable"
+    )
+}
+
+/// Why a reading whose page picture was drawn with the machine's own faces is not judged: the picture
+/// is a raster, and a raster is only comparable under the face set it was drawn with. The families are
+/// named as the engine spells them, and the recorded set beside them, so a reader can tell a machine's
+/// difference from a regression.
+fn reading_machine_faces_reason(drawn: &[String], recorded: &str) -> String {
+    format!(
+        "the reading's page picture was drawn with this machine's faces ({}), and the baseline was \
+         recorded under another face set ({recorded}), so the picture is not comparable",
+        drawn.join(", ")
+    )
 }
 
 /// Why a case naming a pair the engine does not accept fails: the corpus may not hold one.
@@ -1536,6 +1562,14 @@ impl Verdict {
     pub fn passed(&self) -> bool {
         matches!(self.judgement, Judgement::Judged) && self.problems.is_empty()
     }
+
+    /// Whether this verdict is a failure: a judged case that did not match, or a corpus defect. An
+    /// unjudged case is neither, so a machine whose faces differ from the record's reads as neither a
+    /// pass nor a failure here.
+    #[must_use]
+    pub fn failed(&self) -> bool {
+        !matches!(self.judgement, Judgement::Unjudged(_)) && !self.passed()
+    }
 }
 
 /// The differences one verdict prints: enough to write a declaration from or to check one against,
@@ -1545,7 +1579,13 @@ const REPORTED_DIFFERENCES: usize = 12;
 /// The gate's answer for one reading.
 pub struct ReadingVerdict {
     pub document: String,
+    /// Whether the reading matched the record. An unjudged reading is not a pass: it was never
+    /// compared, so it is counted apart and never makes the report read as a pass on its own.
     pub passed: bool,
+    /// Why the reading was not compared, when it could not be: its page picture was drawn with this
+    /// machine's faces and the baseline was recorded under another set, so the picture is only
+    /// comparable under a set this run does not hold. Such a reading is neither a pass nor a failure.
+    pub unjudged: Option<String>,
     /// The reason of the declaration that made this reading pass, when one did.
     pub declared: Option<String>,
     /// The declared fields that forgave at least one difference, whether or not the reading passed.
@@ -1558,10 +1598,21 @@ pub struct ReadingVerdict {
 }
 
 impl ReadingVerdict {
-    /// The lines this verdict prints: `DECLARED reading … — reason` with the differences a
-    /// declaration forgave, `PASS reading …` unless `quiet`, or `FAIL reading …` with its problems.
+    /// Whether this verdict is a failure: the reading was compared and did not match. An unjudged
+    /// reading is neither, so no aggregate can count a skip as a failure.
+    #[must_use]
+    pub fn failed(&self) -> bool {
+        !self.passed && self.unjudged.is_none()
+    }
+
+    /// The lines this verdict prints: `SKIP reading … — why` for a reading that was not compared,
+    /// `DECLARED reading … — reason` with the differences a declaration forgave, `PASS reading …`
+    /// unless `quiet`, or `FAIL reading …` with its problems.
     #[must_use]
     pub fn lines(&self, quiet: bool) -> Vec<String> {
+        if let Some(why) = &self.unjudged {
+            return vec![format!("SKIP reading {} — {why}", self.document)];
+        }
         if let Some(reason) = &self.declared {
             let mut lines = vec![format!("DECLARED reading {} — {reason}", self.document)];
             lines.extend(
@@ -1646,11 +1697,11 @@ impl Report {
         }
     }
 
-    /// The shared verdict aggregate: every judged verdict and every reading matches the baseline,
-    /// the corpus still holds every baseline entry, and at least one case was judged. A run that
-    /// judged nothing has not shown anything, however many transcripts it produced. An unjudged
-    /// case is neither a pass nor a failure, so it is left out rather than counted either way; a
-    /// corpus defect fails the run.
+    /// The shared verdict aggregate: every judged verdict and every judged reading matches the
+    /// baseline, the corpus still holds every baseline entry, and at least one case was judged. A run
+    /// that judged nothing has not shown anything, however many transcripts it produced. An unjudged
+    /// case and an unjudged reading are neither a pass nor a failure, so they are left out rather than
+    /// counted either way; a corpus defect fails the run.
     ///
     /// A cut-short run never reaches this: the gate returns the cut-short code first, and such a
     /// run's stale lists name every entry it did not reach, so it could not read as a pass anyway.
@@ -1663,7 +1714,7 @@ impl Report {
             && self.stale_readings.is_empty()
             && self.judged() > 0
             && self.failed() == 0
-            && self.readings.iter().all(|reading| reading.passed)
+            && self.readings_failed() == 0
     }
 
     /// How many cases were judged against the baseline.
@@ -1675,7 +1726,9 @@ impl Report {
             .count()
     }
 
-    /// How many cases the engine does not carry out, and so were not judged.
+    /// How many cases were not judged: the engine does not carry the case's pair out, or the case
+    /// draws with the machine's faces and the baseline was recorded under another set. Either way it
+    /// is counted apart, never as a pass.
     #[must_use]
     pub fn unjudged(&self) -> usize {
         self.verdicts
@@ -1690,9 +1743,36 @@ impl Report {
     pub fn failed(&self) -> usize {
         self.verdicts
             .iter()
-            .filter(|verdict| {
-                !matches!(verdict.judgement, Judgement::Unjudged(_)) && !verdict.passed()
-            })
+            .filter(|verdict| verdict.failed())
+            .count()
+    }
+
+    /// How many readings were judged against the record.
+    #[must_use]
+    pub fn readings_judged(&self) -> usize {
+        self.readings
+            .iter()
+            .filter(|reading| reading.unjudged.is_none())
+            .count()
+    }
+
+    /// How many readings were not compared: the reading's page picture was drawn with this machine's
+    /// faces and the baseline was recorded under another set. Counted apart, never as a pass.
+    #[must_use]
+    pub fn readings_unjudged(&self) -> usize {
+        self.readings
+            .iter()
+            .filter(|reading| reading.unjudged.is_some())
+            .count()
+    }
+
+    /// How many readings are failures. The counts are not a partition, as the cases' are not: a
+    /// judged reading that did not match is counted as judged and as failed.
+    #[must_use]
+    pub fn readings_failed(&self) -> usize {
+        self.readings
+            .iter()
+            .filter(|reading| reading.failed())
             .count()
     }
 
@@ -1728,16 +1808,18 @@ impl Run {
     #[must_use]
     pub fn report(&self, baseline: &Baseline) -> Report {
         let cases = crate::corpus::writer_cases();
+        // Read once: the digest reads every face's file, and every case asks the same question.
+        let faces = document_engine::render::Faces::writer().digest();
         let mut verdicts = Vec::with_capacity(self.outcomes.len());
         for outcome in &self.outcomes {
             let case = cases.iter().find(|case| case.key() == outcome.key);
-            verdicts.push(judge(outcome, case, baseline));
+            verdicts.push(judge(outcome, case, baseline, &faces));
         }
         let mut readings = Vec::with_capacity(self.readings.len());
         for reading in &self.readings {
             // The collected report is the engine's own comparison; the product-reader replay is
             // [`crate::declared::replay`], the one comparison a declaration is applied to.
-            readings.push(compare_reading(reading, baseline, None));
+            readings.push(compare_reading(reading, baseline, None, &faces));
         }
         // Staleness is a fact about the corpus, not about what this engine can judge: every case
         // the run reached produced an outcome, judged or not, so an entry the corpus still holds is
@@ -1758,8 +1840,9 @@ impl Run {
 }
 
 /// The gate's answer for one case: the one comparison implementation both the collected report and
-/// the streaming gate reach.
-fn judge(outcome: &CaseOutcome, case: Option<&Case>, baseline: &Baseline) -> Verdict {
+/// the streaming gate reach. `faces` is the digest of the face set this run draws with, read once per
+/// run because computing it reads every face's file.
+fn judge(outcome: &CaseOutcome, case: Option<&Case>, baseline: &Baseline, faces: &str) -> Verdict {
     // An unjudged case has no transcript and no baseline to compare: saying so is the whole
     // verdict, and it must not read as a failure of an engine that never answered.
     if let Judgement::Unjudged(why) = &outcome.judgement {
@@ -1794,6 +1877,27 @@ fn judge(outcome: &CaseOutcome, case: Option<&Case>, baseline: &Baseline) -> Ver
                 None => problems.push("the case names no output to check".to_string()),
             }
         }
+    }
+    // A case that declares its transcript a picture drawn with the machine's faces is only
+    // comparable under the set the baseline was recorded with. Another set is neither a pass nor a
+    // failure, so the case is reported as not compared rather than judged on a picture this machine
+    // happened to draw — but only after the half that does not depend on the faces has been checked:
+    // the expected answer and the declared effects hold on any machine, so a case that breaks them
+    // fails here whatever set drew its picture, and only a case that keeps them is left to the
+    // picture. A corpus defect is not a judgement at all and keeps failing the run.
+    if matches!(outcome.judgement, Judgement::Judged)
+        && case.is_some_and(|case| case.machine_faces)
+        && faces != baseline.faces
+    {
+        return Verdict {
+            key: outcome.key.clone(),
+            judgement: if problems.is_empty() {
+                Judgement::Unjudged(machine_faces_reason(&baseline.faces))
+            } else {
+                Judgement::Judged
+            },
+            problems,
+        };
     }
     match baseline.cases.get(&outcome.key.slug()) {
         None => problems
@@ -1912,10 +2016,18 @@ fn reason_problem(expect: &Reason, reason: &str) -> Option<String> {
 /// Judge one reading against the record. A difference the comparison finds is a problem unless
 /// `declared` names its field on this document; a detection difference, a missing transcript, a
 /// missing record and a reader failure are never forgiven.
+///
+/// `faces` is the digest of the face set this run draws with, read once per run because computing it
+/// reads every face's file. A reading whose page picture was rasterised names the families it was
+/// drawn in, and such a picture is only comparable under the set it was drawn with: another set is
+/// neither a pass nor a failure, so the reading is reported as not compared rather than compared with
+/// a record of a picture this machine did not draw. A reading that names no family has no picture of
+/// the machine's — its pictures are the document's own — so it is compared whatever the set.
 pub(crate) fn compare_reading(
     outcome: &ReadingOutcome,
     baseline: &Baseline,
     declared: Option<&DeclaredReadings>,
+    faces: &str,
 ) -> ReadingVerdict {
     let mut problems = Vec::new();
     let mut forgiven = BTreeSet::new();
@@ -1927,6 +2039,29 @@ pub(crate) fn compare_reading(
     match baseline.readings.get(&outcome.document) {
         None => problems.push("no baseline reading: record the baseline deliberately".to_string()),
         Some(recorded) => {
+            // A reading whose picture the machine's faces drew is not comparable under another set.
+            // Nothing else about it is decided: the text, the pictures and the notes are the
+            // document's answer under a set this record was not made with, so a comparison could only
+            // report the set's difference as the engine's. A reading the record does not hold is an
+            // instrument failure rather than a machine's difference, so it is reported above whatever
+            // the set is — and so is any other problem the reading already stated: a reading with
+            // something wrong with it is a failure, not a skip.
+            if let Some(transcript) = outcome.transcript.as_ref()
+                && let Reading::Text { faces: drawn, .. } = &transcript.reading
+                && !drawn.is_empty()
+                && faces != baseline.faces
+                && problems.is_empty()
+            {
+                return ReadingVerdict {
+                    document: outcome.document.clone(),
+                    passed: false,
+                    unjudged: Some(reading_machine_faces_reason(drawn, &baseline.faces)),
+                    declared: None,
+                    forgiven: Vec::new(),
+                    differences: Vec::new(),
+                    problems,
+                };
+            }
             // A reading that produced no transcript has already said why; a comparison could only
             // add "cannot decide: no transcript" beneath that reason.
             if outcome.problem.is_none() || outcome.transcript.is_some() {
@@ -1995,6 +2130,7 @@ pub(crate) fn compare_reading(
     ReadingVerdict {
         document: outcome.document.clone(),
         passed,
+        unjudged: None,
         declared,
         forgiven: forgiven.into_iter().map(str::to_string).collect(),
         differences: forgiven_differences,
@@ -2002,8 +2138,14 @@ pub(crate) fn compare_reading(
     }
 }
 
-/// Compare two reading transcripts without their detection, which [`compare_reading`] reports on
-/// its own. `complete` compares in full rather than stopping at the difference cap.
+/// Compare two reading transcripts without the two fields [`compare_reading`] decides for itself:
+/// what the document is detected as, and the families a page picture was drawn in. `complete`
+/// compares in full rather than stopping at the difference cap.
+///
+/// The families are the evidence the comparability decision reads, not the document's content: a
+/// record made on another machine states other ones, and a product reader that records none would
+/// differ there on every reading whose page it rasterised, in a field neither side's *reading* is
+/// about. The picture's own digest is compared, so a picture that changed is still reported.
 fn compare_reading_body(
     recorded: &ReadingTranscript,
     actual: Option<&ReadingTranscript>,
@@ -2018,6 +2160,10 @@ fn compare_reading_body(
             for value in [&mut expected, &mut got] {
                 if let Some(object) = value.as_object_mut() {
                     object.remove("detection");
+                    if let Some(reading) = object.get_mut("reading").and_then(Value::as_object_mut)
+                    {
+                        reading.remove("faces");
+                    }
                 }
             }
             if complete {
@@ -2054,6 +2200,7 @@ mod tests {
             outputs: vec!["out.docx"],
             effects: Vec::new(),
             expect: Expect::Produced,
+            machine_faces: false,
         }
     }
 
@@ -2064,6 +2211,111 @@ mod tests {
             Box::new(NoOpReader),
         )
         .expect("a harness root")
+    }
+
+    /// A case that declares its transcript a picture drawn with the machine's faces.
+    fn case_drawn_with_the_machine_faces(expect: Expect) -> Case {
+        Case {
+            family: Family::Pdf,
+            operation: "create",
+            sub_operation: None,
+            id: Some("machine_faces"),
+            documents: Vec::new(),
+            request: json!({ "op": "create", "format": "pdf", "output": "$out/out.pdf" }),
+            outputs: vec!["out.pdf"],
+            effects: Vec::new(),
+            expect,
+            machine_faces: true,
+        }
+    }
+
+    /// A record made under a face set this machine does not hold, and holding no case at all: the
+    /// baseline comparison is never reached by the case these tests judge.
+    fn a_baseline_under_another_set() -> Baseline {
+        Baseline {
+            note: String::new(),
+            recorded_at_unix: 0,
+            writer: EngineIdentity::default(),
+            reader: EngineIdentity::default(),
+            faces: "another machine's set".to_string(),
+            cases: BTreeMap::new(),
+            readings: BTreeMap::new(),
+        }
+    }
+
+    /// One refused answer, as a transcript.
+    fn a_refusal() -> CaseTranscript {
+        CaseTranscript {
+            status: Status::Refused,
+            class: Some("usage".to_string()),
+            reason: Some("the request names no format".to_string()),
+            notes: Vec::new(),
+            missing: Vec::new(),
+            placeholders: None,
+            unsupported: Vec::new(),
+            losses: Vec::new(),
+            outputs: BTreeMap::new(),
+        }
+    }
+
+    #[test]
+    fn a_case_drawn_with_the_machine_s_faces_still_fails_the_answer_it_declares() {
+        // The expected answer and the declared effects hold on any machine, so they are checked
+        // before the face set is: a case that breaks them fails whatever set drew its picture, and
+        // only a case that keeps them is left to the picture it declares.
+        let baseline = a_baseline_under_another_set();
+        let faces = "this machine's set";
+        let refused = CaseOutcome {
+            key: case_drawn_with_the_machine_faces(Expect::Produced).key(),
+            transcript: Some(a_refusal()),
+            problem: None,
+            judgement: Judgement::Judged,
+        };
+        let verdict = judge(
+            &refused,
+            Some(&case_drawn_with_the_machine_faces(Expect::Produced)),
+            &baseline,
+            faces,
+        );
+        assert!(
+            matches!(verdict.judgement, Judgement::Judged) && !verdict.passed(),
+            "a case whose answer is not the declared one fails on a foreign machine too: {:?}",
+            verdict.judgement
+        );
+        assert!(
+            verdict
+                .problems
+                .iter()
+                .any(|problem| problem.starts_with("expected a produced document")),
+            "{:?}",
+            verdict.problems
+        );
+        assert_eq!(
+            verdict.problems.len(),
+            1,
+            "the case is decided on its declared answer, not on a picture or on a record it cannot \
+             be compared with: {:?}",
+            verdict.problems
+        );
+
+        // The same answer, declared: nothing is wrong with the machine-independent half, so the case
+        // is reported as not compared rather than judged on the picture.
+        let expect = Expect::Refused(Reason {
+            text: "the request names no format",
+            variable: false,
+        });
+        let verdict = judge(
+            &refused,
+            Some(&case_drawn_with_the_machine_faces(expect)),
+            &baseline,
+            faces,
+        );
+        assert_eq!(
+            verdict.judgement,
+            Judgement::Unjudged(machine_faces_reason(&baseline.faces)),
+            "a case that keeps its declared answer is left to its picture"
+        );
+        assert!(verdict.problems.is_empty(), "{:?}", verdict.problems);
     }
 
     #[test]

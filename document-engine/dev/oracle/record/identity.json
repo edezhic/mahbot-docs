@@ -1,5 +1,5 @@
 {
-  "schema": 8,
+  "schema": 9,
   "recorded_by": "page-oracle 0.1.0",
   "page_text_extractor": "page-oracle positions 1 (1226fad831272734)",
   "line_band_pt": 4.0,
@@ -77,6 +77,19 @@
         "family": "Times New Roman",
         "file": "/System/Library/Fonts/Supplemental/Times New Roman.ttf",
         "digest": "sha256-f3b4ffff71c2a0c7227d37497683b2498fb2d0a4e8beae26f022e3ccfcaabfa3"
+      }
+    ]
+  },
+  "engine_fonts": {
+    "digest": "f66ab5569fa57816586158052a834b3e4336f2d0b87fab653abefeca9968e01e",
+    "faces": [
+      {
+        "face": "Helvetica",
+        "digest": "25eceb458d4baf628ee0b6a135a9f8ac5ec7b2826646720834bd2bf00dfc825a"
+      },
+      {
+        "face": "Times New Roman",
+        "digest": "906157e8294fdf168d83002eaabde01c2d30fc3f44977be89e33fa22f262002a"
       }
     ]
   }

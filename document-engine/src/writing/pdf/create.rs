@@ -7,17 +7,18 @@
 //! type is not `image` — a notes block, say — sends the whole list through the streaming layout, even
 //! though that layout draws nothing for it.
 //!
-//! The layout is computed first and drawn second, because the streaming layout's one embedded font
-//! carries a subset of every character its pages draw. The first pass walks the blocks in the
-//! reference's own order and states every mark with the position it is drawn at; the second writes
-//! the pages. Both passes read the same numbers, so the positions the first computed are the ones
-//! the second draws. The picture-only layout embeds no font at all, as the reference's does not.
+//! The layout is computed first and drawn second, because a line is shaped while it is laid out: the
+//! glyphs each page's text needs, and the faces they are drawn in, are known before the file is
+//! written. The first pass walks the blocks in the reference's own order and states every mark with
+//! the position it is drawn at and the runs it is drawn as; the second writes the pages. Both passes
+//! read the same numbers, so the positions the first computed are the ones the second draws. The
+//! picture-only layout embeds no font at all, as the reference's does not.
 //!
-//! A created document's answer carries no notes and no losses: the reference returns its outputs and
-//! the characters the font cannot draw, and nothing else. In particular the drawing action's note
-//! about a mark that reaches past the page is not raised here — a streaming picture taller than the
-//! column is drawn past the page's bottom edge and reported as a success, exactly as the reference
-//! does it.
+//! A created document's answer carries no notes and no losses, except the note a face's licence
+//! raises when it forbids embedding the face: the reference returns its outputs and the characters
+//! no face can draw, and nothing else. In particular the drawing action's note about a mark that
+//! reaches past the page is not raised here — a streaming picture taller than the column is drawn
+//! past the page's bottom edge and reported as a success, exactly as the reference does it.
 //!
 //! One shape the reference reaches cannot be judged here: a word cut mid-way through a surrogate
 //! pair. The reference's wrapper cuts by UTF-16 code unit, so a cell narrower than one glyph — a table
@@ -29,15 +30,16 @@
 //! draws the font's blank box. The two would draw differently if the shape were ever judged, and no
 //! corpus case can judge it.
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use serde_json::Value;
 
 use super::draw;
-use super::font::{self, Face, Subset};
 use super::graph::Document;
 use super::page;
 use super::{Produced, interpolated, js_round};
+use crate::font::set;
 use crate::operation::{Failure, Request};
 use crate::vocabulary::{self, Family, vocabulary};
 use crate::writing::image::{
@@ -69,13 +71,14 @@ const RULE_GREY: f64 = 0.6;
 
 /// One thing a page draws, in the order the content list draws it.
 enum Mark {
-    /// One line of text at `x`, baseline `y`, at `size` points: one run, because a wrapped line
-    /// states no break for the reference's text pipeline to split on.
+    /// One line of text at `x`, baseline `y`, at `size` points, as the shaper placed it: the glyphs
+    /// of every face the line was drawn in, and one positioned run per stretch they are written as.
     Text {
         x: f64,
         y: f64,
         size: f64,
         line: String,
+        drawn: set::Drawn,
     },
     /// A table's rule across the text column at `y`.
     Rule { y: f64 },
@@ -96,13 +99,12 @@ enum Mode {
     Streaming,
 }
 
-/// The pages a created document holds, the pictures they draw, the characters the font must carry
-/// and the layout that built them, as the first pass computed them.
+/// The pages a created document holds, the pictures they draw and the layout that built them, as
+/// the first pass computed them.
 struct Layout {
     mode: Mode,
     pages: Vec<Vec<Mark>>,
     pictures: Vec<Picture>,
-    characters: Vec<char>,
     unsupported: draw::Unsupported,
 }
 
@@ -114,17 +116,9 @@ impl Layout {
             mode,
             pages: Vec::new(),
             pictures: Vec::new(),
-            characters: Vec::new(),
             unsupported: draw::Unsupported::default(),
         }
     }
-}
-
-/// The streaming layout's one font: the subset every page's text is encoded with, and the object it
-/// is embedded as.
-struct Font {
-    subset: Subset,
-    id: lopdf::ObjectId,
 }
 
 /// Draw a new document from the request's content list.
@@ -140,8 +134,9 @@ pub(super) fn run(request: &Request, produced: &mut Produced) -> Result<(), Fail
     } else {
         layout_content(content)?
     };
-    let bytes = render(document, &layout)?;
+    let (bytes, notes) = render(document, &layout)?;
     produced.push(&bytes)?;
+    produced.notes.extend(notes);
     produced.unsupported = layout.unsupported;
     Ok(())
 }
@@ -223,7 +218,7 @@ fn layout_content(content: &[Value]) -> Result<Layout, Failure> {
     let mut layout = Layout::new(Mode::Streaming);
     layout.pages.push(Vec::new());
     let mut walk = Walk {
-        face: Face::bundled(),
+        faces: set::Faces::writer(),
         width: page::a4()[0] - 2.0 * draw::MARGIN,
         layout,
         y: page::a4()[1] - draw::MARGIN,
@@ -245,7 +240,9 @@ fn layout_content(content: &[Value]) -> Result<Layout, Failure> {
 
 /// The streaming walk: the column's own state, and the layout it is building.
 struct Walk {
-    face: &'static Face,
+    /// The faces the column's lines are measured in and drawn with: the writer's own set, which is
+    /// what [`Walk::place`] draws through, so a line is broken by the same advances it is drawn at.
+    faces: &'static set::Faces,
     width: f64,
     layout: Layout,
     y: f64,
@@ -263,14 +260,20 @@ impl Walk {
         self.layout.pages.last_mut().expect("a page is always open")
     }
 
-    /// Note what `text` draws — the characters the font must carry and those it cannot draw — and
-    /// answer the line the reference's own pipeline draws it as. A wrapped line states no break for
-    /// the pipeline to split on, so the cleaned value is the one line it draws.
-    fn note(&mut self, text: &str) -> String {
-        self.layout.unsupported.note(text, self.face);
+    /// Draw one line at `(x, y)` at `size`, and note the characters no face the writer draws with
+    /// could draw. The line is the cleaned value, because a wrapped line states no break for the
+    /// reference's pipeline to split on.
+    fn place(&mut self, x: f64, y: f64, size: f64, text: &str) {
         let line = draw::clean(text);
-        self.layout.characters.extend(line.chars());
-        line
+        let drawn = draw::shape(self.faces, &line, size);
+        self.layout.unsupported.note(&drawn);
+        self.page().push(Mark::Text {
+            x,
+            y,
+            size,
+            line,
+            drawn,
+        });
     }
 
     /// Draw one wrapped line at the column's current baseline, after breaking the page if the line
@@ -279,9 +282,8 @@ impl Walk {
         if self.y - leading < draw::MARGIN {
             self.fresh();
         }
-        let line = self.note(text);
         let (x, y) = (draw::MARGIN + indent, self.y);
-        self.page().push(Mark::Text { x, y, size, line });
+        self.place(x, y, size, text);
         self.y -= leading;
     }
 
@@ -289,7 +291,7 @@ impl Walk {
         let size = heading_size(block.get("level"))?;
         let text = create::block_text(block.get("text"), "a heading's text")?;
         self.y -= size * HEADING_BEFORE;
-        for line in wrap_text(self.face, &text, size, 0.0, self.width) {
+        for line in wrap_text(self.faces, &text, size, 0.0, self.width) {
             self.draw(&line, size, size * HEADING_LEADING, 0.0);
         }
         self.y -= size * HEADING_AFTER;
@@ -298,7 +300,7 @@ impl Walk {
 
     fn paragraph(&mut self, block: &Value) -> Result<(), Failure> {
         let text = create::block_text(block.get("text"), "a paragraph's text")?;
-        for line in wrap_text(self.face, &text, BODY_SIZE, 0.0, self.width) {
+        for line in wrap_text(self.faces, &text, BODY_SIZE, 0.0, self.width) {
             self.draw(&line, BODY_SIZE, BODY_SIZE * BODY_LEADING, 0.0);
         }
         self.y -= BODY_SIZE * BODY_AFTER;
@@ -318,7 +320,7 @@ impl Walk {
                 "• ".to_string()
             };
             let text = format!("{marker}{}", scalar_text(item, "a bullet")?);
-            for line in wrap_text(self.face, &text, BODY_SIZE, LIST_INDENT, self.width) {
+            for line in wrap_text(self.faces, &text, BODY_SIZE, LIST_INDENT, self.width) {
                 self.draw(&line, BODY_SIZE, BODY_SIZE * BODY_LEADING, LIST_INDENT);
             }
         }
@@ -372,7 +374,7 @@ impl Walk {
                     Some(Cell::Unit(unit)) => from_units(std::slice::from_ref(&unit)),
                 };
                 cells.push(wrap_text(
-                    self.face,
+                    self.faces,
                     &text,
                     CELL_SIZE,
                     CELL_INDENT,
@@ -394,14 +396,8 @@ impl Walk {
                     let Some(text) = cell.get(line) else {
                         continue;
                     };
-                    let line = self.note(text);
                     let x = draw::MARGIN + column as f64 * column_width + CELL_INDENT;
-                    self.page().push(Mark::Text {
-                        x,
-                        y: baseline,
-                        size: CELL_SIZE,
-                        line,
-                    });
+                    self.place(x, baseline, CELL_SIZE, text);
                 }
                 self.y -= CELL_LEADING;
             }
@@ -548,20 +544,27 @@ impl<'a> Row<'a> {
 /// Write the pages the layout computed: the font subset the streaming layout's text needs, the
 /// pictures, and one object per page.
 ///
-/// The font is embedded only for the streaming layout, because the reference embeds its own at the
-/// start of that branch and never in the picture-only one. Each page names its font once however
-/// many runs draw with it: the reference allocates a fresh resource name per drawn run, which the
-/// model does not read — it resolves a run's font through the page's resources — so one name draws
-/// the same marks and keeps a page's construction linear.
-fn render(mut document: Document, layout: &Layout) -> Result<Vec<u8>, Failure> {
-    let face = Face::bundled();
-    let font = match layout.mode {
-        Mode::Pictures => None,
-        Mode::Streaming => {
-            let subset = face.subset(&layout.characters);
-            let id = draw::embed_font(&mut document, &subset, face);
-            Some(Font { subset, id })
-        }
+/// A font is embedded only for the streaming layout, because the reference embeds its own at the
+/// start of that branch and never in the picture-only one, and one subset per face the layout's lines
+/// drew in. Each page names each face once however many runs draw with it: the reference allocates a
+/// fresh resource name per drawn run, which the model does not read — it resolves a run's font
+/// through the page's resources — so one name draws the same marks and keeps a page's construction
+/// linear.
+fn render(mut document: Document, layout: &Layout) -> Result<(Vec<u8>, Vec<String>), Failure> {
+    let faces = set::Faces::writer();
+    let draw::EmbeddedFonts { fonts, notes } = match layout.mode {
+        Mode::Pictures => draw::EmbeddedFonts {
+            fonts: BTreeMap::new(),
+            notes: Vec::new(),
+        },
+        Mode::Streaming => draw::embed_runs(
+            &mut document,
+            faces,
+            layout.pages.iter().flatten().filter_map(|mark| match mark {
+                Mark::Text { line, drawn, .. } => Some((drawn, line.as_str())),
+                _ => None,
+            }),
+        ),
     };
     let mut pictures = Vec::with_capacity(layout.pictures.len());
     for picture in &layout.pictures {
@@ -576,34 +579,35 @@ fn render(mut document: Document, layout: &Layout) -> Result<Vec<u8>, Failure> {
         let id = page::blank_page(&mut document);
         page::add_page(&mut document, id)?;
         let mut content = String::new();
-        // A page that draws text names its font once, before the runs that use it; a page that draws
-        // none names nothing. The two conditions below are one: only the streaming layout states
-        // text, and only it has a font, so `page_font` is present exactly when a text mark is.
-        let page_font = match font
-            .as_ref()
-            .filter(|_| marks.iter().any(|mark| matches!(mark, Mark::Text { .. })))
-        {
-            Some(font) => Some((
-                font,
-                draw::add_resource(&mut document, id, "Font", font.id, font::NAME)?,
-            )),
-            None => None,
-        };
+        // A page that draws text names the faces it draws in, once each, before the runs that use
+        // them; a page that draws none names nothing. Only the streaming layout states text, so the
+        // keys are present exactly when a text mark is.
+        let mut keys: BTreeMap<usize, String> = BTreeMap::new();
+        if marks.iter().any(|mark| matches!(mark, Mark::Text { .. })) {
+            for (index, embedded) in &fonts {
+                keys.insert(
+                    *index,
+                    draw::add_resource(&mut document, id, "Font", embedded.id, &embedded.base)?,
+                );
+            }
+        }
         for mark in marks {
             match mark {
-                Mark::Text { x, y, size, line } => {
-                    let (font, key) = page_font
-                        .as_ref()
-                        .expect("a page that states text has a font");
-                    let _ = writeln!(
-                        content,
-                        "q BT 0 0 0 rg /{key} {} Tf 1 0 0 1 {} {} Tm",
-                        draw::number(*size),
-                        draw::number(*x),
-                        draw::number(*y),
+                Mark::Text {
+                    x, y, size, drawn, ..
+                } => {
+                    content.push_str("q BT 0 0 0 rg");
+                    draw::line(
+                        &mut content,
+                        &fonts,
+                        &keys,
+                        faces,
+                        drawn,
+                        (*x, *y),
+                        *size,
+                        0.0,
                     );
-                    let _ = writeln!(content, "<{}> Tj", draw::encode(&font.subset, line));
-                    content.push_str("ET Q\n");
+                    content.push_str(" ET Q\n");
                 }
                 Mark::Rule { y } => {
                     // The reference's own line drawing states its start point twice, and the
@@ -650,7 +654,7 @@ fn render(mut document: Document, layout: &Layout) -> Result<Vec<u8>, Failure> {
             draw::push_content(&mut document, id, content.as_bytes())?;
         }
     }
-    page::save(document, true)
+    page::save(document, true).map(|bytes| (bytes, notes))
 }
 
 /// A heading's size: the size at the level's own position in the rules' list of levels, so the two
@@ -671,7 +675,17 @@ fn heading_size(value: Option<&Value>) -> Result<f64, Failure> {
 /// The reference's wrapper: split a value into paragraphs on a line break, and each paragraph into
 /// words on a run of its own whitespace, filling lines no wider than `max_width` after `indent`. A
 /// word too wide for a line is cut, by UTF-16 code unit, into pieces that fit.
-fn wrap_text(face: &Face, text: &str, size: f64, indent: f64, max_width: f64) -> Vec<String> {
+///
+/// Every candidate line is measured in the faces the line is drawn in, so a Chinese paragraph wraps
+/// at the CJK face's own advances rather than at the missing glyph's advance in the engine's own
+/// face — the two differ by two fifths of an em per character, which is several characters a line.
+fn wrap_text(
+    faces: &set::Faces,
+    text: &str,
+    size: f64,
+    indent: f64,
+    max_width: f64,
+) -> Vec<String> {
     let mut lines = Vec::new();
     for paragraph in text.split('\n') {
         let mut current = String::new();
@@ -684,7 +698,7 @@ fn wrap_text(face: &Face, text: &str, size: f64, indent: f64, max_width: f64) ->
             } else {
                 format!("{current} {word}")
             };
-            if face.width(&candidate, size) + indent <= max_width {
+            if draw::measure(faces, &candidate, size) + indent <= max_width {
                 current = candidate;
                 continue;
             }
@@ -692,9 +706,13 @@ fn wrap_text(face: &Face, text: &str, size: f64, indent: f64, max_width: f64) ->
                 lines.push(std::mem::take(&mut current));
             }
             let mut rest: Vec<u16> = word.encode_utf16().collect();
-            while face.width(&from_units(&rest), size) + indent > max_width && rest.len() > 1 {
+            while draw::measure(faces, &from_units(&rest), size) + indent > max_width
+                && rest.len() > 1
+            {
                 let mut cut = rest.len() - 1;
-                while cut > 1 && face.width(&from_units(&rest[..cut]), size) + indent > max_width {
+                while cut > 1
+                    && draw::measure(faces, &from_units(&rest[..cut]), size) + indent > max_width
+                {
                     cut -= 1;
                 }
                 lines.push(from_units(&rest[..cut]));
@@ -815,9 +833,9 @@ mod tests {
         // U+0085 is whitespace to Rust and not to JavaScript, and U+FEFF is the other way round. The
         // split is the reference's: the next-line character stays inside the word and the byte-order
         // mark separates one.
-        let face = Face::bundled();
+        let faces = set::Faces::writer();
         assert_eq!(
-            wrap_text(face, "a\u{85}b\u{feff}c", BODY_SIZE, 0.0, 483.28),
+            wrap_text(faces, "a\u{85}b\u{feff}c", BODY_SIZE, 0.0, 483.28),
             vec!["a\u{85}b c".to_string()]
         );
     }
@@ -826,16 +844,16 @@ mod tests {
     fn a_word_too_wide_is_cut_by_code_unit() {
         // Every character is drawn once, each line fits the column, and the line after the cut would
         // not: the wrapper cuts where the column ends rather than at a word boundary.
-        let face = Face::bundled();
+        let faces = set::Faces::writer();
         let word = "W".repeat(100);
-        let lines = wrap_text(face, &word, BODY_SIZE, 0.0, 483.28);
+        let lines = wrap_text(faces, &word, BODY_SIZE, 0.0, 483.28);
         assert!(lines.len() > 1, "{lines:?}");
         assert_eq!(lines.concat(), word);
         for line in &lines {
-            assert!(face.width(line, BODY_SIZE) <= 483.28, "{line:?}");
+            assert!(draw::measure(faces, line, BODY_SIZE) <= 483.28, "{line:?}");
         }
         assert!(
-            face.width(&format!("{}W", lines[0]), BODY_SIZE) > 483.28,
+            draw::measure(faces, &format!("{}W", lines[0]), BODY_SIZE) > 483.28,
             "the first line is the longest that fits"
         );
     }
@@ -847,8 +865,8 @@ mod tests {
         // port decodes each piece lossily: the pieces carry the replacement character, a real glyph
         // where the reference draws a blank box. No corpus case can record the shape, which is why
         // the port's own test witnesses it.
-        let face = Face::bundled();
-        let lines = wrap_text(face, "\u{10000}\u{10000}", CELL_SIZE, CELL_INDENT, 1.0);
+        let faces = set::Faces::writer();
+        let lines = wrap_text(faces, "\u{10000}\u{10000}", CELL_SIZE, CELL_INDENT, 1.0);
         assert!(lines.len() > 1, "{lines:?}");
         assert!(
             lines

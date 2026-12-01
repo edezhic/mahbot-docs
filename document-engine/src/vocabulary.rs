@@ -464,8 +464,24 @@ pub struct RenderBounds {
     pub page_pt_max: f64,
     /// The most things one page may be asked to draw: 131 072, the most a page's own items can be
     /// before one document's layout is worth more than the page it describes. Past it the rest are
-    /// named as not drawn.
+    /// named as not drawn. A PDF page spends this bound twice, and the two are separate spends of the
+    /// same number: its survey spends it on reading the page's codes — an item for each composite font
+    /// it reads, an item for each *distinct* code of it the survey reads and an item for each character
+    /// a statement retains past its first, so a code drawn a thousand times costs one item and a map
+    /// stating a long sequence cannot make one sighting cost more than it is charged — and its face
+    /// choice spends it again on choosing the faces — an item for each face it tests, since asking a
+    /// face whether it can draw a character is what drawing it costs, and an item for each scan of the
+    /// set a font's names cost, a name being looked up in the whole set, three times at most — so a page
+    /// full of characters nothing draws, or a file naming a great many composite fonts, is still
+    /// bounded work. Neither spend is the other's budget.
     pub items_max_per_page: usize,
+    /// The most glyphs the programs one page draws its composite fonts with may state: 262 144, four
+    /// faces of the most glyphs a program may state. A program states one glyph per index the
+    /// renderer falls back to, and one more for each component of a composite glyph it carries, so a
+    /// file whose codes fall back to high indices would otherwise make a page state far more than its
+    /// characters. A font whose program does not fit the remainder is named rather than drawn from a
+    /// program that was cut short.
+    pub program_glyphs_max: usize,
     /// The most names one report line lists: 8. A workbook naming a hundred thousand sheets would
     /// otherwise print every sheet it did not draw, and one hiding as many ranges would print every
     /// range, so such a line names the first few and says how many it left out. Only names are
@@ -514,6 +530,75 @@ pub struct RenderBounds {
     /// The smallest box, in points, that counts as a picture: 1, below which a box is a mask or a
     /// rule rather than something a reader sees. The record's extractor applies the same value.
     pub min_picture_pt: f64,
+    /// How many font files one discovery opens: 2 048. A document names the faces it draws with and
+    /// the system's own files are searched for the rest, so a discovery that walked everything
+    /// installed would spend a render's budget on files no page draws with; the scan stops at this
+    /// many and the rest are not found.
+    pub faces_scanned_max: usize,
+    /// The largest font file a discovery opens: 64 MiB. The biggest face a real document embeds is
+    /// a full CJK program at some tens of megabytes, so a file past this one is a file that is not a
+    /// font, or is one no page could use; it is skipped rather than parsed.
+    pub face_bytes_max: usize,
+    /// The most tables one face may state: 64. A face states a directory of them, and a real one
+    /// holds between ten and thirty; a count past this is a header claiming work, not a font.
+    pub face_tables_max: usize,
+    /// The most glyphs one face may state: 65 535, which is the format's own ceiling — a glyph id
+    /// is a `u16` — so this bound costs nothing a real font can exceed and holds the metric and
+    /// location tables to a quarter of a megabyte each.
+    pub face_glyphs_max: usize,
+    /// The fewest units to the em a face may state: 16, the low end of the range OpenType states for
+    /// `head`'s `unitsPerEm`. Every metric a face is measured by is a division by its em, so a face
+    /// stating none would divide a document's text by zero; a face outside the range is refused as
+    /// malformed rather than measured.
+    pub units_per_em_min: u16,
+    /// The most units to the em a face may state: 16 384, the high end of that range.
+    pub units_per_em_max: u16,
+    /// The most faces one collection may hold: 64. A collection shares one file between the faces of
+    /// a family, and a real one holds a handful; the count is what keeps a header of nothing from
+    /// asking for sixty-five thousand parses.
+    pub collection_faces_max: usize,
+    /// How deep a composite glyph's chain of components may be: 8. A composite glyph is drawn from
+    /// other glyphs, which may be composite themselves; a real font nests two or three, and a chain
+    /// past this one is a ring or an attack, refused rather than walked.
+    pub face_composite_depth_max: usize,
+    /// How many faces one page may draw text in: 16. A page states its fonts by resource name and a
+    /// real one draws in a handful, while a document naming a face per run would otherwise make one
+    /// page carry hundreds of embedded programs; past this many the page stops drawing the text, and
+    /// the faces it left out are counted in its report rather than passed over in silence. The PDF
+    /// arm draws a page once per face its composite fonts need, so this is also how many passes one
+    /// page costs at most, and a character whose face the bound left out is named as undrawn. A page's
+    /// face choice spends at most [`items_max_per_page`](Self::items_max_per_page) units — a character
+    /// costs one test per face it is asked of, so one that falls through several costs several, and
+    /// resolving a font's names costs one scan of the set per name — and parses at most
+    /// [`faces_retained_bytes_max`](Self::faces_retained_bytes_max) bytes of font files, each face
+    /// once for the document it draws.
+    pub faces_per_page_max: usize,
+    /// The most glyphs one shaped unit may hold: 2048. A unit is one grapheme cluster, one joining
+    /// run or one Indic syllable, and a real one is tens of glyphs; the bound is what keeps a
+    /// multiple substitution from turning one glyph into sixty-five thousand and the segment it
+    /// stands in from growing without end. A substitution that would pass it is refused, and the
+    /// glyphs it would have replaced stay as they are.
+    pub shape_glyphs_max: usize,
+    /// How deep a context lookup's nested lookups may go: 8. A context lookup names lookups to apply
+    /// where its input matched, and those may be context lookups themselves; a real font nests one
+    /// or two, and a table that nests deeper is a ring. Past this the nested lookups are not
+    /// applied, and the glyphs the substitution already made stay.
+    pub shape_context_depth_max: usize,
+    /// How many lookup applications one call to the shaper may ask for: 65 536. The depth bound
+    /// above keeps a ring from recursing, but a context lookup names up to 65 535 records at each
+    /// level, so depth alone still lets a crafted table ask for 65 535 to the eighth applications —
+    /// a hang rather than a panic, which the panic boundary cannot catch. A stretch that passes this
+    /// bound stops being shaped where it stands, and the page says so.
+    pub shape_work_max: usize,
+    /// How many font files one process keeps parsed: 32. A render parses the face a unit is drawn
+    /// with and keeps it, so a process that renders many scripts would otherwise grow for as long as
+    /// it runs. Past this many the files still in use are kept and no more are added.
+    pub faces_retained_max: usize,
+    /// How many bytes of font files one process keeps parsed: 134 217 728, a 128 MiB ceiling. A CJK
+    /// program is ten to sixteen megabytes, so this keeps a handful of the largest faces or a few
+    /// hundred small ones; a face past the budget is parsed for the call that draws it and dropped,
+    /// which costs a parse and never correctness.
+    pub faces_retained_bytes_max: usize,
 }
 
 /// The page a document that states none is drawn on, and the paper sizes a page setup names.
@@ -688,11 +773,34 @@ impl Marks {
     ///
     /// # Panics
     ///
-    /// A key the embedded vocabulary does not carry is a programming error; see [`Marks::get`].
+    /// A key the embedded vocabulary does not carry is a programming error; see [`Marks::get`]. In a
+    /// build with debug assertions, so is a call that leaves one of the sentence's placeholders
+    /// unfilled: the answer is what a caller reads, so a `{s}` or a `{count}` standing in it is a
+    /// defect of the sentence rather than a value nobody had.
     #[must_use]
     pub fn format(&self, key: &str, values: &[(&str, &str)]) -> String {
-        format_template(self.get(key), values)
+        let template = self.get(key);
+        debug_assert!(
+            placeholders(template).all(|name| values.iter().any(|(given, _)| *given == name)),
+            "`{key}` is formatted without every value it names: {values:?}"
+        );
+        format_template(template, values)
     }
+}
+
+/// The names of the placeholders a template states: a name is a lower-case word, so a sentence's own
+/// braces — `{"formula": "SUM(A1:A2)"}` is the shape a value must take — name nothing.
+fn placeholders(template: &str) -> impl Iterator<Item = &str> {
+    template
+        .split('{')
+        .skip(1)
+        .filter_map(|after| after.split_once('}').map(|(name, _)| name))
+        .filter(|name| {
+            !name.is_empty()
+                && name
+                    .chars()
+                    .all(|letter| letter.is_ascii_lowercase() || letter == '_')
+        })
 }
 
 /// A template with each `{name}` replaced by its value, in one pass.
@@ -1222,12 +1330,21 @@ mod tests {
         assert_eq!(marks.format("block_page", &[("n", "3")]), "Page 3:");
         // A value that spells a placeholder is never rewritten by a later one.
         assert_eq!(marks.format("block_page", &[("n", "{n}")]), "Page {n}:");
-        // A placeholder with no value stands as it is.
-        assert_eq!(marks.format("block_page", &[]), "Page {n}:");
+        // A placeholder with no value stands as it is, which is the template's own rule; a mark is
+        // formatted with every value it names, so the rule is not one a caller meets.
+        assert_eq!(format_template("Page {n}:", &[]), "Page {n}:");
         assert_eq!(
             marks.format("unshown_line", &[("count", "2"), ("what", "page(s)")]),
             "2 page(s) not shown"
         );
+    }
+
+    #[test]
+    #[should_panic(expected = "without every value it names")]
+    fn a_mark_formatted_without_one_of_its_values_is_a_defect() {
+        // The answer is what a caller reads: a sentence that keeps its `{s}` or `{count}` is worse
+        // than a panic in a build that can still report it.
+        let _ = vocabulary().marks.format("block_page", &[]);
     }
     #[test]
     fn every_reason_the_engine_prints_exists() {

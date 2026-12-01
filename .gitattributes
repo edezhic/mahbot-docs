@@ -6,6 +6,14 @@
 /document-engine/assets/pptx-create/** -text
 /document-engine/assets/docx-create/** -text
 
+# The faces the engine carries and the writer's own face are font programs: a line-ending conversion
+# would corrupt them, and each one's digest is part of the crate's build identity. The line-break
+# prohibitions the breaker reads are read byte for byte for the same reason.
+/document-engine/assets/NotoSans-Regular.ttf -text
+/document-engine/assets/fonts/**/*.ttf -text
+/document-engine/assets/fonts/**/*.otf -text
+/document-engine/assets/linebreak/kinsoku.json -text
+
 # The oracle's kept PDFs are the outside reference's own output, stored and written exactly as it
 # produced them: a line-ending conversion would change the digest that says a second run reproduces
 # the file, and the pages a reviewer reads.

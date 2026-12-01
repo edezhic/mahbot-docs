@@ -219,22 +219,29 @@ impl Replay {
     }
 
     /// The readings that are not a pass: an undeclared difference, a reader failure, a missing
-    /// record or a detection difference.
+    /// record or a detection difference. A reading that was not compared — its page picture was drawn
+    /// with this machine's faces and the record states another set — is neither, so it is not counted
+    /// as one.
     #[must_use]
     pub fn failed(&self) -> usize {
         self.verdicts
             .iter()
-            .filter(|verdict| !verdict.passed)
+            .filter(|verdict| verdict.failed())
             .count()
     }
 
-    /// Whether the replay is a pass: it completed, every recorded reading was read, every difference
-    /// is declared, and every declaration still names a difference.
+    /// Whether the replay is a pass: it completed, every recorded reading was read, at least one
+    /// was compared, every difference is declared, and every declaration still names a difference.
+    /// A replay that compared nothing has not shown anything, however many readings it read.
+    ///
+    /// No reading here is ever *not compared*: the product reader states no family for the pictures
+    /// it draws, so [`crate::harness::compare_reading`]'s face-set rule cannot fire, and the digest
+    /// passed to it is the record's own rather than this machine's.
     #[must_use]
     pub fn passed(&self) -> bool {
         self.cut_short.is_none()
-            && !self.verdicts.is_empty()
             && self.verdicts.len() == self.recorded
+            && !self.verdicts.is_empty()
             && self.failed() == 0
             && self.stale.is_empty()
     }
@@ -302,21 +309,32 @@ pub fn replay(baseline: &Baseline, declared: &DeclaredReadings) -> Result<Replay
         ))
     })?;
     let (outcomes, cut_short) = harness.readings();
-    Ok(judge(&outcomes, cut_short, baseline, declared))
+    // The record's own set, because the product reader states no family for the pictures it draws:
+    // no reading here names one, so nothing in this replay is *not compared*, and the comparison is
+    // never made under a set this machine happens to hold.
+    Ok(judge(
+        &outcomes,
+        cut_short,
+        baseline,
+        declared,
+        &baseline.faces,
+    ))
 }
 
 /// Judge one run's readings against the record under the declarations: the replay without the run,
-/// so a test can decide every rule from answers it states itself.
+/// so a test can decide every rule from answers it states itself. `faces` is the digest of the face
+/// set the run drew with, as [`crate::harness::compare_reading`] reads it.
 #[must_use]
 pub fn judge(
     outcomes: &[ReadingOutcome],
     cut_short: Option<CutShort>,
     baseline: &Baseline,
     declared: &DeclaredReadings,
+    faces: &str,
 ) -> Replay {
     let verdicts: Vec<ReadingVerdict> = outcomes
         .iter()
-        .map(|outcome| compare_reading(outcome, baseline, Some(declared)))
+        .map(|outcome| compare_reading(outcome, baseline, Some(declared), faces))
         .collect();
     Replay {
         stale: stale(outcomes, &verdicts, baseline, declared),
@@ -328,8 +346,9 @@ pub fn judge(
 
 /// The declarations the run no longer bears out: one naming a document the corpus no longer reads,
 /// one naming a document the record does not hold, and one naming a field the two readings now agree
-/// at. A reading that produced no transcript has no field to compare, so its declaration is left to
-/// the verdict that failed.
+/// at. A reading that produced no transcript, and one that was not compared because its picture was
+/// drawn with this machine's faces, has no field to compare, so its declaration is left to the verdict
+/// that answers it.
 fn stale(
     outcomes: &[ReadingOutcome],
     verdicts: &[ReadingVerdict],
@@ -364,6 +383,12 @@ fn stale(
             .iter()
             .find(|verdict| verdict.document == declaration.document)
             .expect("every outcome has one verdict");
+        // A reading that was not compared has no difference for a declaration to name, so it says
+        // nothing about whether the declaration still holds: a machine's face set is not a stale
+        // declaration.
+        if verdict.unjudged.is_some() {
+            continue;
+        }
         for field in &declaration.fields {
             if !verdict.forgiven.iter().any(|forgiven| forgiven == field) {
                 stale.push(StaleDeclaration {

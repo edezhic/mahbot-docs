@@ -86,6 +86,14 @@ pub const CODECS: &[&str] = &[
     "icu_locale_core",
     "icu_collections",
     "zerotrie",
+    // The shaper and the breaker: which glyphs a run is drawn as and where each one sits.
+    // `unicode-bidi` decides the visual order of a bidirectional run, and `unicode-segmentation`
+    // decides where a grapheme ends so a combining mark is not split from the character it belongs
+    // to. `icu_properties`, recorded above with the URL group, also states a character's script and
+    // direction here; it is the same resolved copy either way, so the identity already moves with
+    // it. A bump in any of the three moves a page's positions.
+    "unicode-bidi",
+    "unicode-segmentation",
 ];
 
 /// The workspace lockfile's text, or `""` where the crate is built without one.

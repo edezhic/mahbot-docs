@@ -26,6 +26,15 @@
 //! - **One page never costs another.** Every page that produced any text contributes it, however
 //!   short, and a page whose text could not be read is named in a note; pages without a usable text
 //!   layer are rasterized so the document is still delivered.
+//! - **A raster is drawn with the machine's faces.** A page picture — [`render_page`]'s and the one
+//!   written beside a page without a text layer — is drawn with the faces the document embeds, the
+//!   machine installs and the crate carries, so a page whose file names a face and embeds none shows
+//!   that face rather than blank boxes. The picture therefore depends on the machine's own files for
+//!   such a face: that is the point, not a defect, because it is what a person on that machine sees.
+//!   A rasterised page names the families it was drawn in, on the answer, so a caller that records a
+//!   picture records what it depends on; a character nothing drew is named by the page view's own
+//!   answer ([`crate::render`]), which interprets the page for the characters its faces answered
+//!   `.notdef` for, and by the reading's report where the file states one.
 //! - **Content-first detection.** Magic bytes decide the format, and a container is opened to read
 //!   what it really holds (see the crate's content-first classifier). The name decides only what
 //!   the content cannot, so a renamed file is read for what it is.
@@ -75,6 +84,13 @@
 //!   its own list, so the text printed at such a position belongs to another page. The reading
 //!   draws the page the tree names there and says in a note that the text's numbering is not the
 //!   tree's, rather than pairing a picture with text by position.
+//! - **A rasterised page whose text is in a face the file names and does not embed.** A page without
+//!   a usable text layer is rasterised so the document is still delivered, and that picture is drawn
+//!   with the faces the document embeds, the machine installs and the crate carries: the face the
+//!   file names, or its metric substitute. The reference draws the page with its library's own
+//!   resolver, so the two pictures differ while everything the reading states about the page — its
+//!   text, notes and report — agrees. The gate declares the difference on `["reading"]["images"]`
+//!   alone for `basic.pdf`, `lost-text.pdf`, `partial-text.pdf` and `without-media-box.pdf`.
 //!
 //! What is not a divergence but a limit of the public page renderer: the structure reader keeps a
 //! page's nearest `/Resources` dictionary rather than the inherited set, so a page whose own
@@ -87,11 +103,12 @@ pub(crate) mod ooxml;
 pub(crate) mod output;
 pub(crate) mod page_tree;
 
+use crate::font::set::Faces;
 use crate::reading::output::note;
 use crate::reading::page_tree::PageEntry;
 use crate::support::mark;
 use crate::unshown::{Unshown, UnshownKind};
-use hayro_current::hayro_interpret::InterpreterSettings;
+use hayro_current::hayro_interpret::{FontResolverFn, InterpreterSettings};
 use hayro_current::hayro_syntax::content::TypedIter;
 use hayro_current::hayro_syntax::content::ops::TypedInstruction;
 use hayro_current::hayro_syntax::object::dict::Dict;
@@ -110,6 +127,7 @@ use pdf_extract::{
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 pub use crate::detect::Kind;
 
@@ -173,7 +191,8 @@ pub enum Reading {
         text: String,
         /// Every picture the reading wrote into the caller's directory, in its own order.
         images: Vec<ImageArtifact>,
-        /// Non-fatal, already user-facing.
+        /// Non-fatal, already user-facing: what the reading left out and why, including the lines a
+        /// page's picture raised about the text the renderer that drew it could not draw.
         notes: Vec<String>,
         /// The report's own lines, one per kind of content a reader met and left out.
         unshown: Vec<String>,
@@ -181,6 +200,13 @@ pub enum Reading {
         all_page_text_lost: bool,
         /// Whether any page produced text of its own.
         page_text: bool,
+        /// The families a page picture was drawn in, sorted and deduplicated: a page without a
+        /// usable text layer is rasterised, and the raster is drawn in faces the machine supplies.
+        /// Empty when no page was drawn, which is every reading whose pictures are the document's
+        /// own. A reading that names a family depends on the set the machine installs, which is why
+        /// the instruments record that set beside the answer.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        faces: Vec<String>,
     },
     /// The bytes could not be read as the document they claim to be, or the engine has no reading
     /// for them.
@@ -190,6 +216,10 @@ pub enum Reading {
 }
 
 /// One rendered page: its size in pixels and its RGBA samples, row-major, four bytes a pixel.
+///
+/// The picture carries no lines of its own: what its faces could not draw is a reading's answer,
+/// stated once for the document (see [`crate::reading::read`]), and a caller that renders one page
+/// asks for its pixels alone.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Picture {
     pub width: u32,
@@ -296,7 +326,7 @@ fn read_inner(path: &Path, file_name: &str, out_dir: &Path) -> Reading {
     };
     // The one file a reading must never overwrite, however the caller points `out_dir`.
     let input = InputFile::new(path);
-    outcome(convert_document(&bytes, file_name, out_dir, input.as_ref()))
+    outcome(convert_document(bytes, file_name, out_dir, input.as_ref()))
 }
 
 /// One vocabulary mark's text.
@@ -322,6 +352,13 @@ pub(crate) fn read_whole(path: &Path) -> std::io::Result<Vec<u8>> {
 /// `page` is 1-based. The picture is scaled so its long side is `long_side_px` and never enlarged
 /// past `max_scale`, exactly as the caller asks: a limit on either belongs to the caller. A
 /// non-positive or non-finite size is [`RenderError::InvalidSize`]. The page is drawn on white.
+///
+/// It is drawn with the faces the document embeds, the machine installs and the crate carries: a
+/// page whose file names a face and embeds none shows the machine's face rather than boxes. The
+/// picture is therefore not machine-independent — see the module's own note. The page picture a
+/// reading writes is drawn with the same faces, so the two surfaces agree; a character no face draws
+/// is drawn as the missing glyph, and naming it belongs to [`crate::render`]'s answer, which reads
+/// every page's text.
 ///
 /// # Errors
 ///
@@ -363,19 +400,32 @@ fn render_bytes(
     long_side: f32,
     max_scale: f32,
 ) -> Result<Picture, RenderError> {
+    // The file's own font dictionaries are read first, exactly as the page view reads them: a
+    // composite font whose name would be taken for a standard face is renamed to a token so that the
+    // renderer's question about it reaches the resolver. The reading names the families its pictures
+    // were drawn in and nothing per font, so the rewrite costs it nothing.
+    let mut prepared = crate::font::pdf::prepare(bytes);
     // The parse is one boundary: a panic in it means bytes this engine cannot read.
-    let (pdf, pages) = crate::contained::contain_panics(|| {
-        let pdf = match Pdf::new(bytes) {
-            Ok(pdf) => pdf,
-            Err(LoadPdfError::Decryption(DecryptionError::PasswordProtected)) => {
-                return Err(RenderError::PasswordProtected);
-            }
-            Err(_) => return Err(RenderError::NotPdf),
-        };
-        let pages = pdf.pages().len();
-        Ok((pdf, pages))
-    })
-    .unwrap_or(Err(RenderError::NotPdf))?;
+    let parse = |bytes: Vec<u8>| {
+        crate::contained::contain_panics(|| {
+            let pdf = match Pdf::new(bytes) {
+                Ok(pdf) => pdf,
+                Err(LoadPdfError::Decryption(DecryptionError::PasswordProtected)) => {
+                    return crate::font::pdf::Attempt::Refused;
+                }
+                Err(_) => return crate::font::pdf::Attempt::Unreadable,
+            };
+            let pages = pdf.pages().len();
+            crate::font::pdf::Attempt::Read((pdf, pages))
+        })
+        .unwrap_or(crate::font::pdf::Attempt::Unreadable)
+    };
+    let (pdf, pages) = match prepared.read(parse) {
+        crate::font::pdf::Attempt::Read(opened) => opened,
+        crate::font::pdf::Attempt::Refused => return Err(RenderError::PasswordProtected),
+        crate::font::pdf::Attempt::Unreadable => return Err(RenderError::NotPdf),
+    };
+    let declared = prepared.facts;
     let index = usize::try_from(page)
         .ok()
         .filter(|page| *page >= 1 && *page <= pages)
@@ -384,7 +434,7 @@ fn render_bytes(
     // failure, not a claim that its bytes are no PDF.
     crate::contained::contain_panics(|| {
         let page = pdf.pages().get(index - 1).ok_or(RenderError::NoPixels)?;
-        let picture = render_one(page, long_side, max_scale)?;
+        let picture = render_one(page, long_side, max_scale, &declared)?;
         let pixels = picture.width as usize * picture.height as usize;
         if pixels == 0 || picture.rgba.len() != pixels * 4 {
             return Err(RenderError::NoPixels);
@@ -396,8 +446,19 @@ fn render_bytes(
 
 /// One page's pixels: its visible area on white, scaled so its long side is `long_side` and never
 /// enlarged past `max_scale`.
-fn render_one(page: &Page<'_>, long_side: f32, max_scale: f32) -> Result<Picture, RenderError> {
-    let image = render_page_image(page, long_side, max_scale).ok_or(RenderError::NoPixels)?;
+///
+/// The picture's own lines — what its faces could not draw — are not returned: a [`Picture`] has no
+/// notes channel, and the reading states them once for the document in [`read`]. A caller that
+/// renders one page is asking for its pixels alone.
+fn render_one(
+    page: &Page<'_>,
+    long_side: f32,
+    max_scale: f32,
+    declared: &crate::font::pdf::Facts,
+) -> Result<Picture, RenderError> {
+    let mut undrawn = crate::font::unicode::Undrawn::default();
+    let (image, _, _) = render_page_picture(page, long_side, max_scale, declared, &mut undrawn)
+        .ok_or(RenderError::NoPixels)?;
     let (width, height) = image.dimensions();
     Ok(Picture {
         width,
@@ -406,25 +467,69 @@ fn render_one(page: &Page<'_>, long_side: f32, max_scale: f32) -> Result<Picture
     })
 }
 
-/// One page's pixels as an RGBA image: its visible area on white, scaled so its long side is
-/// `long_side` and never enlarged past `max_scale`.
+/// One page's pixels as an RGBA image, the families the picture was drawn in, and what the picture
+/// could not draw: its visible area on white, scaled so its long side is `long_side` and never
+/// enlarged past `max_scale`.
 ///
-/// The render half draws its own pages with this same function, so one rasteriser serves the reading
-/// and the renderer and a page of a document renders the same way either half asks for it.
-#[must_use]
-pub(crate) fn render_page_image(
+/// The picture is drawn with the faces the document embeds, the machine installs and the crate
+/// carries — [`Faces::system`], the set [`crate::render`] draws a page with — so a page whose file
+/// names a face and embeds none is drawn in the machine's face rather than in boxes. A composite
+/// font the file does not embed is drawn one character at a time, in as many passes as the faces its
+/// characters need; `declared` is what [`crate::font::pdf::prepare`] read of the file's own fonts.
+/// The picture is not machine-independent, which is why a caller that records it records the
+/// families beside it. The lines are the renderer's own about the picture it drew — a glyph it showed
+/// where the document stated several characters, and text a bound of this reader's left out — so a
+/// raster that lost text says so rather than dropping it in silence; the reader's own limits are
+/// kept apart from them, so a reading states them first and never drops one behind a finding. The
+/// characters nothing drew are folded into `undrawn`, so a reading states once, for the document, how
+/// many characters its pictures draw nothing for where the document states them.
+pub(crate) fn render_page_picture(
     page: &Page<'_>,
     long_side: f32,
     max_scale: f32,
+    declared: &crate::font::pdf::Facts,
+    undrawn: &mut crate::font::unicode::Undrawn,
+) -> Option<(RgbaImage, Vec<String>, crate::font::pdf::draw::PictureLines)> {
+    let answers = Arc::new(std::sync::Mutex::new(crate::font::pdf::Answers::default()));
+    let faces = Arc::new(Faces::system().clone());
+    let declared = Arc::new(declared.clone());
+    let (image, lines) = crate::font::pdf::draw::page_picture(
+        page, long_side, max_scale, &faces, &declared, &answers, undrawn,
+    )?;
+    let drawn = answers
+        .lock()
+        .map(|answers| answers.drawn())
+        .unwrap_or_default();
+    Some((image, drawn, lines))
+}
+
+/// One page's pixels as an RGBA image, drawn with `fonts` for a face the file names and does not
+/// embed.
+///
+/// The rule is the one [`render_page_image`] states: the faces the document embeds, the machine
+/// installs and the crate carries. This is the seam the renderer passes its own resolver through,
+/// which is the reading's plus the record of what it answered; everything else — the white
+/// background, the long side, the cap on enlargement, the text settings that make a raster
+/// reproducible — is one set of decisions for both callers.
+#[must_use]
+pub(crate) fn render_page_image_with(
+    page: &Page<'_>,
+    long_side: f32,
+    max_scale: f32,
+    fonts: &FontResolverFn,
 ) -> Option<RgbaImage> {
     // `render_dimensions` clamps zero-area pages, so the long side is at least one and the scale
     // stays finite.
     let (width, height) = page.render_dimensions();
     let scale = (long_side / width.max(height)).min(max_scale);
+    let settings = InterpreterSettings {
+        font_resolver: Arc::clone(fonts),
+        ..InterpreterSettings::default()
+    };
     let pixmap = hayro_current::render(
         page,
         &RenderCache::new(),
-        &InterpreterSettings::default(),
+        &settings,
         &RenderSettings {
             // The renderer's text defaults are off: hinted and cached glyphs are pixels a reading
             // has never produced, and off is what makes a raster the same file it was before.
@@ -467,6 +572,8 @@ pub(crate) enum DocOutcome {
         /// Whether the text the reading returned is the document's own content rather than only
         /// its description or form list.
         page_text: bool,
+        /// The families a page picture was drawn in: empty when no page was rasterised.
+        faces: Vec<String>,
     },
     /// A recognized format whose bytes could not be read (corrupt, or encrypted/password-
     /// protected). `reason` is user-facing and short.
@@ -491,6 +598,7 @@ impl DocOutcome {
             notes,
             unshown,
             all_page_text_lost: false,
+            faces: Vec::new(),
         }
     }
 }
@@ -506,6 +614,7 @@ fn outcome(outcome: DocOutcome) -> Reading {
             unshown,
             all_page_text_lost,
             page_text,
+            faces,
         } => Reading::Text {
             text,
             images: images.iter().map(|path| artifact(path)).collect(),
@@ -513,6 +622,7 @@ fn outcome(outcome: DocOutcome) -> Reading {
             unshown: unshown.lines(),
             all_page_text_lost,
             page_text,
+            faces,
         },
         DocOutcome::Unreadable { reason } => Reading::Unreadable { reason },
         DocOutcome::Unsupported => Reading::Unsupported,
@@ -550,36 +660,38 @@ fn artifact(path: &Path) -> ImageArtifact {
 /// artifact must never take.
 #[must_use]
 fn convert_document(
-    bytes: &[u8],
+    bytes: Vec<u8>,
     file_name: &str,
     out_dir: &Path,
     input: Option<&InputFile>,
 ) -> DocOutcome {
-    match crate::detect::classify(bytes, file_name) {
+    match crate::detect::classify(&bytes, file_name) {
+        // The PDF arm takes the bytes it was handed: its two passes and its font rewrite each want
+        // to own them, and a file read once is not copied again for it.
         Kind::Pdf => convert_pdf(bytes, out_dir, input),
         Kind::Encrypted => DocOutcome::Unreadable {
             reason: reason(crate::vocabulary::REASON_PASSWORD_PROTECTED),
         },
-        Kind::Docx => crate::reading::ooxml::convert_docx(bytes, out_dir),
-        Kind::Xlsx => crate::reading::ooxml::convert_xlsx(bytes, out_dir),
-        Kind::Pptx => crate::reading::ooxml::convert_pptx(bytes, out_dir),
+        Kind::Docx => crate::reading::ooxml::convert_docx(&bytes, out_dir),
+        Kind::Xlsx => crate::reading::ooxml::convert_xlsx(&bytes, out_dir),
+        Kind::Pptx => crate::reading::ooxml::convert_pptx(&bytes, out_dir),
         Kind::LegacyDoc => crate::reading::legacy::convert(
-            bytes,
+            &bytes,
             crate::reading::legacy::Family::Doc,
             Some(out_dir),
         ),
         Kind::LegacyXls => crate::reading::legacy::convert(
-            bytes,
+            &bytes,
             crate::reading::legacy::Family::Xls,
             Some(out_dir),
         ),
         Kind::LegacyPpt => crate::reading::legacy::convert(
-            bytes,
+            &bytes,
             crate::reading::legacy::Family::Ppt,
             Some(out_dir),
         ),
         Kind::PlainText => {
-            let text = String::from_utf8_lossy(bytes).into_owned();
+            let text = String::from_utf8_lossy(&bytes).into_owned();
             DocOutcome::text(text, Vec::new(), Vec::new(), Unshown::default())
         }
         Kind::Unsupported => DocOutcome::Unsupported,
@@ -602,20 +714,44 @@ fn convert_document(
 ///
 /// The engine walks the page tree itself (`page_tree`) rather than trusting the structure reader's
 /// page list; that module states what the walk adds to it.
-fn convert_pdf(bytes: &[u8], out_dir: &Path, input: Option<&InputFile>) -> DocOutcome {
-    // The structure parse also settles encryption: it decrypts with the empty user password, so
-    // an owner-password-only document opens, while one that needs a password reports
-    // `Decryption`. A panic in the parse is caught like one in the text pass below it.
-    let pdf = match std::panic::catch_unwind(|| Pdf::new(bytes.to_vec())) {
-        Ok(Ok(pdf)) => Some(pdf),
-        Ok(Err(LoadPdfError::Decryption(DecryptionError::PasswordProtected))) => {
+fn convert_pdf(bytes: Vec<u8>, out_dir: &Path, input: Option<&InputFile>) -> DocOutcome {
+    // The file's own font dictionaries are read first, exactly as the page view reads them: a
+    // composite font whose name would be taken for a standard face is renamed to a token so that the
+    // renderer's question about it reaches the resolver, and the raster of a page without text is
+    // drawn in the face the file names rather than in the standard face its name resembles. The
+    // reading names the families its pictures were drawn in and nothing per font, so the rewrite costs
+    // it nothing.
+    let mut prepared = crate::font::pdf::prepare(bytes);
+    // The text pass and the structure parse read the same bytes, and the same attempt: the text reader
+    // is built inside the parse so that a rewrite the structure parse could not read does not leave
+    // the text pass reading the bytes the rewrite wrote. The reader keeps nothing of them.
+    let mut reader = None;
+    // The structure parse also settles encryption: it decrypts with the empty user password, so an
+    // owner-password-only document opens, while one that needs a password reports `Decryption`. A
+    // panic in the parse is caught like one in the text pass below it.
+    let parse = |bytes: Vec<u8>| {
+        reader = Some(PdfTextReader::open(&bytes));
+        match std::panic::catch_unwind(|| Pdf::new(bytes)) {
+            Ok(Ok(pdf)) => crate::font::pdf::Attempt::Read(Some(pdf)),
+            Ok(Err(LoadPdfError::Decryption(DecryptionError::PasswordProtected))) => {
+                crate::font::pdf::Attempt::Refused
+            }
+            Ok(Err(_)) | Err(_) => crate::font::pdf::Attempt::Unreadable,
+        }
+    };
+    let pdf = match prepared.read(parse) {
+        crate::font::pdf::Attempt::Read(pdf) => pdf,
+        crate::font::pdf::Attempt::Refused => {
             return DocOutcome::Unreadable {
                 reason: reason(crate::vocabulary::REASON_PASSWORD_PROTECTED),
             };
         }
-        Ok(Err(_)) | Err(_) => None,
+        // Neither pass can read the bytes: the text pass may still deliver, and what is below
+        // decides whether it did.
+        crate::font::pdf::Attempt::Unreadable => None,
     };
-    let reader = PdfTextReader::open(bytes);
+    let reader = reader.unwrap_or(PdfTextReader::Unavailable);
+    let declared = prepared.facts;
     // Neither pass can read the bytes: nothing to deliver in any form.
     if matches!(reader, PdfTextReader::Unavailable) && pdf.is_none() {
         return DocOutcome::Unreadable {
@@ -626,7 +762,7 @@ fn convert_pdf(bytes: &[u8], out_dir: &Path, input: Option<&InputFile>) -> DocOu
     ensure_out_dir(out_dir);
     // Where every picture of this reading goes.
     let place = Place { out_dir, input };
-    let pages = read_pdf_pages(&reader, pdf.as_ref(), &entries, place);
+    let mut pages = read_pdf_pages(&reader, pdf.as_ref(), &entries, place, &declared);
     // The marks the pages carry (description, comments, form fields) are document content too:
     // the description leads, the page-named marks follow the pages, and none is gated on the
     // page text.
@@ -652,6 +788,9 @@ fn convert_pdf(bytes: &[u8], out_dir: &Path, input: Option<&InputFile>) -> DocOu
     }
     notes.extend(marks.notes);
     notes.extend(pages.skipped.notes());
+    // What a rasterised page's picture raised: text a bound of this reader's left out of it, and a
+    // glyph it drew where the document stated several characters.
+    notes.extend(picture_lines(&mut pages));
     // The description is the document's own statement about itself, so it leads the reading.
     let mut blocks = pages.blocks;
     if let Some(description) = marks.description.take() {
@@ -674,10 +813,62 @@ fn convert_pdf(bytes: &[u8], out_dir: &Path, input: Option<&InputFile>) -> DocOu
         unshown,
         all_page_text_lost: pages.unread.lost_all_page_text(),
         page_text: pages.page_text,
+        faces: pages.faces.into_iter().collect(),
     }
 }
 
+/// What a rasterised page's pictures raised, once for the document: the reader's own limits first,
+/// then the findings about what the pictures drew and could not draw, and one line counting the
+/// characters the pictures draw nothing for where the document states them.
+///
+/// Each list is distinct — a cause every page raises is one note — and each is bounded at
+/// `report_names_max` with the rest counted, so a file of many pages cannot grow the reading's notes
+/// without bound. The limits are bounded by `draw::counted`, which names the fonts it leaves out, so
+/// a limit is never dropped in silence or behind a finding.
+fn picture_lines(pages: &mut PdfPageReading) -> Vec<String> {
+    let max = crate::vocabulary::vocabulary().render.report_names_max;
+    let limits = once_each(std::mem::take(&mut pages.limits));
+    let notes = once_each(std::mem::take(&mut pages.notes));
+    // The limits lead: a picture that could not draw text says so before the findings about what it
+    // drew, so a report that prints one list whole never drops a limit for a finding.
+    let mut lines = crate::font::pdf::draw::counted(limits, max, "render_limits_more", "fonts");
+    let (notes, notes_more) = crate::support::capped(notes, max);
+    lines.extend(notes);
+    if !notes_more.is_empty() {
+        let count = notes_more.len();
+        lines.push(note(
+            "render_picture_notes_more",
+            &[
+                ("count", &count.to_string()),
+                ("s", crate::support::plural(count)),
+            ],
+        ));
+    }
+    let undrawn = pages.undrawn.count();
+    if undrawn > 0 {
+        lines.push(note(
+            "render_picture_undrawn",
+            &[
+                ("count", &undrawn.to_string()),
+                ("s", crate::support::plural(undrawn)),
+            ],
+        ));
+    }
+    lines
+}
+
+/// `lines` without repeats, in the order they were first raised: a cause every page raises is one
+/// note for the document.
+fn once_each<T: Ord + Clone>(lines: Vec<T>) -> Vec<T> {
+    let mut seen = std::collections::BTreeSet::new();
+    lines
+        .into_iter()
+        .filter(|line| seen.insert(line.clone()))
+        .collect()
+}
+
 /// What the page-by-page pass produced: its blocks, whether a page produced text, and what it lost.
+#[derive(Default)]
 struct PdfPageReading {
     blocks: Vec<String>,
     /// Whether a page produced usable text. A description or a form list can be all a reading
@@ -690,6 +881,19 @@ struct PdfPageReading {
     /// Whether the text pass's page and the tree's page differ at some position, so page text and
     /// page pictures may be numbered differently.
     unaligned: bool,
+    /// The families the page pictures were drawn in: empty when no page was rasterised.
+    faces: std::collections::BTreeSet<String>,
+    /// What a page's picture raised: a glyph it drew where the document stated several characters,
+    /// and text a bound of this reader's left out of the picture.
+    notes: Vec<String>,
+    /// The reader's own limits a page's picture raised, each with the font it is about: a map that
+    /// states no character for the codes its page draws, and a font the item bound stopped. Kept apart
+    /// from `notes` so a reading states them first and never drops one behind a finding; the reading
+    /// bounds the document's list once with `draw::counted`, naming the fonts it leaves out.
+    limits: Vec<(String, String)>,
+    /// The characters the pictures draw nothing for where the document states them, kept distinct
+    /// across the document so the reading can state once how many there are.
+    undrawn: crate::font::unicode::Undrawn,
 }
 
 /// One page-by-page pass over `pdf`: each page's text, and a raster of every page without text.
@@ -698,6 +902,7 @@ fn read_pdf_pages(
     pdf: Option<&Pdf>,
     entries: &[PageEntry<'_>],
     place: Place<'_>,
+    declared: &crate::font::pdf::Facts,
 ) -> PdfPageReading {
     // Every page either list names: the tree's entries include the reader's pages, so either list
     // running short degrades safely — a page past the text pass has no text to inline, and one past
@@ -709,11 +914,15 @@ fn read_pdf_pages(
         images: Vec::new(),
         skipped: SkippedImages::default(),
         unshown: Unshown::default(),
+        notes: Vec::new(),
+        limits: Vec::new(),
+        undrawn: crate::font::unicode::Undrawn::default(),
         unaligned: false,
         unread: UnreadablePages {
             total: page_count,
             ..UnreadablePages::default()
         },
+        faces: std::collections::BTreeSet::new(),
     };
     // The images already written for the document, shared across pages ([`write_embedded_images`]).
     let mut written = WrittenImages::default();
@@ -782,7 +991,7 @@ fn read_pdf_pages(
             // pictures.
             reading.unshown.add(UnshownKind::Page, 1);
         } else if needs_picture {
-            if !rasterize_page(page, page_number, place, &mut reading.images) {
+            if !rasterize_page(page, page_number, place, &mut reading, declared) {
                 reading.unshown.add(UnshownKind::Page, 1);
             }
         } else if let Some((page, inherited)) = delivered {
@@ -1776,21 +1985,30 @@ fn encode_jpeg(image: &RgbImage) -> Result<Vec<u8>, ()> {
     Ok(jpeg)
 }
 
-/// Rasterize `page` (1-based `page_number`) to `<out_dir>/page_<n>.jpg` and push the path onto
-/// `images`, saying whether the page ended up among them: `false` for a page the page tree has
-/// no entry for, for one whose raster could not be built, and for one with no free name left. A
-/// name that resolves to the file being read is suffixed instead, so the reading never
+/// Rasterize `page` (1-based `page_number`) to `<out_dir>/page_<n>.jpg` and fold it into `reading`:
+/// the path onto its `images`, the families it drew in onto its `faces`, what the picture could not
+/// draw onto its `notes` and the reader's own limits onto its `limits`, and the characters it draws
+/// nothing for into its `undrawn`, saying whether the page ended up among them: `false` for a page the
+/// page tree has no entry for, for one whose raster could not be built, and for one with no free name
+/// left. A name that resolves to the file being read is suffixed instead, so the reading never
 /// overwrites its input.
 fn rasterize_page(
     page: Option<&Page<'_>>,
     page_number: usize,
     place: Place<'_>,
-    images: &mut Vec<PathBuf>,
+    reading: &mut PdfPageReading,
+    declared: &crate::font::pdf::Facts,
 ) -> bool {
     let Some(page) = page else {
         return false;
     };
-    let Some(image) = render_page_image(page, raster_long_side_px(), raster_max_scale()) else {
+    let Some((image, drawn, lines)) = render_page_picture(
+        page,
+        raster_long_side_px(),
+        raster_max_scale(),
+        declared,
+        &mut reading.undrawn,
+    ) else {
         tracing::warn!(
             page = page_number,
             "document: rasterized page has no pixels"
@@ -1806,7 +2024,10 @@ fn rasterize_page(
             let mut encoder = JpegEncoder::new_with_quality(file, raster_jpeg_quality());
             match encoder.encode_image(&image) {
                 Ok(()) => {
-                    images.push(path);
+                    reading.images.push(path);
+                    reading.faces.extend(drawn);
+                    reading.notes.extend(lines.findings);
+                    reading.limits.extend(lines.limits);
                     true
                 }
                 Err(e) => {
@@ -2158,6 +2379,71 @@ mod tests {
     use crate::reading::ooxml::test_fixtures::zip_fixture;
     use std::io::Write;
 
+    /// A picture's lines reach the reading once per cause, with the reader's own limits first and
+    /// bounded at the document with the fonts they leave out named: a document whose every page raises
+    /// the same cause says it once, a limit is never dropped in silence or behind a finding, and a file
+    /// of many pages cannot grow the reading's notes without bound.
+    #[test]
+    fn a_documents_picture_lines_are_stated_once_and_bounded() {
+        let max = crate::vocabulary::vocabulary().render.report_names_max;
+        let mut pages = PdfPageReading::default();
+        // The same limit on two pages is one line; the rest past the cap are counted, naming the
+        // fonts they belong to.
+        pages
+            .limits
+            .push(("same limit".to_owned(), "Font A".to_owned()));
+        pages
+            .limits
+            .push(("same limit".to_owned(), "Font A".to_owned()));
+        for index in 0..max {
+            pages
+                .limits
+                .push((format!("limit {index}"), format!("Font {index}")));
+        }
+        for index in 0..=max {
+            pages.notes.push(format!("note {index}"));
+        }
+        // Two distinct characters, met more than once, are two.
+        pages.undrawn.insert('\u{378}');
+        pages.undrawn.insert('\u{378}');
+        pages.undrawn.insert('\u{379}');
+        let lines = picture_lines(&mut pages);
+        // The limits, their counting line, the findings, their counting line, and the count of
+        // characters the pictures draw nothing for.
+        assert_eq!(lines.len(), (max + 1) + (max + 1) + 1, "{lines:?}");
+        assert_eq!(
+            lines.iter().filter(|line| *line == "same limit").count(),
+            1,
+            "a cause every page raises is one note: {lines:?}"
+        );
+        let limits_more = lines
+            .iter()
+            .position(|line| line.contains("more limit"))
+            .expect("the limits' counting line");
+        assert!(
+            lines[limits_more].contains(&format!("Font {}", max - 1)),
+            "the font the count left out is named: {lines:?}"
+        );
+        assert!(
+            !lines.iter().any(|line| line == &format!("note {max}")),
+            "the findings are bounded: {lines:?}"
+        );
+        let first_note = lines
+            .iter()
+            .position(|line| line == "note 0")
+            .expect("a finding");
+        assert!(
+            limits_more < first_note,
+            "the reader's limits lead the findings: {lines:?}"
+        );
+        assert!(
+            lines
+                .last()
+                .is_some_and(|line| line.contains("2 characters") && line.contains("do not draw")),
+            "the characters the pictures draw nothing for are counted once: {lines:?}"
+        );
+    }
+
     /// A picture the reading named but cannot read back is a marker, not a digest that depends on
     /// the machine or the moment.
     #[test]
@@ -2174,11 +2460,11 @@ mod tests {
     fn markdown_and_extensionless_utf8_are_text() {
         let dir = tempfile::tempdir().expect("tempdir");
         assert!(matches!(
-            convert_document(b"# Title\n\nBody", "notes.md", dir.path(), None),
+            convert_document(b"# Title\n\nBody".to_vec(), "notes.md", dir.path(), None),
             DocOutcome::Text { text, .. } if text == "# Title\n\nBody"
         ));
         assert!(matches!(
-            convert_document(b"plain words", "README", dir.path(), None),
+            convert_document(b"plain words".to_vec(), "README", dir.path(), None),
             DocOutcome::Text { text, .. } if text == "plain words"
         ));
     }
@@ -2324,7 +2610,7 @@ mod tests {
         for name in ["words.docx", "words.docm", "words.bin"] {
             assert!(
                 matches!(
-                    convert_document(&bytes, name, dir.path(), None),
+                    convert_document(bytes.clone(), name, dir.path(), None),
                     DocOutcome::Text { text, .. } if text == "Hello legacy doc"
                 ),
                 "{name} must read as the old document its container says it is"
@@ -2353,7 +2639,7 @@ mod tests {
         for name in ["secret.docx", "book.xlsx", "old.doc", "old.xls", "blob.bin"] {
             assert!(
                 matches!(
-                    convert_document(&bytes, name, dir.path(), None),
+                    convert_document(bytes.clone(), name, dir.path(), None),
                     DocOutcome::Unreadable { reason } if reason == "password-protected"
                 ),
                 "{name} must be a password prompt"
@@ -2405,7 +2691,7 @@ mod tests {
         for name in ["mail.msg", "blob.bin"] {
             assert!(
                 matches!(
-                    convert_document(&bytes, name, dir.path(), None),
+                    convert_document(bytes.clone(), name, dir.path(), None),
                     DocOutcome::Unsupported
                 ),
                 "{name} names no document, so the ordinary read applies"
@@ -2413,14 +2699,14 @@ mod tests {
         }
         assert!(
             matches!(
-                convert_document(&bytes, "mail.docx", dir.path(), None),
+                convert_document(bytes.clone(), "mail.docx", dir.path(), None),
                 DocOutcome::Unreadable { reason } if reason == "corrupt or unsupported .docx"
             ),
             "a package name makes the reader answer a corrupt .docx"
         );
         assert!(
             matches!(
-                convert_document(&bytes, "mail.doc", dir.path(), None),
+                convert_document(bytes.clone(), "mail.doc", dir.path(), None),
                 DocOutcome::Unreadable { reason } if reason == "corrupt or unreadable .doc"
             ),
             "an old format's name hands the container to that reader"
@@ -2431,7 +2717,7 @@ mod tests {
     fn garbage_pdf_is_reported_unreadable() {
         let dir = tempfile::tempdir().expect("tempdir");
         let outcome = convert_document(
-            b"%PDF-1.7\nthis is not a PDF body at all",
+            b"%PDF-1.7\nthis is not a PDF body at all".to_vec(),
             "x.pdf",
             dir.path(),
             None,
@@ -2449,7 +2735,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         for name in ["bundle.zip", "bundle.bin"] {
             assert!(matches!(
-                convert_document(&bytes, name, dir.path(), None),
+                convert_document(bytes.clone(), name, dir.path(), None),
                 DocOutcome::Unsupported
             ));
             assert_eq!(crate::detect::classify(&bytes, name), Kind::Unsupported);
@@ -2481,7 +2767,7 @@ mod tests {
     fn ooxml_zip_packages_dispatch_to_their_arm() {
         let dir = tempfile::tempdir().expect("tempdir");
         assert!(matches!(
-            convert_document(&one_cell_xlsx(), "book.xlsx", dir.path(), None),
+            convert_document(one_cell_xlsx(), "book.xlsx", dir.path(), None),
             DocOutcome::Text { text, .. } if text == "Sheet \"S\":\n  A1: cell"
         ));
 
@@ -2500,7 +2786,7 @@ mod tests {
             ),
         ]);
         assert!(matches!(
-            convert_document(&pptx, "deck.pptx", dir.path(), None),
+            convert_document(pptx.clone(), "deck.pptx", dir.path(), None),
             DocOutcome::Text { text, .. } if text == "Slide 1:\n  hello"
         ));
     }
@@ -2518,7 +2804,7 @@ mod tests {
     /// Convert a text-layer page carrying `image` and decode the one image file the page wrote.
     fn decode_written_embedded_image(image: ImageXObject) -> image::RgbImage {
         let dir = tempfile::tempdir().expect("tempdir");
-        let outcome = convert_document(&text_pdf(&[image]), "scan.pdf", dir.path(), None);
+        let outcome = convert_document(text_pdf(&[image]), "scan.pdf", dir.path(), None);
         let DocOutcome::Text { images, notes, .. } = outcome else {
             panic!("expected Text outcome for a text-layer PDF");
         };
@@ -2585,7 +2871,7 @@ mod tests {
             ];
 
             let dir = tempfile::tempdir().expect("tempdir");
-            let outcome = convert_document(&assemble_pdf(&objects), "scan.pdf", dir.path(), None);
+            let outcome = convert_document(assemble_pdf(&objects), "scan.pdf", dir.path(), None);
             let DocOutcome::Text { images, notes, .. } = outcome else {
                 panic!("{label}: expected Text outcome for a text-layer PDF");
             };
@@ -2608,7 +2894,7 @@ mod tests {
         );
         let dir = tempfile::tempdir().expect("tempdir");
         let outcome = convert_document(
-            &pdf_fixture(content.as_bytes(), &[]),
+            pdf_fixture(content.as_bytes(), &[]),
             "scan.pdf",
             dir.path(),
             None,
@@ -2649,7 +2935,7 @@ mod tests {
         // JPEG 2000 bytes this module's decoder rejects outright.
         let image = ImageXObject::rgb(2, 2, Some("JPXDecode"), b"RGBRGB12".to_vec());
         let dir = tempfile::tempdir().expect("tempdir");
-        let outcome = convert_document(&text_pdf(&[image]), "scan.pdf", dir.path(), None);
+        let outcome = convert_document(text_pdf(&[image]), "scan.pdf", dir.path(), None);
         let DocOutcome::Text { images, notes, .. } = outcome else {
             panic!("expected Text outcome for a text-layer PDF");
         };
@@ -2669,7 +2955,7 @@ mod tests {
     fn pdf_notes_a_declared_geometry_over_the_raster_envelope() {
         let image = ImageXObject::rgb(20_000, 20_000, None, Vec::new());
         let dir = tempfile::tempdir().expect("tempdir");
-        let outcome = convert_document(&text_pdf(&[image]), "scan.pdf", dir.path(), None);
+        let outcome = convert_document(text_pdf(&[image]), "scan.pdf", dir.path(), None);
         let DocOutcome::Text { images, notes, .. } = outcome else {
             panic!("expected Text outcome for a text-layer PDF");
         };
@@ -2693,7 +2979,7 @@ mod tests {
             .expect("encode the source JPEG");
         let image = ImageXObject::rgb(4, 2, Some("DCTDecode"), jpeg.clone());
         let dir = tempfile::tempdir().expect("tempdir");
-        let outcome = convert_document(&text_pdf(&[image]), "scan.pdf", dir.path(), None);
+        let outcome = convert_document(text_pdf(&[image]), "scan.pdf", dir.path(), None);
         let DocOutcome::Text { images, notes, .. } = outcome else {
             panic!("expected Text outcome for a text-layer PDF");
         };
@@ -2718,7 +3004,7 @@ mod tests {
             data: [0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3].repeat(4),
         };
         let dir = tempfile::tempdir().expect("tempdir");
-        let outcome = convert_document(&text_pdf(&[image]), "scan.pdf", dir.path(), None);
+        let outcome = convert_document(text_pdf(&[image]), "scan.pdf", dir.path(), None);
         let DocOutcome::Text { images, notes, .. } = outcome else {
             panic!("expected Text outcome for a text-layer PDF");
         };
@@ -2760,7 +3046,7 @@ mod tests {
             ("/MediaBox [0 0 612 792]", PAGE_THAT_FAILS_MIDWAY),
         ]);
         let dir = tempfile::tempdir().expect("tempdir");
-        let outcome = convert_document(&bytes, "report.pdf", dir.path(), None);
+        let outcome = convert_document(bytes.clone(), "report.pdf", dir.path(), None);
         let DocOutcome::Text {
             text,
             images,
@@ -2809,7 +3095,7 @@ mod tests {
         // delivered text is not a loss — the flag must clear.
         let bytes = pdf_with_all_pages_failing_midway();
         let dir = tempfile::tempdir().expect("tempdir");
-        let outcome = convert_document(&bytes, "report.pdf", dir.path(), None);
+        let outcome = convert_document(bytes.clone(), "report.pdf", dir.path(), None);
         let DocOutcome::Text {
             text,
             images,
@@ -2846,7 +3132,7 @@ mod tests {
         // find a page (hayro's structure scan still finds the one the document has).
         bytes.insert(b"%PDF-1.4\n".len(), b' ');
         let dir = tempfile::tempdir().expect("tempdir");
-        let outcome = convert_document(&bytes, "report.pdf", dir.path(), None);
+        let outcome = convert_document(bytes.clone(), "report.pdf", dir.path(), None);
         let DocOutcome::Text {
             text,
             images,
@@ -2878,7 +3164,7 @@ mod tests {
             ),
         ]);
         let dir = tempfile::tempdir().expect("tempdir");
-        let outcome = convert_document(&bytes, "scan.pdf", dir.path(), None);
+        let outcome = convert_document(bytes.clone(), "scan.pdf", dir.path(), None);
         let DocOutcome::Text {
             text,
             images,
@@ -2956,7 +3242,7 @@ mod tests {
             "the fixture must set the hidden word inside the page but outside the crop"
         );
         let dir = tempfile::tempdir().expect("tempdir");
-        let outcome = convert_document(&bytes, "cropped.pdf", dir.path(), None);
+        let outcome = convert_document(bytes.clone(), "cropped.pdf", dir.path(), None);
         let DocOutcome::Text { text, notes, .. } = outcome else {
             panic!("expected Text outcome for a PDF with cropped pages");
         };
@@ -2992,7 +3278,7 @@ mod tests {
             "/MediaBox [0 0 612 792]",
             b"0.1 0.5 0.9 rg 0 0 612 792 re f",
         )]);
-        let outcome = convert_document(&bytes, "scan.pdf", &blocked, None);
+        let outcome = convert_document(bytes.clone(), "scan.pdf", &blocked, None);
         let DocOutcome::Text {
             images, unshown, ..
         } = outcome
@@ -3059,7 +3345,7 @@ mod tests {
     #[test]
     fn pdf_page_without_text_layer_is_rasterized() {
         let dir = tempfile::tempdir().expect("tempdir");
-        let outcome = convert_document(&image_only_pdf(), "scan.pdf", dir.path(), None);
+        let outcome = convert_document(image_only_pdf(), "scan.pdf", dir.path(), None);
         let DocOutcome::Text {
             text,
             images,
@@ -3102,7 +3388,7 @@ mod tests {
             ),
         ]);
         let dir = tempfile::tempdir().expect("tempdir");
-        let outcome = convert_document(&bytes, "report.pdf", dir.path(), None);
+        let outcome = convert_document(bytes.clone(), "report.pdf", dir.path(), None);
         let DocOutcome::Text {
             text,
             images,
@@ -3149,7 +3435,7 @@ mod tests {
             &format!(" /AcroForm {acroform}"),
         );
         let dir = tempfile::tempdir().expect("tempdir");
-        let outcome = convert_document(&bytes, "form.pdf", dir.path(), None);
+        let outcome = convert_document(bytes.clone(), "form.pdf", dir.path(), None);
         let DocOutcome::Text {
             text,
             images,
@@ -3191,7 +3477,7 @@ mod tests {
             &format!(" /AcroForm {acroform}"),
         );
         let dir = tempfile::tempdir().expect("tempdir");
-        let outcome = convert_document(&bytes, "scan.pdf", dir.path(), None);
+        let outcome = convert_document(bytes.clone(), "scan.pdf", dir.path(), None);
         let DocOutcome::Text {
             text,
             images,
@@ -3244,7 +3530,7 @@ mod tests {
             &format!(" /Info {info}"),
         );
         let dir = tempfile::tempdir().expect("tempdir");
-        let outcome = convert_document(&bytes, "described.pdf", dir.path(), None);
+        let outcome = convert_document(bytes.clone(), "described.pdf", dir.path(), None);
         let DocOutcome::Text { text, notes, .. } = outcome else {
             panic!("expected Text outcome for a described PDF");
         };

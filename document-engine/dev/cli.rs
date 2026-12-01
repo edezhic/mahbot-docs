@@ -66,10 +66,12 @@ Runs every corpus case and reading in a child process of its own, compares them 
 baseline, and checks every declared effect. `crate` pairs the engine crate's own writer and reader
 and also replays every reading through the product reader, forgiving only the differences declared
 beside the record (`dev/baseline/declared-readings.json` for the committed one); `noop` is the
-negative control. A (operation, family) pair the writer has not landed yet is reported as SKIP; the
-summary counts judged and unjudged cases per pair. Exit codes: 0 pass, 1 a verdict, a replay reading
-or a stale declaration failed, 2 bad invocation, 3 cut short (by a signal or by the run's budget).
-`--engine helper:<path>` is for the harness's own tests.";
+negative control. A (operation, family) pair the writer has not landed yet is reported as SKIP, as
+is a case that draws with the machine's faces and a reading whose page picture was drawn with them,
+when the baseline was recorded under another face set; the summary counts judged, unjudged and
+failed cases per pair and readings in all three. Exit codes: 0 pass, 1 a verdict, a replay
+reading or a stale declaration failed, 2 bad invocation, 3 cut short (by a signal or by the run's
+budget). `--engine helper:<path>` is for the harness's own tests.";
 
 pub fn run(args: &[String]) -> i32 {
     // The hidden child mode is selected before the ordinary argument loop, which rejects unknown
@@ -168,6 +170,20 @@ fn run_gate(options: &Options) -> anyhow::Result<i32> {
         "baseline reader {}",
         identity_line(&baseline.reader)
     ));
+    // The face set a picture was drawn with: a case that draws a character from the machine's faces
+    // answers a transcript of its own on a machine whose set differs, and so does a reading whose page
+    // picture was rasterised, so both are reported as not compared rather than compared with this
+    // baseline. Printed so a reader can tell a machine's difference from a regression.
+    let faces = document_engine::render::Faces::writer().digest();
+    out(&format!("engine   faces {faces}"));
+    out(&format!("baseline faces {}", baseline.faces));
+    if faces != baseline.faces {
+        out(
+            "note the baseline was recorded from a different face set: the cases that draw with the \
+             machine's faces, and the readings whose page picture was drawn with them, are reported \
+             as not compared",
+        );
+    }
     let mut identity_moved = false;
     for (role, in_hand, recorded) in [
         ("writer", &writer, &baseline.writer),
@@ -234,25 +250,24 @@ fn run_gate(options: &Options) -> anyhow::Result<i32> {
     let judged = report.judged();
     let unjudged = report.unjudged();
     let failed = report.failed();
-    let readings = report
-        .readings
-        .iter()
-        .filter(|reading| reading.passed)
-        .count();
+    let readings_judged = report.readings_judged();
+    let readings_unjudged = report.readings_unjudged();
+    let readings_failed = report.readings_failed();
     out("");
     for line in summary_lines(&report.pairs()) {
         out(&line);
     }
     out(&format!(
-        "\n{} verdicts ({} judged, {} unjudged, {} failed); {} readings ({} passed, {} failed); \
-         {} stale; identity {}",
+        "\n{} verdicts ({} judged, {} unjudged, {} failed); {} readings ({} judged, {} unjudged, {} \
+         failed); {} stale; identity {}",
         report.verdicts.len(),
         judged,
         unjudged,
         failed,
         report.readings.len(),
-        readings,
-        report.readings.len() - readings,
+        readings_judged,
+        readings_unjudged,
+        readings_failed,
         report.stale.len() + report.stale_readings.len(),
         if identity_moved {
             "differs from the baseline"

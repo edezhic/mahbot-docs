@@ -17,7 +17,10 @@
 //! bytes, and the harness writes them where the request names them.
 
 use std::collections::HashMap;
+use std::fmt::Write as _;
 use std::io::{Cursor, Write as _};
+
+use super::font::{SQUARE_OUTLINE, TALL_OUTLINE};
 
 // ── images ────────────────────────────────────────────────────────────────────────────────────
 
@@ -5077,10 +5080,14 @@ fn object_stream_payload(padding: usize) -> (Vec<u8>, usize, usize) {
         ),
         (8, "<< /Type /Catalog /Pages 5 0 R >>".to_string()),
     ];
-    // The container's own header: each object's number and where its body begins, then the bodies.
+    object_stream_container(&held, padding)
+}
+
+/// An object stream's own bytes: each object's number and where its body begins, then the bodies.
+fn object_stream_container(held: &[(u32, String)], padding: usize) -> (Vec<u8>, usize, usize) {
     let mut header = String::new();
     let mut bodies = String::new();
-    for (number, body) in &held {
+    for (number, body) in held {
         header.push_str(&format!("{number} {} ", bodies.len()));
         bodies.push_str(body);
         bodies.push(' ');
@@ -5165,6 +5172,1189 @@ fn pdf_with_object_stream(
     };
     pdf.extend_from_slice(format!("startxref\n{pointer}\n%%EOF\n").as_bytes());
     pdf
+}
+
+/// A PDF of the modern shape whose composite font lives in an object stream: the file names
+/// `NotoSansCJKsc-Regular`, embeds no program for it, and maps its one code to 中.
+///
+/// This is the shape Word, Acrobat and InDesign write, and the one a name cannot be rewritten in: a
+/// font dictionary inside a compressed object stream has no bytes in the body to replace.
+#[must_use]
+pub fn pdf_object_stream_composite_font() -> Vec<u8> {
+    let content = "BT /F1 24 Tf 72 700 Td <0001> Tj ET";
+    let to_unicode = "begincmap\n\
+        1 begincodespacerange <0000> <FFFF> endcodespacerange\n\
+        1 beginbfchar <0001> <4E2D> endbfchar\n\
+        endcmap";
+    // The objects the container holds, numbered as the file numbers them: the two streams and the
+    // container are written first, so the held objects start at four.
+    let held = [
+        (
+            4_u32,
+            "<< /Type /Font /Subtype /Type0 /BaseFont /NotoSansCJKsc-Regular \
+             /Encoding /Identity-H /DescendantFonts [5 0 R] /ToUnicode 2 0 R >>"
+                .to_string(),
+        ),
+        (
+            5,
+            "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /NotoSansCJKsc-Regular \
+             /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> \
+             /FontDescriptor 6 0 R /DW 1000 >>"
+                .to_string(),
+        ),
+        (
+            6,
+            "<< /Type /FontDescriptor /FontName /NotoSansCJKsc-Regular /Flags 4 \
+             /FontBBox [0 0 1000 1000] /ItalicAngle 0 /Ascent 880 /Descent -120 \
+             /CapHeight 700 /StemV 80 >>"
+                .to_string(),
+        ),
+        (7, "<< /Type /Pages /Kids [8 0 R] /Count 1 >>".to_string()),
+        (
+            8,
+            format!(
+                "<< /Type /Page /Parent 7 0 R /MediaBox {PDF_PAGE} \
+                 /Resources << /Font << /F1 4 0 R /F2 10 0 R >> >> /Contents 1 0 R >>"
+            ),
+        ),
+        (9, "<< /Type /Catalog /Pages 7 0 R >>".to_string()),
+        // A simple font the file names and embeds nothing for, beside the composite one: the answer
+        // states it too, and it is what proves a file read again still reports the faces it lacks.
+        (
+            10,
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Baskerville >>".to_string(),
+        ),
+    ];
+    let (payload, first, count) = object_stream_container(&held, 0);
+    let mut pdf = b"%PDF-1.5\n".to_vec();
+    let mut offsets = Vec::new();
+    for data in [content, to_unicode] {
+        pdf_object(
+            &mut pdf,
+            &mut offsets,
+            format!("<< /Length {} >>\nstream\n{data}\nendstream", data.len()).as_bytes(),
+        );
+    }
+    let container = deflate_fixed(&payload);
+    let number = pdf_object(
+        &mut pdf,
+        &mut offsets,
+        &object_stream_body(
+            count,
+            first,
+            " /Filter /FlateDecode",
+            container.len(),
+            &container,
+        ),
+    );
+    let offset = pdf_index_stream(&mut pdf, &offsets, held.len(), number, " /Root 9 0 R");
+    pdf.extend_from_slice(format!("startxref\n{offset}\n%%EOF\n").as_bytes());
+    pdf
+}
+
+/// A PDF whose composite font states a character map shaped like the ones real files carry: its Latin
+/// labels first, in CID order, and its Han characters after them, hundreds of entries in all.
+///
+/// The page draws two of its labels and two of its Han codes, and each of the four is resolved on its
+/// own: what the map states beyond them cannot change the picture. The Han characters are stated as
+/// one range, which is how a real map states them, and the face is named under the subset tag a real
+/// file writes.
+#[must_use]
+pub fn pdf_map_stating_its_latin_before_its_chinese() -> Vec<u8> {
+    composite_map(false)
+}
+
+/// The same file, whose map states its Han range before its Latin labels: a legal map in the other
+/// order, and the page it draws is the same page.
+#[must_use]
+pub fn pdf_map_stating_its_chinese_before_its_latin() -> Vec<u8> {
+    composite_map(true)
+}
+
+/// A page drawing two of a map's Latin labels and two of its Han characters, with the map stated
+/// `chinese_first` or with its labels first.
+fn composite_map(chinese_first: bool) -> Vec<u8> {
+    let mut pdf = PdfObjects::default();
+    // The codes the page draws: two of the map's Latin labels, and two Han characters numbered after
+    // them. The page shows four characters of a map that states four hundred and twenty.
+    let drawn = "BT /F1 24 Tf 72 700 Td <0001> Tj <0002> Tj <0079> Tj <007A> Tj ET";
+    let content = pdf.stream("", drawn.as_bytes());
+    let labels = 120_u32;
+    let han = 300_u32;
+    let mut map =
+        String::from("begincmap\n1 begincodespacerange <0000> <FFFF> endcodespacerange\n");
+    let labels_section = || {
+        let mut section = format!("{labels} beginbfchar\n");
+        for code in 1..=labels {
+            // The Latin labels a CJK face carries: its punctuation, digits and letters.
+            let character = 0x20 + code % 0x5F;
+            let _ = writeln!(section, "<{code:04X}> <{character:04X}>");
+        }
+        section.push_str("endbfchar\n");
+        section
+    };
+    // The Han characters as the one range a real map states them in: three hundred codes in twenty
+    // bytes, which is what makes a map of a Chinese font compact.
+    let range = format!(
+        "1 beginbfrange\n<{:04X}> <{:04X}> <4E01>\nendbfrange\n",
+        labels + 1,
+        labels + han
+    );
+    if chinese_first {
+        map.push_str(&range);
+        map.push_str(&labels_section());
+    } else {
+        map.push_str(&labels_section());
+        map.push_str(&range);
+    }
+    let _ = write!(map, "endcmap");
+    let to_unicode = pdf.stream("", map.as_bytes());
+    let descriptor = pdf.reserve();
+    let descendant = pdf.push(format!(
+        "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /NotoSansCJKsc-Regular /CIDSystemInfo \
+         << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor {descriptor} \
+         /DW 1000 >>"
+    ));
+    // A real file states the face under the six-letter subset tag its program was cut with, and the
+    // renderer strips the tag before it compares: the name the file states and the name the set is
+    // asked about are the same name without it.
+    let font = pdf.push(format!(
+        "<< /Type /Font /Subtype /Type0 /BaseFont /ABCDEF+NotoSansCJKsc-Regular /Encoding \
+         /Identity-H /DescendantFonts [{descendant}] /ToUnicode {to_unicode} >>"
+    ));
+    pdf.set(
+        &descriptor,
+        "<< /Type /FontDescriptor /FontName /NotoSansCJKsc-Regular /Flags 4 \
+         /FontBBox [0 0 1000 1000] /ItalicAngle 0 /Ascent 880 /Descent -120 /CapHeight 700 /StemV 80 \
+         >>",
+    );
+    let pages = pdf.reserve();
+    let page = pdf.reserve();
+    pdf.set(
+        &page,
+        format!(
+            "<< /Type /Page /Parent {pages} /MediaBox {PDF_PAGE} \
+             /Resources << /Font << /F1 {font} >> >> /Contents {content} >>"
+        ),
+    );
+    pdf.set(
+        &pages,
+        format!("<< /Type /Pages /Kids [{page}] /Count 1 >>"),
+    );
+    let catalog = pdf.push(format!("<< /Type /Catalog /Pages {pages} >>"));
+    pdf.finish(&catalog, "")
+}
+
+/// A PDF whose composite font states a `/ToUnicode` map that states no character for the code its page
+/// draws.
+///
+/// The map's stream states `/FlateDecode` and its bytes are not deflate: a damaged map, which the
+/// renderer's own decoder tolerates as a map that states nothing. The file says which characters its
+/// codes stand for and nothing here can learn them, so the answer says the map does not state the
+/// characters its pages draw, rather than treating the font as one that states no map at all.
+#[must_use]
+pub fn pdf_map_that_states_no_character_for_its_codes() -> Vec<u8> {
+    let mut pdf = PdfObjects::default();
+    let content = pdf.stream("", b"BT /F1 24 Tf 72 700 Td <0001> Tj ET");
+    let map = pdf.stream(
+        "/Filter /FlateDecode",
+        b"1 beginbfchar\n<0001> <4E2D>\nendbfchar",
+    );
+    let descriptor = pdf.reserve();
+    let descendant = pdf.push(format!(
+        "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /SongtiSC-Regular /CIDSystemInfo \
+         << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor {descriptor} \
+         /DW 1000 >>"
+    ));
+    let font = pdf.push(format!(
+        "<< /Type /Font /Subtype /Type0 /BaseFont /SongtiSC-Regular /Encoding /Identity-H \
+         /DescendantFonts [{descendant}] /ToUnicode {map} >>"
+    ));
+    pdf.set(
+        &descriptor,
+        "<< /Type /FontDescriptor /FontName /SongtiSC-Regular /Flags 4 /FontBBox [0 0 1000 1000] \
+         /ItalicAngle 0 /Ascent 880 /Descent -120 /CapHeight 700 /StemV 80 >>",
+    );
+    let pages = pdf.reserve();
+    let page = pdf.reserve();
+    pdf.set(
+        &page,
+        format!(
+            "<< /Type /Page /Parent {pages} /MediaBox {PDF_PAGE} \
+             /Resources << /Font << /F1 {font} >> >> /Contents {content} >>"
+        ),
+    );
+    pdf.set(
+        &pages,
+        format!("<< /Type /Pages /Kids [{page}] /Count 1 >>"),
+    );
+    let catalog = pdf.push(format!("<< /Type /Catalog /Pages {pages} >>"));
+    pdf.finish(&catalog, "")
+}
+
+/// A PDF that draws one character with a program of its own and another with a face it embeds no
+/// program for and states no collection for.
+///
+/// The first font is the file's own: its program draws a glyph and its map says the code means a
+/// character the program's own character map does not state — the shape a CID subset has, whose
+/// codes are glyph ids of one face. What such a face drew is what the file meant, and a set holding
+/// nothing for it must not name its characters. The second font names a face nothing here holds, and
+/// its map says which character its code stands for, so that character — and only it — is one
+/// nothing drew.
+#[must_use]
+pub fn pdf_embedded_face_beside_one_nothing_draws() -> Vec<u8> {
+    let mut pdf = PdfObjects::default();
+    // The page draws the embedded face's character first, then the one nothing can draw.
+    let content = pdf.stream(
+        "",
+        b"BT /F1 24 Tf 72 700 Td <0002> Tj /F2 24 Tf <0001> Tj ET",
+    );
+    let program = pdf.stream("", &drawing_face("FixtureHan", "e"));
+    let embedded_map = pdf.stream("", "1 beginbfchar\n<0002> <4E2D>\nendbfchar".as_bytes());
+    let descriptor = pdf.reserve();
+    let descendant = pdf.push(format!(
+        "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /FixtureHan /CIDSystemInfo \
+         << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor {descriptor} \
+         /DW 1000 >>"
+    ));
+    let embedded = pdf.push(format!(
+        "<< /Type /Font /Subtype /Type0 /BaseFont /FixtureHan /Encoding /Identity-H \
+         /DescendantFonts [{descendant}] /ToUnicode {embedded_map} >>"
+    ));
+    pdf.set(
+        &descriptor,
+        format!(
+            "<< /Type /FontDescriptor /FontName /FixtureHan /Flags 4 /FontBBox [0 0 1000 1000] \
+             /ItalicAngle 0 /Ascent 880 /Descent -120 /CapHeight 700 /StemV 80 \
+             /FontFile2 {program} >>"
+        ),
+    );
+    let map = pdf.stream("", "1 beginbfchar\n<0001> <4E03>\nendbfchar".as_bytes());
+    let absent_descriptor = pdf.reserve();
+    let absent_descendant = pdf.push(format!(
+        "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /SongtiSC-Regular /CIDSystemInfo \
+         << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor \
+         {absent_descriptor} /DW 1000 >>"
+    ));
+    let absent = pdf.push(format!(
+        "<< /Type /Font /Subtype /Type0 /BaseFont /SongtiSC-Regular /Encoding /Identity-H \
+         /DescendantFonts [{absent_descendant}] /ToUnicode {map} >>"
+    ));
+    pdf.set(
+        &absent_descriptor,
+        "<< /Type /FontDescriptor /FontName /SongtiSC-Regular /Flags 4 /FontBBox [0 0 1000 1000] \
+         /ItalicAngle 0 /Ascent 880 /Descent -120 /CapHeight 700 /StemV 80 >>",
+    );
+    let pages = pdf.reserve();
+    let page = pdf.reserve();
+    pdf.set(
+        &page,
+        format!(
+            "<< /Type /Page /Parent {pages} /MediaBox {PDF_PAGE} \
+             /Resources << /Font << /F1 {embedded} /F2 {absent} >> >> /Contents {content} >>"
+        ),
+    );
+    pdf.set(
+        &pages,
+        format!("<< /Type /Pages /Kids [{page}] /Count 1 >>"),
+    );
+    let catalog = pdf.push(format!("<< /Type /Catalog /Pages {pages} >>"));
+    pdf.finish(&catalog, "")
+}
+
+/// A PDF naming a composite face it embeds no program for and states no `/ToUnicode` map for.
+///
+/// Its codes are glyph ids of the face it names and of no other, so a page drawn in any other face
+/// shows letters the document never held: the answer names the face absent and says why its text
+/// cannot be drawn elsewhere.
+#[must_use]
+pub fn pdf_composite_font_without_a_map() -> Vec<u8> {
+    let mut pdf = PdfObjects::default();
+    let content = pdf.stream("", b"BT /F1 24 Tf 72 700 Td <0001> Tj ET");
+    let descriptor = pdf.reserve();
+    let descendant = pdf.push(format!(
+        "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /SimSun /CIDSystemInfo \
+         << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor {descriptor} \
+         /DW 1000 >>"
+    ));
+    let font = pdf.push(format!(
+        "<< /Type /Font /Subtype /Type0 /BaseFont /SimSun /Encoding /Identity-H \
+         /DescendantFonts [{descendant}] >>"
+    ));
+    pdf.set(
+        &descriptor,
+        "<< /Type /FontDescriptor /FontName /SimSun /Flags 4 /FontBBox [0 0 1000 1000] \
+         /ItalicAngle 0 /Ascent 880 /Descent -120 /CapHeight 700 /StemV 80 >>",
+    );
+    let pages = pdf.reserve();
+    let page = pdf.reserve();
+    pdf.set(
+        &page,
+        format!(
+            "<< /Type /Page /Parent {pages} /MediaBox {PDF_PAGE} \
+             /Resources << /Font << /F1 {font} >> >> /Contents {content} >>"
+        ),
+    );
+    pdf.set(
+        &pages,
+        format!("<< /Type /Pages /Kids [{page}] /Count 1 >>"),
+    );
+    let catalog = pdf.push(format!("<< /Type /Catalog /Pages {pages} >>"));
+    pdf.finish(&catalog, "")
+}
+
+/// A PDF naming one composite face it embeds no program for, whose own map states a space and a Han
+/// character, and drawing both by code.
+///
+/// A space is a code like any other and states a character like any other. A pass that left it out of
+/// its program would draw the glyph at the code's own id — the first glyph the pass owns — so a real
+/// CJK page would show a glyph at every space and name nothing.
+#[must_use]
+pub fn pdf_composite_with_a_space_code() -> Vec<u8> {
+    composite_with_map(
+        "BT /F1 24 Tf 72 700 Td <00020003> Tj ET",
+        "2 beginbfchar <0002> <0020> <0003> <4E2D> endbfchar",
+    )
+}
+
+/// A PDF naming one composite face it embeds no program for, whose map states one character while the
+/// page draws two codes.
+///
+/// The second code states no character, so it reaches no character map at all and the renderer draws
+/// the glyph at the code's own id: the pass places a blank there rather than one of its own glyphs,
+/// and the picture shows one letter rather than a second the file never stated.
+#[must_use]
+pub fn pdf_composite_with_a_code_its_map_states_nothing_for() -> Vec<u8> {
+    composite_with_map(
+        "BT /F1 24 Tf 72 700 Td <00010002> Tj ET",
+        "1 beginbfchar <0001> <0041> endbfchar",
+    )
+}
+
+/// A PDF naming one composite face it embeds no program for, whose own map states `map`'s characters
+/// and whose page draws `drawn`.
+fn composite_with_map(drawn: &str, map: &str) -> Vec<u8> {
+    let mut pdf = PdfObjects::default();
+    let content = pdf.stream("", drawn.as_bytes());
+    let map = pdf.stream(
+        "",
+        format!(
+            "begincmap\n\
+             1 begincodespacerange <0000> <FFFF> endcodespacerange\n\
+             {map}\n\
+             endcmap"
+        )
+        .as_bytes(),
+    );
+    let descriptor = pdf.reserve();
+    let descendant = pdf.push(format!(
+        "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /FixtureCodes /CIDSystemInfo \
+         << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor {descriptor} \
+         /DW 1000 >>"
+    ));
+    let font = pdf.push(format!(
+        "<< /Type /Font /Subtype /Type0 /BaseFont /FixtureCodes /Encoding /Identity-H \
+         /DescendantFonts [{descendant}] /ToUnicode {map} >>"
+    ));
+    pdf.set(
+        &descriptor,
+        "<< /Type /FontDescriptor /FontName /FixtureCodes /Flags 4 /FontBBox [0 0 1000 1000] \
+         /ItalicAngle 0 /Ascent 880 /Descent -120 /CapHeight 700 /StemV 80 >>",
+    );
+    let pages = pdf.reserve();
+    let page = pdf.reserve();
+    pdf.set(
+        &page,
+        format!(
+            "<< /Type /Page /Parent {pages} /MediaBox {PDF_PAGE} \
+             /Resources << /Font << /F1 {font} >> >> /Contents {content} >>"
+        ),
+    );
+    pdf.set(
+        &pages,
+        format!("<< /Type /Pages /Kids [{page}] /Count 1 >>"),
+    );
+    let catalog = pdf.push(format!("<< /Type /Catalog /Pages {pages} >>"));
+    pdf.finish(&catalog, "")
+}
+
+/// A PDF naming one composite face it embeds no program for, whose own map states a Latin letter and
+/// a Han character, and drawing both.
+///
+/// The face it names is one no machine installs, so the page is drawn one character at a time: the
+/// letter by the face the order reaches for Latin, the Han character by the face it reaches for Han.
+/// It is what proves a page's picture is per character rather than per font.
+#[must_use]
+pub fn pdf_mixed_script_composite() -> Vec<u8> {
+    mixed_script_composite(false, false)
+}
+
+/// The same page, with a map that also states two thousand Han characters the page never draws: what
+/// proves a page's picture is a fact about the characters it draws rather than about its map.
+#[must_use]
+pub fn pdf_mixed_script_composite_with_a_wide_map() -> Vec<u8> {
+    mixed_script_composite(true, false)
+}
+
+/// The same page drawn white on a black ground.
+///
+/// A page drawn in more than one pass is the page a person sees: the glyph a pass draws shows in the
+/// colour it was drawn, and the black a pass that drew nothing at that place laid down does not erase
+/// it. A picture that kept the darker pixel of the two would draw the ground over the text.
+#[must_use]
+pub fn pdf_mixed_script_composite_on_a_dark_page() -> Vec<u8> {
+    mixed_script_composite(false, true)
+}
+
+/// A PDF drawing a Latin letter and a Han character in one composite face nothing holds, whose map
+/// states `wide` thousand Han characters more than the page draws, on a white ground or on a black
+/// one with white text.
+fn mixed_script_composite(wide: bool, dark: bool) -> Vec<u8> {
+    let mut pdf = PdfObjects::default();
+    let drawn = if dark {
+        "0 0 0 rg 0 0 595.28 841.89 re f 1 1 1 rg BT /F1 24 Tf 72 700 Td <00010002> Tj ET"
+    } else {
+        "BT /F1 24 Tf 72 700 Td <00010002> Tj ET"
+    };
+    let content = pdf.stream("", drawn.as_bytes());
+    let rest = if wide {
+        "1 beginbfrange <1000> <17CF> <4E00> endbfrange\n"
+    } else {
+        ""
+    };
+    let map = pdf.stream(
+        "",
+        format!(
+            "begincmap\n\
+             1 begincodespacerange <0000> <FFFF> endcodespacerange\n\
+             2 beginbfchar <0001> <0041> <0002> <4E2D> endbfchar\n\
+             {rest}endcmap"
+        )
+        .as_bytes(),
+    );
+    let descriptor = pdf.reserve();
+    let descendant = pdf.push(format!(
+        "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /FixtureMixed /CIDSystemInfo \
+         << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor {descriptor} \
+         /DW 1000 >>"
+    ));
+    let font = pdf.push(format!(
+        "<< /Type /Font /Subtype /Type0 /BaseFont /FixtureMixed /Encoding /Identity-H \
+         /DescendantFonts [{descendant}] /ToUnicode {map} >>"
+    ));
+    pdf.set(
+        &descriptor,
+        "<< /Type /FontDescriptor /FontName /FixtureMixed /Flags 4 /FontBBox [0 0 1000 1000] \
+         /ItalicAngle 0 /Ascent 880 /Descent -120 /CapHeight 700 /StemV 80 >>",
+    );
+    let pages = pdf.reserve();
+    let page = pdf.reserve();
+    pdf.set(
+        &page,
+        format!(
+            "<< /Type /Page /Parent {pages} /MediaBox {PDF_PAGE} \
+             /Resources << /Font << /F1 {font} >> >> /Contents {content} >>"
+        ),
+    );
+    pdf.set(
+        &pages,
+        format!("<< /Type /Pages /Kids [{page}] /Count 1 >>"),
+    );
+    let catalog = pdf.push(format!("<< /Type /Catalog /Pages {pages} >>"));
+    pdf.finish(&catalog, "")
+}
+
+/// A PDF drawing two codes in one composite face nothing holds, the first of which the file's map
+/// states as two characters.
+///
+/// A map entry stating two characters is a ligature or a sequence, not one glyph at the code's own
+/// number: the page must draw what the face offers for it, and where nothing can draw it the answer
+/// names the characters rather than showing a glyph the file never stated.
+#[must_use]
+pub fn pdf_composite_font_stating_two_characters_for_one_code() -> Vec<u8> {
+    let mut pdf = PdfObjects::default();
+    let content = pdf.stream("", b"BT /F1 24 Tf 72 700 Td <00010002> Tj ET");
+    let map = pdf.stream(
+        "",
+        b"begincmap\n\
+          1 begincodespacerange <0000> <FFFF> endcodespacerange\n\
+          2 beginbfchar <0001> <00660069> <0002> <0041> endbfchar\n\
+          endcmap",
+    );
+    let descriptor = pdf.reserve();
+    let descendant = pdf.push(format!(
+        "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /FixtureLigature /CIDSystemInfo \
+         << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor {descriptor} \
+         /DW 1000 >>"
+    ));
+    let font = pdf.push(format!(
+        "<< /Type /Font /Subtype /Type0 /BaseFont /FixtureLigature /Encoding /Identity-H \
+         /DescendantFonts [{descendant}] /ToUnicode {map} >>"
+    ));
+    pdf.set(
+        &descriptor,
+        "<< /Type /FontDescriptor /FontName /FixtureLigature /Flags 4 /FontBBox [0 0 1000 1000] \
+         /ItalicAngle 0 /Ascent 880 /Descent -120 /CapHeight 700 /StemV 80 >>",
+    );
+    let pages = pdf.reserve();
+    let page = pdf.reserve();
+    pdf.set(
+        &page,
+        format!(
+            "<< /Type /Page /Parent {pages} /MediaBox {PDF_PAGE} \
+             /Resources << /Font << /F1 {font} >> >> /Contents {content} >>"
+        ),
+    );
+    pdf.set(
+        &pages,
+        format!("<< /Type /Pages /Kids [{page}] /Count 1 >>"),
+    );
+    let catalog = pdf.push(format!("<< /Type /Catalog /Pages {pages} >>"));
+    pdf.finish(&catalog, "")
+}
+
+/// A PDF drawing one composite font's codes twice: `<0001>` twice in one run, then `<0002>` twice in
+/// a later one.
+///
+/// A character drawn twice is a character drawn twice. The code is the same code, so the index it
+/// falls back to states the same character both times, and the page draws it at both positions — a
+/// reader that took the second sighting for a second character would name it undrawn and leave the
+/// position blank. The first code states a Latin letter and the second a Han character, so the
+/// picture says which glyph landed where, and the Latin one is drawn by any set this machine holds.
+#[must_use]
+pub fn pdf_one_code_drawn_twice() -> Vec<u8> {
+    let mut pdf = PdfObjects::default();
+    let content = pdf.stream(
+        "",
+        b"BT /F1 24 Tf 1 0 0 1 72 700 Tm <00010001> Tj 1 0 0 1 172 700 Tm <00020002> Tj ET",
+    );
+    let map = pdf.stream(
+        "",
+        b"begincmap\n\
+          1 begincodespacerange <0000> <FFFF> endcodespacerange\n\
+          2 beginbfchar <0001> <0041> <0002> <4E2D> endbfchar\n\
+          endcmap",
+    );
+    let descriptor = pdf.reserve();
+    let descendant = pdf.push(format!(
+        "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /FixtureRepeated /CIDSystemInfo \
+         << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor {descriptor} \
+         /DW 1000 >>"
+    ));
+    let font = pdf.push(format!(
+        "<< /Type /Font /Subtype /Type0 /BaseFont /FixtureRepeated /Encoding /Identity-H \
+         /DescendantFonts [{descendant}] /ToUnicode {map} >>"
+    ));
+    pdf.set(
+        &descriptor,
+        "<< /Type /FontDescriptor /FontName /FixtureRepeated /Flags 4 /FontBBox [0 0 1000 1000] \
+         /ItalicAngle 0 /Ascent 880 /Descent -120 /CapHeight 700 /StemV 80 >>",
+    );
+    let pages = pdf.reserve();
+    let page = pdf.reserve();
+    pdf.set(
+        &page,
+        format!(
+            "<< /Type /Page /Parent {pages} /MediaBox {PDF_PAGE} \
+             /Resources << /Font << /F1 {font} >> >> /Contents {content} >>"
+        ),
+    );
+    pdf.set(
+        &pages,
+        format!("<< /Type /Pages /Kids [{page}] /Count 1 >>"),
+    );
+    let catalog = pdf.push(format!("<< /Type /Catalog /Pages {pages} >>"));
+    pdf.finish(&catalog, "")
+}
+
+/// One composite font whose own `/CIDToGIDMap` sends two codes to one glyph, and a page drawing three.
+///
+/// The first two codes reach glyph 3 and state `A` and `B`: a viewer shows the one glyph the file's
+/// map leads to at both positions, so the page draws the statement the face forms there at both. The
+/// third code reaches a glyph of its own and states `B`, so the picture can say which character the
+/// shared index drew. A reader that named the second character at a shared index would say the page
+/// lost text it drew.
+#[must_use]
+pub fn pdf_two_codes_one_glyph() -> Vec<u8> {
+    let mut pdf = PdfObjects::default();
+    let content = pdf.stream(
+        "",
+        b"BT /F1 24 Tf 1 0 0 1 72 700 Tm <0001> Tj 1 0 0 1 172 700 Tm <0002> Tj \
+          1 0 0 1 272 700 Tm <0003> Tj ET",
+    );
+    let map = pdf.stream(
+        "",
+        b"begincmap\n\
+          1 begincodespacerange <0000> <FFFF> endcodespacerange\n\
+          3 beginbfchar <0001> <0041> <0002> <0042> <0003> <0042> endbfchar\n\
+          endcmap",
+    );
+    // One glyph id per CID from 0: CID 1 and CID 2 both reach glyph 3, and CID 3 reaches glyph 4.
+    let to_gid = pdf.stream("", &[0, 0, 0, 3, 0, 3, 0, 4]);
+    let descriptor = pdf.reserve();
+    let descendant = pdf.push(format!(
+        "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /FixtureAliased /CIDSystemInfo \
+         << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor {descriptor} \
+         /CIDToGIDMap {to_gid} /DW 1000 >>"
+    ));
+    let font = pdf.push(format!(
+        "<< /Type /Font /Subtype /Type0 /BaseFont /FixtureAliased /Encoding /Identity-H \
+         /DescendantFonts [{descendant}] /ToUnicode {map} >>"
+    ));
+    pdf.set(
+        &descriptor,
+        "<< /Type /FontDescriptor /FontName /FixtureAliased /Flags 4 /FontBBox [0 0 1000 1000] \
+         /ItalicAngle 0 /Ascent 880 /Descent -120 /CapHeight 700 /StemV 80 >>",
+    );
+    let pages = pdf.reserve();
+    let page = pdf.reserve();
+    pdf.set(
+        &page,
+        format!(
+            "<< /Type /Page /Parent {pages} /MediaBox {PDF_PAGE} \
+             /Resources << /Font << /F1 {font} >> >> /Contents {content} >>"
+        ),
+    );
+    pdf.set(
+        &pages,
+        format!("<< /Type /Pages /Kids [{page}] /Count 1 >>"),
+    );
+    let catalog = pdf.push(format!("<< /Type /Catalog /Pages {pages} >>"));
+    pdf.finish(&catalog, "")
+}
+
+/// One composite font whose own `/CIDToGIDMap` sends every one of `codes` to one glyph, and a page
+/// drawing them in the stated order, one per position.
+///
+/// `statements` is what each code's `/ToUnicode` map states, as a string of characters, and `None` for
+/// a code it states nothing for. Every code falls back to the same glyph, which is what a viewer shows
+/// at each of their positions; the statements are what says which characters it stands for. The codes
+/// are drawn a hundred points apart so the picture can tell one position from the next.
+#[must_use]
+pub fn pdf_codes_sharing_one_glyph(codes: &[u16], statements: &[Option<&str>]) -> Vec<u8> {
+    let mut pdf = PdfObjects::default();
+    let mut text = String::from("BT /F1 24 Tf ");
+    for (position, code) in codes.iter().enumerate() {
+        text.push_str(&format!(
+            "1 0 0 1 {} 700 Tm <{code:04X}> Tj ",
+            72 + 100 * position
+        ));
+    }
+    text.push_str("ET");
+    let content = pdf.stream("", text.as_bytes());
+    let mut cmap =
+        String::from("begincmap\n1 begincodespacerange <0000> <FFFF> endcodespacerange\n");
+    let stated: Vec<String> = codes
+        .iter()
+        .zip(statements)
+        .filter_map(|(code, statement)| {
+            statement.map(|characters| {
+                let hex: String = characters
+                    .encode_utf16()
+                    .map(|unit| format!("{unit:04X}"))
+                    .collect();
+                format!("<{code:04X}> <{hex}>")
+            })
+        })
+        .collect();
+    cmap.push_str(&format!(
+        "{} beginbfchar {} endbfchar\nendcmap",
+        stated.len(),
+        stated.join(" ")
+    ));
+    let map = pdf.stream("", cmap.as_bytes());
+    let highest = codes.iter().copied().max().unwrap_or(0);
+    let mut to_gid = vec![0_u8; 2 * (usize::from(highest) + 1)];
+    for code in codes {
+        let at = 2 * usize::from(*code);
+        to_gid[at + 1] = 3;
+    }
+    let to_gid = pdf.stream("", &to_gid);
+    let descriptor = pdf.reserve();
+    let descendant = pdf.push(format!(
+        "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /FixtureShared /CIDSystemInfo \
+         << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor {descriptor} \
+         /CIDToGIDMap {to_gid} /DW 1000 >>"
+    ));
+    let font = pdf.push(format!(
+        "<< /Type /Font /Subtype /Type0 /BaseFont /FixtureShared /Encoding /Identity-H \
+         /DescendantFonts [{descendant}] /ToUnicode {map} >>"
+    ));
+    pdf.set(
+        &descriptor,
+        "<< /Type /FontDescriptor /FontName /FixtureShared /Flags 4 /FontBBox [0 0 1000 1000] \
+         /ItalicAngle 0 /Ascent 880 /Descent -120 /CapHeight 700 /StemV 80 >>",
+    );
+    let pages = pdf.reserve();
+    let page = pdf.reserve();
+    pdf.set(
+        &page,
+        format!(
+            "<< /Type /Page /Parent {pages} /MediaBox {PDF_PAGE} \
+             /Resources << /Font << /F1 {font} >> >> /Contents {content} >>"
+        ),
+    );
+    pdf.set(
+        &pages,
+        format!("<< /Type /Pages /Kids [{page}] /Count 1 >>"),
+    );
+    let catalog = pdf.push(format!("<< /Type /Catalog /Pages {pages} >>"));
+    pdf.finish(&catalog, "")
+}
+
+/// One composite font whose map states a character for its first code and nothing for its second,
+/// with no `/CIDToGIDMap` of its own: the second code falls back to index 2.
+///
+/// The face a page draws it in carries a composite glyph at index 1 whose first component is index 2.
+/// A program whose composite components start past the last *stated* index puts that component where
+/// the silent code draws it, and the page shows a piece of another glyph's outline at a position the
+/// file stated nothing for.
+#[must_use]
+pub fn pdf_silent_code_at_a_composite_glyph() -> Vec<u8> {
+    let mut pdf = PdfObjects::default();
+    let content = pdf.stream(
+        "",
+        b"BT /F1 24 Tf 1 0 0 1 72 700 Tm <0001> Tj 1 0 0 1 172 700 Tm <0002> Tj ET",
+    );
+    let map = pdf.stream(
+        "",
+        b"begincmap\n\
+          1 begincodespacerange <0000> <FFFF> endcodespacerange\n\
+          1 beginbfchar <0001> <0041> endbfchar\n\
+          endcmap",
+    );
+    let descriptor = pdf.reserve();
+    let descendant = pdf.push(format!(
+        "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /FixtureSilent /CIDSystemInfo \
+         << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor {descriptor} \
+         /DW 1000 >>"
+    ));
+    let font = pdf.push(format!(
+        "<< /Type /Font /Subtype /Type0 /BaseFont /FixtureSilent /Encoding /Identity-H \
+         /DescendantFonts [{descendant}] /ToUnicode {map} >>"
+    ));
+    pdf.set(
+        &descriptor,
+        "<< /Type /FontDescriptor /FontName /FixtureSilent /Flags 4 /FontBBox [0 0 1000 1000] \
+         /ItalicAngle 0 /Ascent 880 /Descent -120 /CapHeight 700 /StemV 80 >>",
+    );
+    let pages = pdf.reserve();
+    let page = pdf.reserve();
+    pdf.set(
+        &page,
+        format!(
+            "<< /Type /Page /Parent {pages} /MediaBox {PDF_PAGE} \
+             /Resources << /Font << /F1 {font} >> >> /Contents {content} >>"
+        ),
+    );
+    pdf.set(
+        &pages,
+        format!("<< /Type /Pages /Kids [{page}] /Count 1 >>"),
+    );
+    let catalog = pdf.push(format!("<< /Type /Catalog /Pages {pages} >>"));
+    pdf.finish(&catalog, "")
+}
+
+/// Two composite fonts stating one name, each with a map of its own, and a page drawing both.
+///
+/// A query carries the name alone, so a reader that lets the name stand makes one font of the two and
+/// draws both codes from one map. Each font is given a name of its own, so each map says what its own
+/// codes stand for and both are drawn: the first at `x` 72, the second at `x` 172, far enough apart
+/// for the picture to say which is which.
+#[must_use]
+pub fn pdf_two_fonts_one_name() -> Vec<u8> {
+    let mut pdf = PdfObjects::default();
+    let content = pdf.stream(
+        "",
+        b"BT 1 0 0 1 72 700 Tm /F1 24 Tf <0001> Tj 1 0 0 1 172 700 Tm /F2 24 Tf <0001> Tj ET",
+    );
+    let mut fonts = Vec::new();
+    for character in ['\u{4E2D}', '\u{6587}'] {
+        let map = pdf.stream(
+            "",
+            format!(
+                "begincmap\n\
+                 1 begincodespacerange <0000> <FFFF> endcodespacerange\n\
+                 1 beginbfchar <0001> <{:04X}> endbfchar\n\
+                 endcmap",
+                u32::from(character)
+            )
+            .as_bytes(),
+        );
+        let descriptor = pdf.reserve();
+        let descendant = pdf.push(format!(
+            "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /FixtureTwin /CIDSystemInfo \
+             << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor \
+             {descriptor} /DW 1000 >>"
+        ));
+        fonts.push(pdf.push(format!(
+            "<< /Type /Font /Subtype /Type0 /BaseFont /FixtureTwin /Encoding /Identity-H \
+             /DescendantFonts [{descendant}] /ToUnicode {map} >>"
+        )));
+        pdf.set(
+            &descriptor,
+            "<< /Type /FontDescriptor /FontName /FixtureTwin /Flags 4 /FontBBox [0 0 1000 1000] \
+             /ItalicAngle 0 /Ascent 880 /Descent -120 /CapHeight 700 /StemV 80 >>",
+        );
+    }
+    let pages = pdf.reserve();
+    let page = pdf.reserve();
+    pdf.set(
+        &page,
+        format!(
+            "<< /Type /Page /Parent {pages} /MediaBox {PDF_PAGE} \
+             /Resources << /Font << /F1 {} /F2 {} >> >> /Contents {content} >>",
+            fonts[0], fonts[1]
+        ),
+    );
+    pdf.set(
+        &pages,
+        format!("<< /Type /Pages /Kids [{page}] /Count 1 >>"),
+    );
+    let catalog = pdf.push(format!("<< /Type /Catalog /Pages {pages} >>"));
+    pdf.finish(&catalog, "")
+}
+
+/// A PDF whose composite font is named after one of the fourteen standard faces and embeds no
+/// program for it, drawing a Latin letter and a Han character.
+///
+/// A composite font is never one of the fourteen, whatever its name resembles, so the file states a
+/// font of its own and what its codes stand for. A reader that took the name for a standard face
+/// would draw the page in the renderer's own face and name nothing; the two characters are resolved
+/// one at a time, and the one no face in the set draws is named.
+#[must_use]
+pub fn pdf_standard_named_composite() -> Vec<u8> {
+    let mut pdf = PdfObjects::default();
+    let content = pdf.stream("", b"BT /F1 24 Tf 72 700 Td <00010002> Tj ET");
+    let map = pdf.stream(
+        "",
+        b"begincmap\n\
+          1 begincodespacerange <0000> <FFFF> endcodespacerange\n\
+          2 beginbfchar <0001> <0041> <0002> <4E2D> endbfchar\n\
+          endcmap",
+    );
+    let descriptor = pdf.reserve();
+    let descendant = pdf.push(format!(
+        "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /Helvetica /CIDSystemInfo \
+         << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor {descriptor} \
+         /DW 1000 >>"
+    ));
+    let font = pdf.push(format!(
+        "<< /Type /Font /Subtype /Type0 /BaseFont /Helvetica /Encoding /Identity-H \
+         /DescendantFonts [{descendant}] /ToUnicode {map} >>"
+    ));
+    pdf.set(
+        &descriptor,
+        "<< /Type /FontDescriptor /FontName /Helvetica /Flags 4 /FontBBox [0 0 1000 1000] \
+         /ItalicAngle 0 /Ascent 880 /Descent -120 /CapHeight 700 /StemV 80 >>",
+    );
+    let pages = pdf.reserve();
+    let page = pdf.reserve();
+    pdf.set(
+        &page,
+        format!(
+            "<< /Type /Page /Parent {pages} /MediaBox {PDF_PAGE} \
+             /Resources << /Font << /F1 {font} >> >> /Contents {content} >>"
+        ),
+    );
+    pdf.set(
+        &pages,
+        format!("<< /Type /Pages /Kids [{page}] /Count 1 >>"),
+    );
+    let catalog = pdf.push(format!("<< /Type /Catalog /Pages {pages} >>"));
+    pdf.finish(&catalog, "")
+}
+
+/// A PDF whose one composite font embeds a program drawing two glyphs and whose page draws a code the
+/// program has no glyph for.
+///
+/// The file's own program drew the first code as its own glyph, so that character is not named; the
+/// second code names a character through the map and its glyph id is the program's own empty one, so
+/// that character — and only it — is one the file's own program could not draw.
+#[must_use]
+pub fn pdf_embedded_face_drawing_nothing_for_one_code() -> Vec<u8> {
+    let mut pdf = PdfObjects::default();
+    let content = pdf.stream("", b"BT /F1 24 Tf 72 700 Td <00010002> Tj ET");
+    // Glyph 1 is a blank and glyph 2 draws `e`; a code whose glyph id is the blank is a code the
+    // program drew nothing for.
+    let program = pdf.stream("", &drawing_face("FixtureHan", "e"));
+    let map = pdf.stream(
+        "",
+        b"begincmap\n\
+          1 begincodespacerange <0000> <FFFF> endcodespacerange\n\
+          2 beginbfchar <0001> <4E2D> <0002> <0065> endbfchar\n\
+          endcmap",
+    );
+    let descriptor = pdf.reserve();
+    let descendant = pdf.push(format!(
+        "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /FixtureHan /CIDSystemInfo \
+         << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor {descriptor} \
+         /DW 1000 >>"
+    ));
+    let font = pdf.push(format!(
+        "<< /Type /Font /Subtype /Type0 /BaseFont /FixtureHan /Encoding /Identity-H \
+         /DescendantFonts [{descendant}] /ToUnicode {map} >>"
+    ));
+    pdf.set(
+        &descriptor,
+        format!(
+            "<< /Type /FontDescriptor /FontName /FixtureHan /Flags 4 /FontBBox [0 0 1000 1000] \
+             /ItalicAngle 0 /Ascent 880 /Descent -120 /CapHeight 700 /StemV 80 \
+             /FontFile2 {program} >>"
+        ),
+    );
+    let pages = pdf.reserve();
+    let page = pdf.reserve();
+    pdf.set(
+        &page,
+        format!(
+            "<< /Type /Page /Parent {pages} /MediaBox {PDF_PAGE} \
+             /Resources << /Font << /F1 {font} >> >> /Contents {content} >>"
+        ),
+    );
+    pdf.set(
+        &pages,
+        format!("<< /Type /Pages /Kids [{page}] /Count 1 >>"),
+    );
+    let catalog = pdf.push(format!("<< /Type /Catalog /Pages {pages} >>"));
+    pdf.finish(&catalog, "")
+}
+
+/// The characters `pdf_map_of_many_characters` states, in the order its map states them: nine
+/// thousand Han characters, a map far larger than a page's own text, which the page draws in one
+/// picture — and which a set that draws none of them names up to `render.report_names_max`, counting
+/// the rest.
+pub const MANY_CHARACTERS: std::ops::RangeInclusive<u32> = 0x4E00..=0x4E00 + 8999;
+
+/// The index the fonts of `pdf_fonts_reaching_the_last_index` draw at: the last a program can state,
+/// because a program's glyph count is a `u16`.
+pub const LAST_INDEX: u16 = u16::MAX - 1;
+
+/// The composite fonts `pdf_fonts_reaching_the_last_index` states: one more than the glyphs
+/// `render.program_glyphs_max` affords a page at the index they all draw at. Derived, so a change to
+/// the bound cannot leave the test with too few fonts to reach it.
+#[must_use]
+pub fn fonts_at_the_last_index() -> usize {
+    let bound = crate::vocabulary::vocabulary().render.program_glyphs_max;
+    bound / (usize::from(LAST_INDEX) + 1) + 1
+}
+
+/// A PDF whose composite fonts each draw one code at `LAST_INDEX`, each stating a different character
+/// for it.
+///
+/// A pass states one glyph per index the renderer falls back to, so each of these fonts costs a page
+/// 65 535 glyphs however short its text is: four of them are all `render.program_glyphs_max` affords.
+/// The page draws the first four and names the fifth, so a file whose codes fall back to high indices
+/// costs the page its bound rather than a program the size of the file.
+#[must_use]
+pub fn pdf_fonts_reaching_the_last_index() -> Vec<u8> {
+    let mut pdf = PdfObjects::default();
+    let mut drawn = String::from("BT");
+    let mut fonts = Vec::new();
+    for index in 0..fonts_at_the_last_index() {
+        let character = character_at(index);
+        let map = pdf.stream(
+            "",
+            format!(
+                "begincmap\n\
+                 1 begincodespacerange <0000> <FFFF> endcodespacerange\n\
+                 1 beginbfchar <{LAST_INDEX:04X}> <{:04X}> endbfchar\n\
+                 endcmap",
+                u32::from(character)
+            )
+            .as_bytes(),
+        );
+        let descriptor = pdf.reserve();
+        let name = format!("FixtureLast{index}");
+        let descendant = pdf.push(format!(
+            "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /{name} /CIDSystemInfo \
+             << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor \
+             {descriptor} /DW 1000 >>"
+        ));
+        fonts.push(pdf.push(format!(
+            "<< /Type /Font /Subtype /Type0 /BaseFont /{name} /Encoding /Identity-H \
+             /DescendantFonts [{descendant}] /ToUnicode {map} >>"
+        )));
+        pdf.set(
+            &descriptor,
+            format!(
+                "<< /Type /FontDescriptor /FontName /{name} /Flags 4 /FontBBox [0 0 1000 1000] \
+                 /ItalicAngle 0 /Ascent 880 /Descent -120 /CapHeight 700 /StemV 80 >>"
+            ),
+        );
+        // Each glyph is 24 points wide and stands 60 points from the last, so the page's ink says
+        // which of them were drawn.
+        let x = 72 + 60 * index;
+        drawn.push_str(&format!(
+            " 1 0 0 1 {x} 700 Tm /F{} 24 Tf <{LAST_INDEX:04X}> Tj",
+            index + 1
+        ));
+    }
+    drawn.push_str(" ET");
+    let content = pdf.stream("", drawn.as_bytes());
+    let resources = fonts
+        .iter()
+        .enumerate()
+        .map(|(index, font)| format!("/F{} {font}", index + 1))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let pages = pdf.reserve();
+    let page = pdf.reserve();
+    pdf.set(
+        &page,
+        format!(
+            "<< /Type /Page /Parent {pages} /MediaBox {PDF_PAGE} \
+             /Resources << /Font << {resources} >> >> /Contents {content} >>"
+        ),
+    );
+    pdf.set(
+        &pages,
+        format!("<< /Type /Pages /Kids [{page}] /Count 1 >>"),
+    );
+    let catalog = pdf.push(format!("<< /Type /Catalog /Pages {pages} >>"));
+    pdf.finish(&catalog, "")
+}
+
+/// The character the font at `index` of `pdf_fonts_reaching_the_last_index` states: `A`, `B`, and so
+/// on.
+#[must_use]
+pub fn character_at(index: usize) -> char {
+    char::from(b'A' + u8::try_from(index).expect("a handful of fonts"))
+}
+
+/// A PDF whose composite font states nine thousand characters and draws all of them.
+///
+/// A real CJK map holds thousands of entries, and every one the page draws is drawn: the survey
+/// records the index each code falls back to and the character the map states for it, and the plan
+/// chooses a face for each. A set that draws none of them names them, capped at
+/// `render.report_names_max` with the rest counted, so the answer stays a sentence rather than a
+/// page's worth of names.
+#[must_use]
+pub fn pdf_map_of_many_characters() -> Vec<u8> {
+    let mut pdf = PdfObjects::default();
+    let first = *MANY_CHARACTERS.start();
+    let codes = MANY_CHARACTERS.clone().count();
+    let mut drawn = String::from("BT /F1 4 Tf 12 800 Td <");
+    for code in 1..=codes {
+        drawn.push_str(&format!("{code:04X}"));
+    }
+    drawn.push_str("> Tj ET");
+    let content = pdf.stream("", drawn.as_bytes());
+    let map = pdf.stream(
+        "",
+        format!(
+            "begincmap\n\
+             1 begincodespacerange <0000> <FFFF> endcodespacerange\n\
+             1 beginbfrange\n<0001> <{codes:04X}> <{first:04X}>\nendbfrange\n\
+             endcmap"
+        )
+        .as_bytes(),
+    );
+    let descriptor = pdf.reserve();
+    let descendant = pdf.push(format!(
+        "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /FixtureMany /CIDSystemInfo \
+         << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor {descriptor} \
+         /DW 1000 >>"
+    ));
+    let font = pdf.push(format!(
+        "<< /Type /Font /Subtype /Type0 /BaseFont /FixtureMany /Encoding /Identity-H \
+         /DescendantFonts [{descendant}] /ToUnicode {map} >>"
+    ));
+    pdf.set(
+        &descriptor,
+        "<< /Type /FontDescriptor /FontName /FixtureMany /Flags 4 /FontBBox [0 0 1000 1000] \
+         /ItalicAngle 0 /Ascent 880 /Descent -120 /CapHeight 700 /StemV 80 >>",
+    );
+    let pages = pdf.reserve();
+    let page = pdf.reserve();
+    pdf.set(
+        &page,
+        format!(
+            "<< /Type /Page /Parent {pages} /MediaBox {PDF_PAGE} \
+             /Resources << /Font << /F1 {font} >> >> /Contents {content} >>"
+        ),
+    );
+    pdf.set(
+        &pages,
+        format!("<< /Type /Pages /Kids [{page}] /Count 1 >>"),
+    );
+    let catalog = pdf.push(format!("<< /Type /Catalog /Pages {pages} >>"));
+    pdf.finish(&catalog, "")
+}
+
+/// A PDF naming one simple face it embeds no program for and drawing with it.
+///
+/// The file states no flags, so the renderer asks about it as a Helvetica; the only font that asks
+/// that way is this one, which is what lets the question be traced back to the name the file states.
+#[must_use]
+pub fn pdf_simple_font_without_a_program() -> Vec<u8> {
+    let mut pdf = PdfObjects::default();
+    let content = pdf.stream("", b"BT /F1 24 Tf 72 700 Td (Hello) Tj ET");
+    let font = pdf.push("<< /Type /Font /Subtype /Type1 /BaseFont /Baskerville >>");
+    let pages = pdf.reserve();
+    let page = pdf.reserve();
+    pdf.set(
+        &page,
+        format!(
+            "<< /Type /Page /Parent {pages} /MediaBox {PDF_PAGE} \
+             /Resources << /Font << /F1 {font} >> >> /Contents {content} >>"
+        ),
+    );
+    pdf.set(
+        &pages,
+        format!("<< /Type /Pages /Kids [{page}] /Count 1 >>"),
+    );
+    let catalog = pdf.push(format!("<< /Type /Catalog /Pages {pages} >>"));
+    pdf.finish(&catalog, "")
+}
+
+/// A PDF naming more simple faces than one report line names, and embedding a program for none of
+/// them: what the answer's own bound on a file's list of names is exercised with.
+#[must_use]
+pub fn pdf_many_simple_faces() -> Vec<u8> {
+    let mut pdf = PdfObjects::default();
+    let mut fonts = String::new();
+    let mut drawn = String::new();
+    for (index, name) in [
+        "Baskerville",
+        "Bodoni",
+        "Charter",
+        "Cochin",
+        "Futura",
+        "Georgia",
+        "GillSans",
+        "Optima",
+        "Palatino",
+        "Rockwell",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let font = pdf.push(format!(
+            "<< /Type /Font /Subtype /Type1 /BaseFont /{name} >>"
+        ));
+        let key = format!("F{}", index + 1);
+        fonts.push_str(&format!("/{key} {font} "));
+        drawn.push_str(&format!(
+            "BT /{key} 12 Tf 72 {} Td (face) Tj ET ",
+            700 - index * 20
+        ));
+    }
+    let content = pdf.stream("", drawn.as_bytes());
+    let pages = pdf.reserve();
+    let page = pdf.reserve();
+    pdf.set(
+        &page,
+        format!(
+            "<< /Type /Page /Parent {pages} /MediaBox {PDF_PAGE}              /Resources << /Font << {fonts}>> >> /Contents {content} >>"
+        ),
+    );
+    pdf.set(
+        &pages,
+        format!("<< /Type /Pages /Kids [{page}] /Count 1 >>"),
+    );
+    let catalog = pdf.push(format!("<< /Type /Catalog /Pages {pages} >>"));
+    pdf.finish(&catalog, "")
 }
 
 /// A PDF whose objects live in an object stream, with a correct index.
@@ -11217,10 +12407,10 @@ pub fn xlsx_fill_template_type() -> Vec<u8> {
 //
 // The six below exist for the rendering half's own tests: each states a shape a render reports — a
 // loss, a header or footer kind the section references none for, or a note about the page's own size
-// — that no recorded reading corpus document carries. Five more are built beside their own family's
+// — that no recorded reading corpus document carries. Six more are built beside their own family's
 // builders (`docx_justified`, `docx_giant_font`, `docx_many_tabs`, `docx_linked_video`,
-// `xlsx_absurd_margins`). All eleven are declared in `documents::render_documents()` rather than in
-// the reader's list, so no recorded reading moves.
+// `docx_line_face`, `xlsx_absurd_margins`). All twelve are declared in `documents::render_documents()`
+// rather than in the reader's list, so no recorded reading moves.
 
 /// The namespace bindings a spreadsheet drawing part is written with: the anchor's own, the
 /// DrawingML one its shapes draw in, the chart one its chart frames name, and the relationship one
@@ -11646,6 +12836,443 @@ pub fn docx_header_kinds() -> Vec<u8> {
             ("word/settings.xml", settings.as_bytes()),
         ],
     )
+}
+
+// ── the documents the page renderer's face choice is tested with ──────────────────────────────
+//
+// Every one of these is generated here, in code: a face a document embeds is built by
+// `test_support::font::Builder` and wrapped the way Word wraps one, so a test that draws a script
+// states the face it draws in rather than depending on what the machine has installed.
+
+/// The section the script documents are drawn on: A4 with a narrow column, so a sentence with no
+/// spaces in it has to be broken rather than laid out past the page.
+const SCRIPT_SECTION: &str = concat!(
+    r#"<w:sectPr><w:pgSz w:w="11906" w:h="16838"/>"#,
+    r#"<w:pgMar w:top="1440" w:right="2880" w:bottom="1440" w:left="2880"/></w:sectPr>"#,
+);
+
+/// The body markup of one paragraph holding `text`, every run naming `family` for all three slots,
+/// with `properties` stated on the paragraph.
+fn docx_script_body(text: &str, family: Option<&str>, properties: &str) -> String {
+    let fonts = family.map_or_else(String::new, |family| {
+        format!(
+            r#"<w:rFonts w:ascii="{family}" w:hAnsi="{family}" w:eastAsia="{family}" w:cs="{family}"/>"#
+        )
+    });
+    format!(
+        r#"<w:p><w:pPr>{properties}</w:pPr><w:r><w:rPr>{fonts}</w:rPr><w:t xml:space="preserve">{text}</w:t></w:r></w:p>{SCRIPT_SECTION}"#
+    )
+}
+
+/// A face that draws every character of `characters` with its own glyph, five hundred units wide,
+/// and a space it places and never draws.
+///
+/// The face a test states rather than the one a machine installs: a test that needs a character to
+/// be drawable, or a family name to be held, builds it here and hands it to
+/// [`Faces::of`](crate::test_support::Faces::of).
+#[must_use]
+pub fn drawing_face(family: &str, characters: &str) -> Vec<u8> {
+    drawing_face_with(family, characters, &SQUARE_OUTLINE)
+}
+
+/// The same face drawn with a stated outline instead of the square: two documents whose faces differ
+/// only in the shape they draw are what a test needs to say a picture is the face's own.
+#[must_use]
+pub fn drawing_face_with(family: &str, characters: &str, outline: &[u8]) -> Vec<u8> {
+    drawing_face_builder(family, characters, outline).build()
+}
+
+/// The same face, stated as a CFF-flavoured one: a program the renderer embeds as a bare CFF program
+/// under `/FontFile3`, drawn through a `CIDFontType0` descendant.
+#[must_use]
+pub fn drawing_face_cff(family: &str, characters: &str) -> Vec<u8> {
+    drawing_face_builder(family, characters, &SQUARE_OUTLINE).build_cff()
+}
+
+/// The face all of the above state, before it is written as one container or the other.
+fn drawing_face_builder(
+    family: &str,
+    characters: &str,
+    outline: &[u8],
+) -> crate::test_support::font::Builder {
+    let mut builder = crate::test_support::font::Builder::new(family).glyph(1, 250, &[]);
+    builder = builder.map(' ', 1);
+    for (number, character) in characters.chars().enumerate() {
+        let id = u16::try_from(number).expect("a glyph id") + 2;
+        builder = builder.glyph(id, 500, outline).map(character, id);
+    }
+    builder
+}
+
+/// The key a fixture states for the face it embeds, as a GUID's sixteen bytes.
+const FIXTURE_KEY: [u8; 16] = [
+    0x63, 0xB5, 0x1F, 0x81, 0xC8, 0x68, 0x11, 0xD0, 0x99, 0x9C, 0x00, 0xC0, 0x4F, 0xD6, 0x55, 0xE1,
+];
+
+/// One member a package carries for a face: the element that states it, its bytes and the key the
+/// package states for them.
+type Member = (&'static str, Vec<u8>, Option<[u8; 16]>);
+
+/// A face a package embeds: its family and the members it carries for it.
+type EmbeddedFace = (&'static str, Vec<Member>);
+
+/// A Word package whose body is `body` and which embeds `fonts`, each a family name and the members
+/// the package carries for it, written the way Word writes an embedded font.
+fn docx_embedding(body: &str, fonts: &[EmbeddedFace]) -> Vec<u8> {
+    let mut table = String::from(concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<w:fonts xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" "#,
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+    ));
+    let mut rels = String::from(concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
+    ));
+    let mut parts: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut number = 0_usize;
+    for (family, members) in fonts {
+        table.push_str(&format!(r#"<w:font w:name="{family}">"#));
+        for (element, bytes, key) in members {
+            number += 1;
+            let id = format!("rIdFont{number}");
+            let target = format!("fonts/font{number}.odttf");
+            let stated = key.map_or_else(String::new, |key| {
+                let text = format!(
+                    "{:02X}{:02X}{:02X}{:02X}-{:02X}{:02X}-{:02X}{:02X}-{:02X}{:02X}-{:02X}{:02X}{:02X}{:02X}{:02X}{:02X}",
+                    key[0], key[1], key[2], key[3], key[4], key[5], key[6], key[7], key[8],
+                    key[9], key[10], key[11], key[12], key[13], key[14], key[15],
+                );
+                format!(r#" w:fontKey="{{{text}}}""#)
+            });
+            table.push_str(&format!(r#"<{element} r:id="{id}"{stated}/>"#));
+            rels.push_str(&format!(
+                r#"<Relationship Id="{id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/font" Target="{target}"/>"#
+            ));
+            parts.push((format!("word/{target}"), bytes.clone()));
+        }
+        table.push_str("</w:font>");
+    }
+    table.push_str("</w:fonts>");
+    rels.push_str("</Relationships>");
+    let mut all = parts;
+    all.push(("word/fontTable.xml".to_owned(), table.into_bytes()));
+    all.push((
+        "word/_rels/fontTable.xml.rels".to_owned(),
+        rels.into_bytes(),
+    ));
+    let borrowed: Vec<(&str, &[u8])> = all
+        .iter()
+        .map(|(name, bytes)| (name.as_str(), bytes.as_slice()))
+        .collect();
+    docx_package_around(
+        body,
+        DOCX_NAMESPACES,
+        &docx_rels(&[]),
+        &docx_content_types(&[], &[]),
+        &borrowed,
+    )
+}
+
+/// A Word document whose one paragraph is Arabic and states itself right-to-left: the paragraph a
+/// page draws from its right edge, with its runs reversed inside it.
+#[must_use]
+pub fn docx_arabic() -> Vec<u8> {
+    docx_fill_body(&docx_script_body("مرحبا بالعالم", None, "<w:bidi/>"))
+}
+
+/// A Word document whose one paragraph is Hebrew: it states no direction, so its first strong
+/// character's decides it.
+#[must_use]
+pub fn docx_hebrew() -> Vec<u8> {
+    docx_fill_body(&docx_script_body("שלום עולם", None, ""))
+}
+
+/// A Word document of one paragraph that mixes directions: Latin first and a Hebrew run after it,
+/// which is what puts the Hebrew's own letters in reverse inside the line.
+#[must_use]
+pub fn docx_mixed_direction() -> Vec<u8> {
+    docx_fill_body(&docx_script_body(
+        "abc \u{05D0}\u{05D1}\u{05D2} def",
+        None,
+        "",
+    ))
+}
+
+/// A Word document whose Chinese sentence has no spaces in it: it is drawn by the face the package
+/// embeds and broken between its characters, because a line cannot break at a space that is not
+/// there.
+#[must_use]
+pub fn docx_chinese() -> Vec<u8> {
+    // Three times the column's width, so the sentence has to be broken between its characters.
+    let text = "中文段落需要在一行之内断开否则它会跑出页面边缘所以必须逐字断开".repeat(3);
+    let family = "Fixture Han";
+    let face = drawing_face(family, &text);
+    let body = docx_script_body(&text, Some(family), "");
+    docx_embedding(&body, &[(family, vec![("w:embedRegular", face, None)])])
+}
+
+/// A Word document whose Thai word is longer than its column and whose script's boundaries need a
+/// dictionary this engine has not: the page draws the word as it stands and says so.
+///
+/// Its face draws a narrow bar where the Chinese one draws a square, so a picture states which face
+/// drew it rather than only how much text it held.
+#[must_use]
+pub fn docx_thai() -> Vec<u8> {
+    // One word with no spaces in it, wider than the column: it cannot be broken at a space and this
+    // engine has no dictionary for the boundaries Thai does break at.
+    let text = "ภาษาไทยไม่มีช่องว่างระหว่างคำดังนั้นคำนี้จึงยาวกว่าคอลัมน์ที่มันอยู่ในเอกสารนี้มาก".repeat(2);
+    let family = "Fixture Thai";
+    let face = drawing_face_with(family, &text, &TALL_OUTLINE);
+    let body = docx_script_body(&text, Some(family), "");
+    docx_embedding(&body, &[(family, vec![("w:embedRegular", face, None)])])
+}
+
+/// A Word document whose Devanagari syllable is drawn by the face the package embeds, which states
+/// the script's own layout: the syllable is one unit of the shaper, so it never splits across faces.
+///
+/// The consonant's glyph is twice the mark's height, so a picture states the order the shaper put
+/// them in: the pre-base sign is drawn first, and the taller ink stands to its right.
+#[must_use]
+pub fn docx_devanagari() -> Vec<u8> {
+    let text = "कि";
+    let family = "Fixture Devanagari";
+    let face = crate::test_support::font::Builder::new(family)
+        .glyph(1, 250, &[])
+        .map(' ', 1)
+        .glyph(2, 500, &TALL_OUTLINE)
+        .map('क', 2)
+        .glyph(3, 500, &SQUARE_OUTLINE)
+        .map('ि', 3)
+        .gsub(&crate::test_support::layout::gsub(*b"deva", &[], &[]))
+        .build();
+    let body = docx_script_body(text, Some(family), "");
+    docx_embedding(&body, &[(family, vec![("w:embedRegular", face, None)])])
+}
+
+/// A Word document whose run is a base character and a combining mark over it, drawn by the face
+/// the package embeds: the mark's place is the face's own anchor rather than the pen's.
+#[must_use]
+pub fn docx_combining_mark() -> Vec<u8> {
+    let family = "Fixture Mark";
+    let face = crate::test_support::font::Builder::new(family)
+        .glyph(1, 250, &[])
+        .map(' ', 1)
+        .glyph(2, 500, &SQUARE_OUTLINE)
+        .map('e', 2)
+        .glyph(3, 0, &TALL_OUTLINE)
+        .map('\u{0301}', 3)
+        .gpos(&crate::test_support::layout::gpos(
+            *b"latn",
+            &[(b"mark", &[0])],
+            &[crate::test_support::layout::Lookup {
+                flag: 0,
+                subtables: vec![crate::test_support::layout::Subtable::MarkBase {
+                    marks: vec![3],
+                    bases: vec![2],
+                    mark_anchors: vec![(1, 120, 0)],
+                    base_anchors: vec![Some((250, 500))],
+                }],
+            }],
+        ))
+        .gdef(&crate::test_support::layout::gdef(&[(2, 1), (3, 3)]))
+        .build();
+    let body = docx_script_body("e\u{0301}", Some(family), "");
+    docx_embedding(&body, &[(family, vec![("w:embedRegular", face, None)])])
+}
+
+/// The Arabic letters the pair of documents below states, each with the glyph its isolated form is
+/// drawn by and the glyph its joined form is: a joined form is narrower than an isolated one, as a
+/// real face's is, which is what makes the two pictures comparable.
+const ARABIC_LETTERS: [(char, u16, u16); 5] = [
+    ('\u{0645}', 2, 3),
+    ('\u{0631}', 4, 5),
+    ('\u{062D}', 6, 7),
+    ('\u{0628}', 8, 9),
+    ('\u{0627}', 10, 11),
+];
+
+/// The face the Arabic pair embeds: the same glyphs, with the joining forms' substitutions stated
+/// only when `joining` is asked for.
+fn arabic_face(family: &str, joining: bool) -> Vec<u8> {
+    let mut builder = crate::test_support::font::Builder::new(family)
+        .glyph(1, 250, &[])
+        .map(' ', 1);
+    for (character, isolated, joined) in ARABIC_LETTERS {
+        builder = builder
+            .glyph(isolated, 500, &SQUARE_OUTLINE)
+            .glyph(joined, 300, &SQUARE_OUTLINE)
+            .map(character, isolated);
+    }
+    if joining {
+        let isolated: Vec<u16> = ARABIC_LETTERS
+            .iter()
+            .map(|(_, isolated, _)| *isolated)
+            .collect();
+        let joined: Vec<u16> = ARABIC_LETTERS
+            .iter()
+            .map(|(_, _, joined)| *joined)
+            .collect();
+        let lookup = || crate::test_support::layout::Lookup {
+            flag: 0,
+            subtables: vec![crate::test_support::layout::Subtable::Single {
+                glyphs: isolated.clone(),
+                substitutes: joined.clone(),
+            }],
+        };
+        builder = builder.gsub(&crate::test_support::layout::gsub(
+            *b"arab",
+            &[(b"init", &[0]), (b"medi", &[1]), (b"fina", &[2])],
+            &[lookup(), lookup(), lookup()],
+        ));
+    }
+    builder.build()
+}
+
+/// One Arabic word, stated right-to-left, drawn by the face the package embeds: its letters take
+/// their joined forms, so the run is narrower than the same letters drawn apart.
+#[must_use]
+pub fn docx_arabic_word() -> Vec<u8> {
+    let family = "Fixture Arabic Joined";
+    let face = arabic_face(family, true);
+    let body = docx_script_body("مرحبا", Some(family), "<w:bidi/>");
+    docx_embedding(&body, &[(family, vec![("w:embedRegular", face, None)])])
+}
+
+/// The same word, the same face's glyphs, and the same advances: the face states no joining table, so
+/// each letter is drawn in its isolated form where it stands. The pair is what states, in a picture,
+/// that the page joined the word rather than drawing its letters apart — the only difference between
+/// the two documents is the table.
+#[must_use]
+pub fn docx_arabic_unjoined() -> Vec<u8> {
+    let family = "Fixture Arabic Unjoined";
+    let face = arabic_face(family, false);
+    let body = docx_script_body("مرحبا", Some(family), "<w:bidi/>");
+    docx_embedding(&body, &[(family, vec![("w:embedRegular", face, None)])])
+}
+
+/// The combining-mark document's own face with no mark table at all: the mark is drawn where the pen
+/// reached instead of at the face's anchor, so the pair of pictures states that the anchored page put
+/// the mark over its base rather than beside it.
+#[must_use]
+pub fn docx_combining_mark_unanchored() -> Vec<u8> {
+    let family = "Fixture Mark";
+    let face = crate::test_support::font::Builder::new(family)
+        .glyph(1, 250, &[])
+        .map(' ', 1)
+        .glyph(2, 500, &SQUARE_OUTLINE)
+        .map('e', 2)
+        .glyph(3, 0, &TALL_OUTLINE)
+        .map('\u{0301}', 3)
+        .build();
+    let body = docx_script_body("e\u{0301}", Some(family), "");
+    docx_embedding(&body, &[(family, vec![("w:embedRegular", face, None)])])
+}
+
+/// A Word document whose own face the package carries, obfuscated with the key it states: the run
+/// names the family the font table states, and the page draws it in that face.
+#[must_use]
+pub fn docx_embedded_face() -> Vec<u8> {
+    let family = "Fixture Own";
+    let face = drawing_face(family, "Own face");
+    let obfuscated = crate::test_support::font::obfuscate_word(&face, &FIXTURE_KEY);
+    let body = docx_script_body("Own face", Some(family), "");
+    docx_embedding(
+        &body,
+        &[(
+            family,
+            vec![("w:embedRegular", obfuscated, Some(FIXTURE_KEY))],
+        )],
+    )
+}
+
+/// A Word document whose font table names a member the package holds and the member is not a font:
+/// the set cannot read it and the document's notes say so.
+#[must_use]
+pub fn docx_unreadable_face() -> Vec<u8> {
+    let family = "Fixture Broken";
+    let body = docx_script_body("Broken face", Some(family), "");
+    docx_embedding(
+        &body,
+        &[(
+            family,
+            vec![("w:embedRegular", b"not a font".to_vec(), None)],
+        )],
+    )
+}
+
+/// A Word document whose embedded face states no units to the em: a face no text can be measured in,
+/// which the page names rather than dividing a line by zero.
+#[must_use]
+pub fn docx_zero_em() -> Vec<u8> {
+    let family = "Fixture Zero Em";
+    let face = crate::test_support::font::Builder::new(family)
+        .units_per_em(0)
+        .glyph(1, 500, &SQUARE_OUTLINE)
+        .map('a', 1)
+        .build();
+    let body = docx_script_body("aaaa", Some(family), "");
+    docx_embedding(&body, &[(family, vec![("w:embedRegular", face, None)])])
+}
+
+/// A Word document whose Arabic run is drawn by a face the package embeds and which states no
+/// Arabic layout: the page draws the text as it stands and says so.
+#[must_use]
+pub fn docx_unshaped_arabic() -> Vec<u8> {
+    let text = "مرحبا";
+    let family = "Fixture Plain Arabic";
+    let face = drawing_face(family, text);
+    let body = docx_script_body(text, Some(family), "<w:bidi/>");
+    docx_embedding(&body, &[(family, vec![("w:embedRegular", face, None)])])
+}
+
+/// A Word document whose run is drawn by a face the package embeds and which draws with CFF
+/// outlines: the page embeds the charstrings as a bare CFF program under `/FontFile3`.
+#[must_use]
+pub fn docx_cff_face() -> Vec<u8> {
+    let text = "Cff face";
+    let family = "Fixture CFF";
+    let face = drawing_face_cff(family, text);
+    let body = docx_script_body(text, Some(family), "");
+    docx_embedding(&body, &[(family, vec![("w:embedRegular", face, None)])])
+}
+
+/// A Word document whose run states italic: no carried family states one, so the lean is drawn
+/// rather than selected and the document's notes say so.
+#[must_use]
+pub fn docx_italic() -> Vec<u8> {
+    docx_fill_body(r#"<w:p><w:r><w:rPr><w:i/></w:rPr><w:t>Italic text</w:t></w:r></w:p>"#)
+}
+
+/// A Word document whose combining mark is a glyph the face maps and cannot draw: the page says the
+/// face carries it only as a picture it cannot place.
+#[must_use]
+pub fn docx_no_outline() -> Vec<u8> {
+    let family = "Fixture Blank Mark";
+    // The base is a private-use character no other face has, so the embedded face is the one the
+    // choice lands on even though it can draw only half the unit.
+    let face = crate::test_support::font::Builder::new(family)
+        .glyph(1, 250, &[])
+        .map(' ', 1)
+        .glyph(2, 500, &SQUARE_OUTLINE)
+        .map('\u{E000}', 2)
+        // Mapped, and an empty outline: the face carries the mark and cannot draw it.
+        .glyph(3, 0, &[])
+        .map('\u{0308}', 3)
+        .build();
+    let body = docx_script_body("\u{E000}\u{0308}", Some(family), "");
+    docx_embedding(&body, &[(family, vec![("w:embedRegular", face, None)])])
+}
+
+/// A Word document whose run names the Latin face for an Arabic line, at a size that makes the run
+/// the tallest thing on its line: the family is one the set holds and cannot draw the text, so the
+/// line stands on the Arabic face's height and the page says the run does not name the face it
+/// stands on.
+#[must_use]
+pub fn docx_line_face() -> Vec<u8> {
+    docx_fill_body(concat!(
+        r#"<w:p><w:r><w:rPr><w:rFonts w:cs="Noto Sans"/><w:sz w:val="28"/></w:rPr>"#,
+        r"<w:t>مرحبا</w:t></w:r></w:p>",
+    ))
 }
 
 #[cfg(test)]

@@ -31,6 +31,60 @@ use crate::writing::opc::{part_directory, rels_part_for, resolve_part};
 
 use super::xml::{Node, TreeError, tree};
 
+/// The sixteen bytes a package's font key is, from the GUID the part states.
+///
+/// A package obfuscates an embedded face with a GUID: the key an obfuscated program is stored under.
+/// A GUID that does not state sixteen bytes is no key, and the caller tries the program as it stands.
+pub(crate) fn guid(value: &str) -> Option<[u8; 16]> {
+    let digits: Vec<u8> = value
+        .trim_matches(|character| character == '{' || character == '}')
+        .chars()
+        .filter(|character| *character != '-')
+        .map(|character| {
+            character
+                .to_digit(16)
+                .and_then(|digit| u8::try_from(digit).ok())
+        })
+        .collect::<Option<Vec<u8>>>()?;
+    let bytes: Vec<u8> = digits
+        .chunks(2)
+        .filter_map(|pair| match pair {
+            [high, low] => Some(high << 4 | low),
+            _ => None,
+        })
+        .collect();
+    <[u8; 16]>::try_from(bytes).ok()
+}
+
+/// A face a package embeds, as the bytes a set can open: each candidate in turn, the first that
+/// parses as a face, and the part's own bytes when none does — which the set then names as a face it
+/// cannot read.
+///
+/// The two families obfuscate a program differently and try their own form first: Word's `odttf` is
+/// deobfuscated before the plain bytes are tried, and a deck's `fntdata` the other way round, so a
+/// deck that states a key it did not use still draws.
+pub(crate) fn face_bytes(
+    bytes: &[u8],
+    key: Option<[u8; 16]>,
+    deobfuscate: fn(&[u8], &[u8; 16]) -> Vec<u8>,
+    plain_first: bool,
+) -> Vec<u8> {
+    let mut candidates: Vec<Vec<u8>> = Vec::new();
+    if plain_first {
+        candidates.push(bytes.to_vec());
+    }
+    if let Some(key) = key {
+        candidates.push(deobfuscate(bytes, &key));
+    }
+    if !plain_first {
+        candidates.push(bytes.to_vec());
+    }
+    candidates
+        .into_iter()
+        .find(|candidate| crate::font::FaceFile::offsets(candidate).is_ok())
+        .unwrap_or_else(|| bytes.to_vec())
+}
+
 /// The parts of a package, by their archive names.
 pub(crate) struct Package<'a> {
     parts: BTreeMap<&'a str, &'a [u8]>,

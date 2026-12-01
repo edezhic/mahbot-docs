@@ -61,7 +61,8 @@ identity states. `../README.md` shows the tree.
   than one family, so the record states the candidates rather than guessing the assignment.
   `faces.used` and `measured_in` are the names the produced PDF spells (PostScript names); the
   `face` of a named, substitute or fallback entry is a family name. `identity.json`'s
-  `fonts.faces` states both spellings for every face a page drew in, with the digest of its file.
+  `fonts.faces` states both spellings for every face a page drew in, with the digest of its file;
+  `engine_fonts.faces` states every face the engine's pages drew text in, with the digest of its file.
 - `engine_computed` names the numbers the document prints from the engine's own layout pass rather
   than from the reference. A table of contents' page numbers and a `{pages}` token's count are ours,
   not the reference's, so a recorded document that looks self-inconsistent about them is showing
@@ -81,6 +82,16 @@ its own, and the faces themselves stay with their own distributions under their 
 `identity.json` names each face, the file it came from and that file's digest, so the same faces can
 be identified without being shipped, and a verification refuses when a face is not the one recorded —
 a newer release of a substitute face would silently move every line break.
+
+`identity.json` also states the **engine's** face set: the digest of the whole set the engine drew
+with, and the digest of every face the engine's pages drew text in and of the file that face was read
+from. The engine's writer draws a character its own face cannot in a face this machine installs, so a
+picture is only comparable under the set it was drawn with; the comparison reads the set digest and
+reports the Office cases as not compared when this machine's set differs, rather than passing or
+failing on a difference nobody asked about. The set digest folds in the digest of every face's file,
+so a machine that installs another version of one answers another set digest and is another picture
+even though the names agree; a verification compares the per-face digests too, so a record whose drawn
+faces moved is refused rather than read as this machine's.
 
 `identity.json` also names the reading that grouped the recorded lines and the band it grouped them
 by — the reading's own source digest and `line_band_pt`. The digest covers both sources that decide a

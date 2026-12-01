@@ -1,0 +1,23 @@
+Copyright 2018 The Noto Project Authors (github.com/googlei18n/noto-fonts)
+
+This file is the licence of every Noto Sans program in this directory. Each program states its own
+copyright, and these are the records the programs themselves state:
+
+  NotoSansArabic-Regular.ttf      Noto Sans Arabic
+    Copyright 2022 The Noto Project Authors (https://github.com/notofonts/arabic)
+  NotoSansArmenian-Regular.ttf    Noto Sans Armenian
+    Copyright 2022 The Noto Project Authors (https://github.com/notofonts/armenian)
+  NotoSansDevanagari-Regular.ttf  Noto Sans Devanagari
+    Copyright 2022 The Noto Project Authors (https://github.com/notofonts/devanagari)
+  NotoSansEthiopic-Regular.ttf    Noto Sans Ethiopic
+    Copyright 2022 The Noto Project Authors (https://github.com/notofonts/ethiopic)
+  NotoSansGeorgian-Regular.ttf    Noto Sans Georgian
+    Copyright 2022 The Noto Project Authors (https://github.com/notofonts/georgian)
+  NotoSansHebrew-Regular.ttf      Noto Sans Hebrew
+    Copyright 2024 The Noto Project Authors (https://github.com/notofonts/hebrew)
+  NotoSansThai-Regular.ttf        Noto Sans Thai
+    Copyright 2022 The Noto Project Authors (https://github.com/notofonts/thai)
+
+The licence itself is the SIL Open Font License, Version 1.1, which `assets/NotoSans-LICENSE.txt`
+states in full beside the crate's own Noto Sans: every program in this directory is under it, and
+that file is the one text both directories share.

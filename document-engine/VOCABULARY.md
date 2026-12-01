@@ -1,11 +1,13 @@
 # The engine's vocabulary
 
 `vocabulary.json` is the one statement of everything the engine enforces and prints. It is
-embedded at build time (`include_str!`) and read through `src/vocabulary.rs`; the font beside it,
-`assets/NotoSans-Regular.ttf`, is embedded the same way and is the face the producing half draws
-with. `assets/docgen/NotoSans-Regular.ttf` is the product's own copy of the same bytes: it stays
+embedded at build time (`include_str!`) and read through `src/vocabulary.rs`. The faces are not
+vocabulary but assets: `assets/NotoSans-Regular.ttf` is the writer's own face, and `assets/fonts/`
+holds the rest of the set the crate carries. Both are embedded the same way and drawn with only after
+the faces the document and the machine supply have been tried — `src/font/set.rs` is the one statement
+of that order. `assets/docgen/NotoSans-Regular.ttf` is the product's own copy of the same bytes: it stays
 because the product's source copy, `src/docgen.rs`, embeds it at that path and that copy may not be
-edited. The gate compares the two by digest, so the product and the engine still draw with one face.
+edited. The gate compares the two by digest, so the product and the engine still carry the same bytes.
 Each copy carries its licence beside it (`NotoSans-LICENSE.txt`).
 
 ## The sections
@@ -16,7 +18,7 @@ Each copy carries its licence beside it (`NotoSans-LICENSE.txt`).
 | `reading` | The bounds and constants of the reading surface: the prefix a caller peeks, the input size a caller caps, the pictures a caller delivers and the text a caller spills, the page-text floor, the crop-box slack, the raster envelope (target, quality, scale ceiling) and the raster decode envelope applied to an embedded image. |
 | `limits` | The reader and producer caps: the ZIP entry, XML depth, Word table/style/field/link, Excel range-probe, chart, number-format, PDF mark/field/catalogue, edit-work and multi-file bounds. Every entry is the number its source stated, and twenty-two are still read from that source: the product's reader sources, the product's tool-layer constants, or the shared rules. **Three lost their only independent source when the producing kit retired** — `pdf_catalogue_max`, `pdf_catalogue_chars_max` and `edit_work_max_code_units` were read from the kit's own source text. Their values survive as data and nothing re-derives them; `dev/contract.rs` holds them as a frozen table and `dev/tests/engine_contract.rs` compares them against this file, so changing either side is a reviewed diff rather than an invisible move. |
 | `engine` | The bounds the engine states for itself, where the reference states none: the paragraph-nesting cap that keeps a Word edit's cost bounded on a deeply nested body, the template-nesting cap that keeps a fill's section walk off the stack, the depth of the object graph the PDF body scan builds, the bytes one look at what comes next may inspect, the bytes one PDF stream chain it decodes may expand to, and the most columns a table row may state as a length without holding cells. Nothing here is the reference's number, so nothing here is pinned by the contract test. |
-| `render` | The page renderer's bounds: the most pages one call may produce, the largest page a document may state, the most things one page may draw, the most names one report line lists, the bytes its page rasters and the pictures they embed may hold together, the bytes of picture parts it reads, the bytes a package it reads may expand to, the elements one part's tree may hold, the tab stops a paragraph may state and the tabs it may hold, how far apart two baselines still belong to one visual line, how wide a gap makes a space between two runs, and the smallest box that counts as a picture. The picture's long side and scale ceiling stay in `reading`, where the raster envelope already lives, and name the renderer as a second enforcer; so does the largest side a picture a page embeds may claim, which the reading applies before it decodes an image and the renderer before it embeds one. Each bound's doc states the value and the reason it has that value; the three thresholds a line or a picture is grouped by are stated data rather than limits, and the restatement scan names them so. |
+| `render` | The page renderer's bounds: the most pages one call may produce, the largest page a document may state, the most things one page may draw, the most names one report line lists, the bytes its page rasters and the pictures they embed may hold together, the bytes of picture parts it reads, the bytes a package it reads may expand to, the elements one part's tree may hold, the tab stops a paragraph may state and the tabs it may hold, how far apart two baselines still belong to one visual line, how wide a gap makes a space between two runs, the smallest box that counts as a picture, and the bounds a font file is opened and parsed under — how many files one discovery opens, how large one may be, the tables and glyphs a face may state, the faces a collection may hold, how deep a composite glyph's chain may be, how many files and bytes of them one process keeps parsed, and how many faces one page may draw in — and the three the shaper states for what a face's own layout tables may make of one unit: the glyphs it may expand to, how deep a context lookup's nested lookups may go, and how many lookup applications one unit may ask for in all. The picture's long side and scale ceiling stay in `reading`, where the raster envelope already lives, and name the renderer as a second enforcer; so does the largest side a picture a page embeds may claim, which the reading applies before it decodes an image and the renderer before it embeds one. Each bound's doc states the value and the reason it has that value; the three thresholds a line or a picture is grouped by are stated data rather than limits, and the restatement scan names them so. |
 | `page` | The one canvas the renderer draws a document that states none on, and the paper sizes a workbook's `pageSetup` names: the default width, height and margin, where a header and a footer stand from the page's own edges, the default column width and row height in twips, the `paperSize` codes that mean this page, and the other codes' sizes. It is stated data rather than a bound, so it is not classified in `enforced`; the rendering half is its only reader — a created PDF's page is the `create` section's — so one page size is stated once. |
 | `create` | The layout a created PDF lays its content out with, and the fragments its Word-only refusal is composed from. `heading_size_points` states one point size per level of `rules.heading_levels`, and the list of levels stays in `rules`, its one home; a crate-side test holds the refusal sentence to it, so neither can drift. `pdf_page_width_pt` and `pdf_page_height_pt` state the page a created PDF is laid out on, apart from the rendering canvas so a change to one cannot move the other. `word_only_features` holds the words a block, a footnote, a running header and a running footer are named by; they are not marks — the sentence they are interpolated into is — but the restatement scan reads them too, so a fragment spelled in code fails it. |
 | `marks` | The fixed words, labels, templates and note fragments a reading or an operation prints, by key, each with the producers that print it. `{name}` placeholders are replaced with `Marks::format`. A mark the `rules` section already states (a Word tracked-change or chart label, a peripheral part's kind, a PDF form word) is not repeated here: `src/vocabulary.rs` reads it from `rules` under its key. A note with no values ("the workbook declares no sheets") is a fixed sentence and lives here; one that interpolates values is composed at the reporting site from this section's fragments and marks. |
@@ -62,8 +64,12 @@ operation because the fill and the PDF form fill both refuse it), while the word
 for a value that is not one is `surface_object_value` (an edit's value rendering, a fill's `.`
 scope and a create refusal's quoted block all print it). A write
 that fails after it created files and cannot remove one of them is `write_leftover`, whichever half
-was writing, and a part name the writer is handed twice is `write_part_duplicate`, a guard no
-request can reach (`package.rs` states why). The page
+was writing, a part name the writer is handed twice is `write_part_duplicate`, a guard no
+request can reach (`package.rs` states why), and a face whose licence does not allow the produced
+file to carry its text is one `write_face_*` mark per licence the `OS/2` table states —
+`write_face_restricted`, `write_face_preview`, `write_face_no_subset` and
+`write_face_bitmap_only` — because the sentence a reader needs is what the licence forbids rather
+than the bits it sets. The page
 actions' namespace is separate from the reading's `pdf_*` marks because the reading already owns
 that prefix for what it prints about a PDF; the drawing actions' marks are named for their
 operation so the two halves stay readable.
@@ -133,14 +139,141 @@ The `enforced` map is the reading of every bound that matters to a caller:
   (`render.part_elements_max`), the tab stops a paragraph may state and the tabs it may hold
   (`render.tabs_max`), how far apart two baselines still belong to one line (`render.line_band_pt`),
   how wide a gap between two runs makes a space (`render.line_gap_pt`) and the smallest box that
-  counts as a picture (`render.min_picture_pt`). The picture's long side and scale ceiling are the
-  reading's raster envelope, which the renderer enforces too, so those two entries name both sides;
-  the line band, the gap and the smallest picture are the record's thresholds too, and the
-  oracle's extractor reads the same entries. The reading's own per-entry archive bound
-  (`limits.zip_entry_max_bytes`) is enforced by both halves as well, since a renderer draws the
-  package the reading would read. The package's total is the renderer's own, not the PDF
-  decoder's container ceiling: a rendering holds a whole package at once, so its bound sits
-  where a modest machine still has room, and it fires before the process is at risk;
+  counts as a picture (`render.min_picture_pt`), and the font bounds the layer it draws with
+  applies: how many font files one discovery opens (`render.faces_scanned_max`), how large one may
+  be before it is skipped (`render.face_bytes_max`), the tables and glyphs one face may state
+  (`render.face_tables_max`, `render.face_glyphs_max`), the em a face may state
+  (`render.units_per_em_min`, `render.units_per_em_max`), the faces one collection may hold
+  (`render.collection_faces_max`), how deep a composite glyph's chain may be
+  (`render.face_composite_depth_max`), and how many faces one page may draw text in
+  (`render.faces_per_page_max`) — which is also how many passes a PDF page costs at most, since the
+  page is drawn once per face its composite fonts need and once more with none of its surveyed text,
+  which is the ground each pass's own ink is measured against. A page's survey spends
+  `render.items_max_per_page` on reading its codes: one item for each composite font it reads, one for
+  each *distinct* code of it it reads and one for each character a statement retains past its first —
+  a code drawn a thousand times is one code and costs one item, and a map stating a long sequence
+  cannot make one sighting cost more than it is charged — and the page's face choice spends the same
+  number again, on its own: a character costs one test per face it is asked of, so one that falls
+  through several costs several, and a name is resolved by scanning the set, three times at most. The
+  two are separate spends of one stated number, never one budget covering both, and the choice parses
+  at most `render.faces_retained_bytes_max` bytes of font files, each face once per document, so a page
+  full of characters nothing draws, or a file naming a great many composite fonts, is bounded work in
+  time and in memory; a character either bound leaves out is named, and a font the survey's own bound
+  cut short draws nothing at all — every character it stated is named, including the ones read after
+  the bound was reached — and is named as this reader's limit (`render_face_text_beyond_bound`) rather
+  than as a map that states nothing. A composite font the page's item bound leaves out of the survey is
+  reported the same way, and draws nothing. A pass states one glyph per index the renderer falls back
+  to and one more for each component of a composite glyph it carries, so the programs one page draws
+  its composite fonts with may state at most `render.program_glyphs_max` glyphs in all: a font whose
+  program does not fit the remainder is named with the face it was to be drawn in
+  (`render_face_program_beyond_bound`), a face whose outlines cannot be stated in a program at all is
+  named with the font it leaves out (`render_face_program_unstatable`), and the programs past the
+  names one report line prints are counted (`render_programs_more`). Each is named per program,
+  because one font's text can be split across faces and the program that fits draws the rest. The
+  three the shaper applies to what a face's layout
+  tables state sit beside them: the glyphs one shaped unit may expand to (`render.shape_glyphs_max`),
+  how deep a context lookup's nested lookups may go (`render.shape_context_depth_max`), and how many
+  lookup applications one shaped run may ask for in all (`render.shape_work_max`). A unit is one
+  grapheme cluster, one joining run or one Indic syllable, so the first is the most a substitution may
+  grow one word by, and a substitution past it is refused rather than performed; the second keeps a
+  context lookup that names another from recursing without end; the third is what depth alone cannot
+  bound — a context lookup names tens of thousands of records at each level, so a crafted table asks
+  for a hang rather than a panic, and the stretch stops being shaped where the budget runs out and
+  says so in `render_shape_cut_short`. None is the reference's number: the reference reads no layout
+  table at all, so the crate states all three.
+  The font layer's own two bounds say how much of a machine's faces a process keeps: how many
+  files (`render.faces_retained_max`) and how many of their bytes
+  (`render.faces_retained_bytes_max`), because a render parses the face a unit is drawn with and
+  keeps it, and a process that renders many scripts would otherwise grow for as long as it runs.
+  A face past either bound is parsed for the call that draws it and dropped, so the bound costs a
+  parse and never correctness.
+  Which face draws a given unit of a run is `src/font/set.rs`'s rule, stated in that module's doc:
+  the face a document embeds, the face it names or the metric substitute a suite draws that name
+  with, a face the machine installs, a face the crate carries. What that choice has to say is
+  `render_face_*`: the face that drew a document naming no face, the face a named one was drawn in,
+  a name no available face holds, a script drawn in another face, a weight or a slant a family
+  states no member for, a face that states no layout for a script, a file that cannot be read, a
+  glyph a face carries as a picture the page cannot place, and a face the page could not embed at
+  all (`render_face_unembedded`). The PDF arm adds six of its own: a program the file states and the
+  renderer could not read (`render_face_damaged`); a composite font whose codes name glyphs of one
+  face and nothing else — no character map and no character collection the renderer maps them
+  through (`render_face_unmappable`); a simple font the file names and does not embed and the set
+  holds nothing for, which the format's own standard faces draw (`render_face_standard`); a
+  composite font whose dictionary the file compresses, so its name cannot be redirected
+  (`render_face_unreachable`); a composite font whose character map states no character for the
+  codes its pages draw (`render_face_map_silent`), which is named because silence would read as a
+  page that is fine when the page is boxes; and a composite font whose text the page's item bound
+  cut short (`render_face_text_beyond_bound`), which names this reader's limit rather than the
+  file's silence. It also names the program that cannot be stated (`render_face_program_unstatable`)
+  with the font and the face it leaves out, and the program a page's own glyph bound leaves out
+  (`render_face_program_beyond_bound`), each per program because one font's text can be split across
+  faces and the program that fits draws the rest. A composite font's own map says what its codes
+  mean, and nothing else: the characters a page draws are read from the file's own map as the
+  renderer reads it, and each character is resolved by the face order above — the page is drawn one
+  pass per face, and a pass states the face's own glyph at the index the renderer falls back to for
+  each code it owns and nothing at every other index, so a code the pass does not own, and a code
+  the file's map states no character for, draws nothing whatever form the face's program is in. The
+  one exception is a font whose map states no character for any of the codes its pages draw: nothing
+  there is a character to choose a face for, so its codes are the glyph numbers of the face the file
+  names and that face draws them, and the font is named. A face is never chosen for a font as a
+  whole, so a map entry the page never draws cannot change the picture, and a code that names no
+  character appears nowhere. A code whose map states several characters is a ligature or a sequence,
+  not one glyph at the code's own number: the face that draws it is the one whose own layout forms
+  the characters into one glyph, and that glyph is what the pass states at the code's index; where
+  no face forms them, the code draws nothing and the characters it states are named — and where a
+  face places every character but its layout would draw them as several, the page's losses say that
+  one position holds one glyph (`render_face_one_index`), which is the one shape an index cannot
+  hold. Several of a font's codes that reach one index — which a font's own `/CIDToGIDMap` does, or
+  a code stating `f` beside one stating `fi` — carry one glyph there, which a viewer shows at every
+  one of their positions. The index is drawn from the fullest statement the chosen face can actually
+  form into one glyph, in an order that does not depend on the order the page draws the codes in: a
+  sequence rather than a prefix of it, and a statement the face forms rather than one it cannot.
+  Nothing at the index is named undrawn — the page shows the glyph there — and where the glyph
+  stands for statements other than the one it was drawn from, the document's notes say so
+  (`render_face_one_glyph`): what was drawn, stated differently, and never a loss. The same code
+  drawn twice is the same code drawn twice: it states the statement the index already holds, and the
+  page draws it at every position, charging the page's bound once however many times it is drawn. A
+  code whose map states no character at all records no statement, so it spends none of the page's
+  retained characters — but its index is still one a code of the page reaches, so a program's
+  composite components start past it, and such a code can never draw a piece of another glyph's
+  outline. A composite font the file states twice under one name is given a name of its own by the
+  rewrite the renderer's own classification needs, because a query carries the name alone: each map
+  then says what its own codes stand for and both are drawn.
+  What the answer names as undrawn is a fact about the glyph drawn for the character at the position
+  where it was stated: it is named when that glyph is the face's missing glyph (`.notdef`) or its
+  outline is empty, never because another font of the file could not be drawn — so an embedded font
+  that drew its characters correctly names nothing, and one that drew its missing glyph names those
+  characters. A character of a composite font the file does not embed is named by the plan when no
+  face in the set places it, and every pass draws nothing for it at that position. The promise is
+  about the position, not the page: the same character drawn elsewhere on the page is not the
+  position it was named at, so it may appear there while the answer names it here.
+  The list of files a machine installs that cannot be read, the faces a file states, the characters
+  no face draws, the places one glyph serves several characters at or one position cannot hold, the
+  programs a page cannot state and the limits a picture raises, are capped like every other list of
+  names (`render_faces_unreadable_more`, `render_faces_more`, `render_unsupported_more`,
+  `render_face_one_glyph_more`, `render_face_one_index_more`, `render_programs_more`,
+  `render_limits_more`), and the writer names the face a call's text is drawn in
+  (`write_face_drawn`) and a face whose text it could not carry (`write_face_unembedded`), both
+  bounded by the same `report_names_max` with `write_faces_more` for the rest — beside
+  `render_script_unsegmented` for a line whose words need a dictionary the engine has not.
+  A page without a text layer is rasterised, and the lines its picture raises reach the reading as
+  its notes, once per cause however many pages raise it, with the reader's own limits first. The
+  limits are bounded once, at the document, by `render_limits_more`, which names the fonts it leaves
+  out; the findings are bounded by `render_picture_notes_more`; and one line counts the characters
+  the pictures draw nothing for where the document states them (`render_picture_undrawn`).
+  A line whose height comes from a face the run does not name — the family it named for the line's
+  text is one the set holds and cannot draw it, so the line stands on the taller face that does —
+  says so in `render_line_face`, and a line drawn entirely in the face its text names says nothing.
+  The face bound `render.faces_per_page_max` prints its own sentence when a page's text draws in
+  more faces than it allows: `render_faces_truncated`, because a face past the bound is not drawn.
+  The picture's long side and scale ceiling are the reading's raster envelope, which the renderer
+  enforces too, so those two entries name both sides; the line band, the gap and the smallest
+  picture are the record's thresholds too, and the oracle's extractor reads the same entries. The
+  reading's own per-entry archive bound (`limits.zip_entry_max_bytes`) is enforced by both halves as
+  well, since a renderer draws the package the reading would read. The package's total is the
+  renderer's own, not the PDF decoder's container ceiling: a rendering holds a whole package at
+  once, so its bound sits where a modest machine still has room, and it fires before the process is
+  at risk;
 - the **page** section is stated data rather than a bound, and the rendering half is its only
   reader: the page a document that states none is drawn on (`page.width_pt`, `page.height_pt`,
   `page.margin_pt`), where a section that states no margins stands its header and its footer
