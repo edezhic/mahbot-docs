@@ -84,6 +84,17 @@
 //!   its own list, so the text printed at such a position belongs to another page. The reading
 //!   draws the page the tree names there and says in a note that the text's numbering is not the
 //!   tree's, rather than pairing a picture with text by position.
+//! - **A page's text delivered in the order a person reads it.** The text pass delivers a page's
+//!   characters in the order its content stream draws them, so a two-column page interleaves its
+//!   columns and a line a converter drew twice arrives twice. The engine reads a page whose layout
+//!   it can establish down one column and then the next, and delivers the same text drawn again in
+//!   the same place once; a page whose layout it cannot establish keeps the order the pass delivers,
+//!   which is the pass's own apart from a suppressed duplicate draw. A page whose pass failed
+//!   part-way is not reordered: it is a picture of itself anyway, and its partial text is delivered
+//!   as the pass gave it. What counts as evidence of a layout is stated once, in `page_order`'s
+//!   module doc. The gate declares the difference on `["reading"]["text"]` alone for
+//!   `two-columns.pdf`, `tagged-two-columns.pdf`, `rotated-two-columns.pdf` and
+//!   `right-to-left-two-columns.pdf`.
 //! - **A rasterised page whose text is in a face the file names and does not embed.** A page without
 //!   a usable text layer is rasterised so the document is still delivered, and that picture is drawn
 //!   with the faces the document embeds, the machine installs and the crate carries: the face the
@@ -101,10 +112,12 @@ pub(crate) mod legacy;
 pub(crate) mod marks;
 pub(crate) mod ooxml;
 pub(crate) mod output;
+pub(crate) mod page_order;
 pub(crate) mod page_tree;
 
 use crate::font::set::Faces;
 use crate::reading::output::note;
+use crate::reading::page_order::TextLayout;
 use crate::reading::page_tree::PageEntry;
 use crate::support::mark;
 use crate::unshown::{Unshown, UnshownKind};
@@ -114,16 +127,14 @@ use hayro_current::hayro_syntax::content::ops::TypedInstruction;
 use hayro_current::hayro_syntax::object::dict::Dict;
 use hayro_current::hayro_syntax::object::stream::{ImageColorSpace, ImageDecodeParams, Stream};
 use hayro_current::hayro_syntax::object::{Array, Name, Object, ObjectIdentifier, Rect};
-use hayro_current::hayro_syntax::page::Page;
+use hayro_current::hayro_syntax::page::{Page, Rotation};
 use hayro_current::hayro_syntax::{DecryptionError, LoadPdfError, Pdf};
 use hayro_current::vello_cpu::color::palette::css::WHITE;
 use hayro_current::vello_cpu::peniko::ImageAlphaType;
 use hayro_current::{PixmapSettings, RenderCache, RenderSettings};
 use image::codecs::jpeg::JpegEncoder;
 use image::{RgbImage, RgbaImage};
-use pdf_extract::{
-    Document, MediaBox, OutputDev, OutputError, PlainTextOutput, Transform, output_doc_page,
-};
+use pdf_extract::{Document, PlainTextOutput, Transform, output_doc_page};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -137,8 +148,8 @@ fn min_page_text_chars() -> usize {
     crate::vocabulary::vocabulary().reading.min_page_text_chars
 }
 
-/// Slack, in points, on a page's crop box when deciding whether a character is visible:
-/// a character whose origin sits on the edge is text the page shows.
+/// Slack, in points, on a page's crop box when deciding whether something is visible: a character
+/// whose origin, or a rule whose extent, sits on the edge is content the page shows.
 fn crop_edge_slack() -> f64 {
     crate::vocabulary::vocabulary().reading.crop_edge_slack
 }
@@ -187,7 +198,10 @@ pub enum Reading {
     /// The reading produced text, pictures, or both.
     Text {
         /// The document's readable content: page, sheet, slide and story blocks, plus its own
-        /// description and form fields where it has them.
+        /// description and form fields where it has them. A PDF page's text is in the order a person
+        /// reads it — down one column and then the next, with the same text drawn again in the same
+        /// place delivered once — where the reading can establish that order, and in the order its
+        /// content stream draws it otherwise. A structure tree's own order is not consulted.
         text: String,
         /// Every picture the reading wrote into the caller's directory, in its own order.
         images: Vec<ImageArtifact>,
@@ -949,23 +963,25 @@ fn read_pdf_pages(
         // What the page shows is what it reads as: a crop box that hides part of the page hides
         // its text too.
         let visible = page.and_then(VisibleArea::of);
+        // The page's own orientation, so its text is judged in the orientation a person sees it in
+        // — the one its picture is drawn in.
+        let rotation = page.map_or(Rotation::None, Page::rotation);
         // `None` for a page outside the reader's page list — nothing to read and nothing lost;
         // a reader that could not be opened fails every page.
-        let read = reader.read_page(page_number, visible);
-        if read.is_some() {
+        let page_read = reader.read_page(page_number, visible, rotation);
+        if page_read.is_some() {
             // The reader was asked for this page, so its text could have been produced: what
             // [`UnreadablePages`] counts.
             reading.unread.attempted += 1;
         }
         // What the reader produced for this page, and whether it could finish it.
-        let (text, failed) = match read {
-            Some(PageText::Read(text)) => (text, false),
-            Some(PageText::Failed(text)) => (text, true),
-            None => (String::new(), false),
+        let (page_text, failed) = match page_read {
+            Some(PageRead::Read(page_text)) => (page_text, false),
+            Some(PageRead::Failed(page_text)) => (page_text, true),
+            None => (PageText::default(), false),
         };
-        // Trim so the "\n\n" join does not double up with the extractor's own
-        // trailing whitespace.
-        let text = text.trim();
+        // Trim so the "\n\n" join does not double up with the extractor's own trailing whitespace.
+        let text = page_text.text.trim();
         let has_text = !text.is_empty();
         // Any text the page produced is content, however short: it is kept under the page's label.
         if has_text {
@@ -983,7 +999,7 @@ fn read_pdf_pages(
         // Whether the page needs a picture of itself: its text failed, it has no usable text, or the
         // text at this position is another page's, so the page is drawn rather than described by a
         // page it is not.
-        let needs_picture = failed || !is_usable_page_text(text) || !paired;
+        let needs_picture = failed || !is_usable_page_text(page_text.shown) || !paired;
         if entry.is_some_and(PageEntry::is_declined) {
             // A page the tree names and the structure reader did not deliver — a page nested past
             // the reader's bound, or one the tree names twice. It is reported whatever the text
@@ -1010,12 +1026,24 @@ fn read_pdf_pages(
     reading
 }
 
+/// What the text pass made of one page.
+#[derive(Default)]
+struct PageText {
+    /// The page's text: in the order a person reads it where the reconstruction established one, and
+    /// in the order the pass delivered it otherwise.
+    text: String,
+    /// The number of characters in the pass's text, trimmed, with every draw counted. The picture
+    /// decision is made on this, so neither a suppressed duplicate nor a reorder changes whether the
+    /// page is delivered as a picture.
+    shown: usize,
+}
+
 /// What the reader made of one page.
-enum PageText {
+enum PageRead {
     /// The page was read. The text is still empty for a page with no text layer, which is ordinary.
-    Read(String),
-    /// The page could not be read; `text` holds whatever it produced first.
-    Failed(String),
+    Read(PageText),
+    /// The page could not be read; the text holds whatever it produced first.
+    Failed(PageText),
 }
 
 /// The pinned reader's per-page text pass over one document. The reader's whole-document entry
@@ -1079,12 +1107,18 @@ impl PdfTextReader {
     /// The text of 1-based `page_number`, or `None` for a page the reader's page tree does not
     /// hold — a page it does not know is not an unreadable one. The reader numbers its pages by
     /// tree order, which is what pairs one page's text with its raster. `visible` limits the text
-    /// to the part the crop box leaves visible. A panic is contained like an error, and the text
-    /// produced before the failure is kept in [`PageText::Failed`].
-    fn read_page(&self, page_number: usize, visible: Option<VisibleArea>) -> Option<PageText> {
+    /// to the part the crop box leaves visible, and `rotation` is the page's own, which decides
+    /// where its columns stand on the page a person sees. A panic is contained like an error, and
+    /// the text produced before the failure is kept in [`PageRead::Failed`].
+    fn read_page(
+        &self,
+        page_number: usize,
+        visible: Option<VisibleArea>,
+        rotation: Rotation,
+    ) -> Option<PageRead> {
         let Self::Open { doc, ids } = self else {
             // The reader never opened: nothing was produced and the read failed.
-            return Some(PageText::Failed(String::new()));
+            return Some(PageRead::Failed(PageText::default()));
         };
         // The reader holds pages `1..=ids.len()` in its own `u32` numbering: a page outside that
         // range is one it does not know.
@@ -1095,20 +1129,45 @@ impl PdfTextReader {
         // `u32`. `allow`, not `expect`: an unfired expectation would itself warn on 32-bit targets.
         #[allow(clippy::cast_possible_truncation)]
         let number = page_number as u32;
+        // The pass writes the page's text in the order its content stream states it as the page is
+        // walked, so the arrival order costs no second walk; a page whose order or duplicate draws
+        // change its text is written again into the same buffer.
         let mut text = String::new();
-        let outcome = crate::contained::contain_panics(|| {
-            if let Some(visible) = visible {
-                let mut output = CropTextOutput::new(&mut text, visible);
-                output_doc_page(doc, &mut output, number)
+        let (finished, collected) = {
+            let mut pass = PlainTextOutput::new(&mut text);
+            let mut output = TextLayout::new(&mut pass, visible, rotation);
+            let outcome =
+                crate::contained::contain_panics(|| output_doc_page(doc, &mut output, number));
+            // A page whose pass failed part-way is not reordered: it is delivered as a picture of
+            // itself, and the partial text is delivered as the pass gave it. A panic while the
+            // words are split out is contained like the pass's, so the page delivers the pass's
+            // text.
+            if matches!(outcome.as_ref(), Ok(Ok(()))) {
+                let collected = crate::contained::contain_panics(|| output.take_collected())
+                    .ok()
+                    .flatten();
+                (true, collected)
             } else {
-                // The page shows all of itself: the plain output, unchanged.
-                let mut output = PlainTextOutput::new(&mut text);
-                output_doc_page(doc, &mut output, number)
+                (false, None)
             }
-        });
-        Some(match outcome {
-            Ok(Ok(())) => PageText::Read(text),
-            Ok(Err(_)) | Err(_) => PageText::Failed(text),
+        };
+        // The picture floor is measured on the pass's own text, every draw counted: a reorder or a
+        // suppressed duplicate never turns a text page into a picture.
+        let shown = text.trim().chars().count();
+        // `deliver` clears the buffer before it writes, so a contained panic here leaves a
+        // truncated text: the page is then a failed one, which is delivered as a picture. A page
+        // with nothing to deliver keeps the pass's text, which is intact.
+        let intact = match collected {
+            Some(collected) => {
+                crate::contained::contain_panics(|| collected.deliver(&mut text)).is_ok()
+            }
+            None => true,
+        };
+        let text = PageText { text, shown };
+        Some(if finished && intact {
+            PageRead::Read(text)
+        } else {
+            PageRead::Failed(text)
         })
     }
 }
@@ -1153,71 +1212,17 @@ impl VisibleArea {
             || self.contains(trm.m11 * advance + trm.m31, trm.m12 * advance + trm.m32)
     }
 
+    /// The crop box in page space: `(x0, y0, x1, y1)`.
+    fn bounds(&self) -> (f64, f64, f64, f64) {
+        (self.crop.x0, self.crop.y0, self.crop.x1, self.crop.y1)
+    }
+
     /// Whether a user-space point is inside the visible area.
     fn contains(&self, x: f64, y: f64) -> bool {
         x >= self.crop.x0 - crop_edge_slack()
             && x <= self.crop.x1 + crop_edge_slack()
             && y >= self.crop.y0 - crop_edge_slack()
             && y <= self.crop.y1 + crop_edge_slack()
-    }
-}
-
-/// [`PlainTextOutput`] with the page's visible area applied: a character the crop box hides
-/// never reaches it, so hidden text leaves no gap, while what the page shows is laid out as usual.
-struct CropTextOutput<'a> {
-    inner: PlainTextOutput<&'a mut String>,
-    visible: VisibleArea,
-}
-
-impl<'a> CropTextOutput<'a> {
-    /// A reader over `text` that keeps only what `visible` shows.
-    fn new(text: &'a mut String, visible: VisibleArea) -> Self {
-        Self {
-            inner: PlainTextOutput::new(text),
-            visible,
-        }
-    }
-}
-
-impl OutputDev for CropTextOutput<'_> {
-    fn begin_page(
-        &mut self,
-        page_num: u32,
-        media_box: &MediaBox,
-        art_box: Option<(f64, f64, f64, f64)>,
-    ) -> Result<(), OutputError> {
-        self.inner.begin_page(page_num, media_box, art_box)
-    }
-
-    fn end_page(&mut self) -> Result<(), OutputError> {
-        self.inner.end_page()
-    }
-
-    fn output_character(
-        &mut self,
-        trm: &Transform,
-        width: f64,
-        spacing: f64,
-        font_size: f64,
-        char: &str,
-    ) -> Result<(), OutputError> {
-        if !self.visible.shows(trm, width, font_size) {
-            return Ok(());
-        }
-        self.inner
-            .output_character(trm, width, spacing, font_size, char)
-    }
-
-    fn begin_word(&mut self) -> Result<(), OutputError> {
-        self.inner.begin_word()
-    }
-
-    fn end_word(&mut self) -> Result<(), OutputError> {
-        self.inner.end_word()
-    }
-
-    fn end_line(&mut self) -> Result<(), OutputError> {
-        self.inner.end_line()
     }
 }
 
@@ -2160,10 +2165,12 @@ pub(crate) fn write_picture(
 }
 
 /// Whether a page's text layer is long enough that the page needs no image of itself: at least
-/// [`min_page_text_chars()`] characters of the trimmed `text`. Only the *rasterization* trigger —
-/// the text is delivered beside the image either way (see [`convert_pdf`]).
-fn is_usable_page_text(text: &str) -> bool {
-    text.chars().count() >= min_page_text_chars()
+/// [`min_page_text_chars()`] characters of what the page shows, duplicate draws included — so
+/// delivering a coincident duplicate once never turns a text page into a picture. Only the
+/// *rasterization* trigger — the text is delivered beside the image either way (see
+/// [`convert_pdf`]).
+fn is_usable_page_text(shown: usize) -> bool {
+    shown >= min_page_text_chars()
 }
 
 /// One page's block: the page's own physical number — the numbering the raster file names and the

@@ -10,6 +10,34 @@
       "reason": "The page tree states one page inline beside a reference. The product reader's text pass knows only the referenced page, so it draws that page alone and says nothing about the other; the engine draws both pages from the tree's own entries and notes that the text's numbering is not the tree's. The engine draws a page's picture with the faces the document embeds, the machine installs and the crate carries, and the product reader draws it with its library's own resolver, so a page whose file names a face and embeds none is drawn in that face by the engine and as the library's substitute by the product reader: the two pictures differ in their bytes and agree in everything the reading states about them."
     },
     {
+      "document": "two-columns.pdf",
+      "fields": [
+        "[\"reading\"][\"text\"]"
+      ],
+      "reason": "The page states two columns row by row, with a full-width title above them and a full-width note below, and draws one of its lines twice in the same place. The product reader delivers the page's characters in the order its content stream draws them, so its columns interleave and the twice-drawn line arrives twice; the engine delivers the title first, then the left column whole, then the right column, then the note, then the page number standing under them, and the line drawn twice once. Detection, the outcome, the pictures, the notes and the report agree."
+    },
+    {
+      "document": "tagged-two-columns.pdf",
+      "fields": [
+        "[\"reading\"][\"text\"]"
+      ],
+      "reason": "The page is the same two columns as two-columns.pdf, and its document states its own reading order: a structure tree names every line in the order the content stream draws them. The product reader delivers the page's characters in that order, so its columns interleave; the engine does not consult the structure tree and reads the page down one column and then the next, as it reads any other two-column page. Detection, the outcome, the pictures, the notes and the report agree."
+    },
+    {
+      "document": "rotated-two-columns.pdf",
+      "fields": [
+        "[\"reading\"][\"text\"]"
+      ],
+      "reason": "The page is turned a quarter clockwise for display, and its content stream states two columns row by row along the page's own y axis, under a full-width title and above a full-width note. The product reader ignores the page's turn and measures a quarter-turned text matrix as an area, which is negative, so it states no size for any character and delivers the page as one run-on line in content order; the engine judges the page in the orientation a person sees it in — the one its picture is drawn in — and delivers the title first, then the left column whole, then the right column, then the note, with each line's words separated. Detection, the outcome, the pictures, the notes and the report agree."
+    },
+    {
+      "document": "right-to-left-two-columns.pdf",
+      "fields": [
+        "[\"reading\"][\"text\"]"
+      ],
+      "reason": "The page is written right to left: two columns of Hebrew, each line drawn from its column's right edge leftwards, stated row by row by the content stream. The product reader delivers the page's characters in the order its content stream draws them, so its columns interleave and each line's letters arrive in the order they were drawn; the engine reads the page from its right-hand column, the right column whole before the left one starts. Detection, the outcome, the pictures and the report the reading states are compared and agree."
+    },
+    {
       "document": "basic.pdf",
       "fields": [
         "[\"reading\"][\"images\"]"

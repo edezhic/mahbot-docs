@@ -6,7 +6,7 @@
 //! for a literal that repeats one (see `tests/vocabulary.rs` and `VOCABULARY.md`). The font is
 //! `assets/NotoSans-Regular.ttf`, embedded as [`FONT`].
 //!
-//! The file has eight sections:
+//! The file has eleven sections:
 //!
 //! - `rules`: the shared writer/reader rules — the one home of the input rules and of the marks
 //!   both sides print. It is kept as data: the typed views below read it, so the shape of a rule is
@@ -17,10 +17,16 @@
 //!   multi-file bounds), each the number the retired reference held; three of them are frozen
 //!   because nothing independent states them any more.
 //! - `engine`: the bounds the engine states for itself, where the reference states none.
+//! - `reading_order`: the thresholds the reading's page-order reconstruction decides by, which are
+//!   not bounds and have no counterpart in the product reader.
+//! - `render`: the render arm's bounds — how many pages, how large, how many items and picture
+//!   bytes — and the thresholds it groups and lays a page out with.
+//! - `page`: the page a rendered document is measured against — its size, margins, row and column
+//!   sizes, and the paper-size codes it maps.
 //! - `create`: the layout a created PDF lays its content out with, and the fragments its Word-only
 //!   refusal is composed from. The heading sizes are one per level of `rules.heading_levels`, which
 //!   stays the list's one home; the fragments are not marks — they are the words a mark interpolates.
-//! - `enforced`: which side enforces each bound, by entry name.
+//! - `enforced`: which side enforces each bound and each `reading_order` threshold, by entry name.
 //! - `marks` and `derived_marks`: the fixed words, labels, templates and note fragments a reading
 //!   or an operation prints, each saying which side prints it. A mark the `rules` section already
 //!   states is read from there rather than copied here; `derived_marks` says who prints those.
@@ -235,6 +241,8 @@ pub struct Vocabulary {
     pub limits: Limits,
     /// The bounds the engine states for itself, where the reference states none.
     pub engine: EngineBounds,
+    /// The thresholds the page-order reconstruction decides by.
+    pub reading_order: ReadingOrder,
     /// The page renderer's bounds.
     pub render: RenderBounds,
     /// The rendering half's own page: the canvas it draws a document that states none on, and the
@@ -247,7 +255,7 @@ pub struct Vocabulary {
     pub marks: Marks,
     /// Who prints the marks the `rules` section states, by the section they derive from.
     pub derived_marks: BTreeMap<String, Vec<Producer>>,
-    /// Which side enforces each bound, by entry name.
+    /// Which side enforces each bound and each `reading_order` threshold, by entry name.
     pub enforced: Enforcement,
 }
 
@@ -270,8 +278,9 @@ impl Producer {
     pub const ALL: [Self; 4] = [Self::Reading, Self::Writing, Self::Rendering, Self::Caller];
 }
 
-/// Which side enforces each bound, by entry name. A bound enforced in more than one place names
-/// each of them; `rules` stands for the whole `rules` section, whose entries are request vocabulary.
+/// Which side enforces each bound and each `reading_order` threshold, by entry name. An entry
+/// enforced in more than one place names each of them; `rules` stands for the whole `rules`
+/// section, whose entries are request vocabulary.
 #[derive(Debug, Deserialize)]
 #[serde(transparent)]
 pub struct Enforcement(BTreeMap<String, Vec<Producer>>);
@@ -446,6 +455,59 @@ pub struct EngineBounds {
     /// bound is refused with the engine's own sentence, which loses no behaviour to match: the
     /// reference produces nothing from that input.
     pub stated_columns_max: usize,
+    /// The most characters one PDF page may hold for its reading order to be reconstructed: 65 536,
+    /// a dense page's text many times over. A page past it keeps the order its content stream
+    /// states, and its text is delivered whole either way. What a page at the bound costs is stated
+    /// in the page-order module's own doc.
+    pub page_order_chars_max: usize,
+    /// The most drawn lines one page may keep while deciding whether it is tabular: 3 000, which is
+    /// a dense ruled table many times over and about a hundred kibibytes of the crate's own record.
+    /// A page past it cannot be ruled out tabular, so it keeps the order its content stream states,
+    /// and a crafted page's drawn paths cost a bounded amount of memory.
+    pub page_rules_max: usize,
+    /// The most candidate gutters one page may measure: 64, well past the gutters of a five-column
+    /// page and of a page holding several tables. Each candidate costs a pass over the page's
+    /// lines, so this is what bounds the sweep's work on a page of many aligned wide gaps; a page
+    /// past it establishes no layout and keeps the order its content stream states.
+    pub page_order_bands_max: usize,
+}
+
+/// The thresholds the reading's page-order reconstruction decides by: how a page's lines are
+/// grouped, what reads as prose, and where a gutter and a ruling line are.
+///
+/// They are not bounds — no input is refused by one — so they sit apart from `reading`, which is
+/// the product reader's own statement of its numbers and is compared with it, and from `engine`,
+/// which holds the caps on the engine's cost. They are data because they decide the text a page
+/// delivers: a change to one is a reviewed change to the delivered order, not a tuning knob. What
+/// each entry means is stated in `VOCABULARY.md`'s `reading_order` table.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReadingOrder {
+    /// How far apart two draws of the same text may sit and still be one draw.
+    pub duplicate_draw_pt: f64,
+    /// The fewest lines a column must hold before it is taken for prose.
+    pub min_lines_per_column: usize,
+    /// The fewest words one of those lines must average.
+    pub min_words_per_line: usize,
+    /// The share of a column's width its lines must fill, on average, to read as prose.
+    pub prose_fill: f64,
+    /// The narrowest vertical whitespace that may be a gutter, in multiples of the type size.
+    pub min_gutter_em: f64,
+    /// How far two characters' baselines may differ and still be one line, in multiples of the type
+    /// size.
+    pub line_band_em: f64,
+    /// The share of the text block's width a line must cover to be a line of the whole block.
+    pub spanning_line_share: f64,
+    /// How many of a column's own line spacings a run of its lines may stand from the rest of them
+    /// and still belong to the column.
+    pub detached_lines: f64,
+    /// The share of the widest column's width the narrowest one must reach for the page to be two
+    /// columns of prose.
+    pub column_balance: f64,
+    /// The shortest drawn line that counts as a ruling line, in multiples of the type size.
+    pub min_rule_em: f64,
+    /// How much longer than it is thick a filled path must be to be taken for a ruling line.
+    pub rule_aspect: f64,
 }
 
 /// The page renderer's bounds.

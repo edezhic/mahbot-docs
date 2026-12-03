@@ -16,14 +16,15 @@ Each copy carries its licence beside it (`NotoSans-LICENSE.txt`).
 |---|---|
 | `rules` | The shared writer/reader rules — the one home of that data now that the producing kit has retired. It is kept as data, not restated as a typed graph: the code that reads a rule adds the view it needs. |
 | `reading` | The bounds and constants of the reading surface: the prefix a caller peeks, the input size a caller caps, the pictures a caller delivers and the text a caller spills, the page-text floor, the crop-box slack, the raster envelope (target, quality, scale ceiling) and the raster decode envelope applied to an embedded image. |
+| `reading_order` | The thresholds a PDF page's text order is reconstructed by: the duplicate-draw tolerance, the lines and words that make a column prose, the share of its measure it must fill, the narrowest gutter, the baseline band, the share of the text block that makes a line one of the whole block, the spacing that sets a page's own line apart from a column, the balance two columns must keep, and the length and aspect that make a drawn line a ruling line. They are not bounds, and the product reader states none of them. |
 | `limits` | The reader and producer caps: the ZIP entry, XML depth, Word table/style/field/link, Excel range-probe, chart, number-format, PDF mark/field/catalogue, edit-work and multi-file bounds. Every entry is the number its source stated, and twenty-two are still read from that source: the product's reader sources, the product's tool-layer constants, or the shared rules. **Three lost their only independent source when the producing kit retired** — `pdf_catalogue_max`, `pdf_catalogue_chars_max` and `edit_work_max_code_units` were read from the kit's own source text. Their values survive as data and nothing re-derives them; `dev/contract.rs` holds them as a frozen table and `dev/tests/engine_contract.rs` compares them against this file, so changing either side is a reviewed diff rather than an invisible move. |
-| `engine` | The bounds the engine states for itself, where the reference states none: the paragraph-nesting cap that keeps a Word edit's cost bounded on a deeply nested body, the template-nesting cap that keeps a fill's section walk off the stack, the depth of the object graph the PDF body scan builds, the bytes one look at what comes next may inspect, the bytes one PDF stream chain it decodes may expand to, and the most columns a table row may state as a length without holding cells. Nothing here is the reference's number, so nothing here is pinned by the contract test. |
+| `engine` | The bounds the engine states for itself, where the reference states none: the paragraph-nesting cap that keeps a Word edit's cost bounded on a deeply nested body, the template-nesting cap that keeps a fill's section walk off the stack, the depth of the object graph the PDF body scan builds, the bytes one look at what comes next may inspect, the bytes one PDF stream chain it decodes may expand to, the most columns a table row may state as a length without holding cells, the most characters one PDF page may hold for its reading order to be reconstructed, the most drawn lines one page may keep while deciding whether it is tabular, and the most candidate gutters one page may measure. Nothing here is the reference's number, so nothing here is pinned by the contract test. |
 | `render` | The page renderer's bounds: the most pages one call may produce, the largest page a document may state, the most things one page may draw, the most names one report line lists, the bytes its page rasters and the pictures they embed may hold together, the bytes of picture parts it reads, the bytes a package it reads may expand to, the elements one part's tree may hold, the tab stops a paragraph may state and the tabs it may hold, how far apart two baselines still belong to one visual line, how wide a gap makes a space between two runs, the smallest box that counts as a picture, and the bounds a font file is opened and parsed under — how many files one discovery opens, how large one may be, the tables and glyphs a face may state, the faces a collection may hold, how deep a composite glyph's chain may be, how many files and bytes of them one process keeps parsed, and how many faces one page may draw in — and the three the shaper states for what a face's own layout tables may make of one unit: the glyphs it may expand to, how deep a context lookup's nested lookups may go, and how many lookup applications one unit may ask for in all. The picture's long side and scale ceiling stay in `reading`, where the raster envelope already lives, and name the renderer as a second enforcer; so does the largest side a picture a page embeds may claim, which the reading applies before it decodes an image and the renderer before it embeds one. Each bound's doc states the value and the reason it has that value; the three thresholds a line or a picture is grouped by are stated data rather than limits, and the restatement scan names them so. |
 | `page` | The one canvas the renderer draws a document that states none on, and the paper sizes a workbook's `pageSetup` names: the default width, height and margin, where a header and a footer stand from the page's own edges, the default column width and row height in twips, the `paperSize` codes that mean this page, and the other codes' sizes. It is stated data rather than a bound, so it is not classified in `enforced`; the rendering half is its only reader — a created PDF's page is the `create` section's — so one page size is stated once. |
 | `create` | The layout a created PDF lays its content out with, and the fragments its Word-only refusal is composed from. `heading_size_points` states one point size per level of `rules.heading_levels`, and the list of levels stays in `rules`, its one home; a crate-side test holds the refusal sentence to it, so neither can drift. `pdf_page_width_pt` and `pdf_page_height_pt` state the page a created PDF is laid out on, apart from the rendering canvas so a change to one cannot move the other. `word_only_features` holds the words a block, a footnote, a running header and a running footer are named by; they are not marks — the sentence they are interpolated into is — but the restatement scan reads them too, so a fragment spelled in code fails it. |
 | `marks` | The fixed words, labels, templates and note fragments a reading or an operation prints, by key, each with the producers that print it. `{name}` placeholders are replaced with `Marks::format`. A mark the `rules` section already states (a Word tracked-change or chart label, a peripheral part's kind, a PDF form word) is not repeated here: `src/vocabulary.rs` reads it from `rules` under its key. A note with no values ("the workbook declares no sheets") is a fixed sentence and lives here; one that interpolates values is composed at the reporting site from this section's fragments and marks. |
 | `derived_marks` | The `rules` sections whose values are printed marks (Word marks and their chart labels, slide labels, PDF form words and field kinds, metadata keys, and peripheral parts), each naming the producers that print them today. The Word marks and peripheral parts are printed by both halves — a reading labels them and a Word edit names them in a refusal — and so are the presentation marks and slide labels, which a presentation edit names in a refusal and prints for a slide it could not read. The PDF form words and field kinds and the metadata keys are the reading’s alone; a chart’s labels live in `docx_marks`, so both halves print them. They live in `rules` because the kit needs them as request vocabulary; this section says they are marks too. |
-| `enforced` | Who enforces each entry of `reading`, `limits`, `engine` and `render`: `reading`, `writing`, `rendering` or `caller`. An entry may name more than one, because one number can be enforced in more than one place. `rules` stands for the whole rules section, which is request vocabulary rather than a bound. |
+| `enforced` | Who enforces each entry of `reading`, `reading_order`, `limits`, `engine` and `render`: `reading`, `writing`, `rendering` or `caller`. An entry may name more than one, because one number can be enforced in more than one place. `reading_order` holds thresholds rather than bounds, but each is still applied by a side and classified here. `rules` stands for the whole rules section, which is request vocabulary rather than a bound. |
 
 The four families are not in the file: `Family::ALL` is their one home, and every operation and
 result names them through `Family::as_str`.
@@ -101,10 +102,12 @@ reviewed list.
 
 ## Who enforces what
 
-The `enforced` map is the reading of every bound that matters to a caller:
+The `enforced` map is the reading of every bound and every `reading_order` threshold:
 
 - the **reading** enforces its own raster target, quality and scale ceiling, its page-text floor,
-  its crop-box slack, the raster decode envelope it applies before decoding an embedded image, and
+  its crop-box slack, the raster decode envelope it applies before decoding an embedded image, the
+  page-order thresholds it reconstructs a PDF page's text order by (the `reading_order` section,
+  which the product reader has no counterpart for), and
   every `limits` cap it applies — the ZIP entry, XML depth, Word table/style/field/link, Excel
   range-probe, chart, number-format and PDF mark/field bounds. Each is read through the typed field
   (`vocabulary().limits.<entry>`), so changing the JSON changes the reading; a test holds every
@@ -289,9 +292,9 @@ The `enforced` map is the reading of every bound that matters to a caller:
 
 A PDF file the reference reads and edits is never refused where the reference itself does not refuse
 or fault on it, and `PARSER.md` enumerates the whole of the reference's tolerance — one shape per
-entry, with what each side does — so that this section's bounds can be read against it. The three
-bounds recorded here are bounds on the engine's own cost, not on the file, and each is recorded with
-the measurement or the argument that fixes it. The writing half enforces three more numbers on a
+entry, with what each side does — so that this section's bounds can be read against it. The bounds
+recorded here are bounds on the engine's own cost, not on the file, and each is recorded with the
+measurement or the argument that fixes it. The writing half enforces three more numbers on a
 PDF — the most inputs one merge may name, the most bytes they may hold, and the most parts one split
 may produce — and those are usage refusals a caller can fix, pinned to the product's own constants,
 so they are stated with the request caps rather than here. A reading that would otherwise cost the
@@ -309,6 +312,9 @@ that made it is gone.
 |---|---|---|
 | `engine.object_depth_max` | 30 000 | Past it the scan keeps an object as the bytes it states — never refusing the file — so the bound costs nothing a reader can see. The reference's own parser gives up in the same place: measured, a page dictionary holding a value nested 20 000 arrays deep is parsed and its page turned, one nested 30 000 is kept as the bytes it states, page and all, and the point between them is the runtime's own stack rather than a number — 27 000 parsed in one run and threw in another. The bound sits above the deepest depth measured to parse, so nothing the reference parses is carried here. A bound low enough for the language's own clone and drop to survive it was rejected on that evidence: it would carry a page the reference turns. So the depth is not kept away from the language's recursion by this number — the walks are, and `writing/pdf/graph.rs` states that rule. |
 | `engine.container_decode_max_bytes` | 4 294 967 296 | A stream's filter chain applies stage by stage, so a chain of expanding filters multiplies rather than adds: a `RunLengthDecode` stage states up to sixty-four times its input, so five of them over two bytes state 2.1 GiB and a sixth states 135 GiB. The ceiling is the most a typed array holds, which is where the reference's own decoder throws — measured, a five-stage chain decodes to 2.1 GiB in seconds, and a six-stage one, which would decode to 135 GiB, spends tens of seconds and produces too, its decoder having given up at that wall; the probe that measured it printed the times each run took. The filters that expand — `FlateDecode`, `LZWDecode` and `RunLengthDecode` — count their output while they produce it, so a stage past the ceiling is abandoned rather than built, and its buffer can reserve up to twice the ceiling before it stops, a worst case of how the buffer doubles rather than a measurement (`LZWDecode` caps its reservation at the ceiling). `ASCIIHexDecode` builds its whole output too, but only shrinks its data, so its peak is no larger than the stage before it. `ASCII85Decode`, through the object model, builds its whole output and is measured afterwards, and a `z` states four bytes, so one stage of it can build four times the bytes it was given before the ceiling is consulted. What the ceiling does not do: it is 4 GiB, past what a small host holds, so a container at the ceiling is still an allocation failure there, and an allocation failure is not a panic the engine contains; and a chain's next stage holds that output while it builds its own, so a container at the ceiling can cost twice it. A container past it is not decoded here either, so it is carried rather than the file refused. A container in the corpus never reaches the ceiling; the bound's own witnesses are the crate's tests, which inject it (`writing/pdf/lzw.rs` and `writing/pdf/scan.rs`). The ceiling is held as a `u64` because it is past what a 32-bit `usize` states. |
+| `engine.page_order_chars_max` | 65 536 | A page's reading order is reconstructed from where its characters sit, and the reconstruction is bounded by this count. A page past it is delivered in the order its content stream states, which is what the pass produces, so the bound costs a reader a better order on a page no real document holds and never refuses or drops a character. It is not a cap on a page's text: the text is delivered whole either way. What a page at the bound costs is stated in the page-order module's own doc. |
+| `engine.page_rules_max` | 3 000 | The drawn lines one page may keep while deciding whether it is tabular — a dense ruled table many times over. A page past it cannot be ruled out tabular, so it keeps the order its content stream states, and a crafted page's drawn paths cost a bounded amount of memory. |
+| `engine.page_order_bands_max` | 64 | The candidate gutters one page may measure — well past the gutters of a five-column page and of a page holding several tables. Each one costs a pass over the page's lines, so this is what bounds the sweep's work on a page of many aligned wide gaps; a page past it establishes no layout and keeps the order its content stream states. |
 | `engine.scan_look_bytes_max` | 512 | A look at what comes next inspects at most this many bytes of its own, so a body built of long comment or digit runs costs at most 4 096 byte-reads per byte of the file, and every other shape costs the file's own length except a container whose entries all name one offset, which costs the entries the file states (`PARSER.md` §3.18) — a stream's recovery scan included, which reads to the file's end and is remembered rather than bounded: a recovery that finds its marker ends the stream where the walk resumes past it, and the first one that reaches the end without balancing records the tail, so every later one inside it reads nothing and is answered by two lookups, except one that begins inside a recorded keyword, which reads the tail once itself (`PARSER.md` §3.4). An exhausted look is not a refusal — it answers "not here" and the walk steps one byte on, which is what the reference does — so the bound costs no file, and no body walk has a budget of its own to refuse one with. Measured: with the look bound lowered to sixteen bytes, every corpus file still reads; 512 is thirty-two times that. |
 
 A separate rule, not a bound, is that no value a file states is ever cloned or dropped with the
@@ -356,6 +362,32 @@ declined and pairs the text pass's pages with the tree's is `src/reading/page_tr
 Two spill numbers are deliberately separate because they bound different things: `text_spill_bytes`
 is the read caller's budget for its whole composed answer, in bytes, and `text_spill_chars` is the
 inbound caller's cap on the extracted text it inlines, in characters. Neither is the reading's.
+
+### The page-order thresholds, and what fixes each
+
+The thresholds that decide the order a page's text is delivered in are the `reading_order` section's;
+`src/reading/page_order.rs` states the rule they measure. They are not bounds — no input is refused
+by one — but each is read by the reading alone, which is what `enforced` says of it.
+
+They sit apart from `reading` because that section is the product reader's own statement of its
+numbers, compared with the product's sources by `dev/tests/engine_contract.rs`, and the product reader
+reconstructs no order at all: a threshold stated there would claim a number the product never states.
+They sit apart from `engine` because that section holds caps on the engine's cost, and these decide
+the delivered text.
+
+| threshold | value | what it decides |
+|---|---|---|
+| `reading_order.duplicate_draw_pt` | 0.5 pt | How far apart two draws of the same text may sit and still be one draw. |
+| `reading_order.min_lines_per_column` | 5 | The fewest lines a column must hold before it is taken for prose. |
+| `reading_order.min_words_per_line` | 5 | The fewest words one of those lines must average. |
+| `reading_order.prose_fill` | 0.6 | The share of a column's width its lines must fill, on average. |
+| `reading_order.min_gutter_em` | 1.2 | The narrowest vertical whitespace that may be a gutter, in multiples of the page's own type size. |
+| `reading_order.line_band_em` | 0.45 | How far two characters' baselines may differ and still be one line. |
+| `reading_order.spanning_line_share` | 0.8 | The share of the text block's width a line must cover, as one stretch of text, to be a line of the whole block — a title, an abstract, a note — rather than one column's. |
+| `reading_order.detached_lines` | 3 | How many of a column's own line spacings a run of its lines may stand from the rest and still belong to it. |
+| `reading_order.column_balance` | 0.5 | The share of the widest column's width the narrowest one must reach. |
+| `reading_order.min_rule_em` | 3 | The shortest drawn line that counts as a ruling line, in multiples of the type size. |
+| `reading_order.rule_aspect` | 8 | How much longer than it is thick a *filled* path must be to be a ruling line rather than a filled area. |
 
 `Marks::printed(Producer::Reading)` and `Marks::printed(Producer::Writing)` enumerate the marks the
 given producer prints; a mark both halves print (a Word mark, a chart label) appears in both and says
@@ -420,7 +452,12 @@ limit or a mark and fails on a match. It reads:
 - a string literal's value — normal, byte or raw, with escapes decoded where they apply — compared
   exactly with a mark; a one-word mark included;
 - a decimal numeric literal in code whose value is one of the vocabulary's bounds — every entry of
-  `reading`, `limits` and `engine`. Every bound is scanned; there is no size threshold.
+  `reading`, `limits`, `engine` and `render`, except the three `render` thresholds the section table
+  names as stated data rather than limits. Every bound is scanned; there is no size threshold. The
+  `reading_order` section is not scanned: its entries are small numbers — five lines, eight times a
+  path's thickness, a line band of 0.45 — that coincide with literals stating something else
+  entirely all over the crate, so a scan would report restatements that are not ones. Each is read
+  through its own accessor, which is what holds it.
 
 The mark set is the `marks` section plus the `derived_marks` sections of `rules` a reading or the
 writing half prints (`ppt_marks`, `ppt_slide_labels`, `pdf_form_words`, `pdf_field_kinds`, each
@@ -443,15 +480,15 @@ bound it covers:
   cannot rot into silence;
 - `EXEMPTIONS` — a PDF channel rounder, a number format's operator count, a sample width, a
   byte's maximum, a percentage's or a thousand's scale factor, Word's heading levels, a PDF flag
-  bit, Excel's last column, a crop area's four sides, a page's quarter turns and a box's fourth
-  corner, DrawingML's hundredths of a point and the shape id a generated slide's body placeholder
-  takes, the lowest slide id a real deck uses, and the constants of the date conversion a produced
-  file's information dictionary is dated with. Each names the one file and value it covers, how many
-  occurrences of it the file states, what the number counts, and why it is not a restatement; entries
-  for one file and value are summed into one exemption. A number the layout port states also carries
-  its quantity, and a number whose quantity names the same thing a bound's key does is that bound
-  restated, so it must be read from the vocabulary instead — the column bound the layout shares with
-  the rules is read that way, not exempted.
+  bit, the text pass's half-em back-step, Excel's last column, a crop area's four sides, a page's
+  quarter turns and a box's fourth corner, DrawingML's hundredths of a point and the shape id a
+  generated slide's body placeholder takes, the lowest slide id a real deck uses, and the constants
+  of the date conversion a produced file's information dictionary is dated with. Each names the one
+  file and value it covers, how many occurrences of it the file states, what the number counts, and
+  why it is not a restatement; entries for one file and value are summed into one exemption. A
+  number the layout port states also carries its quantity, and a number whose quantity names the
+  same thing a bound's key does is that bound restated, so it must be read from the vocabulary
+  instead — the column bound the layout shares with the rules is read that way, not exempted.
 
 Neither silences the check wholesale: a coincidence in a file that does not state the value fails
 until it is added with a reason. Because the scope is the file, the value and the number of
@@ -460,8 +497,9 @@ restatement until it is reviewed into the entry — the list cannot mask a bound
 constant it already covers. The mark check does not fire on a format name, nor the number check on a
 specification constant, and the same word or number in another file still fails. The number scan is
 deliberately a cheap heuristic — file, value and count, with no site — so a rename or a reformat never
-fails it. The number check scans `reading`, `limits` and `engine`, so a cap restated in code fails
-wherever it lives.
+fails it. The number check scans `reading`, `limits`, `engine` and `render` apart from the three
+`render` thresholds the section table names as stated data, and does not scan `reading_order`, whose
+entries are thresholds rather than bounds; a cap restated in code therefore fails wherever it lives.
 
 What it cannot see, and why that is recorded rather than fixed:
 

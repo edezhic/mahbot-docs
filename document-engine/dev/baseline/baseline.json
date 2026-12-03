@@ -1,9 +1,9 @@
 {
   "note": "Recorded from the engine's own writer and reader by the gate's `record_baseline` mode. The harness never rewrites this file: recording is a deliberate act, and a behaviour change is accepted by re-recording and reviewing the difference. The gate compares the engine with what was recorded last time, not with another implementation. The digest of the face set the run drew with is recorded so the file says which faces its transcripts were recorded under; a case that declares itself machine-dependent, and a reading whose page picture was rasterised, are reported as not compared when the set differs.",
-  "recorded_at_unix": 1796096675,
+  "recorded_at_unix": 1796254279,
   "writer": {
     "engine": "document-engine",
-    "build": "36e64b6c4ae5df37e54f3dc42fa99e78250f9eeb0f8073fb51db4dd9b9a66ce4",
+    "build": "ba4e7a7ce81cb4aed1749600463220a4db5939a0a3adb96738ce8692972e284f",
     "components": {
       "codecs": "2eeec121d40bdb69844ae8c11672f83fe2bc65ea412298bd2b8e65a5b9152108",
       "document-engine/assets/NotoSans-Regular.ttf": "b85c38ecea8a7cfb39c24e395a4007474fa5a4fc864f6ee33309eb4948d232d5",
@@ -31,13 +31,14 @@
       "document-engine/src/operation.rs": "d51c72bbb072f3cae4511d113ffa39d28f1677edec54bb3d2c6f12766c53be67",
       "document-engine/src/reading/legacy.rs": "a6ca7dc98b55f1c900e28d317d5d019acc74a6e7173130fa9e7be29fa6ce080a",
       "document-engine/src/reading/marks.rs": "c68d57960dab9a78d849b16bf89738eedf985b27353c54c86bfb9cf4c1083652",
-      "document-engine/src/reading/mod.rs": "ed201163bba582a1f80294b7fbb03f69ff724c90d2bbdf9dc61f24bfffb486ec",
+      "document-engine/src/reading/mod.rs": "b6a5385ae1b67b8e4dfeaa1f5d26e8bd3b183ead7c5f434dcc38c973b624a48a",
       "document-engine/src/reading/ooxml.rs": "9fdf0eebfd3a88c772432e947c746558a0eb5186a276c2c7affb3080c8e3129d",
       "document-engine/src/reading/ooxml/chart.rs": "bbdcb2f693163a260cc34ef4fa67afeba427cd7e9e7feca62f2995a21779fbb3",
       "document-engine/src/reading/ooxml/docx.rs": "50625dfb638878f9f6a5f5a6d08269bfc4333be85e0b8ca63f4754c6ac4d7eb2",
       "document-engine/src/reading/ooxml/numfmt.rs": "eb24e68cbf1986e53a671303e99c32814baeb8435962086c41f2a052e91deccf",
       "document-engine/src/reading/ooxml/xlsx.rs": "d112031ac70c130083c10559919db74d8e2c17ff61dbaec58dcb53820c2eba81",
       "document-engine/src/reading/output.rs": "b8ae891398f51403e91182e868adce15d2737a51aac0dda0b56a9680888b51ca",
+      "document-engine/src/reading/page_order.rs": "29477dc2e46d90faef0d693af65b7298bb4ebeddb73b1f127440c3648d05d441",
       "document-engine/src/reading/page_tree.rs": "40ccf1974b3c959e3ca6d56ed1268678b64e4244a8a2ed441820b2c37535a5a2",
       "document-engine/src/render/docx.rs": "2c02ff76203f57f410d6bfd028506c246fd3c8ecf4f4939c76317b6f549c2663",
       "document-engine/src/render/draw.rs": "0788381bc6e6233b1539fad864026af2e5ef95aac690dfe1b1c5fb4d972e3a25",
@@ -52,9 +53,9 @@
       "document-engine/src/render/xlsx.rs": "7e8e97fc1181a62caf8a0127fb83c71c1466e0a5f4e4508e69047dc777b6a46c",
       "document-engine/src/render/xml.rs": "99d2125b42b5afdec7332d614cfb17e37fb615b8706449d39d803e9400315240",
       "document-engine/src/support.rs": "8d92b99bf73bb320fa74e3cedc6e1b0e3b401a79ce3e478fd63150df47a2efdd",
-      "document-engine/src/test_support/build.rs": "0f36c3ba50cab9f8a6281f1645d9ad0a22976b47e60cc4965ec01dae6937a100",
+      "document-engine/src/test_support/build.rs": "2086a038de1152b41b917897295f3c11b2f01d46db0f775ad296f0d5f8500472",
       "document-engine/src/test_support/coverage.rs": "410fb448b0e4caddd4d95b2e2b300ab8e37ce5b43394bd618ca70f5aaacb4469",
-      "document-engine/src/test_support/documents.rs": "aa1aaca18de300b4eb1aec1cc5c2488e91917d55ff0d713fefbe40d40998c76b",
+      "document-engine/src/test_support/documents.rs": "fa480d6f499b8009e51025e017bde4200729f804c211baa2f258f9a24d830a25",
       "document-engine/src/test_support/docx_fixture.rs": "bf31275ad1e6c7874655f7532fd883c2164a49cf0be092443e9ead8d1cc9aa5a",
       "document-engine/src/test_support/font.rs": "401404c3d49bcc8e8e32053f8ec7ccdcc0352db1de3effbfbfa1b97ce70e9e7c",
       "document-engine/src/test_support/layout.rs": "081a1d7c8cd3f8a3e33d864c947f20d186a9d491e68609096eaec3756d0e213a",
@@ -63,7 +64,7 @@
       "document-engine/src/test_support/mod.rs": "e4f861bb1c6d9b535a7ec853a8d9fba2acd73aec96279aff9ae3772966387009",
       "document-engine/src/testing.rs": "e08def9f1b810249e96c667b8c89a02baeb4a8bc3504953378415f9932e348d7",
       "document-engine/src/unshown.rs": "171f32d1d158c2ab6f6c8f0e7b4efabe0d89e85897555ff6a2dd3a048d57b31f",
-      "document-engine/src/vocabulary.rs": "6d160a8449438dd2ce35a21026a13412bdfef733cc5347ec3745a2f127c2f979",
+      "document-engine/src/vocabulary.rs": "75e797d7884a8c44879916ac50e5f21a1be7c54710f81448ef0129d068655dbd",
       "document-engine/src/writing/create.rs": "f9d57ad7308443435b9639608caf53c52a13b2fc9f2625da9b72ca422dc259ad",
       "document-engine/src/writing/date.rs": "ce2e43522219c0fcd5416dada72aa37e8ea388ef0e0e3c27a244d116e881d66c",
       "document-engine/src/writing/docx/blocks.rs": "f0456f9a34e89c2cea75a188c69ea00d69572c9d740e7c564dfe8882418906f1",
@@ -128,7 +129,7 @@
       "document-engine/src/writing/xlsx/shift.rs": "d200c30a45a1e86fac2503fca6f2c0f9b7e0eb90c4deb113e44fd63caf18654d",
       "document-engine/src/writing/xlsx/styles.rs": "236836720ab23611fce4a228e7e3d8ef19cea72d0b518559a4b6f18c8b01ad0c",
       "document-engine/src/writing/xml.rs": "ab15fa5d7ce26a7b22ec54485c5ff12366d0758c5ef8b2395d0c750c5a612c11",
-      "document-engine/vocabulary.json": "a5575571b8ad8c567895392fff0f2ce529e97d932d9d708ea16db3dd72810dc3",
+      "document-engine/vocabulary.json": "2cb8009f6741daaa6600406746b0723b97fdaa672f72ed509b2207d65bc924ea",
       "docx-create:_rels/.rels": "641d22a23aa9eb550103a7a01471eaeda5e84c69413e6e03e7fd290b4811a756",
       "docx-create:app.xml": "579eba9a8d602575736c3880cf5b529aabbadee0e8cc0e4df8573db0ceadbd4b",
       "docx-create:content-types.xml": "7052d2df1dd93d4e297d715d56bf08fbc5b2072cc6a75e7a5b73c4406ab1e52c",
@@ -182,7 +183,7 @@
   },
   "reader": {
     "engine": "document-engine",
-    "build": "36e64b6c4ae5df37e54f3dc42fa99e78250f9eeb0f8073fb51db4dd9b9a66ce4",
+    "build": "ba4e7a7ce81cb4aed1749600463220a4db5939a0a3adb96738ce8692972e284f",
     "components": {
       "codecs": "2eeec121d40bdb69844ae8c11672f83fe2bc65ea412298bd2b8e65a5b9152108",
       "document-engine/assets/NotoSans-Regular.ttf": "b85c38ecea8a7cfb39c24e395a4007474fa5a4fc864f6ee33309eb4948d232d5",
@@ -210,13 +211,14 @@
       "document-engine/src/operation.rs": "d51c72bbb072f3cae4511d113ffa39d28f1677edec54bb3d2c6f12766c53be67",
       "document-engine/src/reading/legacy.rs": "a6ca7dc98b55f1c900e28d317d5d019acc74a6e7173130fa9e7be29fa6ce080a",
       "document-engine/src/reading/marks.rs": "c68d57960dab9a78d849b16bf89738eedf985b27353c54c86bfb9cf4c1083652",
-      "document-engine/src/reading/mod.rs": "ed201163bba582a1f80294b7fbb03f69ff724c90d2bbdf9dc61f24bfffb486ec",
+      "document-engine/src/reading/mod.rs": "b6a5385ae1b67b8e4dfeaa1f5d26e8bd3b183ead7c5f434dcc38c973b624a48a",
       "document-engine/src/reading/ooxml.rs": "9fdf0eebfd3a88c772432e947c746558a0eb5186a276c2c7affb3080c8e3129d",
       "document-engine/src/reading/ooxml/chart.rs": "bbdcb2f693163a260cc34ef4fa67afeba427cd7e9e7feca62f2995a21779fbb3",
       "document-engine/src/reading/ooxml/docx.rs": "50625dfb638878f9f6a5f5a6d08269bfc4333be85e0b8ca63f4754c6ac4d7eb2",
       "document-engine/src/reading/ooxml/numfmt.rs": "eb24e68cbf1986e53a671303e99c32814baeb8435962086c41f2a052e91deccf",
       "document-engine/src/reading/ooxml/xlsx.rs": "d112031ac70c130083c10559919db74d8e2c17ff61dbaec58dcb53820c2eba81",
       "document-engine/src/reading/output.rs": "b8ae891398f51403e91182e868adce15d2737a51aac0dda0b56a9680888b51ca",
+      "document-engine/src/reading/page_order.rs": "29477dc2e46d90faef0d693af65b7298bb4ebeddb73b1f127440c3648d05d441",
       "document-engine/src/reading/page_tree.rs": "40ccf1974b3c959e3ca6d56ed1268678b64e4244a8a2ed441820b2c37535a5a2",
       "document-engine/src/render/docx.rs": "2c02ff76203f57f410d6bfd028506c246fd3c8ecf4f4939c76317b6f549c2663",
       "document-engine/src/render/draw.rs": "0788381bc6e6233b1539fad864026af2e5ef95aac690dfe1b1c5fb4d972e3a25",
@@ -231,9 +233,9 @@
       "document-engine/src/render/xlsx.rs": "7e8e97fc1181a62caf8a0127fb83c71c1466e0a5f4e4508e69047dc777b6a46c",
       "document-engine/src/render/xml.rs": "99d2125b42b5afdec7332d614cfb17e37fb615b8706449d39d803e9400315240",
       "document-engine/src/support.rs": "8d92b99bf73bb320fa74e3cedc6e1b0e3b401a79ce3e478fd63150df47a2efdd",
-      "document-engine/src/test_support/build.rs": "0f36c3ba50cab9f8a6281f1645d9ad0a22976b47e60cc4965ec01dae6937a100",
+      "document-engine/src/test_support/build.rs": "2086a038de1152b41b917897295f3c11b2f01d46db0f775ad296f0d5f8500472",
       "document-engine/src/test_support/coverage.rs": "410fb448b0e4caddd4d95b2e2b300ab8e37ce5b43394bd618ca70f5aaacb4469",
-      "document-engine/src/test_support/documents.rs": "aa1aaca18de300b4eb1aec1cc5c2488e91917d55ff0d713fefbe40d40998c76b",
+      "document-engine/src/test_support/documents.rs": "fa480d6f499b8009e51025e017bde4200729f804c211baa2f258f9a24d830a25",
       "document-engine/src/test_support/docx_fixture.rs": "bf31275ad1e6c7874655f7532fd883c2164a49cf0be092443e9ead8d1cc9aa5a",
       "document-engine/src/test_support/font.rs": "401404c3d49bcc8e8e32053f8ec7ccdcc0352db1de3effbfbfa1b97ce70e9e7c",
       "document-engine/src/test_support/layout.rs": "081a1d7c8cd3f8a3e33d864c947f20d186a9d491e68609096eaec3756d0e213a",
@@ -242,7 +244,7 @@
       "document-engine/src/test_support/mod.rs": "e4f861bb1c6d9b535a7ec853a8d9fba2acd73aec96279aff9ae3772966387009",
       "document-engine/src/testing.rs": "e08def9f1b810249e96c667b8c89a02baeb4a8bc3504953378415f9932e348d7",
       "document-engine/src/unshown.rs": "171f32d1d158c2ab6f6c8f0e7b4efabe0d89e85897555ff6a2dd3a048d57b31f",
-      "document-engine/src/vocabulary.rs": "6d160a8449438dd2ce35a21026a13412bdfef733cc5347ec3745a2f127c2f979",
+      "document-engine/src/vocabulary.rs": "75e797d7884a8c44879916ac50e5f21a1be7c54710f81448ef0129d068655dbd",
       "document-engine/src/writing/create.rs": "f9d57ad7308443435b9639608caf53c52a13b2fc9f2625da9b72ca422dc259ad",
       "document-engine/src/writing/date.rs": "ce2e43522219c0fcd5416dada72aa37e8ea388ef0e0e3c27a244d116e881d66c",
       "document-engine/src/writing/docx/blocks.rs": "f0456f9a34e89c2cea75a188c69ea00d69572c9d740e7c564dfe8882418906f1",
@@ -307,7 +309,7 @@
       "document-engine/src/writing/xlsx/shift.rs": "d200c30a45a1e86fac2503fca6f2c0f9b7e0eb90c4deb113e44fd63caf18654d",
       "document-engine/src/writing/xlsx/styles.rs": "236836720ab23611fce4a228e7e3d8ef19cea72d0b518559a4b6f18c8b01ad0c",
       "document-engine/src/writing/xml.rs": "ab15fa5d7ce26a7b22ec54485c5ff12366d0758c5ef8b2395d0c750c5a612c11",
-      "document-engine/vocabulary.json": "a5575571b8ad8c567895392fff0f2ce529e97d932d9d708ea16db3dd72810dc3",
+      "document-engine/vocabulary.json": "2cb8009f6741daaa6600406746b0723b97fdaa672f72ed509b2207d65bc924ea",
       "docx-create:_rels/.rels": "641d22a23aa9eb550103a7a01471eaeda5e84c69413e6e03e7fd290b4811a756",
       "docx-create:app.xml": "579eba9a8d602575736c3880cf5b529aabbadee0e8cc0e4df8573db0ceadbd4b",
       "docx-create:content-types.xml": "7052d2df1dd93d4e297d715d56bf08fbc5b2072cc6a75e7a5b73c4406ab1e52c",
@@ -876274,6 +876276,19 @@
       },
       "detection": "xlsx"
     },
+    "columned-table.pdf": {
+      "document": "columned-table.pdf",
+      "reading": {
+        "outcome": "text",
+        "text": "Page 1:\nItem 1 12.00\nItem 2 22.00\nItem 3 32.00\nItem 4 42.00\nItem 5 52.00\nItem 6 62.00\nItem 7 72.00\nItem 8 82.00\nItem 9 92.00\nItem 10 102.00",
+        "images": [],
+        "notes": [],
+        "unshown": [],
+        "all_page_text_lost": false,
+        "page_text": true
+      },
+      "detection": "pdf"
+    },
     "comments.xlsx": {
       "document": "comments.xlsx",
       "reading": {
@@ -877170,6 +877185,45 @@
       },
       "detection": "xlsx"
     },
+    "right-to-left-two-columns.pdf": {
+      "document": "right-to-left-two-columns.pdf",
+      "reading": {
+        "outcome": "text",
+        "text": "Page 1:\nדהו דהו דהו דהו דהו \nדהו דהו דהו דהו דהו \nדהו דהו דהו דהו דהו \nדהו דהו דהו דהו דהו \nדהו דהו דהו דהו דהו \nדהו דהו דהו דהו דהו \n\nאבג אבג אבג אבג אבג \nאבג אבג אבג אבג אבג \nאבג אבג אבג אבג אבג \nאבג אבג אבג אבג אבג \nאבג אבג אבג אבג אבג \nאבג אבג אבג אבג אבג",
+        "images": [],
+        "notes": [],
+        "unshown": [],
+        "all_page_text_lost": false,
+        "page_text": true
+      },
+      "detection": "pdf"
+    },
+    "rotated-two-columns.pdf": {
+      "document": "rotated-two-columns.pdf",
+      "reading": {
+        "outcome": "text",
+        "text": "Page 1:\nThis title runs across the whole width of the page above both of its columns and over their gutter\n\nthe left column reads line 1\nthe left column reads line 2 of its measure\nthe left column reads line 3 of its own measure\nthe left column reads line 4\nthe left column reads line 5 of it\nthe left column reads line 6 now\nthe right column reads line 1 of its measure\nthe right column reads line 2\nthe right column reads line 3 of the measure\nthe right column reads line 4 of it\nthe right column reads line 5\nthe right column reads line 6 of its measure\n\nA note below both columns runs the whole width of the page as well as over the gutter between them",
+        "images": [],
+        "notes": [],
+        "unshown": [],
+        "all_page_text_lost": false,
+        "page_text": true
+      },
+      "detection": "pdf"
+    },
+    "ruled-table.pdf": {
+      "document": "ruled-table.pdf",
+      "reading": {
+        "outcome": "text",
+        "text": "Page 1:\nthe left column reads line 1 of its measure the right column reads line 1 of its measure\nthe left column reads line 2 of its measure the right column reads line 2 of its measure\nthe left column reads line 3 of its measure the right column reads line 3 of its measure\nthe left column reads line 4 of its measure the right column reads line 4 of its measure\nthe left column reads line 5 of its measure the right column reads line 5 of its measure\nthe left column reads line 6 of its measure the right column reads line 6 of its measure",
+        "images": [],
+        "notes": [],
+        "unshown": [],
+        "all_page_text_lost": false,
+        "page_text": true
+      },
+      "detection": "pdf"
+    },
     "secret.docx": {
       "document": "secret.docx",
       "reading": {
@@ -877190,6 +877244,19 @@
         "page_text": true
       },
       "detection": "docx"
+    },
+    "tagged-two-columns.pdf": {
+      "document": "tagged-two-columns.pdf",
+      "reading": {
+        "outcome": "text",
+        "text": "Page 1:\nThis title runs across the whole width of the page above both of its columns and over their gutter\n\nthe left column reads line 1\nthe left column reads line 2 of its measure\nthe left column reads line 3 of its own measure\n\nthe left column reads line 4\nthe left column reads line 5 of it\nthe left column reads line 6 now\nthe right column reads line 1 of its measure\nthe right column reads line 2\nthe right column reads line 3 of the measure\nthe right column reads line 4 of it\nthe right column reads line 5\nthe right column reads line 6 of its measure\n\nA note below both columns runs the whole width of the page as well as over the gutter between them\n\npage 7",
+        "images": [],
+        "notes": [],
+        "unshown": [],
+        "all_page_text_lost": false,
+        "page_text": true
+      },
+      "detection": "pdf"
     },
     "template.docx": {
       "document": "template.docx",
@@ -877287,6 +877354,19 @@
         "reason": "corrupt or unsupported .xlsx"
       },
       "detection": "xlsx"
+    },
+    "two-columns.pdf": {
+      "document": "two-columns.pdf",
+      "reading": {
+        "outcome": "text",
+        "text": "Page 1:\nThis title runs across the whole width of the page above both of its columns and over their gutter\n\nthe left column reads line 1\nthe left column reads line 2 of its measure\nthe left column reads line 3 of its own measure\n\nthe left column reads line 4\nthe left column reads line 5 of it\nthe left column reads line 6 now\nthe right column reads line 1 of its measure\nthe right column reads line 2\nthe right column reads line 3 of the measure\nthe right column reads line 4 of it\nthe right column reads line 5\nthe right column reads line 6 of its measure\n\nA note below both columns runs the whole width of the page as well as over the gutter between them\n\npage 7",
+        "images": [],
+        "notes": [],
+        "unshown": [],
+        "all_page_text_lost": false,
+        "page_text": true
+      },
+      "detection": "pdf"
     },
     "unreferenced-notes.docx": {
       "document": "unreferenced-notes.docx",

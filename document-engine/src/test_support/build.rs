@@ -9401,6 +9401,449 @@ pub fn pdf_long_text() -> Vec<u8> {
     single_page_pdf(&format!("/MediaBox {PDF_PAGE}"), &pdf_text_lines(&lines, 8))
 }
 
+/// A one-page PDF whose text layer is longer than the order reconstruction's buffer: two columns of
+/// dense print, stated row by row, so a page that was reordered would deliver each column whole. A
+/// page past the buffer keeps the order its content stream states, with every draw of it.
+#[must_use]
+pub fn pdf_page_past_the_order_buffer() -> Vec<u8> {
+    const ROWS: u32 = 250;
+    // Three-point print, five words a line, every line inside the page: 2 × 250 lines of about 150
+    // characters, so the page would read column by column but for outgrowing the buffer.
+    let mut content = String::from("BT /F1 3 Tf ");
+    for row in 0..ROWS {
+        let y = 780 - row * 3;
+        let pad = "z".repeat(40 - (row % 3) as usize * 4);
+        for (x, prefix) in [(40, 'L'), (320, 'R')] {
+            let line = format!("{prefix}{row:03} {pad} {pad} {pad} {pad}");
+            content.push_str(&pdf_placed_line(x, y, &line));
+        }
+    }
+    content.push_str("ET");
+    single_page_pdf(&format!("/MediaBox {PDF_PAGE}"), content.as_bytes())
+}
+
+/// A two-column page whose text pass fails part-way: six lines of each column are drawn row by row,
+/// and then a `Tj` the reader cannot follow. A page that failed part-way is not reordered, so the
+/// text it produced is delivered in the order its content stream states it.
+#[must_use]
+pub fn pdf_partial_two_columns() -> Vec<u8> {
+    let mut content = String::from("BT /F1 10 Tf ");
+    for line in 1..=6 {
+        let y = 720 - line * 14;
+        content.push_str(&pdf_placed_line(
+            72,
+            y,
+            &format!("the left column reads line {line} of its measure"),
+        ));
+        content.push_str(&pdf_placed_line(
+            332,
+            y,
+            &format!("the right column reads line {line} of its measure"),
+        ));
+    }
+    content.push_str("ET BT /F1 10 Tf 72 600 Td 42 Tj ET");
+    single_page_pdf(&format!("/MediaBox {PDF_PAGE}"), content.as_bytes())
+}
+
+/// One line of text placed at `(x, y)` and drawn, inside a text object the caller opens.
+fn pdf_placed_line(x: u32, y: u32, text: &str) -> String {
+    format!("1 0 0 1 {x} {y} Tm ({text}) Tj ")
+}
+
+/// A two-column page: a full-width title, six lines in each column, a full-width note under them,
+/// and the third line of the left column drawn a second time in the same place.
+///
+/// The content stream states the page row by row — both columns' lines in turn — so its own order
+/// interleaves the columns. A person reads the title, then the left column down, then the right
+/// column, then the note, and reads the line drawn twice once.
+#[must_use]
+pub fn pdf_two_columns() -> Vec<u8> {
+    single_page_pdf(
+        &format!("/MediaBox {PDF_PAGE}"),
+        two_column_content(LineMarking::None).as_bytes(),
+    )
+}
+
+/// The two columns of ragged prose the two-column fixtures draw, left column first, each line's
+/// words in the order the page states them. Both columns are ragged, as an ordinary converter sets
+/// them: each line stops where its own words end, so the gutter is measured past the longest of them
+/// rather than past where their ink thins out.
+const TWO_COLUMN_LINES: [&[&str]; 2] = [
+    &[
+        "the left column reads line 1",
+        "the left column reads line 2 of its measure",
+        "the left column reads line 3 of its own measure",
+        "the left column reads line 4",
+        "the left column reads line 5 of it",
+        "the left column reads line 6 now",
+    ],
+    &[
+        "the right column reads line 1 of its measure",
+        "the right column reads line 2",
+        "the right column reads line 3 of the measure",
+        "the right column reads line 4 of it",
+        "the right column reads line 5",
+        "the right column reads line 6 of its measure",
+    ],
+];
+
+/// A title running the width of the page above both columns, and a note running it below them: both
+/// are lines of the whole text block, not of either column.
+const TWO_COLUMN_TITLE: &str = concat!(
+    "This title runs across the whole width of the page above both of its columns and ",
+    "over their gutter"
+);
+const TWO_COLUMN_NOTE: &str = concat!(
+    "A note below both columns runs the whole width of the page as well as over the ",
+    "gutter between them"
+);
+
+/// A page number under both columns, left-aligned so it fits the left column's own bound: a person
+/// reads it after the columns, not between the left column's last line and the right column's first.
+const TWO_COLUMN_FOOTER: &str = "page 7";
+
+/// The lines [`pdf_two_columns`] draws, in the order its content stream states them. The left
+/// column's fourth line stands a paragraph's distance below its third, so the page states a
+/// paragraph break as well as its columns.
+fn two_column_lines() -> Vec<(u32, u32, String)> {
+    let mut lines = vec![(72, 760, TWO_COLUMN_TITLE.to_owned())];
+    for (line, (left, right)) in TWO_COLUMN_LINES[0]
+        .iter()
+        .zip(TWO_COLUMN_LINES[1].iter())
+        .enumerate()
+    {
+        let y = 720 - u32::try_from(line + 1).expect("six lines") * 14;
+        let gap = if line >= 3 { 8 } else { 0 };
+        lines.push((72, y - gap, (*left).to_owned()));
+        lines.push((332, y, (*right).to_owned()));
+    }
+    // The same words drawn again at the same place: a converter's second copy of one line.
+    lines.push((72, 720 - 3 * 14, TWO_COLUMN_LINES[0][2].to_owned()));
+    lines.push((72, 620, TWO_COLUMN_NOTE.to_owned()));
+    lines.push((72, 570, TWO_COLUMN_FOOTER.to_owned()));
+    lines
+}
+
+/// Whether a two-column page's lines are marked-content sections, which is what a structure tree
+/// names.
+#[derive(Clone, Copy)]
+enum LineMarking {
+    None,
+    PerLine,
+}
+
+/// The page's content stream. With [`LineMarking::PerLine`], each line is its own marked-content
+/// section, which is what a structure tree's element names.
+fn two_column_content(marking: LineMarking) -> String {
+    let mut content = String::new();
+    for (index, (x, y, text)) in two_column_lines().into_iter().enumerate() {
+        if matches!(marking, LineMarking::PerLine) {
+            content.push_str(&format!("/P <</MCID {index}>> BDC BT /F1 10 Tf "));
+            content.push_str(&pdf_placed_line(x, y, &text));
+            content.push_str("ET EMC ");
+        } else {
+            if index == 0 {
+                content.push_str("BT /F1 10 Tf ");
+            }
+            content.push_str(&pdf_placed_line(x, y, &text));
+        }
+    }
+    if matches!(marking, LineMarking::None) {
+        content.push_str("ET");
+    }
+    content
+}
+
+/// The same page as [`pdf_two_columns`], in a document that states its own reading order: every
+/// line is a marked-content section and a structure tree names them all, in the interleaved order
+/// the content stream draws them. The engine does not read the tree, so this page is read column by
+/// column like [`pdf_two_columns`], which is the declared divergence its corpus reading pins.
+#[must_use]
+pub fn pdf_tagged_two_columns() -> Vec<u8> {
+    let mut pdf = PdfObjects::default();
+    let font = pdf.push(PDF_FONT);
+    let content = pdf.stream("", two_column_content(LineMarking::PerLine).as_bytes());
+    let pages = pdf.reserve();
+    let page = pdf.reserve();
+    let elements: Vec<String> = (0..two_column_lines().len())
+        .map(|_| pdf.reserve())
+        .collect();
+    let root = pdf.push(format!(
+        "<< /Type /StructTreeRoot /K [{}] >>",
+        elements.join(" ")
+    ));
+    for (mcid, element) in elements.iter().enumerate() {
+        pdf.set(
+            element,
+            format!("<< /Type /StructElem /S /P /Pg {page} /K {mcid} >>"),
+        );
+    }
+    pdf.set(
+        &page,
+        format!(
+            "<< /Type /Page /Parent {pages} /MediaBox {PDF_PAGE} /StructParents 0 \
+             /Resources << /Font << /F1 {font} >> >> /Contents {content} >>"
+        ),
+    );
+    pdf.set(
+        &pages,
+        format!("<< /Type /Pages /Kids [{page}] /Count 1 >>"),
+    );
+    let catalog = pdf.push(format!(
+        "<< /Type /Catalog /Pages {pages} /StructTreeRoot {root} /MarkInfo << /Marked true >> >>"
+    ));
+    pdf.finish(&catalog, "")
+}
+
+/// A page whose only text is one short line drawn twice in the same place: fewer characters than a
+/// page's text floor once the duplicate is delivered once, and more before it.
+#[must_use]
+pub fn pdf_duplicate_draw() -> Vec<u8> {
+    // Both copies open with the space before the line, which is how a converter states a repeated
+    // draw: the string's own whitespace belongs to the string, so the second copy is a draw of its
+    // own and is dropped whole.
+    let mut content = String::from("BT /F1 10 Tf ");
+    for _ in 0..2 {
+        content.push_str(&pdf_placed_line(72, 700, " Short text."));
+    }
+    content.push_str("ET");
+    single_page_pdf(&format!("/MediaBox {PDF_PAGE}"), content.as_bytes())
+}
+
+/// Two columns of short cells: a table a person reads row by row, though its cells also stand in
+/// two columns.
+#[must_use]
+pub fn pdf_two_column_table() -> Vec<u8> {
+    let mut content = String::from("BT /F1 10 Tf ");
+    for row in 1..=10 {
+        let y = 720 - row * 14;
+        content.push_str(&pdf_placed_line(72, y, &format!("Item {row}")));
+        content.push_str(&pdf_placed_line(332, y, &format!("{row}2.00")));
+    }
+    content.push_str("ET");
+    single_page_pdf(&format!("/MediaBox {PDF_PAGE}"), content.as_bytes())
+}
+
+/// Two columns of cells that hold sentences, with a rule between each pair of rows: a table a
+/// person reads row by row, though its cells also stand in two columns. Without the rules the same
+/// page is read as two columns of prose, which is what the rules say it is not.
+#[must_use]
+pub fn pdf_ruled_two_column_table() -> Vec<u8> {
+    let mut content = String::from("BT /F1 10 Tf ");
+    for line in 1..=6 {
+        let y = 720 - line * 14;
+        content.push_str(&pdf_placed_line(
+            72,
+            y,
+            &format!("the left column reads line {line} of its measure"),
+        ));
+        content.push_str(&pdf_placed_line(
+            332,
+            y,
+            &format!("the right column reads line {line} of its measure"),
+        ));
+    }
+    content.push_str("ET 0 0 0 RG 0.5 w ");
+    for line in 1..6 {
+        let y = 720 - line * 14 - 7;
+        content.push_str(&format!("72 {y} m 372 {y} l S "));
+    }
+    single_page_pdf(&format!("/MediaBox {PDF_PAGE}"), content.as_bytes())
+}
+
+/// The lines [`pdf_rotated_two_columns`] draws, in display coordinates: the same shape as
+/// [`two_column_lines`], on a page its quarter turn makes wider than it is tall.
+fn rotated_two_column_lines() -> Vec<(u32, u32, String)> {
+    let mut lines = vec![(72, 60, TWO_COLUMN_TITLE.to_owned())];
+    for (line, (left, right)) in TWO_COLUMN_LINES[0]
+        .iter()
+        .zip(TWO_COLUMN_LINES[1].iter())
+        .enumerate()
+    {
+        let y = 100 + u32::try_from(line + 1).expect("six lines") * 14;
+        lines.push((72, y, (*left).to_owned()));
+        lines.push((372, y, (*right).to_owned()));
+    }
+    lines.push((72, 240, TWO_COLUMN_NOTE.to_owned()));
+    lines
+}
+
+/// Two columns of prose under an abstract that runs over their gutter for four lines, and over a
+/// three-line footnote below them: a page a person still reads abstract, then the left column, then
+/// the right, then the footnote, whatever runs across the gutter in between. Its content stream
+/// states the page row by row, so its own order interleaves the columns.
+#[must_use]
+pub fn pdf_two_columns_with_abstract() -> Vec<u8> {
+    let mut content = String::from("BT /F1 10 Tf ");
+    for line in 0..4 {
+        let y = 780 - line * 14;
+        content.push_str(&pdf_placed_line(
+            72,
+            y,
+            "This abstract runs across the whole width of the page above both of its columns and \
+             their gutters",
+        ));
+    }
+    for (line, (left, right)) in TWO_COLUMN_LINES[0]
+        .iter()
+        .zip(TWO_COLUMN_LINES[1].iter())
+        .enumerate()
+    {
+        let y = 720 - u32::try_from(line + 1).expect("six lines") * 14;
+        content.push_str(&pdf_placed_line(72, y, left));
+        content.push_str(&pdf_placed_line(332, y, right));
+    }
+    for line in 0..3 {
+        let y = 600 - line * 14;
+        content.push_str(&pdf_placed_line(
+            72,
+            y,
+            "A footnote under both columns runs the whole width of the page as well as over the \
+             gutter between them",
+        ));
+    }
+    content.push_str("ET");
+    single_page_pdf(&format!("/MediaBox {PDF_PAGE}"), content.as_bytes())
+}
+
+/// A two-column page written right to left: its words are Hebrew letters, drawn from each column's
+/// right edge leftwards, and a person reads its right-hand column first. Its content stream states
+/// the page row by row, so its own order interleaves the columns.
+#[must_use]
+pub fn pdf_right_to_left_two_columns() -> Vec<u8> {
+    let mut pdf = PdfObjects::default();
+    // Six codes name six Hebrew letters, three for each column, so the page's text is right-to-left
+    // text and where a column is delivered is readable from the text alone.
+    let mut map =
+        String::from("begincmap\n1 begincodespacerange <0000> <FFFF> endcodespacerange\n");
+    map.push_str("7 beginbfchar\n");
+    for code in 1..=6_u32 {
+        let _ = writeln!(map, "<{code:04X}> <{:04X}>", 0x05D0 + code - 1);
+    }
+    map.push_str("<0020> <0020>\nendbfchar\nendcmap");
+    let to_unicode = pdf.stream("", map.as_bytes());
+    let descriptor = pdf.reserve();
+    let descendant = pdf.push(format!(
+        "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /NotoSansHebrew-Regular /CIDSystemInfo \
+         << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor {descriptor} \
+         /DW 1000 >>"
+    ));
+    let font = pdf.push(format!(
+        "<< /Type /Font /Subtype /Type0 /BaseFont /NotoSansHebrew-Regular /Encoding /Identity-H \
+         /DescendantFonts [{descendant}] /ToUnicode {to_unicode} >>"
+    ));
+    pdf.set(
+        &descriptor,
+        "<< /Type /FontDescriptor /FontName /NotoSansHebrew-Regular /Flags 4 \
+         /FontBBox [0 0 1000 1000] /ItalicAngle 0 /Ascent 880 /Descent -120 /CapHeight 700 \
+         /StemV 80 >>",
+    );
+    // Five words a column and line, each three letters and the space after it: a column's lines
+    // hold the words a column of prose holds, and the words run right to left across them.
+    let mut content = String::from("BT /F1 8 Tf ");
+    for line in 1..=6 {
+        let y = 720 - line * 14;
+        for (column, word) in [(72, "<0001000200030020>"), (292, "<0004000500060020>")] {
+            for place in 0..5 {
+                let x = column + 128 - place * 32;
+                content.push_str(&format!("1 0 0 1 {x} {y} Tm {word} Tj "));
+            }
+        }
+    }
+    content.push_str("ET");
+    let content = pdf.stream("", content.as_bytes());
+    let pages = pdf.reserve();
+    let page = pdf.reserve();
+    pdf.set(
+        &page,
+        format!(
+            "<< /Type /Page /Parent {pages} /MediaBox {PDF_PAGE} \
+             /Resources << /Font << /F1 {font} >> >> /Contents {content} >>"
+        ),
+    );
+    pdf.set(
+        &pages,
+        format!("<< /Type /Pages /Kids [{page}] /Count 1 >>"),
+    );
+    let catalog = pdf.push(format!("<< /Type /Catalog /Pages {pages} >>"));
+    pdf.finish(&catalog, "")
+}
+
+/// A two-column page turned a quarter clockwise for display: its text is drawn sideways in the
+/// page's own coordinates, so a person sees it upright and the page's picture is drawn that way
+/// too. The content stream states the page row by row, so its own order interleaves the columns.
+#[must_use]
+pub fn pdf_rotated_two_columns() -> Vec<u8> {
+    let mut content = String::from("BT /F1 10 Tf ");
+    for (x, y, text) in rotated_two_column_lines() {
+        // A quarter turn puts the page's own x axis on the display's y axis, so a line that runs
+        // right for a person runs up the page, and the anchor is the display point transposed.
+        content.push_str(&format!("0 1 -1 0 {y} {x} Tm ({text}) Tj "));
+    }
+    content.push_str("ET");
+    single_page_pdf(
+        &format!("/MediaBox {PDF_PAGE} /Rotate 90"),
+        content.as_bytes(),
+    )
+}
+
+/// A two-column page turned a quarter anticlockwise for display: its text is drawn sideways in the
+/// page's own coordinates, so a person sees it upright and the page's picture is drawn that way
+/// too. The content stream states the page row by row, so its own order interleaves the columns.
+#[must_use]
+pub fn pdf_three_quarter_turned_two_columns() -> Vec<u8> {
+    // A three-quarter turn puts the display's x axis on the page's own -y axis, so a line that runs
+    // right for a person runs down the page, and the anchor is the display point turned.
+    const WIDTH: f64 = 595.28;
+    const HEIGHT: f64 = 841.89;
+    let mut content = String::from("BT /F1 10 Tf ");
+    for (x, y, text) in rotated_two_column_lines() {
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "a fixture line starts well inside a page of this size"
+        )]
+        let (left, top) = (
+            (WIDTH - f64::from(y)) as u32,
+            (HEIGHT - f64::from(x)) as u32,
+        );
+        content.push_str(&format!("0 -1 1 0 {left} {top} Tm ({text}) Tj "));
+    }
+    content.push_str("ET");
+    single_page_pdf(
+        &format!("/MediaBox {PDF_PAGE} /Rotate 270"),
+        content.as_bytes(),
+    )
+}
+
+/// A two-column page turned half round: its text is drawn upside down in the page's own
+/// coordinates, so a person sees it upright. The content stream states the page row by row.
+#[must_use]
+pub fn pdf_half_turned_two_columns() -> Vec<u8> {
+    // A half turn mirrors both axes, so a point that stands at `(x, y)` on the page a person sees
+    // is drawn at `(WIDTH - x, HEIGHT - y)` in the page's own coordinates, running left.
+    const WIDTH: f64 = 595.28;
+    const HEIGHT: f64 = 841.89;
+    let mut content = String::from("BT /F1 10 Tf ");
+    for (x, y, text) in two_column_lines() {
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "a fixture line starts well inside a page of this size"
+        )]
+        let (left, top) = (
+            (WIDTH - f64::from(x)) as u32,
+            (HEIGHT - f64::from(y)) as u32,
+        );
+        content.push_str(&format!("-1 0 0 -1 {left} {top} Tm ({text}) Tj "));
+    }
+    content.push_str("ET");
+    single_page_pdf(
+        &format!("/MediaBox {PDF_PAGE} /Rotate 180"),
+        content.as_bytes(),
+    )
+}
+
 /// The largest payload a JPEG comment segment can carry: its two-byte length counts itself too.
 const JPEG_COMMENT_MAX: usize = u16::MAX as usize - 2;
 

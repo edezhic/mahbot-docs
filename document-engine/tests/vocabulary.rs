@@ -75,7 +75,11 @@ fn numbers(value: &Value, out: &mut BTreeSet<u64>) {
 /// scanned: the pages one call may produce, the largest page a document may state, the things one
 /// page may hold, the bytes its page rasters and its picture parts may reach, the bytes a package
 /// may expand to, and the part element and tab bounds. The canvas a document stating none is drawn
-/// on is not in `render` at all: it is the `page` section, the rendering half's own.
+/// on is not in `render` at all: it is the `page` section, the rendering half's own. The
+/// `reading_order` section is not scanned either: its entries are small numbers — five lines, eight
+/// times a path's thickness, a line band of 0.45 — that coincide with literals stating something
+/// else entirely all over the crate, so a scan would report restatements that are not ones. Each is
+/// read through its own accessor, which is what holds it.
 fn all_bounds() -> Vec<f64> {
     let mut bits = BTreeSet::new();
     let json = document_engine::vocabulary::json();
@@ -1571,6 +1575,15 @@ const EXEMPTIONS: &[Exemption] = &[
         reason: "a byte's maximum, the range a channel is clamped to and the alpha blend's divisor",
     },
     Exemption {
+        file: "src/reading/page_order.rs",
+        value: 0.5,
+        count: 1,
+        quantity: "",
+        reason: "half an em: the text pass's own threshold for a character that moves back to the \
+         left, which the reconstruction restates beside the pass it replays rather than reading \
+         from the vocabulary",
+    },
+    Exemption {
         file: "src/reading/ooxml/docx.rs",
         value: 9.0,
         count: 3,
@@ -2489,7 +2502,7 @@ fn every_bound_is_classified_by_a_known_producer() {
         .collect();
 
     let mut expected = BTreeSet::new();
-    for section in ["reading", "limits", "engine", "render"] {
+    for section in ["reading", "reading_order", "limits", "engine", "render"] {
         for key in json[section]
             .as_object()
             .unwrap_or_else(|| panic!("the vocabulary states `{section}`"))
@@ -2636,8 +2649,10 @@ fn no_half_enforces_a_bound_the_map_does_not_name_it_for() {
 }
 
 /// The sections a bound is read from by section and name. `rules` is read through the `rule_view!`
-/// accessors instead, and `page` and `create` are stated data rather than bounds.
-const BOUND_SECTIONS: [&str; 4] = ["reading", "limits", "engine", "render"];
+/// accessors instead, and `page` and `create` are stated data rather than bounds. `reading_order`
+/// holds thresholds rather than bounds, but each is still read through an accessor that names it,
+/// so `enforced`'s claim about who applies it is checked in both directions like a bound's.
+const BOUND_SECTIONS: [&str; 5] = ["reading", "reading_order", "limits", "engine", "render"];
 
 /// One bound section's entry names.
 fn entries(section: &str) -> Vec<String> {

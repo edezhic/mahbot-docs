@@ -1439,6 +1439,48 @@ pub const LONG_TEXT_PDF: Document = Document {
     build: build::pdf_long_text,
 };
 
+/// A PDF whose page states two columns row by row, with a full-width title above them and a
+/// full-width note below, and draws one of its lines twice in the same place.
+pub const TWO_COLUMNS_PDF: Document = Document {
+    name: "two-columns.pdf",
+    build: build::pdf_two_columns,
+};
+
+/// The same page as [`TWO_COLUMNS_PDF`] in a document that states its own reading order: a structure
+/// tree names each line in the order the content stream draws them, which the engine does not
+/// consult.
+pub const TAGGED_TWO_COLUMNS_PDF: Document = Document {
+    name: "tagged-two-columns.pdf",
+    build: build::pdf_tagged_two_columns,
+};
+
+/// A PDF whose page is a table: two columns of short cells, which a person reads row by row.
+pub const COLUMNED_TABLE_PDF: Document = Document {
+    name: "columned-table.pdf",
+    build: build::pdf_two_column_table,
+};
+
+/// A PDF whose page is a table of prose cells with a rule between each pair of rows, which a person
+/// reads row by row.
+pub const RULED_TABLE_PDF: Document = Document {
+    name: "ruled-table.pdf",
+    build: build::pdf_ruled_two_column_table,
+};
+
+/// A PDF whose page is turned a quarter clockwise for display, with two columns of prose that its
+/// content stream states row by row.
+pub const ROTATED_TWO_COLUMNS_PDF: Document = Document {
+    name: "rotated-two-columns.pdf",
+    build: build::pdf_rotated_two_columns,
+};
+
+/// A PDF whose page is written right to left: two columns of Hebrew, which a person reads from the
+/// right-hand one, stated row by row by its content stream.
+pub const RIGHT_TO_LEFT_TWO_COLUMNS_PDF: Document = Document {
+    name: "right-to-left-two-columns.pdf",
+    build: build::pdf_right_to_left_two_columns,
+};
+
 /// A PDF with a picture larger than the 64 MiB an earlier comparison would have replaced with a
 /// marker.
 pub const LARGE_IMAGE_PDF: Document = Document {
@@ -2009,6 +2051,12 @@ pub fn reader_documents() -> Vec<Document> {
         INHERITED_IMAGE_PDF,
         PAGE_DICTIONARY_INLINE_BESIDE_A_REFERENCE_PDF,
         LONG_TEXT_PDF,
+        TWO_COLUMNS_PDF,
+        TAGGED_TWO_COLUMNS_PDF,
+        COLUMNED_TABLE_PDF,
+        RULED_TABLE_PDF,
+        ROTATED_TWO_COLUMNS_PDF,
+        RIGHT_TO_LEFT_TWO_COLUMNS_PDF,
         LARGE_IMAGE_PDF,
         OVER_FIFTY_MEGABYTES_PDF,
         ENCRYPTED_PDF,

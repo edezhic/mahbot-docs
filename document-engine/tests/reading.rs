@@ -247,6 +247,201 @@ fn a_request_above_the_raster_ceiling_is_honoured() {
     assert_eq!(picture.height, 2_048);
 }
 
+/// Where `needle` is delivered in `text`, insisting that it is delivered at all.
+fn delivered_at(text: &str, needle: &str) -> usize {
+    text.find(needle)
+        .unwrap_or_else(|| panic!("{needle:?} is delivered: {text:?}"))
+}
+
+/// Assert a two-column fixture is delivered title first, then the left column down, then the right
+/// column down, then its note.
+fn assert_two_columns_read_in_order(text: &str) {
+    assert!(
+        delivered_at(text, "This title") < delivered_at(text, "the left column reads line 1"),
+        "the full-width title is read before the columns: {text:?}"
+    );
+    assert!(
+        delivered_at(text, "the left column reads line 1")
+            < delivered_at(text, "the left column reads line 6"),
+        "the left column runs down the page a person sees: {text:?}"
+    );
+    assert!(
+        delivered_at(text, "the left column reads line 6")
+            < delivered_at(text, "the right column reads line 1"),
+        "the left column is read whole before the right one starts: {text:?}"
+    );
+    assert!(
+        delivered_at(text, "the right column reads line 1")
+            < delivered_at(text, "the right column reads line 6"),
+        "the right column runs down it too: {text:?}"
+    );
+    assert!(
+        delivered_at(text, "the right column reads line 6")
+            < delivered_at(text, "A note below both columns"),
+        "the note is read after the columns: {text:?}"
+    );
+}
+
+#[test]
+fn a_page_whose_words_were_all_drawn_twice_is_still_a_text_page() {
+    // The floor that decides whether a page needs a picture of itself is measured on what the page
+    // shows, duplicates included: a page whose words are short only because each was drawn twice is
+    // a text page, not a picture.
+    let dir = scratch();
+    let path = write(dir.path(), "twice.pdf", &build::pdf_duplicate_draw());
+    let Reading::Text { text, images, .. } = read(&path, "twice.pdf", dir.path()) else {
+        panic!("expected a text reading");
+    };
+    assert_eq!(
+        text.matches("Short text.").count(),
+        1,
+        "the line drawn twice in the same place is delivered once: {text:?}"
+    );
+    assert!(
+        images.is_empty(),
+        "the page is delivered as text, not as a picture of itself: {images:?}"
+    );
+}
+
+#[test]
+fn a_page_turned_half_reads_column_by_column() {
+    // A half turn mirrors both axes, so the page's own coordinates put its first column on the
+    // right: read as a person sees it, the columns still run left to right, and the lines down.
+    let dir = scratch();
+    let path = write(
+        dir.path(),
+        "half.pdf",
+        &build::pdf_half_turned_two_columns(),
+    );
+    let Reading::Text { text, .. } = read(&path, "half.pdf", dir.path()) else {
+        panic!("expected a text reading");
+    };
+    assert_two_columns_read_in_order(&text);
+}
+
+#[test]
+fn a_page_turned_three_quarters_reads_column_by_column() {
+    // The other quarter turn draws the page's lines down its own page, so the two axes of the
+    // display are the page's own in the opposite way: the columns still run left to right for a
+    // person, and the lines down.
+    let dir = scratch();
+    let path = write(
+        dir.path(),
+        "three-quarters.pdf",
+        &build::pdf_three_quarter_turned_two_columns(),
+    );
+    let Reading::Text { text, .. } = read(&path, "three-quarters.pdf", dir.path()) else {
+        panic!("expected a text reading");
+    };
+    assert_two_columns_read_in_order(&text);
+}
+
+#[test]
+fn a_two_column_page_under_a_long_abstract_reads_column_by_column() {
+    // The abstract and the footnote each run over the gutter for several lines. They are no
+    // column's lines, so they do not close it: the columns still read one after the other, with the
+    // abstract first and the footnote last.
+    let dir = scratch();
+    let path = write(
+        dir.path(),
+        "abstract.pdf",
+        &build::pdf_two_columns_with_abstract(),
+    );
+    let Reading::Text { text, .. } = read(&path, "abstract.pdf", dir.path()) else {
+        panic!("expected a text reading");
+    };
+    assert!(
+        delivered_at(&text, "This abstract runs across") < delivered_at(&text, "the left column"),
+        "the abstract is read before the columns: {text:?}"
+    );
+    assert!(
+        delivered_at(&text, "the left column reads line 6")
+            < delivered_at(&text, "the right column reads line 1"),
+        "the left column is read whole before the right one starts: {text:?}"
+    );
+    assert!(
+        delivered_at(&text, "the right column reads line 6")
+            < delivered_at(&text, "A footnote under both columns"),
+        "the footnote is read after the columns: {text:?}"
+    );
+}
+
+#[test]
+fn a_page_past_the_order_buffer_keeps_the_order_it_arrived_in() {
+    // The page holds more characters than the reconstruction buffers, so nothing is kept and its text
+    // is the pass's own: the right column's first line before the left column's second, which is the
+    // arrival order and not the one the page would read in under the buffer's own bound.
+    let dir = scratch();
+    let path = write(
+        dir.path(),
+        "long.pdf",
+        &build::pdf_page_past_the_order_buffer(),
+    );
+    let Reading::Text { text, images, .. } = read(&path, "long.pdf", dir.path()) else {
+        panic!("expected a text reading");
+    };
+    assert_eq!(
+        text.matches("L249").count(),
+        1,
+        "every line of the left column is delivered: {text:?}"
+    );
+    assert_eq!(
+        text.matches("R249").count(),
+        1,
+        "every line of the right column is delivered: {text:?}"
+    );
+    assert!(
+        delivered_at(&text, "R000") < delivered_at(&text, "L001"),
+        "the page keeps the order it arrived in: {text:?}"
+    );
+    assert!(
+        images.is_empty(),
+        "the page is text, not a picture: {images:?}"
+    );
+}
+
+#[test]
+fn a_page_whose_pass_failed_part_way_is_not_reordered() {
+    // The pass produced both columns' lines and then failed, so the page is delivered as a picture of
+    // itself and its text is what the pass gave it: the right column's first line before the left
+    // column's second, which is the arrival order, not the column-by-column order it would read in.
+    let dir = scratch();
+    let path = write(
+        dir.path(),
+        "partial-columns.pdf",
+        &build::pdf_partial_two_columns(),
+    );
+    let Reading::Text {
+        text,
+        images,
+        notes,
+        ..
+    } = read(&path, "partial-columns.pdf", dir.path())
+    else {
+        panic!("expected a text reading");
+    };
+    assert!(
+        delivered_at(&text, "the left column reads line 1")
+            < delivered_at(&text, "the right column reads line 1"),
+        "the first row is delivered in the order the content stream states it: {text:?}"
+    );
+    assert!(
+        delivered_at(&text, "the right column reads line 1")
+            < delivered_at(&text, "the left column reads line 2"),
+        "the failed page keeps the order it arrived in: {text:?}"
+    );
+    assert!(
+        notes
+            .iter()
+            .any(|note| note.contains("could not be read in full")),
+        "the page is reported as this reader's failure: {notes:?}"
+    );
+    assert!(
+        !images.is_empty(),
+        "the page is delivered as a picture of itself: {images:?}"
+    );
+}
+
 #[test]
 fn a_page_that_draws_one_code_twice_renders_both_of_them() {
     // The reading's own raster goes through the same survey and plan the render arm does, so a code

@@ -1,7 +1,7 @@
 # The gate
 
 The instrument that judges the document engine against **what was recorded last time**. It runs a
-corpus generated in code — 851 writer cases and 93 readings — through the engine's own writer and
+corpus generated in code — 851 writer cases and 99 readings — through the engine's own writer and
 reader, compares each transcript with `dev/baseline/baseline.json` by a declared canonical model per
 format, and checks each case's declared effect.
 
@@ -69,7 +69,7 @@ PDFium, and only the Office half is reported as not compared, with a stated reas
 whose faces differ. It is a report, not a gate.
 
 The harness needs no external runtime: it drives the crate's own writer and reader, and the
-product's reader sources compiled in. A pass — 851 cases and 93 readings — is bounded by the run
+product's reader sources compiled in. A pass — 851 cases and 99 readings — is bounded by the run
 budget below, a backstop rather than a target; a crate run makes two passes, the engine's own and the
 product-reader replay's, each with its own budget. The whole test suite runs the corpus several times
 (once per determinism check, once for the gate test, once per bound test), so it is much slower than
@@ -639,20 +639,28 @@ loss stays named instead of being recorded away.
 The policy applies to the product-reader replay alone. The crate's own reading against the record and
 the no-op control compare with no declarations at all: a control that can be forgiven forgives
 nothing. `dev/declared.rs` holds the shape the file must have, the matching rule and the replay; the
-readings that agree with the product stay byte-identical, and five do not:
+readings that agree with the product stay byte-identical, and nine do not. Each declaration states
+its document, the fields it lies in and its reason in `dev/baseline/declared-readings.json`, which is
+where the reason is read from; this list names what each one is:
 
-- `page-dictionary-inline-beside-a-reference.pdf`, whose page tree states a page inline beside a
-  reference: the product reader's text pass knows only the referenced page and draws it alone, while
-  the engine draws both pages from the tree's own entries and notes that the text's numbering is not
-  the tree's. That note is the mark `note_pages_unaligned`, which the reading ledger witnesses from
-  this document because the corpus can now hold a shape the product reader answers differently;
-- `basic.pdf`, `lost-text.pdf`, `partial-text.pdf` and `without-media-box.pdf`, whose page pictures
-  differ and nothing else: a page without a usable text layer is rasterised so the document is still
-  delivered, the engine draws that picture with the faces the document embeds, the machine installs
-  and the crate carries, and the product reader draws it with its library's own resolver — so a page
-  whose file names a face and embeds none shows that face in the engine's picture and the library's
-  substitute in the product's. The declaration names `["reading"]["images"]` alone, so the text,
-  notes and report those readings state stay compared.
+- `page-dictionary-inline-beside-a-reference.pdf` — a page tree that states a page inline beside a
+  reference, which the engine draws and notes the text's numbering as not the tree's. That note is
+  the mark `note_pages_unaligned`, which the reading ledger witnesses from this document because the
+  corpus can now hold a shape the product reader answers differently;
+- `two-columns.pdf`, `tagged-two-columns.pdf`, `rotated-two-columns.pdf` and
+  `right-to-left-two-columns.pdf` — pages whose columns the content stream states row by row, which
+  the engine reads down one column and then the next; the second is the same page in a document that
+  states its own reading order in a structure tree, which the engine does not consult; the third is
+  turned a quarter for display and the fourth is written right to left. Each names
+  `["reading"]["text"]` alone;
+- and nothing is declared for `columned-table.pdf` or `ruled-table.pdf` — a table of short cells and
+  a table of prose cells ruled between its rows, each of which a person reads row by row. Both are
+  read as the product reads them, which is what holds the fallback to its word: a page that rules
+  its rows is tabular, so it keeps the order its content stream states;
+- `basic.pdf`, `lost-text.pdf`, `partial-text.pdf` and `without-media-box.pdf` — page pictures drawn
+  with the engine's own face set where the product reader draws them with its library's resolver.
+  Each names `["reading"]["images"]` alone, so the text, notes and report those readings state stay
+  compared.
 
 ## The canonical model
 

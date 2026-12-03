@@ -497,7 +497,23 @@
     "object_depth_max": 30000,
     "container_decode_max_bytes": 4294967296,
     "scan_look_bytes_max": 512,
-    "stated_columns_max": 1000
+    "stated_columns_max": 1000,
+    "page_order_chars_max": 65536,
+    "page_rules_max": 3000,
+    "page_order_bands_max": 64
+  },
+  "reading_order": {
+    "duplicate_draw_pt": 0.5,
+    "min_lines_per_column": 5,
+    "min_words_per_line": 5,
+    "prose_fill": 0.6,
+    "min_gutter_em": 1.2,
+    "line_band_em": 0.45,
+    "spanning_line_share": 0.8,
+    "detached_lines": 3.0,
+    "column_balance": 0.5,
+    "min_rule_em": 3.0,
+    "rule_aspect": 8.0
   },
   "render": {
     "pages_max": 1000,
@@ -4803,6 +4819,48 @@
     ],
     "stated_columns_max": [
       "writing"
+    ],
+    "page_order_chars_max": [
+      "reading"
+    ],
+    "page_rules_max": [
+      "reading"
+    ],
+    "page_order_bands_max": [
+      "reading"
+    ],
+    "duplicate_draw_pt": [
+      "reading"
+    ],
+    "min_lines_per_column": [
+      "reading"
+    ],
+    "min_words_per_line": [
+      "reading"
+    ],
+    "prose_fill": [
+      "reading"
+    ],
+    "min_gutter_em": [
+      "reading"
+    ],
+    "line_band_em": [
+      "reading"
+    ],
+    "spanning_line_share": [
+      "reading"
+    ],
+    "detached_lines": [
+      "reading"
+    ],
+    "column_balance": [
+      "reading"
+    ],
+    "min_rule_em": [
+      "reading"
+    ],
+    "rule_aspect": [
+      "reading"
     ],
     "rules": [
       "writing",
