@@ -49,8 +49,9 @@ output; a file the engine did not write is not its business here.
 | faces used | whether a page drew text at all, not counting the faces in `office.symbol_faces` (a bullet or a check box is a symbol, and its own face is a substitution rather than a difference) |
 
 A recorded line the engine does not draw is a `text` divergence of the sub-quantity `missing`; a
-line the engine draws where the record does not hold one is `extra`; and a line drawn somewhere else
-is one `moved` divergence saying where each side put it. A picture with no counterpart is a
+line the engine draws where the record does not hold one is `extra`; a line drawn somewhere else is
+one `moved` divergence saying where each side put it; and a line drawn at another size is one
+`resized` divergence, which a decision accepting a placement does not accept. A picture with no counterpart is a
 `picture` divergence of the same sub-quantities, and a page whose size differs, or which drew text on
 one side and none on the other, is a `page-size` or `faces` divergence. A page whose compared
 quantities all agree is a pass. The sub-quantity is part of the divergence's key, so a decision that
@@ -139,7 +140,7 @@ the same document rather than one file read twice.
 Five PDFs, declared in `../src/compare/cases.rs` and generated in code — no sample PDF is
 committed. The set is named, not "every PDF a gate case produces": the comparison's runtime must
 not move with a corpus it does not own. The Office half needs no fixed set of its own: it compares
-the oracle's corpus (`../src/corpus.rs`), the same six documents the record covers.
+the oracle's corpus (`../src/corpus.rs`), the same seven documents the record covers.
 
 | Document | What it covers |
 |---|---|
@@ -325,8 +326,13 @@ attaches to:
   picture stands on a line whose baseline moves with the engine's shorter line height, so its box
   sits a few points higher than the record's; its size agrees. A moved picture is reported as one
   missing and one extra.
+- **`docx/filled-report/1/text/moved`** — `out-of-scope`, cause `words-agree`. The engine draws the
+  repeated rows in the record's own face and size, but its line pitch for that face is a little
+  shorter than the reference's, so the last lines of the table sit progressively higher: the first
+  line agrees to a hundredth of a point and the fifth is about two points above the record's. The
+  words, their order and their sizes agree.
 
-Every divergence the run reports today attaches to one of those twelve decisions. A divergence a
+Every divergence the run reports today attaches to one of those thirteen decisions. A divergence a
 later run reports without one — or one more of a kind than a decision states, or one the comparison
 now shows to be another cause — stays reported rather than passing: a decision attaches to a
 divergence a reviewer has judged, and a divergence without one is what the next review reads.

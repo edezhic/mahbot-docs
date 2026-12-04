@@ -20,7 +20,7 @@ use crate::oracle::compare::cases::Class;
 use crate::oracle::compare::render::{
     Dimensions, Drawn, Picture, SideDocument, SidePage, SideState,
 };
-use crate::oracle::compare::words::{named, named_readable};
+use crate::oracle::compare::words::{named, named_all, named_readable};
 use crate::oracle::pdfium;
 
 /// The committed calibration: the metric's numbers, the per-class thresholds, and the measurement
@@ -437,7 +437,7 @@ pub(crate) fn key(
     format!("{}/{name}/{page}/{}{sub}", family.as_str(), kind.as_str())
 }
 
-named! {
+named_all! {
     /// Which compared quantity a divergence is in.
     DivergenceKind {
         /// The two sides hold a different number of pages.

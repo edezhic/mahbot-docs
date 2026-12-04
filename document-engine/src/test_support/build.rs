@@ -3276,7 +3276,7 @@ fn pptx_deck(
 fn pptx_table(rows: [[&str; 2]; 2]) -> String {
     let mut cells = String::new();
     for row in rows {
-        cells.push_str(r#"<a:tr h="370840">"#);
+        cells.push_str(&format!(r#"<a:tr h="{PPTX_ROW_HEIGHT}">"#));
         for cell in row {
             cells.push_str(concat!(
                 "<a:tc><a:txBody><a:bodyPr/><a:p><a:r>",
@@ -3759,11 +3759,13 @@ fn pptx_table_with_two_paragraphs() -> String {
             r#"<p:xfrm><a:off x="0" y="0"/><a:ext cx="4000000" cy="2000000"/></p:xfrm>"#,
             r#"<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table">"#,
             r#"<a:tbl><a:tblGrid><a:gridCol w="2000000"/><a:gridCol w="2000000"/></a:tblGrid>"#,
-            r#"<a:tr h="370840">{}{}</a:tr><a:tr h="370840">{}{}</a:tr>"#,
+            r#"<a:tr h="{}">{}{}</a:tr><a:tr h="{}">{}{}</a:tr>"#,
             "</a:tbl></a:graphicData></a:graphic></p:graphicFrame>",
         ),
+        PPTX_ROW_HEIGHT,
         cell(&["Cell B"]),
         cell(&["Cell C"]),
+        PPTX_ROW_HEIGHT,
         cell(&["Cell D"]),
         cell(&["Cell A", "Cell A2"]),
     )
@@ -11785,8 +11787,8 @@ pub fn docx_fill_parts() -> Vec<u8> {
 
 /// A Word sample with one paragraph per tag kind: a plain placeholder, a truthy section, an
 /// inverted section over a falsy value, a raw tag holding a whole paragraph, a dash section, a
-/// `{.}` tag, a placeholder split across two runs, and a value with a line break in a bold run —
-/// the run's properties are the ones the paragraph's second line is written with.
+/// placeholder split across two runs, and a value with a line break in a bold run — the run's
+/// properties are the ones the paragraph's second line is written with.
 #[must_use]
 pub fn docx_fill_tags() -> Vec<u8> {
     let body = concat!(
@@ -11801,7 +11803,6 @@ pub fn docx_fill_tags() -> Vec<u8> {
         r#"<w:p><w:r><w:t xml:space="preserve">{-w:p dash}</w:t></w:r></w:p>"#,
         r#"<w:p><w:r><w:t xml:space="preserve">Dash body</w:t></w:r></w:p>"#,
         r#"<w:p><w:r><w:t xml:space="preserve">{/dash}</w:t></w:r></w:p>"#,
-        r#"<w:p><w:r><w:t xml:space="preserve">{.}</w:t></w:r></w:p>"#,
         r#"<w:p><w:r><w:t xml:space="preserve">{na</w:t></w:r>"#,
         r#"<w:r><w:t xml:space="preserve">me}</w:t></w:r></w:p>"#,
         r#"<w:p><w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">{lb}</w:t></w:r></w:p>"#,
@@ -11861,6 +11862,34 @@ pub fn docx_fill_next_page() -> Vec<u8> {
     docx_fill_body(body)
 }
 
+/// A Word sample whose closing tag sits in a paragraph whose end tag is spelled with the space XML
+/// allows before the bracket: the pair is found exactly as it is for `</w:p>`, so each item renders
+/// its own paragraph.
+#[must_use]
+pub fn docx_fill_spaced_paragraph_close() -> Vec<u8> {
+    let body = concat!(
+        r#"<w:p><w:r><w:t xml:space="preserve">{#items}</w:t></w:r></w:p>"#,
+        r#"<w:p><w:r><w:t xml:space="preserve">Item {.}</w:t></w:r></w:p>"#,
+        r#"<w:p><w:r><w:t xml:space="preserve">{/items}</w:t></w:r></w:p >"#,
+    );
+    docx_fill_body(body)
+}
+
+/// A Word sample whose next-page section starts a paragraph loop, the item paragraph — the one each
+/// copy is made of — spelling its end tag with the space XML allows before the bracket: each copy
+/// still gets the page break the fill adds, inside that paragraph rather than in one of the break's
+/// own.
+#[must_use]
+pub fn docx_fill_spaced_page_break() -> Vec<u8> {
+    let body = concat!(
+        r#"<w:p><w:pPr><w:sectPr><w:type w:val="nextPage"/><w:pgSz w:w="12240" w:h="15840"/></w:sectPr></w:pPr>"#,
+        r#"<w:r><w:t xml:space="preserve">{#items}</w:t></w:r></w:p>"#,
+        r#"<w:p><w:r><w:t xml:space="preserve">Item {.}</w:t></w:r></w:p >"#,
+        r#"<w:p><w:r><w:t xml:space="preserve">{/items}</w:t></w:r></w:p>"#,
+    );
+    docx_fill_body(body)
+}
+
 /// A Word sample whose five tags no value answers for: a plain placeholder, an empty brace pair,
 /// a section, an inverted section, and a name that is a member of `Object.prototype` — the one
 /// shape a lookup that is not own-property would render a function into.
@@ -11887,20 +11916,578 @@ pub fn docx_fill_plain() -> Vec<u8> {
     docx_fill_body(&fill_paragraph("Plain words and no placeholder"))
 }
 
+/// A Word sample whose one tag is `{.}` at the root, which names the request's whole `values` map.
+#[must_use]
+pub fn docx_fill_dot() -> Vec<u8> {
+    docx_fill_one_paragraph("{.}")
+}
+
 /// A Word sample whose two tables are the shapes a fill repairs: a cell holding no paragraph,
 /// which gets one, and a table holding no row, which is dropped; the body then ends with a table,
-/// which gets the empty paragraph a document must end with.
+/// which gets the empty paragraph a document must end with. `tc`, `tr` and `tbl` spell the end tag
+/// of a cell, a row and a table.
+fn docx_fill_tables_with(tc: &str, tr: &str, tbl: &str) -> Vec<u8> {
+    let body = format!(
+        concat!(
+            r#"<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/></w:tblPr>"#,
+            r#"<w:tblGrid><w:gridCol w:w="4675"/></w:tblGrid>"#,
+            r#"<w:tr><w:tc><w:tcPr><w:tcW w:w="4675" w:type="dxa"/></w:tcPr>{0}{1}{2}"#,
+            r#"<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/></w:tblPr>"#,
+            r#"<w:tblGrid><w:gridCol w:w="4675"/></w:tblGrid>{2}"#,
+        ),
+        tc, tr, tbl,
+    );
+    docx_fill_body(&body)
+}
+
+/// [`docx_fill_tables_with`] as OOXML ordinarily spells its tags.
 #[must_use]
 pub fn docx_fill_tables() -> Vec<u8> {
-    let body = concat!(
+    docx_fill_tables_with("</w:tc>", "</w:tr>", "</w:tbl>")
+}
+
+/// [`docx_fill_tables_with`] with the cell's, row's and table's end tags spaced as XML allows: the
+/// same two shapes are repaired.
+#[must_use]
+pub fn docx_fill_spaced_empty_table() -> Vec<u8> {
+    docx_fill_tables_with("</w:tc >", "</w:tr >", "</w:tbl >")
+}
+
+/// A Word sample whose header and footer each end with a well-formed table followed by the
+/// wrapper's own close tag, both spelled with the space XML allows before the bracket: the repair
+/// that puts an empty paragraph after a table must not fire before a header's or footer's close.
+#[must_use]
+pub fn docx_fill_spaced_repair_closes() -> Vec<u8> {
+    let table = concat!(
         r#"<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/></w:tblPr>"#,
         r#"<w:tblGrid><w:gridCol w:w="4675"/></w:tblGrid>"#,
-        r#"<w:tr><w:tc><w:tcPr><w:tcW w:w="4675" w:type="dxa"/></w:tcPr></w:tc></w:tr>"#,
-        r#"</w:tbl>"#,
-        r#"<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/></w:tblPr>"#,
-        r#"<w:tblGrid><w:gridCol w:w="4675"/></w:tblGrid></w:tbl>"#,
+        r#"<w:tr><w:tc><w:tcPr><w:tcW w:w="4675" w:type="dxa"/></w:tcPr>"#,
+        r#"<w:p><w:r><w:t xml:space="preserve">Cell {name}</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#,
+    );
+    let header = format!("{DECLARATION}<w:hdr {DOCX_NAMESPACES}>{table}</w:hdr >");
+    let footer = format!("{DECLARATION}<w:ftr {DOCX_NAMESPACES}>{table}</w:ftr >");
+    docx_package_around(
+        &fill_paragraph("Body"),
+        DOCX_NAMESPACES,
+        &docx_rels(&[
+            ("rId7", "header", "header1.xml"),
+            ("rId8", "footer", "footer1.xml"),
+        ]),
+        &docx_content_types(
+            &[],
+            &[
+                ("/word/header1.xml", DOCX_HEADER_TYPE),
+                ("/word/footer1.xml", DOCX_FOOTER_TYPE),
+            ],
+        ),
+        &[
+            ("word/header1.xml", header.as_bytes()),
+            ("word/footer1.xml", footer.as_bytes()),
+        ],
+    )
+}
+
+/// A Word sample with two sections, each holding an empty text element: the first closes with the
+/// space XML allows before the bracket, the second as OOXML ordinarily spells it. Both stay empty,
+/// as the space-preserve pass reads each tag as the element's end.
+#[must_use]
+pub fn docx_fill_spaced_text_close() -> Vec<u8> {
+    let body = concat!(
+        r#"<w:p><w:r><w:t xml:space="preserve">{#spaced}</w:t></w:r></w:p>"#,
+        r#"<w:p><w:r><w:t></w:t ></w:r></w:p>"#,
+        r#"<w:p><w:r><w:t xml:space="preserve">{/spaced}</w:t></w:r></w:p>"#,
+        r#"<w:p><w:r><w:t xml:space="preserve">{#plain}</w:t></w:r></w:p>"#,
+        r#"<w:p><w:r><w:t></w:t></w:r></w:p>"#,
+        r#"<w:p><w:r><w:t xml:space="preserve">{/plain}</w:t></w:r></w:p>"#,
     );
     docx_fill_body(body)
+}
+
+/// A Word sample whose sections nest: an order repeats, and inside it the order's lines repeat,
+/// with a name the items do not state read from the root the sections sit in.
+#[must_use]
+pub fn docx_fill_nested() -> Vec<u8> {
+    let body = concat!(
+        r#"<w:p><w:r><w:t xml:space="preserve">{#orders}</w:t></w:r></w:p>"#,
+        r#"<w:p><w:r><w:t xml:space="preserve">Order {id} for {company}</w:t></w:r></w:p>"#,
+        r#"<w:p><w:r><w:t xml:space="preserve">{#lines}</w:t></w:r></w:p>"#,
+        r#"<w:p><w:r><w:t xml:space="preserve">{sku} x {qty}</w:t></w:r></w:p>"#,
+        r#"<w:p><w:r><w:t xml:space="preserve">{/lines}</w:t></w:r></w:p>"#,
+        r#"<w:p><w:r><w:t xml:space="preserve">{/orders}</w:t></w:r></w:p>"#,
+    );
+    docx_fill_body(body)
+}
+
+/// A Word sample with a section over a list and the template's own marker for the empty case: the
+/// inverted section beside it.
+#[must_use]
+pub fn docx_fill_list() -> Vec<u8> {
+    let body = concat!(
+        r#"<w:p><w:r><w:t xml:space="preserve">{#items}</w:t></w:r></w:p>"#,
+        r#"<w:p><w:r><w:t xml:space="preserve">Item {.}</w:t></w:r></w:p>"#,
+        r#"<w:p><w:r><w:t xml:space="preserve">{/items}</w:t></w:r></w:p>"#,
+        r#"<w:p><w:r><w:t xml:space="preserve">{^items}</w:t></w:r></w:p>"#,
+        r#"<w:p><w:r><w:t xml:space="preserve">No items</w:t></w:r></w:p>"#,
+        r#"<w:p><w:r><w:t xml:space="preserve">{/items}</w:t></w:r></w:p>"#,
+    );
+    docx_fill_body(body)
+}
+
+/// A Word sample whose table row is the section's body: the opening tag in the first cell and the
+/// closing one in the last, with a header row before it and a row after it that the fill keeps. The
+/// body states a page and a text size, so a filled report is laid out as a printed page — the
+/// outside comparison sees the repeated rows as pages rather than each side's own defaults.
+#[must_use]
+pub fn docx_fill_rows() -> Vec<u8> {
+    let body = concat!(
+        r#"<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/>"#,
+        r#"<w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="108" w:type="dxa"/>"#,
+        r#"<w:bottom w:w="0" w:type="dxa"/><w:right w:w="108" w:type="dxa"/></w:tblCellMar>"#,
+        r#"</w:tblPr>"#,
+        r#"<w:tblGrid><w:gridCol w:w="3116"/><w:gridCol w:w="3116"/><w:gridCol w:w="3117"/></w:tblGrid>"#,
+        r#"<w:tr><w:tc><w:tcPr><w:tcW w:w="3116" w:type="dxa"/></w:tcPr>"#,
+        r#"<w:p><w:r><w:t xml:space="preserve">Name</w:t></w:r></w:p></w:tc>"#,
+        r#"<w:tc><w:tcPr><w:tcW w:w="3116" w:type="dxa"/></w:tcPr>"#,
+        r#"<w:p><w:r><w:t xml:space="preserve">Role</w:t></w:r></w:p></w:tc>"#,
+        r#"<w:tc><w:tcPr><w:tcW w:w="3117" w:type="dxa"/></w:tcPr>"#,
+        r#"<w:p><w:r><w:t xml:space="preserve">City</w:t></w:r></w:p></w:tc></w:tr>"#,
+        r#"<w:tr><w:tc><w:tcPr><w:tcW w:w="3116" w:type="dxa"/></w:tcPr>"#,
+        r#"<w:p><w:r><w:t xml:space="preserve">{#people}{name}</w:t></w:r></w:p></w:tc>"#,
+        r#"<w:tc><w:tcPr><w:tcW w:w="3116" w:type="dxa"/></w:tcPr>"#,
+        r#"<w:p><w:r><w:t xml:space="preserve">{role}</w:t></w:r></w:p></w:tc>"#,
+        r#"<w:tc><w:tcPr><w:tcW w:w="3117" w:type="dxa"/></w:tcPr>"#,
+        r#"<w:p><w:r><w:t xml:space="preserve">{city}{/people}</w:t></w:r></w:p></w:tc></w:tr>"#,
+        r#"<w:tr><w:tc><w:tcPr><w:tcW w:w="3116" w:type="dxa"/></w:tcPr>"#,
+        r#"<w:p><w:r><w:t xml:space="preserve">Total</w:t></w:r></w:p></w:tc>"#,
+        r#"<w:tc><w:tcPr><w:tcW w:w="3116" w:type="dxa"/></w:tcPr>"#,
+        r#"<w:p><w:r><w:t xml:space="preserve">{total}</w:t></w:r></w:p></w:tc>"#,
+        r#"<w:tc><w:tcPr><w:tcW w:w="3117" w:type="dxa"/></w:tcPr>"#,
+        r#"<w:p><w:r><w:t xml:space="preserve">—</w:t></w:r></w:p></w:tc></w:tr>"#,
+        r#"</w:tbl>"#,
+        r#"<w:p/>"#,
+        r#"<w:sectPr><w:pgSz w:w="11906" w:h="16838"/>"#,
+        r#"<w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134" w:header="720" w:footer="720" w:gutter="0"/>"#,
+        r#"</w:sectPr>"#,
+    );
+    let styles = format!(
+        concat!(
+            "{DECLARATION}<w:styles {DOCX_NAMESPACES}><w:docDefaults><w:rPrDefault><w:rPr>",
+            r#"<w:sz w:val="22"/><w:szCs w:val="22"/>"#,
+            "</w:rPr></w:rPrDefault></w:docDefaults></w:styles>",
+        ),
+        DECLARATION = DECLARATION,
+        DOCX_NAMESPACES = DOCX_NAMESPACES,
+    );
+    docx_package_around(
+        body,
+        DOCX_NAMESPACES,
+        &docx_rels(&[("rId1", "styles", "styles.xml")]),
+        &docx_content_types(&[], &[("/word/styles.xml", DOCX_STYLES_TYPE)]),
+        &[("word/styles.xml", styles.as_bytes())],
+    )
+}
+
+/// A Word sample whose section is a paragraph loop carrying a section break of its own: the body's
+/// own properties state one header reference, and the section after the loop is continuous, which
+/// is what makes the copies after the first declare themselves continuous. The header reference
+/// names a header the package really holds, so the produced document opens. `reference` spells the
+/// break's header reference and `close` the end tag of its section properties.
+fn docx_fill_repeated_section_with(reference: &str, close: &str) -> Vec<u8> {
+    let body = format!(
+        concat!(
+            r#"<w:p><w:r><w:t xml:space="preserve">{{#items}}</w:t></w:r></w:p>"#,
+            r#"<w:p><w:pPr><w:sectPr>"#,
+            "{}",
+            "{}",
+            r#"</w:pPr>"#,
+            r#"<w:r><w:t xml:space="preserve">Item {{.}}</w:t></w:r></w:p>"#,
+            r#"<w:p><w:r><w:t xml:space="preserve">{{/items}}</w:t></w:r></w:p>"#,
+            r#"<w:p><w:r><w:t xml:space="preserve">After the loop</w:t></w:r></w:p>"#,
+            // The document's own last section, where OOXML states it: continuous, so the copies the
+            // fill makes declare themselves so too, and drawing the header the copies drop.
+            r#"<w:sectPr><w:type w:val="continuous"/>"#,
+            r#"<w:headerReference w:type="default" r:id="rId7"/></w:sectPr>"#,
+        ),
+        reference, close,
+    );
+    let header = word_part(
+        &format!(r#"<w:hdr {DOCX_NAMESPACES}>"#),
+        &fill_paragraph("Repeated section header"),
+        "</w:hdr>",
+    );
+    docx_package_around(
+        &body,
+        DOCX_NAMESPACES,
+        &docx_rels(&[("rId7", "header", "header1.xml")]),
+        &docx_content_types(&[], &[("/word/header1.xml", DOCX_HEADER_TYPE)]),
+        &[("word/header1.xml", header.as_bytes())],
+    )
+}
+
+/// [`docx_fill_repeated_section_with`] as OOXML ordinarily spells its tags.
+#[must_use]
+pub fn docx_fill_repeated_section() -> Vec<u8> {
+    docx_fill_repeated_section_with(
+        r#"<w:headerReference w:type="default" r:id="rId7"/>"#,
+        "</w:sectPr>",
+    )
+}
+
+/// [`docx_fill_repeated_section_with`] with the end tag spaced as XML allows, `</w:sectPr >`: a copy
+/// still declares itself continuous, so it does not start a page of its own.
+#[must_use]
+pub fn docx_fill_spaced_section_close() -> Vec<u8> {
+    docx_fill_repeated_section_with(
+        r#"<w:headerReference w:type="default" r:id="rId7"/>"#,
+        "</w:sectPr >",
+    )
+}
+
+/// [`docx_fill_repeated_section_with`] with the header reference's attributes on the line below its
+/// name, as XML allows: a copy still drops the reference, so only the first copy and the trailing
+/// section state one.
+#[must_use]
+pub fn docx_fill_wrapped_header_ref() -> Vec<u8> {
+    docx_fill_repeated_section_with(
+        "<w:headerReference\n w:type=\"default\" r:id=\"rId7\"/>",
+        "</w:sectPr>",
+    )
+}
+
+/// A Word sample whose paragraph loop states two section breaks of its own, neither declaring a
+/// type, before the document's own continuous section: the section that follows the pair is the one
+/// past both breaks. A fill that read the break after the body's first as the following section
+/// would find it untyped and leave the copies to start pages of their own.
+#[must_use]
+pub fn docx_fill_two_body_sections() -> Vec<u8> {
+    let body = concat!(
+        r#"<w:p><w:r><w:t xml:space="preserve">{#items}</w:t></w:r></w:p>"#,
+        r#"<w:p><w:pPr><w:sectPr><w:pgSz w:w="11906" w:h="16838"/></w:sectPr></w:pPr>"#,
+        r#"<w:r><w:t xml:space="preserve">Item {.}</w:t></w:r></w:p>"#,
+        r#"<w:p><w:pPr><w:sectPr><w:pgSz w:w="11906" w:h="16838"/></w:sectPr></w:pPr></w:p>"#,
+        r#"<w:p><w:r><w:t xml:space="preserve">{/items}</w:t></w:r></w:p>"#,
+        r#"<w:sectPr><w:type w:val="continuous"/><w:pgSz w:w="11906" w:h="16838"/></w:sectPr>"#,
+    );
+    docx_fill_body(body)
+}
+
+/// A Word sample whose paragraph loop states two header references, one in each of two section
+/// breaks: the reference drops a copy's references only when the body states exactly one, so every
+/// copy keeps both. Each names a header the package really holds, so the produced document opens.
+#[must_use]
+pub fn docx_fill_two_header_refs() -> Vec<u8> {
+    let body = concat!(
+        r#"<w:p><w:r><w:t xml:space="preserve">{#items}</w:t></w:r></w:p>"#,
+        r#"<w:p><w:pPr><w:sectPr><w:headerReference w:type="default" r:id="rId7"/></w:sectPr></w:pPr>"#,
+        r#"<w:r><w:t xml:space="preserve">Item {.}</w:t></w:r></w:p>"#,
+        r#"<w:p><w:pPr><w:sectPr><w:headerReference w:type="default" r:id="rId8"/></w:sectPr></w:pPr></w:p>"#,
+        r#"<w:p><w:r><w:t xml:space="preserve">{/items}</w:t></w:r></w:p>"#,
+        r#"<w:sectPr><w:headerReference w:type="default" r:id="rId7"/></w:sectPr>"#,
+    );
+    let first = word_part(
+        &format!(r#"<w:hdr {DOCX_NAMESPACES}>"#),
+        &fill_paragraph("First header"),
+        "</w:hdr>",
+    );
+    let second = word_part(
+        &format!(r#"<w:hdr {DOCX_NAMESPACES}>"#),
+        &fill_paragraph("Second header"),
+        "</w:hdr>",
+    );
+    docx_package_around(
+        body,
+        DOCX_NAMESPACES,
+        &docx_rels(&[
+            ("rId7", "header", "header1.xml"),
+            ("rId8", "header", "header2.xml"),
+        ]),
+        &docx_content_types(
+            &[],
+            &[
+                ("/word/header1.xml", DOCX_HEADER_TYPE),
+                ("/word/header2.xml", DOCX_HEADER_TYPE),
+            ],
+        ),
+        &[
+            ("word/header1.xml", first.as_bytes()),
+            ("word/header2.xml", second.as_bytes()),
+        ],
+    )
+}
+
+/// A Word sample whose paragraph loop states one header reference, its break stating `sect_pr`
+/// between the section properties' tags, and whose package holds the header the loop names; a
+/// trailing section states the same reference, so the produced document opens.
+fn docx_fill_one_header_ref(sect_pr: &str, header_text: &str) -> Vec<u8> {
+    let body = format!(
+        concat!(
+            r#"<w:p><w:r><w:t xml:space="preserve">{{#items}}</w:t></w:r></w:p>"#,
+            r#"<w:p><w:pPr><w:sectPr>{}</w:sectPr></w:pPr>"#,
+            r#"<w:r><w:t xml:space="preserve">Item {{.}}</w:t></w:r></w:p>"#,
+            r#"<w:p><w:r><w:t xml:space="preserve">{{/items}}</w:t></w:r></w:p>"#,
+            r#"<w:sectPr><w:headerReference w:type="default" r:id="rId7"/></w:sectPr>"#,
+        ),
+        sect_pr,
+    );
+    let header = word_part(
+        &format!(r#"<w:hdr {DOCX_NAMESPACES}>"#),
+        &fill_paragraph(header_text),
+        "</w:hdr>",
+    );
+    docx_package_around(
+        &body,
+        DOCX_NAMESPACES,
+        &docx_rels(&[("rId7", "header", "header1.xml")]),
+        &docx_content_types(&[], &[("/word/header1.xml", DOCX_HEADER_TYPE)]),
+        &[("word/header1.xml", header.as_bytes())],
+    )
+}
+
+/// A Word sample whose repeated section states its header reference as a pair rather than as one
+/// self-closing tag, its close tag spelled with the space XML allows before `>`: a copy after the
+/// first drops the element with its close tag, so the document the fill produces is still
+/// well-formed.
+#[must_use]
+pub fn docx_fill_paired_header_ref() -> Vec<u8> {
+    docx_fill_one_header_ref(
+        r#"<w:headerReference w:type="default" r:id="rId7"></w:headerReference >"#,
+        "Paired reference header",
+    )
+}
+
+/// A Word sample whose repeated section states a header reference it never closes, followed by the
+/// page size and margins the section states: a copy after the first drops the reference and nothing
+/// else, so the page setup the sample carries is carried through even though the reference is
+/// malformed.
+#[must_use]
+pub fn docx_fill_unclosed_header_ref() -> Vec<u8> {
+    docx_fill_one_header_ref(
+        concat!(
+            r#"<w:headerReference w:type="default" r:id="rId7">"#,
+            r#"<w:pgSz w:w="11906" w:h="16838"/>"#,
+            r#"<w:pgMar w:top="1418" w:right="1418" w:bottom="1418" w:left="1418"/>"#,
+        ),
+        "Unclosed reference header",
+    )
+}
+
+/// A document that states one name in its body and again in its header, neither of them filled: the
+/// root scope is one copy of the whole fill, so the two are one gap.
+#[must_use]
+pub fn docx_fill_root_twice() -> Vec<u8> {
+    let body = concat!(
+        r#"<w:p><w:r><w:t xml:space="preserve">{name}</w:t></w:r></w:p>"#,
+        r#"<w:sectPr><w:headerReference w:type="default" r:id="rId7"/></w:sectPr>"#,
+    );
+    let header = word_part(
+        &format!(r#"<w:hdr {DOCX_NAMESPACES}>"#),
+        &fill_paragraph("{name}"),
+        "</w:hdr>",
+    );
+    docx_package_around(
+        body,
+        DOCX_NAMESPACES,
+        &docx_rels(&[("rId7", "header", "header1.xml")]),
+        &docx_content_types(&[], &[("/word/header1.xml", DOCX_HEADER_TYPE)]),
+        &[("word/header1.xml", header.as_bytes())],
+    )
+}
+
+/// The `h` a presentation table row states in these samples by default, in EMU — the row height a
+/// frame computed for a table of such rows is per row. A sample that needs other heights states them
+/// itself, as [`pptx_fill_overgrown_rows_table`] does.
+pub const PPTX_ROW_HEIGHT: u32 = 370840;
+
+/// One cell of a presentation table holding `text`.
+fn pptx_table_cell(text: &str) -> String {
+    format!("<a:p><a:r><a:rPr lang=\"en-US\"/><a:t>{text}</a:t></a:r></a:p>")
+}
+
+/// One row of a presentation table, from the markup each of its cells holds: a paragraph, or a table
+/// a cell draws. `height` is the `h` the row states, in EMU.
+fn pptx_table_row_of(cells: &[String], row_id: u32, height: u64) -> String {
+    let mut row = format!(r#"<a:tr h="{height}">"#);
+    for cell in cells {
+        row.push_str("<a:tc><a:txBody><a:bodyPr/>");
+        row.push_str(cell);
+        row.push_str("</a:txBody></a:tc>");
+    }
+    row.push_str(
+        "<a:extLst><a:ext uri=\"{0D108BD9-81ED-4DB2-BD59-A6C34878D82A}\">\
+         <a16:rowId xmlns:a16=\"http://schemas.microsoft.com/office/drawing/2014/main\" val=\"",
+    );
+    row.push_str(&row_id.to_string());
+    row.push_str("\"/></a:ext></a:extLst></a:tr>");
+    row
+}
+
+/// One row of a presentation table: its three cells and the `a16:rowId` PowerPoint writes on it.
+fn pptx_table_row(cells: [&str; 3], row_id: u32) -> String {
+    pptx_table_row_of(&cells.map(pptx_table_cell), row_id, PPTX_ROW_HEIGHT.into())
+}
+
+/// A slide drawing a three-column table of `rows`, whose frame states `PPTX_ROW_HEIGHT` for each of
+/// them: the extent the fill grows. A sample whose rows state another height, or whose cell holds a
+/// table, states a frame the rows it draws do not fill.
+fn pptx_table_slide(rows: &[String]) -> Vec<u8> {
+    let height = PPTX_ROW_HEIGHT * u32::try_from(rows.len()).expect("a table of rows");
+    // The frame's extent, followed by an extension element PowerPoint writes beside it: the fill
+    // grows the extent, not the extension.
+    let frame = format!(
+        concat!(
+            r#"<p:xfrm><a:off x="0" y="0"/><a:ext cx="6000000" cy="{}"/>"#,
+            r#"<a:extLst><a:ext uri="{{11111111-1111-1111-1111-111111111111}}"/></a:extLst></p:xfrm>"#,
+        ),
+        height,
+    );
+    pptx_table_slide_in(
+        &pptx_text_shape(2, "Title", r#"<p:ph type="title"/>"#, "Table"),
+        &frame,
+        rows,
+    )
+}
+
+/// A slide drawing the shapes `prefix` states and then a three-column table of `rows`, in a graphic
+/// frame that states `frame`.
+fn pptx_table_slide_in(prefix: &str, frame: &str, rows: &[String]) -> Vec<u8> {
+    let table = format!(
+        concat!(
+            r#"<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="10" name="Table"/>"#,
+            r#"<p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr>"#,
+            "{}",
+            r#"<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table">"#,
+            r#"<a:tbl><a:tblGrid><a:gridCol w="2000000"/><a:gridCol w="2000000"/><a:gridCol w="2000000"/></a:tblGrid>"#,
+            "{}",
+            "</a:tbl></a:graphicData></a:graphic></p:graphicFrame>",
+        ),
+        frame,
+        rows.join(""),
+    );
+    let slide = pptx_slide(&format!("{prefix}{table}"));
+    pptx_package(&[slide], None)
+}
+
+/// A deck whose one slide draws a table with a header row, a row the fill repeats — its opening tag
+/// in the first cell and its closing tag in the last — and a row after it the fill keeps.
+#[must_use]
+pub fn pptx_fill_table() -> Vec<u8> {
+    pptx_table_slide(&[
+        pptx_table_row(["Name", "Role", "City"], 1000),
+        pptx_table_row(["{#rows}{name}", "{role}", "{city}{/rows}"], 2000),
+        pptx_table_row(["Total", "{total}", "—"], 3000),
+    ])
+}
+
+/// A deck like [`pptx_fill_table`] whose repeated body spans two rows: the section opens in the
+/// first row and closes in the second, so every item renders a row of two. The two rows' ids are a
+/// gap apart — a multiple of the body's row count — which is the shape a step of the row count would
+/// let collide across copies.
+#[must_use]
+pub fn pptx_fill_two_row_table() -> Vec<u8> {
+    pptx_table_slide(&[
+        pptx_table_row(["Name", "Role", "City"], 1000),
+        pptx_table_row(["{#rows}{name}", "{role}", "{city}"], 2000),
+        pptx_table_row(["{note}", "—", "{/rows}"], 2004),
+        pptx_table_row(["Total", "{total}", "—"], 3000),
+    ])
+}
+
+/// A deck whose repeated row holds a table of its own: the row an outer section repeats carries a
+/// nested table whose rows a section repeats once per item, so every copy of the outer row draws rows
+/// of both numberings. The frame states the outer table's three rows and grows by the outer row each
+/// extra copy adds; the rows a cell's table draws add none to the table around it, so the frame stays
+/// short of the twelve rows a two-by-two fill draws.
+#[must_use]
+pub fn pptx_fill_nested_rows_table() -> Vec<u8> {
+    pptx_fill_deck_with_nested_table(&[(4000, "{#notes}{note}"), (4001, "{label}{/notes}")])
+}
+
+/// A deck whose repeated row holds a table of its own that no section repeats: the outer row's cell
+/// draws two rows, which add none to the table around it, so the frame grows by the outer row alone
+/// and the rows the cell draws are numbered with the copy's own.
+#[must_use]
+pub fn pptx_fill_static_nested_table() -> Vec<u8> {
+    pptx_fill_deck_with_nested_table(&[(4000, "A"), (4001, "B")])
+}
+
+/// A deck whose repeated row's first cell draws a table of one row per `(id, text)` in `rows`.
+fn pptx_fill_deck_with_nested_table(rows: &[(u32, &str)]) -> Vec<u8> {
+    let height = PPTX_ROW_HEIGHT.into();
+    let inner = rows
+        .iter()
+        .map(|(id, text)| pptx_table_row_of(&[pptx_table_cell(text)], *id, height))
+        .collect::<String>();
+    let inner = format!(
+        "{}{inner}</a:tbl>",
+        r#"<a:tbl><a:tblGrid><a:gridCol w="1000000"/></a:tblGrid>"#,
+    );
+    let outer = format!("{}{}", pptx_table_cell("{#rows}{name}"), inner);
+    pptx_table_slide(&[
+        pptx_table_row(["Name", "Role", "City"], 1000),
+        pptx_table_row_of(
+            &[
+                outer,
+                pptx_table_cell("{role}"),
+                pptx_table_cell("{city}{/rows}"),
+            ],
+            2000,
+            height,
+        ),
+        pptx_table_row(["Total", "{total}", "—"], 3000),
+    ])
+}
+
+/// A deck whose repeated table's graphic frame states no `p:xfrm` at all, after a chart whose frame
+/// states one: the fill has no extent of the table's to grow, so the chart's stays as it is rather
+/// than being grown in the table's place.
+#[must_use]
+pub fn pptx_fill_frameless_table() -> Vec<u8> {
+    let chart = concat!(
+        r#"<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="3" name="Chart"/>"#,
+        r#"<p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr>"#,
+        r#"<p:xfrm><a:off x="0" y="0"/><a:ext cx="3000000" cy="700000"/></p:xfrm>"#,
+        r#"<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"/>"#,
+        r#"</a:graphic></p:graphicFrame>"#,
+    );
+    pptx_table_slide_in(
+        chart,
+        "",
+        &[
+            pptx_table_row(["Name", "Role", "City"], 1000),
+            pptx_table_row(["{#rows}{name}", "{role}", "{city}{/rows}"], 2000),
+            pptx_table_row(["Total", "{total}", "—"], 3000),
+        ],
+    )
+}
+
+/// A deck whose repeated body is two rows stating the largest height a row can state: a plain sum of
+/// them overflows, which a debug build answers as an engine failure for a document's own numbers,
+/// while the frame's growth saturates.
+#[must_use]
+pub fn pptx_fill_overgrown_rows_table() -> Vec<u8> {
+    const TALL: u64 = i64::MAX as u64;
+    pptx_table_slide(&[
+        pptx_table_row(["Name", "Role", "City"], 1000),
+        pptx_table_row_of(
+            &[
+                pptx_table_cell("{#rows}{name}"),
+                pptx_table_cell("{role}"),
+                pptx_table_cell("{city}"),
+            ],
+            2000,
+            TALL,
+        ),
+        pptx_table_row_of(
+            &[
+                pptx_table_cell("{note}"),
+                pptx_table_cell("—"),
+                pptx_table_cell("{/rows}"),
+            ],
+            2001,
+            TALL,
+        ),
+        pptx_table_row(["Total", "{total}", "—"], 3000),
+    ])
 }
 
 /// A macro-enabled Word sample: the body's own part is declared as the macro-enabled main type,
@@ -12661,6 +13248,58 @@ pub fn xlsx_fill_odd_sheets() -> Vec<u8> {
         &xlsx_fill_a1("{a}"),
         &content_types,
         &[],
+    )
+}
+
+/// A workbook whose one cell holds `{.}`: the whole value map, where a single value is expected.
+#[must_use]
+pub fn xlsx_fill_dot() -> Vec<u8> {
+    let content_types = xlsx_content_types(&[("/xl/worksheets/sheet1.xml", XLSX_WORKSHEET_TYPE)]);
+    xlsx_fill_package(
+        "xl/worksheets/sheet1.xml",
+        &xlsx_fill_a1("{.}"),
+        &content_types,
+        &[],
+    )
+}
+
+/// The same `{.}`, in the shape the table's own pass rewrites: one cell indexing a shared string.
+#[must_use]
+pub fn xlsx_fill_dot_shared() -> Vec<u8> {
+    let sheet = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">"#,
+        r#"<sheetData><row r="1"><c r="A1" t="s"><v>0</v></c></row></sheetData>"#,
+        r#"</worksheet>"#,
+    );
+    let shared = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="1" uniqueCount="1">"#,
+        r#"<si><t>{.}</t></si>"#,
+        r#"</sst>"#,
+    );
+    let workbook = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+        r#"<sheets><sheet name="People" sheetId="1" r:id="rId1"/></sheets></workbook>"#,
+    );
+    let workbook_rels = xlsx_rels(&[
+        ("rId1", "worksheet", "worksheets/sheet1.xml"),
+        ("rId2", "sharedStrings", "sharedStrings.xml"),
+    ]);
+    let content_types = xlsx_content_types(&[
+        ("/xl/sharedStrings.xml", XLSX_SHARED_TYPE),
+        ("/xl/worksheets/sheet1.xml", XLSX_WORKSHEET_TYPE),
+    ]);
+    xlsx_package_around(
+        workbook,
+        &workbook_rels,
+        &content_types,
+        &[
+            ("xl/sharedStrings.xml", shared.as_bytes()),
+            ("xl/worksheets/sheet1.xml", sheet.as_bytes()),
+        ],
     )
 }
 

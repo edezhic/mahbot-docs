@@ -47,7 +47,7 @@ pub(crate) mod xlsx;
 mod xml;
 
 /// The package reader, for the test scaffolding that reads a produced part the way the engine does.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) use package::read_package;
 
 // ── values as the kit renders them ────────────────────────────────────────────────────────────
@@ -90,7 +90,8 @@ fn array_element(value: &Value) -> String {
 
 /// Whether a value is one JavaScript treats as true, which is not the same as a value with content:
 /// a list and a map are true however empty, and the number zero, the empty string, `false` and null
-/// are not. The kit reads every request flag this way.
+/// are not. This is the request's own reading — a flag the caller sets and a value it states — while
+/// the template library tests a section value with its own, narrower rule.
 pub(super) fn js_truthy(value: &Value) -> bool {
     match value {
         Value::Null => false,
@@ -167,22 +168,20 @@ fn non_scalar(value: &Value) -> Option<String> {
     }
 }
 
-/// The request's value map, checked against the shared rule both a fill and the PDF form fill
+/// The request's value map, checked against the shared rule the PDF form fill and a workbook fill
 /// apply: `Object.entries(values)` visited in order, the first entry that is not text, a number or
 /// a boolean refused by name.
+///
+/// A Word or presentation fill reads [`value_map`] instead: its sections repeat over a list and take
+/// a map, so a structure is a value there, and only a structure where a single value is expected is
+/// refused — when the placeholder that expects one renders.
 ///
 /// # Errors
 ///
 /// The map is absent or null — the reference reads `Object.entries(undefined)` and
 /// `Object.entries(null)`, both of which fault — or it holds a structure.
 pub(super) fn checked_values(request: &Request) -> Result<&Value, Failure> {
-    let Some(values) = request
-        .values
-        .get("values")
-        .filter(|value| !value.is_null())
-    else {
-        return Err(Failure::engine());
-    };
+    let values = value_map(request)?;
     if let Some(name) = non_scalar(values) {
         return Err(Failure::usage(
             vocabulary()
@@ -191,6 +190,21 @@ pub(super) fn checked_values(request: &Request) -> Result<&Value, Failure> {
         ));
     }
     Ok(values)
+}
+
+/// The request's `values`, or the reference's own fault when it is absent or null. A fill whose
+/// family has sections reads its values here: any JSON value is accepted, because a list repeats a
+/// section and a map is a section's own scope.
+///
+/// # Errors
+///
+/// The map is absent or null, which the reference faults on.
+pub(super) fn value_map(request: &Request) -> Result<&Value, Failure> {
+    request
+        .values
+        .get("values")
+        .filter(|value| !value.is_null())
+        .ok_or_else(Failure::engine)
 }
 
 /// A value as the kit's `JSON.stringify` renders it, with an absent value as the kit's own

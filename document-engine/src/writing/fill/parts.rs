@@ -66,7 +66,7 @@ pub(super) enum Expand {
 #[derive(Clone, Debug)]
 #[expect(
     clippy::struct_excessive_bools,
-    reason = "the reference's own part flags: a section's paragraph loop, a raw tag's expansion and the two page-break facts a loop carries"
+    reason = "the reference's own part flags: a section's paragraph loop, the two page-break facts a loop carries, and the one-header-reference and continuous-type facts a copy acts on"
 )]
 pub(super) struct Placeholder {
     /// The name the tag addresses: the text after its prefix, as the reference records it.
@@ -82,8 +82,6 @@ pub(super) struct Placeholder {
     pub end_l_index: usize,
     /// A section's body, after the pair is expanded.
     pub sub: Option<Vec<Part>>,
-    /// Whether a raw tag has already replaced its paragraph.
-    pub expanded: bool,
     /// Whether the pair wrapped whole paragraphs, so the paragraph that held the tags is dropped.
     pub paragraph_loop: bool,
     /// The section properties the last paragraph of a section body states, when it states any.
@@ -94,6 +92,13 @@ pub(super) struct Placeholder {
     pub page_break_beginning: bool,
     /// Whether the last paragraph of the body holds a page break.
     pub page_break: bool,
+    /// Whether the body's own section properties state one header or footer reference in all,
+    /// counting at most one per `w:sectPr` — the reference's `sectPrCount === 1` — which a copy
+    /// after the first drops so the same reference is not duplicated.
+    pub one_header_footer_ref: bool,
+    /// Whether the section that follows this one is continuous, which a copy after the first
+    /// declares itself to be so it does not start a page of its own.
+    pub continuous: bool,
 }
 
 impl Placeholder {
@@ -106,12 +111,13 @@ impl Placeholder {
             l_index,
             end_l_index: l_index,
             sub: None,
-            expanded: false,
             paragraph_loop: false,
             last_paragraph_sect_pr: None,
             next_page: None,
             page_break_beginning: false,
             page_break: false,
+            one_header_footer_ref: false,
+            continuous: false,
         }
     }
 }
@@ -206,14 +212,14 @@ pub(super) fn is_text_end(part: &Part) -> bool {
         .is_some_and(|tag| tag.text && tag.position == Position::End)
 }
 
-/// Whether `value` is an opening tag of `element` in the reference's own reading: it starts with
-/// `<element` and the next character ends the name.
+/// Whether `value` is an opening tag of `element`: it starts with `<element` and the next character
+/// ends the name — `>`, `/`, or the whitespace XML allows before the attributes.
 pub(super) fn is_starting(value: &str, element: &str) -> bool {
     value
         .strip_prefix('<')
         .and_then(|rest| rest.strip_prefix(element))
         .and_then(|rest| rest.chars().next())
-        .is_some_and(|next| matches!(next, '>' | ' ' | '/'))
+        .is_some_and(|next| matches!(next, '>' | '/') || next.is_whitespace())
 }
 
 /// `name` as the sample spelled its tag: the reference's null getter renders a name it has no value
@@ -231,12 +237,17 @@ pub(super) fn is_whitespace(text: &str) -> bool {
             .all(|character| matches!(character, ' ' | '\n' | '\r' | '\t'))
 }
 
-/// Whether `value` is the exact closing tag of `element`.
-pub(super) fn is_ending(value: &str, element: &str) -> bool {
+/// Whether `value` is a closing tag of `element`: it starts with `</element` and the next character
+/// ends the name — `>` or the whitespace XML allows before it.
+///
+/// Accepting the whitespace XML allows, here and in `is_starting`, is a deliberate divergence from
+/// the reference, which compares exact tag strings.
+pub(super) fn is_closing(value: &str, element: &str) -> bool {
     value
         .strip_prefix("</")
-        .and_then(|rest| rest.strip_suffix('>'))
-        .is_some_and(|name| name == element)
+        .and_then(|rest| rest.strip_prefix(element))
+        .and_then(|rest| rest.chars().next())
+        .is_some_and(|next| next == '>' || next.is_whitespace())
 }
 
 /// The tag name `value` opens or closes, as the reference's own regex reads it.
@@ -259,8 +270,11 @@ mod tests {
         assert!(is_starting("<w:p w:x=\"1\">", "w:p"));
         assert!(is_starting("<w:p/>", "w:p"));
         assert!(!is_starting("<w:pPr>", "w:p"));
-        assert!(is_ending("</w:p>", "w:p"));
-        assert!(!is_ending("</w:pPr>", "w:p"));
+        assert!(is_closing("</w:p>", "w:p"));
+        assert!(is_closing("</w:p >", "w:p"));
+        assert!(!is_closing("</w:pPr>", "w:p"));
+        assert!(is_starting("<w:p\n w:x=\"1\">", "w:p"));
+        assert!(!is_starting("<w:pPr\n>", "w:p"));
         assert_eq!(tag_name("</w:p>"), "w:p");
     }
 }

@@ -9,6 +9,7 @@ use super::parts::{
     self, Expand, Kind, Part, Placeholder, Position, is_paragraph_end, is_paragraph_start,
     is_starting, is_tag_end, is_tag_start, is_text_end, is_text_start, tag_name,
 };
+use super::{CONTINUOUS_TYPE, HEADER_FOOTER_REFS};
 use crate::vocabulary::Family;
 
 /// What one part's postparse needs beside its own pieces.
@@ -94,22 +95,35 @@ fn loop_postparse(
     let Some(base) = base else {
         return parts;
     };
-    if ctx.config.family == Family::Docx && !parts.is_empty() {
-        // The reference walks the main part's section properties for two things: a next-page
-        // section that starts inside the pair, which one rendered copy still inserts, and the
-        // bookkeeping a repeated copy uses to keep or drop its header and footer references.
-        // No value this operation accepts repeats a section, so only the first is reachable.
+    if ctx.config.family == Family::Docx
+        && let (Some(start), Some(end)) = (parts.first(), parts.last())
+    {
+        // The reference walks the main part's section properties for three things: a next-page
+        // section that starts inside the pair, which the first rendered copy inserts; the header
+        // and footer references the body states, which a copy after the first drops when the body
+        // states exactly one; and the section that follows the pair, which decides whether a copy
+        // after the first declares itself continuous rather than starting a page of its own. That
+        // section is the first one that starts past the body's last part, so a body stating two
+        // section breaks looks past both of them where the reference looks past one and reads the
+        // body's second break as the section that follows.
+        let end = end.l_index();
+        base.continuous = ctx
+            .sects
+            .iter()
+            .find(|sect| sect.first().is_some_and(|first| end < first.l_index()))
+            .is_some_and(|sect| states_type(sect, CONTINUOUS_TYPE));
         for (index, sect) in ctx.sects.iter().enumerate() {
             let Some(first) = sect.first() else {
                 continue;
             };
-            if parts[0].l_index() < first.l_index() && first.l_index() < base.l_index {
-                if is_next_page(sect) {
+            if start.l_index() < first.l_index() && first.l_index() < base.l_index {
+                if states_type(sect, "w:val=\"nextPage\"") {
                     base.next_page = Some(index);
                 }
                 break;
             }
         }
+        base.one_header_footer_ref = one_header_footer_ref(&parts);
         base.last_paragraph_sect_pr = last_sect_pr(&parts);
     }
     if !matches!(
@@ -292,10 +306,57 @@ pub(super) fn get_sect_pr(parts: &[Part]) -> Vec<Vec<Part>> {
     sects
 }
 
-fn is_next_page(parts: &[Part]) -> bool {
+/// Whether a section's own properties state a `w:type` whose text holds `value`: the attribute as it
+/// is written, `w:val="nextPage"` for the section a first copy inserts and `w:val="continuous"` for
+/// the one a later copy declares itself as.
+fn states_type(parts: &[Part], value: &str) -> bool {
     parts
         .iter()
-        .any(|part| is_tag_start(part, "w:type") && part.text().contains("w:val=\"nextPage\""))
+        .any(|part| is_tag_start(part, "w:type") && part.text().contains(value))
+}
+
+/// Whether the body's own section properties state exactly one header or footer reference, the
+/// reference's `sectPrCount === 1`. The count stops at the first reference each `w:sectPr` states, so
+/// a section stating both a header and a footer reference counts once, as the reference counts it.
+/// The parts a nested section states are its own: the walk skips them as it passes their tags, so
+/// only the properties this body states at its own level are counted.
+fn one_header_footer_ref(parts: &[Part]) -> bool {
+    let mut depth = 0usize;
+    let mut inside_sect = false;
+    let mut references = 0usize;
+    for part in parts {
+        if let Some(placeholder) = part.placeholder() {
+            match placeholder.kind {
+                Kind::Open { .. } => {
+                    depth += 1;
+                    continue;
+                }
+                Kind::Close => {
+                    depth = depth.saturating_sub(1);
+                    continue;
+                }
+                Kind::Plain | Kind::Raw => {}
+            }
+        }
+        if depth > 0 {
+            continue;
+        }
+        if is_tag_start(part, "w:sectPr") {
+            inside_sect = true;
+        }
+        if inside_sect
+            && HEADER_FOOTER_REFS
+                .iter()
+                .any(|element| is_tag_start(part, element))
+        {
+            references += 1;
+            inside_sect = false;
+        }
+        if is_tag_end(part, "w:sectPr") {
+            inside_sect = false;
+        }
+    }
+    references == 1
 }
 
 // ── the space-preserve module's postparse ───────────────────────────────────────────────────────
@@ -349,7 +410,7 @@ fn add_preserve(chunk: &mut [Part], index: usize) {
     let Some(next) = chunk.get(index + 1) else {
         return;
     };
-    if next.text() == "</w:t>" {
+    if parts::is_closing(next.text(), "w:t") {
         return;
     }
     let Some(Part::Tag(tag)) = chunk.get_mut(index) else {
@@ -372,8 +433,7 @@ fn expand_pairs(parts: &[Part], ctx: &mut Context, depth: usize) -> Result<Vec<P
         .enumerate()
         .filter(|(_, part)| {
             part.placeholder().is_some_and(|placeholder| {
-                placeholder.sub.is_none()
-                    && matches!(placeholder.kind, Kind::Open { .. } | Kind::Close)
+                matches!(placeholder.kind, Kind::Open { .. } | Kind::Close)
             })
         })
         .map(|(index, _)| index)
@@ -732,7 +792,7 @@ fn get_right_or_null(parts: &[Part], elements: &str, index: usize) -> Option<usi
     let mut level = 1;
     for (offset, part) in parts.iter().enumerate().skip(index) {
         let text = part.text();
-        if parts::is_ending(text, elements) {
+        if parts::is_closing(text, elements) {
             level -= 1;
         }
         if is_starting(text, elements) {
@@ -752,7 +812,7 @@ fn get_left_or_null(parts: &[Part], elements: &str, index: usize) -> Option<usiz
         if is_starting(text, elements) {
             level -= 1;
         }
-        if parts::is_ending(text, elements) {
+        if parts::is_closing(text, elements) {
             level += 1;
         }
         if level == 0 {
@@ -774,11 +834,10 @@ fn raw_xml(mut parts: Vec<Part>, ctx: &mut Context) -> (Vec<Part>, Vec<TemplateE
     let mut limits: Vec<(usize, usize, usize)> = Vec::new();
     let mut errors = Vec::new();
     for (index, part) in parts.iter().enumerate() {
-        let Some(placeholder) = part.placeholder().filter(|placeholder| {
-            matches!(placeholder.kind, Kind::Raw)
-                && !placeholder.expanded
-                && placeholder.sub.is_none()
-        }) else {
+        let Some(placeholder) = part
+            .placeholder()
+            .filter(|placeholder| matches!(placeholder.kind, Kind::Raw))
+        else {
             continue;
         };
         let (Some(left), Some(right)) = (
@@ -821,11 +880,10 @@ fn raw_xml(mut parts: Vec<Part>, ctx: &mut Context) -> (Vec<Part>, Vec<TemplateE
     // The surviving paragraphs are disjoint, so replacing the rightmost first keeps every earlier
     // limit's indices valid.
     for (left, right, index) in expand.into_iter().rev() {
-        let mut placeholder = parts[index]
+        let placeholder = parts[index]
             .placeholder()
             .cloned()
             .expect("the index names a raw tag");
-        placeholder.expanded = true;
         parts.splice(left..=right, [Part::Placeholder(placeholder)]);
     }
     (parts, errors)

@@ -494,6 +494,9 @@
   "engine": {
     "paragraph_nesting_max": 1000,
     "template_nesting_max": 100,
+    "template_repeat_max": 10000,
+    "template_fill_max_bytes": 33554432,
+    "template_missing_max": 8,
     "object_depth_max": 30000,
     "container_decode_max_bytes": 4294967296,
     "scan_look_bytes_max": 512,
@@ -1267,6 +1270,12 @@
       "text": "over the image size limit",
       "printed_by": [
         "reading"
+      ]
+    },
+    "note_fill_empty_list": {
+      "text": "[the section \"{name}\" produced nothing — its value is an empty list]",
+      "printed_by": [
+        "writing"
       ]
     },
     "note_skipped_unsupported": {
@@ -2920,6 +2929,30 @@
     },
     "fill_raw_not_text": {
       "text": "The value of the raw tag : \"{tag}\" is not a string",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "fill_repeat_max": {
+      "text": "the values add more than {max} copies of the sample's sections",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "fill_size_max": {
+      "text": "the values add more text to the sample's parts than one call fills (limit {limit_megabytes} MB) — hint: fill fewer items at a time",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "fill_missing_copies": {
+      "text": "{name} (missing from {copies} copies)",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "fill_missing_more": {
+      "text": "{name} (missing from {more} more)",
       "printed_by": [
         "writing"
       ]
@@ -4812,6 +4845,15 @@
       "writing"
     ],
     "template_nesting_max": [
+      "writing"
+    ],
+    "template_repeat_max": [
+      "writing"
+    ],
+    "template_fill_max_bytes": [
+      "writing"
+    ],
+    "template_missing_max": [
       "writing"
     ],
     "scan_look_bytes_max": [

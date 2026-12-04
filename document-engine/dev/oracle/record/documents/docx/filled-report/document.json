@@ -1,0 +1,132 @@
+{
+  "id": "docx/filled-report",
+  "format": "docx",
+  "chain": [
+    {
+      "operation": "fill_template",
+      "values": {
+        "template": "$asset:fill-sample",
+        "format": "docx",
+        "values": {
+          "people": [
+            {
+              "name": "Ada",
+              "role": "Engineer",
+              "city": "Minsk"
+            },
+            {
+              "name": "Bo",
+              "role": "Designer",
+              "city": "Grodno"
+            },
+            {
+              "name": "Cy",
+              "role": "Writer",
+              "city": "Vitebsk"
+            },
+            {
+              "name": "Di",
+              "role": "Analyst",
+              "city": "Gomel"
+            },
+            {
+              "name": "Ed",
+              "role": "Editor",
+              "city": "Brest"
+            }
+          ],
+          "total": "5"
+        }
+      }
+    }
+  ],
+  "source": {
+    "digest": "sha256-89b55776366b9740395ebf7840f30a8da27c93e8d492fd064da2c6e9f3d938d9",
+    "metadata_excluded": [
+      "the two dcterms dates in docProps/core.xml, which the writer stamps with the time it wrote the file"
+    ]
+  },
+  "produced": {
+    "filter": "writer_pdf_Export",
+    "metadata_excluded": [
+      "the document dates and the trailer's identifier, which the reference stamps with the time it ran",
+      "the document checksum the reference writes into the trailer, which covers those stamps",
+      "the whole XMP packet, which carries the reference's own dates and document identifiers and is replaced by a placeholder rather than read",
+      "the six-letter tag the reference puts in front of every font subset's name",
+      "the reference's own encoding of a face — the subset it splits the face into, the program, the widths and the character map of that subset — which the reference chooses differently from one run to the next; what a page drew in is recorded by the face's name and the face file's digest instead"
+    ],
+    "digest": "sha256-2cab4b92737867a69ef6e501351883d3ab62e3b1ba7600368400f0cbacb8965d"
+  },
+  "pages": {
+    "blank": [],
+    "pages": [
+      {
+        "page": 1,
+        "width_pt": 595.304,
+        "height_pt": 841.89,
+        "faces": [
+          "TimesNewRomanPSMT"
+        ],
+        "lines": [
+          {
+            "text": "Name Role City",
+            "x_pt": 62.2,
+            "y_pt": 66.501,
+            "size_pt": 11.0
+          },
+          {
+            "text": "Ada Engineer Minsk",
+            "x_pt": 62.2,
+            "y_pt": 79.151,
+            "size_pt": 11.0
+          },
+          {
+            "text": "Bo Designer Grodno",
+            "x_pt": 62.2,
+            "y_pt": 91.801,
+            "size_pt": 11.0
+          },
+          {
+            "text": "Cy Writer Vitebsk",
+            "x_pt": 62.2,
+            "y_pt": 104.451,
+            "size_pt": 11.0
+          },
+          {
+            "text": "Di Analyst Gomel",
+            "x_pt": 62.2,
+            "y_pt": 117.101,
+            "size_pt": 11.0
+          },
+          {
+            "text": "Ed Editor Brest",
+            "x_pt": 62.2,
+            "y_pt": 129.751,
+            "size_pt": 11.0
+          },
+          {
+            "text": "Total 5 —",
+            "x_pt": 62.2,
+            "y_pt": 142.401,
+            "size_pt": 11.0
+          }
+        ],
+        "pictures": []
+      }
+    ]
+  },
+  "faces": {
+    "named": [],
+    "default": "Times New Roman",
+    "used": [
+      "TimesNewRomanPSMT"
+    ],
+    "metric_compatible": [],
+    "not_metric_compatible": [],
+    "without_metric_substitute": []
+  },
+  "engine_computed": [],
+  "not_shown": [
+    "a filled value is drawn as ordinary text: a page shows what the value said and not that it came from a list item, so a repeated row and a row the template wrote out by hand look the same"
+  ]
+}

@@ -1,7 +1,7 @@
 # The gate
 
 The instrument that judges the document engine against **what was recorded last time**. It runs a
-corpus generated in code — 851 writer cases and 99 readings — through the engine's own writer and
+corpus generated in code — 868 writer cases and 99 readings — through the engine's own writer and
 reader, compares each transcript with `dev/baseline/baseline.json` by a declared canonical model per
 format, and checks each case's declared effect.
 
@@ -69,7 +69,7 @@ PDFium, and only the Office half is reported as not compared, with a stated reas
 whose faces differ. It is a report, not a gate.
 
 The harness needs no external runtime: it drives the crate's own writer and reader, and the
-product's reader sources compiled in. A pass — 851 cases and 99 readings — is bounded by the run
+product's reader sources compiled in. A pass — 868 cases and 99 readings — is bounded by the run
 budget below, a backstop rather than a target; a crate run makes two passes, the engine's own and the
 product-reader replay's, each with its own budget. The whole test suite runs the corpus several times
 (once per determinism check, once for the gate test, once per bound test), so it is much slower than
@@ -378,6 +378,23 @@ builders have one home in `document_engine::test_support`, which the crate's own
   list with no `items` beside an empty one, a row or a `headers` value that is not an array, a block
   that is not an object, and a table whose rows mix an array with a number;
 - `fill_template` for all three template families;
+- the Word and presentation fill in depth, now that a section takes a list: a table row that
+  repeats once per value with the header and total rows kept (`rows`, and the deck's own
+  `rows`, whose row ids are numbered past the sample's own), a body of two rows whose every
+  copy keeps every row distinct and whose frame holds them all (`two_row_body`), a paragraph
+  loop that repeats once per item (`sections_repeat`), a nested section that repeats inside
+  each repetition with a name read from the enclosing scope (`nested`), a map that is a
+  section's own scope (`map_section`), an empty list that produces nothing — leaving the note,
+  or rendering the template's own inverted marker (`empty_list`, `empty_rows`) — a repeating
+  paragraph whose copies after the first drop the body's one header reference and declare
+  themselves continuous (`repeated_section`), a name every copy of a section lacks, reported
+  once with its count (`missing_from_every_item`), a name only some copies lack, named by the
+  first few paths and then counted (`missing_many_items`), a section inside a repetition whose
+  own section is empty, noted once by its path (`empty_nested`), a map no tag addresses, which the fill
+  leaves alone (`unused_map`), a structure where one value is expected, refused by name — a
+  list, a named map, `{.}` inside a list and `{.}` at the root (`list_in_placeholder`,
+  `map_in_placeholder`, `dot_in_placeholder`, `dot_in_root`) — and a member whose value is
+  null, which is a name no value answered (`null_value`);
 - the workbook fill in depth, since it is one of the families of `fill_template` the crate's writer
   carries out: a shared-string table's whole-cell, partial and unreferenced entries, a whole-cell
   number beside a boolean and a formula-looking substitute written as text, an address-less cell
@@ -513,13 +530,6 @@ builders have one home in `document_engine::test_support`, which the crate's own
   group whose `/Opt` entries are pairs, which names no export value and so offers no choice;
 - the failure side: requests the engine refuses as the caller's to fix, and one it accepts and
   fails to carry out (a PDF whose `/AcroForm` is not a dictionary).
-
-Two behaviours of a template fill cannot be witnessed through the corpus, because no value the
-operation accepts is a list: a paragraph loop that repeats inserts a continuous section break
-between its copies, and a section over a table produces one row per value. Neither is a limit of
-the model — the result is ordinary XML in `word/document.xml`, which the model would compare — but
-no case can produce them: the first needs a value that iterates, the second a section whose body is
-a table row. They are stated here rather than left to a case that would have to invent a list.
 
 The reader corpus is the same generated documents plus the negative and depth cases:
 

@@ -121,7 +121,7 @@ compile them and the crate's isolated copy leaves them out; they are never binar
 never reaches them, and their dependencies are dev-dependencies.
 
 The **gate** judges the engine against what was recorded last time. It runs a corpus generated in
-code — 851 writer cases and 99 readings — in a child process of its own per entry, the product-reader
+code — 868 writer cases and 99 readings — in a child process of its own per entry, the product-reader
 replay beside it being the one pass that runs in process, compares each transcript with
 `dev/baseline/baseline.json` by a declared canonical model per format, and checks each case's declared
 effect. It used to judge the engine against the JavaScript kit; the kit retired, so "correct" now
@@ -425,8 +425,8 @@ crate now, so it shares the one lockfile and reads the engine's identity from th
 `crate_identity` module when its comparison runs. It is a **report, not a gate**: a divergence is
 reviewed by a person, not by an exit code, and where the outside program is absent the mode says so
 and passes. Its corpus is
-declared in `dev/oracle/src/corpus.rs` and generated in code — six
-documents and seven operations over the three Office families — and its record lives under
+declared in `dev/oracle/src/corpus.rs` and generated in code — seven
+documents and eight operations over the three Office families — and its record lives under
 `dev/oracle/record/`: per document, the PDF the reference produced and `document.json`, the canonical
 description of its pages; once for the whole record, `identity.json` (the reference's version and
 build, the invocation, the pinned locale and paper, and the font set with the digest of every face a
@@ -474,7 +474,7 @@ applied by each library's own page model, and the fixed set carries no cropped o
 those two are stated rather than exercised. Form widgets cannot be matched by the minimal binding and
 a page carrying one states the difference and suppresses the pixel comparison.
 
-The Office half needs no fixed set of its own: it compares the record's six documents against the
+The Office half needs no fixed set of its own: it compares the record's seven documents against the
 engine's renderer, page by page — page count, each page's size in points, every line's text, position
 and size, every picture's box, and whether a page drew text — and states that face identity, glyph
 shapes, pixel appearance, word spacing, hidden slides, notes pages and animations are not compared,

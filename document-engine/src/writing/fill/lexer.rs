@@ -125,8 +125,10 @@ fn xml_parse(content: &str, config: &Config) -> Result<Vec<Lexed>, TemplateError
 
 /// The name and position of one tag's own text.
 ///
-/// The reference tests the trailing `/` before the leading one, so `</>` is an empty self-closing
-/// tag rather than an end tag whose name would start past its own end.
+/// The name runs from just past the opening `<` (or `</`) to the first whitespace, or to the bracket
+/// that ends the tag when the tag holds none: `<w:t xml:space="preserve">` and `<w:t\n>` are both
+/// named `w:t`. The reference tests the trailing `/` before the leading one, so `</>` is an empty
+/// self-closing tag rather than an end tag whose name would start past its own end.
 fn tag_of(tag: &str) -> (String, Position) {
     let bytes = tag.as_bytes();
     let self_closing = bytes.len() >= 2 && bytes[bytes.len() - 2] == b'/';
@@ -137,16 +139,18 @@ fn tag_of(tag: &str) -> (String, Position) {
     } else {
         (1, Position::Start)
     };
-    let end = tag[start..].find(' ').map_or_else(
-        || {
-            if self_closing {
-                tag.len() - 2
-            } else {
-                tag.len() - 1
-            }
-        },
-        |space| start + space,
-    );
+    let end = tag[start..]
+        .find(|character: char| character.is_whitespace())
+        .map_or_else(
+            || {
+                if self_closing {
+                    tag.len() - 2
+                } else {
+                    tag.len() - 1
+                }
+            },
+            |space| start + space,
+        );
     (tag[start..end].to_string(), position)
 }
 

@@ -876,6 +876,11 @@ const SENTENCES: &[(&str, &str)] = &[
     ),
     ("fill_malformed_xml", "Malformed xml"),
     (
+        "fill_missing_copies",
+        "{name} (missing from {copies} copies)",
+    ),
+    ("fill_missing_more", "{name} (missing from {more} more)"),
+    (
         "fill_nested",
         "the sample nests sections {depth} deep, and the engine reads at most {max}",
     ),
@@ -890,6 +895,14 @@ const SENTENCES: &[(&str, &str)] = &[
     (
         "fill_raw_not_text",
         "The value of the raw tag : \"{tag}\" is not a string",
+    ),
+    (
+        "fill_repeat_max",
+        "the values add more than {max} copies of the sample's sections",
+    ),
+    (
+        "fill_size_max",
+        "the values add more text to the sample's parts than one call fills (limit {limit_megabytes} MB) — hint: fill fewer items at a time",
     ),
     (
         "fill_tag_duplicate_close",
@@ -973,6 +986,10 @@ const SENTENCES: &[(&str, &str)] = &[
     (
         "note_docx_tracked_on",
         "[the document has tracked changes turned on, and what this call changed is written as plain content, not as a recorded revision]",
+    ),
+    (
+        "note_fill_empty_list",
+        "[the section \"{name}\" produced nothing — its value is an empty list]",
     ),
     (
         "note_page_break_after",

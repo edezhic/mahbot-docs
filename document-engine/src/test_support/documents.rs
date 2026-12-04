@@ -435,6 +435,33 @@ pub const FILL_SECTIONS_DOCX: Document = Document {
     build: build::docx_fill_sections,
 };
 
+/// A Word sample whose table row is a section's body: a header row, the repeat row, and a total row
+/// after it.
+pub const FILL_ROWS_DOCX: Document = Document {
+    name: "fill-rows.docx",
+    build: build::docx_fill_rows,
+};
+
+/// A Word sample whose sections nest: an order repeats, and inside it the order's lines repeat with a
+/// name read from the root.
+pub const FILL_NESTED_DOCX: Document = Document {
+    name: "fill-nested.docx",
+    build: build::docx_fill_nested,
+};
+
+/// A Word sample with a section over a list and the template's own marker for the empty case.
+pub const FILL_LIST_DOCX: Document = Document {
+    name: "fill-list.docx",
+    build: build::docx_fill_list,
+};
+
+/// A Word sample whose repeating paragraph carries its own section break, followed by a continuous
+/// section the copies after the first declare themselves to be.
+pub const FILL_REPEATED_SECTION_DOCX: Document = Document {
+    name: "fill-repeated-section.docx",
+    build: build::docx_fill_repeated_section,
+};
+
 /// A Word package whose two main-type parts carry sections of different kinds.
 pub const FILL_TWO_MAIN_SECTIONS_DOCX: Document = Document {
     name: "fill-two-main-sections.docx",
@@ -457,6 +484,12 @@ pub const FILL_MISSING_DOCX: Document = Document {
 pub const FILL_PLAIN_DOCX: Document = Document {
     name: "fill-plain.docx",
     build: build::docx_fill_plain,
+};
+
+/// A Word sample whose one tag is `{.}` at the root.
+pub const FILL_DOT_DOCX: Document = Document {
+    name: "fill-dot.docx",
+    build: build::docx_fill_dot,
 };
 
 /// A Word sample whose two tables are the shapes a fill repairs.
@@ -724,6 +757,21 @@ pub const FILL_TAGS_PPTX: Document = Document {
     build: build::pptx_fill_tags,
 };
 
+/// A deck whose one slide draws a table with a header row, a row the fill repeats and a total row
+/// after it.
+pub const FILL_TABLE_PPTX: Document = Document {
+    name: "fill-table.pptx",
+    build: build::pptx_fill_table,
+};
+
+/// A deck like [`FILL_TABLE_PPTX`] whose repeated body spans two rows: each item renders two rows,
+/// and the two rows' ids are a gap apart, so numbering by the body's row count would let a later
+/// copy's row land on an earlier one's.
+pub const FILL_TWO_ROW_TABLE_PPTX: Document = Document {
+    name: "fill-two-row-table.pptx",
+    build: build::pptx_fill_two_row_table,
+};
+
 /// A deck whose first slide has speaker notes and whose package holds a `customXml` item.
 pub const FILL_NOTES_PPTX: Document = Document {
     name: "fill-notes.pptx",
@@ -753,6 +801,12 @@ pub const FILL_STRINGS_XLSX: Document = Document {
 pub const FILL_ODD_SHEETS_XLSX: Document = Document {
     name: "fill-odd.xlsx",
     build: build::xlsx_fill_odd_sheets,
+};
+
+/// A workbook whose one cell holds `{.}`, the whole value map where one value is expected.
+pub const FILL_DOT_XLSX: Document = Document {
+    name: "fill-dot.xlsx",
+    build: build::xlsx_fill_dot,
 };
 
 /// A two-sheet workbook whose archive holds the second sheet first.
@@ -2229,9 +2283,14 @@ pub fn writer_documents() -> Vec<Document> {
         FILL_PARTS_DOCX,
         FILL_TAGS_DOCX,
         FILL_SECTIONS_DOCX,
+        FILL_ROWS_DOCX,
+        FILL_NESTED_DOCX,
+        FILL_LIST_DOCX,
+        FILL_REPEATED_SECTION_DOCX,
         FILL_NEXT_PAGE_DOCX,
         FILL_MISSING_DOCX,
         FILL_PLAIN_DOCX,
+        FILL_DOT_DOCX,
         FILL_TABLES_DOCX,
         FILL_MACRO_DOCM,
         FILL_TEMPLATE_DOCX,
@@ -2277,6 +2336,8 @@ pub fn writer_documents() -> Vec<Document> {
         DECK_AS_DOCX,
         WORD_AS_PPTX,
         FILL_TAGS_PPTX,
+        FILL_TABLE_PPTX,
+        FILL_TWO_ROW_TABLE_PPTX,
         FILL_NOTES_PPTX,
         FILL_MACRO_PPTM,
         FILL_SLIDE_ONLY_PPTX,

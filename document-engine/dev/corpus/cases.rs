@@ -29,41 +29,43 @@ use super::documents::{
     DEGENERATE_PAGE_PDF, DIAGRAM_MEDIA_PPTX, DOCX_BODYLESS, DOCX_BREAKS, DOCX_BROKEN, DOCX_COLUMNS,
     DOCX_EDIT, DOCX_MACRO, DOCX_REVISIONS, DOCX_STRICT, EMPTY_CHOICE_FORM_PDF, ENCRYPTED_PDF,
     FILL_ARCHIVE_DOCX, FILL_BAD_DELIMITERS_DOCX, FILL_COMPILE_BEFORE_RENDER_DOCX,
-    FILL_CORRUPT_DOCX, FILL_DELIMITER_DOCX, FILL_DUPLICATE_CLOSE_DOCX, FILL_DUPLICATE_OPEN_DOCX,
-    FILL_DUPLICATE_XLSX, FILL_EMPTY_ZIP, FILL_HEADER_ONLY_DOCX, FILL_INVALID_XML_DOCX,
-    FILL_LOOP_POSITION_DOCX, FILL_MACRO_DOCM, FILL_MACRO_PLAIN_XLSX, FILL_MACRO_PPTM,
-    FILL_MACRO_XLSX, FILL_MALFORMED_XML_DOCX, FILL_MISMATCH_CLOSE_DOCX, FILL_MISSING_DOCX,
-    FILL_MULTI_ERROR_DOCX, FILL_NEXT_PAGE_DOCX, FILL_NO_CONTENT_TYPES_XLSX, FILL_NO_MAIN_DOCX,
-    FILL_NOTES_PPTX, FILL_NUMBER_XLSX, FILL_NUMBERED_XLSX, FILL_ODD_SHEETS_XLSX, FILL_ORDER_XLSX,
-    FILL_PARTS_DOCX, FILL_PLAIN_DOCX, FILL_PREFIX_DELIMITERS_DOCX, FILL_RAW_AND_SECTION_DOCX,
+    FILL_CORRUPT_DOCX, FILL_DELIMITER_DOCX, FILL_DOT_DOCX, FILL_DUPLICATE_CLOSE_DOCX,
+    FILL_DUPLICATE_OPEN_DOCX, FILL_DUPLICATE_XLSX, FILL_EMPTY_ZIP, FILL_HEADER_ONLY_DOCX,
+    FILL_INVALID_XML_DOCX, FILL_LIST_DOCX, FILL_LOOP_POSITION_DOCX, FILL_MACRO_DOCM,
+    FILL_MACRO_PLAIN_XLSX, FILL_MACRO_PPTM, FILL_MACRO_XLSX, FILL_MALFORMED_XML_DOCX,
+    FILL_MISMATCH_CLOSE_DOCX, FILL_MISSING_DOCX, FILL_MULTI_ERROR_DOCX, FILL_NESTED_DOCX,
+    FILL_NEXT_PAGE_DOCX, FILL_NO_CONTENT_TYPES_XLSX, FILL_NO_MAIN_DOCX, FILL_NOTES_PPTX,
+    FILL_NUMBER_XLSX, FILL_NUMBERED_XLSX, FILL_ODD_SHEETS_XLSX, FILL_ORDER_XLSX, FILL_PARTS_DOCX,
+    FILL_PLAIN_DOCX, FILL_PREFIX_DELIMITERS_DOCX, FILL_RAW_AND_SECTION_DOCX,
     FILL_RAW_NOT_IN_PARAGRAPH_DOCX, FILL_RAW_TEXT_DOCX, FILL_RAW_TWO_IN_PARAGRAPH_DOCX,
-    FILL_RAW_TWO_OUTSIDE_DOCX, FILL_RAW_VALUE_DOCX, FILL_SCOPE_DOCX, FILL_SECTIONS_DOCX,
-    FILL_SIGNED_DOCX, FILL_SIGNED_XLSX, FILL_SLIDE_ONLY_PPTX, FILL_STRINGS_XLSX, FILL_TABLES_DOCX,
-    FILL_TAG_NOT_FOUND_DOCX, FILL_TAGS_DOCX, FILL_TAGS_PPTX, FILL_TEMPLATE_DOCX,
-    FILL_TEMPLATE_TYPE_XLSX, FILL_THROWN_BEFORE_POSTPARSE_DOCX, FILL_TOP_ROW_XLSX,
-    FILL_TWO_MAIN_PARTS_DOCX, FILL_TWO_MAIN_SECTIONS_DOCX, FILL_UNBALANCED_LOOPS_DOCX,
-    FILL_UNCLOSED_DOCX, FILL_UNCLOSED_LOOP_DOCX, FILL_UNOPENED_DOCX, FILL_UNOPENED_LOOP_DOCX,
-    FILL_UNREADABLE_DOCX, FILL_UNREADABLE_XLSX, FILL_UNTERMINATED_AFTER_TAG_DOCX,
-    FILL_UNTERMINATED_DELIMITER_DOCX, FILL_UNTERMINATED_DELIMITER_THEN_TAG_DOCX,
-    FILL_UNTERMINATED_UNCLOSED_DOCX, FILL_UNTERMINATED_UNOPENED_DOCX, FILL_WORD_AS_XLSX,
-    FILL_ZERO_XLSX, FORM_PDF, GENERATION_OUT_OF_RANGE_PDF, HYBRID_DIRECT_FORM_PDF, HYBRID_FORM_PDF,
-    LISTED_FIELD_FORM_PDF, MAX_LENGTH_FORM_PDF, MEDIA_BOX_BY_REFERENCE_PDF, MERGE_A_PDF,
-    MERGE_B_PDF, MERGE_C_PDF, MISPLACED_FORM_PDF, MULTILINE_FORM_PDF, NO_GEOMETRY_PDF,
-    OBJECT_NESTED_PAST_THE_BOUND_PDF, OBJECT_NUMBERED_PAST_A_MILLION_PDF,
-    OBJECT_STREAM_ASCII_HEX_PDF, OBJECT_STREAM_DECODING_EIGHTY_MIB_PDF, OBJECT_STREAM_INFLATED_PDF,
-    OBJECT_STREAM_LZW_PDF, OBJECT_STREAM_LZW_PREDICTOR_PDF, OBJECT_STREAM_ONE_OFFSET_PDF,
-    OBJECT_STREAM_PDF, OBJECT_STREAM_TRUNCATED_FLATE_PDF, OBJECT_STREAM_TRUNCATED_RUN_LENGTH_PDF,
-    OPTION_FORM_PDF, PAGE_DICTIONARY_INLINE_PDF, PAGE_TREE_DEEP_PDF,
-    PAGE_TREE_KIDS_BY_REFERENCE_PDF, PAGE_TREE_NAMED_TWICE_PDF, PAGE_TREE_NAMES_ITSELF_PDF,
-    PAGE_TREE_ROOT_BY_REFERENCE_PDF, PAGE_TREE_ROOT_WITHOUT_TYPE_PDF, PAGE_UNPARSABLE_PDF,
-    PAIRED_OPTIONS_FORM_PDF, PAIRED_RADIO_FORM_PDF, PICTURE_BMP, PICTURE_BROKEN_PNG, PICTURE_JPEG,
-    PICTURE_LARGE, PICTURE_OVERSIZE, PICTURE_PDF, PICTURE_PIXEL, PICTURE_PNG,
-    PICTURE_STALE_CRC_PNG, PICTURE_TALL, PICTURE_WEBP, PPTX_ASSETS, PPTX_BOXES, PPTX_BROKEN_SLOT,
-    PPTX_LIST_DISAGREES, PPTX_LIST_REORDERED, PPTX_MACRO, PPTX_MISSING_NOTES,
-    PPTX_NO_CONTENT_TYPES, PPTX_NO_LAYOUT, PPTX_NO_NOTES_MASTER, PPTX_NO_SHAPE_TREE, PPTX_NO_SIZE,
-    PPTX_NO_SLIDE_LIST, PPTX_NOTES_NO_BODY, PPTX_NOTES_TWO, PPTX_RUNS, PPTX_SECTIONS, PPTX_SIGNED,
-    PPTX_SLIDE_OUTSIDE, PPTX_TABLE, PPTX_TWO_NOTES_MASTERS, PUSHBUTTON_CAPTION_FORM_PDF,
-    PUSHBUTTON_FORM_PDF, RADIO_OPTIONS_FORM_PDF, RADIO_OUTRUN_FORM_PDF, RECTLESS_BUTTON_FORM_PDF,
+    FILL_RAW_TWO_OUTSIDE_DOCX, FILL_RAW_VALUE_DOCX, FILL_REPEATED_SECTION_DOCX, FILL_ROWS_DOCX,
+    FILL_SCOPE_DOCX, FILL_SECTIONS_DOCX, FILL_SIGNED_DOCX, FILL_SIGNED_XLSX, FILL_SLIDE_ONLY_PPTX,
+    FILL_STRINGS_XLSX, FILL_TABLE_PPTX, FILL_TABLES_DOCX, FILL_TAG_NOT_FOUND_DOCX, FILL_TAGS_DOCX,
+    FILL_TAGS_PPTX, FILL_TEMPLATE_DOCX, FILL_TEMPLATE_TYPE_XLSX, FILL_THROWN_BEFORE_POSTPARSE_DOCX,
+    FILL_TOP_ROW_XLSX, FILL_TWO_MAIN_PARTS_DOCX, FILL_TWO_MAIN_SECTIONS_DOCX,
+    FILL_TWO_ROW_TABLE_PPTX, FILL_UNBALANCED_LOOPS_DOCX, FILL_UNCLOSED_DOCX,
+    FILL_UNCLOSED_LOOP_DOCX, FILL_UNOPENED_DOCX, FILL_UNOPENED_LOOP_DOCX, FILL_UNREADABLE_DOCX,
+    FILL_UNREADABLE_XLSX, FILL_UNTERMINATED_AFTER_TAG_DOCX, FILL_UNTERMINATED_DELIMITER_DOCX,
+    FILL_UNTERMINATED_DELIMITER_THEN_TAG_DOCX, FILL_UNTERMINATED_UNCLOSED_DOCX,
+    FILL_UNTERMINATED_UNOPENED_DOCX, FILL_WORD_AS_XLSX, FILL_ZERO_XLSX, FORM_PDF,
+    GENERATION_OUT_OF_RANGE_PDF, HYBRID_DIRECT_FORM_PDF, HYBRID_FORM_PDF, LISTED_FIELD_FORM_PDF,
+    MAX_LENGTH_FORM_PDF, MEDIA_BOX_BY_REFERENCE_PDF, MERGE_A_PDF, MERGE_B_PDF, MERGE_C_PDF,
+    MISPLACED_FORM_PDF, MULTILINE_FORM_PDF, NO_GEOMETRY_PDF, OBJECT_NESTED_PAST_THE_BOUND_PDF,
+    OBJECT_NUMBERED_PAST_A_MILLION_PDF, OBJECT_STREAM_ASCII_HEX_PDF,
+    OBJECT_STREAM_DECODING_EIGHTY_MIB_PDF, OBJECT_STREAM_INFLATED_PDF, OBJECT_STREAM_LZW_PDF,
+    OBJECT_STREAM_LZW_PREDICTOR_PDF, OBJECT_STREAM_ONE_OFFSET_PDF, OBJECT_STREAM_PDF,
+    OBJECT_STREAM_TRUNCATED_FLATE_PDF, OBJECT_STREAM_TRUNCATED_RUN_LENGTH_PDF, OPTION_FORM_PDF,
+    PAGE_DICTIONARY_INLINE_PDF, PAGE_TREE_DEEP_PDF, PAGE_TREE_KIDS_BY_REFERENCE_PDF,
+    PAGE_TREE_NAMED_TWICE_PDF, PAGE_TREE_NAMES_ITSELF_PDF, PAGE_TREE_ROOT_BY_REFERENCE_PDF,
+    PAGE_TREE_ROOT_WITHOUT_TYPE_PDF, PAGE_UNPARSABLE_PDF, PAIRED_OPTIONS_FORM_PDF,
+    PAIRED_RADIO_FORM_PDF, PICTURE_BMP, PICTURE_BROKEN_PNG, PICTURE_JPEG, PICTURE_LARGE,
+    PICTURE_OVERSIZE, PICTURE_PDF, PICTURE_PIXEL, PICTURE_PNG, PICTURE_STALE_CRC_PNG, PICTURE_TALL,
+    PICTURE_WEBP, PPTX_ASSETS, PPTX_BOXES, PPTX_BROKEN_SLOT, PPTX_LIST_DISAGREES,
+    PPTX_LIST_REORDERED, PPTX_MACRO, PPTX_MISSING_NOTES, PPTX_NO_CONTENT_TYPES, PPTX_NO_LAYOUT,
+    PPTX_NO_NOTES_MASTER, PPTX_NO_SHAPE_TREE, PPTX_NO_SIZE, PPTX_NO_SLIDE_LIST, PPTX_NOTES_NO_BODY,
+    PPTX_NOTES_TWO, PPTX_RUNS, PPTX_SECTIONS, PPTX_SIGNED, PPTX_SLIDE_OUTSIDE, PPTX_TABLE,
+    PPTX_TWO_NOTES_MASTERS, PUSHBUTTON_CAPTION_FORM_PDF, PUSHBUTTON_FORM_PDF,
+    RADIO_OPTIONS_FORM_PDF, RADIO_OUTRUN_FORM_PDF, RECTLESS_BUTTON_FORM_PDF,
     RECTLESS_FLAT_FORM_PDF, RECTLESS_FORM_PDF, REPEATED_PAGE_ANNOTATED_PDF, REPEATED_PAGE_PDF,
     RICH_PDF, RICH_PPTX, ROTATED_PDF, SIGNATURE_FORM_PDF, STATE_APPEARANCE_FORM_PDF,
     STATED_SIZE_FORM_PDF, TEMPLATE_DOCX, TEMPLATE_PPTX, TEMPLATE_XLSX, TRUNCATED_PDF,
@@ -8631,19 +8633,19 @@ fn fill_template_cases() -> Vec<Case> {
             vec![
                 Effect::Text {
                     output: None,
-                    part: Some("word/document.xml"),
+                    part: Some(DOCX_BODY),
                     text: "Body value",
                     present: true,
                 },
                 Effect::Text {
                     output: None,
-                    part: Some("word/document.xml"),
+                    part: Some(DOCX_BODY),
                     text: "V",
                     present: true,
                 },
                 Effect::Text {
                     output: None,
-                    part: Some("word/document.xml"),
+                    part: Some(DOCX_BODY),
                     text: "{x}",
                     present: true,
                 },
@@ -8759,9 +8761,9 @@ fn fill_template_cases() -> Vec<Case> {
         // One paragraph per tag kind: a section in a paragraph of its own is the paragraph loop,
         // so both its tags and the line they stood on leave no trace; a raw tag replaces its
         // paragraph with the markup it was given; a dash section drops the paragraph holding it;
-        // `{.}` renders the value map itself; a placeholder split across two runs is read as the
-        // one tag it looks like; and a value with a line break is written as a break between two
-        // runs that both keep the run properties.
+        // a placeholder split across two runs is read as the one tag it looks like; and a value
+        // with a line break is written as a break between two runs that both keep the run
+        // properties.
         produced(
             Family::Docx,
             "fill_template",
@@ -8841,18 +8843,6 @@ fn fill_template_cases() -> Vec<Case> {
                     output: None,
                     part: Some(DOCX_BODY),
                     text: "{-w:p dash}",
-                    present: false,
-                },
-                Effect::Text {
-                    output: None,
-                    part: Some(DOCX_BODY),
-                    text: "[object Object]",
-                    present: true,
-                },
-                Effect::Text {
-                    output: None,
-                    part: Some(DOCX_BODY),
-                    text: "{.}",
                     present: false,
                 },
                 Effect::Text {
@@ -9006,6 +8996,356 @@ fn fill_template_cases() -> Vec<Case> {
             ],
         )
         .named("next_page"),
+        // A section whose body is a table row: the row repeats once per item, between the header row
+        // and the total row the fill keeps as it found them.
+        produced(
+            Family::Docx,
+            "fill_template",
+            None,
+            vec![FILL_ROWS_DOCX],
+            json!({
+                "op": "fill_template",
+                "template": "$in/fill-rows.docx",
+                "format": "docx",
+                "values": {
+                    "people": [
+                        { "name": "Ada", "role": "Engineer", "city": "Minsk" },
+                        { "name": "Bo", "role": "Designer", "city": "Grodno" },
+                        { "name": "Cy", "role": "Writer", "city": "Vitebsk" },
+                    ],
+                    "total": "3",
+                },
+                "output": "$out/filled.docx",
+            }),
+            vec!["filled.docx"],
+            vec![
+                Effect::ElementCount {
+                    output: None,
+                    part: DOCX_BODY,
+                    element: "w:tr",
+                    count: 5,
+                },
+                Effect::TableCell {
+                    output: None,
+                    part: DOCX_BODY,
+                    row: 1,
+                    column: 0,
+                    text: "Ada",
+                },
+                Effect::TableCell {
+                    output: None,
+                    part: DOCX_BODY,
+                    row: 3,
+                    column: 2,
+                    text: "Vitebsk",
+                },
+                Effect::Text {
+                    output: None,
+                    part: Some(DOCX_BODY),
+                    text: "Total",
+                    present: true,
+                },
+            ],
+        )
+        .named("rows"),
+        // A paragraph loop over a list renders its body once per item, and the template's own
+        // inverted section for the same name stays unrendered.
+        produced(
+            Family::Docx,
+            "fill_template",
+            None,
+            vec![FILL_LIST_DOCX],
+            json!({
+                "op": "fill_template",
+                "template": "$in/fill-list.docx",
+                "format": "docx",
+                "values": { "items": ["Ada", "Bo"] },
+                "output": "$out/filled.docx",
+            }),
+            vec!["filled.docx"],
+            vec![
+                Effect::Text {
+                    output: None,
+                    part: Some(DOCX_BODY),
+                    text: "Item Ada",
+                    present: true,
+                },
+                Effect::Text {
+                    output: None,
+                    part: Some(DOCX_BODY),
+                    text: "Item Bo",
+                    present: true,
+                },
+                Effect::Text {
+                    output: None,
+                    part: Some(DOCX_BODY),
+                    text: "No items",
+                    present: false,
+                },
+            ],
+        )
+        .named("sections_repeat"),
+        // An empty list renders nothing, so the template's own inverted marker is the only thing the
+        // body says; the note the answer carries is compared by the baseline.
+        produced(
+            Family::Docx,
+            "fill_template",
+            None,
+            vec![FILL_LIST_DOCX],
+            json!({
+                "op": "fill_template",
+                "template": "$in/fill-list.docx",
+                "format": "docx",
+                "values": { "items": [] },
+                "output": "$out/filled.docx",
+            }),
+            vec!["filled.docx"],
+            vec![
+                Effect::Text {
+                    output: None,
+                    part: Some(DOCX_BODY),
+                    text: "No items",
+                    present: true,
+                },
+                Effect::Text {
+                    output: None,
+                    part: Some(DOCX_BODY),
+                    text: "Item",
+                    present: false,
+                },
+            ],
+        )
+        .named("empty_list"),
+        // A section inside a section: each order repeats, its lines repeat inside it, and the root
+        // `company` is read from the enclosing scope of every copy. The one line that states no
+        // `qty` keeps its tag and is reported by the path the baseline records.
+        produced(
+            Family::Docx,
+            "fill_template",
+            None,
+            vec![FILL_NESTED_DOCX],
+            json!({
+                "op": "fill_template",
+                "template": "$in/fill-nested.docx",
+                "format": "docx",
+                "values": {
+                    "company": "Acme",
+                    "orders": [
+                        { "id": 1, "lines": [
+                            { "sku": "A", "qty": 2 },
+                            { "sku": "B", "qty": 3 },
+                        ] },
+                        { "id": 2, "lines": [
+                            { "sku": "C" },
+                            { "sku": "D", "qty": 5 },
+                        ] },
+                    ],
+                },
+                "output": "$out/filled.docx",
+            }),
+            vec!["filled.docx"],
+            vec![
+                Effect::Text {
+                    output: None,
+                    part: Some(DOCX_BODY),
+                    text: "Order 1 for Acme",
+                    present: true,
+                },
+                Effect::Text {
+                    output: None,
+                    part: Some(DOCX_BODY),
+                    text: "Order 2 for Acme",
+                    present: true,
+                },
+                Effect::Text {
+                    output: None,
+                    part: Some(DOCX_BODY),
+                    text: "A x 2",
+                    present: true,
+                },
+                Effect::Text {
+                    output: None,
+                    part: Some(DOCX_BODY),
+                    text: "C x {qty}",
+                    present: true,
+                },
+            ],
+        )
+        .named("nested"),
+        // A name every copy of a repeated section lacks: one entry states how many copies lacked
+        // it, so a long report's answer does not grow with its values.
+        produced(
+            Family::Docx,
+            "fill_template",
+            None,
+            vec![FILL_NESTED_DOCX],
+            json!({
+                "op": "fill_template",
+                "template": "$in/fill-nested.docx",
+                "format": "docx",
+                "values": {
+                    "company": "Acme",
+                    "orders": [
+                        { "id": 1, "lines": [{ "sku": "A" }, { "sku": "B" }] },
+                        { "id": 2, "lines": [{ "sku": "C" }, { "sku": "D" }] },
+                    ],
+                },
+                "output": "$out/filled.docx",
+            }),
+            vec!["filled.docx"],
+            vec![Effect::Text {
+                output: None,
+                part: Some(DOCX_BODY),
+                text: "A x {qty}",
+                present: true,
+            }],
+        )
+        .named("missing_from_every_item"),
+        // A name only some copies lack: the answer names the first `engine.template_missing_max`
+        // paths and counts the rest, so a report of any length answers with a bounded list.
+        produced(
+            Family::Docx,
+            "fill_template",
+            None,
+            vec![FILL_NESTED_DOCX],
+            {
+                let orders: Vec<Value> = (0..10)
+                    .map(|index| {
+                        json!({ "id": index, "lines": [{ "sku": "A" }, { "sku": "B", "qty": 1 }] })
+                    })
+                    .collect();
+                json!({
+                    "op": "fill_template",
+                    "template": "$in/fill-nested.docx",
+                    "format": "docx",
+                    "values": { "company": "Acme", "orders": orders },
+                    "output": "$out/filled.docx",
+                })
+            },
+            vec!["filled.docx"],
+            vec![Effect::Text {
+                output: None,
+                part: Some(DOCX_BODY),
+                text: "A x {qty}",
+                present: true,
+            }],
+        )
+        .named("missing_many_items"),
+        // A section an item repeats over and whose own section repeats over an empty list: the note
+        // names the section, not the instance of it, so the answer carries one note.
+        produced(
+            Family::Docx,
+            "fill_template",
+            None,
+            vec![FILL_NESTED_DOCX],
+            json!({
+                "op": "fill_template",
+                "template": "$in/fill-nested.docx",
+                "format": "docx",
+                "values": {
+                    "company": "Acme",
+                    "orders": [
+                        { "id": 1, "lines": [] },
+                        { "id": 2, "lines": [] },
+                    ],
+                },
+                "output": "$out/filled.docx",
+            }),
+            vec!["filled.docx"],
+            vec![
+                Effect::Text {
+                    output: None,
+                    part: Some(DOCX_BODY),
+                    text: "Order 1 for Acme",
+                    present: true,
+                },
+                Effect::Text {
+                    output: None,
+                    part: Some(DOCX_BODY),
+                    text: "Order 2 for Acme",
+                    present: true,
+                },
+            ],
+        )
+        .named("empty_nested"),
+        // A repeating paragraph loop whose body states its own section properties: the first copy
+        // keeps the body's header reference, and each later copy drops it and declares itself
+        // continuous, so the document holds one section per copy beside the trailing one.
+        produced(
+            Family::Docx,
+            "fill_template",
+            None,
+            vec![FILL_REPEATED_SECTION_DOCX],
+            json!({
+                "op": "fill_template",
+                "template": "$in/fill-repeated-section.docx",
+                "format": "docx",
+                "values": { "items": [1, 2, 3] },
+                "output": "$out/filled.docx",
+            }),
+            vec!["filled.docx"],
+            vec![
+                Effect::Text {
+                    output: None,
+                    part: Some(DOCX_BODY),
+                    text: "Item 3",
+                    present: true,
+                },
+                Effect::ElementCount {
+                    output: None,
+                    part: DOCX_BODY,
+                    element: "w:sectPr",
+                    count: 4,
+                },
+            ],
+        )
+        .named("repeated_section"),
+        // A map renders its section once with itself as the scope, and the list it holds repeats its
+        // own section inside that one copy.
+        produced(
+            Family::Docx,
+            "fill_template",
+            None,
+            vec![FILL_NESTED_DOCX],
+            json!({
+                "op": "fill_template",
+                "template": "$in/fill-nested.docx",
+                "format": "docx",
+                "values": {
+                    "orders": {
+                        "id": 7,
+                        "company": "Acme",
+                        "lines": [
+                            { "sku": "A", "qty": 1 },
+                            { "sku": "B", "qty": 2 },
+                        ],
+                    },
+                },
+                "output": "$out/filled.docx",
+            }),
+            vec!["filled.docx"],
+            vec![
+                Effect::Text {
+                    output: None,
+                    part: Some(DOCX_BODY),
+                    text: "Order 7 for Acme",
+                    present: true,
+                },
+                Effect::Text {
+                    output: None,
+                    part: Some(DOCX_BODY),
+                    text: "A x 1",
+                    present: true,
+                },
+                Effect::Text {
+                    output: None,
+                    part: Some(DOCX_BODY),
+                    text: "B x 2",
+                    present: true,
+                },
+            ],
+        )
+        .named("map_section"),
         // Every shape a name no value answers for takes: a plain placeholder is restated, an empty
         // brace pair is a tag with an empty name — counted, and reported missing as `""` — an
         // absent section renders its body, an absent inverted section is skipped, and a name that
@@ -9389,9 +9729,9 @@ fn fill_template_cases() -> Vec<Case> {
             Expect::Failed(Reason::third_party()),
         )
         .named("no_values"),
-        // A value that is a structure has no place in a document: it is refused once, by name,
-        // before any part is rendered.
-        declined(
+        // A map under a name no tag addresses is a section's own scope nobody renders: the fill
+        // produces the sample and leaves the two names its own tags state unfilled.
+        produced(
             Family::Docx,
             "fill_template",
             None,
@@ -9404,11 +9744,134 @@ fn fill_template_cases() -> Vec<Case> {
                 "output": "$out/filled.docx",
             }),
             vec!["filled.docx"],
+            vec![
+                Effect::Text {
+                    output: None,
+                    part: Some(DOCX_BODY),
+                    text: "{name}",
+                    present: true,
+                },
+                Effect::Text {
+                    output: None,
+                    part: Some(DOCX_BODY),
+                    text: "{city}",
+                    present: true,
+                },
+            ],
+        )
+        .named("unused_map"),
+        // A list where a single value is expected: the shared rule the workbook cell and the PDF
+        // form field answer with, framed by the compile failure the part is named in.
+        declined(
+            Family::Docx,
+            "fill_template",
+            None,
+            vec![TEMPLATE_DOCX],
+            json!({
+                "op": "fill_template",
+                "template": "$in/template.docx",
+                "format": "docx",
+                "values": { "name": ["Ada"] },
+                "output": "$out/filled.docx",
+            }),
+            vec!["filled.docx"],
             Expect::Refused(Reason::contains(
-                r#"the value for "a" must be text, a number or a boolean, not a structure"#,
+                r#"the value for "name" must be text, a number or a boolean, not a structure"#,
             )),
         )
-        .named("structure_value"),
+        .named("list_in_placeholder"),
+        // The same rule for a map: a structure where one value is expected is refused by its name
+        // rather than written as the text JavaScript prints for an object.
+        declined(
+            Family::Docx,
+            "fill_template",
+            None,
+            vec![TEMPLATE_DOCX],
+            json!({
+                "op": "fill_template",
+                "template": "$in/template.docx",
+                "format": "docx",
+                "values": { "name": { "first": "Ada" } },
+                "output": "$out/filled.docx",
+            }),
+            vec!["filled.docx"],
+            Expect::Refused(Reason::contains(
+                r#"the value for "name" must be text, a number or a boolean, not a structure"#,
+            )),
+        )
+        .named("map_in_placeholder"),
+        // `{.}` names the whole scope: a map where one value is expected is refused like any other
+        // structure, and the name it is refused under is the scope's own path — an item's, here.
+        declined(
+            Family::Docx,
+            "fill_template",
+            None,
+            vec![FILL_LIST_DOCX],
+            json!({
+                "op": "fill_template",
+                "template": "$in/fill-list.docx",
+                "format": "docx",
+                "values": { "items": [{ "sku": "A" }] },
+                "output": "$out/filled.docx",
+            }),
+            vec!["filled.docx"],
+            Expect::Refused(Reason::contains(
+                r#"the value for "items[0]" must be text, a number or a boolean, not a structure"#,
+            )),
+        )
+        .named("dot_in_placeholder"),
+        // `{.}` at the root names the request's whole `values` map, so the same rule refuses it
+        // under that name.
+        declined(
+            Family::Docx,
+            "fill_template",
+            None,
+            vec![FILL_DOT_DOCX],
+            json!({
+                "op": "fill_template",
+                "template": "$in/fill-dot.docx",
+                "format": "docx",
+                "values": { "name": "Ada" },
+                "output": "$out/filled.docx",
+            }),
+            vec!["filled.docx"],
+            Expect::Refused(Reason::contains(
+                r#"the value for "values" must be text, a number or a boolean, not a structure"#,
+            )),
+        )
+        .named("dot_in_root"),
+        // A member whose value is null is a name the caller gave no value for: the reference's own
+        // lookup passes the question to the enclosing scope and reports the name when nothing
+        // answers, so the tag is left as it was written.
+        produced(
+            Family::Docx,
+            "fill_template",
+            None,
+            vec![TEMPLATE_DOCX],
+            json!({
+                "op": "fill_template",
+                "template": "$in/template.docx",
+                "format": "docx",
+                "values": { "name": null },
+                "output": "$out/filled.docx",
+            }),
+            vec!["filled.docx"],
+            vec![
+                Effect::Text {
+                    output: None,
+                    part: Some(DOCX_BODY),
+                    text: "{name}",
+                    present: true,
+                },
+                Effect::Text {
+                    output: None,
+                    part: Some(DOCX_BODY),
+                    text: "{city}",
+                    present: true,
+                },
+            ],
+        )
+        .named("null_value"),
         // Bytes that are not a ZIP at all: the package is refused by the name it was given.
         declined(
             Family::Docx,
@@ -10057,7 +10520,7 @@ fn fill_template_cases() -> Vec<Case> {
             vec![
                 Effect::Text {
                     output: None,
-                    part: Some("word/document.xml"),
+                    part: Some(DOCX_BODY),
                     text: "One",
                     present: true,
                 },
@@ -10307,7 +10770,7 @@ fn fill_template_cases() -> Vec<Case> {
                 },
                 Effect::ElementCount {
                     output: None,
-                    part: "ppt/slides/slide1.xml",
+                    part: SLIDE_ONE,
                     element: "a:br",
                     count: 1,
                 },
@@ -10419,6 +10882,116 @@ fn fill_template_cases() -> Vec<Case> {
             ],
         )
         .named("slide_only"),
+        // A table row repeats once per item: the slide keeps its header row and total row and holds
+        // one row per item, and the frame the table is drawn in grows by one row's height for the
+        // copy past the first.
+        produced(
+            Family::Pptx,
+            "fill_template",
+            None,
+            vec![FILL_TABLE_PPTX],
+            json!({
+                "op": "fill_template",
+                "template": "$in/fill-table.pptx",
+                "format": "pptx",
+                "values": {
+                    "rows": [
+                        { "name": "Ada", "role": "Engineer", "city": "Minsk" },
+                        { "name": "Bo", "role": "Designer", "city": "Grodno" },
+                    ],
+                    "total": "2",
+                },
+                "output": "$out/filled.pptx",
+            }),
+            vec!["filled.pptx"],
+            vec![
+                Effect::Text {
+                    output: None,
+                    part: Some(SLIDE_ONE),
+                    text: "Grodno",
+                    present: true,
+                },
+                Effect::ElementCount {
+                    output: None,
+                    part: SLIDE_ONE,
+                    element: "a:tr",
+                    count: 4,
+                },
+            ],
+        )
+        .named("rows"),
+        // A repeated body of two rows: every copy draws both of them, the frame grows by both, and
+        // every row of every copy carries an id of its own — a deliberate divergence from the
+        // reference, which grows the frame by the body's first row and numbers by the body's row
+        // count, so a sample whose ids are a gap apart gives two copies' rows one id.
+        produced(
+            Family::Pptx,
+            "fill_template",
+            None,
+            vec![FILL_TWO_ROW_TABLE_PPTX],
+            json!({
+                "op": "fill_template",
+                "template": "$in/fill-two-row-table.pptx",
+                "format": "pptx",
+                "values": {
+                    "rows": [
+                        { "name": "Ada", "role": "Engineer", "city": "Minsk", "note": "first" },
+                        { "name": "Bo", "role": "Designer", "city": "Grodno", "note": "second" },
+                        { "name": "Cy", "role": "Analyst", "city": "Brest", "note": "third" },
+                    ],
+                    "total": "3",
+                },
+                "output": "$out/filled.pptx",
+            }),
+            vec!["filled.pptx"],
+            vec![
+                Effect::Text {
+                    output: None,
+                    part: Some(SLIDE_ONE),
+                    text: "third",
+                    present: true,
+                },
+                Effect::ElementCount {
+                    output: None,
+                    part: SLIDE_ONE,
+                    element: "a:tr",
+                    count: 8,
+                },
+            ],
+        )
+        .named("two_row_body"),
+        // An empty list renders no row, and the repair drops the row that held the section, so the
+        // table keeps its header and total rows; the note the answer carries is compared by the
+        // baseline.
+        produced(
+            Family::Pptx,
+            "fill_template",
+            None,
+            vec![FILL_TABLE_PPTX],
+            json!({
+                "op": "fill_template",
+                "template": "$in/fill-table.pptx",
+                "format": "pptx",
+                "values": { "rows": [], "total": "0" },
+                "output": "$out/filled.pptx",
+            }),
+            vec!["filled.pptx"],
+            vec![
+                Effect::ElementCount {
+                    output: None,
+                    part: SLIDE_ONE,
+                    element: "a:tr",
+                    count: 2,
+                },
+                Effect::Text {
+                    output: None,
+                    part: Some(SLIDE_ONE),
+                    text: "Total",
+                    present: true,
+                },
+            ],
+        )
+        .named("empty_rows"),
         // A Word package asked for as a deck: refused by the family its parts declare, naming both
         // extensions.
         declined(

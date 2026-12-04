@@ -97,6 +97,11 @@ pub const COVERAGE: &[(&str, Option<&str>, Option<&str>)] = &[
     ("Word paragraphs", Some("docx/report"), None),
     ("Word lists", Some("docx/report"), None),
     ("Word tables", Some("docx/report"), None),
+    (
+        "a template fill's repeated table row",
+        Some("docx/filled-report"),
+        None,
+    ),
     ("Word inline pictures", Some("docx/picture"), None),
     ("Word headers", Some("docx/header-only-page"), None),
     ("Word footers", Some("docx/header-only-page"), None),

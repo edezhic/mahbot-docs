@@ -87,7 +87,13 @@ pub struct Destination {
 pub struct Outcome {
     /// The files the engine wrote, as the paths it named. A path here is always a file it wrote.
     pub outputs: Vec<PathBuf>,
-    /// The placeholders a template left unfilled.
+    /// The placeholders a template left unfilled. A name that only some copies of a section lacked is
+    /// reported by the path each gap was looked up at, as `people[2].name` — the item's zero-based
+    /// index — so one gap in a long report can be found; at most `engine.template_missing_max` paths
+    /// of one name are named, and the rest are one entry that counts the places they were looked up
+    /// at, a path two sections reach being one place, so the answer does not grow with the values. A
+    /// name every copy of a section that repeats lacked is one entry that leaves the index out and
+    /// states how many copies lacked it, as `people[].name (missing from 5 copies)`.
     pub missing: Vec<String>,
     /// `fill_template` only: the number of distinct placeholders the run found.
     pub placeholders: Option<usize>,

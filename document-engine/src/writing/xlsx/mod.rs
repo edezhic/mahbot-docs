@@ -1843,7 +1843,7 @@ mod tests {
 
     /// One part of the workbook a call produced.
     fn part(directory: &tempfile::TempDir, name: &str) -> String {
-        crate::testing::part(&directory.path().join("edited.xlsx"), name)
+        crate::test_support::part(&directory.path().join("edited.xlsx"), name)
     }
 
     /// The reason a call failed.

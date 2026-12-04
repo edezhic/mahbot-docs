@@ -2409,7 +2409,26 @@ pub const WRITING_WITNESSES: &[WritingWitness] = &[
     // ── the template fill ───────────────────────────────────────────────────────────────────────
     // The wrong-family sentence is the edit path's (`edit_wrong_family`), witnessed there; the
     // fill's own advice is its hint. The compile-failure frame and the library sentence inside it
-    // are two marks, each witnessed by the case that prints it.
+    // are two marks, each witnessed by the case that prints it. An empty list a section repeats
+    // over says so once, unless the template carries its own inverted marker for the section: the
+    // deck's table row is the case with no marker. A name every copy of a section lacked is one
+    // entry with the count, and a name only some copies lacked is named by the first few paths and
+    // then counted, so the answer does not grow with the values.
+    WritingWitness {
+        mark: "note_fill_empty_list",
+        case: "pptx/fill_template@empty_rows",
+        witness: "[the section \"rows\" produced nothing — its value is an empty list]",
+    },
+    WritingWitness {
+        mark: "fill_missing_copies",
+        case: "docx/fill_template@missing_from_every_item",
+        witness: "orders[].lines[].qty (missing from 4 copies)",
+    },
+    WritingWitness {
+        mark: "fill_missing_more",
+        case: "docx/fill_template@missing_many_items",
+        witness: "orders[].lines[].qty (missing from 2 more)",
+    },
     WritingWitness {
         mark: "fill_wrong_family_hint",
         case: "docx/fill_template@other_family",
@@ -2571,6 +2590,14 @@ pub const WRITING_UNREACHED: &[Unreached] = &[
     Unreached {
         reason: "the reference has no nesting bound and never refuses on this ground: the cap that stops a deeply nested part is the crate's own (`engine.paragraph_nesting_max`), with no counterpart in the reference. The create path cannot reach it either: a create request is flat, and the two probes — a table cell holding a block, then a list item holding one — are refused as `a table cell must be text, a number or a boolean` and `a bullet must be text, a number or a boolean`, so a created body's deepest paragraph is one against a cap of a thousand",
         marks: &["edit_docx_nested"],
+    },
+    Unreached {
+        reason: "the bound on the section copies one fill adds is the crate's own: the reference has no such cap, so a corpus sample would have to carry ten thousand values before the refusal is reached, and the crate's own test builds that list",
+        marks: &["fill_repeat_max"],
+    },
+    Unreached {
+        reason: "the bound on the text one fill adds is the crate's own: reaching it needs a section body and a list whose product passes thirty-two mebibytes, which no corpus sample states, and the crate's own test builds that pair",
+        marks: &["fill_size_max"],
     },
     Unreached {
         reason: "a value a request names that breaks a formatting rule the corpus's own values satisfy; the port reads each rule from the same vocabulary entry, and a case per refused value would add one case per bound",

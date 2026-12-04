@@ -86,7 +86,9 @@ fn the_committed_records_are_consistent() {
         let key = decision.key.as_str();
         let mut parts = key.split('/');
         let family = parts.next().unwrap_or_default();
-        // A key ends in a page, a kind and, for a text or picture divergence, what within it.
+        // A key ends in a page, a kind and, for a text or picture divergence, what within it: the
+        // sub-kinds a committed decision may accept, a line drawn at another size not among them —
+        // a placement decision never accepts one, and `resized` is not a kind either.
         let mut tail = parts.next_back().unwrap_or_default();
         let sub = if matches!(tail, "missing" | "moved" | "extra") {
             let sub = tail;
@@ -101,6 +103,12 @@ fn the_committed_records_are_consistent() {
         );
         let kind = tail;
         let page = parts.next_back().unwrap_or_default();
+        assert!(
+            DivergenceKind::ALL
+                .iter()
+                .any(|known| known.as_str() == kind),
+            "{key}: a decision key names a divergence kind"
+        );
         let name = parts.collect::<Vec<_>>().join("/");
         assert!(
             Family::ALL.iter().any(|known| known.as_str() == family),
@@ -108,7 +116,6 @@ fn the_committed_records_are_consistent() {
         );
         assert!(!name.is_empty() && name != "document", "{key}");
         assert!(page == "document" || page.parse::<u32>().is_ok(), "{key}");
-        assert!(!kind.is_empty(), "{key}");
     }
 }
 

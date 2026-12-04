@@ -884,7 +884,8 @@ mod tests {
 
     use crate::operation::{Destination, Request, execute};
     use crate::test_support::build;
-    use crate::testing::{fixture, part, scratch};
+    use crate::test_support::part;
+    use crate::testing::{fixture, scratch};
     use serde_json::json;
 
     #[test]

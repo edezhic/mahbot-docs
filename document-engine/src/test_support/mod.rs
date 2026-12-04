@@ -1,5 +1,5 @@
 //! The generated corpus documents: one home for every input the crate's tests and the gate's
-//! harness read.
+//! harness read, and the one helper that reads a produced package's part back.
 //!
 //! No sample document is committed: each builder returns the bytes of one document, assembled in code
 //! at run time, so a test never depends on a document that exists beforehand. The builders are shared
@@ -29,6 +29,9 @@ pub mod legacy_formats;
 pub mod marks;
 
 pub use crate::font::set::{Embedded, Faces};
+pub use crate::writing::docx::layout::disposition::{Disposition, Row};
+pub use crate::writing::docx::layout::{Estimate, Layout, Summary};
+pub use docx_fixture::{arabic_case_heading, arabic_case_text, tall_cell_text};
 
 /// `faces` plus the faces a document carries: what an arm builds for a package, for a test that must
 /// state a document's own faces without a document.
@@ -36,9 +39,21 @@ pub use crate::font::set::{Embedded, Faces};
 pub fn with_document(faces: &Faces, embedded: Vec<Embedded>) -> Faces {
     faces.with_document(embedded)
 }
-pub use crate::writing::docx::layout::disposition::{Disposition, Row};
-pub use crate::writing::docx::layout::{Estimate, Layout, Summary};
-pub use docx_fixture::{arabic_case_heading, arabic_case_text, tall_cell_text};
+
+/// One part of the package at `path`, as text, read the way the engine reads a package.
+///
+/// A test that asserts over a part the reading or the answer does not surface — a producer's own
+/// part, a relationship set — reads it back through here rather than opening the archive itself.
+#[must_use]
+pub fn part(path: &std::path::Path, name: &str) -> String {
+    let bytes = std::fs::read(path).expect("the produced package");
+    let parts = crate::writing::read_package(&bytes).expect("a produced package");
+    let (_, content) = parts
+        .iter()
+        .find(|(part, _)| part == name)
+        .expect("the package holds the part");
+    String::from_utf8_lossy(content).into_owned()
+}
 
 /// One generated input document: a name and the code that builds its bytes.
 #[derive(Clone, Copy)]

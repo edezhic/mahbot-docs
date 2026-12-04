@@ -23,30 +23,59 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
+use super::errors::{Errors, TemplateError};
 use super::render::{self, Run, Scope};
-use super::{Answer, rewrite_part};
+use super::{Filling, fill_failure};
+use crate::operation::Failure;
 use crate::reading::ooxml::SHARED_STRINGS_PART;
 use crate::support::column_letters;
 use crate::writing::xlsx::style_of;
 use crate::writing::{interpolated, xml};
 
-/// Fill every worksheet and then the shared-string table, recording what the sample declared.
-pub(super) fn fill(parts: &mut [(String, Vec<u8>)], scope: &Scope<'_>, answer: &mut Answer) {
+/// Fill every worksheet and then the shared-string table, recording what the sample declared. A
+/// structure where one value is expected is refused by [`render::plain_text`], the rule the rendered
+/// path applies, though the strict value check refuses one before the sample is opened: the rule is
+/// the same one, and the two must not drift apart.
+pub(super) fn fill(
+    parts: &mut [(String, Vec<u8>)],
+    scope: &Scope<'_>,
+    answer: &mut Filling,
+) -> Result<(), Failure> {
     // The table is read before the cell pass, which looks a whole-cell shared string up in it, and
     // rewritten after, because that is the order the reference reports missing names in.
     let table_index = parts
         .iter()
         .position(|(name, _)| name == SHARED_STRINGS_PART);
     let shared = table_index.map_or_else(Vec::new, |index| shared_string_texts(&parts[index].1));
+    let mut failures: Vec<TemplateError> = Vec::new();
     for (name, bytes) in parts.iter_mut() {
         if WORKSHEET.is_match(name) {
-            rewrite_part(bytes, |text| fill_sheet(text, scope, answer, &shared));
+            super::fill_part(bytes, name, &mut failures, |text, part_failures| {
+                fill_sheet(text, scope, answer, &shared, part_failures)
+            });
         }
     }
     if let Some(index) = table_index {
-        rewrite_part(&mut parts[index].1, |text| {
-            render::fill_text_containers(text, "si", Run::Workbook, scope, answer)
-        });
+        super::fill_part(
+            &mut parts[index].1,
+            SHARED_STRINGS_PART,
+            &mut failures,
+            |text, part_failures| {
+                render::fill_text_containers(
+                    text,
+                    "si",
+                    Run::Workbook,
+                    scope,
+                    answer,
+                    part_failures,
+                )
+            },
+        );
+    }
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(fill_failure(failures))
     }
 }
 
@@ -63,7 +92,13 @@ fn shared_string_texts(bytes: &[u8]) -> Vec<String> {
 /// The cell pass over one worksheet, in document order. The row and column state address a cell
 /// whose writer left its `r` out, the rule the reader uses: a row's own number when it states a
 /// readable one, the previous row's number plus one otherwise, saturating where the reader does.
-fn fill_sheet(text: &str, scope: &Scope<'_>, answer: &mut Answer, shared: &[String]) -> String {
+fn fill_sheet(
+    text: &str,
+    scope: &Scope<'_>,
+    answer: &mut Filling,
+    shared: &[String],
+    failures: &mut Errors,
+) -> String {
     let mut row_number = 0u32;
     let mut column = 0usize;
     CELL_OR_ROW
@@ -91,7 +126,7 @@ fn fill_sheet(text: &str, scope: &Scope<'_>, answer: &mut Answer, shared: &[Stri
                 || column.saturating_add(1),
                 |address| xml::column_of(address).unwrap_or_default() + 1,
             );
-            fill_cell(part, &reference, scope, answer, shared)
+            fill_cell(part, &reference, scope, answer, shared, failures)
         })
         .into_owned()
 }
@@ -101,8 +136,9 @@ fn fill_cell(
     cell: &str,
     reference: &str,
     scope: &Scope<'_>,
-    answer: &mut Answer,
+    answer: &mut Filling,
     shared: &[String],
+    failures: &mut Errors,
 ) -> String {
     let own = render::placeholder_text(cell, Run::Workbook);
     let Some(text) = own.as_deref().or_else(|| shared_string_of(cell, shared)) else {
@@ -119,27 +155,34 @@ fn fill_cell(
         // A partial shared string is not rewritten here: the table's own pass substitutes it.
         return match &own {
             None => cell.to_string(),
-            Some(text) => inline(&render::substitute_placeholders(text, scope, answer)),
+            Some(text) => inline(&render::substitute_placeholders(
+                text, scope, answer, failures,
+            )),
         };
     };
     answer.tags.insert(name.to_string());
-    match scope.get(name) {
-        None => {
-            render::record_missing(answer, name);
-            cell.to_string()
-        }
-        // A number in a cell that is exactly one placeholder becomes a real number cell, whatever
-        // shape the sample kept its strings in.
-        Some(value) if value.is_number() => format!(
+    let Some(value) = render::resolve(scope, name) else {
+        render::record_missing(answer, scope, name);
+        return cell.to_string();
+    };
+    // A number in a cell that is exactly one placeholder becomes a real number cell, whatever shape
+    // the sample kept its strings in; every other value is text, and a structure where one value is
+    // expected is refused by the shared rule rather than joined.
+    if value.is_number() {
+        return format!(
             "<c r=\"{reference}\"{style}><v>{}</v></c>",
             interpolated(Some(value.as_ref()))
-        ),
-        Some(value) => match &own {
-            // A whole-cell shared string keeps its type and its index; only its entry changes.
-            None => cell.to_string(),
-            Some(_) => inline(&interpolated(Some(value.as_ref()))),
-        },
+        );
     }
+    // A whole-cell shared string keeps its type and its index: the table's own pass rewrites its
+    // entry, so substituting it here as well would refuse it once under each part's name.
+    if own.is_none() {
+        return cell.to_string();
+    }
+    let Some(text) = render::plain_text(scope, name, Some(value), answer, failures) else {
+        return cell.to_string();
+    };
+    inline(&text)
 }
 
 /// The shared string a `t="s"` cell indexes into, joined and unescaped, or `None` when the cell is

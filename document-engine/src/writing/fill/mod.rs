@@ -8,13 +8,32 @@
 //! the library's own repair of an empty table, row or cell. The wording of a refusal is the
 //! library's too, because the gate compares a case's reason verbatim.
 //!
+//! A section renders once or once per item of a list: the library's own table of section values
+//! decides it — a falsy value or an empty list renders nothing, a non-empty list renders once per
+//! item with that item as the scope, a map renders once with itself as the scope, and any other
+//! truthy value renders once with the scope unchanged — and sections nest, each repetition adding a
+//! scope the names inside it are read from. A name is read from the innermost scope that answers it,
+//! so one an item does not provide is read from the scope around it; a member whose value is null is
+//! such a name, and one no scope answers is reported unfilled under the path it was looked up at.
+//! Every name the answer prints is one line, flattened where it becomes answer text, so no name a
+//! document holds can add a line the engine did not write.
+//! What the port deliberately does not carry is the library's own module surface and its
+//! asynchronous scope resolution.
+//!
+//! A list makes the answer's size the values' to choose, so two bounds keep one request's work
+//! bounded: the copies a list multiplies (a section that renders once costs nothing, because the
+//! sample already holds that copy) and the text those copies add. A request past either is refused
+//! with the engine's own sentence rather than cut short. The answer is bounded too: a name every
+//! copy of a section that repeats lacks is one entry stating how many copies lacked it, a name only
+//! some copies lack is named by the first few paths and the rest are one entry that counts them —
+//! counting places, so a path two loops reach is counted once — and the note an empty list raises
+//! names the section's pattern rather than each instance of it.
+//!
 //! The workbook family does not go through the library: [`workbook`] is the kit's own `fillXlsx`,
 //! which walks a worksheet's cells and then its shared-string table. The two paths share the value
-//! check, the package open and — in [`render`] — the plainer `{name}` pass.
-//!
-//! What the port deliberately does not carry is the library's own module surface and its
-//! asynchronous scope resolution: no value this operation accepts is a list, so a section renders
-//! once or not at all.
+//! check, the package open and — in [`render`] — the plainer `{name}` pass. A workbook has no
+//! section mechanism, so it takes text, numbers and booleans only; the families with sections take
+//! a list or a map as well, and refuse a structure where one value is expected.
 //!
 //! The copy is written from the parts the sample holds: a folder entry is not a part, so the
 //! sample's folder entries are not carried over, exactly as on the edit path. Nothing judges them —
@@ -35,7 +54,7 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use super::{checked_values, opc, package, write_new};
+use super::{checked_values, opc, package, rounded_mebibytes, value_map, write_new};
 use crate::operation::{Failure, Outcome, Request};
 use crate::vocabulary::{Family, vocabulary};
 use parts::Part;
@@ -49,10 +68,11 @@ use parts::Part;
 /// from its own parts.
 pub(crate) fn fill_operation(request: &Request, family: Family, output: &Path) -> Outcome {
     match run(request, family, output) {
-        Ok((missing, placeholders)) => Outcome {
+        Ok((missing, placeholders, notes)) => Outcome {
             outputs: vec![output.to_path_buf()],
             missing,
             placeholders: Some(placeholders),
+            notes,
             ..Outcome::default()
         },
         Err(failure) => Outcome {
@@ -63,14 +83,27 @@ pub(crate) fn fill_operation(request: &Request, family: Family, output: &Path) -
 }
 
 /// The operation's body: the values, the sample, and the filled package.
-fn run(request: &Request, family: Family, output: &Path) -> Result<(Vec<String>, usize), Failure> {
+fn run(
+    request: &Request,
+    family: Family,
+    output: &Path,
+) -> Result<(Vec<String>, usize, Vec<String>), Failure> {
     let marks = &vocabulary().marks;
     // The reference checks the value map before it opens the sample. This engine checks the
     // destination first (the operation surface does), so a request wrong in both ways answers the
     // destination here; the difference is invisible through the harness, which hands every case a
     // real directory.
-    let values = checked_values(request)?;
-    let scope = render::Scope::new(values);
+    let values = if family == Family::Xlsx {
+        // A workbook has no section mechanism: a list in a cell would have to be joined into text.
+        checked_values(request)?
+    } else {
+        // A family with sections takes any JSON value, because a list repeats a section and a map is
+        // a section's own scope. A structure where a single value is expected is refused when that
+        // placeholder renders, and a member whose value is null is a name the caller gave no value
+        // for, so the enclosing scope is asked and the name is reported if nothing answers.
+        value_map(request)?
+    };
+    let mut scope = render::Scope::new(values);
     let Some(template) = request.values.get("template").and_then(Value::as_str) else {
         // The reference hands the sample path straight to its file reader, which faults on an
         // absent or non-string one; nothing above checks it, so the class is the engine's own.
@@ -104,11 +137,11 @@ fn run(request: &Request, family: Family, output: &Path) -> Result<(Vec<String>,
         )));
     }
     let mut filled = parts;
-    let mut answer = Answer::default();
+    let mut answer = Filling::default();
     if family == Family::Xlsx {
-        workbook::fill(&mut filled, &scope, &mut answer);
+        workbook::fill(&mut filled, &scope, &mut answer)?;
     } else {
-        let selection = content::select(&filled).map_err(|reason| fill_failure(&[reason]))?;
+        let selection = content::select(&filled).map_err(|reason| fill_failure([reason]))?;
         let (lexed, sects) = lex_parts(&filled, &selection)?;
         let compiled = compile_parts(lexed, &selection, &sects, &mut answer)?;
         render_parts(
@@ -116,16 +149,17 @@ fn run(request: &Request, family: Family, output: &Path) -> Result<(Vec<String>,
             &mut filled,
             &selection,
             &sects,
-            &scope,
+            &mut scope,
             &mut answer,
         )?;
-        fill_presenter_notes(&mut filled, selection.config.family, &scope, &mut answer);
+        fill_presenter_notes(&mut filled, selection.config.family, &scope, &mut answer)?;
     }
     let written = package::write_package(&filled).map_err(|failure| {
         Failure::internal(marks.format(FILL_WRITE_FAILED, &[("message", &failure.to_string())]))
     })?;
     write_new(output, &written, FILL_WRITE_FAILED)?;
-    Ok((answer.missing, answer.tags.len()))
+    let missing = answer.missing_names();
+    Ok((missing, answer.tags.len(), answer.notes()))
 }
 
 /// The lex pass, with the section list it collects.
@@ -154,7 +188,7 @@ fn lex_parts<'a>(
         };
         let text = String::from_utf8_lossy(&filled[position].1).into_owned();
         let lexed_part = lexer::lex(&text, selection.config).map_err(|error| match error {
-            lexer::LexError::Template(error) => fill_failure(&[error]),
+            lexer::LexError::Template(error) => fill_failure([error]),
             lexer::LexError::Repeated => repeated_change_failure(),
         })?;
         let parsed = parser::parse(lexed_part.parts, selection.config);
@@ -165,7 +199,7 @@ fn lex_parts<'a>(
             position,
             part_name,
             content_type,
-            errors: named_for(lexed_part.errors, part_name),
+            errors: lexed_part.errors,
             parsed,
         });
     }
@@ -178,7 +212,7 @@ fn compile_parts<'a>(
     lexed: Vec<LexedPart<'a>>,
     selection: &'a content::Selection,
     sects: &[Vec<Part>],
-    answer: &mut Answer,
+    answer: &mut Filling,
 ) -> Result<Vec<Compiled<'a>>, Failure> {
     let bound = vocabulary().engine.template_nesting_max;
     let mut compiled: Vec<Compiled<'a>> = Vec::new();
@@ -189,8 +223,10 @@ fn compile_parts<'a>(
             part_name,
             content_type,
             parsed,
-            mut errors,
+            errors: lex_errors,
         } = part;
+        let mut errors = errors::Errors::default();
+        errors.extend(lex_errors);
         let mut context = postparse::Context::new(selection.config, bound, sects);
         match postparse::postparse(parsed, &mut context, 0, None) {
             Ok(postparsed) => {
@@ -203,16 +239,14 @@ fn compile_parts<'a>(
                 });
             }
             Err(postparse::Error::Nested(depth)) => return Err(nested_failure(depth, bound)),
-            Err(postparse::Error::Template(found)) => {
-                errors.extend(named_for(found, part_name));
-            }
+            Err(postparse::Error::Template(found)) => errors.extend(found),
         }
-        compile_errors.extend(errors);
+        compile_errors.extend(errors.into_named(part_name));
     }
     if compile_errors.is_empty() {
         Ok(compiled)
     } else {
-        Err(fill_failure(&compile_errors))
+        Err(fill_failure(compile_errors))
     }
 }
 
@@ -223,21 +257,27 @@ fn render_parts(
     filled: &mut [(String, Vec<u8>)],
     selection: &content::Selection,
     sects: &[Vec<Part>],
-    scope: &render::Scope<'_>,
-    answer: &mut Answer,
+    scope: &mut render::Scope<'_>,
+    answer: &mut Filling,
 ) -> Result<(), Failure> {
-    let mut render_errors = Vec::new();
+    let mut render_errors: Vec<errors::TemplateError> = Vec::new();
     let mut rendered: Vec<(usize, String)> = Vec::new();
-    for part in compiled {
+    for mut part in compiled {
         let mut state = render::State::new(
             selection.config,
             content::linebreaks(part.content_type),
             sects,
             part.content_type,
         );
-        let output = render::render(&part.postparsed, scope, &mut state, answer);
+        let mut output = Vec::new();
+        render::render(&mut part.postparsed, scope, &mut state, answer, &mut output);
+        // The values asked for more than one of the two bounds allows: nothing is written, so the
+        // refusal is the whole answer.
+        if let Some(failure) = answer.failure.take() {
+            return Err(failure);
+        }
         if !state.errors.is_empty() {
-            render_errors.extend(named_for(state.errors, part.part_name));
+            render_errors.extend(state.errors.into_named(part.part_name));
             continue;
         }
         let filled_text = render::postrender(output, selection.config, part.content_type).concat();
@@ -247,7 +287,7 @@ fn render_parts(
         }
     }
     if !render_errors.is_empty() {
-        return Err(fill_failure(&render_errors));
+        return Err(fill_failure(render_errors));
     }
     for (position, content) in rendered {
         filled[position].1 = content.into_bytes();
@@ -255,15 +295,22 @@ fn render_parts(
     Ok(())
 }
 
-/// `errors` named for the part they were collected in.
-fn named_for(
-    errors: impl IntoIterator<Item = errors::TemplateError>,
+/// `fill` run over one part's `bytes`, with the failures it raised named for that part and added to
+/// `failures`: a failure names the part it was found in, and within a part the same tag in the same
+/// scope is named once however many copies reach it.
+fn fill_part(
+    bytes: &mut Vec<u8>,
     part_name: &str,
-) -> Vec<errors::TemplateError> {
-    errors
-        .into_iter()
-        .map(|error| error.with_file(part_name))
-        .collect()
+    failures: &mut Vec<errors::TemplateError>,
+    mut fill: impl FnMut(&str, &mut errors::Errors) -> String,
+) {
+    let mut part_failures = errors::Errors::default();
+    let text = String::from_utf8_lossy(bytes).into_owned();
+    let filled = fill(&text, &mut part_failures);
+    if filled != text {
+        *bytes = filled.into_bytes();
+    }
+    failures.extend(part_failures.into_named(part_name));
 }
 
 /// The kit's own presenter-notes pass. A notes page is not a part the library renders, so the kit
@@ -273,39 +320,247 @@ fn fill_presenter_notes(
     filled: &mut [(String, Vec<u8>)],
     family: Family,
     scope: &render::Scope<'_>,
-    answer: &mut Answer,
-) {
+    answer: &mut Filling,
+) -> Result<(), Failure> {
     if family != Family::Pptx {
-        return;
+        return Ok(());
     }
+    let mut failures: Vec<errors::TemplateError> = Vec::new();
     for (part_name, bytes) in filled {
         if is_notes_slide(part_name) {
-            rewrite_part(bytes, |text| {
-                render::fill_text_containers(text, "a:p", render::Run::Drawing, scope, answer)
+            fill_part(bytes, part_name, &mut failures, |text, part_failures| {
+                render::fill_text_containers(
+                    text,
+                    "a:p",
+                    render::Run::Drawing,
+                    scope,
+                    answer,
+                    part_failures,
+                )
             });
         }
     }
-}
-
-/// `bytes` rewritten by `fill` when the fill changed its text, the kit's own `rewrite` helper.
-fn rewrite_part(bytes: &mut Vec<u8>, mut fill: impl FnMut(&str) -> String) {
-    let text = String::from_utf8_lossy(bytes).into_owned();
-    let filled = fill(&text);
-    if filled != text {
-        *bytes = filled.into_bytes();
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(fill_failure(failures))
     }
 }
 
 /// The mark a write of the filled package answers with.
 const FILL_WRITE_FAILED: &str = "fill_write_failed";
 
-/// What one run has answered so far: the names the sample declared, the names no value answered,
-/// and the set that keeps a name from being reported twice.
+/// The section properties' header and footer references: the elements a copy past the first drops,
+/// and the ones a body counts to decide whether it states exactly one.
+pub(super) const HEADER_FOOTER_REFS: [&str; 2] = ["w:headerReference", "w:footerReference"];
+
+/// The section type a copy past the first declares itself as: what the copy writes, and what the
+/// section following a body is read for.
+pub(super) const CONTINUOUS_TYPE: &str = "w:val=\"continuous\"";
+
+/// One fill in progress: the names the sample declared, the names no value answered, the notes it
+/// raises, the work it has spent, and the refusal it answers with once the values ask for more than
+/// one of the two bounds allows.
 #[derive(Default)]
-struct Answer {
+struct Filling {
     tags: HashSet<String>,
-    missing: Vec<String>,
-    seen_missing: HashSet<String>,
+    /// The names no value answered, one entry per name.
+    missing: Vec<Missing>,
+    /// The index in `missing` of each name, keyed by [`Missing::pattern`].
+    seen_missing: HashMap<String, usize>,
+    /// The sections an inverted section addresses: a template that states its own marker for an
+    /// empty list is not also told the section produced nothing.
+    inverted: HashSet<String>,
+    /// The sections an empty list left with nothing to render.
+    empty_lists: Vec<String>,
+    /// The section copies this run has rendered past the sample's own, against the vocabulary's
+    /// bound: a section that renders once adds nothing, because the sample already holds that copy.
+    extra_copies: usize,
+    /// The bytes the copies past the first have added, against the vocabulary's bound.
+    added_bytes: u64,
+    /// The refusal the run answers with once the values ask for more than one of the two bounds
+    /// allows.
+    failure: Option<Failure>,
+}
+
+/// A name no value answered, and the copies that lacked it.
+struct Missing {
+    /// The name with every item index left out: `orders[].lines[].qty`. The gaps of one name are
+    /// grouped by it, however many sections read it.
+    pattern: String,
+    /// The path of each gap that is named, at most `engine.template_missing_max` of them.
+    named: Vec<String>,
+    /// The gaps past the cap, by the path each was looked up at, counted rather than named. A place
+    /// two loops over one name both reach is in here once, so the count is of places and not of the
+    /// loops that met them.
+    unnamed: HashSet<String>,
+    /// The sections that lacked the name, in the order they were first met.
+    sections: Vec<Lacking>,
+}
+
+/// One section a name was missing from: the section, the copies it renders, how many of them lacked
+/// the name, and the copy the last gap was counted in — two placeholders of one copy are one gap.
+struct Lacking {
+    section: u64,
+    copies: usize,
+    gaps: usize,
+    last: usize,
+}
+
+impl Filling {
+    /// Charge `copies` copies of one section: the copies past the first are what a list multiplies,
+    /// so a section that renders once charges nothing and a sample without a list is never refused.
+    /// False once the values ask for more than the bound allows, with the refusal the run answers
+    /// with: a report is never cut short.
+    fn charge_copies(&mut self, copies: usize) -> bool {
+        self.extra_copies = self.extra_copies.saturating_add(copies.saturating_sub(1));
+        let max = vocabulary().engine.template_repeat_max;
+        if self.extra_copies <= max {
+            return true;
+        }
+        self.refuse("fill_repeat_max", &[("max", &max.to_string())]);
+        false
+    }
+
+    /// Charge the text one copy past the first has added, against the vocabulary's byte bound: a
+    /// copy count alone would leave a small sample free to ask for gigabytes of output.
+    fn charge_bytes(&mut self, added: u64) -> bool {
+        self.added_bytes = self.added_bytes.saturating_add(added);
+        let limit = vocabulary().engine.template_fill_max_bytes;
+        if self.added_bytes <= limit {
+            return true;
+        }
+        self.refuse(
+            "fill_size_max",
+            &[("limit_megabytes", &rounded_mebibytes(limit))],
+        );
+        false
+    }
+
+    /// Keep the run's first refusal: every charge past the bound answers the same sentence, and the
+    /// run stops at the first.
+    fn refuse(&mut self, mark: &str, values: &[(&str, &str)]) {
+        if self.failure.is_none() {
+            self.failure = Some(Failure::usage(vocabulary().marks.format(mark, values)));
+        }
+    }
+
+    /// Note that a section produced nothing because its value is an empty list. The note names the
+    /// section by its path with the item indices left out — `orders[].lines` — rather than each
+    /// instance of it, so a long report answers once per section.
+    fn empty_list(&mut self, section: String) {
+        if !self.empty_lists.contains(&section) {
+            self.empty_lists.push(section);
+        }
+    }
+
+    /// Note that an inverted section addresses `section`, the template's own marker for the case an
+    /// empty list renders nothing.
+    fn inverted(&mut self, section: String) {
+        self.inverted.insert(section);
+    }
+
+    /// Note that no value answered `name` at `path`, whose item indices `pattern` leaves out, in the
+    /// copy of a section `site` names. A name two placeholders of one copy lack is one gap.
+    fn missing_name(&mut self, pattern: &str, path: &str, site: render::Site) {
+        let index = if let Some(&index) = self.seen_missing.get(pattern) {
+            index
+        } else {
+            self.missing.push(Missing {
+                pattern: pattern.to_string(),
+                named: Vec::new(),
+                unnamed: HashSet::new(),
+                sections: Vec::new(),
+            });
+            self.seen_missing
+                .insert(pattern.to_string(), self.missing.len() - 1);
+            self.missing.len() - 1
+        };
+        let entry = &mut self.missing[index];
+        // The root scope is one section of one copy for the whole fill, so a name it does not answer
+        // is one gap however many parts state it.
+        let new_gap = match entry
+            .sections
+            .iter_mut()
+            .find(|record| record.section == site.section)
+        {
+            Some(record) if record.last == site.index => false,
+            Some(record) => {
+                record.last = site.index;
+                record.gaps = record.gaps.saturating_add(1);
+                true
+            }
+            None => {
+                entry.sections.push(Lacking {
+                    section: site.section,
+                    copies: site.copies,
+                    gaps: 1,
+                    last: site.index,
+                });
+                true
+            }
+        };
+        // A path already named stands for this gap too, and a place the counted tail already holds is
+        // counted once, so neither the named paths nor the tail repeats a place another loop reached.
+        if new_gap && !entry.named.iter().any(|seen| seen == path) {
+            if entry.named.len() < vocabulary().engine.template_missing_max {
+                entry.named.push(path.to_string());
+            } else {
+                entry.unnamed.insert(path.to_string());
+            }
+        }
+    }
+
+    /// The names no value answered. A name every copy of a section that repeats lacked is one entry
+    /// stating how many copies lacked it, so a long report answers once; a name only some copies
+    /// lacked is named by the first few paths, so one gap in a long report can be found, and the
+    /// rest are one entry that counts them, so the answer does not grow with the values.
+    fn missing_names(&self) -> Vec<String> {
+        let marks = &vocabulary().marks;
+        let mut names = Vec::new();
+        for missing in &self.missing {
+            let every_copy = !missing.sections.is_empty()
+                && missing
+                    .sections
+                    .iter()
+                    .all(|record| record.copies > 1 && record.gaps == record.copies);
+            if every_copy {
+                let copies: usize = missing.sections.iter().map(|record| record.copies).sum();
+                names.push(marks.format(
+                    "fill_missing_copies",
+                    &[("name", &missing.pattern), ("copies", &copies.to_string())],
+                ));
+                continue;
+            }
+            names.extend(missing.named.iter().cloned());
+            if !missing.unnamed.is_empty() {
+                names.push(marks.format(
+                    "fill_missing_more",
+                    &[
+                        ("name", &missing.pattern),
+                        ("more", &missing.unnamed.len().to_string()),
+                    ],
+                ));
+            }
+        }
+        names
+    }
+
+    /// The notes one fill raises: a section an empty list left with nothing, unless the template
+    /// states its own marker for it. Both are keyed by the section's pattern — its path with the
+    /// item indices left out — so a note about one section is neither raised nor suppressed by
+    /// another of the same name in a different scope.
+    fn notes(&self) -> Vec<String> {
+        self.empty_lists
+            .iter()
+            .filter(|section| !self.inverted.contains(*section))
+            .map(|section| {
+                vocabulary()
+                    .marks
+                    .format("note_fill_empty_list", &[("name", section)])
+            })
+            .collect()
+    }
 }
 
 /// One part after the lex pass: its tags assembled and the failures its lexer collected, waiting
@@ -351,9 +606,11 @@ fn is_notes_slide(name: &str) -> bool {
     opc::is_digits(number)
 }
 
-/// The sentence a sample's compile, render or part-selection failure is answered with.
-fn fill_failure(errors: &[errors::TemplateError]) -> Failure {
-    let details: Vec<String> = errors.iter().map(errors::TemplateError::detail).collect();
+/// The sentence a sample's compile, render or part-selection failure is answered with. A failure is
+/// named once however many copies or occurrences of a tag raised it — [`errors::Errors`] is the one
+/// place that decides — so the answer's size is the sample's to choose rather than the values'.
+fn fill_failure(errors: impl IntoIterator<Item = errors::TemplateError>) -> Failure {
+    let details: Vec<String> = errors.into_iter().map(|error| error.detail()).collect();
     Failure::usage(
         vocabulary()
             .marks
@@ -414,12 +671,12 @@ mod tests {
         );
         assert!(outcome.failure.is_none(), "{:?}", outcome.failure);
         let produced = &outcome.outputs[0];
-        let app = crate::testing::part(produced, "docProps/app.xml");
+        let app = crate::test_support::part(produced, "docProps/app.xml");
         assert!(
             app.contains("Company value") && !app.contains("{app}"),
             "{app}"
         );
-        let custom = crate::testing::part(produced, "docProps/custom.xml");
+        let custom = crate::test_support::part(produced, "docProps/custom.xml");
         assert!(
             custom.contains("Custom value") && !custom.contains("{custom}"),
             "{custom}"

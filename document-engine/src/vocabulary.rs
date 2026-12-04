@@ -426,6 +426,30 @@ pub struct EngineBounds {
     /// render as deep as the file, which this engine's panic containment cannot survive. The
     /// reference has no such bound: its own parser recurses until the runtime's stack runs out.
     pub template_nesting_max: usize,
+    /// The most section copies one fill renders beyond the sample's own: 10 000, so a hundred
+    /// orders of a hundred lines each — 99 copies past the first for the orders, and 99 for each
+    /// order's lines — fits inside it. A list makes the output's size the values' to choose, so this
+    /// is what keeps one request's work bounded; the reference has no such bound. A section that
+    /// renders once costs nothing, because the sample already holds that copy. A request past the
+    /// bound is refused with the engine's own sentence rather than cut short, because a report that
+    /// silently lost its last hundred rows would be worse than one that was never written.
+    pub template_repeat_max: usize,
+    /// The most bytes the copies one fill adds beyond the sample's own may hold, in the rendered
+    /// text of the sample's parts: 32 MiB, about ten thousand pages of text.
+    ///
+    /// A copy count alone is not a bound: a sample whose row body is a few hundred kilobytes would
+    /// ask for gigabytes from a list of ten thousand items. Every copy past the first is charged the
+    /// text it adds, and a request past the bound is refused rather than cut short. The reference
+    /// has no such bound.
+    pub template_fill_max_bytes: u64,
+    /// The most gaps of one name one fill names by their paths: 8, the same count a render's report
+    /// line lists. A name some copies lack is reported by the path of each, so one gap in a long
+    /// report can be found — but the values would otherwise choose the answer's size, since a
+    /// thousand-item report missing one name in every item would answer with a thousand paths. The
+    /// first eight are named and the rest are one entry that counts the places they were looked up
+    /// at, a path two sections reach being one place; a name every copy lacks is one entry from the
+    /// start, whatever the count.
+    pub template_missing_max: usize,
     /// The deepest object syntax the body scan builds. Past it the scan keeps an object as the bytes
     /// it states instead of parsing it — never refusing the file — so the bound costs nothing a reader
     /// can see, and it sits above the deepest nesting the reference's own parser was measured to read.
@@ -1085,7 +1109,7 @@ rule_view!(
     pub(crate) scalar_kinds,
     Vec<String>,
     "scalar_kinds",
-    "The JSON kinds a form or template value may be."
+    "The JSON kinds a workbook cell or a PDF form value may be."
 );
 
 // The presentation edit's rules: the bounds, lists and geometry `writing/pptx` reads a request and

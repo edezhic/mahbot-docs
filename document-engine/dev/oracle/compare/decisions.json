@@ -37,6 +37,13 @@
       "reason": "The engine fills a contents entry's dot leader with its own count of dots to the tab stop, and the reference's count differs by one, so the entry's characters differ from the record's. The title and the page number agree; the dots and the space before the number do not. The footnote's mark is one line more: the engine separates the mark from the word it belongs to, so the line reads \"footnote. 1\" where the record glues the two, and the same words stand on both."
     },
     {
+      "key": "docx/filled-report/1/text/moved",
+      "count": 2,
+      "cause": "words-agree",
+      "category": "out-of-scope",
+      "reason": "The engine draws the repeated rows in the record's own face and size, but its line pitch for that face is a little shorter (12.18 pt against the record's 12.65 pt), so the last lines of the table sit progressively higher: the first line agrees to a hundredth of a point and the fifth is 2.3 pt above the record's. The words, their order and their sizes agree."
+    },
+    {
       "key": "xlsx/workbook/1/page-size",
       "count": 1,
       "cause": "default-paper",
