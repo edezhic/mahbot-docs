@@ -251,9 +251,9 @@ impl Reader for HangingReader {
     }
 }
 
-/// Run the crate's own writer and reader over the whole corpus, supervised: one child per case,
-/// the same entry point the gate uses.
-fn crate_run() -> Run {
+/// Run the crate's own writer and reader over `selection`, supervised: one child per case, the
+/// same entry point the gate uses.
+fn crate_run(selection: crate::corpus::Selection) -> Run {
     let _permit = common::permit();
     let harness = Harness::new_with(|_| {
         Ok((
@@ -261,9 +261,9 @@ fn crate_run() -> Run {
             Box::new(CrateReader) as Box<dyn Reader>,
         ))
     })
-    .expect("a harness root");
-    let baseline = Baseline::load(&Baseline::default_path())
-        .expect("the baseline is recorded before the gate is used");
+    .expect("a harness root")
+    .with_selection(selection);
+    let baseline = Baseline::committed().expect("the baseline is recorded before the gate is used");
     let mut supervision = crate::supervisor::Supervision::with_prefix(
         crate::supervisor::EngineKind::Crate,
         std::env::current_exe().expect("the test binary's own path"),
@@ -279,9 +279,277 @@ fn crate_run() -> Run {
 
 /// The crate run, made once: the tests that only read a report from it must not each pay for a
 /// whole corpus run.
+///
+/// # Panics
+///
+/// If the calling thread holds the suite's permit: the initialiser takes one, so waiting here while
+/// holding it would wait for itself.
 fn shared_crate_run() -> &'static Run {
     static RUN: OnceLock<Run> = OnceLock::new();
-    RUN.get_or_init(crate_run)
+    assert!(
+        !common::held(),
+        "a thread that holds the suite's permit cannot ask for the shared run: its initialiser takes one"
+    );
+    RUN.get_or_init(|| crate_run(crate::corpus::Selection::All))
+}
+
+/// A writer that runs the real engine and then changes the answer it gave: a walk must fail the
+/// case rather than accept an answer the record does not hold.
+struct TamperingWriter;
+
+impl Writer for TamperingWriter {
+    fn identity(&self) -> EngineIdentity {
+        CrateWriter.identity()
+    }
+
+    fn run(&self, request: &Value, scratch: &Path) -> anyhow::Result<WriterOutcome> {
+        let mut outcome = CrateWriter.run(request, scratch)?;
+        outcome
+            .notes
+            .push("an engine that altered its own answer".to_string());
+        Ok(outcome)
+    }
+}
+
+/// A reader that runs the real engine and then changes the text it read.
+struct TamperingReader;
+
+impl Reader for TamperingReader {
+    fn identity(&self) -> EngineIdentity {
+        CrateReader.identity()
+    }
+
+    fn read(&self, input: &Path, file_name: &str, out_dir: &Path) -> anyhow::Result<Reading> {
+        let mut reading = CrateReader.read(input, file_name, out_dir)?;
+        if let Reading::Text { text, .. } = &mut reading {
+            text.push_str(" altered");
+        }
+        Ok(reading)
+    }
+
+    fn detect(&self, input: &Path, file_name: &str) -> anyhow::Result<Kind> {
+        CrateReader.detect(input, file_name)
+    }
+}
+
+#[test]
+fn a_subset_walk_invents_no_staleness_and_the_full_walk_still_checks_it() {
+    let baseline = Baseline::committed().expect("the baseline is recorded before the gate is used");
+    // A walk of one case has decided nothing about the rest of the corpus, so it reports none of
+    // those entries as stale; the record's own entries are still compared.
+    let subset = crate_run(crate::corpus::Selection::first(1));
+    let report = subset.report(&baseline);
+    assert_eq!(report.verdicts.len(), 1, "the subset walked one case");
+    assert!(!report.full(), "a subset walk is not the gate's answer");
+    assert!(
+        report.stale.is_empty() && report.stale_readings.is_empty(),
+        "a subset walk must not invent staleness: {:?} {:?}",
+        report.stale,
+        report.stale_readings
+    );
+
+    // The full walk still checks staleness in both directions: an entry the corpus no longer holds
+    // is stale, and a stale entry fails the run.
+    let mut changed = (*baseline).clone();
+    let ghost = baseline
+        .cases
+        .values()
+        .next()
+        .cloned()
+        .expect("the record holds cases");
+    changed.cases.insert("ghost/create".to_string(), ghost);
+    let report = shared_crate_run().report(&changed);
+    assert_eq!(
+        report.stale,
+        vec!["ghost/create".to_string()],
+        "the orphaned case is reported"
+    );
+    assert!(!report.passed(), "a stale case must fail the gate");
+}
+
+#[test]
+fn a_run_short_of_the_corpus_exits_one() {
+    let _permit = common::permit();
+    // The completeness guard on the command path, end to end: the crate's own engine fails no case
+    // this run walks and the replay fails nothing, so the only failure left is the guard's.
+    // `GATE_CASES` narrows the walk to what the test needs.
+    let count = 3;
+    let output = crate::hidden_mode("cli", &["--engine", "crate", "--quiet"])
+        .env("GATE_CASES", count.to_string())
+        .output()
+        .expect("the gate binary");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let (cases, readings) = crate::corpus::size();
+    assert!(
+        stdout.contains(&format!(
+            "FAIL the run decided {count} of {cases} cases and 0 of {readings} readings: a verdict was lost"
+        )),
+        "the guard names what the run did not decide: {stdout}"
+    );
+    assert!(
+        stdout.contains(" 0 failed); 0 readings (") && stdout.contains(" 0 failed); 0 stale;"),
+        "every entry the run walked passed: {stdout}"
+    );
+    assert!(
+        !stdout.contains(crate::harness::NO_CASE_JUDGED),
+        "the run judged cases, so that failure line is not the reason it exited one: {stdout}"
+    );
+    assert!(
+        stdout.contains("0 failed); 0 stale declaration(s)"),
+        "the product-reader replay passed: {stdout}"
+    );
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "a run short of the corpus exits one"
+    );
+}
+
+#[test]
+fn a_case_count_that_means_nothing_is_refused() {
+    let _permit = common::permit();
+    // The knob refuses in one style: an invocation error that names the value, before any case runs.
+    // A value that is not a count must be refused rather than quietly becoming a whole-corpus run.
+    for value in ["abc", "0", "99999"] {
+        let output = crate::hidden_mode("cli", &["--engine", "crate", "--quiet"])
+            .env("GATE_CASES", value)
+            .output()
+            .expect("the gate binary");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("GATE_CASES=") && stderr.contains(value),
+            "the refusal names the value: {stderr}"
+        );
+        assert_eq!(output.status.code(), Some(2), "a bad invocation exits two");
+    }
+}
+
+#[test]
+fn a_permit_cannot_be_taken_twice_on_one_thread() {
+    // The wait would never end, so the second ask is refused with a message: both a second permit and
+    // a run whose initialiser takes one.
+    let _permit = common::permit();
+    let refused = std::panic::catch_unwind(common::permit);
+    assert!(
+        refused.is_err(),
+        "a second permit on one thread is refused, not waited for"
+    );
+    let refused = std::panic::catch_unwind(shared_crate_run);
+    assert!(
+        refused.is_err(),
+        "the shared run is refused while its initialiser's permit is held"
+    );
+}
+
+#[test]
+fn a_case_altered_by_the_engine_fails_its_verdict() {
+    // The break goes through the per-case body the supervised child runs; the supervised walk's own
+    // change detection is `a_no_op_engine_fails_every_verdict`, which walks the whole corpus.
+    let slug = "docx/docx_edit/replace_text".to_string();
+    let harness = Harness::new_with(|_| {
+        Ok((
+            Box::new(TamperingWriter) as Box<dyn Writer>,
+            Box::new(NoOpReader) as Box<dyn Reader>,
+        ))
+    })
+    .expect("a harness root")
+    .with_selection(crate::corpus::Selection::Cases(vec![slug.clone()]));
+    let baseline = Baseline::committed().expect("the baseline is recorded before the gate is used");
+    let run = harness.run();
+    let report = run.report(&baseline);
+    let verdict = report
+        .verdicts
+        .iter()
+        .find(|verdict| verdict.key.slug() == slug)
+        .expect("the case is in the corpus");
+    assert!(
+        !verdict.passed(),
+        "an answer the engine altered must not pass: {:?}",
+        verdict.problems
+    );
+    assert!(
+        verdict
+            .problems
+            .iter()
+            .any(|problem| problem.contains("notes")),
+        "the changed note is named: {:?}",
+        verdict.problems
+    );
+}
+
+#[test]
+fn a_reading_altered_by_the_engine_fails_its_verdict() {
+    let baseline = Baseline::committed().expect("the baseline is recorded before the gate is used");
+    let name = baseline
+        .readings
+        .iter()
+        .find(|(_, transcript)| matches!(&transcript.reading, Reading::Text { .. }))
+        .map(|(name, _)| name.clone())
+        .expect("the record holds a text reading");
+    let harness = Harness::new_with(|_| {
+        Ok((
+            Box::new(NoOpWriter) as Box<dyn Writer>,
+            Box::new(TamperingReader) as Box<dyn Reader>,
+        ))
+    })
+    .expect("a harness root")
+    .with_selection(crate::corpus::Selection::Readings(vec![name.clone()]));
+    let run = harness.run();
+    let report = run.report(&baseline);
+    let verdict = report
+        .readings
+        .iter()
+        .find(|reading| reading.document == name)
+        .expect("the reading was walked");
+    assert!(
+        verdict.unjudged.is_none(),
+        "the altered reading was compared, not skipped: {:?}",
+        verdict.unjudged
+    );
+    assert!(
+        !verdict.passed,
+        "a reading the engine altered must not pass: {:?}",
+        verdict.problems
+    );
+    assert!(
+        verdict
+            .problems
+            .iter()
+            .any(|problem| problem.contains("[\"reading\"][\"text\"]")),
+        "the changed text is named: {:?}",
+        verdict.problems
+    );
+}
+
+#[test]
+fn a_changed_baseline_entry_fails_the_comparison() {
+    let slug = "docx/docx_edit/replace_text".to_string();
+    let run = crate_run(crate::corpus::Selection::Cases(vec![slug.clone()]));
+    let baseline = Baseline::committed().expect("the baseline is recorded before the gate is used");
+    assert!(
+        run.report(&baseline).passed(),
+        "the unchanged record matches the walk"
+    );
+
+    // One recorded note the engine did not write: the same walk against the changed record fails.
+    let mut changed = (*baseline).clone();
+    changed
+        .cases
+        .get_mut(&slug)
+        .expect("the record holds the case")
+        .notes
+        .push("a note the engine did not write".to_string());
+    let report = run.report(&changed);
+    let verdict = report
+        .verdicts
+        .iter()
+        .find(|verdict| verdict.key.slug() == slug)
+        .expect("the case was walked");
+    assert!(
+        !verdict.passed(),
+        "a changed baseline entry must not pass: {:?}",
+        verdict.problems
+    );
 }
 
 /// Everything a run compares on, as one value.
@@ -315,12 +583,31 @@ fn transcripts(run: &Run) -> Value {
     json!({ "cases": cases, "readings": readings })
 }
 
+/// One writer case per (family, operation) pair, by slug: the pair-counting tests need every pair,
+/// not every case.
+fn one_per_pair() -> Vec<String> {
+    let mut seen = BTreeSet::new();
+    crate::corpus::writer_cases()
+        .into_iter()
+        .filter(|case| seen.insert((case.family, case.operation)))
+        .map(|case| case.key().slug())
+        .collect()
+}
+
+/// The first `count` readings, by document name.
+fn reading_names(count: usize) -> Vec<String> {
+    crate::corpus::reader_documents()
+        .into_iter()
+        .take(count)
+        .map(|document| document.name.to_string())
+        .collect()
+}
+
 #[test]
 fn the_readme_states_the_recorded_corpus_size() {
     // The counts in the README's prose are the only place they are written down by hand, so a
     // recorded case or reading without a matching sentence fails here rather than drifting.
-    let baseline = Baseline::load(&Baseline::default_path())
-        .expect("the baseline is recorded before the gate is used");
+    let baseline = Baseline::committed().expect("the baseline is recorded before the gate is used");
     let readme = include_str!("../README.md");
     let stated = format!(
         "{} cases and {} readings",
@@ -336,8 +623,7 @@ fn the_readme_states_the_recorded_corpus_size() {
 #[test]
 fn a_no_op_engine_fails_every_verdict() {
     let _permit = common::permit();
-    let baseline = Baseline::load(&Baseline::default_path())
-        .expect("the baseline is recorded before the gate is used");
+    let baseline = Baseline::committed().expect("the baseline is recorded before the gate is used");
     let harness = Harness::new_with(|_| {
         Ok((
             Box::new(NoOpWriter) as Box<dyn Writer>,
@@ -403,33 +689,12 @@ fn the_engine_matches_the_recorded_baseline() {
     // This is the gate. Every recorded case and reading is replayed against the engine in hand,
     // in a child process of its own, and compared with the baseline by the declared model; a
     // difference is a failure, and the counts are printed so a reader can see what was judged.
-    let _permit = common::permit();
-    let baseline = Baseline::load(&Baseline::default_path())
-        .expect("the baseline is recorded before the gate is used");
-    let harness = Harness::new_with(|_| {
-        Ok((
-            Box::new(CrateWriter) as Box<dyn Writer>,
-            Box::new(CrateReader) as Box<dyn Reader>,
-        ))
-    })
-    .expect("a harness root");
-    let supervision = crate::supervisor::Supervision::with_prefix(
-        crate::supervisor::EngineKind::Crate,
-        std::env::current_exe().expect("the test binary's own path"),
-        crate::mode_prefix("child"),
-    );
-    let supervised = harness
-        .supervise(&baseline, &mut common::NullSink, &supervision)
-        .expect("the run is supervised");
-    assert!(
-        supervised.cut_short.is_none(),
-        "the run was cut short: {}",
-        supervised
-            .cut_short
-            .expect("the run reached its end")
-            .reason()
-    );
-    let report = &supervised.report;
+    // The run is the one `shared_crate_run` makes: the tests that read a report from it must not
+    // each pay for another walk of the corpus.
+    let baseline = Baseline::committed().expect("the baseline is recorded before the gate is used");
+    let run = shared_crate_run();
+    assert!(run.cut_short.is_none(), "the run was not cut short");
+    let report = &run.report(&baseline);
     let mut failures = Vec::new();
     // A verdict that was not judged is neither a pass nor a failure: it is counted apart, as
     // `Report::failed` counts it, and a machine whose faces differ must not read as a failure.
@@ -485,8 +750,7 @@ fn the_product_reader_answers_what_the_record_says() {
     // field it lies in, rather than a silent drift; a declaration the readings no longer bear out
     // is stale and fails too.
     let _permit = common::permit();
-    let baseline = Baseline::load(&Baseline::default_path())
-        .expect("the baseline is recorded before the gate is used");
+    let baseline = Baseline::committed().expect("the baseline is recorded before the gate is used");
     let declared = DeclaredReadings::beside(&Baseline::default_path())
         .expect("the committed declared reading divergences are readable");
     let replay = crate::declared::replay(&baseline, &declared).expect("a harness root");
@@ -519,9 +783,11 @@ fn the_product_reader_answers_what_the_record_says() {
 
 #[test]
 fn two_runs_produce_identical_transcripts() {
-    // Two runs, deliberately at different moments: the transcript must not carry the clock.
+    // Two full walks, deliberately at different moments: the transcript must not carry the clock,
+    // and every entry is compared rather than a sample, because a value that drifts with a run's
+    // state would be caught in exactly the entry the sample left out.
     let first = shared_crate_run();
-    let second = crate_run();
+    let second = crate_run(crate::corpus::Selection::All);
     let left = transcripts(first);
     let right = transcripts(&second);
     assert_eq!(
@@ -612,16 +878,16 @@ fn only_the_runs_own_nonce_is_normalised() {
 
 #[test]
 fn a_reader_error_is_one_failing_reading() {
-    let baseline = Baseline::load(&Baseline::default_path())
-        .expect("the baseline is recorded before the gate is used");
+    let baseline = Baseline::committed().expect("the baseline is recorded before the gate is used");
     let root = Harness::temp_root();
     let harness = Harness::at(root.clone(), Box::new(NoOpWriter), Box::new(FailingReader))
-        .expect("a harness root");
+        .expect("a harness root")
+        .with_selection(crate::corpus::Selection::Readings(reading_names(2)));
     let run = harness.run();
     assert_eq!(
         run.readings.len(),
-        crate::corpus::reader_documents().len(),
-        "every document still produces a reading"
+        2,
+        "both selected readings still produce a verdict"
     );
     let report = run.report(&baseline);
     assert_eq!(report.readings.len(), run.readings.len());
@@ -656,12 +922,13 @@ fn a_writer_error_is_one_case_problem() {
     // was given, which the transcript must carry as the run marker rather than as a path.
     let root = Harness::temp_root();
     let harness = Harness::at(root.clone(), Box::new(FailingWriter), Box::new(NoOpReader))
-        .expect("a harness root");
+        .expect("a harness root")
+        .with_selection(crate::corpus::Selection::first(2));
     let run = harness.run();
     assert_eq!(
         run.outcomes.len(),
-        crate::corpus::writer_cases().len(),
-        "every case still produces an outcome"
+        2,
+        "both selected cases still produce an outcome"
     );
     for outcome in &run.outcomes {
         let problem = outcome
@@ -694,7 +961,8 @@ fn engine_prose_dates_are_normalised() {
         Box::new(DatedWriter),
         Box::new(NoOpReader),
     )
-    .expect("a harness root");
+    .expect("a harness root")
+    .with_selection(crate::corpus::Selection::first(1));
     let run = harness.run();
     assert!(!run.outcomes.is_empty(), "the corpus has cases");
     for outcome in &run.outcomes {
@@ -727,9 +995,10 @@ fn a_panicking_writer_is_one_case_problem() {
         Box::new(PanickingWriter),
         Box::new(NoOpReader),
     )
-    .expect("a harness root");
+    .expect("a harness root")
+    .with_selection(crate::corpus::Selection::first(2));
     let run = harness.run();
-    assert_eq!(run.outcomes.len(), crate::corpus::writer_cases().len());
+    assert_eq!(run.outcomes.len(), 2);
     for outcome in &run.outcomes {
         let problem = outcome
             .problem
@@ -749,11 +1018,11 @@ fn a_panicking_reader_is_one_failed_reading() {
         Box::new(NoOpWriter),
         Box::new(PanickingReader),
     )
-    .expect("a harness root");
+    .expect("a harness root")
+    .with_selection(crate::corpus::Selection::Readings(reading_names(2)));
     let run = harness.run();
-    assert_eq!(run.readings.len(), crate::corpus::reader_documents().len());
-    let report =
-        run.report(&Baseline::load(&Baseline::default_path()).expect("the baseline is recorded"));
+    assert_eq!(run.readings.len(), 2);
+    let report = run.report(&Baseline::committed().expect("the baseline is recorded"));
     for reading in &report.readings {
         assert!(
             reading
@@ -774,8 +1043,10 @@ fn an_output_over_the_read_limit_is_a_case_problem() {
         Box::new(OversizedWriter),
         Box::new(NoOpReader),
     )
-    .expect("a harness root");
+    .expect("a harness root")
+    .with_selection(crate::corpus::Selection::first(2));
     let run = harness.run();
+    assert_eq!(run.outcomes.len(), 2, "both selected cases have an outcome");
     for outcome in &run.outcomes {
         let problem = outcome
             .problem
@@ -798,6 +1069,7 @@ fn a_run_that_spends_its_budget_is_cut_short_and_fails_nothing_it_did_not_reach(
         Box::new(NoOpReader),
     )
     .expect("a harness root")
+    .with_selection(crate::corpus::Selection::first(10))
     .with_budget(budget);
     let run = harness.run();
     assert!(
@@ -813,10 +1085,7 @@ fn a_run_that_spends_its_budget_is_cut_short_and_fails_nothing_it_did_not_reach(
         !run.outcomes.is_empty(),
         "the run kept every verdict it reached"
     );
-    assert!(
-        run.outcomes.len() < crate::corpus::writer_cases().len(),
-        "the run stopped before the end"
-    );
+    assert!(run.outcomes.len() < 10, "the run stopped before the end");
     assert!(
         run.outcomes.iter().all(|outcome| !outcome
             .problem
@@ -866,13 +1135,14 @@ fn a_hung_reading_does_not_take_the_later_ones_with_it() {
         Box::new(HangingReader::default()),
     )
     .expect("a harness root")
+    .with_selection(crate::corpus::Selection::Readings(reading_names(3)))
     .with_read_timeout(Duration::from_millis(100));
     let run = harness.run();
     assert!(
         started.elapsed() < Duration::from_secs(30),
         "the run waited for the hung reading"
     );
-    assert_eq!(run.readings.len(), crate::corpus::reader_documents().len());
+    assert_eq!(run.readings.len(), 3);
     for reading in &run.readings[..2] {
         assert!(
             reading
@@ -949,8 +1219,8 @@ fn a_stale_baseline_reading_is_reported() {
     // The corpus and the baseline must describe the same documents: an orphaned baseline reading
     // is a stale reference, not something to ignore. Every verdict and reading matches here, so
     // the stale entry is the only failure.
-    let mut baseline = Baseline::load(&Baseline::default_path())
-        .expect("the baseline is recorded before the gate is used");
+    let mut baseline =
+        (*Baseline::committed().expect("the baseline is recorded before the gate is used")).clone();
     let ghost = baseline
         .readings
         .values()
@@ -976,8 +1246,8 @@ fn a_stale_baseline_reading_is_reported() {
 fn a_differing_identity_is_printed_as_a_note_and_is_not_a_verdict_failure() {
     // The crate engine's own run against a baseline whose writer identity was moved: the transcripts
     // still match, so the aggregate passes and the difference is provenance rather than a verdict.
-    let mut baseline = Baseline::load(&Baseline::default_path())
-        .expect("the baseline is recorded before the gate is used");
+    let mut baseline =
+        (*Baseline::committed().expect("the baseline is recorded before the gate is used")).clone();
     baseline.writer.build = "another build".to_string();
     let run = shared_crate_run();
     assert!(
@@ -1017,8 +1287,8 @@ fn a_case_that_draws_with_the_machine_s_faces_is_not_compared_under_another_set(
     // nor a failure, with the reason — and every other case judged. A baseline whose set is this
     // machine's judges that case too, whatever its transcript then turns out to be.
     let run = shared_crate_run();
-    let mut baseline = Baseline::load(&Baseline::default_path())
-        .expect("the baseline is recorded before the gate is used");
+    let mut baseline =
+        (*Baseline::committed().expect("the baseline is recorded before the gate is used")).clone();
     baseline.faces = "another machine's set".to_string();
     let report = run.report(&baseline);
     let verdict = |slug: &str| {
@@ -1273,7 +1543,8 @@ fn the_harness_leaves_nothing_behind() {
     let root = Harness::temp_root();
     {
         let harness = Harness::at(root.clone(), Box::new(NoOpWriter), Box::new(NoOpReader))
-            .expect("a harness root");
+            .expect("a harness root")
+            .with_selection(crate::corpus::Selection::first(1));
         harness.run();
         assert!(
             root.is_dir(),
@@ -1291,8 +1562,7 @@ fn the_baseline_names_the_engine_that_produced_it() {
     // The baseline is recorded from the engine's own writer and reader, so both roles name the one
     // engine and its one build digest. Neither has a runtime: the engine is a compiled crate, not a
     // script host.
-    let baseline = Baseline::load(&Baseline::default_path())
-        .expect("the baseline is recorded before the gate is used");
+    let baseline = Baseline::committed().expect("the baseline is recorded before the gate is used");
     assert_eq!(baseline.writer.engine, "document-engine");
     assert_eq!(baseline.reader.engine, "document-engine");
     assert_eq!(
@@ -1446,7 +1716,7 @@ fn a_writer_that_implements_nothing_judges_nothing() {
         Box::new(ReferenceReader),
     )
     .expect("a harness root");
-    let baseline = Baseline::load(&Baseline::default_path()).expect("the baseline is recorded");
+    let baseline = Baseline::committed().expect("the baseline is recorded");
     let mut supervision = crate::supervisor::Supervision::with_prefix(
         crate::supervisor::EngineKind::Helper,
         std::env::current_exe().expect("the test binary's own path"),
@@ -1519,10 +1789,10 @@ fn the_report_counts_cases_per_pair() {
         Box::new(CoverageWriter(Coverage::NotCarriedOut)),
         Box::new(NoOpReader),
     )
-    .expect("a harness root");
+    .expect("a harness root")
+    .with_selection(crate::corpus::Selection::Cases(one_per_pair()));
     let run = harness.run();
-    let report =
-        run.report(&Baseline::load(&Baseline::default_path()).expect("the baseline is recorded"));
+    let report = run.report(&Baseline::committed().expect("the baseline is recorded"));
     let pairs = report.pairs();
     assert_eq!(
         pairs.iter().map(|pair| pair.unjudged).sum::<usize>(),
@@ -1553,10 +1823,10 @@ fn a_pair_the_engine_does_not_accept_fails_rather_than_skipping() {
         Box::new(CoverageWriter(Coverage::Unaccepted)),
         Box::new(NoOpReader),
     )
-    .expect("a harness root");
+    .expect("a harness root")
+    .with_selection(crate::corpus::Selection::Cases(one_per_pair()));
     let run = harness.run();
-    let report =
-        run.report(&Baseline::load(&Baseline::default_path()).expect("the baseline is recorded"));
+    let report = run.report(&Baseline::committed().expect("the baseline is recorded"));
     assert_eq!(report.unjudged(), 0, "no case is skipped");
     assert_eq!(
         report.failed(),
@@ -1599,20 +1869,21 @@ fn a_hung_writer_costs_one_case_and_the_run_continues() {
         Box::new(NoOpReader),
     )
     .expect("a harness root")
+    .with_selection(crate::corpus::Selection::first(5))
     // Well under the hung writer's own wait, and far enough above a case's real cost that CPU
     // contention cannot make a case that answers at once look like the one that hung.
     .with_write_timeout(Duration::from_secs(2));
     let run = harness.run();
     // The assertion is that the run does not wait for the hung writer, not a tight timing check:
-    // the run drives every corpus case, so CPU contention can stretch it well past a few seconds.
+    // the five cases and the machine's load can stretch it past a few seconds.
     assert!(
         started.elapsed() < Duration::from_secs(30),
         "the run waited for the hung writer"
     );
     assert_eq!(
         run.outcomes.len(),
-        crate::corpus::writer_cases().len(),
-        "every case still has an outcome"
+        5,
+        "every selected case still has an outcome"
     );
     let timed_out: Vec<usize> = run
         .outcomes
@@ -1641,10 +1912,12 @@ fn an_engine_that_rewrites_its_input_fails_the_case_naming_it() {
         Box::new(RewritingWriter),
         Box::new(NoOpReader),
     )
-    .expect("a harness root");
+    .expect("a harness root")
+    .with_selection(crate::corpus::Selection::Cases(vec![
+        "docx/docx_edit/replace_text".to_string(),
+    ]));
     let run = harness.run();
-    let report =
-        run.report(&Baseline::load(&Baseline::default_path()).expect("the baseline is recorded"));
+    let report = run.report(&Baseline::committed().expect("the baseline is recorded"));
     let verdict = report
         .verdicts
         .iter()
@@ -1667,10 +1940,12 @@ fn an_engine_that_refuses_and_leaves_a_file_behind_fails_the_case_naming_it() {
         Box::new(LitteringWriter),
         Box::new(NoOpReader),
     )
-    .expect("a harness root");
+    .expect("a harness root")
+    .with_selection(crate::corpus::Selection::Cases(vec![
+        "docx/docx_edit/replace_text".to_string(),
+    ]));
     let run = harness.run();
-    let report =
-        run.report(&Baseline::load(&Baseline::default_path()).expect("the baseline is recorded"));
+    let report = run.report(&Baseline::committed().expect("the baseline is recorded"));
     assert!(
         report.verdicts.iter().any(|verdict| verdict
             .problems
@@ -1704,7 +1979,7 @@ fn a_discriminated_key_has_its_own_slug_and_both_appear_in_a_report() {
         readings: Vec::new(),
         cut_short: None,
     };
-    let baseline = Baseline::load(&Baseline::default_path()).expect("the baseline is recorded");
+    let baseline = Baseline::committed().expect("the baseline is recorded");
     let report = run.report(&baseline);
     let slugs: Vec<String> = report
         .verdicts

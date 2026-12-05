@@ -270,17 +270,24 @@ fn strip_property_parts(path: &Path) -> Result<()> {
 ///
 /// The writer decides which case it delivers; this only collects what the harness made of it.
 fn property_part_problems(writer: Box<dyn Writer>) -> Result<Vec<String>> {
+    // Only the created Word cases: the witness is about a created package's property parts, and
+    // replaying the rest of the corpus would say nothing about it.
+    let cases: Vec<String> = crate::corpus::writer_cases()
+        .into_iter()
+        .filter(|case| case.key().operation == "create" && case.key().family == Family::Docx)
+        .map(|case| case.key().slug())
+        .collect();
     let harness = Harness::new_with(|_| {
         Ok((
             writer,
             Box::new(NoOpReader) as Box<dyn crate::engine::Reader>,
         ))
-    })?;
+    })?
+    .with_selection(crate::corpus::Selection::Cases(cases));
     let run = harness.run();
     Ok(run
         .outcomes
         .iter()
-        .filter(|outcome| outcome.key.operation == "create" && outcome.key.family == Family::Docx)
         .filter_map(|outcome| outcome.problem.clone())
         .collect())
 }

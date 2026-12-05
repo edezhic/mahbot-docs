@@ -83,6 +83,22 @@ pub const ROOT_MARKER: &str = ".document-gate-root";
 /// The prefix every harness root carries: a root is a directory this harness named.
 pub(crate) const ROOT_PREFIX: &str = "document-gate-";
 
+/// How many case children one run may have in flight: six, or the machine's core count when lower.
+///
+/// Six because the per-case ceiling is 2048 MiB, so six runaways are 12 GiB — the worst case a
+/// machine running the suite must be able to carry, while the corpus itself runs far below it.
+pub(crate) const MAX_JOBS: usize = 6;
+
+/// How many case children this process may have in flight, read once.
+pub(crate) fn jobs() -> usize {
+    static JOBS: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *JOBS.get_or_init(|| {
+        std::thread::available_parallelism()
+            .map_or(1, std::num::NonZeroUsize::get)
+            .min(MAX_JOBS)
+    })
+}
+
 /// The bounds a supervised case runs under.
 #[derive(Clone, Debug)]
 pub struct Bounds {

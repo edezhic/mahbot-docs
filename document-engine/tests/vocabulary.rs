@@ -17,6 +17,10 @@
 //! whose quantity is the bound's is the bound restated. That rule matches words rather than
 //! meanings, so it has a blind spot of its own, stated beside [`names_the_same_quantity`].
 
+#[expect(
+    dead_code,
+    reason = "the shared helper module is larger than this target's use of it"
+)]
 mod common;
 
 use document_engine::vocabulary::{Producer, vocabulary};
@@ -2746,25 +2750,6 @@ fn the_stand_alone_scan_catches_a_planted_reference() {
     assert!(
         prose.is_empty(),
         "a sentence is prose, not a reference: {prose:?}"
-    );
-}
-
-#[test]
-fn the_crate_stands_alone() {
-    let crate_root = root().canonicalize().expect("the crate root");
-    let (found, named) = common::scan_sources(&crate_root.join("src"), common::Scan::Source);
-    assert!(
-        found.is_empty(),
-        "the crate must not reference product sources or a runtime:\n{}",
-        found.join("\n")
-    );
-    // The manifest half of this claim is `tests/standalone.rs`'s: it resolves the paths the copy's
-    // manifest names, which is a statement about the copy rather than about this tree.
-    let outside = common::reaching_outside(&crate_root, &named);
-    assert!(
-        outside.is_empty(),
-        "the crate must not reach outside itself:\n{}",
-        outside.join("\n")
     );
 }
 

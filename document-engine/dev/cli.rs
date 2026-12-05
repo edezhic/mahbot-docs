@@ -1,10 +1,10 @@
 //! The gate, as a command: run the corpus against an engine, compare with the recorded baseline,
 //! and report every verdict. Exits non-zero when anything fails.
 //!
-//! Exit codes: `0` the run passed; `1` a verdict, a replay reading or a stale declaration failed;
-//! `2` the invocation or the harness is wrong; `3` the run was cut short — by a signal or by its own
-//! budget. A cut-short run prints no aggregate summary, so it can never read as a short,
-//! complete run.
+//! Exit codes: `0` the run passed; `1` a verdict, a replay reading or a stale declaration failed,
+//! or the run decided fewer entries than the corpus holds; `2` the invocation or the harness is
+//! wrong; `3` the run was cut short — by a signal or by its own budget. A cut-short run prints no
+//! aggregate summary, so it can never read as a short, complete run.
 //!
 //! The gate is supervised: one child process per case, of the same test binary in its hidden child
 //! mode. A case that exhausts memory, writes without limit or hangs costs that case, and every
@@ -14,7 +14,7 @@ use crate::baseline::Baseline;
 use crate::declared::DeclaredReadings;
 use crate::engine::{Reader, Writer};
 use crate::harness::{
-    Harness, Judgement, NO_CASE_JUDGED, PairReport, ReadingVerdict, Verdict, VerdictSink,
+    Harness, Judgement, NO_CASE_JUDGED, PairReport, ReadingVerdict, Report, Verdict, VerdictSink,
     run_invocation,
 };
 use crate::modes::{err, out, value};
@@ -69,9 +69,11 @@ beside the record (`dev/baseline/declared-readings.json` for the committed one);
 negative control. A (operation, family) pair the writer has not landed yet is reported as SKIP, as
 is a case that draws with the machine's faces and a reading whose page picture was drawn with them,
 when the baseline was recorded under another face set; the summary counts judged, unjudged and
-failed cases per pair and readings in all three. Exit codes: 0 pass, 1 a verdict, a replay
-reading or a stale declaration failed, 2 bad invocation, 3 cut short (by a signal or by the run's
-budget). `--engine helper:<path>` is for the harness's own tests.";
+failed cases per pair and readings in all three. Exit codes: 0 pass, 1 a verdict, a replay reading
+or a stale declaration failed, or the run decided fewer entries than the corpus holds, 2 bad
+invocation, 3 cut short (by a signal or by the run's budget). `--engine helper:<path>` is for the
+harness's own tests, and so is `GATE_CASES=<n>`, which narrows the walk to the corpus's first n
+cases: a narrowed run always fails, and a count the corpus does not hold is a bad invocation.";
 
 pub fn run(args: &[String]) -> i32 {
     // The hidden child mode is selected before the ordinary argument loop, which rejects unknown
@@ -131,8 +133,37 @@ fn engines(kind: EngineKind) -> anyhow::Result<(Box<dyn Writer>, Box<dyn Reader>
     })
 }
 
+/// The entries this run walks: the whole corpus, or — when `GATE_CASES` names a count — its first
+/// cases. A test narrows the walk to witness the completeness guard through this binary, and a
+/// narrowed walk always fails the run, so the knob can only make the gate refuse. A value that is
+/// not a count is named and refused, because a run that quietly became a whole-corpus run would be
+/// a different run from the one that was asked for.
+fn selection() -> anyhow::Result<crate::corpus::Selection> {
+    match std::env::var("GATE_CASES") {
+        Ok(text) => {
+            let count = text
+                .trim()
+                .parse()
+                .map_err(|_| anyhow::anyhow!("GATE_CASES={text:?} is not a case count"))?;
+            let (cases, _) = crate::corpus::size();
+            if count == 0 {
+                anyhow::bail!("GATE_CASES=0 selects no case");
+            }
+            if count > cases {
+                anyhow::bail!("GATE_CASES={count} is more than the {cases} cases the corpus holds");
+            }
+            Ok(crate::corpus::Selection::first(count))
+        }
+        Err(std::env::VarError::NotPresent) => Ok(crate::corpus::Selection::All),
+        Err(error) => Err(error.into()),
+    }
+}
+
 /// The gate's own engine and the executable a case's child runs.
 fn run_gate(options: &Options) -> anyhow::Result<i32> {
+    // The walk is chosen before the baseline is parsed: a bad `GATE_CASES` is an invocation error,
+    // and it must not cost a 37 MB parse to discover.
+    let selection = selection()?;
     let baseline = Baseline::load(&options.baseline)?;
     // The identity is provenance now, not a verdict: the engine in hand may be a different build
     // from the one the baseline records, and that is a note a person reads rather than a failure.
@@ -144,7 +175,7 @@ fn run_gate(options: &Options) -> anyhow::Result<i32> {
             None => anyhow::bail!("unknown engine {other:?}: use crate, noop or helper:<path>"),
         },
     };
-    let harness = Harness::new_with(|_| engines(kind))?;
+    let harness = Harness::new_with(|_| engines(kind))?.with_selection(selection);
     // Read and check the declarations before the corpus runs: a malformed file is an invocation
     // error, and it must not cost a full run to discover.
     let declared = if kind == EngineKind::Crate {
@@ -217,6 +248,13 @@ fn run_gate(options: &Options) -> anyhow::Result<i32> {
         return Ok(3);
     }
     let report = &supervised.report;
+    // A full run decides one verdict per corpus entry. One missing means a verdict was lost, and a
+    // pass that omitted it would be a pass the run did not earn: the guard prints it, and the exit
+    // condition reads the same answer.
+    let lost = lost_verdicts(report);
+    if let Some(line) = &lost {
+        out(line);
+    }
     for stale in &report.stale {
         out(&format!(
             "FAIL stale baseline entry {stale}: the corpus no longer holds it"
@@ -279,11 +317,25 @@ fn run_gate(options: &Options) -> anyhow::Result<i32> {
         out(&replay.summary());
     }
     let replay_passed = replay.as_ref().is_none_or(crate::declared::Replay::passed);
-    Ok(if report.passed() && replay_passed {
+    Ok(if report.passed() && replay_passed && lost.is_none() {
         0
     } else {
         1
     })
+}
+
+/// The line the gate prints when a run decided fewer entries than the corpus holds, and `None` when
+/// it decided them all: the guard that keeps a lost verdict from reading as a pass.
+fn lost_verdicts(report: &Report) -> Option<String> {
+    if report.full() {
+        return None;
+    }
+    let (cases, readings) = crate::corpus::size();
+    Some(format!(
+        "FAIL the run decided {} of {cases} cases and {} of {readings} readings: a verdict was lost",
+        report.verdicts.len(),
+        report.readings.len(),
+    ))
 }
 
 fn current_exe() -> anyhow::Result<PathBuf> {

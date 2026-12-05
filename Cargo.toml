@@ -4,6 +4,24 @@ members = ["document-engine"]
 # The product-touchpoint copies are reference material, not packages of this workspace.
 exclude = ["product-touchpoints"]
 
+# The test build is optimised, and that is a deliberate trade rather than a convenience. A debug
+# build spends most of a test run inside the engine's own hashing, parsing and encoding — the face
+# set's digest alone reads about 600 MB in each process that asks for it — and the same work runs
+# four to twelve times faster at `opt-level = 2`. Debug assertions stay on: tests rely on them, and
+# `cargo test --release` is not the same build. `[profile.test]` inherits `dev`, so this one block
+# covers the library both as a dependency of the integration targets and as a test target of its
+# own, and the two share one set of artefacts rather than fingerprinting a second copy. Debug
+# information is line tables for the crate and none for its dependencies, because a test binary is
+# linked many times in one run and full dependency debug info is most of its size. Compile time is
+# the price: a cold build stays under five minutes and a rebuild with no source change under one,
+# and `dev/README.md` states both.
+[profile.dev]
+opt-level = 2
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 [workspace.package]
 # The declared minimum, inherited by the members. It is not the pin: a minimum forbids an older
 # compiler and permits a newer one, and the pin is `rust-toolchain.toml`. The engine's minimum is

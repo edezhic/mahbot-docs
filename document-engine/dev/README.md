@@ -35,11 +35,33 @@ stands for `cargo test -p document-engine --test gate -- --ignored --exact cli -
 
 ```
 cargo test -p document-engine --test gate      # the gate: the crate's writer and reader against the baseline
-cargo test -p document-engine                   # every test, including the gate and the model's self-tests
+cargo test -p document-engine                   # every ordinary test: the crate's, the gate's and the oracle's
+                                                # (the isolated copy is on demand, below)
 DOCUMENT_ENGINE_RECORD=1 \
 cargo test -p document-engine --test gate -- --ignored --exact record_baseline
                                                 # deliberately re-record the baseline, printing the diff
+cargo test -p document-engine --test standalone -- --ignored --exact \
+    the_crate_builds_and_tests_with_no_product_sources_present
+                                                # the isolated copy; run it on demand, see below
 ```
+
+The ordinary run is `cargo test -p document-engine`; it is optimised rather than a plain debug build
+(the workspace's `[profile.dev]` sets `opt-level = 2` and keeps debug assertions on), because the
+same hashing, parsing and encoding is four to twelve times faster and the face set's digest alone
+reads about 600 MB in each process that asks for it. A full run takes a couple of minutes on this
+machine, with compilation measured separately: a cold build is under five minutes and a rebuild with
+no source change under one. The gate walks its corpus with several cases in flight (the table's own
+number, below) and each still runs in a child of its own.
+
+The isolated copy is the one check that does not run by default. It builds and tests the crate in a
+temporary copy that holds only the crate's files, and it is the only check that proves a module that
+was not copied, a dependency that resolves to a path, or a test that reaches for a product fixture
+fails to compile rather than to scan. Run it before a change to the producing or the reading
+behaviour, to packaging, to the module layout, to the dependencies or to an embedded asset is
+considered finished: those are exactly what it uniquely proves. The ordinary run keeps the fast half
+of the same check — `tests/standalone.rs::the_crate_stands_alone` resolves every manifest path and
+every `include!` path and fails on one that lands outside the crate or names the product tree — so a
+packaging change that breaks the copy is named in the ordinary run as well.
 
 The hidden modes — `cli`, `child`, `helper_child`, `record_baseline` — are `#[ignore]`d tests of
 that one binary, so `--exact` is not optional: a bare `--ignored` (or `--include-ignored`) reaches
@@ -71,9 +93,17 @@ whose faces differ. It is a report, not a gate.
 The harness needs no external runtime: it drives the crate's own writer and reader, and the
 product's reader sources compiled in. A pass — 868 cases and 99 readings — is bounded by the run
 budget below, a backstop rather than a target; a crate run makes two passes, the engine's own and the
-product-reader replay's, each with its own budget. The whole test suite runs the corpus several times
-(once per determinism check, once for the gate test, once per bound test), so it is much slower than
-a single pass.
+product-reader replay's, each with its own budget. The suite walks the whole corpus with the crate's
+engine twice — the gate test's run, which the tests that read its report share, and the determinism
+test's second run, which must answer the same transcripts at a later moment — and the no-op
+control's walks cost the supervision rather than the engine's work: a do-nothing engine still gets a
+child and its fixtures for every case, and only the work inside the case is skipped. Every other
+test walks only what it observes: a supervision test that watches what happens to one case runs that
+case alone rather than replaying the rest of the corpus, while a test that drives the gate as a
+command walks what the command walks — the whole corpus, or, for the one test that witnesses the
+completeness guard, the first cases `GATE_CASES` names, which the guard then refuses. A subset run
+reports no staleness, because the entries it did not walk say nothing about the corpus; the full walk
+still checks staleness in both directions.
 
 The baseline is a record of the engine's own writer and reader: a behaviour change is accepted by
 re-recording and reviewing the difference, not by matching another implementation. `record_baseline`
@@ -110,11 +140,14 @@ to prove the gate rejects it: a case passes only if its transcript matches the b
 declared effect happened, and a no-op satisfies neither. `gate --engine crate` (the default) pairs
 the engine crate's own writer and reader; an (operation, family) pair the crate's writer has not
 landed yet is shown as `SKIP`, not failed, and a run that judged no case at all is not a pass.
-`--engine helper:<path>` is for the harness's own tests only. The engine's identity is printed beside
-every run and recorded in the baseline; a difference is a `note`, never a `FAIL`. The face set is
-printed beside it, and a difference there is not a verdict either: the cases that draw with the
-machine's faces, and the readings whose page picture was drawn with them, are reported as not
-compared.
+`--engine helper:<path>` is for the harness's own tests only. `GATE_CASES=<n>` narrows the walk to
+the corpus's first `n` cases, for the test that witnesses the completeness guard through this binary:
+a narrowed walk always fails the run, so the knob can only make the gate refuse. A value that is not
+a count, or a count the corpus does not hold, is refused in `cli::selection` as an invocation error
+before the walk is built. The engine's identity is printed beside every run and recorded in the
+baseline; a difference is a `note`, never a `FAIL`. The face set is printed beside it, and a
+difference there is not a verdict either: the cases that draw with the machine's faces, and the
+readings whose page picture was drawn with them, are reported as not compared.
 
 ## What is here
 
@@ -140,7 +173,7 @@ compared.
 | `dev/helper.rs` | The harness's helper child: the same protocol, with a runaway (writer or reading), a spike that finishes above a lowered ceiling, a hanging case with an own-group descendant, a path-bearing failure, an oversized transcript, two deaths outside any bound, and the three disk-bound shapes, each selected per case from the environment the supervisor hands the child. The bound and interrupt tests in `dev/tests/supervision.rs` and the gate test that judges nothing use it. |
 | `dev/baseline.rs` | The recorded baseline, with the identity of the engine that produced it. |
 | `dev/transcript.rs` | The normalised transcript: no paths, no nonces, no timings. |
-| `dev/tests/supervision.rs` | The bounds and the containment: a runaway writer and a runaway reading are one failed verdict each (macOS, where the footprint bound is enforced), a case that finishes above the ceiling is failed too, each disk bound names itself and only its target, the directory bound outranks the entry bound when both are tripped, a writer and a reading that outlive the supervisor's own budget name the budget and nothing else, the transcript cap and an unparseable transcript name themselves, and an in-process and a supervised transcript agree. The sweep: a leftover root is reclaimed only when nobody claims it, its owner is dead and the grace passed; a sweep reports exactly what it took; a held claim outranks a probe that reads its owner as dead; a sweep never takes a run's transcript directory, which lives beside its root. The budget: a spent run budget cuts a run short without failing a case it never reached. And each of the interrupt, termination and hang-up signals kills the case's tree and exits three. |
+| `dev/tests/supervision.rs` | The bounds and the containment: a runaway writer and a runaway reading are one failed verdict each (macOS, where the footprint bound is enforced), a case that finishes above the ceiling is failed too, each disk bound names itself and only its target, the directory bound outranks the entry bound when both are tripped, a writer and a reading that outlive the supervisor's own budget name the budget and nothing else, the transcript cap and an unparseable transcript name themselves, and an in-process and a supervised transcript agree. The sweep: a leftover root is reclaimed only when nobody claims it, its owner is dead and the grace passed; a sweep reports exactly what it took; a held claim outranks a probe that reads its owner as dead; a sweep never takes a run's transcript directory, which lives beside its root. The budget: a spent run budget cuts a run short without failing a case it never reached, and a run with more cases than workers never has more children in flight than its stated number. And each of the interrupt, termination and hang-up signals kills the case's tree and exits three. |
 | `dev/tests/engine_contract.rs` | The engine crate's contract, proved from here: its vocabulary is the product reader's data, its result shapes carry every recorded field, its closed operation set holds every corpus operation and edit, the product reader copies are byte-for-byte the product's, and the host's media tables are the product's own. |
 | `dev/tests/coverage.rs` | The corpus's depth: every reading mark is witnessed by a recorded reading or recorded as unproducible with its reason, every mark only the writing half prints is witnessed by a recorded case's answer or recorded unreached with its reason, neither ledger's "not produced" side names a mark a recorded answer really prints, every per-family failure verdict is witnessed, and every corpus document is in the baseline. |
 | `dev/tests/teeth.rs` | The comparison has teeth: a reading or a produced case altered in a field its sample populates — a picture dropped, a note or a loss reworded, an output renamed, a produced file's content changed, a status flipped — fails it, and so does a detection answer changed for one input. |
@@ -885,18 +918,21 @@ not a test.
 The gate runs one child process per case — the same test binary in a hidden `child` mode, selected
 with `--ignored --exact child --` — and the harness's own per-case body inside it: the inputs are built, the engine runs and the output is
 canonicalised in the child. Only the comparison with the recorded baseline and the printing of the
-verdict are the parent's. A case that writes without limit or hangs costs that case, and so does one
+verdict are the parent's. Several cases are in flight at once (the table's own number), and the
+isolation is per case: a case that writes without limit or hangs costs that case, and so does one
 that exhausts memory on a platform that reports physical footprint: its verdict names the bound, and
 every verdict already decided was written and flushed, so a run killed mid-way leaves everything
-judged up to that point. The child is a fresh program image of the same binary, so its footprint is
-its own and not the parent's. The child writes its raw transcript to a directory outside every root
-a sweep considers — it is not named like one, so reclamation cannot take it before the parent reads
-it, and the directory and entry bounds do not count it — and the parent reads it back under a cap.
+judged up to that point — verdicts are printed in the order they finish, not corpus order. The child
+is a fresh program image of the same binary, so its footprint is its own and not the parent's. The
+child writes its raw transcript to a directory outside every root a sweep considers — it is not
+named like one, so reclamation cannot take it before the parent reads it, and the directory and
+entry bounds do not count it — and the parent reads it back under a cap.
 
 The supervisor's bounds are configuration with the defaults stated here, because a bound that cannot
 be set small cannot be tested. A test lowers one bound for one named case through
-`Supervision::override_for`, so the rest of the corpus runs under these defaults and only the target
-can be failed by the lowered limit.
+`Supervision::override_for` and walks that case beside a legitimate neighbour, so the lowered limit
+must fail the target and leave the neighbour alone; the rest of the corpus is not replayed, because
+it says nothing about the bound being observed.
 
 | Bound | Default | Enforced by |
 |---|---|---|
@@ -905,6 +941,7 @@ can be failed by the lowered limit.
 | a case's directory, allocated bytes | 1 GiB | the parent's poller, by killing the tree |
 | a case's directory, entries counted recursively | 256 entries | the parent's poller, by killing the tree |
 | the parent's read of one transcript | 4 MiB | a failed verdict naming the cap |
+| cases in flight | 6 (or the machine's core count, whichever is lower) | the walk's worker count: one worker per case, one child per worker |
 | the poller's interval | 100 ms | — |
 | the grace before a dead owner's root is reclaimed | 60 s | the sweep |
 | one writer case's supervisor budget | 240 s | the supervisor |
@@ -1005,6 +1042,8 @@ run is produced deterministically and no test touches its own process environmen
 | `GATE_HELPER_BIG_FILE` | a case writes one file without limit |
 | `GATE_HELPER_FLOOD_FILES` | a case writes many files without limit |
 | `GATE_HELPER_FLOOD_ENTRIES` | a case writes many empty files inside a subdirectory |
+| `GATE_HELPER_ALIVE` | the directory a case records the instant it started and the instant it finished in, so a test computes how many cases a run had in flight from the record rather than sampling |
+| `GATE_HELPER_SLEEP_MS` | a case holds itself open for the stated milliseconds, so a test can watch a run in flight |
 
 Every other case does ordinary work. The memory, disk, interrupt and gate tests use it, because a sampled
 bound needs a case that lives long enough for the poller to observe it, which an ordinary case that
@@ -1059,13 +1098,14 @@ and the product-reader replay's, and each is bounded by its own budget. A spent 
 short: it prints no aggregate summary, reports the entries it did not reach as absent rather than
 failed, and exits 3, the same cut-short exit a signal produces. A case nobody ran is not a case that
 failed, and a case that is genuinely wrong or over its own bound still fails on its own verdict. The
-budget is checked between entries, so a run that reaches it overshoots by at most one case's own
-bound before it stops: it is a backstop on the run, not a hard ceiling on the case in flight, which
-its own bound decides. The recorder refuses a cut-short run, so a baseline can never be missing an
-entry nobody judged. Inside the budget each case has its own bound: the in-process path runs a writer
-under a 120 s timeout and a reading under one too, and the supervised path gives a writer case 240 s
-(the engine's 120 s, fixture construction and canonicalisation) and a reading 330 s (the two bounded
-engine calls and the fixture and canonicalisation). An engine that hangs on every case or every
+budget is checked before a case is started, so a run that reaches it overshoots by at most the cases
+in flight (the table's number), each of which stops at its own bound: it is a backstop on the run,
+not a hard ceiling on the case in flight, which its own bound decides. The recorder refuses a
+cut-short run, so a baseline can never be missing an entry nobody judged. Inside the budget each case
+has its own bound: the in-process path runs a writer under a 120 s timeout and a reading under one
+too, and the supervised path gives a writer case 240 s (the engine's 120 s, fixture construction and
+canonicalisation) and a reading 330 s (the two bounded engine calls and the fixture and
+canonicalisation). An engine that hangs on every case or every
 document is cut short in bounded time rather than once per call. A case or reading that does not
 finish within its bound is that entry's own problem — a timeout recorded as its outcome — and the
 rest of the corpus still runs; the recorder refuses to bake such a run into the baseline, because a
@@ -1102,11 +1142,21 @@ data-segment limits cannot be set to a useful value here — the process's virtu
 hundreds of gigabytes of shared cache and reservations — and the resident-set limit is an advisory
 hint, not a boundary.
 
-The harness's own tests hold at most two heavy runs in flight at once **per test binary**: each test
-that spawns the gate — and the replay test, which does not — takes one of two permits from
+The harness's own tests hold **one** heavy run in flight at a time per test binary: each test that
+spawns the gate — and the replay test, which does not — takes the permit from
 `dev/tests/common/mod.rs`, so the cap holds under any `cargo test` invocation — from
 `document-engine/` or from the workspace root — and an operator's `RUST_TEST_THREADS` is left alone.
-`cargo test` runs the test binaries one after another, so a suite run holds at most two; two
-concurrent `cargo test` invocations hold two each. The cap is in the tests because supervision
-multiplies process spawning and several tests spawn the whole gate, while the crate's own suite is not
-throttled.
+`cargo test` runs the test binaries one after another, so a suite run carries one heavy run at a
+time. The cap is in the tests because supervision multiplies process spawning and several tests
+spawn the whole gate, while the crate's own suite is not throttled.
+
+Cases in flight are the walk's own: one worker per case in flight (the table's number), each running
+one child at a time, and the tests' one-run permit means a spawned gate never overlaps another
+supervised run in the same suite. So a suite run carries one run's number of case children, not a
+run's workers multiplied by the number of runs; two concurrent `cargo test` invocations are two
+operators' runs, each carrying its own. A case is decided only by its own child's answer: a child
+that cannot start or is killed by a bound is that case's verdict, and a case the run never started
+produces no verdict — under memory pressure a legitimate case may fail or the run may take longer,
+but no case is ever counted as passed without having been checked. The permit bounds the whole run
+rather than its children, because a run also builds its fixtures and keeps its report; the walk's
+worker count is what bounds the children.

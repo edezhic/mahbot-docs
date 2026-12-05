@@ -121,17 +121,19 @@ compile them and the crate's isolated copy leaves them out; they are never binar
 never reaches them, and their dependencies are dev-dependencies.
 
 The **gate** judges the engine against what was recorded last time. It runs a corpus generated in
-code — 868 writer cases and 99 readings — in a child process of its own per entry, the product-reader
-replay beside it being the one pass that runs in process, compares each transcript with
-`dev/baseline/baseline.json` by a declared canonical model per format, and checks each case's declared
-effect. It used to judge the engine against the JavaScript kit; the kit retired, so "correct" now
-means "agrees with the record", and a behaviour change is accepted by re-recording and reviewing the
-difference rather than by agreeing with another implementation. That is a deliberate trade: the gate
-detects *change*, not divergence from an outside implementation, and a green gate is not a statement
-of correctness. The product's own reader sources stay as byte-for-byte copies under
-`dev/reference_sources/`, compiled there, and the gate command's crate run and one test replay the
-recorded readings through them, so the engine is still held to reading as the product does, apart
-from the differences `dev/baseline/declared-readings.json` declares — each with its document, the
+code — 868 writer cases and 99 readings — in a child process of its own per entry, several in flight
+at once, the product-reader replay beside it being the one pass that runs in process; it compares
+each transcript with `dev/baseline/baseline.json` by a declared canonical model per format, and
+checks each case's declared effect. A test that observes what supervision does to one case walks
+that case alone rather than replaying the corpus, and a subset walk reports no staleness. It used to
+judge the engine against the JavaScript kit; the kit retired, so "correct" now means "agrees with
+the record", and a behaviour change is accepted by re-recording and reviewing the difference rather
+than by agreeing with another implementation. That is a deliberate trade: the gate detects *change*,
+not divergence from an outside implementation, and a green gate is not a statement of correctness.
+The product's own reader sources stay as byte-for-byte copies under `dev/reference_sources/`,
+compiled there, and the gate command's crate run and one test replay the recorded readings through
+them, so the engine is still held to reading as the product does, apart from the differences
+`dev/baseline/declared-readings.json` declares — each with its document, the
 fields it lies in and its reason — and a declaration the readings no longer bear out fails the run
 as stale. Nine readings are declared: one whose page tree states a page inline beside a reference,
 one whose page states two columns row by row and draws a line twice in the same place — the engine
@@ -343,10 +345,11 @@ action's refusals and its notes, a page-render refusal and the panic fallback �
 unreached with its reason.
 
 The document builders live in the crate's `test_support`, the one home shared by the crate's tests
-and the gate. `tests/standalone.rs` builds and tests the crate in a temporary copy with no
-product sources present, after resolving every path the copy's manifest names — and every
-`include!` path its sources spell — and failing on one that lands outside the copy.
-`document-engine/VOCABULARY.md` states the vocabulary's boundary, who
+and the gate. `tests/standalone.rs` holds the standing-alone check in two halves: the ordinary run
+resolves every path the crate's manifest names — and every `include!` path its sources spell — and
+fails on one that lands outside the crate, and the isolated build, run on demand, builds and tests
+the crate in a temporary copy with no product sources present, taking the workspace's `[profile]`
+tables with it. `document-engine/VOCABULARY.md` states the vocabulary's boundary, who
 enforces each bound, and the restatement scan's reviewed lists and blind spots, and
 `document-engine/PARSER.md` enumerates the retired kit's PDF library's parser tolerance, one shape
 per entry, with what each side does about it.

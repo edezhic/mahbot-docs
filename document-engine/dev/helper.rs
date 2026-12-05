@@ -32,6 +32,21 @@ pub fn run(args: &[String]) -> i32 {
     let transcript = invocation.transcript.clone();
     let corrupt =
         std::env::var("GATE_HELPER_BAD_TRANSCRIPT").ok().as_deref() == Some(target.as_str());
+    // A test that watches how many cases a run has in flight: the child records the instants it
+    // started and finished in `GATE_HELPER_ALIVE`, so the test computes the overlap from the record
+    // rather than sampling, and it holds itself open for `GATE_HELPER_SLEEP_MS`.
+    let started = now();
+    let alive = std::env::var_os("GATE_HELPER_ALIVE").map(|dir| {
+        let path = Path::new(&dir).join(target.replace('/', "-"));
+        let _ = std::fs::write(&path, format!("{started} "));
+        path
+    });
+    if let Some(ms) = std::env::var("GATE_HELPER_SLEEP_MS")
+        .ok()
+        .and_then(|value| value.parse().ok())
+    {
+        std::thread::sleep(Duration::from_millis(ms));
+    }
     let helper = Helper { target };
     // The gate test for an engine that has landed nothing needs the real product reader; the
     // writer stays the ordinary helper's, because the parent classifies every writer case as
@@ -51,6 +66,9 @@ pub fn run(args: &[String]) -> i32 {
             2
         }
     };
+    if let Some(path) = alive {
+        let _ = std::fs::write(path, format!("{started} {}", now()));
+    }
     // The transcript is written by the run; this behaviour makes it unparseable afterwards, so the
     // parent's "does not parse" branch is proved.
     if code == 0 && corrupt {
@@ -145,6 +163,14 @@ impl Reader for Helper {
     fn detect(&self, _input: &Path, _file_name: &str) -> anyhow::Result<Kind> {
         Ok(Kind::Unsupported)
     }
+}
+
+/// The instant a case's record is stamped with: the wall clock, so a parent can order the spans of
+/// children it started at once.
+fn now() -> u128 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_nanos())
 }
 
 /// Grow without limit, one mebibyte at a time, at roughly two hundred mebibytes a second: slow

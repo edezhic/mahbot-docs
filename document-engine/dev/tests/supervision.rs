@@ -48,10 +48,20 @@ fn small_cases(count: usize) -> Vec<String> {
     panic!("the corpus holds fewer than {count} cases whose fixtures are under 256 KiB");
 }
 
-/// Run the helper over the whole corpus with the documented bounds, one per-case override and one
-/// helper behaviour. The suite's concurrency permit is held for the whole run, so the cap covers the
+/// The target and a second legitimate case whose fixture is far under every lowered bound: a
+/// lowered bound must fail its target and leave the other case alone, which one case cannot show.
+fn target_and_legitimate() -> (String, String) {
+    let small = small_cases(2);
+    (small[0].clone(), small[1].clone())
+}
+
+/// Run the helper over `selection` with the documented bounds, one per-case override and one helper
+/// behaviour. A test that watches one case walks that case (and any legitimate neighbour) alone
+/// rather than replaying the other entries, whose work says nothing about the supervision it is
+/// observing. The suite's concurrency permit is held for the whole run, so the cap covers the
 /// corpus's children.
 fn helper_run(
+    selection: crate::corpus::Selection,
     override_for: Option<(String, Bounds)>,
     env: &[(&str, &str)],
     collect: bool,
@@ -63,8 +73,9 @@ fn helper_run(
             Box::new(HelperProbe) as Box<dyn Reader>,
         ))
     })
-    .expect("a harness root");
-    let baseline = Baseline::load(&Baseline::default_path()).expect("a baseline");
+    .expect("a harness root")
+    .with_selection(selection);
+    let baseline = Baseline::committed().expect("a baseline");
     let mut supervision = Supervision::with_prefix(
         EngineKind::Helper,
         exe(),
@@ -209,6 +220,103 @@ fn the_documented_bounds_are_the_defaults() {
             "the README's `{name}` row should state `{value}` as its default"
         );
     }
+    // Cases in flight are the machine's core count up to a stated maximum, so the row names the
+    // maximum rather than this machine's answer.
+    let stated = row("cases in flight");
+    assert!(
+        stated.starts_with(&crate::supervisor::MAX_JOBS.to_string()),
+        "the README's `cases in flight` row should state `{}` as its maximum: `{stated}`",
+        crate::supervisor::MAX_JOBS
+    );
+}
+
+#[test]
+fn a_run_never_has_more_cases_in_flight_than_its_stated_number() {
+    // The bound is the walk's worker count. Each child records the instants it started and finished,
+    // and the overlap is computed from those records: more cases than workers, so the walk fills its
+    // workers and waits rather than starting everything at once. Nothing depends on a sampler
+    // catching a moment, so a starved machine can neither invent a violation nor hide one.
+    let jobs = crate::supervisor::jobs();
+    let cases = small_cases(2 * jobs + 2);
+    // A temporary directory that removes itself however the test ends, including on a panic.
+    let alive = tempfile::tempdir_in(std::env::temp_dir()).expect("the liveness directory");
+    let supervised = helper_run(
+        crate::corpus::Selection::Cases(cases.clone()),
+        None,
+        &[
+            (
+                "GATE_HELPER_ALIVE",
+                alive.path().to_str().expect("a UTF-8 temp path"),
+            ),
+            ("GATE_HELPER_SLEEP_MS", "400"),
+        ],
+        false,
+    );
+    let spans = spans(alive.path());
+    assert_eq!(spans.len(), cases.len(), "every case recorded its span");
+
+    assert!(supervised.cut_short.is_none(), "the run was cut short");
+    assert_eq!(
+        supervised.report.verdicts.len(),
+        cases.len(),
+        "every case was decided"
+    );
+    let most = most_overlapping(&spans);
+    assert!(
+        most <= jobs,
+        "the run had {most} cases in flight, above its stated {jobs}"
+    );
+    assert!(
+        jobs == 1 || most > 1,
+        "the run never had more than one case in flight, so it did not use the machine"
+    );
+}
+
+/// The spans the case children recorded: the instant each started and the instant it finished. A
+/// record with a blank end is a child that died before it finished, and the panic names that case.
+fn spans(directory: &std::path::Path) -> Vec<(u128, u128)> {
+    std::fs::read_dir(directory)
+        .expect("the liveness directory")
+        .filter_map(Result::ok)
+        .map(|entry| {
+            let case = entry.file_name().to_string_lossy().into_owned();
+            let record = std::fs::read_to_string(entry.path())
+                .unwrap_or_else(|error| panic!("{case}: its record cannot be read: {error}"));
+            let Some((start, end)) = record.split_once(' ') else {
+                panic!("{case}: its record is empty, so the child never wrote it");
+            };
+            let start = start
+                .trim()
+                .parse()
+                .unwrap_or_else(|_| panic!("{case}: its record's start is not an instant"));
+            let end = end
+                .trim()
+                .parse()
+                .unwrap_or_else(|_| panic!("{case}: its record's end is not an instant"));
+            (start, end)
+        })
+        .collect()
+}
+
+/// How many of `spans` were open at once. A start opens one and an end closes one, and an end at the
+/// same instant as a start closes first, so touching spans are not counted as overlapping.
+fn most_overlapping(spans: &[(u128, u128)]) -> usize {
+    let mut events: Vec<(u128, i32)> = spans
+        .iter()
+        .flat_map(|(start, end)| [(*start, 1), (*end, -1)])
+        .collect();
+    events.sort_unstable();
+    let mut live = 0i32;
+    let mut most = 0;
+    for (_, delta) in events {
+        live += delta;
+        // A clock that steps backwards between a child's two stamps would make this negative, so only
+        // a positive count of open spans is converted.
+        if live > 0 {
+            most = most.max(usize::try_from(live).expect("a positive count of open spans"));
+        }
+    }
+    most
 }
 
 #[test]
@@ -251,12 +359,13 @@ fn every_helper_behaviour_is_stated_in_the_readme_and_every_row_has_one() {
 #[cfg(target_os = "macos")]
 #[test]
 fn a_case_that_allocates_without_limit_is_one_failed_verdict() {
-    let slug = small_case();
+    let (slug, legitimate) = target_and_legitimate();
     let bounds = Bounds {
         memory_bytes: 512 * 1024 * 1024,
         ..Bounds::default()
     };
     let supervised = helper_run(
+        crate::corpus::Selection::Cases(vec![slug.clone(), legitimate]),
         Some((slug.clone(), bounds)),
         &[("GATE_HELPER_RUNAWAY", &slug)],
         false,
@@ -265,8 +374,8 @@ fn a_case_that_allocates_without_limit_is_one_failed_verdict() {
     assert!(supervised.cut_short.is_none(), "the run was not cut short");
     assert_eq!(
         report.verdicts.len(),
-        crate::corpus::writer_cases().len(),
-        "every case still produces a verdict"
+        2,
+        "the target and the legitimate case still produce verdicts"
     );
     assert!(
         problem(report, &slug).contains("memory bound"),
@@ -276,6 +385,10 @@ fn a_case_that_allocates_without_limit_is_one_failed_verdict() {
     // The runaway is the only case that should be failed by the memory bound; a legitimate case
     // that happened to be killed by the lowered ceiling would be named here.
     assert_eq!(failures_naming(report, "memory bound"), vec![slug]);
+    assert!(
+        !report.passed(),
+        "a case killed by the memory bound must not read as a pass"
+    );
 }
 
 #[cfg(target_os = "macos")]
@@ -283,11 +396,13 @@ fn a_case_that_allocates_without_limit_is_one_failed_verdict() {
 fn a_reading_that_allocates_without_limit_is_one_failed_verdict() {
     let documents = crate::corpus::reader_documents();
     let name = documents[0].name;
+    let other = documents[1].name;
     let bounds = Bounds {
         memory_bytes: 512 * 1024 * 1024,
         ..Bounds::default()
     };
     let supervised = helper_run(
+        crate::corpus::Selection::Readings(vec![name.to_string(), other.to_string()]),
         Some((name.to_string(), bounds)),
         &[("GATE_HELPER_READING_RUNAWAY", name)],
         false,
@@ -296,13 +411,18 @@ fn a_reading_that_allocates_without_limit_is_one_failed_verdict() {
     assert!(supervised.cut_short.is_none(), "the run was not cut short");
     assert_eq!(
         report.readings.len(),
-        documents.len(),
-        "every reading still produces a verdict"
+        2,
+        "the target and the other reading still produce verdicts"
     );
     assert!(
         reading_problem(report, name).contains("memory bound"),
         "the runaway reading's verdict names the memory bound: {}",
         reading_problem(report, name)
+    );
+    assert!(
+        !reading_problem(report, other).contains("memory bound"),
+        "the runaway costs only its own reading: {}",
+        reading_problem(report, other)
     );
 }
 
@@ -319,6 +439,7 @@ fn a_case_that_finishes_above_the_ceiling_is_failed() {
         ..Bounds::default()
     };
     let supervised = helper_run(
+        crate::corpus::Selection::Cases(vec![slug.clone()]),
         Some((slug.clone(), bounds)),
         &[("GATE_HELPER_SPIKE", &slug)],
         false,
@@ -334,12 +455,13 @@ fn a_case_that_finishes_above_the_ceiling_is_failed() {
 
 #[test]
 fn the_file_size_bound_names_itself() {
-    let slug = small_case();
+    let (slug, legitimate) = target_and_legitimate();
     let bounds = Bounds {
         file_bytes: 8 * 1024 * 1024,
         ..Bounds::default()
     };
     let supervised = helper_run(
+        crate::corpus::Selection::Cases(vec![slug.clone(), legitimate]),
         Some((slug.clone(), bounds)),
         &[("GATE_HELPER_BIG_FILE", &slug)],
         false,
@@ -352,8 +474,8 @@ fn the_file_size_bound_names_itself() {
     );
     assert_eq!(
         report.verdicts.len(),
-        crate::corpus::writer_cases().len(),
-        "every case still produces a verdict"
+        2,
+        "the target and the legitimate case still produce verdicts"
     );
     assert_eq!(
         bound_failures(report),
@@ -366,12 +488,13 @@ fn the_file_size_bound_names_itself() {
 fn the_directory_size_bound_names_itself() {
     // The flood keeps writing past the first poll interval, and the entry bound is left at its
     // default so only the directory-size bound can explain the kill.
-    let slug = small_case();
+    let (slug, legitimate) = target_and_legitimate();
     let bounds = Bounds {
         dir_bytes: 8 * 1024 * 1024,
         ..Bounds::default()
     };
     let supervised = helper_run(
+        crate::corpus::Selection::Cases(vec![slug.clone(), legitimate]),
         Some((slug.clone(), bounds)),
         &[("GATE_HELPER_FLOOD_FILES", &slug)],
         false,
@@ -388,8 +511,8 @@ fn the_directory_size_bound_names_itself() {
     );
     assert_eq!(
         report.verdicts.len(),
-        crate::corpus::writer_cases().len(),
-        "every case still produces a verdict"
+        2,
+        "the target and the legitimate case still produce verdicts"
     );
     assert_eq!(
         bound_failures(report),
@@ -402,13 +525,14 @@ fn the_directory_size_bound_names_itself() {
 fn the_directory_bound_outranks_the_entry_bound() {
     // Both bounds are tripped: the flood writes fast enough that the directory holds more than
     // both bounds at the first sample, and the stated order names the directory-size bound.
-    let slug = small_case();
+    let (slug, legitimate) = target_and_legitimate();
     let bounds = Bounds {
         dir_bytes: 2 * 1024 * 1024,
         dir_entries: 24,
         ..Bounds::default()
     };
     let supervised = helper_run(
+        crate::corpus::Selection::Cases(vec![slug.clone(), legitimate]),
         Some((slug.clone(), bounds)),
         &[("GATE_HELPER_FLOOD_FILES", &slug)],
         false,
@@ -425,8 +549,8 @@ fn the_directory_bound_outranks_the_entry_bound() {
     );
     assert_eq!(
         report.verdicts.len(),
-        crate::corpus::writer_cases().len(),
-        "every case still produces a verdict"
+        2,
+        "the target and the legitimate case still produce verdicts"
     );
     assert_eq!(
         bound_failures(report),
@@ -437,12 +561,13 @@ fn the_directory_bound_outranks_the_entry_bound() {
 
 #[test]
 fn the_entry_count_bound_names_itself() {
-    let slug = small_case();
+    let (slug, legitimate) = target_and_legitimate();
     let bounds = Bounds {
         dir_entries: 32,
         ..Bounds::default()
     };
     let supervised = helper_run(
+        crate::corpus::Selection::Cases(vec![slug.clone(), legitimate]),
         Some((slug.clone(), bounds)),
         &[("GATE_HELPER_FLOOD_ENTRIES", &slug)],
         false,
@@ -455,8 +580,8 @@ fn the_entry_count_bound_names_itself() {
     );
     assert_eq!(
         report.verdicts.len(),
-        crate::corpus::writer_cases().len(),
-        "every case still produces a verdict"
+        2,
+        "the target and the legitimate case still produce verdicts"
     );
     assert_eq!(
         bound_failures(report),
@@ -469,31 +594,37 @@ fn the_entry_count_bound_names_itself() {
 fn a_case_that_outlives_the_supervisor_budget_is_one_failed_verdict() {
     // The hanging helper sleeps inside its own run, so no disk or memory bound explains the kill:
     // the supervisor's own budget is what the verdict names.
-    let slug = small_case();
+    let (slug, legitimate) = target_and_legitimate();
     let bounds = Bounds {
         writer_timeout: Duration::from_secs(1),
         ..Bounds::default()
     };
     let supervised = helper_run(
+        crate::corpus::Selection::Cases(vec![slug.clone(), legitimate.clone()]),
         Some((slug.clone(), bounds)),
         &[("GATE_HELPER_HANG", &slug)],
         false,
     );
     let report = &supervised.report;
     assert!(supervised.cut_short.is_none(), "the run was not cut short");
-    let problem = problem(report, &slug);
+    let naming = problem(report, &slug);
     assert!(
-        problem.contains("did not finish within the supervisor's 1s budget"),
-        "the case that outlived its budget is named by the writer's own 1s budget: {problem}"
+        naming.contains("did not finish within the supervisor's 1s budget"),
+        "the case that outlived its budget is named by the writer's own 1s budget: {naming}"
     );
     assert!(
-        !problem.contains("bound"),
-        "a timeout is named only when no bound explains the case: {problem}"
+        !naming.contains("bound"),
+        "a timeout is named only when no bound explains the case: {naming}"
     );
     assert_eq!(
         report.verdicts.len(),
-        crate::corpus::writer_cases().len(),
-        "every case still produces a verdict"
+        2,
+        "the target and the legitimate case still produce verdicts"
+    );
+    assert!(
+        !problem(report, &legitimate).contains("did not finish"),
+        "the timeout costs only its own case: {}",
+        problem(report, &legitimate)
     );
 }
 
@@ -504,11 +635,13 @@ fn a_reading_that_outlives_the_supervisor_budget_is_one_failed_verdict() {
     // `timeout_for`'s `ChildTarget::Reading` arm chooses.
     let documents = crate::corpus::reader_documents();
     let name = documents[0].name;
+    let other = documents[1].name;
     let bounds = Bounds {
         reading_timeout: Duration::from_secs(1),
         ..Bounds::default()
     };
     let supervised = helper_run(
+        crate::corpus::Selection::Readings(vec![name.to_string(), other.to_string()]),
         Some((name.to_string(), bounds)),
         &[("GATE_HELPER_READING_HANG", name)],
         false,
@@ -526,19 +659,25 @@ fn a_reading_that_outlives_the_supervisor_budget_is_one_failed_verdict() {
     );
     assert_eq!(
         report.readings.len(),
-        documents.len(),
-        "every reading still produces a verdict"
+        2,
+        "the target and the other reading still produce verdicts"
+    );
+    assert!(
+        !reading_problem(report, other).contains("did not finish"),
+        "the timeout costs only its own reading: {}",
+        reading_problem(report, other)
     );
 }
 
 #[test]
 fn a_transcript_over_the_read_cap_is_one_failed_verdict() {
-    let slug = small_case();
+    let (slug, legitimate) = target_and_legitimate();
     let bounds = Bounds {
         transcript_bytes: 4 * 1024,
         ..Bounds::default()
     };
     let supervised = helper_run(
+        crate::corpus::Selection::Cases(vec![slug.clone(), legitimate.clone()]),
         Some((slug.clone(), bounds)),
         &[("GATE_HELPER_BIG_TRANSCRIPT", &slug)],
         false,
@@ -551,8 +690,13 @@ fn a_transcript_over_the_read_cap_is_one_failed_verdict() {
     );
     assert_eq!(
         report.verdicts.len(),
-        crate::corpus::writer_cases().len(),
-        "every case still produces a verdict"
+        2,
+        "the target and the legitimate case still produce verdicts"
+    );
+    assert!(
+        !problem(report, &legitimate).contains("read limit"),
+        "the cap costs only its own case: {}",
+        problem(report, &legitimate)
     );
 }
 
@@ -561,7 +705,12 @@ fn an_unparseable_transcript_is_one_failed_verdict() {
     // The helper writes a real transcript and then makes it unparseable, so the parent's "does not
     // parse" branch is one failed verdict rather than a crash of the run.
     let slug = small_case();
-    let supervised = helper_run(None, &[("GATE_HELPER_BAD_TRANSCRIPT", &slug)], false);
+    let supervised = helper_run(
+        crate::corpus::Selection::Cases(vec![slug.clone()]),
+        None,
+        &[("GATE_HELPER_BAD_TRANSCRIPT", &slug)],
+        false,
+    );
     let report = &supervised.report;
     assert!(supervised.cut_short.is_none(), "the run was not cut short");
     assert!(
@@ -571,8 +720,8 @@ fn an_unparseable_transcript_is_one_failed_verdict() {
     );
     assert_eq!(
         report.verdicts.len(),
-        crate::corpus::writer_cases().len(),
-        "every other case still produces a verdict"
+        1,
+        "the target case still produces a verdict"
     );
 }
 
@@ -603,7 +752,8 @@ fn an_in_process_and_a_supervised_transcript_agree() {
         Box::new(Failing) as Box<dyn Writer>,
         Box::new(HelperProbe) as Box<dyn Reader>,
     )
-    .expect("a harness root");
+    .expect("a harness root")
+    .with_selection(crate::corpus::Selection::Cases(vec![slug.clone()]));
     let in_process = harness
         .run()
         .outcomes
@@ -614,7 +764,13 @@ fn an_in_process_and_a_supervised_transcript_agree() {
         .expect("the case failed");
     // The supervised path: the helper fails with the same words. The normaliser is root-relative,
     // so both transcripts carry `<run>` where the harness's root was.
-    let run = helper_run(None, &[("GATE_HELPER_FAILING", &slug)], true).run;
+    let run = helper_run(
+        crate::corpus::Selection::Cases(vec![slug.clone()]),
+        None,
+        &[("GATE_HELPER_FAILING", &slug)],
+        true,
+    )
+    .run;
     let under_supervision = run
         .expect("collected")
         .outcomes
@@ -635,9 +791,9 @@ fn an_in_process_and_a_supervised_transcript_agree() {
 
 #[test]
 fn a_child_that_dies_outside_any_bound_is_one_failed_verdict() {
-    let cases = crate::corpus::writer_cases();
     let small = small_cases(2);
     let supervised = helper_run(
+        crate::corpus::Selection::Cases(small.clone()),
         None,
         &[
             ("GATE_HELPER_ABORT", &small[0]),
@@ -649,8 +805,8 @@ fn a_child_that_dies_outside_any_bound_is_one_failed_verdict() {
     assert!(supervised.cut_short.is_none(), "the run was not cut short");
     assert_eq!(
         report.verdicts.len(),
-        cases.len(),
-        "every case still produces a verdict"
+        2,
+        "both target cases still produce verdicts"
     );
     assert!(
         problem(report, &small[0]).contains("killed by signal"),
@@ -838,7 +994,7 @@ fn a_supervised_run_that_spends_its_budget_is_cut_short_without_failing_a_case()
     })
     .expect("a harness root")
     .with_budget(Duration::ZERO);
-    let baseline = Baseline::load(&Baseline::default_path()).expect("a baseline");
+    let baseline = Baseline::committed().expect("a baseline");
     let supervision = Supervision::with_prefix(
         EngineKind::Helper,
         exe(),
@@ -933,7 +1089,8 @@ fn interrupt(signal: i32) {
     let _permit = common::permit();
     let cases = crate::corpus::writer_cases();
     assert!(cases.len() > 1, "the corpus holds at least two cases");
-    // One ordinary case before the hanging one, so a verdict line exists before the signal.
+    // The hanging case is the second, so an ordinary case starts beside it: a verdict line exists
+    // before the signal, whichever of the two finishes first.
     let hang = cases[1].key().slug();
     let pidfile = Temp(std::env::temp_dir().join(format!(
         "gate-helper-hang-{}-{:016x}",
@@ -953,9 +1110,12 @@ fn interrupt(signal: i32) {
             .expect("the gate binary"),
     );
     let mut stdout = BufReader::new(child.stdout.take().expect("a pipe"));
-    // The first verdict is the ordinary case before the hanging one.
+    // A verdict line arrives: the ordinary case starts beside the hanging one and decides, whichever
+    // of the two finishes first. The gate computes its identity and the face set's digest before it
+    // starts a child, so the deadline allows for a loaded machine rather than assuming the digest is
+    // free.
     let mut first = String::new();
-    let deadline = Instant::now() + Duration::from_secs(60);
+    let deadline = Instant::now() + Duration::from_secs(120);
     loop {
         first.clear();
         assert!(
@@ -970,7 +1130,7 @@ fn interrupt(signal: i32) {
         }
     }
     // Readiness is observed, not assumed: the hanging case has spawned its own-group descendant.
-    let deadline = Instant::now() + Duration::from_secs(60);
+    let deadline = Instant::now() + Duration::from_secs(120);
     let descendant: i32 = loop {
         if let Ok(text) = std::fs::read_to_string(&pidfile.0)
             && let Ok(pid) = text.trim().parse()

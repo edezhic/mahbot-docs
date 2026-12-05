@@ -166,6 +166,83 @@ pub fn writer_cases() -> Vec<Case> {
     cases::all()
 }
 
+/// How many entries a full walk decides: one verdict per writer case and one per reading. The corpus
+/// is generated in code and fixed for the process, so the answer is computed once.
+#[must_use]
+pub fn size() -> (usize, usize) {
+    static SIZE: std::sync::OnceLock<(usize, usize)> = std::sync::OnceLock::new();
+    *SIZE.get_or_init(|| (writer_cases().len(), reader_documents().len()))
+}
+
+/// Which corpus entries one run walks.
+///
+/// The gate walks [`Selection::All`]. A test that observes what supervision does to one case walks
+/// that case alone: replaying the other entries would spend the run watching them do nothing. A
+/// subset run computes no staleness — the entries it did not walk say nothing about the corpus —
+/// while the full walk still checks staleness in both directions.
+pub enum Selection {
+    /// Every recorded case and reading.
+    All,
+    /// Only the named writer cases, by slug; no readings.
+    Cases(Vec<String>),
+    /// Only the named readings, by document name; no writer cases.
+    Readings(Vec<String>),
+}
+
+impl Selection {
+    /// The corpus's first `count` writer cases, by slug, and no reading.
+    #[must_use]
+    pub fn first(count: usize) -> Self {
+        Self::Cases(
+            writer_cases()
+                .into_iter()
+                .take(count)
+                .map(|case| case.key().slug())
+                .collect(),
+        )
+    }
+
+    /// The writer cases this walk examines, in corpus order.
+    #[must_use]
+    pub fn cases(&self) -> Vec<Case> {
+        let names = match self {
+            Self::All => return writer_cases(),
+            Self::Cases(names) => names,
+            Self::Readings(_) => return Vec::new(),
+        };
+        let selected: Vec<Case> = writer_cases()
+            .into_iter()
+            .filter(|case| names.contains(&case.key().slug()))
+            .collect();
+        assert_eq!(
+            selected.len(),
+            names.len(),
+            "the selection names a writer case the corpus does not hold: {names:?}"
+        );
+        selected
+    }
+
+    /// The readings this walk examines, in corpus order.
+    #[must_use]
+    pub fn documents(&self) -> Vec<Document> {
+        let names = match self {
+            Self::All => return reader_documents(),
+            Self::Readings(names) => names,
+            Self::Cases(_) => return Vec::new(),
+        };
+        let selected: Vec<Document> = reader_documents()
+            .into_iter()
+            .filter(|document| names.iter().any(|name| name.as_str() == document.name))
+            .collect();
+        assert_eq!(
+            selected.len(),
+            names.len(),
+            "the selection names a reading the corpus does not hold: {names:?}"
+        );
+        selected
+    }
+}
+
 /// Every document the product reader is recorded on.
 #[must_use]
 pub fn reader_documents() -> Vec<Document> {

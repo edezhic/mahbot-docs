@@ -20,8 +20,10 @@
 //! is carried by a case per path in `writing::pdf::tests`, each on the harness's two-mebibyte stack;
 //! `graph.rs` states the rule, what guards it and what cannot.
 
-// Not every helper is used here; they are shared with the other test targets.
-#[expect(dead_code, reason = "shared with the crate's other test targets")]
+#[expect(
+    dead_code,
+    reason = "the shared helper module is larger than this target's use of it"
+)]
 mod common;
 
 /// The family's sources, with the test module removed: a test builds its fixtures with the object

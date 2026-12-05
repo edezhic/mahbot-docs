@@ -19,8 +19,9 @@ use std::collections::BTreeMap;
 /// The baseline holds the unaltered sample under the same name, so the comparison sees exactly the
 /// fields `transcript` changed.
 fn compare(transcript: ReadingTranscript) -> crate::harness::ReadingVerdict {
-    let mut baseline = Baseline::load(&Baseline::default_path())
-        .expect("the baseline is recorded: run `DOCUMENT_ENGINE_RECORD=1 cargo test -p document-engine --test gate -- --ignored --exact record_baseline` deliberately");
+    let mut baseline = (*Baseline::committed()
+        .expect("the baseline is recorded: run `DOCUMENT_ENGINE_RECORD=1 cargo test -p document-engine --test gate -- --ignored --exact record_baseline` deliberately"))
+    .clone();
     let recorded = common::reading_sample();
     baseline
         .readings
@@ -180,8 +181,9 @@ fn case_sample() -> CaseTranscript {
 /// The key is one the corpus does not hold, so what is compared is the transcript's own fields: the
 /// declared effects of a real case are not in play here.
 fn compare_case(transcript: CaseTranscript) -> crate::harness::Verdict {
-    let mut baseline = Baseline::load(&Baseline::default_path())
-        .expect("the baseline is recorded: run `DOCUMENT_ENGINE_RECORD=1 cargo test -p document-engine --test gate -- --ignored --exact record_baseline` deliberately");
+    let mut baseline = (*Baseline::committed()
+        .expect("the baseline is recorded: run `DOCUMENT_ENGINE_RECORD=1 cargo test -p document-engine --test gate -- --ignored --exact record_baseline` deliberately"))
+    .clone();
     let key = Key::new(Family::Xlsx, "xlsx_edit", Some("teeth"));
     baseline.cases.insert(key.slug(), case_sample());
     let run = Run {

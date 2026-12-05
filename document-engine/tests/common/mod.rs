@@ -3,6 +3,9 @@
 //!
 //! This module is not a test target: Cargo compiles only the top-level `.rs` files under `tests/`,
 //! so `tests/common/mod.rs` is reached through `mod common;` from a test that needs it.
+//!
+//! Each target compiles the module separately and uses the part it needs, so a helper another target
+//! uses is dead code here; a target that leaves one unused states the expectation on its `mod common;`.
 
 use regex::Regex;
 use std::path::{Component, Path, PathBuf};

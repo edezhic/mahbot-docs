@@ -56,30 +56,67 @@ pub fn strings(value: &Value, out: &mut Vec<String>) {
     }
 }
 
-/// How many supervised runs the harness's own tests may have in flight at once. The cap lives in
-/// the tests rather than in a cargo config, so it holds under any `cargo test` invocation and
-/// leaves an operator's `RUST_TEST_THREADS` alone. Supervision multiplies process spawning and
-/// several tests spawn the whole gate, so this keeps a test run from driving many corpora at once.
-const CONCURRENCY: usize = 2;
+/// How many whole supervised runs the harness's own tests may have in flight at once. The cap lives
+/// in the tests rather than in a cargo config, so it holds under any `cargo test` invocation and
+/// leaves an operator's `RUST_TEST_THREADS` alone. One, because the case children are already
+/// several: a single heavy run at a time means the machine carries one run's number of children, and
+/// a gate invoked as a command is a process of its own with the same number.
+const CONCURRENCY: usize = 1;
 
 static AVAILABLE: Mutex<usize> = Mutex::new(CONCURRENCY);
 static FREED: Condvar = Condvar::new();
 
+thread_local! {
+    /// Whether this thread holds a permit. A second one on the same thread would wait for the first
+    /// forever, and a thread that holds one cannot wait for a run whose initialiser takes one
+    /// either, so [`permit`] refuses rather than hangs.
+    static HELD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether this thread holds one of the suite's permits.
+pub fn held() -> bool {
+    HELD.with(std::cell::Cell::get)
+}
+
 /// Hold one of the suite's concurrency permits for as long as the guard lives. A test that panics
 /// releases it, because the guard's `Drop` runs.
+///
+/// # Panics
+///
+/// If this thread already holds one: the wait would never end.
 pub fn permit() -> Permit {
+    assert!(
+        !held(),
+        "a thread cannot hold two of the suite's permits: the second would wait for the first forever"
+    );
     let mut available = AVAILABLE.lock().unwrap_or_else(|e| e.into_inner());
     while *available == 0 {
         available = FREED.wait(available).unwrap_or_else(|e| e.into_inner());
     }
     *available -= 1;
-    Permit
+    HELD.with(|held| held.set(true));
+    Permit::new()
 }
 
-pub struct Permit;
+/// One of the suite's concurrency permits, held for as long as the guard lives.
+///
+/// A permit belongs to the thread that took it, so it cannot be moved to another one: a drop
+/// elsewhere would release a permit that thread never took.
+pub struct Permit {
+    _thread: std::marker::PhantomData<*const ()>,
+}
+
+impl Permit {
+    fn new() -> Self {
+        Self {
+            _thread: std::marker::PhantomData,
+        }
+    }
+}
 
 impl Drop for Permit {
     fn drop(&mut self) {
+        HELD.with(|held| held.set(false));
         let mut available = AVAILABLE.lock().unwrap_or_else(|e| e.into_inner());
         *available += 1;
         FREED.notify_one();

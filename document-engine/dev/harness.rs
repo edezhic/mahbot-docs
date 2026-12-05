@@ -83,6 +83,9 @@ pub struct Harness {
     /// The claim on the root, held for as long as this harness may still be using it: a concurrent
     /// run's sweep proves the owner alive from it instead of guessing from its identifier.
     claim: Option<supervisor::Claim>,
+    /// Which corpus entries [`Harness::run`] and [`Harness::readings`] walk. The gate's own paths
+    /// walk all of them; a test that observes one case walks that case alone.
+    selection: crate::corpus::Selection,
 }
 
 impl Harness {
@@ -141,6 +144,7 @@ impl Harness {
             read_timeout: READ_TIMEOUT,
             owned: created.owned,
             claim: created.claim,
+            selection: crate::corpus::Selection::All,
         }
     }
 
@@ -174,10 +178,18 @@ impl Harness {
         self
     }
 
-    /// Run every writer case and every reading.
+    /// A harness whose runs walk only `selection`'s entries: [`Harness::run`] and
+    /// [`Harness::readings`] in process, and [`Harness::supervise`] under supervision.
+    #[must_use]
+    pub fn with_selection(mut self, selection: crate::corpus::Selection) -> Self {
+        self.selection = selection;
+        self
+    }
+
+    /// Run the writer cases and readings this harness's selection names.
     pub fn run(&self) -> Run {
         let started = Instant::now();
-        let (outcomes, cut_short) = self.write_every_case(started);
+        let (outcomes, cut_short) = self.write_cases(started);
         let (readings, cut_short) = if cut_short.is_none() {
             self.readings_since(started)
         } else {
@@ -192,26 +204,26 @@ impl Harness {
         }
     }
 
-    /// Run every writer case, and no reading.
-    fn write_every_case(&self, started: Instant) -> (Vec<CaseOutcome>, Option<CutShort>) {
+    /// Run the writer cases this harness's selection names, and no reading.
+    fn write_cases(&self, started: Instant) -> (Vec<CaseOutcome>, Option<CutShort>) {
         // The sweep runs once, in the parent, before any case: a child would sweep its siblings.
         supervisor::sweep(&self.root, &supervisor::Bounds::default());
-        let cases = crate::corpus::writer_cases();
+        let cases = self.selection.cases();
         self.collect(&cases, started, |case| match self.classify(case) {
             Some(outcome) => outcome,
             None => self.run_case(case),
         })
     }
 
-    /// Run every reading, and no writer case: what the product-reader replay compares. The replay is
-    /// a pass of its own, so its budget starts here.
+    /// Run the readings this harness's selection names, and no writer case: what the product-reader
+    /// replay compares. The replay is a pass of its own, so its budget starts here.
     pub fn readings(&self) -> (Vec<ReadingOutcome>, Option<CutShort>) {
         self.readings_since(Instant::now())
     }
 
     fn readings_since(&self, started: Instant) -> (Vec<ReadingOutcome>, Option<CutShort>) {
         supervisor::sweep(&self.root, &supervisor::Bounds::default());
-        let documents = crate::corpus::reader_documents();
+        let documents = self.selection.documents();
         self.collect(&documents, started, |document| {
             self.read_document(*document)
         })
@@ -237,30 +249,21 @@ impl Harness {
         }
     }
 
-    /// The run's cut-short reason when its whole budget is spent, and `None` while it has time left.
-    fn spent(&self, started: Instant) -> Option<CutShort> {
-        (started.elapsed() > self.budget).then_some(CutShort::Budget(self.budget))
-    }
-
-    /// Why the run must stop before this entry: a signal outranks the budget, so a run that both
-    /// was interrupted and ran out of time reports the signal.
-    fn cut_short_before(&self, started: Instant) -> Option<CutShort> {
-        supervisor::signal_raised()
-            .map(CutShort::Signal)
-            .or_else(|| self.spent(started))
-    }
-
-    /// Run every entry in order, stopping at the first one the budget cuts short. The answers it did
-    /// reach are kept: a case nobody ran is absent, not failed.
+    /// Run every entry in order, stopping at the first one the deadline cuts short. The answers it
+    /// did reach are kept: a case nobody ran is absent, not failed.
     fn collect<T, U>(
         &self,
         entries: &[T],
         started: Instant,
         mut turn: impl FnMut(&T) -> U,
     ) -> (Vec<U>, Option<CutShort>) {
+        let deadline = Deadline {
+            started,
+            budget: self.budget,
+        };
         let mut answers = Vec::with_capacity(entries.len());
         for entry in entries {
-            if let Some(reason) = self.spent(started) {
+            if let Some(reason) = deadline.cut_short() {
                 return (answers, Some(reason));
             }
             answers.push(turn(entry));
@@ -274,15 +277,16 @@ impl Harness {
         (self.writer.identity(), self.reader.identity())
     }
 
-    /// Run every writer case and every reading with one child process per case, emitting each
-    /// verdict as it is decided. This is the gate's path: a case that exhausts memory, writes
-    /// without limit or hangs costs that case, not the run.
+    /// Run the writer cases and readings this harness's selection names, one child process per case,
+    /// several in flight, emitting each verdict as it is decided. This is the gate's path: a case
+    /// that exhausts memory, writes without limit or hangs costs that case, not the run.
     ///
     /// The gate prints the identity lines before calling this; the coverage decision and the
     /// runtime's presence are the parent's too, before any child starts, so a missing runtime is
     /// one failure rather than one per case. The comparison and the printing are the parent's; the
     /// child runs `Harness::run_case` or `Harness::read_document`, the same body the in-process
-    /// path runs.
+    /// path runs. A selection narrower than the corpus walks only its entries and reports no
+    /// staleness.
     pub fn supervise(
         &self,
         baseline: &Baseline,
@@ -315,80 +319,93 @@ impl Harness {
         }
         // The sweep runs once, in the parent, before any child: a child would sweep its siblings.
         supervisor::sweep(&self.root, &supervision.bounds);
-        let cases = crate::corpus::writer_cases();
-        let documents = crate::corpus::reader_documents();
+        let cases = self.selection.cases();
+        let documents = self.selection.documents();
         // The transcripts live outside every root the sweep considers: a verdict is read from one,
         // and no sweep may take it. The run removes the directory itself, however it ends.
         let transcripts = Transcripts::create(&self.root)?;
-        let started = Instant::now();
+        let deadline = Deadline {
+            started: Instant::now(),
+            budget: self.budget,
+        };
         // Read once: the digest reads every face's file, and every case asks the same question.
         let faces = document_engine::render::Faces::writer().digest();
         let mut verdicts = Vec::with_capacity(cases.len());
-        let mut outcomes = Vec::new();
         let mut readings = Vec::with_capacity(documents.len());
-        let mut reading_outcomes = Vec::new();
-        let mut cut_short = None;
-        for case in &cases {
-            let outcome = match self.step_case(case, started, supervision, &transcripts.path) {
-                Step::Outcome(outcome) => outcome,
-                Step::CutShort(reason) => {
-                    cut_short = Some(reason);
-                    break;
+        let mut case_outcomes: Vec<Option<CaseOutcome>> = vec![None; cases.len()];
+        let mut reading_outcomes: Vec<Option<ReadingOutcome>> = vec![None; documents.len()];
+        let mut pending = Vec::new();
+        // A cut-short run decides nothing it did not reach, including the cases it could classify
+        // without running them: the budget or the signal was already there.
+        let mut cut_short = deadline.cut_short();
+        if cut_short.is_none() {
+            for (index, case) in cases.iter().enumerate() {
+                let Some(outcome) = self.classify(case) else {
+                    pending.push(index);
+                    continue;
+                };
+                let verdict = judge(&outcome, Some(case), baseline, &faces);
+                if supervision.collect {
+                    case_outcomes[index] = Some(outcome);
                 }
-            };
-            let verdict = judge(&outcome, Some(case), baseline, &faces);
-            // Every outcome is collected, whether the case ran or was classified without running:
-            // a collected report recomputes staleness from these, so an unjudged case must be here
-            // too, or it would read as a stale baseline entry.
-            if supervision.collect {
-                outcomes.push(outcome);
+                sink.writer(&verdict);
+                verdicts.push(verdict);
             }
-            sink.writer(&verdict);
-            verdicts.push(verdict);
         }
         if cut_short.is_none() {
-            for document in &documents {
-                let outcome =
-                    match self.step_reading(*document, started, supervision, &transcripts.path) {
-                        Step::Outcome(outcome) => outcome,
-                        Step::CutShort(reason) => {
-                            cut_short = Some(reason);
-                            break;
-                        }
-                    };
-                // The engine's own comparison forgives nothing: a declared reading divergence
-                // belongs to the product-reader replay alone, and a control that can be forgiven
-                // forgives nothing.
-                let verdict = compare_reading(&outcome, baseline, None, &faces);
-                if supervision.collect {
-                    reading_outcomes.push(outcome);
-                }
-                sink.reading(&verdict);
-                readings.push(verdict);
-            }
+            cut_short = walk(
+                &cases,
+                pending,
+                deadline,
+                supervision,
+                &transcripts.path,
+                supervised_case,
+                |index, outcome| {
+                    let verdict = judge(&outcome, Some(&cases[index]), baseline, &faces);
+                    if supervision.collect {
+                        case_outcomes[index] = Some(outcome);
+                    }
+                    sink.writer(&verdict);
+                    verdicts.push(verdict);
+                },
+            );
+        }
+        if cut_short.is_none() {
+            cut_short = walk(
+                &documents,
+                (0..documents.len()).collect(),
+                deadline,
+                supervision,
+                &transcripts.path,
+                supervised_reading,
+                |index, outcome| {
+                    // The engine's own comparison forgives nothing: a declared reading divergence
+                    // belongs to the product-reader replay alone, and a control that can be forgiven
+                    // forgives nothing.
+                    let verdict = compare_reading(&outcome, baseline, None, &faces);
+                    if supervision.collect {
+                        reading_outcomes[index] = Some(outcome);
+                    }
+                    sink.reading(&verdict);
+                    readings.push(verdict);
+                },
+            );
         }
         // Staleness is a fact about the corpus, not about what this engine can judge: every case the
-        // run reached produced a verdict, judged or not. A cut-short run never prints the summary,
-        // so its stale lists are not consulted.
-        let seen: BTreeSet<String> = verdicts.iter().map(|verdict| verdict.key.slug()).collect();
-        let seen_readings: BTreeSet<String> = readings
-            .iter()
-            .map(|verdict| verdict.document.clone())
-            .collect();
+        // run reached produced a verdict, judged or not. A run short of the corpus decided nothing
+        // about the entries it did not reach, so it names no stale entry.
         let report = Report::new(
             self.writer.identity(),
             self.reader.identity(),
             baseline,
             verdicts,
             readings,
-            &seen,
-            &seen_readings,
         );
         let run = supervision.collect.then(|| Run {
             writer: report.writer.clone(),
             reader: report.reader.clone(),
-            outcomes,
-            readings: reading_outcomes,
+            outcomes: case_outcomes.into_iter().flatten().collect(),
+            readings: reading_outcomes.into_iter().flatten().collect(),
             cut_short,
         });
         Ok(Supervised {
@@ -396,71 +413,6 @@ impl Harness {
             run,
             cut_short,
         })
-    }
-
-    /// One writer case's turn: classified without running, run in its own child, or cut short.
-    fn step_case(
-        &self,
-        case: &Case,
-        started: Instant,
-        supervision: &Supervision,
-        transcripts: &Path,
-    ) -> Step<CaseOutcome> {
-        if let Some(reason) = self.cut_short_before(started) {
-            return Step::CutShort(reason);
-        }
-        if let Some(outcome) = self.classify(case) {
-            return Step::Outcome(outcome);
-        }
-        let key = case.key();
-        let answered = key.clone();
-        step(
-            ChildTarget::Case(key.slug()),
-            format!("w-{}.json", file_name(&key.slug())),
-            supervision,
-            transcripts,
-            move |report| match report {
-                ChildReport::Case(outcome) if outcome.key == answered => Ok(outcome),
-                ChildReport::Case(outcome) => Err(format!(
-                    "the case's child answered for {}, not {answered}",
-                    outcome.key
-                )),
-                ChildReport::Reading(_) => {
-                    Err("the case's child answered with a reading".to_string())
-                }
-            },
-            move |problem| CaseOutcome::problem(key, problem),
-        )
-    }
-
-    /// One reading's turn: classified without running, run in its own child, or cut short.
-    fn step_reading(
-        &self,
-        document: Document,
-        started: Instant,
-        supervision: &Supervision,
-        transcripts: &Path,
-    ) -> Step<ReadingOutcome> {
-        if let Some(reason) = self.cut_short_before(started) {
-            return Step::CutShort(reason);
-        }
-        let name = document.name.to_string();
-        let answered = name.clone();
-        step(
-            ChildTarget::Reading(name.clone()),
-            format!("r-{}.json", file_name(&name)),
-            supervision,
-            transcripts,
-            move |report| match report {
-                ChildReport::Reading(outcome) if outcome.document == answered => Ok(outcome),
-                ChildReport::Reading(outcome) => Err(format!(
-                    "the reading's child answered for {}, not {answered}",
-                    outcome.document
-                )),
-                ChildReport::Case(_) => Err("the reading's child answered with a case".to_string()),
-            },
-            move |problem| ReadingOutcome::problem(name, problem),
-        )
     }
 
     /// The harness's own per-case body, reached by a child. A child looks its case up by name in the
@@ -720,6 +672,146 @@ impl Drop for Harness {
     }
 }
 
+/// When a run must stop: the signal outranks the budget, so a run that both was interrupted and ran
+/// out of time reports the signal.
+#[derive(Clone, Copy)]
+struct Deadline {
+    started: Instant,
+    budget: Duration,
+}
+
+impl Deadline {
+    fn cut_short(&self) -> Option<CutShort> {
+        supervisor::signal_raised()
+            .map(CutShort::Signal)
+            .or_else(|| {
+                (self.started.elapsed() > self.budget).then_some(CutShort::Budget(self.budget))
+            })
+    }
+}
+
+/// Run the pending entries with several children in flight, calling `decided` on this thread as
+/// each one answers.
+///
+/// One worker per case in flight ([`supervisor::jobs`]), each running one child at a time, so a run
+/// never has more children alive than the machine's stated number. The isolation is the per-case
+/// one: a child that hangs, writes without limit or exhausts memory is torn down by its own
+/// supervisor and costs that case. A case never started produces no verdict, so memory pressure can
+/// delay a run but cannot make it pass a case it did not check.
+///
+/// The results are decided as they finish, not in corpus order: `decided` receives each entry's
+/// index so the caller can put it back in its place, and a verdict already decided is printed before
+/// the next one is waited for.
+fn walk<E, T>(
+    entries: &[E],
+    pending: Vec<usize>,
+    deadline: Deadline,
+    supervision: &Supervision,
+    transcripts: &Path,
+    step: fn(&E, &Supervision, &Path) -> Step<T>,
+    mut decided: impl FnMut(usize, T),
+) -> Option<CutShort>
+where
+    E: Sync,
+    T: Send,
+{
+    if pending.is_empty() {
+        return None;
+    }
+    let queue = std::sync::Mutex::new(std::collections::VecDeque::from(pending));
+    let (sender, receiver) = mpsc::channel();
+    let mut cut_short = None;
+    std::thread::scope(|scope| {
+        for _ in 0..supervisor::jobs() {
+            let sender = sender.clone();
+            let queue = &queue;
+            scope.spawn(move || {
+                loop {
+                    let Some(index) = queue.lock().unwrap_or_else(|e| e.into_inner()).pop_front()
+                    else {
+                        break;
+                    };
+                    let answer = match deadline.cut_short() {
+                        // The deadline refuses every later entry too, so the reason is sent once and
+                        // the worker stops: no flag is needed to stop its siblings.
+                        Some(reason) => {
+                            let _ = sender.send((index, Step::CutShort(reason)));
+                            break;
+                        }
+                        None => step(&entries[index], supervision, transcripts),
+                    };
+                    let _ = sender.send((index, answer));
+                }
+            });
+        }
+        // The workers hold the only senders left, so the loop ends when the last one exits.
+        drop(sender);
+        for (index, answer) in receiver {
+            match answer {
+                Step::Outcome(outcome) => decided(index, outcome),
+                Step::CutShort(reason) => {
+                    // A signal outranks the budget, so a signal that arrives after a worker has
+                    // already reported a spent budget is the reason the run states.
+                    if matches!(reason, CutShort::Signal(_)) || cut_short.is_none() {
+                        cut_short = Some(reason);
+                    }
+                }
+            }
+        }
+    });
+    cut_short
+}
+
+/// One writer case's turn in a supervised run: its own child, or the signal that cut the run short.
+fn supervised_case(
+    case: &Case,
+    supervision: &Supervision,
+    transcripts: &Path,
+) -> Step<CaseOutcome> {
+    let key = case.key();
+    let answered = key.clone();
+    step(
+        ChildTarget::Case(key.slug()),
+        format!("w-{}.json", file_name(&key.slug())),
+        supervision,
+        transcripts,
+        move |report| match report {
+            ChildReport::Case(outcome) if outcome.key == answered => Ok(outcome),
+            ChildReport::Case(outcome) => Err(format!(
+                "the case's child answered for {}, not {answered}",
+                outcome.key
+            )),
+            ChildReport::Reading(_) => Err("the case's child answered with a reading".to_string()),
+        },
+        move |problem| CaseOutcome::problem(key, problem),
+    )
+}
+
+/// One reading's turn in a supervised run: its own child, or the signal that cut the run short.
+fn supervised_reading(
+    document: &Document,
+    supervision: &Supervision,
+    transcripts: &Path,
+) -> Step<ReadingOutcome> {
+    let name = document.name.to_string();
+    let answered = name.clone();
+    step(
+        ChildTarget::Reading(name.clone()),
+        format!("r-{}.json", file_name(&name)),
+        supervision,
+        transcripts,
+        move |report| match report {
+            ChildReport::Reading(outcome) if outcome.document == answered => Ok(outcome),
+            ChildReport::Reading(outcome) => Err(format!(
+                "the reading's child answered for {}, not {answered}",
+                outcome.document
+            )),
+            ChildReport::Case(_) => Err("the reading's child answered with a case".to_string()),
+        },
+        move |problem| ReadingOutcome::problem(name, problem),
+    )
+}
+
 /// Run one entry in its own child and map the child's answer, or say the run was cut short. The
 /// child's own body already normalised its problem against the root the parent handed it, so this
 /// never normalises a second time.
@@ -884,6 +976,8 @@ fn validate_root(root: &Path) -> Result<()> {
 /// A nonce for a directory two runs must not share.
 pub(crate) fn nonce() -> u64 {
     use std::hash::{BuildHasher, Hasher as _};
+    // `RandomState::new` seeds every call afresh, so two nonces made in the same nanosecond — several
+    // children start at once — still differ.
     let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
     hasher.write_u128(
         std::time::SystemTime::now()
@@ -1442,6 +1536,22 @@ pub struct Run {
     pub cut_short: Option<CutShort>,
 }
 
+impl Run {
+    /// Whether this run holds one outcome per corpus case and one per reading.
+    #[must_use]
+    pub fn full(&self) -> bool {
+        covers_corpus(self.outcomes.len(), self.readings.len())
+    }
+}
+
+/// Whether a run that decided `cases` outcomes and `readings` verdicts covers the corpus: a full walk
+/// decides one of each. A walk short of this decided nothing about the entries it did not reach, so
+/// its report names no stale entry, the recorder refuses it and the gate will not read it as a pass.
+fn covers_corpus(cases: usize, readings: usize) -> bool {
+    let (all_cases, all_readings) = crate::corpus::size();
+    cases == all_cases && readings == all_readings
+}
+
 /// Why a run stopped before every entry had a verdict.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CutShort {
@@ -1674,27 +1784,40 @@ pub struct Report {
 }
 
 impl Report {
-    /// Assemble a report from the verdicts a run decided and the baseline entries it saw. The
-    /// stale lists are computed here, so the streaming gate and the collected report cannot
-    /// disagree about them.
+    /// Assemble a report from the verdicts a run decided. The stale lists are computed here, so the
+    /// streaming gate and the collected report cannot disagree about them, and only for a full run:
+    /// the entries a short run did not walk say nothing about whether the corpus still holds them.
     fn new(
         writer: EngineIdentity,
         reader: EngineIdentity,
         baseline: &Baseline,
         verdicts: Vec<Verdict>,
         readings: Vec<ReadingVerdict>,
-        seen: &BTreeSet<String>,
-        seen_readings: &BTreeSet<String>,
     ) -> Self {
-        let (stale, stale_readings) = stale_entries(baseline, seen, seen_readings);
-        Self {
+        let mut report = Self {
             writer,
             reader,
             verdicts,
             readings,
-            stale,
-            stale_readings,
+            stale: Vec::new(),
+            stale_readings: Vec::new(),
+        };
+        if report.full() {
+            let seen: BTreeSet<String> = report.verdicts.iter().map(|v| v.key.slug()).collect();
+            let seen_readings: BTreeSet<String> = report
+                .readings
+                .iter()
+                .map(|reading| reading.document.clone())
+                .collect();
+            (report.stale, report.stale_readings) = stale_entries(baseline, &seen, &seen_readings);
         }
+        report
+    }
+
+    /// Whether this report holds one verdict per corpus case and one per reading.
+    #[must_use]
+    pub fn full(&self) -> bool {
+        covers_corpus(self.verdicts.len(), self.readings.len())
     }
 
     /// The shared verdict aggregate: every judged verdict and every judged reading matches the
@@ -1703,8 +1826,11 @@ impl Report {
     /// case and an unjudged reading are neither a pass nor a failure, so they are left out rather than
     /// counted either way; a corpus defect fails the run.
     ///
-    /// A cut-short run never reaches this: the gate returns the cut-short code first, and such a
-    /// run's stale lists name every entry it did not reach, so it could not read as a pass anyway.
+    /// This is the verdict on what the run walked. [`Report::full`] says whether that was the whole
+    /// corpus, and the gate additionally refuses a report that decided fewer entries than the corpus
+    /// holds; a short report is a pass on its own narrower question, never the gate's pass.
+    ///
+    /// A cut-short run never reaches this: the gate returns the cut-short code first.
     ///
     /// The engine's identity is deliberately not part of it: it is provenance, printed beside the
     /// run and recorded in the baseline, and a difference is a note rather than a verdict.
@@ -1824,17 +1950,12 @@ impl Run {
         // Staleness is a fact about the corpus, not about what this engine can judge: every case
         // the run reached produced an outcome, judged or not, so an entry the corpus still holds is
         // never stale merely because the engine cannot answer it.
-        let seen: BTreeSet<String> = self.outcomes.iter().map(|o| o.key.slug()).collect();
-        let seen_readings: BTreeSet<String> =
-            self.readings.iter().map(|r| r.document.clone()).collect();
         Report::new(
             self.writer.clone(),
             self.reader.clone(),
             baseline,
             verdicts,
             readings,
-            &seen,
-            &seen_readings,
         )
     }
 }

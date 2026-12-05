@@ -13,14 +13,14 @@ use document_engine::vocabulary::{Producer, vocabulary};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The recorded baseline.
-fn baseline() -> Baseline {
-    Baseline::load(&Baseline::default_path())
+fn baseline() -> std::sync::Arc<Baseline> {
+    Baseline::committed()
         .expect("the baseline is recorded: run `DOCUMENT_ENGINE_RECORD=1 cargo test -p document-engine --test gate -- --ignored --exact record_baseline` deliberately")
 }
 
 /// The recorded readings, by the document's name.
 fn recorded() -> BTreeMap<String, ReadingTranscript> {
-    baseline().readings
+    baseline().readings.clone()
 }
 
 /// Everything a recorded reading printed, as one searchable body: its text, its notes and its

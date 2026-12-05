@@ -65,6 +65,12 @@ impl Baseline {
                 reason.reason()
             );
         }
+        if !run.full() {
+            anyhow::bail!(
+                "the run walked a subset of the corpus: a baseline from it would be missing every \
+                 entry it did not walk"
+            );
+        }
         let cases = run
             .outcomes
             .iter()
@@ -106,6 +112,24 @@ impl Baseline {
             .with_context(|| format!("the baseline at {} is not readable", path.display()))
     }
 
+    /// The committed baseline, parsed once per process.
+    ///
+    /// The record is 37 MB and a test binary asks for it many times; parsing it once turns every
+    /// later question into a clone of an `Arc`. Only the committed record is cached: a test that
+    /// writes its own baseline loads that path through [`Baseline::load`], so a cached copy can
+    /// never stand for a file this process rewrote.
+    pub fn committed() -> Result<std::sync::Arc<Self>> {
+        static CACHE: std::sync::OnceLock<std::sync::Arc<Baseline>> = std::sync::OnceLock::new();
+        if let Some(baseline) = CACHE.get() {
+            return Ok(std::sync::Arc::clone(baseline));
+        }
+        let baseline = std::sync::Arc::new(Self::load(&Self::default_path())?);
+        // Two threads may race here; both parse the same file, and the first stored answer is the
+        // one every later caller gets.
+        let _ = CACHE.set(std::sync::Arc::clone(&baseline));
+        Ok(baseline)
+    }
+
     pub fn save(&self, path: &Path) -> Result<()> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
@@ -143,5 +167,21 @@ mod tests {
         };
         let refused = Baseline::record(&run).expect_err("a cut-short run is refused");
         assert!(refused.to_string().contains("cut short"), "{refused}");
+    }
+
+    #[test]
+    fn a_subset_run_is_never_recorded() {
+        // The same rule for a run that finished but walked only some of the corpus: the entries it
+        // did not walk would be missing from the record, and every later run would read them as
+        // stale.
+        let run = Run {
+            writer: EngineIdentity::default(),
+            reader: EngineIdentity::default(),
+            outcomes: Vec::new(),
+            readings: Vec::new(),
+            cut_short: None,
+        };
+        let refused = Baseline::record(&run).expect_err("a subset run is refused");
+        assert!(refused.to_string().contains("subset"), "{refused}");
     }
 }

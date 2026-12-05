@@ -535,12 +535,20 @@ What it cannot see, and why that is recorded rather than fixed:
 
 ## Standing alone
 
-`tests/standalone.rs` builds and runs the crate's own tests in a temporary copy that holds only the
-crate's files — no product sources, no development-only target, no workspace — so "the crate stands
-alone" is a build, not a textual claim. The copy drops the delimited block of development-only
-targets from the manifest, because their sources are not copied: that is the one stated exception to
-"the crate builds and tests with nothing but its own files", and it is why a path stated there is
-out of the check's scope — it never participates in the copy's build.
+`tests/standalone.rs` holds the crate's standing-alone check in two halves. The ordinary run carries
+the fast half, `the_crate_stands_alone`: every path the crate's own manifest names and every
+`include!` path its sources spell lands inside the crate, no source names the product or the
+development-only tree, and the files the build embeds are present. The isolated build is the slow
+half and runs on demand — `cargo test -p document-engine --test standalone -- --ignored --exact
+the_crate_builds_and_tests_with_no_product_sources_present` — because compiling and testing the
+whole crate in a copy costs far more than the rest of the suite; `dev/README.md` states when it must
+be run. It builds and runs the crate's own tests in a temporary copy that holds only the crate's
+files — no product sources, no development-only target, no workspace — so "the crate stands alone"
+is a build, not a textual claim. The copy drops the delimited block of development-only targets from
+the manifest, because their sources are not copied: that is the one stated exception to "the crate
+builds and tests with nothing but its own files", and it is why a path stated there is out of the
+check's scope — it never participates in the copy's build. The copy also takes the workspace's
+`[profile]` tables, so its nested build runs at the same optimisation as the ordinary one.
 
 Before building the copy, the test asks one question of the manifest the copy is built with: does
 every path it names land inside the copy? A `path` key counts, whatever table states it — a
@@ -560,6 +568,6 @@ copy, not that the crate cannot reach outside.
 
 `tests/vocabulary.rs` keeps the other half over the crate's own `src/`: no code path names a product
 source, the development-only tree or a runtime, while prose may name them; `tests/common` names the
-forbidden references once, and `tests/standalone.rs` applies the same scan to the copy's `src/` and
-`tests/`.
+forbidden references once, the ordinary run applies that scan to the crate's `src/` and `tests/`,
+and the isolated build applies it again to the copy's before building it.
 
