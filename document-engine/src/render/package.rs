@@ -4,8 +4,8 @@
 //! archive name, a part's relationships from its `.rels` list, resolved against the folder the part
 //! stands in, and — for the Word and PowerPoint arms — a part as its element tree
 //! ([`super::xml`]); the workbook arm streams its worksheet parts itself. The OPC conventions — where
-//! a part's relationship list stands and how a target resolves — are [`crate::writing::opc`]'s, so
-//! the reading, the producing and the rendering halves agree on one spelling.
+//! a part's relationship list stands and how a target resolves — are the crate's own, so the reading,
+//! the producing and the rendering halves agree on one spelling.
 //!
 //! Two caches keep a package cheap to read: its parts are indexed by name once, and a part's
 //! relationships are parsed once however many pictures, slides or headers ask for them. The folders
@@ -24,10 +24,10 @@ use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
 
 use crate::reading::ooxml::{PackageMedia, is_chart_part, is_numbered_part, package_media};
+use crate::support::{part_directory, rels_part_for, resolve_part};
 use crate::unshown::UnshownKind;
 use crate::vocabulary::vocabulary;
 use crate::writing::image::{Picture as Embedded, package_picture};
-use crate::writing::opc::{part_directory, rels_part_for, resolve_part};
 
 use super::xml::{Node, TreeError, tree};
 
@@ -320,7 +320,7 @@ pub(crate) fn object_previews(
         attribute: &[u8],
         targets: &BTreeMap<String, String>,
     ) -> Option<String> {
-        let id = crate::reading::ooxml::attr(element, attribute)?;
+        let id = crate::support::attr(element, attribute)?;
         targets.get(&id).cloned()
     }
 

@@ -220,6 +220,34 @@ pub enum Effect {
         output: Option<&'static str>,
         titles: &'static [&'static str],
     },
+    /// The layout a slide is built on: the `p:cSld/@name` of the layout part the slide's own
+    /// relationships name.
+    SlideLayout {
+        output: Option<&'static str>,
+        slide: usize,
+        layout: &'static str,
+    },
+    /// A placeholder on a slide, named by its `p:ph` as the engine spells it — `title`, or `body 1`
+    /// (type then idx, separated by a space; `object 1` when it states no type). Its text, the frame
+    /// it states itself (`None` when the file inherits it), and the size its runs state in points
+    /// (`None` when the file inherits it).
+    SlidePlaceholder {
+        output: Option<&'static str>,
+        slide: usize,
+        placeholder: &'static str,
+        frame: Option<[i64; 4]>,
+        size_pt: Option<f64>,
+        text: &'static str,
+    },
+    /// A table cell on a slide, at one-based `table`/`row`/`cell`, its paragraphs joined by a space.
+    SlideCell {
+        output: Option<&'static str>,
+        slide: usize,
+        table: usize,
+        row: usize,
+        cell: usize,
+        text: &'static str,
+    },
     /// The PDF's page count.
     PageCount {
         output: Option<&'static str>,
@@ -664,6 +692,71 @@ impl Effect {
                     format!("titles are {found:?}, expected {titles:?}")
                 })
             }
+            Self::SlideLayout {
+                slide,
+                layout: want,
+                ..
+            } => {
+                let found = slide_layout_name(value, slide)?;
+                expect(found == want, || {
+                    format!("slide {slide} is built on layout {found:?}, expected {want:?}")
+                })
+            }
+            Self::SlidePlaceholder {
+                slide,
+                placeholder,
+                frame: want_frame,
+                size_pt: want_size,
+                text: want_text,
+                ..
+            } => {
+                let part = slide_part(value, slide)?;
+                let tree = part_tree(value, &part)?;
+                let shape = placeholder_shape(tree, placeholder)
+                    .ok_or_else(|| format!("slide {slide} holds no {placeholder:?} placeholder"))?;
+                let found_text = placeholder_text(shape);
+                expect(found_text == want_text, || {
+                    format!(
+                        "slide {slide}'s {placeholder:?} placeholder holds {found_text:?}, \
+                         expected {want_text:?}"
+                    )
+                })?;
+                let found_frame = placeholder_frame(shape);
+                expect(found_frame == want_frame, || {
+                    format!(
+                        "slide {slide}'s {placeholder:?} placeholder is framed {found_frame:?}, \
+                         expected {want_frame:?}"
+                    )
+                })?;
+                let found_size = placeholder_size(shape);
+                let same = match (found_size, want_size) {
+                    (Some(found), Some(want)) => (found - want).abs() < 1e-9,
+                    (None, None) => true,
+                    _ => false,
+                };
+                expect(same, || {
+                    format!(
+                        "slide {slide}'s {placeholder:?} placeholder states {found_size:?} pt, \
+                         expected {want_size:?}"
+                    )
+                })
+            }
+            Self::SlideCell {
+                slide,
+                table,
+                row,
+                cell,
+                text: want,
+                ..
+            } => {
+                let found = slide_cell_text(value, slide, table, row, cell)?;
+                expect(found == want, || {
+                    format!(
+                        "slide {slide} table {table} row {row} cell {cell} holds {found:?}, \
+                         expected {want:?}"
+                    )
+                })
+            }
             Self::PageCount { count, .. } => {
                 let found = pages(value)?.len();
                 expect(found == count, || {
@@ -870,6 +963,9 @@ impl Effect {
             | Self::NotesText { output, .. }
             | Self::SlideHas { output, .. }
             | Self::SlideTitles { output, .. }
+            | Self::SlideLayout { output, .. }
+            | Self::SlidePlaceholder { output, .. }
+            | Self::SlideCell { output, .. }
             | Self::PageCount { output, .. }
             | Self::PageRotate { output, .. }
             | Self::PageBox { output, .. }
@@ -1008,6 +1104,30 @@ impl Effect {
                 if on { "holds" } else { "lacks" }
             ),
             Self::SlideTitles { titles, .. } => format!("titles {titles:?}"),
+            Self::SlideLayout {
+                slide,
+                layout: want,
+                ..
+            } => format!("slide {slide} is built on layout {want:?}"),
+            Self::SlidePlaceholder {
+                slide,
+                placeholder,
+                frame,
+                size_pt,
+                text,
+                ..
+            } => format!(
+                "slide {slide} {placeholder:?} placeholder is {text:?} framed {frame:?} at \
+                 {size_pt:?} pt"
+            ),
+            Self::SlideCell {
+                slide,
+                table,
+                row,
+                cell,
+                text,
+                ..
+            } => format!("slide {slide} table {table} row {row} cell {cell} is {text:?}"),
             Self::PageCount { count, .. } => format!("{count} page(s)"),
             Self::PageRotate { page, degrees, .. } => {
                 format!("page {} rotates {degrees}", page + 1)
@@ -1468,6 +1588,134 @@ fn slide_titles(value: &Value) -> Result<Vec<String>, String> {
         titles.push(title.unwrap_or_default());
     }
     Ok(titles)
+}
+
+/// The name the layout part a slide's own relationships name gives itself: its `p:cSld/@name`.
+fn slide_layout_name(value: &Value, slide: usize) -> Result<String, String> {
+    let part = slide_part(value, slide)?;
+    let owner = format!("{}/_rels/{}.rels", parent_dir(&part), file_name(&part));
+    let rels = part_tree(value, &owner)?;
+    let layout = elements(rels, "Relationship")
+        .into_iter()
+        .find(|entry| attribute(entry, "Type").is_some_and(|kind| kind.ends_with("/slideLayout")))
+        .and_then(|entry| attribute(entry, "Target"))
+        .ok_or_else(|| format!("slide {slide} names no layout"))?;
+    let tree = part_tree(value, layout)?;
+    let c_sld = elements_local(tree, "cSld")
+        .into_iter()
+        .next()
+        .ok_or_else(|| format!("{layout} holds no p:cSld"))?;
+    Ok(attribute_local(c_sld, "name")
+        .unwrap_or_default()
+        .to_string())
+}
+
+/// The `p:sp` of `tree` whose `p:ph` is spelled `placeholder`.
+fn placeholder_shape<'a>(tree: &'a Value, placeholder: &str) -> Option<&'a Value> {
+    elements_local(tree, "sp")
+        .into_iter()
+        .find(|shape| placeholder_spelling(shape).as_deref() == Some(placeholder))
+}
+
+/// A shape's `p:ph` as the engine spells it: its type then its idx, separated by a space, and the
+/// format's object placeholder when it states no type.
+fn placeholder_spelling(shape: &Value) -> Option<String> {
+    let ph = elements_local(shape, "ph").into_iter().next()?;
+    Some(
+        match (attribute_local(ph, "type"), attribute_local(ph, "idx")) {
+            (Some(kind), Some(idx)) => format!("{kind} {idx}"),
+            (Some(kind), None) => kind.to_string(),
+            (None, Some(idx)) => format!("object {idx}"),
+            (None, None) => "object".to_string(),
+        },
+    )
+}
+
+/// A shape's text: its text bodies' paragraphs, joined by a space.
+fn placeholder_text(shape: &Value) -> String {
+    elements_local(shape, "txBody")
+        .into_iter()
+        .flat_map(|body| child_elements(body, "p"))
+        .map(all_text)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The frame a shape states itself: the `a:off` and `a:ext` of its own `p:spPr/a:xfrm`, as
+/// `[x, y, cx, cy]`. `None` when the shape states no transform, so the frame is inherited.
+fn placeholder_frame(shape: &Value) -> Option<[i64; 4]> {
+    let transform = elements_local(shape, "spPr")
+        .into_iter()
+        .find_map(|properties| elements_local(properties, "xfrm").into_iter().next())?;
+    let offset = elements_local(transform, "off").into_iter().next()?;
+    let extent = elements_local(transform, "ext").into_iter().next()?;
+    let number = |node: &Value, name: &str| {
+        attribute_local(node, name).and_then(|value| value.parse::<i64>().ok())
+    };
+    Some([
+        number(offset, "x")?,
+        number(offset, "y")?,
+        number(extent, "cx")?,
+        number(extent, "cy")?,
+    ])
+}
+
+/// The size the first run of a shape's text bodies states, in points. `None` when no run states one.
+fn placeholder_size(shape: &Value) -> Option<f64> {
+    let size = elements_local(shape, "rPr")
+        .into_iter()
+        .find_map(|run| attribute_local(run, "sz"))?;
+    size.parse::<f64>().ok().map(|size| size / 100.0)
+}
+
+/// A table cell's text on a slide: its paragraphs joined by a space.
+fn slide_cell_text(
+    value: &Value,
+    slide: usize,
+    table: usize,
+    row: usize,
+    cell: usize,
+) -> Result<String, String> {
+    let part = slide_part(value, slide)?;
+    let tree = part_tree(value, &part)?;
+    let table = elements_local(tree, "tbl")
+        .into_iter()
+        .nth(table.saturating_sub(1))
+        .ok_or_else(|| format!("slide {slide} holds no table {table}"))?;
+    let row = child_elements(table, "tr")
+        .into_iter()
+        .nth(row.saturating_sub(1))
+        .ok_or_else(|| format!("slide {slide}'s table {table} holds no row {row}"))?;
+    let cell = child_elements(row, "tc")
+        .into_iter()
+        .nth(cell.saturating_sub(1))
+        .ok_or_else(|| {
+            format!("row {row} of slide {slide}'s table {table} holds no cell {cell}")
+        })?;
+    Ok(elements_local(cell, "txBody")
+        .into_iter()
+        .flat_map(|body| child_elements(body, "p"))
+        .map(all_text)
+        .collect::<Vec<_>>()
+        .join(" "))
+}
+
+/// Every direct child of `node` with this local name.
+fn child_elements<'a>(node: &'a Value, name: &str) -> Vec<&'a Value> {
+    node.get("children")
+        .and_then(Value::as_array)
+        .map(|children| {
+            children
+                .iter()
+                .filter(|child| {
+                    child
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .is_some_and(|candidate| local(candidate) == name)
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// The merged ranges of a sheet part.

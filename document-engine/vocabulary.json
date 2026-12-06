@@ -501,6 +501,7 @@
     "container_decode_max_bytes": 4294967296,
     "scan_look_bytes_max": 512,
     "stated_columns_max": 1000,
+    "pptx_table_columns_max": 256,
     "page_order_chars_max": 65536,
     "page_rules_max": 3000,
     "page_order_bands_max": 64
@@ -1132,13 +1133,13 @@
         "reading"
       ]
     },
-    "docx_table_column_noun": {
+    "table_column_noun": {
       "text": "column",
       "printed_by": [
         "reading"
       ]
     },
-    "docx_table_row_noun": {
+    "table_row_noun": {
       "text": "row",
       "printed_by": [
         "reading"
@@ -1298,6 +1299,12 @@
     },
     "note_slide_rels_unreadable": {
       "text": "slide {n} relationships could not be read",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "note_slide_table_columns_left_out": {
+      "text": "slide {n}: {count} left out of table {table}: the table states more columns than this reader reads",
       "printed_by": [
         "reading"
       ]
@@ -1593,6 +1600,38 @@
     },
     "pptx_title_line": {
       "text": "(title) {text}",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "pptx_layouts_header": {
+      "text": "Layouts:",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "pptx_layout_entry": {
+      "text": "{position}. {name}",
+      "printed_by": [
+        "reading",
+        "writing"
+      ]
+    },
+    "pptx_layout_line": {
+      "text": "(layout {position}) {name}",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "pptx_layout_unnamed": {
+      "text": "(no name)",
+      "printed_by": [
+        "reading",
+        "writing"
+      ]
+    },
+    "pptx_cell_merge": {
+      "text": "{text} (merged {range})",
       "printed_by": [
         "reading"
       ]
@@ -3588,7 +3627,7 @@
         "writing"
       ]
     },
-    "edit_docx_table_columns": {
+    "edit_table_columns": {
       "text": "a table may hold at most {max} columns, got: {count}",
       "printed_by": [
         "writing"
@@ -3835,7 +3874,7 @@
       ]
     },
     "edit_pptx_after_table": {
-      "text": "the text {find} is inside a table on slide {slide}: add_paragraph writes into the slide's own text, not into a table",
+      "text": "the text {find} is inside a table on slide {slide}: after names the slide's own text, so address the cell with table, row and cell",
       "printed_by": [
         "writing"
       ]
@@ -3847,7 +3886,7 @@
       ]
     },
     "edit_pptx_remove_last": {
-      "text": "removing {find} would leave the {holder}'s text body with no paragraph — a text body must keep one",
+      "text": "removing {find} would leave a shape's text body with no paragraph — a text body must keep one",
       "printed_by": [
         "writing"
       ]
@@ -3883,7 +3922,121 @@
       ]
     },
     "edit_pptx_no_layout": {
-      "text": "the presentation has no slide layout to build a new slide on",
+      "text": "the presentation has no slide layout, so no layout can be named for the new slide",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_pptx_layout_none": {
+      "text": "the presentation carries no slide layout, so the slide is placed by the engine itself",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_pptx_no_layout_named": {
+      "text": "no layout named {name}: this presentation has {layouts}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_pptx_no_layout_position": {
+      "text": "no layout {position}: this presentation has {count} layout(s)",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_pptx_layout_duplicate": {
+      "text": "the name {name} names {count} layouts; the first, {position}, is used",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_pptx_layout_used": {
+      "text": "the slide was built on layout {position} {name}, the presentation's default",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_pptx_layout_no_title": {
+      "text": "layout {layout} has no title placeholder, so a title cannot be placed on it: its placeholders are {placeholders}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_pptx_layout_no_body": {
+      "text": "layout {layout} has no placeholder that holds bullets: its placeholders are {placeholders}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_pptx_layout_frame": {
+      "text": "neither layout {layout} nor its master states a frame for the {placeholder} placeholder, so the slide places it itself",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_pptx_layout_spare": {
+      "text": "layout {layout} has {count} content placeholders: the bullets went in the first, and it leaves {rest} empty",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_pptx_no_table": {
+      "text": "no table {table}: slide {slide} has {count} table(s)",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_pptx_no_row": {
+      "text": "no row {row} in table {table}: it has {count} row(s)",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_pptx_no_cell": {
+      "text": "no cell {cell} in row {row} of table {table}: it has {count} cell(s)",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_pptx_not_whole": {
+      "text": "{key} must be a whole number, and {value} is not one",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_pptx_cell_address": {
+      "text": "a table cell is addressed by table, row and cell together",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_pptx_cell_no_body": {
+      "text": "the cell in row {row}, cell {cell} of table {table} has no text body to write into",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_pptx_cell_after": {
+      "text": "a cell is addressed by table, row and cell, and after names the slide's own text, so the two cannot be given together",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_pptx_cell_op": {
+      "text": "a table cell is addressed by add_paragraph and remove_paragraph; this operation addresses every match on the slide, table cells included",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_pptx_miss_where_cell": {
+      "text": "in row {row}, cell {cell} of table {table} on slide {slide}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_pptx_layout_type": {
+      "text": "layout must be the name a layout states or its position, got: {value}",
       "printed_by": [
         "writing"
       ]
@@ -4767,6 +4920,10 @@
     ],
     "docx_table_columns_max": [
       "reading"
+    ],
+    "pptx_table_columns_max": [
+      "reading",
+      "writing"
     ],
     "docx_style_chain_max": [
       "reading"

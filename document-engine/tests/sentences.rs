@@ -301,10 +301,6 @@ const SENTENCES: &[(&str, &str)] = &[
         "{name} is the document's {kind} style, and paragraph formatting needs a paragraph style",
     ),
     (
-        "edit_docx_table_columns",
-        "a table may hold at most {max} columns, got: {count}",
-    ),
-    (
         "edit_docx_table_empty",
         "a table needs at least one row or one heading",
     ),
@@ -494,7 +490,7 @@ const SENTENCES: &[(&str, &str)] = &[
     ),
     (
         "edit_pptx_after_table",
-        "the text {find} is inside a table on slide {slide}: add_paragraph writes into the slide's own text, not into a table",
+        "the text {find} is inside a table on slide {slide}: after names the slide's own text, so address the cell with table, row and cell",
     ),
     (
         "edit_pptx_already_there",
@@ -505,6 +501,22 @@ const SENTENCES: &[(&str, &str)] = &[
         "a slide may hold at most {max} bullets, got: {count}",
     ),
     ("edit_pptx_bullets_not_list", "bullets must be a list"),
+    (
+        "edit_pptx_cell_address",
+        "a table cell is addressed by table, row and cell together",
+    ),
+    (
+        "edit_pptx_cell_after",
+        "a cell is addressed by table, row and cell, and after names the slide's own text, so the two cannot be given together",
+    ),
+    (
+        "edit_pptx_cell_no_body",
+        "the cell in row {row}, cell {cell} of table {table} has no text body to write into",
+    ),
+    (
+        "edit_pptx_cell_op",
+        "a table cell is addressed by add_paragraph and remove_paragraph; this operation addresses every match on the slide, table cells included",
+    ),
     (
         "edit_pptx_copy_outside",
         "slide {slide} is stored outside {directory}, so a copy of it cannot be placed among the presentation's other slides",
@@ -550,10 +562,46 @@ const SENTENCES: &[(&str, &str)] = &[
         "edit_pptx_fraction",
         "{name} must be {bounds}, got: {value}",
     ),
+    (
+        "edit_pptx_layout_duplicate",
+        "the name {name} names {count} layouts; the first, {position}, is used",
+    ),
+    (
+        "edit_pptx_layout_frame",
+        "neither layout {layout} nor its master states a frame for the {placeholder} placeholder, so the slide places it itself",
+    ),
+    (
+        "edit_pptx_layout_no_body",
+        "layout {layout} has no placeholder that holds bullets: its placeholders are {placeholders}",
+    ),
+    (
+        "edit_pptx_layout_no_title",
+        "layout {layout} has no title placeholder, so a title cannot be placed on it: its placeholders are {placeholders}",
+    ),
+    (
+        "edit_pptx_layout_none",
+        "the presentation carries no slide layout, so the slide is placed by the engine itself",
+    ),
+    (
+        "edit_pptx_layout_spare",
+        "layout {layout} has {count} content placeholders: the bullets went in the first, and it leaves {rest} empty",
+    ),
+    (
+        "edit_pptx_layout_type",
+        "layout must be the name a layout states or its position, got: {value}",
+    ),
+    (
+        "edit_pptx_layout_used",
+        "the slide was built on layout {position} {name}, the presentation's default",
+    ),
     ("edit_pptx_miss_not_text_notes", "text in the notes"),
     ("edit_pptx_miss_not_text_slide", "text on the slide"),
     ("edit_pptx_miss_what_notes", "a notes edit"),
     ("edit_pptx_miss_what_slide", "a slide text op"),
+    (
+        "edit_pptx_miss_where_cell",
+        "in row {row}, cell {cell} of table {table} on slide {slide}",
+    ),
     (
         "edit_pptx_miss_where_notes",
         "in the speaker notes of slide {slide}",
@@ -564,8 +612,20 @@ const SENTENCES: &[(&str, &str)] = &[
         "the presentation's slide list does not number its slides the way the reader shows them, so a slide cannot be moved",
     ),
     (
+        "edit_pptx_no_cell",
+        "no cell {cell} in row {row} of table {table}: it has {count} cell(s)",
+    ),
+    (
         "edit_pptx_no_layout",
-        "the presentation has no slide layout to build a new slide on",
+        "the presentation has no slide layout, so no layout can be named for the new slide",
+    ),
+    (
+        "edit_pptx_no_layout_named",
+        "no layout named {name}: this presentation has {layouts}",
+    ),
+    (
+        "edit_pptx_no_layout_position",
+        "no layout {position}: this presentation has {count} layout(s)",
     ),
     (
         "edit_pptx_no_notes",
@@ -578,6 +638,10 @@ const SENTENCES: &[(&str, &str)] = &[
     (
         "edit_pptx_no_position",
         "no position {to}: this presentation has {count} slide(s)",
+    ),
+    (
+        "edit_pptx_no_row",
+        "no row {row} in table {table}: it has {count} row(s)",
     ),
     (
         "edit_pptx_no_shape_tree_image",
@@ -596,8 +660,16 @@ const SENTENCES: &[(&str, &str)] = &[
         "the presentation has no slide list to add a slide to",
     ),
     (
+        "edit_pptx_no_table",
+        "no table {table}: slide {slide} has {count} table(s)",
+    ),
+    (
         "edit_pptx_no_text_body",
         "the slide has no text body to add a paragraph to",
+    ),
+    (
+        "edit_pptx_not_whole",
+        "{key} must be a whole number, and {value} is not one",
     ),
     (
         "edit_pptx_notes_missing",
@@ -613,7 +685,7 @@ const SENTENCES: &[(&str, &str)] = &[
     ),
     (
         "edit_pptx_remove_last",
-        "removing {find} would leave the {holder}'s text body with no paragraph — a text body must keep one",
+        "removing {find} would leave a shape's text body with no paragraph — a text body must keep one",
     ),
     (
         "edit_pptx_rows_not_arrays",
@@ -793,6 +865,10 @@ const SENTENCES: &[(&str, &str)] = &[
     (
         "edit_styles_root",
         "the workbook's styles part cannot be written into: its <styleSheet> root is missing or never closed",
+    ),
+    (
+        "edit_table_columns",
+        "a table may hold at most {max} columns, got: {count}",
     ),
     ("edit_text_not_text", "{what} must be text"),
     (
@@ -1150,6 +1226,8 @@ const SENTENCES: &[(&str, &str)] = &[
         "pdf_text_size",
         "\"size\" must be {bounds} points, got {value}",
     ),
+    ("pptx_layout_entry", "{position}. {name}"),
+    ("pptx_layout_unnamed", "(no name)"),
     (
         "surface_base_not_a_name",
         "\"{base}\" is not one file-name component",

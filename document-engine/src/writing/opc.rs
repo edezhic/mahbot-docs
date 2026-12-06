@@ -21,6 +21,7 @@ use super::Editor;
 use super::package::CONTENT_TYPES;
 use super::xml;
 use crate::operation::Failure;
+use crate::support::{part_directory, rels_part_for};
 use crate::vocabulary::vocabulary;
 
 /// The relationship namespace, the base of every relationship type and the picture relationship
@@ -120,46 +121,6 @@ pub(super) fn without_relationship(rels: &str, id: &str) -> String {
     format!("{}{}", &rels[..found.start()], &rels[found.end()..])
 }
 
-/// A relationship target resolved against the part that owns it, the way the reader's own resolver
-/// does: an absolute target drops its leading slash, a relative one appends to `base`, and `..`
-/// segments are folded away.
-pub(crate) fn resolve_part(base: &str, target: &str) -> String {
-    let path = target
-        .strip_prefix('/')
-        .map_or_else(|| format!("{base}{target}"), str::to_string);
-    let mut parts: Vec<&str> = Vec::new();
-    for segment in path.split('/') {
-        match segment {
-            "" | "." => {}
-            ".." => {
-                parts.pop();
-            }
-            other => parts.push(other),
-        }
-    }
-    parts.join("/")
-}
-
-/// The `.rels` part that belongs to `part`, by the OPC convention all three families follow.
-pub(crate) fn rels_part_for(part: &str) -> String {
-    part.rfind('/').map_or_else(
-        || format!("_rels/{part}.rels"),
-        |cut| {
-            format!(
-                "{}/_rels/{}.rels",
-                &part[..cut],
-                &part[cut.saturating_add(1)..]
-            )
-        },
-    )
-}
-
-/// The directory a part's own relationships resolve their targets against.
-pub(crate) fn part_directory(part: &str) -> &str {
-    part.rfind('/')
-        .map_or("", |cut| &part[..cut.saturating_add(1)])
-}
-
 /// The target of a relationship, relative to the part that owns it.
 pub(super) fn relative_target(from: &str, to: &str) -> String {
     let from_parts: Vec<&str> = from.split('/').filter(|part| !part.is_empty()).collect();
@@ -201,7 +162,7 @@ pub(super) fn relationship_id(tag: &str) -> Option<&str> {
 /// `slideLayout1.xml`, so the name answered is the one the package really has.
 #[must_use]
 pub(super) fn first_part_name(names: &[String], base: &str) -> Option<String> {
-    numbered_parts(names, base)
+    crate::support::numbered_parts(names, base)
         .into_iter()
         .min_by_key(|(number, name)| (*number, name.clone()))
         .map(|(_, name)| name)
@@ -379,24 +340,6 @@ pub(super) fn remove_override(editor: &mut Editor, part: &str) -> Result<(), Fai
             Some((start, end)) => format!("{}{}", &xml_text[..start], &xml_text[end..]),
         })
     })
-}
-
-/// The package's `<base>N.xml` parts: the number each carries and the name it really has. A
-/// package that numbers with a leading zero holds no `slideLayout1.xml`, so only a name for a part
-/// about to be written may be built from the number.
-pub(super) fn numbered_parts(names: &[impl AsRef<str>], base: &str) -> Vec<(u64, String)> {
-    names
-        .iter()
-        .filter_map(|name| {
-            let name = name.as_ref();
-            let rest = name.strip_prefix(base)?;
-            let digits = rest.strip_suffix(".xml")?;
-            if !is_digits(digits) {
-                return None;
-            }
-            Some((digits.parse().ok()?, name.to_string()))
-        })
-        .collect()
 }
 
 /// A free `<directory>imageN.ext` name: one past the largest number the package uses in that

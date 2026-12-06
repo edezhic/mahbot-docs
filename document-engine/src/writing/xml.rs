@@ -2,11 +2,13 @@
 //!
 //! These are transliterations of the producing kit's helpers, kept one-for-one so a part this
 //! crate writes and a part the kit writes cannot disagree about a tag's shape. [`attribute_value`]
-//! spells an attribute the way the kit's own reader spells it; the one widening,
-//! [`attribute_value_any_quote`], serves the two package parts the reference parses as XML rather
-//! than with a regex. A part is XML text, never a parsed tree: an edit changes the bytes of the one
-//! element it names and carries every other byte through, which is what keeps a chart, a comment or
-//! a macro intact.
+//! spells an attribute the way the kit's own reader spells it, and the widening,
+//! [`attribute_value_any_quote`], the way an XML parser does — for the two package parts the
+//! reference parses as XML rather than with a regex, and for the values the writer reads out of a
+//! deck's layout and its master: one it copies into a part it writes (a placeholder's `p:ph`, a
+//! shape's name) and one it reads only to decide what to write (the typography a style states). A
+//! part is XML text, never a parsed tree: an edit changes the bytes of the one element it names and
+//! carries every other byte through, which is what keeps a chart, a comment or a macro intact.
 //!
 //! The helpers return `Option`/`Result` rather than panicking on a part a malformed producer wrote.
 //! A name is a format word the caller states (an element's own name), so the regular expressions
@@ -509,6 +511,15 @@ pub(super) fn holds_entity(text: &str) -> bool {
     ENTITY.is_match(text)
 }
 
+/// `value` as a produced part spells it: the text a document states, with the markup characters
+/// escaped. A value read from a part is the text as written, its entities not yet decoded, so it is
+/// decoded first and then escaped — which round-trips a well-formed value and repairs a raw `<` or
+/// `&` a reader accepted.
+#[must_use]
+pub(super) fn escaped_text(value: &str) -> String {
+    xml_escape(&xml_unescape(value))
+}
+
 /// `text` with its entity references resolved, so a value is matched against the text a reader
 /// sees rather than the escaping a writer chose.
 ///
@@ -586,10 +597,14 @@ pub(super) fn attribute_value<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
     value_of(tag, format!(r#"\b{}="([^"]*)""#, regex::escape(name)))
 }
 
-/// [`attribute_value`] spelled the way an XML parser reads it, for the two package parts the
-/// reference's template library parses as XML rather than with a regex: `[Content_Types].xml` and
-/// `_rels/.rels`. Both quote styles and whitespace around the `=` are read, and each style keeps its
-/// own quote as the terminator, so a value holding the other quote is read whole.
+/// [`attribute_value`] spelled the way an XML parser reads it: both quote styles and whitespace
+/// around the `=` are read, and each style keeps its own quote as the terminator, so a value holding
+/// the other quote is read whole.
+///
+/// This is the read for the two package parts the reference's template library parses as XML rather
+/// than with a regex — `[Content_Types].xml` and `_rels/.rels` — and for the values the writer reads
+/// out of a deck's layout and its master: one it copies into a part it writes, and one it reads only
+/// to decide what to write.
 #[must_use]
 pub(super) fn attribute_value_any_quote<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
     value_of(

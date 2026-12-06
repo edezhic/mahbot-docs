@@ -216,14 +216,14 @@ pub(super) fn document_parts(
     conventional: Option<&str>,
 ) -> Result<Vec<String>, Failure> {
     let rels = editor
-        .read(&super::super::opc::rels_part_for(super::DOCX_DOCUMENT))?
+        .read(&crate::support::rels_part_for(super::DOCX_DOCUMENT))?
         .unwrap_or_default();
     let named: Vec<String> = super::super::opc::relationships(&rels)
         .into_iter()
         .filter(|rel| rel.rel_type.ends_with(suffix))
         .map(|rel| {
-            super::super::opc::resolve_part(
-                super::super::opc::part_directory(super::DOCX_DOCUMENT),
+            crate::support::resolve_part(
+                crate::support::part_directory(super::DOCX_DOCUMENT),
                 &rel.target,
             )
         })

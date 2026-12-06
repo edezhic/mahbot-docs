@@ -2,11 +2,17 @@
 //!
 //! A text operation addresses the joined text of the `<a:t>` runs inside one `<a:p>` paragraph and
 //! never matches across paragraphs; every occurrence in every matching paragraph is rewritten. A
-//! paragraph added or removed is addressed the same way, but `add_paragraph` writes only into the
-//! slide's own text bodies — the `<p:txBody>` of its top-level `<p:sp>` shapes — while
-//! `remove_paragraph` reaches a table cell's paragraphs too. A diagram's text and a comment's text
-//! are never addressable: a find that falls in a diagram is named as the diagram's, and one copied
-//! from a comment is not named at all.
+//! paragraph added or removed is addressed the same way, into the slide's own text bodies — the
+//! `<p:txBody>` of its top-level `<p:sp>` shapes — or into one table cell's, which the edit names by
+//! table, row and cell. Without a cell address the two differ: `add_paragraph` writes into the
+//! slide's own bodies alone, while `remove_paragraph` matches every paragraph in the part, a table
+//! cell's included, and blanks a cell whose every paragraph it removes. Only those two take a cell
+//! address: the find-based ops — `replace_text`, `remove_text` and `format_text` — search every
+//! paragraph on the slide, table cells included, so a cell address is refused rather than applied to
+//! matches the caller did not scope. A cell a removal would empty keeps one empty paragraph, since a
+//! table cannot hold a cell with none, while a shape's body with no paragraph is refused. A diagram's
+//! text and a comment's text are never addressable: a find that falls in a diagram is named as the
+//! diagram's, and one copied from a comment is not named at all.
 //!
 //! Every helper here is the kit's own function carried across one for one, so the two can be read
 //! side by side.
@@ -25,8 +31,9 @@ use super::super::{
     Editor, edit_text, hex_digits, in_span, interpolated, js_round, quoted, span_bounds,
     stringified,
 };
-use super::{Diagrams, addressed_slide, related_part};
+use super::{Diagrams, addressed_slide, positive_index, related_part};
 use crate::operation::Failure;
+use crate::reading::ooxml::pptx_table::{Span, tables};
 use crate::reading::output::slide_label;
 use crate::vocabulary::{
     Marks, ppt_marks, ppt_slide_labels, slide_alignments, slide_text_size_points, vocabulary,
@@ -61,6 +68,8 @@ pub(super) static SLIDE_SHAPE: LazyLock<Arc<Regex>> = LazyLock::new(|| xml::tag_
 pub(super) static SLIDE_FRAME: LazyLock<Arc<Regex>> =
     LazyLock::new(|| xml::tag_pattern("p:graphicFrame"));
 static SLIDE_GROUP: LazyLock<Arc<Regex>> = LazyLock::new(|| xml::tag_pattern("p:grpSp"));
+/// A DrawingML table, which a text body's own paragraphs stop at.
+static SLIDE_TABLE: LazyLock<Arc<Regex>> = LazyLock::new(|| xml::tag_pattern("a:tbl"));
 
 /// A shape's `<p:txBody>`, with the body's own text and where its close tag begins.
 static SLIDE_TX_BODY: LazyLock<Arc<Regex>> = LazyLock::new(|| {
@@ -98,6 +107,8 @@ pub(super) struct TextBody {
 struct Body {
     start: usize,
     end: usize,
+    /// Where the body's own close tag begins — the place an empty paragraph a removal left goes.
+    close_at: usize,
     cell: bool,
 }
 
@@ -108,6 +119,21 @@ fn slide_paragraphs(xml_text: &str) -> Vec<(usize, usize)> {
     tag_spans(xml_text, &SLIDE_PARAGRAPH)
         .into_iter()
         .map(|span| (span.start, span.end))
+        .collect()
+}
+
+/// The `[start, end]` spans of the paragraphs inside one text body, in part order. A table nested in
+/// the body is a table of its own: the body's paragraphs stop at it, the rule the table model states.
+fn body_paragraphs(xml_text: &str, body: Span) -> Vec<(usize, usize)> {
+    let nested: Vec<(usize, usize)> = tag_spans(xml_text, &SLIDE_TABLE)
+        .into_iter()
+        .filter(|span| body.start < span.start && span.end < body.end)
+        .map(|span| (span.start, span.end))
+        .collect();
+    slide_paragraphs(xml_text)
+        .into_iter()
+        .filter(|(start, end)| body.start < *start && *end < body.end)
+        .filter(|(start, end)| !nested.iter().any(|(from, to)| *from < *start && *end < *to))
         .collect()
 }
 
@@ -257,21 +283,46 @@ pub(super) fn paragraph_lines(xml_text: &str) -> String {
         .join("\n")
 }
 
-/// The labels the reader prints for a slide — its number, its notes, its comments and its marks —
-/// which are not the slide's own text.
-fn slide_labels(slide: &str) -> Vec<String> {
-    let labels = ppt_slide_labels();
+/// The labels the reader prints for a slide — its number, its notes, its comments, its layout and
+/// its tables — which are not the slide's own text, each as the pattern that finds it in a pasted
+/// fragment.
+fn slide_labels(slide: &str) -> Vec<Arc<Regex>> {
+    let templates = ppt_slide_labels();
     let marks = ppt_marks();
-    vec![
-        slide_label(&labels.slide, slide),
-        slide_label(&labels.notes, slide),
-        slide_label(&labels.comments, slide),
+    let vocabulary = vocabulary();
+    let mut patterns: Vec<Arc<Regex>> = [
+        slide_label(&templates.slide, slide),
+        slide_label(&templates.notes, slide),
+        slide_label(&templates.comments, slide),
         marks.title.clone(),
         marks.hidden_slide.clone(),
         marks.diagram_text.clone(),
         marks.diagram_text_lost.clone(),
         marks.no_text.clone(),
+        vocabulary.marks.get("pptx_layouts_header").to_owned(),
     ]
+    .iter()
+    .map(|label| label_regex(label))
+    .collect();
+    // And a label naming ANOTHER slide's number, which is only ever at the start of one: a fragment
+    // copied from a reading of slide 2 is not text slide 1 holds.
+    patterns.extend(SLIDE_LABEL_PATTERNS.iter().cloned());
+    // The layout and table lines, whose templates are read rather than hand-copied: a wording change
+    // moves the label with it. Only the lines the PowerPoint reader prints are listed — a Word
+    // table's caption and cell marks are labels no slide reading states, and naming one as a label
+    // would say something untrue. The layout entry's `{position}. {name}` is left out for the same
+    // reason: its name is arbitrary, so any numbered line would read as a label.
+    patterns.extend(
+        ["pptx_layout_line", "block_table_summary", "block_table_row"]
+            .into_iter()
+            .filter_map(|key| template_regex(vocabulary.marks.get(key))),
+    );
+    patterns
+}
+
+/// A fixed label as the pattern that finds it anywhere in a fragment.
+fn label_regex(label: &str) -> Arc<Regex> {
+    xml::pattern(regex::escape(label))
 }
 
 /// The reader's slide-label templates with any slide's number in them, so a label naming a number
@@ -289,21 +340,52 @@ static SLIDE_LABEL_PATTERNS: LazyLock<Vec<Arc<Regex>>> = LazyLock::new(|| {
         .collect()
 });
 
+/// A mark template as the pattern that finds a line the reader printed: its literal text, with a
+/// numeric placeholder matched by a number and a text placeholder by a run of characters. Anchored
+/// at the start of a line, since a label is printed there, and `None` for a template with no
+/// literal text at all — such a pattern would match every fragment. A template the reader prints
+/// indented is matched from the line's first non-blank character, so a fragment a caller pasted with
+/// its indentation stripped is recognised too.
+fn template_regex(template: &str) -> Option<Arc<Regex>> {
+    let template = template.trim_start();
+    let mut pattern = String::from("^[ \\t]*");
+    let mut rest = template;
+    let mut literal = false;
+    while let Some(open) = rest.find('{') {
+        let text = &rest[..open];
+        pattern.push_str(&regex::escape(text));
+        literal |= !text.is_empty();
+        let Some(close) = rest[open..].find('}') else {
+            break;
+        };
+        let name = &rest[open.saturating_add(1)..open.saturating_add(close)];
+        pattern.push_str(if is_numeric_placeholder(name) {
+            "\\d+"
+        } else {
+            ".*"
+        });
+        rest = &rest[open.saturating_add(close).saturating_add(1)..];
+    }
+    pattern.push_str(&regex::escape(rest));
+    literal |= !rest.is_empty();
+    literal.then(|| xml::pattern(pattern))
+}
+
+/// Whether a template's placeholder holds a number the reading prints: a slide's own number, a
+/// table's, a row's, a cell's or a layout's position. A placeholder holding a counted noun
+/// (`2 rows`) is text, and is matched as one.
+fn is_numeric_placeholder(name: &str) -> bool {
+    matches!(name, "n" | "position")
+}
+
 /// The reader label `find` names, or `None` when it names none. The longest label that fits wins: a
 /// find of the whole `(diagram text could not be read)` mark names that mark rather than the
 /// shorter `(diagram text)` heading written inside it.
 fn named_slide_label(find: &str, slide: &str) -> Option<String> {
     let mut candidates: Vec<String> = slide_labels(slide)
-        .into_iter()
-        .filter(|candidate| find.contains(candidate.as_str()))
+        .iter()
+        .filter_map(|pattern| pattern.find(find).map(|found| found.as_str().to_string()))
         .collect();
-    // And a label naming ANOTHER slide's number, which is only ever at the start of one: a fragment
-    // copied from a reading of slide 2 is not text slide 1 holds.
-    candidates.extend(
-        SLIDE_LABEL_PATTERNS
-            .iter()
-            .filter_map(|pattern| pattern.find(find).map(|found| found.as_str().to_string())),
-    );
     candidates.sort_by_key(|candidate| std::cmp::Reverse(candidate.len()));
     candidates.into_iter().next()
 }
@@ -509,6 +591,7 @@ pub(super) fn edit_slide_text(
     diagrams: &Diagrams,
 ) -> Result<(), Failure> {
     let (_, part) = addressed_slide(editor, edit.get("slide"))?;
+    refuse_cell_address(edit)?;
     let slide = interpolated(edit.get("slide"));
     edit_part_text(editor, &part, edit, replacing, &|editor, find, xml_text| {
         slide_find_refusal(editor, xml_text, &part, find, &slide, diagrams)
@@ -557,11 +640,134 @@ fn slide_paragraph_properties(anchor: Option<&str>, level: Option<u64>) -> Strin
         .into_owned()
 }
 
+/// Whether an edit addresses a table cell, and the refusal a request that names only some of the
+/// three numbers states: a cell is addressed by table, row and cell together. A `null` value counts
+/// as absent, so a request that states the key and no number names no cell either.
+fn cell_addressed(edit: &Value) -> Result<bool, Failure> {
+    let keys = ["table", "row", "cell"];
+    let given = keys
+        .iter()
+        .filter(|key| edit.get(**key).is_some_and(|value| !value.is_null()))
+        .count();
+    if given == 0 {
+        Ok(false)
+    } else if given == keys.len() {
+        Ok(true)
+    } else {
+        Err(Failure::usage(
+            vocabulary().marks.get("edit_pptx_cell_address").to_string(),
+        ))
+    }
+}
+
+/// The refusal a find-based text op gives a request that names a table cell: `replace_text`,
+/// `remove_text` and `format_text` search every paragraph on the slide, a table cell's included, so
+/// an address would be answered with matches the caller did not scope. A partial address gets the
+/// same sentence, since these operations address no cell at all.
+fn refuse_cell_address(edit: &Value) -> Result<(), Failure> {
+    let names_cell = ["table", "row", "cell"]
+        .iter()
+        .any(|key| edit.get(*key).is_some_and(|value| !value.is_null()));
+    if names_cell {
+        return Err(Failure::usage(
+            vocabulary().marks.get("edit_pptx_cell_op").to_string(),
+        ));
+    }
+    Ok(())
+}
+
+/// The cell an edit addresses: the table's number on the slide, then a row and a cell of it, each
+/// one-based as the reading numbers them, resolved to the cell that owns the merge — a merge is
+/// addressed by the cell it starts in, so an address landing on a cell it absorbed names the owner.
+/// A number that names nothing is refused with the count the table model gives: the row's stated
+/// cells, since a slot the part states no cell for is not addressable. Answers the owning cell's
+/// text body, the only part of the cell an edit writes into.
+fn addressed_cell(xml_text: &str, edit: &Value, slide: &str) -> Result<Option<Span>, Failure> {
+    let marks = &vocabulary().marks;
+    // A number the request states as something else — a string, a fraction — names no cell, and
+    // "no cell 1" of a table that has cell 1 would send the caller after the wrong number. A whole
+    // number the table does not hold is refused below with the count it does hold.
+    for key in ["table", "row", "cell"] {
+        let value = edit.get(key).filter(|value| !value.is_null());
+        if let Some(value) = value.filter(|value| !super::whole_number(value)) {
+            return Err(Failure::usage(marks.format(
+                "edit_pptx_not_whole",
+                &[("key", key), ("value", &stringified(Some(value)))],
+            )));
+        }
+    }
+    let tables = tables(xml_text.as_bytes());
+    let given = |key: &str| interpolated(edit.get(key));
+    let Some(table) = positive_index(edit.get("table"))
+        .and_then(|table| table.checked_sub(1))
+        .and_then(|table| tables.get(table))
+    else {
+        return Err(Failure::usage(marks.format(
+            "edit_pptx_no_table",
+            &[
+                ("table", &given("table")),
+                ("slide", slide),
+                ("count", &tables.len().to_string()),
+            ],
+        )));
+    };
+    let Some(row) = positive_index(edit.get("row")).filter(|row| *row <= table.rows) else {
+        return Err(Failure::usage(marks.format(
+            "edit_pptx_no_row",
+            &[
+                ("row", &given("row")),
+                ("table", &given("table")),
+                ("count", &table.rows.to_string()),
+            ],
+        )));
+    };
+    let stated = table
+        .cells
+        .iter()
+        .filter(|cell| cell.row == row - 1)
+        .count();
+    let Some(cell) = positive_index(edit.get("cell"))
+        .and_then(|cell| cell.checked_sub(1))
+        .and_then(|column| table.cell(row - 1, column))
+    else {
+        return Err(Failure::usage(marks.format(
+            "edit_pptx_no_cell",
+            &[
+                ("cell", &given("cell")),
+                ("row", &given("row")),
+                ("table", &given("table")),
+                ("count", &stated.to_string()),
+            ],
+        )));
+    };
+    // A merge names a grid cell as its owner, so this resolves; a table model that said otherwise
+    // would be a defect in the engine rather than a request it can refuse.
+    let Some(owner) = table.cell(cell.owner.0, cell.owner.1) else {
+        return Err(Failure::engine());
+    };
+    Ok(owner.body)
+}
+
+/// The refusal a cell the edit addressed but cannot write into states: the cell states no
+/// `a:txBody`, or a self-closing one, so there is nowhere for a paragraph to go.
+fn cell_no_body(edit: &Value) -> Failure {
+    Failure::usage(vocabulary().marks.format(
+        "edit_pptx_cell_no_body",
+        &[
+            ("table", &interpolated(edit.get("table"))),
+            ("row", &interpolated(edit.get("row"))),
+            ("cell", &interpolated(edit.get("cell"))),
+        ],
+    ))
+}
+
 /// `pptx_edit`'s `add_paragraph`: a new `<a:p>` after the first paragraph of the slide's OWN text
 /// whose text holds `after`, or after its last one, carrying the anchor's own paragraph and run
 /// properties so the new bullet keeps the deck's style. An `after` that names text only inside a
 /// table is refused rather than placed silently, and a slide with no text body at all has nowhere
-/// for one to go.
+/// for one to go. A cell addressed by table, row and cell takes the paragraph at the end of its own
+/// body instead, anchored on the cell's last paragraph — `after` names the slide's own text, so the
+/// two are never given together.
 #[expect(
     clippy::cast_precision_loss,
     clippy::cast_possible_truncation,
@@ -597,7 +803,16 @@ pub(super) fn add_slide_paragraph(
             Some(level)
         }
     };
+    let cell = cell_addressed(edit)?;
+    if cell && edit.get("after").is_some_and(|after| !after.is_null()) {
+        return Err(Failure::usage(
+            marks.get("edit_pptx_cell_after").to_string(),
+        ));
+    }
     editor.part_edit_with(&part, |xml_text, editor| {
+        if cell {
+            return add_cell_paragraph(xml_text, edit, &text, level, &slide);
+        }
         let (bodies, paragraphs) = slide_text_bodies(xml_text);
         let mut anchor = None;
         let at;
@@ -656,9 +871,38 @@ pub(super) fn add_slide_paragraph(
     })
 }
 
+/// `add_paragraph` into an addressed table cell: one `<a:p>` just before the cell's `</a:txBody>`,
+/// carrying the cell's last paragraph's own `<a:pPr>` and its first run's `<a:rPr>` as the anchor, so
+/// the new paragraph keeps the style the cell already holds. A cell that holds no paragraph takes a
+/// bare one with the run and the level.
+fn add_cell_paragraph(
+    xml_text: &str,
+    edit: &Value,
+    text: &str,
+    level: Option<u64>,
+    slide: &str,
+) -> Result<String, Failure> {
+    let Some(body) = addressed_cell(xml_text, edit, slide)? else {
+        return Err(cell_no_body(edit));
+    };
+    let anchor = body_paragraphs(xml_text, body)
+        .last()
+        .and_then(|(start, end)| xml_text.get(*start..*end))
+        .map(str::to_string);
+    let at = body.close_at;
+    let paragraph = format!(
+        "<a:p>{}{}</a:p>",
+        slide_paragraph_properties(anchor.as_deref(), level),
+        slide_run_xml(anchor.as_deref(), text)
+    );
+    Ok(format!("{}{paragraph}{}", &xml_text[..at], &xml_text[at..]))
+}
+
 /// `pptx_edit`'s `remove_paragraph`: every paragraph whose joined text holds `find` is dropped
 /// whole, so a fragment matching several paragraphs removes each of them. A removal that would
-/// leave a text body with no paragraph is refused, since that body would be one no reader may hold.
+/// leave a shape's text body with no paragraph is refused, since that body would be one no reader
+/// may hold; a table cell's text is blanked rather than removed, so a cell that loses every
+/// paragraph keeps one empty one and the table never holds a cell the format cannot.
 pub(super) fn remove_slide_paragraphs(
     editor: &mut Editor,
     edit: &Value,
@@ -673,15 +917,13 @@ pub(super) fn remove_slide_paragraphs(
             marks.get("edit_docx_find_empty").to_string(),
         ));
     }
+    let cell = cell_addressed(edit)?;
     editor.part_edit_with(&part, |xml_text, editor| {
+        if cell {
+            return remove_cell_paragraphs(xml_text, edit, &find, &slide);
+        }
         let spans = slide_paragraphs(xml_text);
-        let matched: Vec<usize> = spans
-            .iter()
-            .filter(|(start, end)| {
-                slide_paragraph_text(xml_text.get(*start..*end).unwrap_or_default()).contains(&find)
-            })
-            .map(|(start, _)| *start)
-            .collect();
+        let matched = matched_paragraphs(xml_text, &spans, &find);
         if matched.is_empty() {
             return Err(slide_find_refusal(
                 editor, xml_text, &part, &find, &slide, diagrams,
@@ -695,38 +937,126 @@ pub(super) fn remove_slide_paragraphs(
             .map(|found| Body {
                 start: found.start(),
                 end: found.end(),
+                close_at: found.start()
+                    + found
+                        .as_str()
+                        .rfind("</")
+                        .unwrap_or_else(|| found.as_str().len()),
                 cell: found.as_str().starts_with("<a:"),
             })
             .collect();
-        let mut groups: Vec<(Option<Body>, Vec<usize>)> = Vec::new();
-        let mut body = 0usize;
-        for (start, _) in &spans {
-            while body < bodies.len() && bodies[body].end <= *start {
-                body = body.saturating_add(1);
-            }
-            let holder = bodies.get(body).copied();
-            match groups.last_mut() {
-                Some((held, group)) if *held == holder => group.push(*start),
-                _ => groups.push((holder, vec![*start])),
-            }
-        }
-        for (holder, group) in &groups {
-            if let Some(body) = holder
-                && group.iter().all(|start| matched.contains(start))
-            {
-                let holder = if body.cell { "table cell" } else { "shape" };
-                return Err(Failure::usage(marks.format(
-                    "edit_pptx_remove_last",
-                    &[("find", &quoted(&find)), ("holder", holder)],
-                )));
-            }
-        }
-        map_slide_paragraphs(xml_text, &mut |paragraph| {
-            Ok(slide_paragraph_text(paragraph)
-                .contains(&find)
-                .then(String::new))
-        })
+        let emptied = emptied_bodies(&spans, &bodies, &matched, marks, &find)?;
+        Ok(remove_paragraphs(xml_text, &matched, &emptied))
     })
+}
+
+/// The spans among `spans` whose joined text holds `find`, in part order.
+fn matched_paragraphs(xml_text: &str, spans: &[(usize, usize)], find: &str) -> Vec<(usize, usize)> {
+    spans
+        .iter()
+        .copied()
+        .filter(|(start, end)| {
+            slide_paragraph_text(xml_text.get(*start..*end).unwrap_or_default()).contains(find)
+        })
+        .collect()
+}
+
+/// The close tags of the cell bodies among `bodies` whose every paragraph is matched. A shape body
+/// that would be left with no paragraph is refused, since it would be one no reader may hold.
+fn emptied_bodies(
+    spans: &[(usize, usize)],
+    bodies: &[Body],
+    matched: &[(usize, usize)],
+    marks: &Marks,
+    find: &str,
+) -> Result<Vec<usize>, Failure> {
+    let mut groups: Vec<(Option<Body>, Vec<usize>)> = Vec::new();
+    let mut body = 0usize;
+    for (start, _) in spans {
+        while body < bodies.len() && bodies[body].end <= *start {
+            body = body.saturating_add(1);
+        }
+        let holder = bodies.get(body).copied();
+        match groups.last_mut() {
+            Some((held, group)) if *held == holder => group.push(*start),
+            _ => groups.push((holder, vec![*start])),
+        }
+    }
+    let mut emptied = Vec::new();
+    for (holder, group) in &groups {
+        if let Some(body) = holder
+            && group
+                .iter()
+                .all(|start| matched.iter().any(|(matched, _)| matched == start))
+        {
+            if body.cell {
+                emptied.push(body.close_at);
+            } else {
+                return Err(Failure::usage(
+                    marks.format("edit_pptx_remove_last", &[("find", &quoted(find))]),
+                ));
+            }
+        }
+    }
+    Ok(emptied)
+}
+
+/// `xml_text` with every span in `matched` dropped and an empty paragraph written at each of
+/// `emptied` — a body that loses all its paragraphs keeps one, so a shape or cell a reader may hold
+/// never ends up with none. The edits are applied from the last to the first, so an earlier one's
+/// offsets stay valid.
+fn remove_paragraphs(xml_text: &str, matched: &[(usize, usize)], emptied: &[usize]) -> String {
+    let mut edits: Vec<(usize, usize, &str)> = matched
+        .iter()
+        .map(|(start, end)| (*start, *end, ""))
+        .chain(emptied.iter().map(|at| (*at, *at, "<a:p/>")))
+        .collect();
+    edits.sort_by_key(|(start, _, _)| *start);
+    let mut out = xml_text.to_string();
+    for (start, end, replacement) in edits.into_iter().rev() {
+        splice(&mut out, start, end, replacement);
+    }
+    out
+}
+
+/// `remove_paragraph` from an addressed table cell: every paragraph of the cell whose joined text
+/// holds `find` is dropped, and a cell that loses all of them keeps one empty paragraph. A find the
+/// cell does not hold is refused with the cell's own address, since the reasons a slide's miss gives
+/// name text the slide shows rather than text one cell lacks.
+fn remove_cell_paragraphs(
+    xml_text: &str,
+    edit: &Value,
+    find: &str,
+    slide: &str,
+) -> Result<String, Failure> {
+    let Some(body) = addressed_cell(xml_text, edit, slide)? else {
+        return Err(cell_no_body(edit));
+    };
+    let spans = body_paragraphs(xml_text, body);
+    let matched = matched_paragraphs(xml_text, &spans, find);
+    if matched.is_empty() {
+        let where_ = vocabulary().marks.format(
+            "edit_pptx_miss_where_cell",
+            &[
+                ("row", &interpolated(edit.get("row"))),
+                ("cell", &interpolated(edit.get("cell"))),
+                ("table", &interpolated(edit.get("table"))),
+                ("slide", slide),
+            ],
+        );
+        return Err(Failure::usage(vocabulary().marks.format(
+            "edit_pptx_find_absent",
+            &[("find", &quoted(find)), ("where", &where_)],
+        )));
+    }
+    let bodies = [Body {
+        start: body.start,
+        end: body.end,
+        close_at: body.close_at,
+        cell: true,
+    }];
+    let emptied = emptied_bodies(&spans, &bodies, &matched, &vocabulary().marks, find)?;
+    Ok(remove_paragraphs(xml_text, &matched, &emptied))
 }
 
 /// The formatting a `format_text` states, normalized to what the writer needs: `size` in
@@ -1064,6 +1394,7 @@ pub(super) fn format_slide_text(
 ) -> Result<(), Failure> {
     let marks = &vocabulary().marks;
     let (_, part) = addressed_slide(editor, edit.get("slide"))?;
+    refuse_cell_address(edit)?;
     let slide = interpolated(edit.get("slide"));
     let find = edit_text(edit.get("find"), "find")?;
     if find.is_empty() {
@@ -1190,6 +1521,8 @@ pub(super) fn notes_paragraph(text: &str) -> String {
 mod tests {
     use super::*;
 
+    use serde_json::json;
+
     const SLIDE: &str = concat!(
         r#"<p:sld><p:cSld><p:spTree>"#,
         r#"<p:sp><p:nvSpPr><p:cNvPr id="2" name="Title"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>"#,
@@ -1255,5 +1588,87 @@ mod tests {
         )
         .xml;
         assert_eq!(out, "<a:p><a:r><a:r><a:t></a:t>");
+    }
+
+    /// A slide whose only table is one row of two grid columns: `R1C1` spans both and `R1C2` is the
+    /// cell it absorbed.
+    const MERGED: &str = concat!(
+        r#"<p:sld><p:cSld><p:spTree>"#,
+        r#"<p:graphicFrame><a:graphic><a:graphicData uri="table">"#,
+        r#"<a:tbl><a:tblGrid><a:gridCol w="1"/><a:gridCol w="1"/></a:tblGrid><a:tr h="1">"#,
+        r#"<a:tc gridSpan="2"><a:txBody><a:bodyPr/>"#,
+        r#"<a:p><a:r><a:rPr lang="en-US"/><a:t>Merged</a:t></a:r></a:p></a:txBody></a:tc>"#,
+        r#"<a:tc hMerge="1"><a:txBody><a:bodyPr/>"#,
+        r#"<a:p><a:r><a:t>Gone</a:t></a:r></a:p></a:txBody></a:tc>"#,
+        r#"</a:tr></a:tbl>"#,
+        r#"</a:graphicData></a:graphic></p:graphicFrame>"#,
+        r#"</p:spTree></p:cSld></p:sld>"#,
+    );
+
+    /// A slide whose only table cell states a self-closing `a:txBody` — a body with nowhere for a
+    /// paragraph to go.
+    const NO_BODY: &str = concat!(
+        r#"<p:sld><p:cSld><p:spTree><p:graphicFrame><a:graphic><a:graphicData uri="table">"#,
+        r#"<a:tbl><a:tblGrid><a:gridCol w="1"/></a:tblGrid><a:tr h="1">"#,
+        r#"<a:tc><a:txBody/></a:tc>"#,
+        r#"</a:tr></a:tbl></a:graphicData></a:graphic></p:graphicFrame></p:spTree></p:cSld></p:sld>"#,
+    );
+
+    #[test]
+    fn a_reader_label_is_read_from_the_vocabulary_s_own_template() {
+        // A table's row line and its summary are the reader's labels, recognised by the mark that
+        // prints them, so a wording change moves the label with it. The miss path hands the label
+        // finder the fragment with its indentation stripped, which a template's own leading
+        // whitespace must not defeat. A slide's own text that merely mentions a table is no label.
+        let row = without_indent("  R2: A2 B2");
+        assert_eq!(named_slide_label(&row, "1").as_deref(), Some(row.as_str()));
+        let summary = without_indent("Table 1: 2 rows, 3 columns");
+        assert_eq!(
+            named_slide_label(&summary, "1").as_deref(),
+            Some(summary.as_str())
+        );
+        assert_eq!(named_slide_label("the table of contents", "1"), None);
+    }
+
+    #[test]
+    fn a_merged_cell_is_addressed_by_the_cell_that_owns_the_merge() {
+        let edit = json!({ "table": 1, "row": 1, "cell": 2 });
+        let body = addressed_cell(MERGED, &edit, "1")
+            .expect("the cell is there")
+            .expect("the owner states a text body");
+        assert!(
+            MERGED[body.start..body.end].contains("Merged"),
+            "the address lands on the cell the merge absorbed, so it names the merge's owner"
+        );
+        let out = add_cell_paragraph(MERGED, &edit, "More", None, "1").expect("the cell takes it");
+        assert_eq!(out.matches("More").count(), 1, "{out}");
+        assert_eq!(
+            out,
+            MERGED.replace(
+                r"<a:t>Merged</a:t></a:r></a:p></a:txBody>",
+                concat!(
+                    r#"<a:t>Merged</a:t></a:r></a:p>"#,
+                    r#"<a:p><a:r><a:rPr lang="en-US"/><a:t>More</a:t></a:r></a:p></a:txBody>"#,
+                ),
+            ),
+            "the paragraph lands in the cell that owns the merge, and nowhere else"
+        );
+    }
+
+    #[test]
+    fn a_cell_stating_no_text_body_has_nowhere_for_a_paragraph_to_go() {
+        let edit = json!({ "table": 1, "row": 1, "cell": 1 });
+        let failure = add_cell_paragraph(NO_BODY, &edit, "X", None, "1").expect_err("a refusal");
+        assert!(failure.is_usage(), "{failure:?}");
+        assert_eq!(
+            failure.reason,
+            "the cell in row 1, cell 1 of table 1 has no text body to write into"
+        );
+        // A removal answers the same sentence, rather than reporting text the cell cannot hold.
+        let failure = remove_cell_paragraphs(NO_BODY, &edit, "X", "1").expect_err("a refusal");
+        assert_eq!(
+            failure.reason,
+            "the cell in row 1, cell 1 of table 1 has no text body to write into"
+        );
     }
 }

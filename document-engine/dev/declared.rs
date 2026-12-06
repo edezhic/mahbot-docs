@@ -10,11 +10,11 @@ use crate::harness::{CutShort, Harness, ReadingOutcome, ReadingVerdict, compare_
 use crate::reference::{NoOpWriter, ReferenceReader};
 use anyhow::{Context as _, Result, bail};
 use serde::Deserialize;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 /// The shape this gate reads. A file stating another shape is a harness error, not a verdict.
-pub const SCHEMA: u32 = 1;
+pub const SCHEMA: u32 = 2;
 
 /// The declared reading divergences, in the file's order.
 #[derive(Debug, Deserialize)]
@@ -22,6 +22,10 @@ pub const SCHEMA: u32 = 1;
 pub struct DeclaredReadings {
     /// The shape version.
     pub schema: u32,
+    /// The reasons a group of declarations shares, by the key a declaration names: several decks
+    /// that differ for one cause state the sentence once here rather than once per document.
+    #[serde(default)]
+    pub reasons: BTreeMap<String, String>,
     /// One entry per document whose reading differs from the record on purpose.
     pub readings: Vec<DeclaredReading>,
 }
@@ -36,8 +40,14 @@ pub struct DeclaredReading {
     /// paths a failed comparison prints, e.g. `["reading"]["images"]`. What a field covers is the
     /// README's rule.
     pub fields: Vec<String>,
-    /// Why the difference is deliberate, in a sentence a reviewer can check.
-    pub reason: String,
+    /// Why the difference is deliberate, in a sentence a reviewer can check. Exactly one of this and
+    /// [`Self::reason_key`] is stated.
+    #[serde(default)]
+    pub reason: Option<String>,
+    /// The key of a sentence [`DeclaredReadings::reasons`] states once, for several declarations that
+    /// differ for one cause. Exactly one of this and [`Self::reason`] is stated.
+    #[serde(default)]
+    pub reason_key: Option<String>,
 }
 
 impl DeclaredReadings {
@@ -58,6 +68,7 @@ impl DeclaredReadings {
         if !exists {
             return Ok(Self {
                 schema: SCHEMA,
+                reasons: BTreeMap::new(),
                 readings: Vec::new(),
             });
         }
@@ -73,13 +84,23 @@ impl DeclaredReadings {
     pub fn load(path: &Path) -> Result<Self> {
         let bytes = std::fs::read(path)
             .with_context(|| format!("cannot read the declared readings at {}", path.display()))?;
-        let declared: Self = serde_json::from_slice(&bytes).with_context(|| {
+        let mut declared: Self = serde_json::from_slice(&bytes).with_context(|| {
             format!(
                 "the declared readings at {} are not readable",
                 path.display()
             )
         })?;
         declared.check(path)?;
+        let reasons = declared.reasons.clone();
+        for reading in &mut declared.readings {
+            if let Some(reason) = reading
+                .reason_key
+                .as_deref()
+                .and_then(|key| reasons.get(key.trim()))
+            {
+                reading.reason = Some(reason.clone());
+            }
+        }
         Ok(declared)
     }
 
@@ -100,11 +121,23 @@ impl DeclaredReadings {
                     declaration.document
                 );
             }
-            if declaration.reason.trim().is_empty() {
-                bail!(
-                    "the declaration for {} states no reason",
+            match (&declaration.reason, &declaration.reason_key) {
+                (Some(reason), None) if !reason.trim().is_empty() => {}
+                (None, Some(key)) if self.reasons.contains_key(key.trim()) => {}
+                (None, Some(key)) => bail!(
+                    "the declaration for {} names the reason key `{key}`, which `reasons` does not \
+                     state",
                     declaration.document
-                );
+                ),
+                (Some(_), Some(_)) => bail!(
+                    "the declaration for {} states both a reason and a reason key",
+                    declaration.document
+                ),
+                _ => bail!(
+                    "the declaration for {} states no reason: a reason is a sentence, or the key of \
+                     one `reasons` states",
+                    declaration.document
+                ),
             }
             if declaration.fields.is_empty()
                 || declaration
@@ -130,6 +163,18 @@ impl DeclaredReadings {
                 );
             }
         }
+        for key in self.reasons.keys() {
+            if !self
+                .readings
+                .iter()
+                .any(|declaration| declaration.reason_key.as_deref().map(str::trim) == Some(key))
+            {
+                bail!(
+                    "the declared readings at {} state a reason `{key}` no declaration names",
+                    path.display()
+                );
+            }
+        }
         Ok(())
     }
 
@@ -143,6 +188,12 @@ impl DeclaredReadings {
 }
 
 impl DeclaredReading {
+    /// The reason as a sentence: its own, or the one its key names.
+    #[must_use]
+    pub fn reason(&self) -> &str {
+        self.reason.as_deref().unwrap_or_default()
+    }
+
     /// The fields that cover the difference at `path`, in the README's sense: a field itself or an
     /// ancestor of it, at a segment boundary. Every covering field is named, so two fields that both
     /// name one difference are both borne out by it.

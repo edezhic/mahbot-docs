@@ -51,13 +51,15 @@ fn declaration(document: &str, fields: &[&str]) -> DeclaredReading {
     DeclaredReading {
         document: document.to_string(),
         fields: fields.iter().map(|field| (*field).to_string()).collect(),
-        reason: "the engine reads this difference on purpose".to_string(),
+        reason: Some("why".to_string()),
+        reason_key: None,
     }
 }
 
 fn declarations(readings: Vec<DeclaredReading>) -> DeclaredReadings {
     DeclaredReadings {
         schema: SCHEMA,
+        reasons: std::collections::BTreeMap::new(),
         readings,
     }
 }
@@ -132,10 +134,7 @@ fn a_declared_field_passes_and_the_reason_is_listed() {
         (0, 1, 0)
     );
     let lines = replay.lines();
-    assert_eq!(
-        lines[1],
-        "DECLARED reading sample.pdf — the engine reads this difference on purpose"
-    );
+    assert_eq!(lines[1], "DECLARED reading sample.pdf — why");
     // The forgiven difference is still printed, so a reviewer can check the reason against it.
     assert!(
         lines
@@ -583,54 +582,105 @@ fn load(text: &str) -> anyhow::Result<DeclaredReadings> {
 fn the_declaration_file_is_checked() {
     for (text, expected) in [
         (
-            r#"{"schema": 2, "readings": []}"#,
-            "state schema 2, and this gate reads schema 1",
+            r#"{"schema": 1, "readings": []}"#,
+            "state schema 1, and this gate reads schema 2",
         ),
         (
-            r#"{"schema": 1, "readings": [
+            r#"{"schema": 2, "readings": [
                 {"document": "a.pdf", "fields": ["[\"reading\"][\"text\"]"], "reason": "why"},
                 {"document": "a.pdf", "fields": ["[\"reading\"][\"notes\"]"], "reason": "why"}
             ]}"#,
             "name a.pdf twice",
         ),
         (
-            r#"{"schema": 1, "readings": [{"document": "a.pdf", "fields": ["[\"reading\"][\"text\"]"], "reason": " "}]}"#,
+            r#"{"schema": 2, "readings": [{"document": "a.pdf", "fields": ["[\"reading\"][\"text\"]"], "reason": " "}]}"#,
             "states no reason",
         ),
         (
-            r#"{"schema": 1, "readings": [{"document": "a.pdf", "fields": [""], "reason": "why"}]}"#,
+            r#"{"schema": 2, "readings": [{"document": "a.pdf", "fields": [""], "reason": "why"}]}"#,
             "names no field",
         ),
         (
-            r#"{"schema": 1, "readings": [{"document": "a.pdf", "fields": [], "reason": "why"}]}"#,
+            r#"{"schema": 2, "readings": [{"document": "a.pdf", "fields": [], "reason": "why"}]}"#,
             "names no field",
         ),
         // A field must name something inside the reading: the reading as a whole, the document's
         // name and the detection are all refused.
         (
-            r#"{"schema": 1, "readings": [{"document": "a.pdf", "fields": ["[\"reading\"]"], "reason": "why"}]}"#,
+            r#"{"schema": 2, "readings": [{"document": "a.pdf", "fields": ["[\"reading\"]"], "reason": "why"}]}"#,
             "must name something inside the reading",
         ),
         (
-            r#"{"schema": 1, "readings": [{"document": "a.pdf", "fields": ["[\"detection\"]"], "reason": "why"}]}"#,
+            r#"{"schema": 2, "readings": [{"document": "a.pdf", "fields": ["[\"detection\"]"], "reason": "why"}]}"#,
             "must name something inside the reading",
         ),
         (
-            r#"{"schema": 1, "readings": [{"document": "a.pdf", "fields": ["[\"document\"]"], "reason": "why"}]}"#,
+            r#"{"schema": 2, "readings": [{"document": "a.pdf", "fields": ["[\"document\"]"], "reason": "why"}]}"#,
             "must name something inside the reading",
         ),
     ] {
         let error = load(text).expect_err(text);
         assert!(format!("{error:#}").contains(expected), "{text}: {error:#}");
     }
-    assert!(load(r#"{"schema": 1, "readings": []}"#).is_ok());
+    assert!(load(r#"{"schema": 2, "readings": []}"#).is_ok());
     assert!(
         load(
-            r#"{"schema": 1, "readings": [
+            r#"{"schema": 2, "readings": [
                 {"document": "a.pdf", "fields": ["[\"reading\"][\"images\"]"], "reason": "why"}
             ]}"#
         )
         .is_ok()
+    );
+}
+
+#[test]
+fn a_reason_several_declarations_share_is_stated_once_and_named_by_its_key() {
+    // The map holds the sentence; each declaration names it. A key no declaration names is stale,
+    // and a key the map does not hold is refused rather than taken for a sentence.
+    let declared = load(
+        r#"{"schema": 2, "reasons": {"faces": "a page's picture is drawn with a different resolver"},
+            "readings": [
+                {"document": "a.pdf", "fields": ["[\"reading\"][\"images\"]"], "reason_key": "faces"},
+                {"document": "b.pdf", "fields": ["[\"reading\"][\"images\"]"], "reason_key": "faces"}
+            ]}"#,
+    )
+    .expect("the shared reason resolves");
+    assert_eq!(
+        declared
+            .for_document("a.pdf")
+            .expect("a declaration")
+            .reason(),
+        "a page's picture is drawn with a different resolver"
+    );
+    let stale = load(
+        r#"{"schema": 2, "reasons": {"unused": "a reason no declaration names"},
+            "readings": []}"#,
+    )
+    .expect_err("a reason no declaration names is stale");
+    assert!(
+        format!("{stale:#}").contains("state a reason `unused` no declaration names"),
+        "{stale:#}"
+    );
+    let unknown = load(
+        r#"{"schema": 2, "readings": [
+            {"document": "a.pdf", "fields": ["[\"reading\"][\"images\"]"], "reason_key": "nope"}
+        ]}"#,
+    )
+    .expect_err("a key the map does not hold is refused");
+    assert!(
+        format!("{unknown:#}").contains("names the reason key `nope`"),
+        "{unknown:#}"
+    );
+    let both = load(
+        r#"{"schema": 2, "reasons": {"faces": "a page's picture is drawn with a different resolver"},
+            "readings": [
+                {"document": "a.pdf", "fields": ["[\"reading\"][\"images\"]"], "reason": "one", "reason_key": "faces"}
+            ]}"#,
+    )
+    .expect_err("a declaration states one of the two");
+    assert!(
+        format!("{both:#}").contains("states both a reason and a reason key"),
+        "{both:#}"
     );
 }
 
@@ -643,7 +693,7 @@ fn a_record_with_no_declarations_beside_it_has_none() {
     // A file beside the record is the record's declarations…
     std::fs::write(
         directory.path().join("declared-readings.json"),
-        r#"{"schema": 1, "readings": [
+        r#"{"schema": 2, "readings": [
             {"document": "a.pdf", "fields": ["[\"reading\"][\"text\"]"], "reason": "why"}
         ]}"#,
     )

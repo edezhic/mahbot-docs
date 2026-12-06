@@ -28,13 +28,12 @@
 
 use super::chart;
 use super::{
-    DocOutcome, Family, Relationship, SkippedImages, append_entity, attr, ensure_out_dir, part_dir,
+    DocOutcome, Family, Relationship, SkippedImages, append_entity, ensure_out_dir,
     read_relationships, read_zip_entry, related_part, relationship_targets, relationships,
-    rels_part_of, resolve_part, scan_elements, unopened_parts, unreadable, write_media_parts,
+    resolve_part, scan_names, unopened_parts, unreadable, write_media_parts,
 };
 use crate::reading::output::{labeled_block, lines_of, note, text_lines};
-use crate::support::mark;
-use crate::support::{one_line, truncate};
+use crate::support::{attr, counted, mark, one_line, part_directory, rels_part_for, truncate};
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
 use std::collections::{HashMap, HashSet};
@@ -387,8 +386,8 @@ impl Word {
     /// Enter the story part `part`: its directory and relationship lookup are set together,
     /// so a reference in it resolves the way that part's own relationships spell it.
     fn enter_story_part<R: Read + Seek>(&mut self, archive: &mut ZipArchive<R>, part: &str) {
-        let rels = read_relationships(archive, &rels_part_of(part)).unwrap_or_default();
-        part_dir(part).clone_into(&mut self.base);
+        let rels = read_relationships(archive, &rels_part_for(part)).unwrap_or_default();
+        part_directory(part).clone_into(&mut self.base);
         self.rel_targets = relationship_targets(&rels);
     }
 
@@ -947,8 +946,8 @@ impl Word {
             return;
         }
         let columns = table.columns.max(table.grid);
-        let rows = plural(table.rows.len(), mark("docx_table_row_noun"));
-        let columns = plural(columns, mark("docx_table_column_noun"));
+        let rows = counted(table.rows.len(), mark("table_row_noun"));
+        let columns = counted(columns, mark("table_column_noun"));
         let mut text = if table.format_revised {
             note(
                 "block_table_summary_revised",
@@ -1596,7 +1595,7 @@ impl Word {
             (tallies.formatting, mark("docx_tally_formatting")),
         ] {
             if count > 0 {
-                parts.push(plural(count, noun));
+                parts.push(counted(count, noun));
             }
         }
         if parts.is_empty() {
@@ -1925,7 +1924,7 @@ fn keeps_definition(kind: NoteKind, id: &str, type_attr: Option<&str>) -> bool {
 
 /// The ids a notes part defines, with the entries the walk skips left out.
 fn definition_ids(xml: &[u8], kind: NoteKind) -> Vec<String> {
-    scan_elements(xml, kind.element(), |event| {
+    scan_names(xml, &[kind.element()], |event| {
         let id = attr(event, b"id")?;
         let type_attr = attr(event, b"type");
         keeps_definition(kind, &id, type_attr.as_deref()).then_some(id)
@@ -2346,15 +2345,6 @@ fn note_marker(kind: &str, number: Option<usize>, suffix: &str) -> String {
         },
     };
     note(key, &[("kind", kind), ("n", &n)])
-}
-
-/// `1 row` / `3 rows`.
-fn plural(count: usize, noun: &str) -> String {
-    if count == 1 {
-        format!("{count} {noun}")
-    } else {
-        format!("{count} {noun}s")
-    }
 }
 
 /// Whether a rendered copy produced nothing at all: the walk then reads the copy

@@ -500,7 +500,7 @@ fn docx_table(headers: &[Value], rows: &[Vec<Value>], usable: f64) -> Result<Str
     let max = *table_columns_max();
     if u64::try_from(columns).unwrap_or(u64::MAX) > max {
         return Err(Failure::usage(vocabulary().marks.format(
-            "edit_docx_table_columns",
+            "edit_table_columns",
             &[("max", &max.to_string()), ("count", &columns.to_string())],
         )));
     }

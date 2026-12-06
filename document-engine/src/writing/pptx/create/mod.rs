@@ -97,8 +97,10 @@ use super::super::image::{
     DEFAULT_IMAGE_WIDTH, Picture as PictureFile, Pixels, image_size, read_create_image,
 };
 use super::super::{create, js_round, js_trim, js_truthy, package, scalar_text};
-use super::draw::{BODY_WIDTH_INCHES, TITLE_INCHES, TITLE_POINTS, TITLE_SHAPE};
-use super::{EMU_PER_INCH, FIRST_SLIDE_ID, PRESENTATION, PRESENTATION_RELS};
+use super::draw::{TITLE_POINTS, TITLE_SHAPE};
+use super::{EMU_PER_INCH, FIRST_SLIDE_ID};
+use crate::deck::{BODY_WIDTH_INCHES, PRESENTATION, TITLE_INCHES};
+use crate::support::rels_part_for;
 
 use crate::operation::{Failure, Outcome, Request};
 use crate::vocabulary::{
@@ -675,7 +677,7 @@ fn assemble(deck: Deck) -> Vec<(String, Vec<u8>)> {
     push(&mut parts, parts::CORE, parts::core());
     push(
         &mut parts,
-        PRESENTATION_RELS,
+        &rels_part_for(PRESENTATION),
         parts::presentation_rels(&slides),
     );
     captured(&mut parts, parts::Group::Theme);

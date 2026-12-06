@@ -102,6 +102,20 @@
 //!   resolver, so the two pictures differ while everything the reading states about the page — its
 //!   text, notes and report — agrees. The gate declares the difference on `["reading"]["images"]`
 //!   alone for `basic.pdf`, `lost-text.pdf`, `partial-text.pdf` and `without-media-box.pdf`.
+//! - **A slide's layout and a table's cells.** The reference prints a slide's title and body text,
+//!   its notes and comments and a diagram's text; it never says which layout a slide is built on nor
+//!   which layouts the deck offers, and a table's cells arrive as ordinary body lines with nothing
+//!   saying which cell they came from. The engine prints the deck's layouts before the first slide
+//!   (one line per layout: its 1-based position and its `p:cSld/@name`, or `(no name)`), each
+//!   slide's own layout with its position and name, and each table as a summary line followed by one
+//!   line per grid row, the cells separated by ` | `, a merged cell's origin carrying its range and
+//!   the cells it absorbs left empty — so a caller can name a layout and address a cell instead of
+//!   learning either from a failed call. A table stating more columns than the reader reads has the
+//!   columns past its bound named in a note rather than dropped silently. The gate declares the
+//!   difference on `["reading"]["text"]` alone for `basic.pptx`, `template.pptx`,
+//!   `many-pictures.pptx`, `diagram-media.pptx`, `broken-deck.pptx`, `rich.pptx`,
+//!   `layout-deck.pptx` and `two-tables.pptx`, and on `["reading"]["text"]` and
+//!   `["reading"]["notes"]` for `wide-table.pptx`, whose note names the columns it left out.
 //!
 //! What is not a divergence but a limit of the public page renderer: the structure reader keeps a
 //! page's nearest `/Resources` dictionary rather than the inherited set, so a page whose own

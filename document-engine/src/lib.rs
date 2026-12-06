@@ -131,6 +131,7 @@
 )]
 
 mod contained;
+mod deck;
 mod detect;
 pub mod operation;
 pub mod reading;

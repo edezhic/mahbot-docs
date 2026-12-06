@@ -41,11 +41,11 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde_json::Value;
 
-use super::opc::{is_digits, relationships, resolve_part};
+use super::opc::{is_digits, relationships};
 use super::xml;
 use super::{Editor, edit_text, interpolated, js_number, number_text, quoted, stringified};
 use crate::operation::Failure;
-use crate::support::column_letters;
+use crate::support::{column_letters, resolve_part};
 use crate::vocabulary::vocabulary;
 
 /// The workbook part every sheet, style and defined name is reached through.

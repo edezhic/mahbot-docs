@@ -28,9 +28,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde_json::Value;
 
-use super::super::opc::{
-    add_relationship, part_directory, relationships, rels_writable, resolve_part, with_override,
-};
+use super::super::opc::{add_relationship, relationships, rels_writable, with_override};
 use super::super::package::CONTENT_TYPES;
 use super::super::{code_units, hex_digits, in_span, span_bounds};
 use super::Editor;
@@ -44,6 +42,7 @@ use super::{
 };
 use crate::operation::Failure;
 use crate::support::column_letters;
+use crate::support::{part_directory, resolve_part};
 use crate::vocabulary::vocabulary;
 
 /// The blocks of a `<styleSheet>` an edit reads or grows, and the element name one entry of each

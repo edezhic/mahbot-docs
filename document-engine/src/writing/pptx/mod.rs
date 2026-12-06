@@ -7,7 +7,8 @@
 //! `addressed_slide`, `numbered_slide_list`), the slides a call adds, removes, moves and copies
 //! (`add_slide`, `delete_slide`, `move_slide`, `duplicate_slide`) and the speaker notes
 //! (`related_part`, `add_slide_notes`, `create_notes_part`, `notes_text_body`). [`text`] carries the
-//! five slide-text operations and [`draw`] the slide, picture and table a call writes.
+//! five slide-text operations, [`draw`] the slide, picture and table a call writes, and [`layout`]
+//! the deck's own layouts a new slide is built on.
 //!
 //! The constants below are the ones both writers state — the EMU in an inch, the hundredths of a
 //! point a text size is given in, a table cell's points, the first `<p:sldId>` id a deck uses, the
@@ -26,6 +27,7 @@
 
 mod create;
 mod draw;
+mod layout;
 mod text;
 
 /// The part names a created deck's captured table holds, for the harness's parts test.
@@ -44,21 +46,13 @@ use super::package::CONTENT_TYPES;
 use super::text::tag_spans;
 use super::{Editor, edit_text, interpolated, quoted};
 use super::{opc, xml};
+use crate::deck::{PPT_BASE, PRESENTATION};
 use crate::operation::Failure;
+use crate::support::{numbered_parts, part_directory, rels_part_for, resolve_part};
 use crate::vocabulary::vocabulary;
 
-/// The presentation part every slide, notes part and content type is reached through.
-pub(super) const PRESENTATION: &str = "ppt/presentation.xml";
-
-/// The presentation's own relationship list.
-pub(super) const PRESENTATION_RELS: &str = "ppt/_rels/presentation.xml.rels";
-
-/// The directory a relationship of the presentation resolves against.
-const PPT_BASE: &str = "ppt/";
-
-/// Where a slide's own part lives, and where its notes, layouts and media do.
+/// Where a slide's own part lives, and where its notes and media do.
 const SLIDES: &str = "ppt/slides/";
-const LAYOUTS: &str = "ppt/slideLayouts/";
 const NOTES_SLIDES: &str = "ppt/notesSlides/";
 const NOTES_MASTERS: &str = "ppt/notesMasters/";
 const MEDIA: &str = "ppt/media/";
@@ -208,7 +202,7 @@ fn slide_parts(editor: &Editor) -> Vec<Option<String>> {
     if let Some(listed) = listed_slide_parts(editor) {
         return listed;
     }
-    let mut named = opc::numbered_parts(&editor.part_names(), &format!("{SLIDES}slide"));
+    let mut named = numbered_parts(&editor.part_names(), &format!("{SLIDES}slide"));
     named.sort_by(|left, right| left.0.cmp(&right.0).then_with(|| left.1.cmp(&right.1)));
     named.into_iter().map(|(_, name)| Some(name)).collect()
 }
@@ -217,7 +211,7 @@ fn slide_parts(editor: &Editor) -> Vec<Option<String>> {
 /// entry of it resolves. One resolvable slide is enough to trust the declared order.
 fn listed_slide_parts(editor: &Editor) -> Option<Vec<Option<String>>> {
     let presentation = editor.peek(PRESENTATION)?;
-    let rels = editor.peek(PRESENTATION_RELS)?;
+    let rels = editor.peek(&rels_part_for(PRESENTATION))?;
     let targets = opc::relationship_map(&rels);
     let ids: Vec<&str> = SLD_ID_TAG
         .find_iter(&presentation)
@@ -225,11 +219,7 @@ fn listed_slide_parts(editor: &Editor) -> Option<Vec<Option<String>>> {
         .collect();
     let parts: Vec<Option<String>> = ids
         .into_iter()
-        .map(|id| {
-            targets
-                .get(id)
-                .map(|target| opc::resolve_part(PPT_BASE, target))
-        })
+        .map(|id| targets.get(id).map(|target| resolve_part(PPT_BASE, target)))
         .collect();
     parts.iter().any(Option::is_some).then_some(parts)
 }
@@ -264,7 +254,7 @@ fn slide_list_entries(xml_text: &str) -> Option<SlideList> {
 /// number asks here first.
 fn numbered_slide_list(editor: &Editor) -> Option<SlideList> {
     let presentation = editor.peek(PRESENTATION)?;
-    let rels = editor.peek(PRESENTATION_RELS)?;
+    let rels = editor.peek(&rels_part_for(PRESENTATION))?;
     let list = slide_list_entries(&presentation)?;
     let parts = slide_parts(editor);
     if list.entries.len() != parts.len() {
@@ -274,7 +264,7 @@ fn numbered_slide_list(editor: &Editor) -> Option<SlideList> {
     let agrees = list.entries.iter().enumerate().all(|(index, (_, tag))| {
         let resolved = opc::relationship_id(tag)
             .and_then(|id| targets.get(id))
-            .map(|target| opc::resolve_part(PPT_BASE, target));
+            .map(|target| resolve_part(PPT_BASE, target));
         resolved.as_deref() == parts.get(index).and_then(Option::as_deref)
     });
     agrees.then_some(list)
@@ -285,9 +275,9 @@ fn numbered_slide_list(editor: &Editor) -> Option<SlideList> {
     clippy::cast_precision_loss,
     reason = "u64::MAX's nearest double is above every slide count a deck can state"
 )]
-fn slide_number(value: Option<&Value>) -> Option<u64> {
+pub(super) fn slide_number(value: Option<&Value>) -> Option<u64> {
     let number = value?.as_f64()?;
-    if !number.is_finite() || number.fract() != 0.0 || number < 0.0 || number >= u64::MAX as f64 {
+    if !whole(number) || number < 0.0 || number >= u64::MAX as f64 {
         return None;
     }
     #[expect(
@@ -296,6 +286,27 @@ fn slide_number(value: Option<&Value>) -> Option<u64> {
         reason = "the value is a whole number the bound above keeps in range"
     )]
     Some(number as u64)
+}
+
+/// A request's value as a one-based index: a whole number of at least one, as the deck numbers its
+/// layouts and as the reading numbers a table's rows and cells. A number that is not one names
+/// nothing, and the refusal that names the count says so.
+pub(super) fn positive_index(value: Option<&Value>) -> Option<usize> {
+    slide_number(value)
+        .filter(|number| *number >= 1)
+        .and_then(|number| usize::try_from(number).ok())
+}
+
+/// Whether a request's value is a whole number at all, whatever its size: the test behind the
+/// refusal that says a value is not one. A number that is whole but names nothing is refused by the
+/// count it misses instead, which states the range the deck has.
+pub(super) fn whole_number(value: &Value) -> bool {
+    value.as_f64().is_some_and(whole)
+}
+
+/// Whether a JSON number is a whole number: finite and stating no fraction.
+fn whole(number: f64) -> bool {
+    number.is_finite() && number.fract() == 0.0
 }
 
 /// The part slide number `number` addresses, with its zero-based position, refused when the deck
@@ -337,7 +348,7 @@ fn next_notes_part(editor: &Editor) -> String {
 
 /// One past the largest number the package's `<base>N.xml` parts carry.
 fn next_number(editor: &Editor, base: &str) -> u64 {
-    opc::numbered_parts(&editor.part_names(), base)
+    numbered_parts(&editor.part_names(), base)
         .into_iter()
         .map(|(number, _)| number)
         .max()
@@ -348,37 +359,11 @@ fn next_number(editor: &Editor, base: &str) -> u64 {
 /// The part a slide's relationship whose type ends in `suffix` names — its notes part, its layout —
 /// resolved against the slide's own directory, or `None` when the slide states none.
 fn related_part(editor: &Editor, slide_part: &str, suffix: &str) -> Option<String> {
-    let rels = editor.peek(&opc::rels_part_for(slide_part))?;
+    let rels = editor.peek(&rels_part_for(slide_part))?;
     let rel = opc::relationships(&rels)
         .into_iter()
         .find(|rel| rel.rel_type.ends_with(suffix))?;
-    Some(opc::resolve_part(
-        opc::part_directory(slide_part),
-        &rel.target,
-    ))
-}
-
-/// The layout a new slide is built on: the one the slide it follows uses, or the deck's last
-/// slide's, or the first the package holds. A slide that names a layout the package does not have
-/// falls through to one that is really there.
-fn new_slide_layout(
-    editor: &Editor,
-    slides: &[Option<String>],
-    after: Option<u64>,
-) -> Result<String, Failure> {
-    let source = match after {
-        None => slides.last().cloned().flatten(),
-        Some(after) => usize::try_from(after)
-            .ok()
-            .and_then(|at| at.checked_sub(1))
-            .and_then(|at| slides.get(at).cloned().flatten()),
-    };
-    let layout = source.and_then(|source| related_part(editor, &source, "/slideLayout"));
-    if let Some(layout) = layout.filter(|layout| editor.holds(layout)) {
-        return Ok(layout);
-    }
-    opc::first_part_name(&editor.part_names(), &format!("{LAYOUTS}slideLayout"))
-        .ok_or_else(|| Failure::usage(vocabulary().marks.get("edit_pptx_no_layout").to_string()))
+    Some(resolve_part(part_directory(slide_part), &rel.target))
 }
 
 /// The notes master a notes slide is wired to: the one the presentation's own
@@ -388,10 +373,10 @@ fn notes_master_part(editor: &Editor) -> Option<String> {
     let declared = open_element(&editor.peek(PRESENTATION)?, "p:notesMasterId")
         .and_then(|tag| opc::relationship_id(&tag).map(str::to_string))
         .and_then(|id| {
-            let rels = editor.peek(PRESENTATION_RELS)?;
+            let rels = editor.peek(&rels_part_for(PRESENTATION))?;
             opc::relationship_map(&rels).get(&id).cloned()
         })
-        .map(|target| opc::resolve_part(PPT_BASE, &target));
+        .map(|target| resolve_part(PPT_BASE, &target));
     if let Some(declared) = declared.filter(|declared| editor.holds(declared)) {
         return Some(declared);
     }
@@ -437,64 +422,46 @@ fn with_sld_id(xml_text: &str, element: &str, before: Option<u64>) -> Result<Str
 // ── adding, deleting, moving and copying a slide ──────────────────────────────────────────────
 
 /// `pptx_edit`'s `add_slide`: a whole new slide part, wired into the presentation and the content
-/// types. The slide carries no notes and no animation, and nothing layout-specific beyond its
-/// placeholders — the layout supplies the body's geometry.
+/// types, built on the layout the call names or the deck's default. The slide carries no notes and
+/// no animation; its shapes are the layout's own placeholders, and where neither the layout nor its
+/// master frames one the engine places it itself and says so, while the title's typography is the
+/// layout's wherever the layout or its master states any and the engine's own where neither does.
 fn add_slide(editor: &mut Editor, edit: &Value) -> Result<(), Failure> {
-    let marks = &vocabulary().marks;
     let slides = slide_parts(editor);
-    let title = match edit.get("title") {
-        None => None,
-        Some(value) => Some(edit_text(Some(value), "title")?),
-    };
-    let mut bullets = Vec::new();
-    if let Some(value) = edit.get("bullets") {
-        let Some(list) = value.as_array() else {
-            return Err(Failure::usage(
-                marks.get("edit_pptx_bullets_not_list").to_string(),
-            ));
-        };
-        let max = *crate::vocabulary::bullets_max();
-        if u64::try_from(list.len()).unwrap_or(u64::MAX) > max {
-            return Err(Failure::usage(marks.format(
-                "edit_pptx_bullets_many",
-                &[
-                    ("max", &max.to_string()),
-                    ("count", &list.len().to_string()),
-                ],
-            )));
-        }
-        for bullet in list {
-            bullets.push(edit_text(Some(bullet), "a bullet")?);
-        }
+    let title = slide_title(edit)?;
+    let bullets = slide_bullets(edit)?;
+    let after = slide_after(editor, edit, slides.len())?;
+    let layouts = layout::Layouts::of(editor)?;
+    let chosen = layouts.resolve(edit.get("layout"))?;
+    let layout = chosen.layout;
+    let title_text = draw::titled_text(title.as_deref());
+    let title_placeholder = layout.title();
+    if title_text.is_some() && title_placeholder.is_none() {
+        return Err(layout.no_title());
     }
-    let after = match edit.get("after") {
-        None => None,
-        Some(value) => {
-            let after = slide_number(Some(value)).filter(|after| {
-                *after >= 1 && *after <= u64::try_from(slides.len()).unwrap_or(u64::MAX)
-            });
-            let Some(after) = after else {
-                return Err(no_slide(Some(value), slides.len()));
-            };
-            // Asked before any edit, since the list is about to gain the new entry: the named
-            // position is a slide's number only while the list is that numbering.
-            if numbered_slide_list(editor).is_none() {
-                return Err(Failure::usage(marks.format(
-                    "edit_pptx_add_after_unlisted",
-                    &[("after", &interpolated(Some(value)))],
-                )));
-            }
-            Some(after)
-        }
-    };
+    let content = layout.content();
+    if !bullets.is_empty() && content.is_empty() {
+        return Err(layout.no_body());
+    }
+    let title_shape = title_placeholder.zip(title_text);
+    layout_notes(
+        editor,
+        &chosen,
+        title_shape.map(|(placeholder, _)| placeholder),
+        &content,
+        &bullets,
+    );
     let part = next_slide_part(editor);
     let size = slide_size(editor);
-    let layout = new_slide_layout(editor, &slides, after)?;
-    editor.add(&part, draw::new_slide_xml(title.as_deref(), &bullets, size))?;
     editor.add(
-        &opc::rels_part_for(&part),
-        draw::new_slide_rels_xml(&layout),
+        &part,
+        draw::new_slide_xml(title_shape, &bullets, size, &content),
     )?;
+    // A deck that carries no layout has nothing to relate the slide to: the engine placed the
+    // slide itself, and the note said so.
+    if let Some(layout_part) = layout.part() {
+        editor.add(&rels_part_for(&part), draw::new_slide_rels_xml(layout_part))?;
+    }
     let id = opc::add_relationship(editor, PRESENTATION, &format!("{REL_BASE}slide"), &part)?;
     let sld_id = format!("<p:sldId id=\"{}\" r:id=\"{id}\"/>", next_sld_id(editor));
     editor.part_edit(PRESENTATION, |xml_text| {
@@ -504,6 +471,100 @@ fn add_slide(editor: &mut Editor, edit: &Value) -> Result<(), Failure> {
         opc::with_override(xml_text, &part, SLIDE_CONTENT_TYPE)
     })?;
     Ok(())
+}
+
+/// The title `add_slide` was given, as text.
+fn slide_title(edit: &Value) -> Result<Option<String>, Failure> {
+    match edit.get("title") {
+        None => Ok(None),
+        Some(value) => Ok(Some(edit_text(Some(value), "title")?)),
+    }
+}
+
+/// The bullets `add_slide` was given, each as text, refused past the bound.
+fn slide_bullets(edit: &Value) -> Result<Vec<String>, Failure> {
+    let marks = &vocabulary().marks;
+    let Some(value) = edit.get("bullets") else {
+        return Ok(Vec::new());
+    };
+    let Some(list) = value.as_array() else {
+        return Err(Failure::usage(
+            marks.get("edit_pptx_bullets_not_list").to_string(),
+        ));
+    };
+    let max = *crate::vocabulary::bullets_max();
+    if u64::try_from(list.len()).unwrap_or(u64::MAX) > max {
+        return Err(Failure::usage(marks.format(
+            "edit_pptx_bullets_many",
+            &[
+                ("max", &max.to_string()),
+                ("count", &list.len().to_string()),
+            ],
+        )));
+    }
+    list.iter()
+        .map(|bullet| edit_text(Some(bullet), "a bullet"))
+        .collect()
+}
+
+/// The position `add_slide` inserts before, checked against the slide list it must agree with.
+fn slide_after(editor: &Editor, edit: &Value, count: usize) -> Result<Option<u64>, Failure> {
+    let Some(value) = edit.get("after") else {
+        return Ok(None);
+    };
+    let after = slide_number(Some(value))
+        .filter(|after| *after >= 1 && *after <= u64::try_from(count).unwrap_or(u64::MAX));
+    let Some(after) = after else {
+        return Err(no_slide(Some(value), count));
+    };
+    // Asked before any edit, since the list is about to gain the new entry: the named position is a
+    // slide's number only while the list is that numbering.
+    if numbered_slide_list(editor).is_none() {
+        return Err(Failure::usage(vocabulary().marks.format(
+            "edit_pptx_add_after_unlisted",
+            &[("after", &interpolated(Some(value)))],
+        )));
+    }
+    Ok(Some(after))
+}
+
+/// The notes an `add_slide` records about the layout it was built on: the default it took, a name
+/// two layouts share, and every placeholder the engine places itself. A deck that carries no layout
+/// records the one note that says so and nothing else.
+fn layout_notes(
+    editor: &mut Editor,
+    chosen: &layout::Chosen<'_>,
+    title: Option<&layout::Placeholder>,
+    content: &[&layout::Placeholder],
+    bullets: &[String],
+) {
+    let layout = chosen.layout;
+    if chosen.defaulted {
+        editor.note(layout.used_note(), false);
+    }
+    // The engine's own layout states no position and no name, so the sentences below are reached only
+    // for a layout the deck lists.
+    let Some(listed) = layout.listed() else {
+        return;
+    };
+    if let Some(count) = chosen.duplicated {
+        editor.note(listed.duplicate_note(count), false);
+    }
+    if let Some(placeholder) = title
+        && !placeholder.framed()
+    {
+        editor.note(listed.frame_note(placeholder), false);
+    }
+    if !bullets.is_empty() {
+        if content.len() > 1 {
+            editor.note(listed.spare_note(content.len()), false);
+        }
+        for placeholder in content {
+            if !placeholder.framed() {
+                editor.note(listed.frame_note(placeholder), false);
+            }
+        }
+    }
 }
 
 /// The refusal a slide number out of range states.
@@ -539,7 +600,7 @@ fn delete_slide(editor: &mut Editor, edit: &Value) -> Result<(), Failure> {
         .as_deref()
         .and_then(slide_list_entries);
     let targets = editor
-        .peek(PRESENTATION_RELS)
+        .peek(&rels_part_for(PRESENTATION))
         .map(|rels| opc::relationship_map(&rels))
         .unwrap_or_default();
     let numbered = numbered_slide_list(editor).is_some();
@@ -552,7 +613,7 @@ fn delete_slide(editor: &mut Editor, edit: &Value) -> Result<(), Failure> {
             .find(|(_, tag)| {
                 opc::relationship_id(tag)
                     .and_then(|id| targets.get(id))
-                    .is_some_and(|target| opc::resolve_part(PPT_BASE, target) == part)
+                    .is_some_and(|target| resolve_part(PPT_BASE, target) == part)
             })
             .cloned()
     });
@@ -583,12 +644,12 @@ fn delete_slide(editor: &mut Editor, edit: &Value) -> Result<(), Failure> {
     });
     if !part_shared {
         editor.remove(&part);
-        editor.remove(&opc::rels_part_for(&part));
+        editor.remove(&rels_part_for(&part));
         opc::remove_override(editor, &part)?;
     }
     if let Some(notes) = notes.as_ref().filter(|_| !notes_shared) {
         editor.remove(notes);
-        editor.remove(&opc::rels_part_for(notes));
+        editor.remove(&rels_part_for(notes));
         opc::remove_override(editor, notes)?;
     }
     editor.part_edit(PRESENTATION, |xml_text| {
@@ -599,7 +660,7 @@ fn delete_slide(editor: &mut Editor, edit: &Value) -> Result<(), Failure> {
         ))
     })?;
     if let Some(id) = id {
-        editor.part_edit(PRESENTATION_RELS, |xml_text| {
+        editor.part_edit(&rels_part_for(PRESENTATION), |xml_text| {
             Ok(opc::without_relationship(xml_text, &id))
         })?;
     }
@@ -683,7 +744,7 @@ fn duplicate_slide(editor: &mut Editor, edit: &Value) -> Result<(), Failure> {
     // A copy is written among the presentation's own slides, while the source's relationships are
     // written for the folder it sits in: a slide stored elsewhere is one whose links a copy in this
     // folder would not resolve.
-    if opc::part_directory(&source) != SLIDES {
+    if part_directory(&source) != SLIDES {
         return Err(Failure::usage(marks.format(
             "edit_pptx_copy_outside",
             &[
@@ -714,7 +775,7 @@ fn duplicate_slide(editor: &mut Editor, edit: &Value) -> Result<(), Failure> {
         None => None,
         Some(notes) => Some(duplicate_notes(editor, notes, &part)?),
     };
-    let rels = opc::rels_part_for(&source);
+    let rels = rels_part_for(&source);
     if editor.holds(&rels) {
         let text = editor.peek(&rels).unwrap_or_default();
         let written = match notes_copy.as_deref() {
@@ -722,10 +783,10 @@ fn duplicate_slide(editor: &mut Editor, edit: &Value) -> Result<(), Failure> {
             Some(copy) => opc::with_relationship_target(
                 &text,
                 &|rel_type| rel_type.ends_with("/notesSlide"),
-                &opc::relative_target(opc::part_directory(&part), copy),
+                &opc::relative_target(part_directory(&part), copy),
             ),
         };
-        editor.add(&opc::rels_part_for(&part), written)?;
+        editor.add(&rels_part_for(&part), written)?;
     }
     editor.part_edit(CONTENT_TYPES, |xml_text| {
         opc::with_override(xml_text, &part, SLIDE_CONTENT_TYPE)
@@ -746,15 +807,15 @@ fn duplicate_notes(editor: &mut Editor, notes: &str, slide_part: &str) -> Result
     let part = next_notes_part(editor);
     let content = editor.peek(notes).unwrap_or_default();
     editor.add(&part, content)?;
-    let rels = opc::rels_part_for(notes);
+    let rels = rels_part_for(notes);
     if editor.holds(&rels) {
         let text = editor.peek(&rels).unwrap_or_default();
         editor.add(
-            &opc::rels_part_for(&part),
+            &rels_part_for(&part),
             opc::with_relationship_target(
                 &text,
                 &|rel_type| rel_type.ends_with("/slide"),
-                &opc::relative_target(opc::part_directory(&part), slide_part),
+                &opc::relative_target(part_directory(&part), slide_part),
             ),
         )?;
     }
@@ -812,8 +873,8 @@ fn create_notes_part(editor: &mut Editor, slide_part: &str, text: &str) -> Resul
     let part = declared.unwrap_or_else(|| next_notes_part(editor));
     editor.add(&part, draw::new_notes_xml(text))?;
     editor.add(
-        &opc::rels_part_for(&part),
-        draw::new_notes_rels_xml(opc::part_directory(&part), slide_part, &master),
+        &rels_part_for(&part),
+        draw::new_notes_rels_xml(part_directory(&part), slide_part, &master),
     )?;
     if wired {
         opc::add_relationship(editor, slide_part, &format!("{REL_BASE}notesSlide"), &part)?;
@@ -883,8 +944,8 @@ mod tests {
     use super::*;
 
     use crate::operation::{Destination, Request, execute};
-    use crate::test_support::build;
-    use crate::test_support::part;
+    use crate::test_support::documents::LAYOUT_DECK_PPTX;
+    use crate::test_support::{build, part};
     use crate::testing::{fixture, scratch};
     use serde_json::json;
 
@@ -965,5 +1026,20 @@ mod tests {
         assert_eq!(slide_number(Some(&Value::from("3"))), None);
         assert_eq!(slide_number(Some(&Value::Null)), None);
         assert_eq!(slide_number(None), None);
+    }
+
+    #[test]
+    fn the_slides_already_in_the_deck_keep_their_bytes() {
+        let directory = scratch();
+        let (input, outcome) = crate::testing::pptx_edit(
+            directory.path(),
+            LAYOUT_DECK_PPTX,
+            &json!({ "op": "add_slide", "title": "Inserted", "bullets": ["one"] }),
+        );
+        assert_eq!(outcome.failure, None, "{:?}", outcome.failure);
+        assert_eq!(
+            part(&outcome.outputs[0], "ppt/slides/slide1.xml"),
+            part(&input, "ppt/slides/slide1.xml")
+        );
     }
 }

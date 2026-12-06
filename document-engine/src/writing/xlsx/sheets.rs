@@ -25,9 +25,9 @@ use serde_json::Value;
 use super::super::image::{PX_TO_EMU, Pixels, image_size, read_image};
 use super::super::js_round;
 use super::super::opc::{
-    DRAWING_NS, IMAGE_REL_TYPE, REL_NS, add_relationship, next_media_part, numbered_parts,
-    part_directory, relationship_map, rels_part_for, remove_override, resolve_part, with_namespace,
-    with_override, with_relationship_namespace, without_relationship,
+    DRAWING_NS, IMAGE_REL_TYPE, REL_NS, add_relationship, next_media_part, relationship_map,
+    remove_override, with_namespace, with_override, with_relationship_namespace,
+    without_relationship,
 };
 use super::super::package::CONTENT_TYPES;
 use super::Editor;
@@ -39,6 +39,7 @@ use super::{
     rect_label, rects_overlap, same_rect, sheet_edit, sheet_merges, sheet_part, stringified,
 };
 use crate::operation::Failure;
+use crate::support::{numbered_parts, part_directory, rels_part_for, resolve_part};
 use crate::vocabulary::vocabulary;
 
 /// The workbook's sheet list close, the picture id a drawing numbers, and the drawing root's close:

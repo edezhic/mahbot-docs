@@ -85,9 +85,9 @@ use super::package::{Package, Relationship};
 use crate::font::order::{self, Direction};
 use crate::font::set::{Faces, Named, Run};
 use crate::operation::Failure;
-use crate::reading::ooxml::{SHARED_STRINGS_PART, WORKBOOK_PART, attr, is_true};
+use crate::reading::ooxml::{SHARED_STRINGS_PART, WORKBOOK_PART, is_true};
 use crate::support::one_line;
-use crate::support::{column_index, mark};
+use crate::support::{attr, column_index, mark};
 use crate::unshown::UnshownKind;
 use crate::vocabulary::vocabulary;
 

@@ -113,6 +113,11 @@ pub const COVERAGE: &[(&str, Option<&str>, Option<&str>)] = &[
     ("PowerPoint tables", Some("pptx/deck"), None),
     ("PowerPoint pictures", Some("pptx/deck"), None),
     ("PowerPoint notes are not pages", Some("pptx/deck"), None),
+    (
+        "a slide built on the deck's own layout",
+        Some("pptx/layout-deck"),
+        None,
+    ),
     ("Excel cells", Some("xlsx/workbook"), None),
     ("Excel values", Some("xlsx/workbook"), None),
     ("Excel merged ranges", Some("xlsx/workbook"), None),
@@ -125,9 +130,18 @@ pub const COVERAGE: &[(&str, Option<&str>, Option<&str>)] = &[
         ),
     ),
     (
-        "Word and PowerPoint run colours",
+        "Word run colours",
         None,
-        Some("the writer states no run colour, so every recorded page draws its text in black"),
+        Some(
+            "the writer states no Word run colour, so every recorded Word page draws its text in black",
+        ),
+    ),
+    (
+        "PowerPoint run colours",
+        None,
+        Some(
+            "the comparison reads each page's lines and pictures, not the colour a run draws them in, so a slide whose text the deck's theme colours is compared for its words and their placement and not for the colour it states",
+        ),
     ),
     (
         "paragraph alignment other than left",

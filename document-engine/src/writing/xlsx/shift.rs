@@ -26,7 +26,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde_json::Value;
 
-use super::super::opc::{part_directory, relationships, rels_part_for, resolve_part};
+use super::super::opc::relationships;
 use super::Editor;
 use super::xml;
 use super::{
@@ -35,6 +35,7 @@ use super::{
 };
 use crate::operation::Failure;
 use crate::support::column_letters;
+use crate::support::{part_directory, rels_part_for, resolve_part};
 use crate::vocabulary::vocabulary;
 
 /// The kinds of reference a shift leaves naming the cells it moved, once each, in the order the

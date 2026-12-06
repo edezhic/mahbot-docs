@@ -18,8 +18,9 @@ use std::collections::HashSet;
 use std::io::{Cursor, Read, Write};
 use std::path::Path;
 
+use crate::deck::PRESENTATION;
 use crate::operation::Failure;
-use crate::reading::ooxml::{DOCX_BODY_PART, PPT_PRESENTATION_PART, WORKBOOK_PART};
+use crate::reading::ooxml::{DOCX_BODY_PART, WORKBOOK_PART};
 use crate::vocabulary::{Family, vocabulary};
 
 /// The part every OPC package declares its content types in. A package without one cannot state
@@ -207,7 +208,7 @@ pub(super) fn package_family(parts: &[(String, Vec<u8>)]) -> Option<Family> {
         Some(Family::Docx)
     } else if part_exists(parts, WORKBOOK_PART) {
         Some(Family::Xlsx)
-    } else if part_exists(parts, PPT_PRESENTATION_PART) {
+    } else if part_exists(parts, PRESENTATION) {
         Some(Family::Pptx)
     } else {
         None

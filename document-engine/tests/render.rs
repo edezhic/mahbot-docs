@@ -1658,8 +1658,8 @@ fn indentation(line: &str) -> usize {
 
 /// Whether a label introduces a block that is not page text: a slide's speaker notes, a document's
 /// comments, a chart's cached numbers, a slide or sheet the document hides, a note the text does not
-/// reference. Each is something a reading describes and no page shows, and the reading says so in
-/// its own words.
+/// reference, a deck's layouts. Each is something a reading describes and no page shows, and the
+/// reading says so in its own words.
 fn describes(line: &str) -> bool {
     let starts = |prefix: &str| line.starts_with(prefix);
     let opens = |prefix: &str, ending: &str| starts(prefix) && line.ends_with(ending);
@@ -1681,6 +1681,9 @@ fn describes(line: &str) -> bool {
         || starts("(diagram text")
         || (starts("Comment ") && line.ends_with(':'))
         || line.contains("(not referenced in the text):")
+        // The deck's layouts: the block that lists them, and the line each slide names its own on.
+        || starts("Layouts:")
+        || starts("(layout ")
 }
 
 /// A line with the cell address that leads it removed: `A2 comment: no` is `comment: no`.
@@ -4450,4 +4453,48 @@ fn the_machine_set_draws_latin_in_no_hidden_face() {
             "a line no face refused is drawn in some family"
         );
     }
+}
+
+/// A slide added to a deck is drawn as the deck's layout says. The title of a layout that styles its
+/// title but frames no placeholder takes the engine's frame and the layout's own 30 pt, not the
+/// 28 pt the engine states only where neither the layout nor its master states any typography.
+#[test]
+fn a_slide_added_to_a_deck_is_drawn_at_the_layout_s_own_size() {
+    let directory = scratch();
+    let input = write(
+        directory.path(),
+        "layout-deck.pptx",
+        &build::pptx_layout_deck(),
+    );
+    let out = directory.path().join("out");
+    std::fs::create_dir(&out).expect("an output directory");
+    let values = serde_json::json!({
+        "input": input,
+        "edits": [{
+            "op": "add_slide",
+            "after": 1,
+            "layout": "Unframed Title",
+            "title": "Styled by the layout",
+        }],
+    });
+    let request = Request {
+        operation: "pptx_edit".to_owned(),
+        values: values.as_object().expect("an object").clone(),
+        destination: Destination {
+            directory: out.clone(),
+            base_name: "layout-deck".to_owned(),
+        },
+    };
+    assert!(execute(&request).failure.is_none(), "the slide is added");
+    let (_, rendered) = pages(&out.join("layout-deck.pptx"), "layout-deck.pptx");
+    let title = rendered[1]
+        .lines
+        .iter()
+        .find(|line| line.text == "Styled by the layout")
+        .expect("the added slide's title is drawn");
+    assert!(
+        (title.size_pt - 30.0).abs() < 0.01,
+        "the title is drawn at the layout's 30 pt, not the engine's 28: {}",
+        title.size_pt
+    );
 }

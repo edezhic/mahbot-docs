@@ -14,11 +14,12 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-use super::super::super::{js_trim, opc, xml};
+use super::super::super::{js_trim, xml};
 use super::super::PRESENTATION;
 use super::super::draw::{TITLE_FONTS, TITLE_PLACEHOLDER, TITLE_SHAPE};
 use super::super::text as slide_text;
 use super::parts;
+use crate::support::numbered_parts;
 use crate::writing::package::CONTENT_TYPES;
 
 /// The name the writer gives the group of slide titles in the application properties.
@@ -102,7 +103,7 @@ pub(super) fn pass(parts: &mut [(String, Vec<u8>)], noted: usize) {
 /// Every slide part, in the order the deck numbers them.
 fn slide_parts(parts: &[(String, Vec<u8>)]) -> Vec<String> {
     let names: Vec<&str> = parts.iter().map(|(name, _)| name.as_str()).collect();
-    let mut numbered = opc::numbered_parts(&names, "ppt/slides/slide");
+    let mut numbered = numbered_parts(&names, "ppt/slides/slide");
     numbered.sort_by_key(|(number, _)| *number);
     numbered.into_iter().map(|(_, name)| name).collect()
 }

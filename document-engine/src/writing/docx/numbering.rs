@@ -75,7 +75,7 @@ pub(super) fn list_num_id(
 /// `name` made a part `word/document.xml`'s own relationships name, unless one already does.
 fn name_numbering_part(editor: &mut Editor, name: &str, dialect: Dialect) -> Result<(), Failure> {
     let rels = editor
-        .read(&opc::rels_part_for(DOCX_DOCUMENT))?
+        .read(&crate::support::rels_part_for(DOCX_DOCUMENT))?
         .unwrap_or_default();
     if opc::relationships(&rels)
         .iter()

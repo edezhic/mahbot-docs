@@ -2663,6 +2663,9 @@ fn pptx_slide(shapes: &str) -> String {
 
 /// A slide layout: the part a slide's relationships name and the one `add_slide` builds a new
 /// slide on. It draws nothing, so a slide's text is the slide's own.
+///
+/// Its title and content placeholders state no frame and no typography, and the master behind it
+/// states neither, so a slide built on this layout is framed and styled by the engine itself.
 const PPTX_LAYOUT: &str = concat!(
     r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
     r#"<p:sldLayout xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" "#,
@@ -3015,6 +3018,401 @@ pub fn pptx_basic() -> Vec<u8> {
     pptx_package(&slides, Some("Note one"))
 }
 
+/// The deck a real template is: five layouts that state their placeholders and text, a master whose
+/// `p:txStyles` state another size for each kind, a colour map and a theme whose scheme names every
+/// slot. Its one slide already sits on the first layout, so an edit that adds a slide can be shown
+/// to leave it alone.
+///
+/// The first layout's title states 40 pt where the master's states 44, and the body's bullet text
+/// is `accent1`, so a page drawn at the layout's own statement is distinguishable from one drawn at
+/// the master's and from one drawn in the engine's default colour. The third layout states two
+/// content placeholders, so a slide built on it has a column the bullets do not fill; the fourth
+/// states no name, so it can be addressed by its position alone. The fifth styles its title without
+/// framing it, so a slide built on it takes the engine's frame and the layout's typography.
+#[must_use]
+pub fn pptx_layout_deck() -> Vec<u8> {
+    pptx_layout_deck_with(PPTX_LAYOUT_DECK_PRESENTATION.as_bytes())
+}
+
+/// The layout deck whose presentation names no master: `p:sldMasterIdLst` is optional in
+/// `CT_Presentation`, so a package may carry the master and its layout parts while the presentation
+/// never names them. Only the presentation's list is removed — the master, its relationships and
+/// each layout's own relationships stay — which is a deck PowerPoint itself opens and edits.
+#[must_use]
+pub fn pptx_unlisted_master_deck() -> Vec<u8> {
+    let presentation = PPTX_LAYOUT_DECK_PRESENTATION.replace(
+        r#"<p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst>"#,
+        "",
+    );
+    pptx_layout_deck_with(presentation.as_bytes())
+}
+
+/// The layout deck's parts around `presentation`, its presentation part's bytes.
+fn pptx_layout_deck_with(presentation: &[u8]) -> Vec<u8> {
+    let parts: Vec<(&str, &[u8])> = vec![
+        (
+            "[Content_Types].xml",
+            PPTX_LAYOUT_DECK_CONTENT_TYPES.as_bytes(),
+        ),
+        ("_rels/.rels", PPTX_LAYOUT_DECK_ROOT_RELS.as_bytes()),
+        ("ppt/presentation.xml", presentation),
+        (
+            "ppt/_rels/presentation.xml.rels",
+            PPTX_LAYOUT_DECK_PRESENTATION_RELS.as_bytes(),
+        ),
+        (
+            "ppt/slideMasters/slideMaster1.xml",
+            PPTX_LAYOUT_DECK_MASTER.as_bytes(),
+        ),
+        (
+            "ppt/slideMasters/_rels/slideMaster1.xml.rels",
+            PPTX_LAYOUT_DECK_MASTER_RELS.as_bytes(),
+        ),
+        (
+            "ppt/slideLayouts/slideLayout1.xml",
+            PPTX_LAYOUT_DECK_TITLE_AND_CONTENT.as_bytes(),
+        ),
+        (
+            "ppt/slideLayouts/_rels/slideLayout1.xml.rels",
+            PPTX_LAYOUT_DECK_LAYOUT_RELS.as_bytes(),
+        ),
+        (
+            "ppt/slideLayouts/slideLayout2.xml",
+            PPTX_LAYOUT_DECK_TITLE_ONLY.as_bytes(),
+        ),
+        (
+            "ppt/slideLayouts/_rels/slideLayout2.xml.rels",
+            PPTX_LAYOUT_DECK_LAYOUT_RELS.as_bytes(),
+        ),
+        (
+            "ppt/slideLayouts/slideLayout3.xml",
+            PPTX_LAYOUT_DECK_TWO_CONTENT.as_bytes(),
+        ),
+        (
+            "ppt/slideLayouts/_rels/slideLayout3.xml.rels",
+            PPTX_LAYOUT_DECK_LAYOUT_RELS.as_bytes(),
+        ),
+        (
+            "ppt/slideLayouts/slideLayout4.xml",
+            PPTX_LAYOUT_DECK_UNNAMED.as_bytes(),
+        ),
+        (
+            "ppt/slideLayouts/_rels/slideLayout4.xml.rels",
+            PPTX_LAYOUT_DECK_LAYOUT_RELS.as_bytes(),
+        ),
+        (
+            "ppt/slideLayouts/slideLayout5.xml",
+            PPTX_LAYOUT_DECK_UNFRAMED_TITLE.as_bytes(),
+        ),
+        (
+            "ppt/slideLayouts/_rels/slideLayout5.xml.rels",
+            PPTX_LAYOUT_DECK_LAYOUT_RELS.as_bytes(),
+        ),
+        ("ppt/theme/theme1.xml", PPTX_LAYOUT_DECK_THEME.as_bytes()),
+        ("ppt/slides/slide1.xml", PPTX_LAYOUT_DECK_SLIDE.as_bytes()),
+        (
+            "ppt/slides/_rels/slide1.xml.rels",
+            PPTX_LAYOUT_DECK_SLIDE_RELS.as_bytes(),
+        ),
+    ];
+    package(&parts)
+}
+
+const PPTX_LAYOUT_DECK_CONTENT_TYPES: &str = concat!(
+    r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+    r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">"#,
+    r#"<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>"#,
+    r#"<Default Extension="xml" ContentType="application/xml"/>"#,
+    r#"<Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/>"#,
+    r#"<Override PartName="/ppt/slideMasters/slideMaster1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml"/>"#,
+    r#"<Override PartName="/ppt/slideLayouts/slideLayout1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml"/>"#,
+    r#"<Override PartName="/ppt/slideLayouts/slideLayout2.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml"/>"#,
+    r#"<Override PartName="/ppt/slideLayouts/slideLayout3.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml"/>"#,
+    r#"<Override PartName="/ppt/slideLayouts/slideLayout4.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml"/>"#,
+    r#"<Override PartName="/ppt/slideLayouts/slideLayout5.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml"/>"#,
+    r#"<Override PartName="/ppt/theme/theme1.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/>"#,
+    r#"<Override PartName="/ppt/slides/slide1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/>"#,
+    r#"</Types>"#,
+);
+
+const PPTX_LAYOUT_DECK_ROOT_RELS: &str = concat!(
+    r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+    r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
+    r#"<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="ppt/presentation.xml"/>"#,
+    r#"</Relationships>"#,
+);
+
+const PPTX_LAYOUT_DECK_PRESENTATION: &str = concat!(
+    r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+    r#"<p:presentation xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" "#,
+    r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" "#,
+    r#"xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">"#,
+    r#"<p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst>"#,
+    r#"<p:sldIdLst><p:sldId id="256" r:id="rId3"/></p:sldIdLst>"#,
+    r#"<p:sldSz cx="9144000" cy="5143500"/><p:notesSz cx="6858000" cy="9144000"/>"#,
+    r#"<p:defaultTextStyle><a:lvl1pPr><a:defRPr sz="1800"><a:solidFill>"#,
+    r#"<a:schemeClr val="tx1"/></a:solidFill><a:latin typeface="+mn-lt"/></a:defRPr>"#,
+    r#"</a:lvl1pPr></p:defaultTextStyle></p:presentation>"#,
+);
+
+const PPTX_LAYOUT_DECK_PRESENTATION_RELS: &str = concat!(
+    r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+    r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
+    r#"<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster" Target="slideMasters/slideMaster1.xml"/>"#,
+    r#"<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme" Target="theme/theme1.xml"/>"#,
+    r#"<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/>"#,
+    r#"</Relationships>"#,
+);
+
+const PPTX_LAYOUT_DECK_MASTER: &str = concat!(
+    r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+    r#"<p:sldMaster xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" "#,
+    r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" "#,
+    r#"xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">"#,
+    r#"<p:cSld><p:spTree>"#,
+    r#"<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>"#,
+    r#"<p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/>"#,
+    r#"<a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>"#,
+    r#"</p:spTree></p:cSld>"#,
+    r#"<p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" "#,
+    r#"accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" "#,
+    r#"hlink="hlink" folHlink="folHlink"/>"#,
+    r#"<p:sldLayoutIdLst><p:sldLayoutId id="2147483649" r:id="rId1"/>"#,
+    r#"<p:sldLayoutId id="2147483650" r:id="rId2"/>"#,
+    r#"<p:sldLayoutId id="2147483651" r:id="rId4"/>"#,
+    r#"<p:sldLayoutId id="2147483652" r:id="rId5"/>"#,
+    r#"<p:sldLayoutId id="2147483653" r:id="rId6"/></p:sldLayoutIdLst>"#,
+    r#"<p:txStyles>"#,
+    r#"<p:titleStyle><a:lvl1pPr><a:defRPr sz="4400" b="1"><a:solidFill>"#,
+    r#"<a:schemeClr val="tx1"/></a:solidFill><a:latin typeface="+mj-lt"/></a:defRPr>"#,
+    r#"</a:lvl1pPr></p:titleStyle>"#,
+    r#"<p:bodyStyle><a:lvl1pPr><a:defRPr sz="2200"><a:solidFill>"#,
+    r#"<a:schemeClr val="tx1"/></a:solidFill><a:latin typeface="+mn-lt"/></a:defRPr>"#,
+    r#"</a:lvl1pPr></p:bodyStyle>"#,
+    r#"<p:otherStyle><a:lvl1pPr><a:defRPr sz="1800"/></a:lvl1pPr></p:otherStyle>"#,
+    r#"</p:txStyles></p:sldMaster>"#,
+);
+
+const PPTX_LAYOUT_DECK_MASTER_RELS: &str = concat!(
+    r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+    r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
+    r#"<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/>"#,
+    r#"<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout2.xml"/>"#,
+    r#"<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme" Target="../theme/theme1.xml"/>"#,
+    r#"<Relationship Id="rId4" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout3.xml"/>"#,
+    r#"<Relationship Id="rId5" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout4.xml"/>"#,
+    r#"<Relationship Id="rId6" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout5.xml"/>"#,
+    r#"</Relationships>"#,
+);
+
+const PPTX_LAYOUT_DECK_LAYOUT_RELS: &str = concat!(
+    r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+    r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
+    r#"<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster" Target="../slideMasters/slideMaster1.xml"/>"#,
+    r#"</Relationships>"#,
+);
+
+const PPTX_LAYOUT_DECK_TITLE_AND_CONTENT: &str = concat!(
+    r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+    r#"<p:sldLayout xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" "#,
+    r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" "#,
+    r#"xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" "#,
+    r#"type="obj" preserve="1"><p:cSld name="Title and Content"><p:spTree>"#,
+    r#"<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>"#,
+    r#"<p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/>"#,
+    r#"<a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>"#,
+    // The title states 40 pt where the master's title style states 44, so a page drawn at the
+    // layout's own statement is distinguishable from one drawn at the master's.
+    r#"<p:sp><p:nvSpPr><p:cNvPr id="2" name="Title 1"/>"#,
+    r#"<p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr>"#,
+    r#"<p:spPr><a:xfrm><a:off x="838200" y="365125"/><a:ext cx="7772400" cy="1325563"/></a:xfrm>"#,
+    r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/><a:ln/></p:spPr>"#,
+    r#"<p:txBody><a:bodyPr anchor="b"/><a:lstStyle><a:lvl1pPr algn="l"><a:defRPr sz="4000" b="1">"#,
+    r#"<a:solidFill><a:schemeClr val="tx1"/></a:solidFill><a:latin typeface="+mj-lt"/>"#,
+    r#"</a:defRPr></a:lvl1pPr></a:lstStyle><a:p><a:endParaRPr lang="en-US"/></a:p></p:txBody></p:sp>"#,
+    r#"<p:sp><p:nvSpPr><p:cNvPr id="3" name="Content Placeholder 2"/>"#,
+    r#"<p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph idx="1"/></p:nvPr></p:nvSpPr>"#,
+    r#"<p:spPr><a:xfrm><a:off x="838200" y="1825625"/><a:ext cx="7772400" cy="2387600"/></a:xfrm>"#,
+    r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/><a:ln/></p:spPr>"#,
+    r#"<p:txBody><a:bodyPr/><a:lstStyle><a:lvl1pPr marL="285750" indent="-285750">"#,
+    r#"<a:buChar char="&#8226;"/><a:defRPr sz="2000"><a:solidFill><a:schemeClr val="accent1"/>"#,
+    r#"</a:solidFill><a:latin typeface="+mn-lt"/></a:defRPr></a:lvl1pPr></a:lstStyle>"#,
+    r#"<a:p><a:endParaRPr lang="en-US"/></a:p></p:txBody></p:sp>"#,
+    r#"</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sldLayout>"#,
+);
+
+const PPTX_LAYOUT_DECK_TITLE_ONLY: &str = concat!(
+    r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+    r#"<p:sldLayout xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" "#,
+    r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" "#,
+    r#"xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" "#,
+    r#"type="titleOnly" preserve="1"><p:cSld name="Title Only"><p:spTree>"#,
+    r#"<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>"#,
+    r#"<p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/>"#,
+    r#"<a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>"#,
+    r#"<p:sp><p:nvSpPr><p:cNvPr id="2" name="Title 1"/>"#,
+    r#"<p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr>"#,
+    r#"<p:spPr><a:xfrm><a:off x="838200" y="365125"/><a:ext cx="7772400" cy="1325563"/></a:xfrm>"#,
+    r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/><a:ln/></p:spPr>"#,
+    r#"<p:txBody><a:bodyPr anchor="b"/><a:lstStyle><a:lvl1pPr algn="l"><a:defRPr sz="4000" b="1">"#,
+    r#"<a:solidFill><a:schemeClr val="tx1"/></a:solidFill><a:latin typeface="+mj-lt"/>"#,
+    r#"</a:defRPr></a:lvl1pPr></a:lstStyle><a:p><a:endParaRPr lang="en-US"/></a:p></p:txBody></p:sp>"#,
+    r#"</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sldLayout>"#,
+);
+
+const PPTX_LAYOUT_DECK_TWO_CONTENT: &str = concat!(
+    r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+    r#"<p:sldLayout xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" "#,
+    r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" "#,
+    r#"xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" "#,
+    r#"type="twoObj" preserve="1"><p:cSld name="Two Content"><p:spTree>"#,
+    r#"<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>"#,
+    r#"<p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/>"#,
+    r#"<a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>"#,
+    r#"<p:sp><p:nvSpPr><p:cNvPr id="2" name="Title 1"/>"#,
+    r#"<p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr>"#,
+    r#"<p:spPr><a:xfrm><a:off x="838200" y="365125"/><a:ext cx="7772400" cy="1325563"/></a:xfrm>"#,
+    r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/><a:ln/></p:spPr>"#,
+    r#"<p:txBody><a:bodyPr anchor="b"/><a:lstStyle><a:lvl1pPr algn="l"><a:defRPr sz="4000" b="1">"#,
+    r#"<a:solidFill><a:schemeClr val="tx1"/></a:solidFill><a:latin typeface="+mj-lt"/>"#,
+    r#"</a:defRPr></a:lvl1pPr></a:lstStyle><a:p><a:endParaRPr lang="en-US"/></a:p></p:txBody></p:sp>"#,
+    // Two content placeholders, each stating the same bullet the first layout's one states, so a
+    // slide built here has a second column the bullets do not fill.
+    r#"<p:sp><p:nvSpPr><p:cNvPr id="3" name="Content Placeholder 2"/>"#,
+    r#"<p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph idx="1"/></p:nvPr></p:nvSpPr>"#,
+    r#"<p:spPr><a:xfrm><a:off x="838200" y="1825625"/><a:ext cx="3810000" cy="2387600"/></a:xfrm>"#,
+    r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/><a:ln/></p:spPr>"#,
+    r#"<p:txBody><a:bodyPr/><a:lstStyle><a:lvl1pPr marL="285750" indent="-285750">"#,
+    r#"<a:buChar char="&#8226;"/><a:defRPr sz="2000"><a:solidFill><a:schemeClr val="accent1"/>"#,
+    r#"</a:solidFill><a:latin typeface="+mn-lt"/></a:defRPr></a:lvl1pPr></a:lstStyle>"#,
+    r#"<a:p><a:endParaRPr lang="en-US"/></a:p></p:txBody></p:sp>"#,
+    r#"<p:sp><p:nvSpPr><p:cNvPr id="4" name="Content Placeholder 3"/>"#,
+    r#"<p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph idx="2"/></p:nvPr></p:nvSpPr>"#,
+    r#"<p:spPr><a:xfrm><a:off x="4572000" y="1825625"/><a:ext cx="3810000" cy="2387600"/></a:xfrm>"#,
+    r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/><a:ln/></p:spPr>"#,
+    r#"<p:txBody><a:bodyPr/><a:lstStyle><a:lvl1pPr marL="285750" indent="-285750">"#,
+    r#"<a:buChar char="&#8226;"/><a:defRPr sz="2000"><a:solidFill><a:schemeClr val="accent1"/>"#,
+    r#"</a:solidFill><a:latin typeface="+mn-lt"/></a:defRPr></a:lvl1pPr></a:lstStyle>"#,
+    r#"<a:p><a:endParaRPr lang="en-US"/></a:p></p:txBody></p:sp>"#,
+    r#"</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sldLayout>"#,
+);
+
+/// A layout the deck gives no name: it states its placeholders like the first one, and nothing else
+/// says what it is called, so the reading prints it as `(no name)` and a caller addresses it by its
+/// position.
+const PPTX_LAYOUT_DECK_UNNAMED: &str = concat!(
+    r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+    r#"<p:sldLayout xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" "#,
+    r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" "#,
+    r#"xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" "#,
+    r#"type="obj" preserve="1"><p:cSld><p:spTree>"#,
+    r#"<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>"#,
+    r#"<p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/>"#,
+    r#"<a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>"#,
+    r#"<p:sp><p:nvSpPr><p:cNvPr id="2" name="Title 1"/>"#,
+    r#"<p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr>"#,
+    r#"<p:spPr><a:xfrm><a:off x="838200" y="365125"/><a:ext cx="7772400" cy="1325563"/></a:xfrm>"#,
+    r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/><a:ln/></p:spPr>"#,
+    r#"<p:txBody><a:bodyPr anchor="b"/><a:lstStyle/><a:p><a:endParaRPr lang="en-US"/></a:p>"#,
+    r#"</p:txBody></p:sp>"#,
+    r#"<p:sp><p:nvSpPr><p:cNvPr id="3" name="Content Placeholder 2"/>"#,
+    r#"<p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph idx="1"/></p:nvPr></p:nvSpPr>"#,
+    r#"<p:spPr><a:xfrm><a:off x="838200" y="1825625"/><a:ext cx="7772400" cy="2387600"/></a:xfrm>"#,
+    r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/><a:ln/></p:spPr>"#,
+    r#"<p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:endParaRPr lang="en-US"/></a:p></p:txBody></p:sp>"#,
+    r#"</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sldLayout>"#,
+);
+
+/// A layout that styles its title without framing it: the title's `p:spPr` states no `a:xfrm` and
+/// its `a:lstStyle` states 30 pt bold `accent1`, so a slide built on it takes the engine's frame and
+/// inherits the layout's own typography. Its content placeholder is the first layout's, framed.
+const PPTX_LAYOUT_DECK_UNFRAMED_TITLE: &str = concat!(
+    r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+    r#"<p:sldLayout xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" "#,
+    r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" "#,
+    r#"xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" "#,
+    r#"type="obj" preserve="1"><p:cSld name="Unframed Title"><p:spTree>"#,
+    r#"<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>"#,
+    r#"<p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/>"#,
+    r#"<a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>"#,
+    r#"<p:sp><p:nvSpPr><p:cNvPr id="2" name="Title 1"/>"#,
+    r#"<p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr>"#,
+    r#"<p:spPr><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/><a:ln/></p:spPr>"#,
+    r#"<p:txBody><a:bodyPr/><a:lstStyle><a:lvl1pPr><a:defRPr sz="3000" b="1">"#,
+    r#"<a:solidFill><a:schemeClr val="accent1"/></a:solidFill><a:latin typeface="+mj-lt"/>"#,
+    r#"</a:defRPr></a:lvl1pPr></a:lstStyle><a:p><a:endParaRPr lang="en-US"/></a:p>"#,
+    r#"</p:txBody></p:sp>"#,
+    r#"<p:sp><p:nvSpPr><p:cNvPr id="3" name="Content Placeholder 2"/>"#,
+    r#"<p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph idx="1"/></p:nvPr></p:nvSpPr>"#,
+    r#"<p:spPr><a:xfrm><a:off x="838200" y="1825625"/><a:ext cx="7772400" cy="2387600"/></a:xfrm>"#,
+    r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/><a:ln/></p:spPr>"#,
+    r#"<p:txBody><a:bodyPr/><a:lstStyle><a:lvl1pPr marL="285750" indent="-285750">"#,
+    r#"<a:buChar char="&#8226;"/><a:defRPr sz="2000"><a:solidFill><a:schemeClr val="accent1"/>"#,
+    r#"</a:solidFill><a:latin typeface="+mn-lt"/></a:defRPr></a:lvl1pPr></a:lstStyle>"#,
+    r#"<a:p><a:endParaRPr lang="en-US"/></a:p></p:txBody></p:sp>"#,
+    r#"</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sldLayout>"#,
+);
+
+const PPTX_LAYOUT_DECK_THEME: &str = concat!(
+    r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+    r#"<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="Office">"#,
+    r#"<a:themeElements>"#,
+    r#"<a:clrScheme name="Office">"#,
+    r#"<a:dk1><a:sysClr val="windowText" lastClr="000000"/></a:dk1>"#,
+    r#"<a:lt1><a:sysClr val="window" lastClr="FFFFFF"/></a:lt1>"#,
+    r#"<a:dk2><a:srgbClr val="44546A"/></a:dk2><a:lt2><a:srgbClr val="E7E6E6"/></a:lt2>"#,
+    r#"<a:accent1><a:srgbClr val="4472C4"/></a:accent1><a:accent2><a:srgbClr val="ED7D31"/></a:accent2>"#,
+    r#"<a:accent3><a:srgbClr val="A5A5A5"/></a:accent3><a:accent4><a:srgbClr val="FFC000"/></a:accent4>"#,
+    r#"<a:accent5><a:srgbClr val="5B9BD5"/></a:accent5><a:accent6><a:srgbClr val="70AD47"/></a:accent6>"#,
+    r#"<a:hlink><a:srgbClr val="0563C1"/></a:hlink><a:folHlink><a:srgbClr val="954F72"/></a:folHlink>"#,
+    r#"</a:clrScheme>"#,
+    r#"<a:fontScheme name="Office">"#,
+    r#"<a:majorFont><a:latin typeface="Helvetica"/><a:ea typeface=""/><a:cs typeface=""/></a:majorFont>"#,
+    r#"<a:minorFont><a:latin typeface="Helvetica"/><a:ea typeface=""/><a:cs typeface=""/></a:minorFont>"#,
+    r#"</a:fontScheme>"#,
+    r#"<a:fmtScheme name="Office">"#,
+    r#"<a:fillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill>"#,
+    r#"<a:solidFill><a:schemeClr val="phClr"/></a:solidFill>"#,
+    r#"<a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:fillStyleLst>"#,
+    r#"<a:lnStyleLst><a:ln><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln>"#,
+    r#"<a:ln><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln>"#,
+    r#"<a:ln><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln></a:lnStyleLst>"#,
+    r#"<a:effectStyleLst><a:effectStyle><a:effectLst/></a:effectStyle>"#,
+    r#"<a:effectStyle><a:effectLst/></a:effectStyle></a:effectStyleLst>"#,
+    r#"<a:bgFillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill>"#,
+    r#"<a:solidFill><a:schemeClr val="phClr"/></a:solidFill>"#,
+    r#"<a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:bgFillStyleLst>"#,
+    r#"</a:fmtScheme>"#,
+    r#"</a:themeElements></a:theme>"#,
+);
+
+const PPTX_LAYOUT_DECK_SLIDE: &str = concat!(
+    r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+    r#"<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" "#,
+    r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" "#,
+    r#"xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">"#,
+    r#"<p:cSld><p:spTree>"#,
+    r#"<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>"#,
+    r#"<p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/>"#,
+    r#"<a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>"#,
+    r#"<p:sp><p:nvSpPr><p:cNvPr id="2" name="Title 1"/>"#,
+    r#"<p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr>"#,
+    r#"<p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="en-US"/>"#,
+    r#"<a:t>Existing slide</a:t></a:r></a:p></p:txBody></p:sp>"#,
+    r#"<p:sp><p:nvSpPr><p:cNvPr id="3" name="Content Placeholder 2"/>"#,
+    r#"<p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph idx="1"/></p:nvPr></p:nvSpPr>"#,
+    r#"<p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="en-US"/>"#,
+    r#"<a:t>Existing body</a:t></a:r></a:p></p:txBody></p:sp>"#,
+    r#"</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>"#,
+);
+
+const PPTX_LAYOUT_DECK_SLIDE_RELS: &str = concat!(
+    r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+    r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
+    r#"<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/>"#,
+    r#"</Relationships>"#,
+);
+
 /// A deck with one slide whose body text is `Hello {name}`, the sample `docxtemplater` fills: one
 /// run, one placeholder, so the fill's difference is the value's.
 #[must_use]
@@ -3273,7 +3671,7 @@ fn pptx_deck(
 }
 
 /// The `a:tbl` a slide draws: two rows of two cells, each cell's text a paragraph.
-fn pptx_table(rows: [[&str; 2]; 2]) -> String {
+fn pptx_table(id: u32, name: &str, rows: [[&str; 2]; 2]) -> String {
     let mut cells = String::new();
     for row in rows {
         cells.push_str(&format!(r#"<a:tr h="{PPTX_ROW_HEIGHT}">"#));
@@ -3288,17 +3686,55 @@ fn pptx_table(rows: [[&str; 2]; 2]) -> String {
         }
         cells.push_str("</a:tr>");
     }
+    pptx_table_frame(id, name, 2, &cells)
+}
+
+/// The `a:tbl` of the `rich.pptx` deck: the same two rows of two cells, with the first row's two
+/// cells merged into one. DrawingML keeps the absorbed cell as an `a:tc` of its own — `hMerge="1"`,
+/// with a text body holding one empty paragraph — and the cell it starts in states the span.
+fn pptx_merged_table() -> String {
+    let cell = |text: &str| {
+        format!(
+            concat!(
+                "<a:tc><a:txBody><a:bodyPr/><a:p><a:r>",
+                r#"<a:rPr lang="en-US"/>"#,
+                "<a:t>{}</a:t></a:r></a:p></a:txBody></a:tc>",
+            ),
+            escape(text)
+        )
+    };
+    let cells = format!(
+        concat!(
+            r#"<a:tr h="{}"><a:tc gridSpan="2"><a:txBody><a:bodyPr/><a:p><a:r>"#,
+            r#"<a:rPr lang="en-US"/><a:t>A1</a:t></a:r></a:p></a:txBody></a:tc>"#,
+            r#"<a:tc hMerge="1"><a:txBody><a:bodyPr/>"#,
+            r#"<a:p><a:endParaRPr lang="en-US"/></a:p></a:txBody></a:tc></a:tr>"#,
+            r#"<a:tr h="{}">{}{}</a:tr>"#,
+        ),
+        PPTX_ROW_HEIGHT,
+        PPTX_ROW_HEIGHT,
+        cell("A2"),
+        cell("B2"),
+    );
+    pptx_table_frame(10, "Table", 2, &cells)
+}
+
+/// The `p:graphicFrame` a slide draws a 2×2 table in, `rows` being its `a:tr` elements.
+fn pptx_table_frame(id: u32, name: &str, columns: usize, rows: &str) -> String {
+    let grid = r#"<a:gridCol w="2000000"/>"#.repeat(columns);
     format!(
         concat!(
-            r#"<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="10" name="Table"/>"#,
+            r#"<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="{}" name="{}"/>"#,
             r#"<p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr>"#,
             r#"<p:xfrm><a:off x="0" y="0"/><a:ext cx="4000000" cy="2000000"/></p:xfrm>"#,
             r#"<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table">"#,
-            r#"<a:tbl><a:tblGrid><a:gridCol w="2000000"/><a:gridCol w="2000000"/></a:tblGrid>"#,
-            "{}",
+            "<a:tbl><a:tblGrid>{}</a:tblGrid>{}",
             "</a:tbl></a:graphicData></a:graphic></p:graphicFrame>",
         ),
-        cells,
+        id,
+        escape(name),
+        grid,
+        rows,
     )
 }
 
@@ -3340,7 +3776,7 @@ pub fn pptx_rich() -> Vec<u8> {
         "{}{}{}{}",
         pptx_text_shape(2, "Title", r#"<p:ph type="title"/>"#, "First slide"),
         pptx_text_shape(3, "Body", r#"<p:ph type="body" idx="1"/>"#, "Alpha body"),
-        pptx_table([["A1", "B1"], ["A2", "B2"]]),
+        pptx_merged_table(),
         pptx_chart_frame("rId3"),
     )))
     .with_rels(pptx_rel("rId3", "chart", "../charts/chart1.xml"))
@@ -4343,6 +4779,63 @@ pub fn pptx_table_deck() -> Vec<u8> {
     )
 }
 
+/// Two slides whose first holds two tables in a row: each is a table block of its own in the
+/// reading, and a cell of the second is addressable by its table number.
+#[must_use]
+pub fn pptx_two_tables_deck() -> Vec<u8> {
+    let first = pptx_slide(&format!(
+        "{}{}{}",
+        pptx_text_shape(2, "Title", r#"<p:ph type="title"/>"#, "Two tables"),
+        pptx_table(10, "First table", [["A1", "B1"], ["A2", "B2"]]),
+        pptx_table(11, "Second table", [["C1", "D1"], ["C2", "D2"]]),
+    ));
+    let second = pptx_slide(&format!(
+        "{}{}",
+        pptx_text_shape(2, "Title", r#"<p:ph type="title"/>"#, "Second slide"),
+        pptx_text_shape(3, "Body", r#"<p:ph type="body" idx="1"/>"#, "Beta body"),
+    ));
+    pptx_deck(
+        &[PptxSlide::new(first), PptxSlide::new(second)],
+        "",
+        "",
+        &[],
+    )
+}
+
+/// One slide whose table states more columns than the vocabulary's `pptx_table_columns_max`: the
+/// reading keeps the columns it reads and names the ones it left out. Its first and last cells state
+/// text, so the columns the reading keeps and the ones it drops are told apart.
+#[must_use]
+pub fn pptx_wide_table_deck() -> Vec<u8> {
+    let stated = crate::vocabulary::vocabulary()
+        .engine
+        .pptx_table_columns_max
+        + 2;
+    let mut cells = String::new();
+    for column in 0..stated {
+        let text = match column {
+            0 => "First",
+            column if column + 1 == stated => "Last",
+            _ => "",
+        };
+        cells.push_str(&format!(
+            concat!(
+                "<a:tc><a:txBody><a:bodyPr/><a:p><a:r>",
+                r#"<a:rPr lang="en-US"/>"#,
+                "<a:t>{}</a:t></a:r></a:p></a:txBody></a:tc>",
+            ),
+            text
+        ));
+    }
+    let rows = format!(r#"<a:tr h="{PPTX_ROW_HEIGHT}">{cells}</a:tr>"#);
+    let slide = pptx_slide(&format!(
+        "{}{}",
+        pptx_text_shape(2, "Title", r#"<p:ph type="title"/>"#, "Wide table"),
+        pptx_table_frame(10, "Wide table", stated, &rows),
+    ));
+    pptx_deck(&[PptxSlide::new(slide)], "", "", &[])
+}
+
 /// Two slides with a title and a body each, the shape a picture or a table placed past the slide's
 /// edge is added to.
 #[must_use]
@@ -4367,7 +4860,7 @@ pub fn pptx_no_shape_tree() -> Vec<u8> {
     let table_only = format!(
         "{DECLARATION}<p:sld {PPTX_NAMESPACES}><p:cSld><p:spTree>{PPTX_EMPTY_TREE}{}</p:spTree></p:cSld>\
          <p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>",
-        pptx_table([["A1", "B1"], ["A2", "B2"]]),
+        pptx_table(10, "Table", [["A1", "B1"], ["A2", "B2"]]),
     );
     let normal = pptx_slide(&format!(
         "{}{}",

@@ -1,10 +1,13 @@
 //! The slide, picture and table a presentation edit writes.
 //!
-//! A slide this engine adds is built from the same geometry a created deck lays its own content out
-//! in: the title's frame and the flow's own column are the reference's inches on the 16:9 deck a
-//! created deck gets when it names no size, scaled to the deck being edited (see [`title_frame_emu`]
-//! and [`flow_width_emu`]). That is why the geometry comes with this port even though creating a
-//! deck is a separate operation: the two writers state the same frame, so they cannot drift.
+//! A slide this engine adds is built on the deck's own layout: the title and body shapes copy the
+//! layout's placeholders, and their frames and typography are inherited from the layout and its
+//! master wherever either states them. Only where neither the layout nor its master frames a
+//! placeholder does the engine place it itself: the title takes the frame a created deck's opening
+//! block states (see [`title_frame_emu`]), and a content placeholder takes [`content_frame_emu`]'s
+//! area. Where neither states any typography for the title, the engine states its own as well,
+//! keeping the deck's frame when one is stated. A table still spans [`flow_width_emu`]'s column, so
+//! the geometry a created deck lays its own content out in stays stated once.
 //!
 //! A picture and a table are placed and sized by fraction of the slide — an absent place is the
 //! slide's middle — so a caller places a shape without knowing the deck's size. A place the caller
@@ -23,37 +26,49 @@ use super::super::text::{Markup, TagSpan, tag_spans};
 use super::super::{
     Editor, in_span, js_number, js_round, js_trim, opc, scalar_text, span_bounds, stringified, xml,
 };
+use super::layout::Placeholder;
 use super::{
     EMU_PER_INCH, HUNDREDTHS, MEDIA, REL_BASE, SLIDE_LANG, SLIDES, TABLE_TEXT_POINTS,
     addressed_slide, slide_size,
 };
+use crate::deck::{BODY_WIDTH_INCHES, CONTENT_PLACE, TITLE_INCHES};
 use crate::operation::Failure;
 use crate::vocabulary::{
     pptx_default_size, slide_position_fraction, slide_size_fraction, vocabulary,
 };
 
-/// The name the writer gives a slide's title shape.
+/// The name the writer gives a slide's title shape when the layout names its title placeholder no
+/// shape name. A created deck's opening block states it; an edited slide states the layout's own
+/// name where the layout gives one.
 pub(super) const TITLE_SHAPE: &str = "Title";
 
-/// The placeholder that declares that shape the slide's title. A created deck's title states the
-/// same placeholder inside its own `<p:nvPr>`, so it is stated once here.
+/// The placeholder a created deck's body states. Like [`TITLE_PLACEHOLDER`], it is the spelling the
+/// create arm writes inside its own `<p:nvPr>`, and a slide this port adds with no layout states it
+/// too.
+pub(super) const BODY_PLACEHOLDER: &str = "<p:ph type=\"body\" idx=\"1\"/>";
+
+/// The name a content placeholder's shape takes when the layout names its placeholder no shape name.
+pub(super) const BODY_SHAPE: &str = "Body";
+
+/// The placeholder a created deck's title states. A slide this port adds copies the layout's own
+/// `p:ph` instead; this is the spelling the create arm writes inside its own `<p:nvPr>`, so it is
+/// stated once here.
 pub(super) const TITLE_PLACEHOLDER: &str = "<p:ph type=\"title\"/>";
 
-/// The title's frame on the 16:9 deck every self-placed measurement was drawn on, in inches, and
-/// the points, colour and fonts a title states there. A created deck's opening block and a slide
-/// this port adds state the same ones.
-pub(super) const TITLE_INCHES: (f64, f64, f64, f64) = (0.4, 0.3, 9.2, 0.8);
+/// The points a title states on the reference deck. The frame is [`crate::deck::TITLE_INCHES`]'s;
+/// a created deck's opening block states both, and so does the title a slide edit places itself
+/// when neither the deck's layout nor its master frames or styles it.
 pub(super) const TITLE_POINTS: f64 = 28.0;
-/// The library's default font colour, which it writes for a run the caller gave no colour: the
-/// title's run in the edit path and every run a created deck writes state it.
+/// The library's default font colour, which it writes for a run the caller gave no colour: a
+/// created deck's title states it, and so does the title a slide edit places itself when neither
+/// the deck's layout nor its master states typography for it.
 pub(super) const FONT_COLOR: &str = "000000";
 const TITLE_ALIGNMENT: &str = "l";
+/// The title fonts a created deck's opening block states, and the fallback title a slide edit places
+/// itself states with the same frame, points and colour above when neither the deck's layout nor its
+/// master states typography for it.
 pub(super) const TITLE_FONTS: &str =
     "<a:latin typeface=\"+mn-lt\"/><a:ea typeface=\"+mn-ea\"/><a:cs typeface=\"+mn-cs\"/>";
-
-/// The width of the flow a created deck's blocks take: the title's own, so the flow and the title
-/// stay aligned.
-pub(super) const BODY_WIDTH_INCHES: f64 = TITLE_INCHES.2;
 
 /// The row heights a table's own text needs: one line at 1.2 leading plus DrawingML's default cell
 /// insets, the row a table placed into a slide takes (a fifth taller than that shortest row), and
@@ -151,44 +166,83 @@ fn flow_width_emu(slide: Slide) -> f64 {
     js_round(BODY_WIDTH_INCHES * sx * EMU_PER_INCH).max(1.0)
 }
 
+/// The area a content placeholder takes when neither its layout nor the layout's master frames it,
+/// in EMU: [`CONTENT_PLACE`] of the slide's own size, rounded the way the title's frame is.
+fn content_frame_emu(slide: Slide) -> (f64, f64, f64, f64) {
+    let (x, y, width, height) = CONTENT_PLACE;
+    (
+        js_round(slide.0 * x),
+        js_round(slide.1 * y),
+        js_round(slide.0 * width),
+        js_round(slide.1 * height),
+    )
+}
+
 /// The title a caller gave, or `None` when it is blank — empty, or whitespace alone. A blank title
 /// is no title a reading shows anything for, so the slide is built without a title shape rather
 /// than with an empty title frame standing in for one.
-fn titled_text(title: Option<&str>) -> Option<&str> {
+pub(super) fn titled_text(title: Option<&str>) -> Option<&str> {
     title.filter(|text| !js_trim(text).is_empty())
 }
 
-/// The title a generated slide opens with: the frame, the vertical centring, the left alignment and
-/// the run's size, weight, colour and fonts, written out in full. A slide named into an existing deck
-/// has no layout of this engine's to inherit them from, and a title that states neither its frame nor
-/// its formatting is drawn as a broken one.
+/// The title a generated slide opens with when neither the layout nor its master states a frame or
+/// any typography for it: the frame, the vertical centring, the left alignment and the run's size,
+/// weight, colour and fonts, written out in full, under the layout's own `p:ph` and shape name. A
+/// title that states neither its frame nor its formatting is drawn as a broken one, so this
+/// fallback states them. `frame` is `None` when the layout or its master frames the title and only
+/// the typography is the engine's: the shape then inherits the frame, the fill, the outline, the
+/// body properties and the paragraph's alignment and indent, and states only the run.
 ///
 /// A *created* deck's opening block is not this shape: the library that writes a created slide
 /// states `<p:cNvSpPr/>` where this states the lock, and the create arm carries the library's own
 /// serialiser (see `create::shapes`). What the two share is the frame, the points, the colour, the
-/// fonts, the title's name and placeholder, and the flow's own width, which is why the constants
-/// above live here.
-fn title_shape(text: &str, slide: Slide) -> String {
-    let (x, y, w, h) = title_frame_emu(slide);
+/// fonts, the title's fallback name and placeholder, and the flow's own width, which is why the
+/// constants live in [`crate::deck`].
+fn title_shape(
+    text: &str,
+    placeholder: &str,
+    name: &str,
+    frame: Option<(f64, f64, f64, f64)>,
+) -> String {
+    // The engine states the frame, the fill, the outline, the body properties and the paragraph's
+    // alignment and indent only where it places the shape itself; where the layout or its master
+    // frames it, the shape inherits all of them and states only the run.
+    let (properties, body, paragraph) = frame.map_or_else(
+        || ("<p:spPr/>".to_string(), "<a:bodyPr/>".to_string(), String::new()),
+        |(x, y, w, h)| {
+            (
+                format!(
+                    concat!(
+                        r#"<p:spPr><a:xfrm><a:off x="{}" y="{}"/><a:ext cx="{}" cy="{}"/></a:xfrm>"#,
+                        r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/><a:ln/></p:spPr>"#,
+                    ),
+                    js_number(x),
+                    js_number(y),
+                    js_number(w),
+                    js_number(h),
+                ),
+                r#"<a:bodyPr wrap="square" rtlCol="0" anchor="ctr"/>"#.to_string(),
+                format!(
+                    r#"<a:pPr algn="{TITLE_ALIGNMENT}" indent="0" marL="0"><a:buNone/></a:pPr>"#
+                ),
+            )
+        },
+    );
     format!(
         concat!(
             r#"<p:sp><p:nvSpPr><p:cNvPr id="2" name="{shape}"/>"#,
             r#"<p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr>{placeholder}</p:nvPr></p:nvSpPr>"#,
-            r#"<p:spPr><a:xfrm><a:off x="{x}" y="{y}"/><a:ext cx="{w}" cy="{h}"/></a:xfrm>"#,
-            r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/><a:ln/></p:spPr>"#,
-            r#"<p:txBody><a:bodyPr wrap="square" rtlCol="0" anchor="ctr"/><a:lstStyle/>"#,
-            r#"<a:p><a:pPr algn="{align}" indent="0" marL="0"><a:buNone/></a:pPr>"#,
+            r#"{properties}<p:txBody>{body}<a:lstStyle/>"#,
+            r#"<a:p>{paragraph}"#,
             r#"<a:r><a:rPr lang="{lang}" sz="{size}" b="1" dirty="0"><a:solidFill>"#,
             r#"<a:srgbClr val="{color}"/></a:solidFill>{fonts}</a:rPr>{text}</a:r>"#,
             r#"<a:endParaRPr lang="{lang}" sz="{size}" dirty="0"/></a:p></p:txBody></p:sp>"#,
         ),
-        shape = TITLE_SHAPE,
-        placeholder = TITLE_PLACEHOLDER,
-        x = js_number(x),
-        y = js_number(y),
-        w = js_number(w),
-        h = js_number(h),
-        align = TITLE_ALIGNMENT,
+        shape = name,
+        placeholder = placeholder,
+        properties = properties,
+        body = body,
+        paragraph = paragraph,
         lang = SLIDE_LANG,
         size = js_number(TITLE_POINTS * HUNDREDTHS),
         color = FONT_COLOR,
@@ -197,8 +251,16 @@ fn title_shape(text: &str, slide: Slide) -> String {
     )
 }
 
-/// A placeholder shape holding one paragraph per text, each run stating only the run language.
-fn placeholder_shape(id: u64, name: &str, placeholder: &str, texts: &[String]) -> String {
+/// A placeholder shape holding one paragraph per text, each run stating only the run language. Its
+/// frame is written only when the engine places it itself: a layout's or master's frame is inherited,
+/// so an inherited placeholder states an empty `<p:spPr/>`.
+fn placeholder_shape(
+    id: u64,
+    name: &str,
+    placeholder: &str,
+    texts: &[String],
+    frame: Option<(f64, f64, f64, f64)>,
+) -> String {
     let mut paragraphs = String::new();
     for text in texts {
         write!(
@@ -208,35 +270,90 @@ fn placeholder_shape(id: u64, name: &str, placeholder: &str, texts: &[String]) -
         )
         .expect("writing to a string cannot fail");
     }
+    if paragraphs.is_empty() {
+        // `CT_TextBody` requires at least one paragraph, so a placeholder the bullets do not reach
+        // still carries an empty one.
+        paragraphs.push_str("<a:p/>");
+    }
+    let properties = frame.map_or_else(
+        || "<p:spPr/>".to_string(),
+        |(x, y, w, h)| {
+            format!(
+                r#"<p:spPr><a:xfrm><a:off x="{}" y="{}"/><a:ext cx="{}" cy="{}"/></a:xfrm></p:spPr>"#,
+                js_number(x),
+                js_number(y),
+                js_number(w),
+                js_number(h),
+            )
+        },
+    );
     format!(
         concat!(
             r#"<p:sp><p:nvSpPr><p:cNvPr id="{id}" name="{name}"/>"#,
             r#"<p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr>{placeholder}</p:nvPr></p:nvSpPr>"#,
-            r#"<p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/>{paragraphs}</p:txBody></p:sp>"#,
+            r#"{properties}<p:txBody><a:bodyPr/><a:lstStyle/>{paragraphs}</p:txBody></p:sp>"#,
         ),
         id = id,
         name = name,
         placeholder = placeholder,
+        properties = properties,
         paragraphs = paragraphs,
     )
 }
 
-/// The minimal slide part a new slide is built from: the group shape properties, a title when a
-/// title was given and a body placeholder holding one paragraph per bullet, then the colour-map
-/// override. The slide deliberately carries no notes and no animation, and nothing layout-specific
-/// beyond its placeholders — the layout supplies the body's geometry.
-pub(super) fn new_slide_xml(title: Option<&str>, bullets: &[String], slide: Slide) -> String {
+/// The title shape a slide built on a layout carries: the layout's own `p:ph` and shape name, with
+/// the frame inherited where the layout or its master states one and the engine's where neither
+/// does, and the typography inherited where either states any and the engine's where neither does.
+fn title_placeholder_shape(text: &str, slide: Slide, placeholder: &Placeholder) -> String {
+    let name = placeholder.name().unwrap_or(TITLE_SHAPE);
+    let frame = (!placeholder.framed()).then(|| title_frame_emu(slide));
+    if placeholder.title_styled() {
+        placeholder_shape(2, name, placeholder.element(), &[text.to_string()], frame)
+    } else {
+        title_shape(text, placeholder.element(), name, frame)
+    }
+}
+
+/// A content placeholder a slide built on `layout` carries: the layout's own `p:ph` and shape name,
+/// with the engine's content area only where neither the layout nor its master frames it.
+fn content_placeholder_shape(
+    id: u64,
+    slide: Slide,
+    placeholder: &Placeholder,
+    texts: &[String],
+) -> String {
+    let frame = (!placeholder.framed()).then(|| content_frame_emu(slide));
+    placeholder_shape(
+        id,
+        placeholder.name().unwrap_or(BODY_SHAPE),
+        placeholder.element(),
+        texts,
+        frame,
+    )
+}
+
+/// The minimal slide part a new slide is built from: the group shape properties, the title
+/// placeholder the caller's title goes in, the content placeholders the bullets go in, then the
+/// colour-map override. The layout and its master supply each shape's frame and typography where
+/// they state them, so the slide states only the placeholders, their names and their text — except
+/// where neither frames a placeholder, and then the engine places that shape itself, and where
+/// neither states the title's typography, and then the engine states its own.
+pub(super) fn new_slide_xml(
+    title: Option<(&Placeholder, &str)>,
+    bullets: &[String],
+    slide: Slide,
+    content: &[&Placeholder],
+) -> String {
     let mut shapes = String::new();
-    if let Some(title) = titled_text(title) {
-        shapes.push_str(&title_shape(title, slide));
+    if let Some((placeholder, text)) = title {
+        shapes.push_str(&title_placeholder_shape(text, slide, placeholder));
     }
     if !bullets.is_empty() {
-        shapes.push_str(&placeholder_shape(
-            BODY_SHAPE_ID,
-            "Body",
-            "<p:ph type=\"body\" idx=\"1\"/>",
-            bullets,
-        ));
+        for (index, placeholder) in content.iter().enumerate() {
+            let texts: &[String] = if index == 0 { bullets } else { &[] };
+            let id = BODY_SHAPE_ID.saturating_add(index as u64);
+            shapes.push_str(&content_placeholder_shape(id, slide, placeholder, texts));
+        }
     }
     format!(
         concat!(
@@ -255,12 +372,13 @@ pub(super) fn new_slide_xml(title: Option<&str>, bullets: &[String], slide: Slid
     )
 }
 
-/// A new slide's relationships part: one relationship to the layout it is built on.
+/// A new slide's relationships part: one relationship to the layout it is built on. The target is
+/// a name the deck's own package states, so it is escaped rather than written raw.
 pub(super) fn new_slide_rels_xml(layout: &str) -> String {
     format!(
         "{RELATIONSHIPS_OPEN}<Relationship Id=\"rId1\" Type=\"{base}slideLayout\" Target=\"{target}\"/></Relationships>",
         base = REL_BASE,
-        target = opc::relative_target(SLIDES, layout),
+        target = xml::xml_escape(&opc::relative_target(SLIDES, layout)),
     )
 }
 
@@ -564,6 +682,21 @@ pub(super) fn add_slide_table(editor: &mut Editor, edit: &Value) -> Result<(), F
             marks.get("edit_pptx_table_empty").to_string(),
         ));
     }
+    // A table wider than the bound the reading and the cell address enforce would lose every column
+    // past it, so the writer refuses it rather than writing a grid no reader can see.
+    let columns = rows
+        .iter()
+        .map(Vec::len)
+        .max()
+        .unwrap_or(0)
+        .max(headers.len());
+    let max = vocabulary().engine.pptx_table_columns_max;
+    if columns > max {
+        return Err(Failure::usage(marks.format(
+            "edit_table_columns",
+            &[("max", &max.to_string()), ("count", &columns.to_string())],
+        )));
+    }
     editor.part_edit_with(&part, |xml_text, editor| {
         let Some(at) = shape_tree_end(xml_text) else {
             return Err(Failure::usage(
@@ -618,4 +751,45 @@ pub(super) fn add_slide_table(editor: &mut Editor, edit: &Value) -> Result<(), F
         );
         Ok(format!("{}{frame}{}", &xml_text[..at], &xml_text[at..]))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use crate::test_support::documents::RICH_PPTX;
+
+    #[test]
+    fn a_spare_placeholder_states_one_empty_paragraph() {
+        // A content placeholder the bullets do not reach is written empty, and `CT_TextBody` still
+        // requires one paragraph, so the part holds `<a:p/>` rather than no paragraph at all.
+        let shape = placeholder_shape(4, "Content Placeholder 3", r#"<p:ph idx="2"/>"#, &[], None);
+        assert!(
+            shape.contains("<a:lstStyle/><a:p/></p:txBody>"),
+            "the spare placeholder's text body holds no paragraph: {shape}"
+        );
+    }
+
+    #[test]
+    fn a_table_wider_than_the_readers_bound_is_refused() {
+        // The reading and the cell address clamp a table to the vocabulary's bound, so a wider table
+        // would lose every column past it. The writer refuses it rather than writing that grid.
+        let max = crate::vocabulary::vocabulary()
+            .engine
+            .pptx_table_columns_max;
+        let headers: Vec<String> = (0..=max).map(|column| column.to_string()).collect();
+        let directory = crate::testing::scratch();
+        let (_, outcome) = crate::testing::pptx_edit(
+            directory.path(),
+            RICH_PPTX,
+            &serde_json::json!({ "op": "add_table", "slide": 1, "headers": headers }),
+        );
+        assert_eq!(
+            outcome.failure.map(|failure| failure.reason),
+            Some(format!(
+                "a table may hold at most {max} columns, got: {}",
+                max + 1
+            ))
+        );
+    }
 }

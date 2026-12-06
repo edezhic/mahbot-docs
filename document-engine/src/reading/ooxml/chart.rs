@@ -41,12 +41,13 @@
 //!   calls an excess counted.
 
 use super::{
-    Relationship, ZipEntry, append_entity, attr, is_chart_part, numfmt, read_zip_entry, rel_id,
-    resolve_part, scan_elements,
+    Relationship, ZipEntry, append_entity, is_chart_part, numfmt, read_zip_entry, resolve_part,
+    scan_names,
 };
 use crate::reading::output::{chart_excess, chart_header, chart_series, chart_size, note};
 use crate::support::mark;
 use crate::support::one_line;
+use crate::support::{attr, rel_id};
 use quick_xml::Reader;
 use quick_xml::events::{BytesRef, BytesStart, Event};
 use std::collections::{BTreeMap, HashMap};
@@ -162,7 +163,7 @@ pub(crate) fn read_charts<R: Read + Seek>(
 /// element of a slide, a worksheet's drawing or a Word body, whichever namespace wraps it.
 pub(crate) fn chart_parts(xml: &[u8], rels: &[Relationship], base: &str) -> Vec<String> {
     let mut parts = Vec::new();
-    for id in scan_elements(xml, b"chart", rel_id).unwrap_or_default() {
+    for id in scan_names(xml, &[b"chart"], rel_id).unwrap_or_default() {
         let Some(rel) = rels.iter().find(|rel| rel.id == id) else {
             continue;
         };

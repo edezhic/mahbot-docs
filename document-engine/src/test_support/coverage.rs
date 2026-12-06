@@ -540,12 +540,12 @@ pub const WITNESSES: &[Witness] = &[
         witness: "Header (default):",
     },
     Witness {
-        mark: "docx_table_column_noun",
+        mark: "table_column_noun",
         document: "rich-table.docx",
         witness: "column",
     },
     Witness {
-        mark: "docx_table_row_noun",
+        mark: "table_row_noun",
         document: "rich-table.docx",
         witness: "row",
     },
@@ -679,6 +679,11 @@ pub const WITNESSES: &[Witness] = &[
         mark: "note_slide_rels_unreadable",
         document: "broken-deck.pptx",
         witness: "slide 2 relationships could not be read",
+    },
+    Witness {
+        mark: "note_slide_table_columns_left_out",
+        document: "wide-table.pptx",
+        witness: "slide 1: 2 columns left out of table 1: the table states more columns than this reader reads",
     },
     Witness {
         mark: "note_slide_unreadable",
@@ -916,6 +921,11 @@ pub const WITNESSES: &[Witness] = &[
         witness: "checked (one)",
     },
     Witness {
+        mark: "pptx_cell_merge",
+        document: "rich.pptx",
+        witness: "A1 (merged R1C1-R1C2)",
+    },
+    Witness {
         mark: "pptx_comment",
         document: "rich.pptx",
         witness: "Anna Petrova: needs a citation",
@@ -924,6 +934,26 @@ pub const WITNESSES: &[Witness] = &[
         mark: "pptx_comment_no_author",
         document: "rich.pptx",
         witness: "agreed",
+    },
+    Witness {
+        mark: "pptx_layout_entry",
+        document: "layout-deck.pptx",
+        witness: "1. Title and Content",
+    },
+    Witness {
+        mark: "pptx_layout_line",
+        document: "layout-deck.pptx",
+        witness: "(layout 1) Title and Content",
+    },
+    Witness {
+        mark: "pptx_layout_unnamed",
+        document: "layout-deck.pptx",
+        witness: "4. (no name)",
+    },
+    Witness {
+        mark: "pptx_layouts_header",
+        document: "layout-deck.pptx",
+        witness: "Layouts:",
     },
     Witness {
         mark: "pptx_slide_hidden",
@@ -1511,7 +1541,7 @@ pub const WRITING_WITNESSES: &[WritingWitness] = &[
         witness: "\"Emphasis\" is the document's character style, and paragraph formatting needs a paragraph style",
     },
     WritingWitness {
-        mark: "edit_docx_table_columns",
+        mark: "edit_table_columns",
         case: "docx/docx_edit/add_table@past_column_bound",
         witness: "a table may hold at most 63 columns, got: 64",
     },
@@ -2209,7 +2239,7 @@ pub const WRITING_WITNESSES: &[WritingWitness] = &[
     WritingWitness {
         mark: "edit_pptx_after_table",
         case: "pptx/pptx_edit/add_paragraph@in_table",
-        witness: "the text \"Cell A\" is inside a table on slide 1: add_paragraph writes into the slide's own text, not into a table",
+        witness: "the text \"Cell A\" is inside a table on slide 1: after names the slide's own text, so address the cell with table, row and cell",
     },
     WritingWitness {
         mark: "edit_pptx_already_there",
@@ -2225,6 +2255,21 @@ pub const WRITING_WITNESSES: &[WritingWitness] = &[
         mark: "edit_pptx_bullets_not_list",
         case: "pptx/pptx_edit/add_slide@bullets_not_list",
         witness: "bullets must be a list",
+    },
+    WritingWitness {
+        mark: "edit_pptx_cell_address",
+        case: "pptx/pptx_edit/add_paragraph@cell_partial",
+        witness: "a table cell is addressed by table, row and cell together",
+    },
+    WritingWitness {
+        mark: "edit_pptx_cell_after",
+        case: "pptx/pptx_edit/add_paragraph@cell_after",
+        witness: "a cell is addressed by table, row and cell, and after names the slide's own text, so the two cannot be given together",
+    },
+    WritingWitness {
+        mark: "edit_pptx_cell_op",
+        case: "pptx/pptx_edit/format_text@cell_address",
+        witness: "a table cell is addressed by add_paragraph and remove_paragraph; this operation addresses every match on the slide, table cells included",
     },
     WritingWitness {
         mark: "edit_pptx_copy_outside",
@@ -2287,6 +2332,31 @@ pub const WRITING_WITNESSES: &[WritingWitness] = &[
         witness: "x_fraction must be between 0 and 1, got: 2",
     },
     WritingWitness {
+        mark: "edit_pptx_layout_type",
+        case: "pptx/pptx_edit/add_slide@layout_type",
+        witness: "layout must be the name a layout states or its position, got: true",
+    },
+    WritingWitness {
+        mark: "edit_pptx_layout_frame",
+        case: "pptx/pptx_edit/add_slide@layout_places_itself",
+        witness: "neither layout \"Title Only\" nor its master states a frame for the title placeholder, so the slide places it itself",
+    },
+    WritingWitness {
+        mark: "edit_pptx_layout_no_body",
+        case: "pptx/pptx_edit/add_slide@layout_no_body",
+        witness: "layout \"Title Only\" has no placeholder that holds bullets: its placeholders are title",
+    },
+    WritingWitness {
+        mark: "edit_pptx_layout_spare",
+        case: "pptx/pptx_edit/add_slide@layout_spare",
+        witness: "layout \"Two Content\" has 2 content placeholders: the bullets went in the first, and it leaves 1 placeholder empty",
+    },
+    WritingWitness {
+        mark: "edit_pptx_layout_used",
+        case: "pptx/pptx_edit/add_slide@layout_default",
+        witness: "the slide was built on layout 1 \"Title and Content\", the presentation's default",
+    },
+    WritingWitness {
         mark: "edit_pptx_miss_not_text_notes",
         case: "pptx/pptx_edit/replace_notes@label",
         witness: "\"Slide 1 notes:\" is a label the reader prints, not text in the notes",
@@ -2307,6 +2377,11 @@ pub const WRITING_WITNESSES: &[WritingWitness] = &[
         witness: "a slide text op addresses one paragraph at a time",
     },
     WritingWitness {
+        mark: "edit_pptx_miss_where_cell",
+        case: "pptx/pptx_edit/remove_paragraph@cell_missing",
+        witness: "in row 2, cell 1 of table 1 on slide 1",
+    },
+    WritingWitness {
         mark: "edit_pptx_miss_where_notes",
         case: "pptx/pptx_edit/replace_notes@across",
         witness: "is not in the speaker notes of slide 1",
@@ -2322,9 +2397,34 @@ pub const WRITING_WITNESSES: &[WritingWitness] = &[
         witness: "the presentation's slide list does not number its slides the way the reader shows them, so a slide cannot be moved",
     },
     WritingWitness {
+        mark: "edit_pptx_no_cell",
+        case: "pptx/pptx_edit/remove_paragraph@cell_no_cell",
+        witness: "no cell 9 in row 1 of table 1: it has 2 cell(s)",
+    },
+    WritingWitness {
+        mark: "edit_pptx_not_whole",
+        case: "pptx/pptx_edit/add_paragraph@cell_not_whole",
+        witness: r#"cell must be a whole number, and "1" is not one"#,
+    },
+    WritingWitness {
+        mark: "edit_pptx_layout_none",
+        case: "pptx/pptx_edit/add_slide@no_layout_fallback",
+        witness: "the presentation carries no slide layout, so the slide is placed by the engine itself",
+    },
+    WritingWitness {
         mark: "edit_pptx_no_layout",
         case: "pptx/pptx_edit/add_slide@no_layout",
-        witness: "the presentation has no slide layout to build a new slide on",
+        witness: "the presentation has no slide layout, so no layout can be named for the new slide",
+    },
+    WritingWitness {
+        mark: "edit_pptx_no_layout_named",
+        case: "pptx/pptx_edit/add_slide@layout_unknown",
+        witness: "no layout named \"Nope\": this presentation has 1. Title and Content, 2. Title Only, 3. Two Content, 4. (no name), 5. Unframed Title",
+    },
+    WritingWitness {
+        mark: "edit_pptx_no_layout_position",
+        case: "pptx/pptx_edit/add_slide@layout_past",
+        witness: "no layout 9: this presentation has 5 layout(s)",
     },
     WritingWitness {
         mark: "edit_pptx_no_notes",
@@ -2340,6 +2440,11 @@ pub const WRITING_WITNESSES: &[WritingWitness] = &[
         mark: "edit_pptx_no_position",
         case: "pptx/pptx_edit/move_slide@no_position",
         witness: "no position 99: this presentation has 3 slide(s)",
+    },
+    WritingWitness {
+        mark: "edit_pptx_no_row",
+        case: "pptx/pptx_edit/remove_paragraph@cell_no_row",
+        witness: "no row 3 in table 1: it has 2 row(s)",
     },
     WritingWitness {
         mark: "edit_pptx_no_shape_tree_image",
@@ -2360,6 +2465,11 @@ pub const WRITING_WITNESSES: &[WritingWitness] = &[
         mark: "edit_pptx_no_slide_list",
         case: "pptx/pptx_edit/add_slide@no_slide_list",
         witness: "the presentation has no slide list to add a slide to",
+    },
+    WritingWitness {
+        mark: "edit_pptx_no_table",
+        case: "pptx/pptx_edit/add_paragraph@cell_no_table",
+        witness: "no table 2: slide 1 has 1 table(s)",
     },
     WritingWitness {
         mark: "edit_pptx_no_text_body",
@@ -2384,7 +2494,7 @@ pub const WRITING_WITNESSES: &[WritingWitness] = &[
     WritingWitness {
         mark: "edit_pptx_remove_last",
         case: "pptx/pptx_edit/remove_paragraph@shape_last",
-        witness: "removing \"Body line\" would leave the shape's text body with no paragraph — a text body must keep one",
+        witness: "removing \"Body line\" would leave a shape's text body with no paragraph — a text body must keep one",
     },
     WritingWitness {
         mark: "edit_pptx_rows_not_arrays",
@@ -2586,6 +2696,18 @@ pub const WRITING_UNREACHED: &[Unreached] = &[
     Unreached {
         reason: "the reference prints it for an edit sub-operation it does not know, and the crate's request surface refuses that name before dispatch, so a case carrying one would rest on that surface divergence rather than on the writer",
         marks: &["edit_docx_unknown", "edit_pptx_unknown"],
+    },
+    Unreached {
+        reason: "every layout the corpus generates states a title placeholder, since a request that asks for a title picks a layout by one; the refusal is a layout's own state, which no generated deck holds",
+        marks: &["edit_pptx_layout_no_title"],
+    },
+    Unreached {
+        reason: "no generated deck carries two layouts of one name; `p:cSld/@name` is optional and need not be unique, so the writer resolves the first and says how many carry the name, which a unit test builds directly",
+        marks: &["edit_pptx_layout_duplicate"],
+    },
+    Unreached {
+        reason: "every table cell the corpus generates states an `a:txBody` holding a paragraph; the state that reaches this refusal is a cell whose `a:txBody` closes itself and so has nowhere for a paragraph to go, which no generated deck holds",
+        marks: &["edit_pptx_cell_no_body"],
     },
     Unreached {
         reason: "the reference has no nesting bound and never refuses on this ground: the cap that stops a deeply nested part is the crate's own (`engine.paragraph_nesting_max`), with no counterpart in the reference. The create path cannot reach it either: a create request is flat, and the two probes — a table cell holding a block, then a list item holding one — are refused as `a table cell must be text, a number or a boolean` and `a bullet must be text, a number or a boolean`, so a created body's deepest paragraph is one against a cap of a thousand",

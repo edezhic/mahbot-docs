@@ -327,6 +327,20 @@ const FORMAT_NAMES: &[(&str, &[(&str, &str)])] = &[
         ],
     ),
     (
+        "src/writing/pptx/layout.rs",
+        &[(
+            "title",
+            "the `p:ph` placeholder type, format knowledge rather than a printed word",
+        )],
+    ),
+    (
+        "src/deck.rs",
+        &[(
+            "title",
+            "the `p:ph` placeholder type, format knowledge rather than a printed word",
+        )],
+    ),
+    (
         "src/writing/pptx/create/complete.rs",
         &[(
             "title",
@@ -337,6 +351,7 @@ const FORMAT_NAMES: &[(&str, &[(&str, &str)])] = &[
         "src/writing/pptx/text.rs",
         &[
             ("text", "the `text` value an edit names"),
+            ("row", "the `row` key a cell address names"),
             (
                 "underline",
                 "the `<a:rPr>` attribute a `format_text` toggle writes",
@@ -657,6 +672,15 @@ struct Exemption {
 /// crate's own halves enforce is read from the vocabulary is
 /// [`every_bound_the_crate_enforces_is_read_from_the_vocabulary`].
 const EXEMPTIONS: &[Exemption] = &[
+    // ── the engine's own placement for a placeholder no part frames ─────────────────────────────
+    Exemption {
+        file: "src/deck.rs",
+        value: 10.0,
+        count: 1,
+        quantity: "the reference deck's width in inches",
+        reason: "the 16:9 deck every self-placed measurement is drawn on: the engine's own geometry, \
+                 not a bound this engine enforces",
+    },
     // ── the created Word document's own numbers ──────────────────────────────────────────────────
     Exemption {
         file: "src/writing/docx/create/link.rs",
@@ -1850,6 +1874,29 @@ const EXEMPTIONS: &[Exemption] = &[
         quantity: "the members a font entry states",
         reason: "a `p:embeddedFont` states four members — regular, bold, italic and bold-italic — which \
          is the format's own shape, not a bound this engine enforces",
+    },
+    Exemption {
+        file: "src/render/pptx.rs",
+        value: 4.0,
+        count: 2,
+        quantity: "the sector of the colour wheel a hue passes into blue, and the offset the blue \
+                    sector is counted from",
+        reason: "the format's own colour model, not a bound this engine enforces",
+    },
+    Exemption {
+        file: "src/render/pptx.rs",
+        value: 6.0,
+        count: 1,
+        quantity: "the sectors a full turn of the colour wheel is divided into",
+        reason: "a colour modifier states a luminance, so the hue is read as the sector it stands \
+                 in: the format's own colour model, not a bound this engine enforces",
+    },
+    Exemption {
+        file: "src/render/pptx.rs",
+        value: 3.0,
+        count: 1,
+        quantity: "the sector of the colour wheel a hue passes as it turns from green into blue",
+        reason: "the same colour model, not a bound this engine enforces",
     },
     Exemption {
         file: "src/render/package.rs",

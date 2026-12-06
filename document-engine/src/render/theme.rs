@@ -13,8 +13,15 @@
 //! is drawn in the script's own face rather than in the slot the theme leaves empty. The set the
 //! run's reference named answers first and the other set second, because a run that names the major
 //! set's Chinese face means that one and a run that names nothing still needs a face.
+//!
+//! A theme's colour scheme, `a:themeElements/a:clrScheme`, is the twelve colours a deck's own
+//! `a:schemeClr` names — which colour a logical slot like `tx1` means is the presentation arm's
+//! question, decided by the master's colour map, so [`Palette`] reads the scheme and nothing else.
+
+use std::collections::BTreeMap;
 
 use super::package::Package;
+use super::page::{self, Colour};
 use crate::font::set::Named;
 use crate::font::unicode::{self, Slot};
 
@@ -142,6 +149,56 @@ impl Theme {
             east_asian: self.minor.east_asian.clone(),
             complex: self.minor.complex.clone(),
         }
+    }
+}
+
+/// The colours a theme's colour scheme states, by the slot it names each under: `dk1`, `lt1`, `dk2`,
+/// `lt2`, `accent1`…`accent6`, `hlink` and `folHlink`.
+///
+/// A deck rarely states a colour of its own: a shape states `a:schemeClr val="tx1"` and the scheme —
+/// through the master's colour map — decides what that is. A slot the theme states no colour for is
+/// absent, so a colour the deck cannot resolve stays unresolved rather than becoming an invented one.
+#[derive(Default)]
+pub(crate) struct Palette {
+    slots: BTreeMap<String, Colour>,
+}
+
+impl Palette {
+    /// The colour scheme `part` states, or an empty one when the package holds none.
+    ///
+    /// The slots stand inside `a:themeElements/a:clrScheme`, and each states its colour either as an
+    /// RGB triple or as a system colour whose `lastClr` is the one the scheme was authored with.
+    pub(crate) fn read(package: &Package<'_>, part: &str) -> Self {
+        let mut palette = Self::default();
+        let Some(root) = package.tree(part) else {
+            return palette;
+        };
+        let Some(scheme) = root
+            .child("a:themeElements")
+            .and_then(|elements| elements.child("a:clrScheme"))
+        else {
+            return palette;
+        };
+        for slot in &scheme.children {
+            let colour = slot
+                .child("a:srgbClr")
+                .and_then(|colour| page::colour(colour.attribute("val")))
+                .or_else(|| {
+                    slot.child("a:sysClr")
+                        .and_then(|colour| page::colour(colour.attribute("lastClr")))
+                });
+            if let Some(colour) = colour {
+                palette
+                    .slots
+                    .insert(slot.name.trim_start_matches("a:").to_string(), colour);
+            }
+        }
+        palette
+    }
+
+    /// The colour the scheme states for `slot`.
+    pub(crate) fn get(&self, slot: &str) -> Option<Colour> {
+        self.slots.get(slot).copied()
     }
 }
 

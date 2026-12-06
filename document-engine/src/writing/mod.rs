@@ -723,7 +723,6 @@ impl Editor {
     }
 
     /// The work this call has been charged, in UTF-16 code units.
-    #[cfg(test)]
     pub(crate) fn work(&self) -> u64 {
         self.work
     }

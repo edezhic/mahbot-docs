@@ -16,17 +16,34 @@
 //! and a group's children under the group's own scale and offset.
 //!
 //! A run is measured and drawn in the faces the set holds, which is the caller's set plus the faces
-//! the deck embeds, and `ppt/theme/theme1.xml` is what a run's `+mn-lt`-style reference resolves
-//! through: the theme's own face for the slot, and its `<a:font script="…">` entry for the run's
-//! script, which is where a real deck names its Chinese, Japanese or Arabic face. So a run's
-//! placement, its line's breaking and its line's height all come from the glyphs that are drawn. The
-//! writer's frozen width tables are its own page-count estimate and are not used here.
+//! the deck embeds, and the theme a slide's own master names — the deck's own `ppt/theme/theme1.xml`
+//! when no master names one — is what a run's `+mn-lt`-style reference resolves through: the theme's
+//! own face for the slot, and its `<a:font script="…">` entry for the run's script, which is where a
+//! real deck names its Chinese, Japanese or Arabic face. So a run's placement, its line's breaking
+//! and its line's height all come from the glyphs that are drawn. The writer's frozen width tables
+//! are its own page-count estimate and are not used here.
 //!
-//! A run that states no face of its own is named the deck's own default, which a deck states once:
-//! the master's `p:txStyles` for the placeholder's kind — its title, its body or its other style — at
-//! the paragraph's outline level, then the presentation's `p:defaultTextStyle`, then the theme's
-//! minor set. So a deck that names its face once is drawn in that face, and the answer says which
-//! face the deck names rather than that it names none.
+//! A placeholder's text is stated once and inherited by the slides that name it. A shape that names
+//! a `p:ph` is drawn with the size, weight, slant, colour, face, alignment, margins, indent, marker
+//! and body anchor its deck states, resolved property by property down the chain a deck is written
+//! in: the run's own `a:rPr`, the paragraph mark's `a:endParaRPr`, the paragraph's `a:pPr` and its
+//! `a:defRPr`, the shape's own `a:lstStyle` at the paragraph's level, the slide's layout placeholder
+//! and its master's, the master's `p:txStyles` for the placeholder's kind — its title, its body or
+//! its other style — and the presentation's `p:defaultTextStyle`. A stated value wins wherever it
+//! stands, so a run that states its own size keeps it, and `a:buNone` is a statement like any other.
+//! A shape that names no placeholder takes the master's other style and the presentation's own
+//! default.
+//!
+//! A colour is read the same way: a run's `a:schemeClr` names a logical slot (`tx1`, `bg1`,
+//! `accent1`…) that the master's `p:clrMap` — overridden by the layout's and then the slide's
+//! `p:clrMapOvr` — resolves to a slot of the theme's colour scheme, and the modifiers the run states
+//! (`a:lumMod`, `a:lumOff`, `a:tint`, `a:shade`) are applied in the order it states them. A shape's
+//! own fill and its outline are read through the same resolver, so a scheme-coloured shape draws.
+//!
+//! A run that states no face of its own is named the deck's own default, which a deck states once: at
+//! the paragraph's outline level in the chain above, and last the theme's minor set. So a deck that
+//! names its face once is drawn in that face, and the answer says which face the deck names rather
+//! than that it names none.
 //!
 //! A chart, a SmartArt diagram and an embedded object are never drawn; which level names each loss,
 //! and how a frame is named, is [`crate::render`]'s one rule.
@@ -41,7 +58,9 @@
 //! * A shape's solid fill and its solid outline are drawn: the fill as a rule across the shape's
 //!   frame, the outline as four rules, one per side. A gradient, a pattern or an image fill is not
 //!   drawn and is named; a freeform and a three-dimensional shape are counted as shapes not drawn. A
-//!   shape that states no text body is counted only when it had no decoration to draw.
+//!   shape that draws no text and names no placeholder is counted only when it had no decoration to
+//!   draw: an empty placeholder — one holding the single empty paragraph an edit gives it — draws
+//!   nothing and is no loss.
 //! * A picture's `a:srcRect` crop is not applied: the picture is drawn whole into the box the slide
 //!   states, and the report names the crop.
 //! * A justified paragraph is drawn flush left: the word spacing a justification adds is not
@@ -69,12 +88,13 @@
 //! document may state. A document that states more, or a larger page, is refused rather than drawn.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
+use crate::deck::PRESENTATION;
 use crate::font::order::{self, Direction};
 use crate::font::set::{Embedded, Faces, Named, Run as Asked};
 use crate::font::unicode::Slot;
 use crate::operation::Failure;
-use crate::reading::ooxml::PPT_PRESENTATION_PART;
 use crate::unshown::UnshownKind;
 use crate::vocabulary::vocabulary;
 use crate::writing::docx::layout::read::on;
@@ -82,7 +102,7 @@ use crate::writing::docx::layout::read::on;
 use super::frame::{Holds, Media, Stated};
 use super::package::Package;
 use super::page::{self, Canvas, Colour, Frame, Image, ROTATION_UNITS, Size};
-use super::theme::{self, Set, Theme};
+use super::theme::{self, Palette, Set, Theme};
 use super::xml::Node;
 use super::{Item, Laid, Page, Rule, Text, parsed};
 
@@ -105,6 +125,17 @@ const DEFAULT_END_INSET_PT: f64 = 45_720.0 / page::EMU_PER_POINT;
 /// The size a run that states none is drawn at, in points: a deck's own default, not a cell's.
 const DECK_SIZE_PT: f64 = 18.0;
 
+/// The fraction of a colour one unit of a colour modifier's `val` is: DrawingML states
+/// hundred-thousandths of a whole.
+const MODIFIER_UNIT: f64 = 1e-5;
+
+/// The logical slots a master's `p:clrMap` maps onto the theme's colour scheme: the names a shape
+/// states a colour by, each standing for one slot of `a:clrScheme`.
+const CLR_MAP_SLOTS: [&str; 12] = [
+    "bg1", "tx1", "bg2", "tx2", "accent1", "accent2", "accent3", "accent4", "accent5", "accent6",
+    "hlink", "folHlink",
+];
+
 /// The multiple of a run's size a line of its text takes, as the format's default leading.
 const LINE_HEIGHT: f64 = 1.2;
 
@@ -119,7 +150,7 @@ pub(crate) fn render(parts: &[(String, Vec<u8>)], faces: &Faces) -> Result<Laid,
     let package = Package::new(parts);
     // A presentation part that reached one of its bounds is named as that bound, not as a file that
     // could not be read; one the package does not hold is unreadable.
-    let Some(presentation) = package.tree(PPT_PRESENTATION_PART) else {
+    let Some(presentation) = package.tree(PRESENTATION) else {
         return Err(match package.refused() {
             Some((part, bound)) => bound.failure(&part),
             None => super::refusal("render_unreadable"),
@@ -132,9 +163,7 @@ pub(crate) fn render(parts: &[(String, Vec<u8>)], faces: &Faces) -> Result<Laid,
     // set, so it is the one the drawing half is handed.
     let faces = faces.with_document(embedded(&package, &presentation));
     let faces = &faces;
-    let theme = Theme::read(&package, THEME_PART);
-    let defaults = Defaults::read(&package, &presentation, &theme);
-    let relationships = package.targets(PPT_PRESENTATION_PART);
+    let relationships = package.targets(PRESENTATION);
     let slides = slide_parts(&presentation, &relationships);
     let bound = vocabulary().render.pages_max;
     if slides.len() > bound {
@@ -151,7 +180,17 @@ pub(crate) fn render(parts: &[(String, Vec<u8>)], faces: &Faces) -> Result<Laid,
         ..Laid::default()
     };
     laid.notes.extend(stated_size);
-    let mut known = BTreeMap::new();
+    let mut cache = Cache::default();
+    // The master behind each layout part, resolved once through the one traversal the reading and
+    // the writer use: a layout's own relationships decide it when the package holds the master they
+    // name, and the master whose list names the layout otherwise, exactly as the writer reads it.
+    let listing: BTreeMap<String, String> = crate::deck::layouts(&mut PackageSource {
+        package: &package,
+        texts: BTreeMap::new(),
+    })
+    .into_iter()
+    .filter_map(|listed| listed.master.map(|master| (listed.part, master)))
+    .collect();
     // The media parts an embedded object's preview image names: where the census counts the object's
     // own part, the object is the loss, not its preview. Found from the package's own statement for
     // every part that embeds an object, so a hidden slide and one the deck's list does not name are
@@ -185,7 +224,9 @@ pub(crate) fn render(parts: &[(String, Vec<u8>)], faces: &Faces) -> Result<Laid,
             continue;
         }
         let rels = package.targets(name);
-        let placeholders = Placeholders::of(&package, name, &mut known);
+        let (placeholders, scheme) =
+            Placeholders::of(&package, &presentation, &listing, name, &mut cache);
+        let deck = scheme.deck(&placeholders, &slide);
         let mut page = Page::new(width, height);
         // What the picture is a picture of: a deck's pages are its slides, and a slide the deck
         // hides or does not resolve leaves the pages after it numbered as their own slides.
@@ -201,8 +242,7 @@ pub(crate) fn render(parts: &[(String, Vec<u8>)], faces: &Faces) -> Result<Laid,
             &rels,
             &placeholders,
             faces,
-            &theme,
-            &defaults,
+            &deck,
         );
         laid.pages.push(page);
     }
@@ -240,8 +280,9 @@ pub(crate) fn render(parts: &[(String, Vec<u8>)], faces: &Faces) -> Result<Laid,
 /// Where a presentation package keeps its media, diagrams, charts and embedded parts.
 const ROOT: &str = "ppt";
 
-/// The part a deck states its theme in: the font scheme a run's `+mn-lt`-style reference resolves
-/// through, and the script-keyed faces its text is drawn in.
+/// The part a deck states its own theme in, which answers a slide whose layout and master name no
+/// theme of their own: the font scheme a run's `+mn-lt`-style reference resolves through, and the
+/// script-keyed faces its text is drawn in.
 const THEME_PART: &str = "ppt/theme/theme1.xml";
 
 /// What a slide package states an embedded object by: the `p:oleObj` element, the `r:id` on it that
@@ -280,7 +321,7 @@ fn embedded(package: &Package<'_>, presentation: &Node) -> Vec<Embedded> {
     let Some(list) = presentation.child("p:embeddedFontLst") else {
         return Vec::new();
     };
-    let relationships = package.targets(PPT_PRESENTATION_PART);
+    let relationships = package.targets(PRESENTATION);
     let mut faces = Vec::new();
     for font in list.children_named("p:embeddedFont") {
         let Some(family) = font
@@ -421,11 +462,6 @@ fn hidden(slide: &Node) -> bool {
 }
 
 /// One slide's page: its background, then the shapes its tree holds in drawing order.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "one slide: the package, the page, the slide, its relationships, the placeholders it \
-              inherits, the faces it draws with and the deck's own default faces"
-)]
 fn draw_slide(
     package: &Package<'_>,
     page: &mut Page,
@@ -433,8 +469,7 @@ fn draw_slide(
     rels: &BTreeMap<String, String>,
     placeholders: &Placeholders,
     faces: &Faces,
-    theme: &Theme,
-    defaults: &Defaults,
+    deck: &Deck<'_>,
 ) {
     background(page, slide);
     if let Some(tree) = slide
@@ -449,67 +484,265 @@ fn draw_slide(
             Placement::identity(),
             placeholders,
             faces,
-            theme,
-            defaults,
+            deck,
         );
     }
 }
 
-/// The frames a slide's placeholders inherit from its layout and its master, by the key each
-/// `p:ph` names. The engine's own decks state every frame; a deck that leaves one to its layout —
-/// which is how a real template places its text — is drawn where the layout puts it.
-#[derive(Clone, Default)]
+/// What a slide's layout and master state for the placeholders it names, by the `p:ph` each shape
+/// carries. The engine's own decks state every frame and every style; a deck that leaves one to its
+/// layout — which is how a real template places and draws its text — is drawn where the layout puts
+/// it, in the styles the layout and its master state.
+#[derive(Default)]
 struct Placeholders {
-    layout: Vec<(String, Frame)>,
-    master: Vec<(String, Frame)>,
+    /// The layout's placeholder shapes.
+    layout: Vec<Placeholder>,
+    /// The layout's own master's placeholder shapes.
+    master: Vec<Placeholder>,
+    /// The styles the layout's own master states for each placeholder kind, which answer a
+    /// placeholder the layout and the master's own placeholders state nothing about.
+    styles: Option<Styles>,
+    /// The colour map the master states, with the layout's own override applied.
+    map: ColourMap,
+}
+
+/// What the master behind a slide states for every run and every page: the theme it names, the
+/// colours that theme's scheme states, and the presentation's own default text style.
+#[derive(Default)]
+struct Scheme {
+    /// The theme the master names: the faces a run's theme reference resolves to, and the
+    /// script-keyed faces its text is drawn in.
+    theme: Theme,
+    /// The colours that theme's scheme states, which each slide resolves its own logical slots
+    /// through: a slide's `p:clrMapOvr` may mean a different scheme slot by the same name than its
+    /// layout does. Shared rather than copied: every slide of the master takes the same scheme.
+    palette: Rc<Palette>,
+    /// What the presentation states once for its pages: its default text style, its first master's
+    /// styles and the theme's minor set.
+    defaults: Defaults,
+}
+
+/// One placeholder a layout or a master states: what it is matched by, the frame it stands at, the
+/// styles its text inherits and the text body properties it states.
+#[derive(Clone, Default)]
+struct Placeholder {
+    /// Its `p:ph/@idx`, which a slide's own placeholder names it by.
+    idx: Option<String>,
+    /// Its `p:ph/@type`: the kind of placeholder, or `None` for the object placeholder the format
+    /// writes without one.
+    kind: Option<String>,
+    /// The frame its `a:xfrm` states.
+    frame: Option<Frame>,
+    /// Its `a:lstStyle`, per outline level.
+    levels: Levels,
+    /// Its `a:bodyPr`: the anchor, insets and wrap a slide's own placeholder inherits.
+    boxed: Boxed,
+}
+
+impl Placeholder {
+    /// Whether this is the layout placeholder a slide's `p:ph` names: by `idx` when the slide states
+    /// one, else by title family, else by type.
+    fn named_by(&self, ph: &Node) -> bool {
+        if let Some(idx) = ph.attribute("idx") {
+            return self.idx.as_deref() == Some(idx);
+        }
+        let kind = ph.attribute("type");
+        if crate::deck::is_title(kind) {
+            return crate::deck::is_title(self.kind.as_deref());
+        }
+        self.kind.as_deref() == kind
+    }
+
+    /// Whether this is the master placeholder a layout placeholder of `kind` inherits from: a title
+    /// from the title family, a date, footer or slide number from its own exact type, and every other
+    /// placeholder from the body family — the one rule the writer reads a master placeholder by, so
+    /// the two halves cannot disagree about which master placeholder serves a slide's.
+    fn serves(&self, kind: Option<&str>) -> bool {
+        crate::deck::family(kind).matches(crate::deck::family(self.kind.as_deref()))
+    }
+}
+
+/// The renderer's view of a package for [`crate::deck::layouts`]: the part's text, borrowed from the
+/// package's own bytes where they are valid UTF-8 and kept for the traversal's later lookups.
+struct PackageSource<'a, 'b> {
+    package: &'a Package<'b>,
+    texts: BTreeMap<String, std::borrow::Cow<'a, str>>,
+}
+
+impl crate::deck::Parts for PackageSource<'_, '_> {
+    fn part(&mut self, name: &str) -> Option<std::borrow::Cow<'_, str>> {
+        if !self.texts.contains_key(name) {
+            let text = String::from_utf8_lossy(self.package.part(name)?);
+            self.texts.insert(name.to_string(), text);
+        }
+        self.texts.get(name).cloned()
+    }
+
+    fn holds(&mut self, name: &str) -> bool {
+        self.package.part(name).is_some()
+    }
+
+    fn names(&mut self) -> Vec<String> {
+        self.package.names().map(str::to_string).collect()
+    }
+}
+
+/// What one render reads and keeps for the slides that come after: each layout's placeholders, and
+/// the scheme each master's theme part states.
+#[derive(Default)]
+struct Cache {
+    /// Each layout's placeholders, with the scheme its master's theme states. Both are read together,
+    /// so a slide on a layout another slide already used takes both facts from one entry.
+    layouts: BTreeMap<String, (Rc<Placeholders>, Rc<Scheme>)>,
+    /// Each theme part's scheme, shared by every layout whose master names that theme: a deck's
+    /// slides share a handful of themes, and a deck with several masters names one theme per master.
+    schemes: BTreeMap<String, Rc<Scheme>>,
 }
 
 impl Placeholders {
-    /// What the slide's own layout and master state for the placeholders it names.
+    /// What the slide's own layout and master state for the placeholders it names, and the scheme
+    /// the master's theme states for every run.
     ///
-    /// A deck's slides share a handful of layouts, so each layout's own frames and its master's are
-    /// read once and kept in `known` for the slides that come after.
-    fn of(package: &Package<'_>, slide: &str, known: &mut BTreeMap<String, Self>) -> Self {
+    /// A deck's slides share a handful of layouts, so each layout's own placeholders, its master's,
+    /// the styles and colour map that master states are read once and kept in `cache` for the slides
+    /// that come after, and each slide takes the entry its layout was given rather than a copy of it.
+    /// The frames, the styles and the theme all come from the master the layout resolves to, so a deck
+    /// with several masters takes every one of them from the same one.
+    fn of(
+        package: &Package<'_>,
+        presentation: &Node,
+        listing: &BTreeMap<String, String>,
+        slide: &str,
+        cache: &mut Cache,
+    ) -> (Rc<Self>, Rc<Scheme>) {
         let rels = package.relationships(slide);
-        let Some(layout) = rels
+        let layout = rels
             .values()
             .find(|relationship| relationship.kind.ends_with("/slideLayout"))
-            .map(|relationship| relationship.target.clone())
-        else {
-            return Self::default();
-        };
-        if let Some(placeholders) = known.get(&layout) {
-            return placeholders.clone();
+            .map(|relationship| relationship.target.clone());
+        if let Some((placeholders, scheme)) =
+            layout.as_ref().and_then(|layout| cache.layouts.get(layout))
+        {
+            return (Rc::clone(placeholders), Rc::clone(scheme));
         }
         let mut placeholders = Self::default();
-        if let Some(tree) = package.tree(&layout) {
-            placeholders.layout = placeholder_frames(&tree);
+        let layout_tree = layout.as_deref().and_then(|layout| package.tree(layout));
+        if let Some(tree) = &layout_tree {
+            placeholders.layout = placeholder_shapes(tree);
         }
-        let layout_rels = package.relationships(&layout);
-        if let Some(master) = layout_rels
-            .values()
-            .find(|relationship| relationship.kind.ends_with("/slideMaster"))
-            .map(|relationship| relationship.target.clone())
-            && let Some(tree) = package.tree(&master)
-        {
-            placeholders.master = placeholder_frames(&tree);
+        // The master behind the layout, resolved by the shared traversal: a layout's own
+        // relationships decide it when the package holds the master they name, and the master whose
+        // list names the layout otherwise — the same master the writer frames and styles from. A
+        // layout the deck does not list is read from its own relationship alone.
+        let master = layout.as_deref().and_then(|layout| {
+            listing.get(layout).cloned().or_else(|| {
+                package
+                    .relationships(layout)
+                    .values()
+                    .find(|relationship| relationship.kind.ends_with("/slideMaster"))
+                    .map(|relationship| relationship.target.clone())
+            })
+        });
+        if let Some(master) = master.as_deref().and_then(|master| package.tree(master)) {
+            placeholders.master = placeholder_shapes(&master);
+            placeholders.styles = Some(Styles::read(Some(&master)));
+            placeholders.map = ColourMap::read(master.child("p:clrMap"));
         }
-        known.insert(layout, placeholders.clone());
-        placeholders
+        if let Some(layout) = &layout_tree {
+            placeholders.map.override_with(layout.child("p:clrMapOvr"));
+        }
+        // The theme the master names, and the deck's own `theme1.xml` when no master names one: a deck
+        // with several masters draws each slide in its own master's scheme, and a slide whose master
+        // states no theme of its own still draws in the deck's.
+        let theme_part = master
+            .as_deref()
+            .and_then(|master| {
+                package
+                    .relationships(master)
+                    .values()
+                    .find(|relationship| relationship.kind.ends_with("/theme"))
+                    .map(|relationship| relationship.target.clone())
+            })
+            .unwrap_or_else(|| THEME_PART.to_string());
+        let scheme = Rc::clone(
+            cache
+                .schemes
+                .entry(theme_part.clone())
+                .or_insert_with(|| Rc::new(Scheme::read(package, presentation, &theme_part))),
+        );
+        let placeholders = Rc::new(placeholders);
+        if let Some(layout) = layout {
+            cache
+                .layouts
+                .insert(layout, (Rc::clone(&placeholders), Rc::clone(&scheme)));
+        }
+        (placeholders, scheme)
     }
 
-    /// The frame the placeholder key inherits: the layout's own first, then its master's.
-    fn frame(&self, key: &str) -> Option<Frame> {
-        self.layout
-            .iter()
-            .chain(self.master.iter())
-            .find(|(known, _)| known == key)
-            .map(|(_, frame)| *frame)
+    /// The layout placeholder `shape` names and the master placeholder that one inherits from.
+    fn matched<'a>(&'a self, shape: &Node) -> (Option<&'a Placeholder>, Option<&'a Placeholder>) {
+        let Some(ph) = placeholder(shape) else {
+            return (None, None);
+        };
+        let layout = self.layout.iter().find(|candidate| candidate.named_by(ph));
+        // A layout that states no placeholder of its own still inherits from the master one of the
+        // same kind, so the master is matched from what the layout states when it states anything.
+        let kind = layout.map_or_else(|| ph.attribute("type"), |layout| layout.kind.as_deref());
+        let master = self.master.iter().find(|candidate| candidate.serves(kind));
+        (layout, master)
+    }
+
+    /// The frame the shape's placeholder inherits: the layout's own first, then its master's.
+    fn frame(&self, shape: &Node) -> Option<Frame> {
+        let (layout, master) = self.matched(shape);
+        layout
+            .and_then(|placeholder| placeholder.frame)
+            .or_else(|| master.and_then(|placeholder| placeholder.frame))
     }
 }
 
-/// The placeholder frames one layout or master states, by the key each `p:ph` names.
-fn placeholder_frames(root: &Node) -> Vec<(String, Frame)> {
+impl Scheme {
+    /// The theme, palette and defaults a master's theme part states.
+    fn read(package: &Package<'_>, presentation: &Node, theme_part: &str) -> Self {
+        let theme = Theme::read(package, theme_part);
+        let palette = Rc::new(Palette::read(package, theme_part));
+        let defaults = Defaults::read(package, presentation, &theme);
+        Self {
+            theme,
+            palette,
+            defaults,
+        }
+    }
+
+    /// What the slide's shapes are drawn with: the theme its master names, the deck's default style
+    /// and the colours its own colour map resolves.
+    fn deck<'a>(&'a self, placeholders: &Placeholders, slide: &Node) -> Deck<'a> {
+        let mut map = placeholders.map.clone();
+        map.override_with(slide.child("p:clrMapOvr"));
+        Deck {
+            theme: &self.theme,
+            defaults: &self.defaults,
+            colours: Colours {
+                palette: Rc::clone(&self.palette),
+                map,
+            },
+        }
+    }
+}
+
+/// What one slide's shapes are drawn with: the theme its master names, the deck's default style and
+/// the colours its own colour map resolves.
+struct Deck<'a> {
+    /// The theme the slide's master names, which answers every theme reference a run makes.
+    theme: &'a Theme,
+    /// The presentation's own default text style and its first master's styles.
+    defaults: &'a Defaults,
+    /// The colours the slide resolves its logical slots through.
+    colours: Colours,
+}
+
+/// The placeholder shapes one layout or master states, with what each says about its own text.
+fn placeholder_shapes(root: &Node) -> Vec<Placeholder> {
     let Some(tree) = root
         .child("p:cSld")
         .and_then(|common| common.child("p:spTree"))
@@ -518,31 +751,37 @@ fn placeholder_frames(root: &Node) -> Vec<(String, Frame)> {
     };
     tree.children_named("p:sp")
         .filter_map(|shape| {
-            let key = placeholder_key(shape)?;
-            let frame = shape
-                .child("p:spPr")
-                .and_then(|properties| properties.child("a:xfrm"))
-                .and_then(frame_of)?;
-            Some((key, frame))
+            let ph = placeholder(shape)?;
+            let text = shape.child("p:txBody");
+            Some(Placeholder {
+                idx: ph.attribute("idx").map(str::to_string),
+                kind: ph.attribute("type").map(str::to_string),
+                frame: shape
+                    .child("p:spPr")
+                    .and_then(|properties| properties.child("a:xfrm"))
+                    .and_then(frame_of),
+                levels: Levels::read(text.and_then(|text| text.child("a:lstStyle"))),
+                boxed: Boxed::read(text.and_then(|text| text.child("a:bodyPr"))),
+            })
         })
         .collect()
 }
 
-/// The key a shape's `p:ph` names: its `idx` when it states one, else its `type`.
-fn placeholder_key(shape: &Node) -> Option<String> {
-    let ph = shape.child("p:nvSpPr")?.child("p:nvPr")?.child("p:ph")?;
-    ph.attribute("idx")
-        .map(str::to_string)
-        .or_else(|| ph.attribute("type").map(str::to_string))
+/// The `p:ph` element a shape states, when it names a placeholder.
+fn placeholder(shape: &Node) -> Option<&Node> {
+    shape.child("p:nvSpPr")?.child("p:nvPr")?.child("p:ph")
 }
 
 /// The area a placeholder of a kind takes when neither the slide, its layout nor its master states
-/// a frame: a title across the top of the page, everything else in the content area below it.
-fn default_frame(page: &Page, key: &str) -> Frame {
-    let (x, y, width, height) = if matches!(key, "title" | "ctrTitle") {
-        (0.1, 0.05, 0.8, 0.15)
-    } else {
-        (0.1, 0.25, 0.8, 0.6)
+/// a frame: a title across the top of the page, everything else in the content area below it. The
+/// fractions are the engine's own, stated once in [`crate::deck`] so that a placeholder the renderer
+/// has to place stands where the writer writes one. The kind is the placeholder's own, read the way
+/// the writer reads it, so a placeholder stating both an `idx` and a title type is placed in the
+/// title's band by both halves.
+fn default_frame(page: &Page, kind: Kind) -> Frame {
+    let (x, y, width, height) = match kind {
+        Kind::Title => crate::deck::TITLE_PLACE,
+        Kind::Body | Kind::Other => crate::deck::CONTENT_PLACE,
     };
     Frame {
         x: page.width_pt * x,
@@ -703,31 +942,410 @@ fn ratio(outer: f64, inner: f64) -> f64 {
     }
 }
 
-// ── text: what a run states, and how a paragraph wraps ──────────────────────────────────────────
+// ── colours: the scheme, the map, and the fill a shape states ───────────────────────────────────
 
-/// The faces a deck's own styles state for a run that names none: the master's style for the
-/// placeholder's kind, the presentation's default text style, and — last — the theme's minor set.
-///
-/// A real deck's runs state no `a:latin` at all: the deck says which face its text is drawn in once,
-/// in `p:defaultTextStyle` and in its master's `p:txStyles`. A page that read neither drew the deck's
-/// body in the Word default while its title drew in the theme's own face, and said the document
-/// named no face while its title named one.
-#[derive(Default)]
-struct Defaults {
-    /// The master's `p:txStyles`, per placeholder kind.
-    title: Levels,
-    body: Levels,
-    other: Levels,
-    /// The presentation's `p:defaultTextStyle`.
-    default: Levels,
-    /// The theme's minor set, which answers a slot no style states.
-    minor: Named,
+/// A colour as a part states it, before the theme and the slide's own colour map decide what it
+/// means: an RGB triple, or a scheme slot, with the modifiers the part applies in the order it
+/// states them.
+#[derive(Clone)]
+struct Paint {
+    /// Where the colour starts.
+    base: Base,
+    /// What the part does to it, in the order it states it.
+    modifiers: Vec<Modifier>,
 }
 
-/// The faces one style states per outline level: `a:lvl1pPr`…`a:lvl9pPr`, each holding an `a:defRPr`
-/// whose `a:latin`, `a:ea` and `a:cs` are the level's face.
-#[derive(Default)]
-struct Levels(Vec<Named>);
+/// The colour a [`Paint`] starts from.
+#[derive(Clone)]
+enum Base {
+    /// `a:srgbClr`: the colour itself.
+    Rgb(Colour),
+    /// `a:schemeClr`: the slot the part names.
+    Scheme(String),
+}
+
+/// One modifier a colour states: a share of its luminance, or a blend toward white or black.
+#[derive(Clone, Copy)]
+enum Modifier {
+    /// `a:lumMod`: the share of the luminance that stays.
+    Luminance(f64),
+    /// `a:lumOff`: the luminance added, as a fraction of the whole.
+    Offset(f64),
+    /// `a:tint`: the share of the colour that stays, the rest of it white.
+    Tint(f64),
+    /// `a:shade`: the share of the colour that stays, the rest of it black.
+    Shade(f64),
+}
+
+impl Paint {
+    /// The colour `element` states — an `a:srgbClr` or an `a:schemeClr` — with the modifiers its own
+    /// children state. `None` for an element that states no colour, or one this arm cannot read.
+    fn read(element: &Node) -> Option<Self> {
+        let base = match element.name.as_str() {
+            "a:srgbClr" => Base::Rgb(page::colour(element.attribute("val"))?),
+            "a:schemeClr" => Base::Scheme(element.attribute("val")?.to_string()),
+            _ => return None,
+        };
+        Some(Self {
+            base,
+            modifiers: element.children.iter().filter_map(Modifier::of).collect(),
+        })
+    }
+
+    /// The colour this states, as `colours` resolves it: the scheme's own colour for a slot, then
+    /// every modifier the part states, in order. `None` when the deck states no colour for the slot,
+    /// which the caller draws as it draws a colour the document does not state.
+    fn resolve(&self, colours: &Colours) -> Option<Colour> {
+        let mut colour = match &self.base {
+            Base::Rgb(colour) => *colour,
+            Base::Scheme(slot) => colours.scheme(slot)?,
+        };
+        for modifier in &self.modifiers {
+            colour = modifier.apply(colour);
+        }
+        Some(colour)
+    }
+}
+
+impl Modifier {
+    /// The modifier `node` states, if it is one this arm applies.
+    fn of(node: &Node) -> Option<Self> {
+        let share = node.attribute("val").and_then(parsed)? * MODIFIER_UNIT;
+        Some(match node.name.as_str() {
+            "a:lumMod" => Self::Luminance(share),
+            "a:lumOff" => Self::Offset(share),
+            "a:tint" => Self::Tint(share),
+            "a:shade" => Self::Shade(share),
+            _ => return None,
+        })
+    }
+
+    /// `colour` with this modifier applied.
+    fn apply(self, colour: Colour) -> Colour {
+        match self {
+            // Luminance is the colour's own lightness, so the two modifiers that state it are applied
+            // in the hue-saturation-lightness space the format means them in.
+            Self::Luminance(share) => with_luminance(colour, |luminance| luminance * share),
+            Self::Offset(share) => with_luminance(colour, |luminance| luminance + share),
+            // A tint keeps `share` of the colour and fills the rest with white; a shade keeps
+            // `share` of it and fills the rest with black.
+            Self::Tint(share) => blend(colour, share, 1.0),
+            Self::Shade(share) => blend(colour, share, 0.0),
+        }
+    }
+}
+
+/// `colour` with `change` applied to its luminance, which the format states as a colour's lightness.
+fn with_luminance(colour: Colour, change: impl Fn(f64) -> f64) -> Colour {
+    let (sector, saturation, luminance) = hsl(colour);
+    rgb(sector, saturation, change(luminance).clamp(0.0, 1.0))
+}
+
+/// `colour` with `share` of it kept and the rest filled with `rest`: a tint fills the rest with
+/// white and a shade with black.
+fn blend(colour: Colour, share: f64, rest: f64) -> Colour {
+    let keep = share.clamp(0.0, 1.0);
+    colour.map(|channel| channel * keep + rest * (1.0 - keep))
+}
+
+/// The hue, saturation and luminance of a colour: the saturation and luminance in `0.0..=1.0`, and
+/// the hue as the sector of the colour wheel it stands in, `0.0..6.0`, red at zero.
+fn hsl([red, green, blue]: Colour) -> (f64, f64, f64) {
+    let most = red.max(green).max(blue);
+    let least = red.min(green).min(blue);
+    let luminance = f64::midpoint(most, least);
+    if most - least <= f64::EPSILON {
+        return (0.0, 0.0, luminance);
+    }
+    let span = most - least;
+    let saturation = span / (1.0 - (2.0 * luminance - 1.0).abs());
+    let sector = if red >= green && red >= blue {
+        ((green - blue) / span).rem_euclid(6.0)
+    } else if green >= blue {
+        (blue - red) / span + 2.0
+    } else {
+        (red - green) / span + 4.0
+    };
+    (sector, saturation, luminance)
+}
+
+/// The colour a hue sector, a saturation and a luminance state.
+fn rgb(sector: f64, saturation: f64, luminance: f64) -> Colour {
+    let chroma = saturation * (1.0 - (2.0 * luminance - 1.0).abs());
+    let second = chroma * (1.0 - ((sector % 2.0) - 1.0).abs());
+    let base = luminance - chroma / 2.0;
+    let (red, green, blue) = if sector < 1.0 {
+        (chroma, second, 0.0)
+    } else if sector < 2.0 {
+        (second, chroma, 0.0)
+    } else if sector < 3.0 {
+        (0.0, chroma, second)
+    } else if sector < 4.0 {
+        (0.0, second, chroma)
+    } else if sector < 5.0 {
+        (second, 0.0, chroma)
+    } else {
+        (chroma, 0.0, second)
+    };
+    [red + base, green + base, blue + base]
+}
+
+/// The map a master's `p:clrMap` states, from each logical slot a shape names a colour by to the slot
+/// of the theme's colour scheme it draws from, with each `p:clrMapOvr` on the way applied over it.
+#[derive(Clone, Default)]
+struct ColourMap(BTreeMap<String, String>);
+
+impl ColourMap {
+    /// The map `p:clrMap` states, or an empty one when the deck states none.
+    fn read(node: Option<&Node>) -> Self {
+        let mut map = BTreeMap::new();
+        if let Some(node) = node {
+            for slot in CLR_MAP_SLOTS {
+                if let Some(scheme) = node.attribute(slot) {
+                    map.insert(slot.to_string(), scheme.to_string());
+                }
+            }
+        }
+        Self(map)
+    }
+
+    /// Apply a `p:clrMapOvr`: `a:masterClrMapping` keeps the map as it stands, and
+    /// `a:overrideClrMapping` states the whole map again.
+    fn override_with(&mut self, ovr: Option<&Node>) {
+        if let Some(stated) = ovr.and_then(|ovr| ovr.child("a:overrideClrMapping")) {
+            *self = Self::read(Some(stated));
+        }
+    }
+}
+
+/// The colours a slide's shapes resolve through: the deck's own scheme and the map each logical name
+/// takes, as the master states it and the layout and the slide override it.
+struct Colours {
+    /// The colours the theme's scheme states, by slot.
+    palette: Rc<Palette>,
+    /// The map from each logical slot a shape names to the scheme slot it draws from.
+    map: ColourMap,
+}
+
+impl Colours {
+    /// The colour `value` names in the theme's scheme: a logical slot through the map first, and a
+    /// scheme slot second. `None` for a name the deck states no colour for.
+    fn scheme(&self, value: &str) -> Option<Colour> {
+        self.palette
+            .get(self.map.0.get(value).map_or(value, String::as_str))
+    }
+
+    /// The colour a fill states, when it is one this arm can draw.
+    fn solid(&self, fill: &Node) -> Option<Colour> {
+        fill.children.iter().find_map(Paint::read)?.resolve(self)
+    }
+}
+
+// ── text: what a run states, and how a paragraph wraps ──────────────────────────────────────────
+
+/// What one step of the inheritance chain states about a paragraph's text and its marker.
+///
+/// Every field is a statement the step makes or nothing at all: a field left `None` inherits from
+/// the step below it, and a field the step states — `b="0"`, `a:buNone`, `algn="l"` — is a statement
+/// like any other and wins over what the step below says.
+#[derive(Clone, Default)]
+struct Declared {
+    /// The size a run of it takes, in points.
+    size: Option<f64>,
+    /// Whether it is drawn bold, and whether it is drawn italic.
+    bold: Option<bool>,
+    italic: Option<bool>,
+    /// Its fill, as the deck states it: a scheme colour still needs the theme and the slide's map.
+    colour: Option<Paint>,
+    /// The faces it names by slot, as it spells them.
+    named: Named,
+    /// How its lines sit across its column.
+    align: Option<Align>,
+    /// The left edge of its column from the body's left edge, in points.
+    margin: Option<f64>,
+    /// Where its marker stands from that column, in points.
+    indent: Option<f64>,
+    /// The marker it draws, which `a:buNone` states as none.
+    bullet: Option<Marker>,
+}
+
+/// The marker a paragraph's properties state: a character, a number, or the format's `a:buNone`,
+/// which states that the paragraph draws no marker at all — a statement, not an absent one.
+#[derive(Clone)]
+enum Marker {
+    /// `a:buNone`.
+    None,
+    /// `a:buChar`.
+    Char(String),
+    /// `a:buAutoNum`.
+    Number(u32),
+}
+
+impl Declared {
+    /// What the paragraph properties `node` states: the run properties its `a:defRPr` holds, and the
+    /// alignment, margins and marker it states itself. A paragraph's own `a:pPr` and a list style's
+    /// `a:lvl…pPr` state the same properties, so one reader answers both.
+    fn read(node: &Node) -> Self {
+        let mut stated = node.child("a:defRPr").map_or_else(Self::default, Self::run);
+        stated.align = node.attribute("algn").map(align_of);
+        stated.margin = node.attribute("marL").and_then(emu_pt);
+        stated.indent = node.attribute("indent").and_then(emu_pt);
+        stated.bullet = marker(node);
+        stated
+    }
+
+    /// The run properties `node` states itself: what an `a:defRPr` holds and what a paragraph's own
+    /// `a:endParaRPr` — the paragraph mark — holds. The mark is where a deck states the size, weight,
+    /// slant, colour and faces of an empty paragraph and of a line whose run states none, so it is
+    /// read as the run properties it is.
+    fn run(node: &Node) -> Self {
+        Self {
+            size: size_of(node),
+            bold: node.attribute("b").and_then(|value| on(Some(value))),
+            italic: node.attribute("i").and_then(|value| on(Some(value))),
+            colour: node
+                .child("a:solidFill")
+                .and_then(|fill| fill.children.iter().find_map(Paint::read)),
+            named: Named {
+                latin: face(Some(node), "a:latin"),
+                east_asian: face(Some(node), "a:ea"),
+                complex: face(Some(node), "a:cs"),
+            },
+            ..Self::default()
+        }
+    }
+
+    /// Fill each property this statement states none of from `lower`, the next step of the chain.
+    fn inherit(&mut self, lower: &Self) {
+        self.size = self.size.or(lower.size);
+        self.bold = self.bold.or(lower.bold);
+        self.italic = self.italic.or(lower.italic);
+        self.colour = self.colour.clone().or_else(|| lower.colour.clone());
+        fill(&mut self.named, &lower.named);
+        self.align = self.align.or(lower.align);
+        self.margin = self.margin.or(lower.margin);
+        self.indent = self.indent.or(lower.indent);
+        if self.bullet.is_none() {
+            self.bullet.clone_from(&lower.bullet);
+        }
+    }
+}
+
+/// How a paragraph's `algn` states that its lines sit.
+fn align_of(value: &str) -> Align {
+    match value {
+        "ctr" => Align::Centre,
+        "r" => Align::Right,
+        "just" | "dist" => Align::Justify,
+        _ => Align::Left,
+    }
+}
+
+/// The marker a paragraph's properties state, if they state one: `a:buNone` states that the
+/// paragraph draws none, which the step below it cannot override.
+fn marker(properties: &Node) -> Option<Marker> {
+    if properties.child("a:buNone").is_some() {
+        return Some(Marker::None);
+    }
+    if let Some(character) = properties.child("a:buChar") {
+        return Some(Marker::Char(
+            character.attribute("char").unwrap_or_default().to_string(),
+        ));
+    }
+    properties.child("a:buAutoNum").map(|number| {
+        Marker::Number(
+            number
+                .attribute("startAt")
+                .and_then(|start| start.trim().parse::<u32>().ok())
+                .unwrap_or(1),
+        )
+    })
+}
+
+/// What a text body's box states: its insets, where its lines sit and whether they wrap.
+#[derive(Clone, Copy, Default)]
+struct Boxed {
+    /// Its insets, in points.
+    left: Option<f64>,
+    top: Option<f64>,
+    right: Option<f64>,
+    bottom: Option<f64>,
+    /// Where its lines sit vertically.
+    anchor: Option<Anchor>,
+    /// Whether its lines wrap at its own width.
+    wrap: Option<bool>,
+}
+
+impl Boxed {
+    /// The properties `a:bodyPr` states, if the body states one.
+    fn read(properties: Option<&Node>) -> Self {
+        let Some(properties) = properties else {
+            return Self::default();
+        };
+        Self {
+            left: length(properties, "lIns"),
+            top: length(properties, "tIns"),
+            right: length(properties, "rIns"),
+            bottom: length(properties, "bIns"),
+            anchor: properties.attribute("anchor").map(|anchor| match anchor {
+                "ctr" => Anchor::Middle,
+                "b" => Anchor::Bottom,
+                _ => Anchor::Top,
+            }),
+            wrap: properties.attribute("wrap").map(|value| !no_wrap(value)),
+        }
+    }
+
+    /// Fill each property this box states none of from `lower`, the placeholder it inherits from.
+    fn inherit(&mut self, lower: &Self) {
+        self.left = self.left.or(lower.left);
+        self.top = self.top.or(lower.top);
+        self.right = self.right.or(lower.right);
+        self.bottom = self.bottom.or(lower.bottom);
+        self.anchor = self.anchor.or(lower.anchor);
+        self.wrap = self.wrap.or(lower.wrap);
+    }
+}
+
+/// The master's `p:txStyles`: the style each placeholder kind takes when its own placeholder states
+/// nothing.
+#[derive(Default, Clone)]
+struct Styles {
+    /// `p:titleStyle`.
+    title: Levels,
+    /// `p:bodyStyle`.
+    body: Levels,
+    /// `p:otherStyle`.
+    other: Levels,
+}
+
+impl Styles {
+    /// The styles the master `master` states.
+    fn read(master: Option<&Node>) -> Self {
+        let Some(styles) = master.and_then(|master| master.child("p:txStyles")) else {
+            return Self::default();
+        };
+        Self {
+            title: Levels::read(styles.child("p:titleStyle")),
+            body: Levels::read(styles.child("p:bodyStyle")),
+            other: Levels::read(styles.child("p:otherStyle")),
+        }
+    }
+
+    /// The style the master states for `kind`.
+    fn of(&self, kind: Kind) -> &Levels {
+        match kind {
+            Kind::Title => &self.title,
+            Kind::Body => &self.body,
+            Kind::Other => &self.other,
+        }
+    }
+}
+
+/// The properties one style states per outline level: `a:lvl1pPr`…`a:lvl9pPr`, each holding the
+/// `a:defRPr` its runs take and the margins and marker its paragraphs take.
+#[derive(Default, Clone)]
+struct Levels(Vec<Declared>);
 
 /// The style a placeholder's text takes from its master: the one its kind states.
 #[derive(Clone, Copy)]
@@ -736,18 +1354,21 @@ enum Kind {
     Title,
     /// A body or an object placeholder, whose text `p:bodyStyle` states.
     Body,
-    /// Any other placeholder, and a shape that names none, whose text `p:otherStyle` states.
+    /// Any other placeholder — a subtitle, a date, footer or slide number — and a shape that names
+    /// none, whose text `p:otherStyle` states.
     Other,
 }
 
 impl Kind {
     /// The kind of the placeholder `shape` names, by the type its `p:ph` states.
+    ///
+    /// This is not the family rule the master-placeholder lookup asks ([`crate::deck::family`]): that
+    /// answers which master placeholder serves a slide's, while this answers which of the master's
+    /// three text styles the placeholder's text takes. The format states a body or object placeholder
+    /// through `p:bodyStyle`, a title through `p:titleStyle`, and every other placeholder, a subtitle
+    /// among them, through `p:otherStyle`.
     fn of(shape: &Node) -> Self {
-        let placeholder = shape
-            .child("p:nvSpPr")
-            .and_then(|properties| properties.child("p:nvPr"))
-            .and_then(|properties| properties.child("p:ph"));
-        let Some(placeholder) = placeholder else {
+        let Some(placeholder) = placeholder(shape) else {
             return Self::Other;
         };
         match placeholder.attribute("type") {
@@ -763,11 +1384,15 @@ impl Levels {
     /// The levels `node` states, by the level each `a:lvl…pPr` names, with each face as written: a
     /// `+mn-lt` reference is left for the theme to resolve, so a run that leaves the slot to the deck
     /// is drawn in the face the theme's script entry names rather than in the set's empty slot.
+    ///
+    /// A level deeper than the vocabulary allows is read as the deepest, so a part stating
+    /// `a:lvl999999999pPr` fills no more of the vector than a deck may name levels.
     fn read(node: Option<&Node>) -> Self {
         let Some(node) = node else {
             return Self::default();
         };
-        let mut levels: Vec<Named> = Vec::new();
+        let deepest = deepest_level();
+        let mut levels: Vec<Declared> = Vec::new();
         for child in &node.children {
             let Some(level) = child
                 .name
@@ -778,66 +1403,136 @@ impl Levels {
             else {
                 continue;
             };
-            let run = child.child("a:defRPr");
+            let level = level.min(deepest);
             if levels.len() <= level {
-                levels.resize(level + 1, Named::default());
+                levels.resize(level + 1, Declared::default());
             }
-            levels[level] = Named {
-                latin: face(run, "a:latin"),
-                east_asian: face(run, "a:ea"),
-                complex: face(run, "a:cs"),
-            };
+            levels[level] = Declared::read(child);
         }
         Self(levels)
     }
 
-    /// The faces the style states for `level`, counted from one.
-    fn at(&self, level: usize) -> Option<&Named> {
+    /// The properties the style states for `level`, counted from one.
+    fn at(&self, level: usize) -> Option<&Declared> {
         self.0.get(level.saturating_sub(1))
     }
 }
 
+/// The deepest outline level a paragraph may state, as the zero-based index an `a:pPr/@lvl` and an
+/// `a:lvl…pPr` name: the vocabulary's own bound, which the writer applies to the same levels.
+fn deepest_level() -> usize {
+    usize::try_from(*crate::vocabulary::paragraph_level_max()).unwrap_or(usize::MAX)
+}
+
+/// What the presentation states once for its pages: its own default text style, the styles its first
+/// master states, and the theme's minor set.
+#[derive(Clone, Default)]
+struct Defaults {
+    /// The styles the presentation's own first master states.
+    styles: Styles,
+    /// The presentation's `p:defaultTextStyle`.
+    default: Levels,
+    /// The theme's minor set, which answers a slot no style states.
+    minor: Named,
+}
+
 impl Defaults {
-    /// The deck's own styles: its master's `p:txStyles` and its presentation's `p:defaultTextStyle`,
-    /// with the theme's minor set for a slot neither states.
+    /// The presentation's own styles, read from the first master it names, its default text style and
+    /// the theme's minor set. A slide's own layout names the master its text comes from, and
+    /// [`Placeholders`] prefers that one; this is what answers a deck whose layout names none.
     fn read(package: &Package<'_>, presentation: &Node, theme: &Theme) -> Self {
-        let mut defaults = Self {
-            default: Levels::read(presentation.child("p:defaultTextStyle")),
-            minor: theme.minor(),
-            ..Self::default()
-        };
         let master = package
-            .relationships(PPT_PRESENTATION_PART)
+            .relationships(PRESENTATION)
             .values()
             .find(|relationship| relationship.kind.ends_with("/slideMaster"))
             .map(|relationship| relationship.target.clone())
             .and_then(|master| package.tree(&master));
-        let styles = master
-            .as_ref()
-            .and_then(|master| master.child("p:txStyles"));
-        if let Some(styles) = styles {
-            defaults.title = Levels::read(styles.child("p:titleStyle"));
-            defaults.body = Levels::read(styles.child("p:bodyStyle"));
-            defaults.other = Levels::read(styles.child("p:otherStyle"));
+        Self {
+            styles: Styles::read(master.as_ref()),
+            default: Levels::read(presentation.child("p:defaultTextStyle")),
+            minor: theme.minor(),
         }
-        defaults
+    }
+}
+
+/// What a shape's paragraphs inherit, in the order the chain reads it: the layout placeholder the
+/// shape names, that placeholder's own master, the master's style for the placeholder's kind, the
+/// presentation's default text style and the theme's minor set.
+struct Inherited<'a> {
+    /// The layout's placeholder for the shape, when the layout states one.
+    layout: Option<&'a Placeholder>,
+    /// The master's placeholder for the shape, when the master states one.
+    master: Option<&'a Placeholder>,
+    /// The master's style for the placeholder's kind.
+    style: &'a Levels,
+    /// The presentation's `p:defaultTextStyle`.
+    default: &'a Levels,
+    /// The theme's minor set, which answers a slot no style states.
+    minor: &'a Named,
+}
+
+impl<'a> Inherited<'a> {
+    /// What the deck states for the `kind` of placeholder `shape` names, read from the master the
+    /// shape's own layout names when that master is known.
+    fn of(
+        placeholders: &'a Placeholders,
+        defaults: &'a Defaults,
+        shape: &Node,
+        kind: Kind,
+    ) -> Self {
+        let (layout, master) = placeholders.matched(shape);
+        let style = placeholders
+            .styles
+            .as_ref()
+            .map_or_else(|| defaults.styles.of(kind), |styles| styles.of(kind));
+        Self {
+            layout,
+            master,
+            style,
+            default: &defaults.default,
+            minor: &defaults.minor,
+        }
     }
 
-    /// The faces a run in a `kind` placeholder at `level` takes when it states none, slot by slot:
-    /// the master's style for the kind, then the presentation's default style, then the theme's
-    /// minor set.
-    fn at(&self, kind: Kind, level: usize) -> Named {
-        let style = match kind {
-            Kind::Title => &self.title,
-            Kind::Body => &self.body,
-            Kind::Other => &self.other,
-        };
-        let mut named = style.at(level).cloned().unwrap_or_default();
-        if let Some(default) = self.default.at(level) {
-            fill(&mut named, default);
+    /// What a cell's text inherits: the master's other style and the presentation's default style,
+    /// with no placeholder of its own.
+    fn plain(defaults: &'a Defaults) -> Self {
+        Self {
+            layout: None,
+            master: None,
+            style: defaults.styles.of(Kind::Other),
+            default: &defaults.default,
+            minor: &defaults.minor,
         }
-        fill(&mut named, &self.minor);
-        named
+    }
+
+    /// What the chain states for a paragraph at `level`, counted from one, with the shape's own list
+    /// style read as its first step.
+    fn at(&self, own: &Levels, level: usize) -> Declared {
+        let mut stated = Declared::default();
+        let steps = [
+            own.at(level),
+            self.layout
+                .and_then(|placeholder| placeholder.levels.at(level)),
+            self.master
+                .and_then(|placeholder| placeholder.levels.at(level)),
+            self.style.at(level),
+            self.default.at(level),
+        ];
+        for step in steps.into_iter().flatten() {
+            stated.inherit(step);
+        }
+        fill(&mut stated.named, self.minor);
+        stated
+    }
+
+    /// The box the shape's text body inherits: its layout placeholder's `a:bodyPr`, then its master's.
+    fn boxed(&self) -> Boxed {
+        let mut boxed = Boxed::default();
+        for placeholder in [self.layout, self.master].into_iter().flatten() {
+            boxed.inherit(&placeholder.boxed);
+        }
+        boxed
     }
 }
 
@@ -874,26 +1569,41 @@ struct Style {
 }
 
 impl Style {
-    /// The style `properties` states, with `size` standing in for a size it states none of.
-    fn of(properties: Option<&Node>, size: f64) -> Self {
+    /// The style `properties` states, with `fallback` standing in for every property it states none
+    /// of: what the paragraph and the deck say for its outline level.
+    fn of(properties: Option<&Node>, fallback: &Declared, colours: &Colours) -> Self {
+        let mut named = Named {
+            latin: face(properties, "a:latin"),
+            east_asian: face(properties, "a:ea"),
+            complex: face(properties, "a:cs"),
+        };
+        fill(&mut named, &fallback.named);
         Self {
-            size: properties.and_then(size_of).unwrap_or(size),
+            size: properties
+                .and_then(size_of)
+                .or(fallback.size)
+                .unwrap_or(DECK_SIZE_PT),
             bold: properties
                 .and_then(|properties| properties.attribute("b"))
-                .is_some_and(|value| on(Some(value)).unwrap_or(false)),
+                .and_then(|value| on(Some(value)))
+                .or(fallback.bold)
+                .unwrap_or(false),
             italic: properties
                 .and_then(|properties| properties.attribute("i"))
-                .is_some_and(|value| on(Some(value)).unwrap_or(false)),
+                .and_then(|value| on(Some(value)))
+                .or(fallback.italic)
+                .unwrap_or(false),
             colour: properties
                 .and_then(|properties| properties.child("a:solidFill"))
-                .and_then(|fill| fill.child("a:srgbClr"))
-                .and_then(|colour| page::colour(colour.attribute("val")))
+                .and_then(|fill| colours.solid(fill))
+                .or_else(|| {
+                    fallback
+                        .colour
+                        .as_ref()
+                        .and_then(|paint| paint.resolve(colours))
+                })
                 .unwrap_or(page::BLACK),
-            named: Named {
-                latin: face(properties, "a:latin"),
-                east_asian: face(properties, "a:ea"),
-                complex: face(properties, "a:cs"),
-            },
+            named,
             kerning: properties
                 .and_then(|properties| properties.attribute("kern"))
                 .and_then(parsed)
@@ -1038,17 +1748,15 @@ struct Paragraph {
     indent: f64,
     /// The marker it draws before its first line.
     bullet: Option<Bullet>,
-    /// The size a line of it takes when no run states one, in points.
-    size: f64,
+    /// What it states for a run of it that states nothing: the size a line of it takes, its fill and
+    /// its faces, as its own properties and the deck's say.
+    style: Style,
     /// What the deck states about the paragraph's direction: `a:pPr@rtl` is `Some(true)` for a
     /// paragraph it states right-to-left and `Some(false)` for one it states left-to-right, which
     /// `rtl="0"` is. A paragraph that states nothing is `None` and runs the way its first strong
     /// character does — the two are different statements, so an explicit left-to-right paragraph
     /// over Hebrew text is drawn left to right.
     rtl: Option<bool>,
-    /// Its outline level, counted from one: `a:pPr@lvl` names the level of the text style its runs
-    /// take their faces from.
-    level: usize,
 }
 
 impl Paragraph {
@@ -1065,6 +1773,13 @@ impl Paragraph {
         let characters: Vec<char> = self.runs.iter().flat_map(|run| run.text.chars()).collect();
         order::base(&characters, None)
     }
+
+    /// Whether any of its runs holds text. A paragraph with none keeps its line height and draws no
+    /// marker, because that is what the faithful `<a:p/>` is: the layout states the bullet, and the
+    /// paragraph states that there is nothing for it to stand before.
+    fn written(&self) -> bool {
+        self.runs.iter().any(|run| !run.text.is_empty())
+    }
 }
 
 /// Where a text body's lines sit in its box.
@@ -1075,7 +1790,7 @@ enum Anchor {
     Bottom,
 }
 
-/// One text body as the slide states it: what it inherits, and its paragraphs.
+/// One text body as the slide states it: its box, where its lines sit, and its paragraphs.
 struct Body {
     /// Its insets, in points.
     left: f64,
@@ -1090,88 +1805,70 @@ struct Body {
     paragraphs: Vec<Paragraph>,
 }
 
-impl Body {
-    /// Fill the faces each run states none for from the deck's own default for its placeholder kind
-    /// and the paragraph's outline level. A run keeps what it states; a slot it leaves to the deck
-    /// takes the deck's statement as written, so a `+mn-lt` reference still resolves through the
-    /// theme's script entries rather than to a family here.
-    fn defaults(&mut self, defaults: &Defaults, kind: Kind) {
-        for paragraph in &mut self.paragraphs {
-            let named = defaults.at(kind, paragraph.level);
-            for run in &mut paragraph.runs {
-                fill(&mut run.style.named, &named);
-            }
-        }
-    }
-}
-
-/// Read a `p:txBody` or `a:txBody`.
-fn body(node: &Node) -> Body {
-    let properties = node.child("a:bodyPr");
-    let inset = |name: &str, default: f64| {
-        properties
-            .and_then(|properties| properties.attribute(name))
-            .and_then(emu_pt)
-            .unwrap_or(default)
-    };
+/// Read a `p:txBody` or `a:txBody`, with what the shape inherits from the placeholders it names.
+fn body(node: &Node, inherited: &Inherited<'_>, colours: &Colours) -> Body {
+    let mut boxed = Boxed::read(node.child("a:bodyPr"));
+    boxed.inherit(&inherited.boxed());
+    let own = Levels::read(node.child("a:lstStyle"));
     Body {
-        left: inset("lIns", DEFAULT_SIDE_INSET_PT),
-        top: inset("tIns", DEFAULT_END_INSET_PT),
-        right: inset("rIns", DEFAULT_SIDE_INSET_PT),
-        bottom: inset("bIns", DEFAULT_END_INSET_PT),
-        anchor: match properties.and_then(|properties| properties.attribute("anchor")) {
-            Some("ctr") => Anchor::Middle,
-            Some("b") => Anchor::Bottom,
-            _ => Anchor::Top,
-        },
-        wrap: !properties
-            .and_then(|properties| properties.attribute("wrap"))
-            .is_some_and(no_wrap),
-        paragraphs: node.children_named("a:p").map(paragraph).collect(),
+        left: boxed.left.unwrap_or(DEFAULT_SIDE_INSET_PT),
+        top: boxed.top.unwrap_or(DEFAULT_END_INSET_PT),
+        right: boxed.right.unwrap_or(DEFAULT_SIDE_INSET_PT),
+        bottom: boxed.bottom.unwrap_or(DEFAULT_END_INSET_PT),
+        anchor: boxed.anchor.unwrap_or(Anchor::Top),
+        wrap: boxed.wrap.unwrap_or(true),
+        paragraphs: node
+            .children_named("a:p")
+            .map(|node| paragraph(node, &own, inherited, colours))
+            .collect(),
     }
 }
 
-/// One paragraph of a text body: its runs, its alignment, its margins and its marker.
-fn paragraph(node: &Node) -> Paragraph {
+/// One paragraph of a text body: its runs, its alignment, its margins and its marker, with what the
+/// paragraph states itself standing over what the deck states for its outline level.
+fn paragraph(node: &Node, own: &Levels, inherited: &Inherited<'_>, colours: &Colours) -> Paragraph {
     let properties = node.child("a:pPr");
-    let margin = properties
-        .and_then(|properties| properties.attribute("marL"))
-        .and_then(emu_pt)
-        .unwrap_or(0.0);
-    let indent = properties
-        .and_then(|properties| properties.attribute("indent"))
-        .and_then(emu_pt)
-        .unwrap_or(0.0);
-    let align = match properties.and_then(|properties| properties.attribute("algn")) {
-        Some("ctr") => Align::Centre,
-        Some("r") => Align::Right,
-        Some("just" | "dist") => Align::Justify,
-        _ => Align::Left,
+    // `a:pPr/@lvl` is zero-based: a paragraph that states no level takes `a:lvl1pPr`, and one that
+    // states `lvl="1"` takes `a:lvl2pPr`.
+    let level = properties
+        .and_then(|properties| properties.attribute("lvl"))
+        .and_then(|level| level.trim().parse::<usize>().ok())
+        .unwrap_or(0)
+        .min(deepest_level());
+    let mut stated = properties.map_or_else(Declared::default, Declared::read);
+    // The paragraph mark's own run properties sit above the paragraph's `a:defRPr` and below a run's
+    // own `a:rPr`: an empty paragraph, and a line whose run states no size, take the size the mark
+    // states, which is what the deck says the paragraph is drawn at.
+    if let Some(mark) = node.child("a:endParaRPr") {
+        let mut mark = Declared::run(mark);
+        mark.inherit(&stated);
+        stated = mark;
+    }
+    stated.inherit(&inherited.at(own, level + 1));
+    let bullet = match stated.bullet.take() {
+        Some(Marker::Char(character)) => Some(Bullet::Char(character)),
+        Some(Marker::Number(start)) => Some(Bullet::Number(start)),
+        _ => None,
     };
-    let size = paragraph_size(node);
     let runs: Vec<Run> = node
         .children_named("a:r")
         .map(|run| Run {
             text: run
                 .child("a:t")
                 .map_or_else(String::new, |text| text.text.clone()),
-            style: Style::of(run.child("a:rPr"), size),
+            style: Style::of(run.child("a:rPr"), &stated, colours),
         })
         .collect();
     Paragraph {
         runs,
-        align,
-        margin,
-        indent,
-        bullet: properties.and_then(bullet),
-        size,
+        align: stated.align.unwrap_or(Align::Left),
+        margin: stated.margin.unwrap_or(0.0),
+        indent: stated.indent.unwrap_or(0.0),
+        bullet,
+        style: Style::of(None, &stated, colours),
         rtl: properties
             .and_then(|properties| properties.attribute("rtl"))
             .map(|value| on(Some(value)).unwrap_or(false)),
-        level: properties
-            .and_then(|properties| properties.attribute("lvl"))
-            .and_then(|level| level.trim().parse().ok())
-            .unwrap_or(1),
     }
 }
 
@@ -1183,31 +1880,6 @@ const NO_WRAP: &[char] = &['n', 'o', 'n', 'e'];
 /// Whether a `wrap` attribute states that a body's text does not wrap.
 fn no_wrap(value: &str) -> bool {
     value.chars().eq(NO_WRAP.iter().copied())
-}
-
-/// The size a paragraph's runs take when they state none, in points.
-fn paragraph_size(node: &Node) -> f64 {
-    node.children_named("a:r")
-        .find_map(|run| run.child("a:rPr").and_then(size_of))
-        .or_else(|| node.child("a:endParaRPr").and_then(size_of))
-        .unwrap_or(DECK_SIZE_PT)
-}
-
-/// The marker a paragraph's properties state, if they state one.
-fn bullet(properties: &Node) -> Option<Bullet> {
-    if let Some(character) = properties.child("a:buChar") {
-        return Some(Bullet::Char(
-            character.attribute("char").unwrap_or_default().to_string(),
-        ));
-    }
-    properties.child("a:buAutoNum").map(|number| {
-        Bullet::Number(
-            number
-                .attribute("startAt")
-                .and_then(|start| start.trim().parse::<u32>().ok())
-                .unwrap_or(1),
-        )
-    })
 }
 
 /// One piece of a run's text as wrapping reads it.
@@ -1369,7 +2041,7 @@ fn wrap(
     direction: Direction,
 ) -> (Vec<Line>, Vec<&'static str>) {
     let mut lines = Vec::new();
-    let mut line = Line::new(paragraph.size);
+    let mut line = Line::new(paragraph.style.size);
     let mut space = false;
     // The scripts whose words this engine could not find the boundaries of, in the order met.
     let mut unsegmented: Vec<&'static str> = Vec::new();
@@ -1377,7 +2049,10 @@ fn wrap(
         for token in tokens(&run.text) {
             match token {
                 Token::Break => {
-                    lines.push(std::mem::replace(&mut line, Line::new(paragraph.size)));
+                    lines.push(std::mem::replace(
+                        &mut line,
+                        Line::new(paragraph.style.size),
+                    ));
                     space = false;
                 }
                 Token::Space => space = true,
@@ -1423,7 +2098,10 @@ fn wrap(
                             text.push_str(&prefix);
                             let at = line.width;
                             line.push(at, text, run.style.clone(), faces, theme, direction);
-                            lines.push(std::mem::replace(&mut line, Line::new(paragraph.size)));
+                            lines.push(std::mem::replace(
+                                &mut line,
+                                Line::new(paragraph.style.size),
+                            ));
                             let offset: usize = characters[..broken]
                                 .iter()
                                 .map(|character| character.len_utf8())
@@ -1433,7 +2111,10 @@ fn wrap(
                             continue;
                         }
                         if !line.segments.is_empty() {
-                            lines.push(std::mem::replace(&mut line, Line::new(paragraph.size)));
+                            lines.push(std::mem::replace(
+                                &mut line,
+                                Line::new(paragraph.style.size),
+                            ));
                             spaced = false;
                             continue;
                         }
@@ -1556,8 +2237,9 @@ fn draw_body(
                     direction,
                 );
             }
+            // An empty paragraph keeps its line height and draws no marker, as `<a:p/>` draws none.
             if index == 0
-                && let Some(marker) = &paragraph.bullet
+                && let Some(marker) = paragraph.bullet.as_ref().filter(|_| paragraph.written())
             {
                 let text = match marker {
                     Bullet::Char(character) => character.clone(),
@@ -1566,7 +2248,7 @@ fn draw_body(
                 let style = paragraph
                     .runs
                     .first()
-                    .map_or_else(|| Style::of(None, paragraph.size), |run| run.style.clone());
+                    .map_or_else(|| paragraph.style.clone(), |run| run.style.clone());
                 draw_text(
                     page,
                     faces,
@@ -1657,7 +2339,7 @@ fn draw_text(
 #[expect(
     clippy::too_many_arguments,
     reason = "one tree: the package, the page, the element, its relationships, where it stands, the \
-              placeholders it inherits, the faces it draws with and the deck's own default faces"
+              placeholders it inherits, the faces it draws with and what the slide is drawn with"
 )]
 fn draw_shapes(
     package: &Package<'_>,
@@ -1667,8 +2349,7 @@ fn draw_shapes(
     placement: Placement,
     placeholders: &Placeholders,
     faces: &Faces,
-    theme: &Theme,
-    defaults: &Defaults,
+    deck: &Deck<'_>,
 ) {
     for shape in &parent.children {
         draw_shape(
@@ -1679,8 +2360,7 @@ fn draw_shapes(
             placement,
             placeholders,
             faces,
-            theme,
-            defaults,
+            deck,
         );
     }
 }
@@ -1689,8 +2369,8 @@ fn draw_shapes(
 #[expect(
     clippy::too_many_arguments,
     reason = "one shape of a tree: the package it is read from, the page, the shape, its \
-              relationships, where it stands, the placeholders it inherits, the faces it draws with \
-              and the deck's own default faces"
+              relationships, where it stands, the placeholders it inherits, the faces it draws \
+              with and what the slide is drawn with"
 )]
 fn draw_shape(
     package: &Package<'_>,
@@ -1700,14 +2380,13 @@ fn draw_shape(
     placement: Placement,
     placeholders: &Placeholders,
     faces: &Faces,
-    theme: &Theme,
-    defaults: &Defaults,
+    deck: &Deck<'_>,
 ) {
     match node.name.as_str() {
-        "p:sp" => shape(page, node, placement, placeholders, faces, theme, defaults),
+        "p:sp" => shape(page, node, placement, placeholders, faces, deck),
         "p:pic" => picture(package, page, node, rels, placement),
         "p:graphicFrame" => {
-            graphic_frame(package, page, node, rels, placement, faces, theme, defaults);
+            graphic_frame(package, page, node, rels, placement, faces, deck);
         }
         "p:grpSp" => group(
             package,
@@ -1717,8 +2396,7 @@ fn draw_shape(
             placement,
             placeholders,
             faces,
-            theme,
-            defaults,
+            deck,
         ),
         // The tree's own properties and the group's are not shapes.
         "p:nvGrpSpPr" | "p:grpSpPr" => {}
@@ -1738,8 +2416,7 @@ fn draw_shape(
                         placement,
                         placeholders,
                         faces,
-                        theme,
-                        defaults,
+                        deck,
                     );
                 }
             } else {
@@ -1756,8 +2433,7 @@ fn shape(
     placement: Placement,
     placeholders: &Placeholders,
     faces: &Faces,
-    theme: &Theme,
-    defaults: &Defaults,
+    deck: &Deck<'_>,
 ) {
     let properties = node.child("p:spPr");
     if properties.is_some_and(|properties| {
@@ -1770,37 +2446,37 @@ fn shape(
         .and_then(|properties| properties.child("a:xfrm"))
         .and_then(frame_of)
         .map(|frame| placement.frame(frame));
+    let kind = Kind::of(node);
     let (frame, defaulted) = if let Some(frame) = own {
         (frame, false)
+    } else if placeholder(node).is_none() {
+        page.add_unshown(UnshownKind::Shape, 1);
+        return;
     } else {
-        let Some(key) = placeholder_key(node) else {
-            page.add_unshown(UnshownKind::Shape, 1);
-            return;
-        };
-        match placeholders.frame(&key) {
+        match placeholders.frame(node) {
             Some(frame) => (placement.frame(frame), false),
-            None => (default_frame(page, &key), true),
+            None => (default_frame(page, kind), true),
         }
     };
     // A placeholder drawn where its kind puts it is a note, but only once something of it is on the
-    // page: one holding no text and nothing this arm can draw is the page's shape loss instead.
+    // page. An empty placeholder draws nothing and is no loss either: `add_slide` instantiates the
+    // deck's spare content placeholders with one empty `<a:p/>`, which is what the deck states and
+    // what the reference export draws. A shape naming no placeholder that draws nothing is a loss.
     let drawn = page.items.len();
-    let kind = Kind::of(node);
+    let inherited = Inherited::of(placeholders, deck.defaults, node, kind);
     let text = node
         .child("p:txBody")
-        .map(body)
-        .map(|mut body| {
-            body.defaults(defaults, kind);
-            body
-        })
+        .map(|text| body(text, &inherited, &deck.colours))
         .filter(has_text);
-    let handled = decoration(page, frame, properties);
+    let handled = decoration(page, frame, properties, &deck.colours);
     if text.is_none() && !handled {
-        page.add_unshown(UnshownKind::Shape, 1);
+        if placeholder(node).is_none() {
+            page.add_unshown(UnshownKind::Shape, 1);
+        }
         return;
     }
     if let Some(text) = &text {
-        draw_body(page, frame, text, placement.down, false, faces, theme);
+        draw_body(page, frame, text, placement.down, false, faces, deck.theme);
     }
     if defaulted && page.items.len() > drawn {
         page.default_placeholder();
@@ -1822,17 +2498,15 @@ fn has_text(body: &Body) -> bool {
 
 /// Draw a shape's solid fill and its solid outline, and count a fill kind this arm does not draw.
 /// Answers whether the shape had any decoration at all.
-fn decoration(page: &mut Page, frame: Frame, properties: Option<&Node>) -> bool {
+fn decoration(page: &mut Page, frame: Frame, properties: Option<&Node>, colours: &Colours) -> bool {
     let Some(properties) = properties else {
         return false;
     };
-    let solid = |fill: &Node| {
-        fill.child("a:srgbClr")
-            .and_then(|colour| colour.attribute("val"))
-            .and_then(|value| page::colour(Some(value)))
-    };
     let mut handled = false;
-    if let Some(colour) = properties.child("a:solidFill").and_then(solid) {
+    if let Some(colour) = properties
+        .child("a:solidFill")
+        .and_then(|fill| colours.solid(fill))
+    {
         page.push(Item::Rule(Rule {
             x_pt: frame.x,
             y_pt: frame.y,
@@ -1849,7 +2523,9 @@ fn decoration(page: &mut Page, frame: Frame, properties: Option<&Node>) -> bool 
         handled = true;
     }
     if let Some(line) = properties.child("a:ln")
-        && let Some(colour) = line.child("a:solidFill").and_then(solid)
+        && let Some(colour) = line
+            .child("a:solidFill")
+            .and_then(|fill| colours.solid(fill))
     {
         let width = line
             .attribute("w")
@@ -1880,7 +2556,7 @@ fn decoration(page: &mut Page, frame: Frame, properties: Option<&Node>) -> bool 
 #[expect(
     clippy::too_many_arguments,
     reason = "one group: the package, the page, the element, its relationships, where it stands, the \
-              placeholders it inherits, the faces it draws with and the deck's own default faces"
+              placeholders it inherits, the faces it draws with and what the slide is drawn with"
 )]
 fn group(
     package: &Package<'_>,
@@ -1890,8 +2566,7 @@ fn group(
     placement: Placement,
     placeholders: &Placeholders,
     faces: &Faces,
-    theme: &Theme,
-    defaults: &Defaults,
+    deck: &Deck<'_>,
 ) {
     let inner = node
         .child("p:grpSpPr")
@@ -1906,8 +2581,7 @@ fn group(
         placement.then(inner),
         placeholders,
         faces,
-        theme,
-        defaults,
+        deck,
     );
 }
 
@@ -1993,11 +2667,6 @@ fn cropped(node: &Node) -> bool {
 /// A `p:graphicFrame`: a table is drawn, a picture it holds is drawn as the picture it is, and any
 /// other frame holds what [`Stated`] says — a chart, a diagram or an object the document's report
 /// counts from its part, or a frame the page names with the kind [`Stated::holds`] answers.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "one frame: the package, the page, the frame, its relationships, where it stands, the \
-              faces it draws with and the deck's own default faces"
-)]
 fn graphic_frame(
     package: &Package<'_>,
     page: &mut Page,
@@ -2005,8 +2674,7 @@ fn graphic_frame(
     rels: &BTreeMap<String, String>,
     placement: Placement,
     faces: &Faces,
-    theme: &Theme,
-    defaults: &Defaults,
+    deck: &Deck<'_>,
 ) {
     let data = node.find("a:graphicData");
     if let Some(table) = data.and_then(|data| data.child("a:tbl")) {
@@ -2015,7 +2683,7 @@ fn graphic_frame(
             .and_then(frame_of)
             .map(|frame| placement.frame(frame))
         {
-            draw_table(page, frame, table, placement.down, faces, theme, defaults);
+            draw_table(page, frame, table, placement.down, faces, deck);
         }
         return;
     }
@@ -2075,8 +2743,7 @@ fn draw_table(
     table: &Node,
     scale: f64,
     faces: &Faces,
-    theme: &Theme,
-    defaults: &Defaults,
+    deck: &Deck<'_>,
 ) {
     let rows: Vec<&Node> = table.children_named("a:tr").collect();
     if rows.is_empty() {
@@ -2114,7 +2781,7 @@ fn draw_table(
             let column = columns.get(index).copied().unwrap_or(0.0) * scale;
             let margins = margins(cell);
             let across = (column - (margins.left + margins.right) * scale).max(page::FIT);
-            let content = body_height(&cell_body(cell, defaults), across, scale, faces, theme)
+            let content = body_height(&cell_body(cell, deck), across, scale, faces, deck.theme)
                 + (margins.top + margins.bottom) * scale;
             height = height.max(content);
         }
@@ -2129,11 +2796,11 @@ fn draw_table(
                     width: column,
                     height,
                 },
-                &cell_body(cell, defaults),
+                &cell_body(cell, deck),
                 scale,
                 true,
                 faces,
-                theme,
+                deck.theme,
             );
             borders(
                 page,
@@ -2153,7 +2820,7 @@ fn draw_table(
 }
 
 /// A cell's text body, with the margins its own properties state.
-fn cell_body(cell: &Node, defaults: &Defaults) -> Body {
+fn cell_body(cell: &Node, deck: &Deck<'_>) -> Body {
     let Some(text) = cell.child("a:txBody") else {
         return Body {
             left: 0.0,
@@ -2165,8 +2832,7 @@ fn cell_body(cell: &Node, defaults: &Defaults) -> Body {
             paragraphs: Vec::new(),
         };
     };
-    let mut body = body(text);
-    body.defaults(defaults, Kind::Other);
+    let mut body = body(text, &Inherited::plain(deck.defaults), &deck.colours);
     let margins = margins(cell);
     body.left = margins.left;
     body.top = margins.top;
@@ -2292,10 +2958,7 @@ mod tests {
 
     /// A slide part holding `shapes` in its tree.
     fn slide(shapes: &str) -> String {
-        format!(
-            "<p:sld xmlns:a=\"{A}\" xmlns:r=\"{R}\" xmlns:p=\"{P}\">\
-             <p:cSld><p:spTree><p:nvGrpSpPr/><p:grpSpPr/>{shapes}</p:spTree></p:cSld></p:sld>"
-        )
+        slide_with(shapes, "")
     }
 
     /// A deck of one slide: the presentation part states `size` and names the slide, and `extra`
@@ -2313,7 +2976,7 @@ mod tests {
              Target=\"slides/slide1.xml\"/></Relationships>"
         );
         let mut parts = vec![
-            (PPT_PRESENTATION_PART.to_string(), presentation.into_bytes()),
+            (PRESENTATION.to_string(), presentation.into_bytes()),
             (
                 "ppt/_rels/presentation.xml.rels".to_string(),
                 relationships.into_bytes(),
@@ -2345,6 +3008,195 @@ mod tests {
     /// One run of `text` at `size` hundredths of a point.
     fn run(text: &str, size: u32) -> String {
         format!("<a:r><a:rPr lang=\"en-US\" sz=\"{size}\"/><a:t>{text}</a:t></a:r>")
+    }
+
+    /// A slide part holding `shapes` and stating `ovr` as its `p:clrMapOvr`.
+    fn slide_with(shapes: &str, ovr: &str) -> String {
+        format!(
+            "<p:sld xmlns:a=\"{A}\" xmlns:r=\"{R}\" xmlns:p=\"{P}\">\
+             <p:cSld><p:spTree><p:nvGrpSpPr/><p:grpSpPr/>{shapes}</p:spTree></p:cSld>{ovr}</p:sld>"
+        )
+    }
+
+    /// A `p:sp` naming `ph` as its placeholder, with `body` as its text body and no frame of its
+    /// own: the shape a deck leaves to its layout.
+    fn placeholder_shape(ph: &str, body: &str) -> String {
+        format!(
+            "<p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"Placeholder\"/>\
+             <p:cNvSpPr/><p:nvPr>{ph}</p:nvPr></p:nvSpPr><p:spPr/>\
+             <p:txBody>{body}</p:txBody></p:sp>"
+        )
+    }
+
+    /// A text body of one paragraph holding `text` in a run that states nothing.
+    fn plain_body(text: &str) -> String {
+        format!("<a:bodyPr/><a:p><a:r><a:rPr lang=\"en-US\"/><a:t>{text}</a:t></a:r></a:p>")
+    }
+
+    /// The theme the fixture's master draws through: the scheme's twelve slots, with `dk1` a system
+    /// colour that states its last colour and `accent1` the Office blue.
+    fn theme_part() -> Vec<u8> {
+        format!(
+            "<a:theme xmlns:a=\"{A}\" name=\"Test\"><a:themeElements><a:clrScheme name=\"Test\">\
+             <a:dk1><a:sysClr val=\"windowText\" lastClr=\"000000\"/></a:dk1>\
+             <a:lt1><a:sysClr val=\"window\" lastClr=\"FFFFFF\"/></a:lt1>\
+             <a:dk2><a:srgbClr val=\"44546A\"/></a:dk2><a:lt2><a:srgbClr val=\"E7E6E6\"/></a:lt2>\
+             <a:accent1><a:srgbClr val=\"4472C4\"/></a:accent1>\
+             <a:accent2><a:srgbClr val=\"ED7D31\"/></a:accent2>\
+             <a:accent3><a:srgbClr val=\"A5A5A5\"/></a:accent3>\
+             <a:accent4><a:srgbClr val=\"FFC000\"/></a:accent4>\
+             <a:accent5><a:srgbClr val=\"5B9BD5\"/></a:accent5>\
+             <a:accent6><a:srgbClr val=\"70AD47\"/></a:accent6>\
+             <a:hlink><a:srgbClr val=\"0563C1\"/></a:hlink>\
+             <a:folHlink><a:srgbClr val=\"954F72\"/></a:folHlink>\
+             </a:clrScheme></a:themeElements></a:theme>"
+        )
+        .into_bytes()
+    }
+
+    /// The fixture's master: no placeholders of its own, the colour map that resolves `tx1` to
+    /// `dk1`, and a style per kind whose sizes the layout's own statements beat.
+    fn master() -> String {
+        format!(
+            "<p:sldMaster xmlns:a=\"{A}\" xmlns:r=\"{R}\" xmlns:p=\"{P}\">\
+             <p:cSld><p:spTree><p:nvGrpSpPr/><p:grpSpPr/></p:spTree></p:cSld>\
+             <p:clrMap bg1=\"lt1\" tx1=\"dk1\" bg2=\"lt2\" tx2=\"dk2\" accent1=\"accent1\" \
+             accent2=\"accent2\" accent3=\"accent3\" accent4=\"accent4\" accent5=\"accent5\" \
+             accent6=\"accent6\" hlink=\"hlink\" folHlink=\"folHlink\"/>\
+             <p:sldLayoutIdLst><p:sldLayoutId id=\"2147483649\" r:id=\"rId1\"/></p:sldLayoutIdLst>\
+             <p:txStyles>\
+             <p:titleStyle><a:lvl1pPr><a:defRPr sz=\"4400\" b=\"1\"/></a:lvl1pPr></p:titleStyle>\
+             <p:bodyStyle><a:lvl1pPr><a:defRPr sz=\"2200\"/></a:lvl1pPr></p:bodyStyle>\
+             <p:otherStyle><a:lvl1pPr><a:defRPr/></a:lvl1pPr></p:otherStyle>\
+             </p:txStyles></p:sldMaster>"
+        )
+    }
+
+    /// The fixture's layout: a title placeholder placed across the top and a content placeholder
+    /// below it, each with `title` and `content` as its `a:bodyPr` and `a:lstStyle`.
+    fn layout(title: &str, content: &str) -> String {
+        format!(
+            "<p:sldLayout xmlns:a=\"{A}\" xmlns:r=\"{R}\" xmlns:p=\"{P}\" type=\"obj\" preserve=\"1\">\
+             <p:cSld name=\"Title and Content\"><p:spTree><p:nvGrpSpPr/><p:grpSpPr/>\
+             <p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"Title 1\"/><p:cNvSpPr/>\
+             <p:nvPr><p:ph type=\"title\"/></p:nvPr></p:nvSpPr>\
+             <p:spPr><a:xfrm><a:off x=\"838200\" y=\"365125\"/><a:ext cx=\"7772400\" cy=\"1325563\"/>\
+             </a:xfrm></p:spPr><p:txBody>{title}<a:p/></p:txBody></p:sp>\
+             <p:sp><p:nvSpPr><p:cNvPr id=\"3\" name=\"Content 2\"/><p:cNvSpPr/>\
+             <p:nvPr><p:ph idx=\"1\"/></p:nvPr></p:nvSpPr>\
+             <p:spPr><a:xfrm><a:off x=\"838200\" y=\"1825625\"/><a:ext cx=\"7772400\" cy=\"2387600\"/>\
+             </a:xfrm></p:spPr><p:txBody>{content}<a:p/></p:txBody></p:sp>\
+             </p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sldLayout>"
+        )
+    }
+
+    /// The title's own statement in the fixture's layout: 40 pt, bold, in the deck's text colour and
+    /// its major face, anchored to the frame's bottom.
+    const TITLE_STATES: &str = "<a:bodyPr anchor=\"b\"/><a:lstStyle><a:lvl1pPr algn=\"l\">\
+        <a:defRPr sz=\"4000\" b=\"1\"><a:solidFill><a:schemeClr val=\"tx1\"/></a:solidFill>\
+        <a:latin typeface=\"+mj-lt\"/></a:defRPr></a:lvl1pPr></a:lstStyle>";
+
+    /// The content's own statement: 20 pt in the scheme's first accent, a bullet, and a hanging
+    /// margin.
+    const CONTENT_STATES: &str = "<a:bodyPr/><a:lstStyle><a:lvl1pPr marL=\"285750\" \
+        indent=\"-285750\"><a:buChar char=\"&#8226;\"/><a:defRPr sz=\"2000\"><a:solidFill>\
+        <a:schemeClr val=\"accent1\"/></a:solidFill><a:latin typeface=\"+mn-lt\"/></a:defRPr>\
+        </a:lvl1pPr></a:lstStyle>";
+
+    /// The layout that states nothing at all about its placeholders' text or boxes.
+    const BARE_STATES: &str = "<a:bodyPr/><a:lstStyle/>";
+
+    /// A deck of one slide on `layout` and the fixture's master and theme: the parts a slide that
+    /// inherits its placeholders' frames and styles is read from.
+    fn layout_deck(layout: &str, slide: &str) -> Vec<(String, Vec<u8>)> {
+        layout_deck_in(&master(), layout, slide)
+    }
+
+    /// [`layout_deck`] with a master of the case's own: the text a placeholder inherits is the
+    /// master's, so a case about which style a placeholder takes states one.
+    fn layout_deck_in(master: &str, layout: &str, slide: &str) -> Vec<(String, Vec<u8>)> {
+        let presentation = format!(
+            "<p:presentation xmlns:a=\"{A}\" xmlns:r=\"{R}\" xmlns:p=\"{P}\">\
+             <p:sldMasterIdLst><p:sldMasterId id=\"2147483648\" r:id=\"rId1\"/></p:sldMasterIdLst>\
+             <p:sldIdLst><p:sldId id=\"256\" r:id=\"rId3\"/></p:sldIdLst>\
+             <p:sldSz cx=\"{cx}\" cy=\"{cy}\"/></p:presentation>",
+            cx = WIDESCREEN.0,
+            cy = WIDESCREEN.1,
+        );
+        let presentation_rels = format!(
+            "<Relationships xmlns=\"{REL}\">\
+             <Relationship Id=\"rId1\" Type=\"{R}/slideMaster\" \
+             Target=\"slideMasters/slideMaster1.xml\"/>\
+             <Relationship Id=\"rId2\" Type=\"{R}/theme\" Target=\"theme/theme1.xml\"/>\
+             <Relationship Id=\"rId3\" Type=\"{R}/slide\" Target=\"slides/slide1.xml\"/>\
+             </Relationships>"
+        );
+        let slide_rels = format!(
+            "<Relationships xmlns=\"{REL}\"><Relationship Id=\"rId1\" Type=\"{R}/slideLayout\" \
+             Target=\"../slideLayouts/slideLayout1.xml\"/></Relationships>"
+        );
+        let layout_rels = format!(
+            "<Relationships xmlns=\"{REL}\"><Relationship Id=\"rId1\" Type=\"{R}/slideMaster\" \
+             Target=\"../slideMasters/slideMaster1.xml\"/></Relationships>"
+        );
+        let master_rels = format!(
+            "<Relationships xmlns=\"{REL}\">\
+             <Relationship Id=\"rId1\" Type=\"{R}/slideLayout\" \
+             Target=\"../slideLayouts/slideLayout1.xml\"/>\
+             <Relationship Id=\"rId2\" Type=\"{R}/theme\" Target=\"../theme/theme1.xml\"/>\
+             </Relationships>"
+        );
+        vec![
+            (PRESENTATION.to_string(), presentation.into_bytes()),
+            (
+                "ppt/_rels/presentation.xml.rels".to_string(),
+                presentation_rels.into_bytes(),
+            ),
+            (
+                "ppt/slideMasters/slideMaster1.xml".to_string(),
+                master.as_bytes().to_vec(),
+            ),
+            (
+                "ppt/slideMasters/_rels/slideMaster1.xml.rels".to_string(),
+                master_rels.into_bytes(),
+            ),
+            (
+                "ppt/slideLayouts/slideLayout1.xml".to_string(),
+                layout.as_bytes().to_vec(),
+            ),
+            (
+                "ppt/slideLayouts/_rels/slideLayout1.xml.rels".to_string(),
+                layout_rels.into_bytes(),
+            ),
+            ("ppt/theme/theme1.xml".to_string(), theme_part()),
+            (
+                "ppt/slides/slide1.xml".to_string(),
+                slide.as_bytes().to_vec(),
+            ),
+            (
+                "ppt/slides/_rels/slide1.xml.rels".to_string(),
+                slide_rels.into_bytes(),
+            ),
+        ]
+    }
+
+    /// The colours a test's parts resolve through when it states no scheme of its own.
+    fn no_colours() -> Colours {
+        Colours {
+            palette: Rc::new(Palette::default()),
+            map: ColourMap::default(),
+        }
+    }
+
+    /// The text a page drew for `text`.
+    fn text_of<'a>(page: &'a Page, text: &str) -> &'a Text {
+        page.items
+            .iter()
+            .find_map(|item| match item {
+                Item::Text(drawn) if drawn.text == text => Some(drawn),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("the page drew no {text}"))
     }
 
     /// One table cell holding `text`, with the margins the format states.
@@ -2873,7 +3725,7 @@ mod tests {
              Target=\"slides/slide1.xml\"/></Relationships>"
         );
         vec![
-            (PPT_PRESENTATION_PART.to_string(), presentation.into_bytes()),
+            (PRESENTATION.to_string(), presentation.into_bytes()),
             (
                 "ppt/_rels/presentation.xml.rels".to_string(),
                 relationships.into_bytes(),
@@ -2962,7 +3814,7 @@ mod tests {
              Target=\"../embeddings/oleObject1.bin\"/></Relationships>"
         );
         let parts = vec![
-            (PPT_PRESENTATION_PART.to_string(), presentation.into_bytes()),
+            (PRESENTATION.to_string(), presentation.into_bytes()),
             (
                 "ppt/_rels/presentation.xml.rels".to_string(),
                 deck_relationships.into_bytes(),
@@ -3084,17 +3936,85 @@ mod tests {
         let page = &laid.pages[0];
         // The text is drawn where the placeholder's kind puts it, so nothing was lost — but where it
         // stands is not what the document stated, so the answer's notes say so rather than a report.
-        assert_eq!(lines_of(&page.items).len(), 1);
+        let lines = lines_of(&page.items);
+        assert_eq!(lines.len(), 1);
         assert_eq!(page.defaulted(), 1);
         assert!(page.unshown.drawn().is_empty(), "{:?}", page.unshown);
+        // The engine places an unframed title in `TITLE_PLACE`'s band of the page, which the writer
+        // states in EMU: a regression to another frame would put the line outside it.
+        let (x, y, width, height) = crate::deck::TITLE_PLACE;
+        let (page_width, page_height) = (960.0, 540.0);
+        assert!(
+            (page_width * x..=page_width * (x + width)).contains(&lines[0].x_pt),
+            "{}",
+            lines[0].x_pt
+        );
+        assert!(
+            (page_height * y..=page_height * (y + height)).contains(&lines[0].y_pt),
+            "{}",
+            lines[0].y_pt
+        );
     }
 
     #[test]
-    fn a_placeholder_holding_nothing_is_a_shape_loss_not_a_note() {
-        // A placeholder no part frames and that holds neither text nor decoration draws nothing, so
-        // the page names it as the shape it is rather than noting a drawing that never happened. An
-        // empty body, a body of spaces, and a fill this arm cannot draw are each the same answer:
-        // nothing was drawn, so the note that says it was drawn never fires.
+    fn a_sub_title_placeholder_takes_the_master_s_other_style() {
+        // Which of the master's three text styles a placeholder's text takes is not the family
+        // question the master-placeholder lookup asks: a subtitle is body text for framing, but the
+        // format states its text through `p:otherStyle`, as it does a chart's or a table's
+        // placeholder. The master here states 12 pt there and 22 pt for body text.
+        let master = master().replace(
+            r"<p:otherStyle><a:lvl1pPr><a:defRPr/></a:lvl1pPr></p:otherStyle>",
+            r#"<p:otherStyle><a:lvl1pPr><a:defRPr sz="1200"/></a:lvl1pPr></p:otherStyle>"#,
+        );
+        let layout = layout(TITLE_STATES, BARE_STATES)
+            .replace(r#"<p:ph idx="1"/>"#, r#"<p:ph idx="1" type="subTitle"/>"#);
+        let shapes = placeholder_shape(
+            r#"<p:ph idx="1" type="subTitle"/>"#,
+            &plain_body("Subtitle"),
+        );
+        let parts = layout_deck_in(&master, &layout, &slide(&shapes));
+        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let subtitle = text_of(&laid.pages[0], "Subtitle");
+        assert!(
+            (subtitle.size_pt - 12.0).abs() < 0.01,
+            "{}",
+            subtitle.size_pt
+        );
+    }
+
+    #[test]
+    fn a_placeholder_stating_both_an_idx_and_a_title_type_is_placed_in_the_title_band() {
+        // A placeholder may state both; the writer reads its kind from the type, so the renderer
+        // places it in the title's band rather than in the content area the `idx` would name.
+        let shapes = "<p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"Title 1\"/>\
+             <p:nvPr><p:ph idx=\"1\" type=\"title\"/></p:nvPr></p:nvSpPr>\
+             <p:txBody><a:bodyPr/><a:p><a:r><a:rPr lang=\"en-US\" sz=\"2800\"/>\
+             <a:t>Agenda</a:t></a:r></a:p></p:txBody></p:sp>";
+        let laid = render(&deck(WIDESCREEN, shapes, &[]), Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        let lines = lines_of(&page.items);
+        assert_eq!(lines.len(), 1);
+        let (_, y, _, height) = crate::deck::TITLE_PLACE;
+        assert!(
+            (540.0 * y..=540.0 * (y + height)).contains(&lines[0].y_pt),
+            "{}",
+            lines[0].y_pt
+        );
+        let (_, content_y, _, content_height) = crate::deck::CONTENT_PLACE;
+        assert!(
+            !(540.0 * content_y..=540.0 * (content_y + content_height)).contains(&lines[0].y_pt),
+            "the content area the idx names: {}",
+            lines[0].y_pt
+        );
+    }
+
+    #[test]
+    fn an_empty_placeholder_draws_nothing_and_is_not_a_loss() {
+        // A placeholder that holds neither text nor decoration draws nothing — and an empty `p:ph`
+        // shape is what `add_slide` instantiates a deck's spare content placeholders with, so it is no
+        // loss either. An empty body, a body of spaces and one stating no `p:txBody` at all are each
+        // the same answer: nothing was drawn, so neither the note nor the count fires. A fill this arm
+        // cannot draw is still a shape the page names.
         let shapes = "<p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"Title 1\"/>\
              <p:nvPr><p:ph type=\"title\"/></p:nvPr></p:nvSpPr></p:sp>\
              <p:sp><p:nvSpPr><p:cNvPr id=\"3\" name=\"Title 2\"/>\
@@ -3109,8 +4029,21 @@ mod tests {
         let laid = render(&deck(WIDESCREEN, shapes, &[]), Faces::carried()).expect("it renders");
         let page = &laid.pages[0];
         assert_eq!(page.defaulted(), 0);
-        assert_eq!(page.unshown.count(UnshownKind::Shape), 4);
+        assert_eq!(page.unshown.count(UnshownKind::Shape), 1);
         assert!(laid.notes.is_empty(), "{:?}", laid.notes);
+    }
+
+    #[test]
+    fn an_empty_paragraph_draws_no_bullet() {
+        // The layout states a bullet for the content placeholder, and the paragraph states no run at
+        // all: it keeps its line height and draws no marker, exactly as the faithful `<a:p/>` does.
+        let shapes = placeholder_shape(r#"<p:ph idx="1"/>"#, "<a:bodyPr/><a:p/>");
+        let parts = layout_deck(&layout(TITLE_STATES, CONTENT_STATES), &slide(&shapes));
+        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert!(page.items.is_empty(), "{} items", page.items.len());
+        assert_eq!(page.unshown.count(UnshownKind::Shape), 0);
+        assert_eq!(page.defaulted(), 0);
     }
 
     #[test]
@@ -3390,7 +4323,7 @@ mod tests {
              </Relationships>"
         );
         let parts = vec![
-            (PPT_PRESENTATION_PART.to_string(), presentation.into_bytes()),
+            (PRESENTATION.to_string(), presentation.into_bytes()),
             (
                 "ppt/_rels/presentation.xml.rels".to_string(),
                 relationships.into_bytes(),
@@ -3606,7 +4539,11 @@ mod tests {
         let style = |properties: &str| {
             let properties =
                 crate::render::xml::tree(properties.as_bytes()).expect("run properties");
-            Style::of(Some(&properties), 18.0)
+            let fallback = Declared {
+                size: Some(18.0),
+                ..Declared::default()
+            };
+            Style::of(Some(&properties), &fallback, &no_colours())
         };
         let latin = style(r#"<a:rPr><a:latin typeface="+mn-lt"/></a:rPr>"#);
         assert_eq!(
@@ -3622,5 +4559,320 @@ mod tests {
         // it, and a theme reference's own set is where its script's face is read from.
         let named = style(r#"<a:rPr><a:latin typeface="Arial"/></a:rPr>"#);
         assert_eq!(named.named(&read, "Hello").latin.as_deref(), Some("Arial"));
+    }
+
+    #[test]
+    fn a_title_placeholder_takes_its_size_colour_and_frame_from_its_layout() {
+        // The title states nothing of its own: the layout places it, states 40 pt bold in the deck's
+        // text colour where the master's title style states 44, and anchors it to the frame's bottom.
+        let shapes = placeholder_shape(r#"<p:ph type="title"/>"#, &plain_body("Deck title"));
+        let parts = layout_deck(&layout(TITLE_STATES, CONTENT_STATES), &slide(&shapes));
+        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let title = text_of(&laid.pages[0], "Deck title");
+        assert!((title.size_pt - 40.0).abs() < 0.01, "{}", title.size_pt);
+        assert!(title.bold, "the layout states it bold");
+        assert_eq!(
+            title.colour,
+            page::BLACK,
+            "the deck's text colour is the scheme's dk1"
+        );
+        // The layout's frame: 66 pt from the page's left edge and 28.75 from its top, with the left
+        // inset the body states none of. The bottom anchor puts the line's descent at the frame's
+        // bottom inset, 129.525 pt down the page.
+        assert!((title.x_pt - 73.2).abs() < 0.01, "{}", title.x_pt);
+        assert!(
+            (title.baseline_pt + title.descent_pt - 129.525).abs() < 0.05,
+            "{}",
+            title.baseline_pt + title.descent_pt
+        );
+    }
+
+    #[test]
+    fn a_content_placeholder_takes_its_size_colour_bullet_and_margin_from_its_layout() {
+        let shapes = placeholder_shape(r#"<p:ph idx="1"/>"#, &plain_body("Content"));
+        let parts = layout_deck(&layout(TITLE_STATES, CONTENT_STATES), &slide(&shapes));
+        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        let content = text_of(page, "Content");
+        assert!((content.size_pt - 20.0).abs() < 0.01, "{}", content.size_pt);
+        assert_eq!(
+            content.colour,
+            page::colour(Some("4472C4")).expect("the scheme's first accent"),
+            "the layout states the scheme's accent1"
+        );
+        // The bullet stands at the frame's left edge plus the left inset, and the text a hanging
+        // margin further in.
+        let marker = text_of(page, "\u{2022}");
+        assert!((marker.x_pt - 73.2).abs() < 0.01, "{}", marker.x_pt);
+        assert!((content.x_pt - 95.7).abs() < 0.01, "{}", content.x_pt);
+    }
+
+    #[test]
+    fn a_slide_is_drawn_in_the_theme_its_own_master_names() {
+        // Two masters, each naming its own theme, and a layout that names no master of its own: the
+        // master that lists it decides its theme, so the content placeholder's `accent1` is the
+        // second theme's red rather than the first theme's Office blue. This is the deck the
+        // writer's layout resolution reads and the renderer must resolve the same way.
+        let shapes = placeholder_shape(r#"<p:ph idx="1"/>"#, &plain_body("Themed"));
+        let mut parts = layout_deck(&layout(TITLE_STATES, CONTENT_STATES), &slide(&shapes));
+        let presentation = format!(
+            "<p:presentation xmlns:a=\"{A}\" xmlns:r=\"{R}\" xmlns:p=\"{P}\">\
+             <p:sldMasterIdLst><p:sldMasterId id=\"2147483648\" r:id=\"rId1\"/>\
+             <p:sldMasterId id=\"2147483647\" r:id=\"rId4\"/></p:sldMasterIdLst>\
+             <p:sldIdLst><p:sldId id=\"256\" r:id=\"rId3\"/></p:sldIdLst>\
+             <p:sldSz cx=\"{cx}\" cy=\"{cy}\"/></p:presentation>",
+            cx = WIDESCREEN.0,
+            cy = WIDESCREEN.1,
+        );
+        let presentation_rels = format!(
+            "<Relationships xmlns=\"{REL}\">\
+             <Relationship Id=\"rId1\" Type=\"{R}/slideMaster\" Target=\"slideMasters/slideMaster1.xml\"/>\
+             <Relationship Id=\"rId2\" Type=\"{R}/theme\" Target=\"theme/theme1.xml\"/>\
+             <Relationship Id=\"rId3\" Type=\"{R}/slide\" Target=\"slides/slide1.xml\"/>\
+             <Relationship Id=\"rId4\" Type=\"{R}/slideMaster\" Target=\"slideMasters/slideMaster2.xml\"/>\
+             </Relationships>"
+        );
+        for (name, bytes) in &mut parts {
+            match name.as_str() {
+                PRESENTATION => {
+                    *bytes = presentation.clone().into_bytes();
+                }
+                "ppt/_rels/presentation.xml.rels" => {
+                    *bytes = presentation_rels.clone().into_bytes();
+                }
+                "ppt/slides/_rels/slide1.xml.rels" => {
+                    *bytes = format!(
+                        "<Relationships xmlns=\"{REL}\"><Relationship Id=\"rId1\" \
+                         Type=\"{R}/slideLayout\" Target=\"../slideLayouts/slideLayout2.xml\"/>\
+                         </Relationships>"
+                    )
+                    .into_bytes();
+                }
+                _ => {}
+            }
+        }
+        parts.extend([
+            (
+                "ppt/slideMasters/slideMaster2.xml".to_string(),
+                master().into_bytes(),
+            ),
+            (
+                "ppt/slideMasters/_rels/slideMaster2.xml.rels".to_string(),
+                format!(
+                    "<Relationships xmlns=\"{REL}\">\
+                     <Relationship Id=\"rId1\" Type=\"{R}/slideLayout\" \
+                     Target=\"../slideLayouts/slideLayout2.xml\"/>\
+                     <Relationship Id=\"rId2\" Type=\"{R}/theme\" Target=\"../theme/theme2.xml\"/>\
+                     </Relationships>"
+                )
+                .into_bytes(),
+            ),
+            (
+                "ppt/slideLayouts/slideLayout2.xml".to_string(),
+                layout(TITLE_STATES, CONTENT_STATES).into_bytes(),
+            ),
+            (
+                "ppt/theme/theme2.xml".to_string(),
+                String::from_utf8(theme_part())
+                    .expect("the fixture's theme is text")
+                    .replace("4472C4", "FF0000")
+                    .into_bytes(),
+            ),
+        ]);
+        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let content = text_of(&laid.pages[0], "Themed");
+        assert_eq!(
+            content.colour,
+            page::colour(Some("FF0000")).expect("a colour"),
+            "the second master's theme states the accent, not the first's"
+        );
+    }
+
+    #[test]
+    fn a_run_stating_its_own_size_weight_and_colour_keeps_them() {
+        // The layout states 20 pt in accent1 for the content placeholder; the run states 12 pt, bold
+        // and red, and every one of those is what the deck says about that run.
+        let body = "<a:bodyPr/><a:p><a:r><a:rPr lang=\"en-US\" sz=\"1200\" b=\"1\"><a:solidFill>\
+                    <a:srgbClr val=\"FF0000\"/></a:solidFill></a:rPr><a:t>Stated</a:t></a:r></a:p>";
+        let shapes = placeholder_shape(r#"<p:ph idx="1"/>"#, body);
+        let parts = layout_deck(&layout(TITLE_STATES, CONTENT_STATES), &slide(&shapes));
+        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let stated = text_of(&laid.pages[0], "Stated");
+        assert!((stated.size_pt - 12.0).abs() < 0.01, "{}", stated.size_pt);
+        assert!(stated.bold);
+        assert_eq!(
+            stated.colour,
+            page::colour(Some("FF0000")).expect("a colour")
+        );
+    }
+
+    #[test]
+    fn a_paragraph_mark_states_the_size_a_run_stating_none_takes() {
+        // The paragraph mark's `a:endParaRPr` sits above the paragraph's `a:defRPr` and below a run's
+        // own `a:rPr`: a run that states no size takes the mark's, so the line is drawn at the size
+        // the deck says its paragraph is.
+        let body = "<a:bodyPr/><a:p><a:r><a:rPr lang=\"en-US\"/><a:t>Marked</a:t></a:r>\
+                    <a:endParaRPr sz=\"4000\"/></a:p>";
+        let shapes = text_box((0, 0, 6_096_000, 914_400), body);
+        let laid = render(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders");
+        let marked = text_of(&laid.pages[0], "Marked");
+        assert!((marked.size_pt - 40.0).abs() < 0.01, "{}", marked.size_pt);
+    }
+
+    #[test]
+    fn a_placeholder_its_layout_states_nothing_for_takes_the_master_s_style() {
+        // The layout places both placeholders and states nothing about their text, so the master's
+        // own title style and body style are what the deck says the two are drawn at.
+        let shapes = format!(
+            "{}{}",
+            placeholder_shape(r#"<p:ph type="title"/>"#, &plain_body("Deck title")),
+            placeholder_shape(r#"<p:ph idx="1"/>"#, &plain_body("Content")),
+        );
+        let parts = layout_deck(&layout(BARE_STATES, BARE_STATES), &slide(&shapes));
+        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        let title = text_of(page, "Deck title");
+        assert!((title.size_pt - 44.0).abs() < 0.01, "{}", title.size_pt);
+        assert!(title.bold, "the master's title style states it bold");
+        let content = text_of(page, "Content");
+        assert!((content.size_pt - 22.0).abs() < 0.01, "{}", content.size_pt);
+    }
+
+    #[test]
+    fn a_slide_overriding_its_colour_map_resolves_the_text_colour_through_it() {
+        // The slide states its own map: `tx1` is the scheme's second accent there, not the master's
+        // dark one, so the title the layout draws in `tx1` is drawn in that accent.
+        let ovr = "<p:clrMapOvr><a:overrideClrMapping bg1=\"lt1\" tx1=\"accent2\" bg2=\"lt2\" \
+                   tx2=\"dk2\" accent1=\"accent1\" accent2=\"accent2\" accent3=\"accent3\" \
+                   accent4=\"accent4\" accent5=\"accent5\" accent6=\"accent6\" hlink=\"hlink\" \
+                   folHlink=\"folHlink\"/></p:clrMapOvr>";
+        let shapes = placeholder_shape(r#"<p:ph type="title"/>"#, &plain_body("Deck title"));
+        let parts = layout_deck(
+            &layout(TITLE_STATES, CONTENT_STATES),
+            &slide_with(&shapes, ovr),
+        );
+        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let title = text_of(&laid.pages[0], "Deck title");
+        assert_eq!(
+            title.colour,
+            page::colour(Some("ED7D31")).expect("the scheme's second accent")
+        );
+    }
+
+    #[test]
+    fn a_paragraph_stating_level_one_takes_the_second_level_s_properties() {
+        // `a:pPr/@lvl` is zero-based: a paragraph that states `lvl="1"` is drawn at `a:lvl2pPr`, and
+        // one that states no level at `a:lvl1pPr`.
+        let body = |properties: &str| {
+            format!(
+                "<a:bodyPr/><a:lstStyle><a:lvl1pPr><a:defRPr sz=\"4000\"/></a:lvl1pPr>\
+                 <a:lvl2pPr><a:defRPr sz=\"2000\"/></a:lvl2pPr></a:lstStyle>\
+                 <a:p>{properties}<a:r><a:rPr lang=\"en-US\"/><a:t>Level</a:t></a:r></a:p>"
+            )
+        };
+        let size = |properties: &str| {
+            let shapes = text_box((0, 0, 6_096_000, 914_400), &body(properties));
+            let laid =
+                render(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders");
+            text_of(&laid.pages[0], "Level").size_pt
+        };
+        assert!((size("") - 40.0).abs() < 0.01, "{}", size(""));
+        let second = size(r#"<a:pPr lvl="1"/>"#);
+        assert!((second - 20.0).abs() < 0.01, "{second}");
+    }
+
+    #[test]
+    fn a_list_style_stating_an_absurd_level_is_read_as_the_deepest() {
+        // A part that names `a:lvl999999999pPr` states a level no deck may set: it is read as the
+        // deepest, so the style costs the vocabulary's nine levels rather than the number it states,
+        // and a paragraph that states that level takes it.
+        let body = "<a:bodyPr/><a:lstStyle><a:lvl999999999pPr><a:defRPr sz=\"2000\"/>\
+                    </a:lvl999999999pPr></a:lstStyle><a:p><a:pPr lvl=\"999999999\"/>\
+                    <a:r><a:rPr lang=\"en-US\"/><a:t>Deep</a:t></a:r></a:p>";
+        let shapes = text_box((0, 0, 6_096_000, 914_400), body);
+        let laid = render(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders");
+        let deep = text_of(&laid.pages[0], "Deep");
+        assert!((deep.size_pt - 20.0).abs() < 0.01, "{}", deep.size_pt);
+    }
+
+    #[test]
+    fn a_shape_naming_no_placeholder_is_drawn_as_it_was() {
+        // A text box of the engine's own states nothing: it names no placeholder, so no layout or
+        // master answers for it and it is drawn at the deck's own default size in black.
+        let shapes = text_box((0, 0, 6_096_000, 914_400), &plain_body("Text box"));
+        let laid = render(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders");
+        let text = text_of(&laid.pages[0], "Text box");
+        assert!(
+            (text.size_pt - DECK_SIZE_PT).abs() < 0.01,
+            "{}",
+            text.size_pt
+        );
+        assert_eq!(text.colour, page::BLACK);
+    }
+
+    #[test]
+    fn a_shape_filled_with_a_scheme_colour_draws_its_fill() {
+        // A fill that names the scheme states a colour like any other: the shape is drawn in the
+        // scheme's first accent rather than left as a shape the page could not draw.
+        let shapes = "<p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"Rule\"/><p:cNvSpPr/><p:nvPr/>\
+                      </p:nvSpPr><p:spPr><a:xfrm><a:off x=\"1270000\" y=\"635000\"/>\
+                      <a:ext cx=\"2540000\" cy=\"127000\"/></a:xfrm><a:solidFill>\
+                      <a:schemeClr val=\"accent1\"/></a:solidFill></p:spPr></p:sp>";
+        let parts = layout_deck(&layout(TITLE_STATES, CONTENT_STATES), &slide(shapes));
+        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        let rule = page
+            .items
+            .iter()
+            .find_map(|item| match item {
+                Item::Rule(rule) => Some(rule),
+                _ => None,
+            })
+            .expect("the shape's fill is drawn");
+        assert_eq!(
+            rule.colour,
+            page::colour(Some("4472C4")).expect("the scheme's first accent")
+        );
+        assert!((rule.x_pt - 100.0).abs() < 0.01, "{}", rule.x_pt);
+        assert_eq!(page.unshown.count(UnshownKind::Shape), 0);
+    }
+
+    #[test]
+    fn a_scheme_colour_states_the_modifiers_it_applies_in_order() {
+        // `a:lumMod` darkens the scheme's own colour and `a:tint` lightens it: the modifiers the deck
+        // states are what the fill is drawn in, not the scheme's colour as it stands.
+        let fill = |modifier: &str| {
+            let shapes = format!(
+                "<p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"Rule\"/><p:cNvSpPr/><p:nvPr/>\
+                 </p:nvSpPr><p:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/>\
+                 <a:ext cx=\"1270000\" cy=\"127000\"/></a:xfrm><a:solidFill>\
+                 <a:schemeClr val=\"accent1\">{modifier}</a:schemeClr></a:solidFill>\
+                 </p:spPr></p:sp>"
+            );
+            let parts = layout_deck(&layout(TITLE_STATES, CONTENT_STATES), &slide(&shapes));
+            let laid = render(&parts, Faces::carried()).expect("it renders");
+            laid.pages[0]
+                .items
+                .iter()
+                .find_map(|item| match item {
+                    Item::Rule(rule) => Some(rule.colour),
+                    _ => None,
+                })
+                .expect("the shape's fill is drawn")
+        };
+        let brightness = |colour: Colour| colour.iter().sum::<f64>();
+        let plain = brightness(fill(""));
+        assert!(
+            brightness(fill(r#"<a:lumMod val="50000"/>"#)) < plain,
+            "a luminance modulation darkens the colour"
+        );
+        assert!(
+            brightness(fill(r#"<a:tint val="50000"/>"#)) > plain,
+            "a tint lightens the colour"
+        );
+        assert!(
+            brightness(fill(r#"<a:shade val="50000"/>"#)) < plain,
+            "a shade darkens the colour"
+        );
     }
 }

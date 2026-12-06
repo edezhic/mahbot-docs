@@ -479,6 +479,11 @@ pub struct EngineBounds {
     /// bound is refused with the engine's own sentence, which loses no behaviour to match: the
     /// reference produces nothing from that input.
     pub stated_columns_max: usize,
+    /// The most columns a PowerPoint table's grid is read over: the part states the grid itself, so
+    /// a crafted one must not decide how wide the model is. The engine states it because the product
+    /// reader states no bound on a slide table's grid. A cell stated past it is dropped, and the
+    /// reading names the columns it left out, so no table text is lost silently.
+    pub pptx_table_columns_max: usize,
     /// The most characters one PDF page may hold for its reading order to be reconstructed: 65 536,
     /// a dense page's text many times over. A page past it keeps the order its content stream
     /// states, and its text is delivered whole either way. What a page at the bound costs is stated

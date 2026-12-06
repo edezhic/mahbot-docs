@@ -1,7 +1,7 @@
 # The gate
 
 The instrument that judges the document engine against **what was recorded last time**. It runs a
-corpus generated in code — 868 writer cases and 99 readings — through the engine's own writer and
+corpus generated in code — 895 writer cases and 102 readings — through the engine's own writer and
 reader, compares each transcript with `dev/baseline/baseline.json` by a declared canonical model per
 format, and checks each case's declared effect.
 
@@ -91,7 +91,7 @@ PDFium, and only the Office half is reported as not compared, with a stated reas
 whose faces differ. It is a report, not a gate.
 
 The harness needs no external runtime: it drives the crate's own writer and reader, and the
-product's reader sources compiled in. A pass — 868 cases and 99 readings — is bounded by the run
+product's reader sources compiled in. A pass — 895 cases and 102 readings — is bounded by the run
 budget below, a backstop rather than a target; a crate run makes two passes, the engine's own and the
 product-reader replay's, each with its own budget. The suite walks the whole corpus with the crate's
 engine twice — the gate test's run, which the tests that read its report share, and the determinism
@@ -507,19 +507,28 @@ builders have one home in `document_engine::test_support`, which the crate's own
   one that wrote the bytes a run already had; a deck holding a chart, a picture, a comment and a
   diagram, so a deletion leaves those parts behind and a copy shares them while gaining its own
   notes part; a paragraph of differently formatted runs and the replacement loss it raises; the
-  partial-run and whole-paragraph notes a formatting request raises; table cells addressed by the
-  text ops and refused to `add_paragraph`; the last-paragraph refusal of a shape's body and of a
-  table cell's; a picture and a table placed past the slide's edge; slides with no shape tree and
-  no text body; a notes part with no body; a slide stored outside `ppt/slides/`; a slide slot the
-  package cannot resolve; and the find refusals — a fragment across a paragraph boundary, the
-  reader's indentation, its label, a tab, a diagram's text and a comment's text. Its inputs are
-  generated for the purpose: one deck per promise (no size, no layout, no notes master, a missing
-  notes part, no content types, a list that disagrees and one reordered, sections and custom shows,
-  a macro project, a signature part, the chart-picture-comment-diagram deck, a body of mixed runs,
-  a table whose cell holds two paragraphs, decks with no shape tree or no text body, a notes part
-  with no body, a slide outside the slides folder and a slot that resolves to nothing), and the
-  diagram-bearing deck the reading corpus already holds, whose diagram text a case supplied to the
-  kit so its refusal names the diagram while the crate derives the same text itself;
+  partial-run and whole-paragraph notes a formatting request raises; table cells addressed by
+  `add_paragraph` and `remove_paragraph` and a cell address refused by the find-based text ops,
+  where a shape's last paragraph is refused and a cell's is blanked, a slide's second table
+  addressable beside its first; a new slide built on a layout
+  named by name or by position, or on the deck's default, with the frame the engine places itself
+  where neither the layout nor its master states one, the layout's own typography inherited where
+  the layout styles a title it does not frame, and a spare content placeholder left empty, and the
+  refusals a layout raises — no placeholder that holds bullets, no such name and no such position;
+  a picture and a table placed past the slide's edge; slides with no shape tree and no text body;
+  a notes part with no body; a slide stored outside `ppt/slides/`; a slide slot the package cannot
+  resolve; a deck that lists no master, whose layout parts are still offered in part-number order;
+  and the find refusals — a fragment across a paragraph boundary, the reader's indentation, its
+  label, a tab, a diagram's text and a comment's text. Its inputs are generated for the purpose:
+  one deck per promise (no size, no layout, no notes master, a missing notes part, no content
+  types, a list that disagrees and one reordered, sections and custom shows, a macro project, a
+  signature part, the chart-picture-comment-diagram deck, a body of mixed runs, a table whose cell
+  holds two paragraphs, a merged table cell, a deck of five layouts whose placeholders state their
+  own frames and text, the fifth styling its title without framing it, decks with no shape tree or
+  no text body, a notes part with no body, a slide outside the slides folder and a slot that
+  resolves to nothing), and the diagram-bearing deck the reading corpus already holds, whose diagram
+  text a case supplied to the kit so its refusal names the diagram while the crate derives the same
+  text itself;
 - the eight PDF actions, with form filling over every field kind a form can hold and flattening
   both on and off;
 - the five PDF page actions in depth, since they are the actions the crate's writer carries out
@@ -568,7 +577,7 @@ The reader corpus is the same generated documents plus the negative and depth ca
 
 - one document per family the reader reads, with the features that family has: Word comments,
   tracked changes, text boxes and charts; workbook charts, comments, defined names, hyperlinks and
-  hidden rows; presentation tables, charts, hidden slides, comments and diagrams; a PDF with
+  hidden rows; presentation tables, charts, hidden slides, comments, layouts and diagrams; a PDF with
   annotations, form fields, an attachment, a description and a page that states no `/MediaBox`;
 - the legacy `.doc`, `.xls` and `.ppt` families, each a compound file (CFB) assembled byte by byte
   in `document_engine::test_support::legacy_formats`, including cut stories, a chart and notes, and
@@ -623,6 +632,10 @@ beside it has none — the strict reading, which forgives nothing. One entry per
   "fields": ["[\"reading\"][\"images\"]", "[\"reading\"][\"notes\"]"],
   "reason": "…" }
 ```
+
+A declaration states exactly one of `reason`, the sentence itself, and `reason_key`, the key of a
+sentence the file states once under `reasons` — several documents that differ for one cause share the
+sentence rather than repeating it, so a correction is one edit rather than one per document.
 
 A field is a path in the comparison's own spelling — the path a failed comparison prints, so a person
 copies it out of the replay's output rather than translating it. A field must name something inside
@@ -682,9 +695,10 @@ loss stays named instead of being recorded away.
 The policy applies to the product-reader replay alone. The crate's own reading against the record and
 the no-op control compare with no declarations at all: a control that can be forgiven forgives
 nothing. `dev/declared.rs` holds the shape the file must have, the matching rule and the replay; the
-readings that agree with the product stay byte-identical, and nine do not. Each declaration states
-its document, the fields it lies in and its reason in `dev/baseline/declared-readings.json`, which is
-where the reason is read from; this list names what each one is:
+readings that agree with the product stay byte-identical, and eighteen do not. Each declaration states
+its document and the fields it lies in in `dev/baseline/declared-readings.json`; a reason several
+documents share is stated once under `reasons` and named by a declaration's `reason_key`, so a
+correction is one edit rather than one per document. This list names what each one is:
 
 - `page-dictionary-inline-beside-a-reference.pdf` — a page tree that states a page inline beside a
   reference, which the engine draws and notes the text's numbering as not the tree's. That note is
@@ -703,7 +717,16 @@ where the reason is read from; this list names what each one is:
 - `basic.pdf`, `lost-text.pdf`, `partial-text.pdf` and `without-media-box.pdf` — page pictures drawn
   with the engine's own face set where the product reader draws them with its library's resolver.
   Each names `["reading"]["images"]` alone, so the text, notes and report those readings state stay
-  compared.
+  compared;
+- `basic.pptx`, `template.pptx`, `many-pictures.pptx`, `diagram-media.pptx`, `broken-deck.pptx` and
+  `layout-deck.pptx` — decks whose reading states the deck's layouts and each slide's own layout,
+  which the product reader never prints, so a caller can name the layout it wants instead of learning
+  the names from a failed call. Each names `["reading"]["text"]` alone;
+- `rich.pptx`, `two-tables.pptx` and `wide-table.pptx` — the same, and each slide's tables printed as
+  a table block whose rows and cells a caller addresses, where the product reader flattens a table's
+  cells into the slide's body lines. Each names `["reading"]["text"]` alone, and `wide-table.pptx`
+  also names `["reading"]["notes"]`, where the reading says how many columns the table states past
+  the reader's bound.
 
 ## The canonical model
 

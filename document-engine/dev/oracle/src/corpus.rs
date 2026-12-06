@@ -16,7 +16,8 @@
 //! [`BLANK_PAGE`], [`HEADER_ONLY_PAGE`] and [`FILLED_REPORT`].
 //!
 //! PowerPoint: title and body frames, a table, a placed picture, speaker notes and more than one
-//! slide — [`DECK`].
+//! slide — [`DECK`] — and a slide added to a deck whose own layout and master state its frames and
+//! its type — [`LAYOUT_DECK`].
 //!
 //! Excel: several sheets, values of several kinds, number formats and merged ranges — [`WORKBOOK`].
 //!
@@ -41,7 +42,7 @@
 //! - a slide background supplied as an image: `create` states the reference's white fill, and the
 //!   ink rule counts an image as ink, so such a background would be read as a page's own ink.
 //!
-//! The corpus is bounded: seven documents and eight operations, stated by [`documents`] and printed
+//! The corpus is bounded: eight documents and nine operations, stated by [`documents`] and printed
 //! by every run.
 
 use crate::oracle::Format;
@@ -100,6 +101,7 @@ pub fn documents() -> &'static [Document] {
         HEADER_ONLY_PAGE,
         FILLED_REPORT,
         DECK,
+        LAYOUT_DECK,
         WORKBOOK,
     ]
 }
@@ -121,8 +123,20 @@ pub const FILL_SAMPLE_FILE: crate::oracle::chain::Asset = crate::oracle::chain::
     bytes: document_engine::test_support::build::docx_fill_rows,
 };
 
+/// The deck a real template is: five layouts whose placeholders state their own frames and text, the
+/// fifth styling its title without framing it, a master whose own styles state another size, a colour
+/// map and a theme that names every colour slot. The edit step builds a slide on one of those
+/// layouts, so the record states what a slide the engine added looks like when the deck, and not the
+/// engine, supplies its frame and its type.
+pub const LAYOUT_DECK_FILE: crate::oracle::chain::Asset = crate::oracle::chain::Asset {
+    name: "layout-deck",
+    extension: "pptx",
+    bytes: document_engine::test_support::build::pptx_layout_deck,
+};
+
 /// The generated files the corpus embeds, written once per run.
-pub const ASSETS: &[crate::oracle::chain::Asset] = &[PICTURE_FILE, FILL_SAMPLE_FILE];
+pub const ASSETS: &[crate::oracle::chain::Asset] =
+    &[PICTURE_FILE, FILL_SAMPLE_FILE, LAYOUT_DECK_FILE];
 
 /// A Word report: every shape the writer can put in a document, on two pages.
 pub const REPORT: Document = Document {
@@ -309,6 +323,40 @@ pub const DECK: Document = Document {
         "hidden slides: the export draws no slide the deck marks hidden, and a created deck marks none",
         "slide transitions and animations: a PDF shows a slide's final state only",
         "the notes master and any handout: neither is part of the export",
+    ],
+    engine_computed: &[],
+};
+
+/// A slide added to a deck that carries a real template: the layout names the title's and the
+/// body's frames and their type, so the recorded page is the deck's own statement rather than the
+/// engine's. The slide is the second, so the deck's existing slide is recorded beside it and a
+/// change to it would show.
+pub const LAYOUT_DECK: Document = Document {
+    id: "pptx/layout-deck",
+    format: Format::Pptx,
+    steps: &[Step {
+        operation: "pptx_edit",
+        values: || {
+            serde_json::json!({
+                "input": "$asset:layout-deck",
+                "edits": [{
+                    "op": "add_slide",
+                    "after": 1,
+                    "layout": "Title and Content",
+                    "title": "A slide the deck frames",
+                    "bullets": [
+                        "Its type is the layout's, not the engine's.",
+                        "Its colour comes from the theme's accent."
+                    ]
+                }]
+            })
+        },
+    }],
+    blank: &[],
+    not_shown: &[
+        "speaker notes: the export asks for slides, not notes pages, so no notes page is drawn",
+        "hidden slides: the export draws no slide the deck marks hidden, and the deck marks none",
+        "slide transitions and animations: a PDF shows a slide's final state only",
     ],
     engine_computed: &[],
 };

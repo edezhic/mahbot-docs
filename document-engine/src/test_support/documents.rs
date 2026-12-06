@@ -283,6 +283,13 @@ pub const TEMPLATE_PPTX: Document = Document {
     name: "template.pptx",
     build: build::pptx_template,
 };
+/// A deck that carries a real template: five layouts whose placeholders state their own frames and
+/// text, the fifth styling its title without framing it, a master whose own styles state another
+/// size, and a theme that names every colour slot.
+pub const LAYOUT_DECK_PPTX: Document = Document {
+    name: "layout-deck.pptx",
+    build: build::pptx_layout_deck,
+};
 
 /// A deck with a table, a chart, a hidden slide, legacy and threaded comments and speaker notes.
 pub const RICH_PPTX: Document = Document {
@@ -319,6 +326,12 @@ pub const PPTX_NO_SIZE: Document = Document {
 pub const PPTX_NO_LAYOUT: Document = Document {
     name: "no-layout.pptx",
     build: build::pptx_no_layout,
+};
+/// The layout deck whose presentation names no master, though the package carries one and its five
+/// layouts.
+pub const PPTX_UNLISTED_MASTER: Document = Document {
+    name: "unlisted-master.pptx",
+    build: build::pptx_unlisted_master_deck,
 };
 /// Two slides in a package holding no notes master.
 pub const PPTX_NO_NOTES_MASTER: Document = Document {
@@ -375,6 +388,17 @@ pub const PPTX_RUNS: Document = Document {
 pub const PPTX_TABLE: Document = Document {
     name: "table.pptx",
     build: build::pptx_table_deck,
+};
+/// Two slides whose first holds two tables in a row.
+pub const PPTX_TWO_TABLES: Document = Document {
+    name: "two-tables.pptx",
+    build: build::pptx_two_tables_deck,
+};
+/// One slide whose table states more columns than the reading reads, so the columns past the bound
+/// are named as left out.
+pub const PPTX_WIDE_TABLE: Document = Document {
+    name: "wide-table.pptx",
+    build: build::pptx_wide_table_deck,
 };
 /// Two slides with a title and a body each, for a shape placed past the slide's edge.
 pub const PPTX_BOXES: Document = Document {
@@ -2064,6 +2088,9 @@ pub fn reader_documents() -> Vec<Document> {
         TEMPLATE_XLSX,
         BASIC_PPTX,
         TEMPLATE_PPTX,
+        LAYOUT_DECK_PPTX,
+        PPTX_TWO_TABLES,
+        PPTX_WIDE_TABLE,
         BASIC_PDF,
         PICTURE_PDF,
         FORM_PDF,
@@ -2261,6 +2288,7 @@ pub fn writer_documents() -> Vec<Document> {
         PICTURE_BMP,
         PPTX_NO_SIZE,
         PPTX_NO_LAYOUT,
+        PPTX_UNLISTED_MASTER,
         PPTX_NO_NOTES_MASTER,
         PPTX_MISSING_NOTES,
         PPTX_NO_CONTENT_TYPES,

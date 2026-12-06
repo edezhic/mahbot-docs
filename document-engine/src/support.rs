@@ -1,10 +1,15 @@
 //! The small helpers both halves share: path and name handling, text flattening, entity decoding,
-//! the extension tables a package's media parts are classified by, the one reader of a cell address
-//! and a plain reader of a vocabulary mark.
+//! the extension tables a package's media parts are classified by, the one reader of a cell address,
+//! a plain reader of a vocabulary mark, and the streaming XML walk (`attr`, `rel_id`, `scan_names`)
+//! that the deck traversal, the reading's chart/docx/xlsx/table walks and the writer's own readers
+//! all read a part's elements through.
 //!
 //! A name taken from a document is untrusted, so [`neutralized_name`] is what every artifact name
 //! is built from. A line break in a document's text is flattened by [`one_line`] before it reaches
 //! a one-line field, so a value cannot forge a report line.
+
+use quick_xml::Reader;
+use quick_xml::events::{BytesStart, Event};
 
 /// Recognised image extensions: what the engine treats as a picture wherever it sees a name.
 pub(crate) const IMAGE_EXTENSIONS: &[&str] = &["jpg", "jpeg", "png", "webp", "heic", "heif"];
@@ -93,6 +98,141 @@ pub(crate) fn file_name_or_path(path: &str) -> &str {
 /// that states a count states this beside it, so no sentence prints a placeholder of its own.
 pub(crate) fn plural(count: usize) -> &'static str {
     if count == 1 { "" } else { "s" }
+}
+
+/// `count` and its noun, singular for one and plural otherwise: `1 row` / `3 rows`.
+pub(crate) fn counted(count: usize, noun: &str) -> String {
+    format!("{count} {noun}{}", plural(count))
+}
+
+/// A relationship target resolved against the part that owns it, the way the reader's own resolver
+/// does: an absolute target drops its leading slash, a relative one appends to `base`, and `..`
+/// segments are folded away.
+pub(crate) fn resolve_part(base: &str, target: &str) -> String {
+    let path = target
+        .strip_prefix('/')
+        .map_or_else(|| format!("{base}{target}"), str::to_string);
+    let mut parts: Vec<&str> = Vec::new();
+    for segment in path.split('/') {
+        match segment {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            other => parts.push(other),
+        }
+    }
+    parts.join("/")
+}
+
+/// The `.rels` part that belongs to `part`, by the OPC convention all three families follow.
+pub(crate) fn rels_part_for(part: &str) -> String {
+    part.rfind('/').map_or_else(
+        || format!("_rels/{part}.rels"),
+        |cut| {
+            format!(
+                "{}/_rels/{}.rels",
+                &part[..cut],
+                &part[cut.saturating_add(1)..]
+            )
+        },
+    )
+}
+
+/// The directory a part's own relationships resolve their targets against.
+pub(crate) fn part_directory(part: &str) -> &str {
+    part.rfind('/')
+        .map_or("", |cut| &part[..cut.saturating_add(1)])
+}
+
+/// Every `<base>N.xml` part among `names`, as its number and its own name, in the archive's order.
+/// A package numbers its parts by file name, so both halves order a deck's layouts and a workbook's
+/// sheets the same way.
+pub(crate) fn numbered_parts(names: &[impl AsRef<str>], base: &str) -> Vec<(u64, String)> {
+    names
+        .iter()
+        .filter_map(|name| {
+            let name = name.as_ref();
+            let rest = name.strip_prefix(base)?;
+            let digits = rest.strip_suffix(".xml")?;
+            if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+                return None;
+            }
+            Some((digits.parse().ok()?, name.to_string()))
+        })
+        .collect()
+}
+
+/// The value of an attribute, unescaped, by the name the part's own vocabulary gives it: a name
+/// written as the part writes it matches as written, and a name that states no prefix matches the
+/// attribute's own name with its namespace prefix ignored. One rule for every reader of a part — the
+/// streaming one here and the tree [`crate::render::xml`] builds — so the same attribute is asked for
+/// the same way whichever reads it.
+pub(crate) fn attr(event: &BytesStart<'_>, name: &[u8]) -> Option<String> {
+    let attributes: Vec<_> = event.attributes().with_checks(false).flatten().collect();
+    let exact = attributes
+        .iter()
+        .find(|attribute| attribute.key.as_ref() == name);
+    let found = if name.contains(&b':') {
+        exact
+    } else {
+        exact.or_else(|| {
+            attributes
+                .iter()
+                .find(|attribute| attribute.key.local_name().as_ref() == name)
+        })
+    };
+    found
+        .and_then(|attribute| attribute.unescape_value().ok())
+        .map(std::borrow::Cow::into_owned)
+}
+
+/// The relationship-id attribute of an element that refers to a part (`r:id="rId1"`).
+///
+/// Matched by local name plus a namespace prefix: a slide carries both its own unprefixed `id` and
+/// the relationship one, and only the prefix tells them apart.
+pub(crate) fn rel_id(event: &BytesStart<'_>) -> Option<String> {
+    event
+        .attributes()
+        .with_checks(false)
+        .flatten()
+        .find(|attribute| {
+            attribute.key.local_name().as_ref() == b"id" && attribute.key.prefix().is_some()
+        })
+        .and_then(|attribute| {
+            attribute
+                .unescape_value()
+                .ok()
+                .map(std::borrow::Cow::into_owned)
+        })
+}
+
+/// Every open or empty element whose local name is one of `names`, in one pass, with what `collect`
+/// makes of it. `None` when the part stops parsing before its end.
+pub(crate) fn scan_names<T>(
+    xml: &[u8],
+    names: &[&[u8]],
+    mut collect: impl FnMut(&BytesStart<'_>) -> Option<T>,
+) -> Option<Vec<T>> {
+    let mut reader = Reader::from_reader(xml);
+    let mut buffer = Vec::new();
+    let mut found = Vec::new();
+    loop {
+        match reader.read_event_into(&mut buffer) {
+            Ok(Event::Start(event) | Event::Empty(event))
+                if names.contains(&event.local_name().as_ref()) =>
+            {
+                if let Some(value) = collect(&event) {
+                    found.push(value);
+                }
+            }
+            Ok(Event::Eof) => break,
+            Ok(_) => {}
+            Err(_) => return None,
+        }
+        buffer.clear();
+    }
+    Some(found)
 }
 
 /// The first `max` of `items`, and the rest: what a report prints whole, and what it counts instead.

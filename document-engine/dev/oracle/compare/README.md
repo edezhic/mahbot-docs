@@ -140,7 +140,7 @@ the same document rather than one file read twice.
 Five PDFs, declared in `../src/compare/cases.rs` and generated in code — no sample PDF is
 committed. The set is named, not "every PDF a gate case produces": the comparison's runtime must
 not move with a corpus it does not own. The Office half needs no fixed set of its own: it compares
-the oracle's corpus (`../src/corpus.rs`), the same seven documents the record covers.
+the oracle's corpus (`../src/corpus.rs`), the same eight documents the record covers.
 
 | Document | What it covers |
 |---|---|

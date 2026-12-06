@@ -48,30 +48,31 @@ use super::documents::{
     FILL_UNREADABLE_XLSX, FILL_UNTERMINATED_AFTER_TAG_DOCX, FILL_UNTERMINATED_DELIMITER_DOCX,
     FILL_UNTERMINATED_DELIMITER_THEN_TAG_DOCX, FILL_UNTERMINATED_UNCLOSED_DOCX,
     FILL_UNTERMINATED_UNOPENED_DOCX, FILL_WORD_AS_XLSX, FILL_ZERO_XLSX, FORM_PDF,
-    GENERATION_OUT_OF_RANGE_PDF, HYBRID_DIRECT_FORM_PDF, HYBRID_FORM_PDF, LISTED_FIELD_FORM_PDF,
-    MAX_LENGTH_FORM_PDF, MEDIA_BOX_BY_REFERENCE_PDF, MERGE_A_PDF, MERGE_B_PDF, MERGE_C_PDF,
-    MISPLACED_FORM_PDF, MULTILINE_FORM_PDF, NO_GEOMETRY_PDF, OBJECT_NESTED_PAST_THE_BOUND_PDF,
-    OBJECT_NUMBERED_PAST_A_MILLION_PDF, OBJECT_STREAM_ASCII_HEX_PDF,
-    OBJECT_STREAM_DECODING_EIGHTY_MIB_PDF, OBJECT_STREAM_INFLATED_PDF, OBJECT_STREAM_LZW_PDF,
-    OBJECT_STREAM_LZW_PREDICTOR_PDF, OBJECT_STREAM_ONE_OFFSET_PDF, OBJECT_STREAM_PDF,
-    OBJECT_STREAM_TRUNCATED_FLATE_PDF, OBJECT_STREAM_TRUNCATED_RUN_LENGTH_PDF, OPTION_FORM_PDF,
-    PAGE_DICTIONARY_INLINE_PDF, PAGE_TREE_DEEP_PDF, PAGE_TREE_KIDS_BY_REFERENCE_PDF,
-    PAGE_TREE_NAMED_TWICE_PDF, PAGE_TREE_NAMES_ITSELF_PDF, PAGE_TREE_ROOT_BY_REFERENCE_PDF,
-    PAGE_TREE_ROOT_WITHOUT_TYPE_PDF, PAGE_UNPARSABLE_PDF, PAIRED_OPTIONS_FORM_PDF,
-    PAIRED_RADIO_FORM_PDF, PICTURE_BMP, PICTURE_BROKEN_PNG, PICTURE_JPEG, PICTURE_LARGE,
-    PICTURE_OVERSIZE, PICTURE_PDF, PICTURE_PIXEL, PICTURE_PNG, PICTURE_STALE_CRC_PNG, PICTURE_TALL,
-    PICTURE_WEBP, PPTX_ASSETS, PPTX_BOXES, PPTX_BROKEN_SLOT, PPTX_LIST_DISAGREES,
-    PPTX_LIST_REORDERED, PPTX_MACRO, PPTX_MISSING_NOTES, PPTX_NO_CONTENT_TYPES, PPTX_NO_LAYOUT,
-    PPTX_NO_NOTES_MASTER, PPTX_NO_SHAPE_TREE, PPTX_NO_SIZE, PPTX_NO_SLIDE_LIST, PPTX_NOTES_NO_BODY,
-    PPTX_NOTES_TWO, PPTX_RUNS, PPTX_SECTIONS, PPTX_SIGNED, PPTX_SLIDE_OUTSIDE, PPTX_TABLE,
-    PPTX_TWO_NOTES_MASTERS, PUSHBUTTON_CAPTION_FORM_PDF, PUSHBUTTON_FORM_PDF,
-    RADIO_OPTIONS_FORM_PDF, RADIO_OUTRUN_FORM_PDF, RECTLESS_BUTTON_FORM_PDF,
-    RECTLESS_FLAT_FORM_PDF, RECTLESS_FORM_PDF, REPEATED_PAGE_ANNOTATED_PDF, REPEATED_PAGE_PDF,
-    RICH_PDF, RICH_PPTX, ROTATED_PDF, SIGNATURE_FORM_PDF, STATE_APPEARANCE_FORM_PDF,
-    STATED_SIZE_FORM_PDF, TEMPLATE_DOCX, TEMPLATE_PPTX, TEMPLATE_XLSX, TRUNCATED_PDF,
-    TRUNCATED_XLSX, TWO_CATALOGS_PDF, WORD_AS_PPTX, XLSX_ALL_HIDDEN, XLSX_BAD_MERGE_REF,
-    XLSX_BROKEN_MERGES, XLSX_EDIT, XLSX_MACRO, XLSX_NO_CONTENT_TYPES, XLSX_NO_FAMILY,
-    XLSX_ONE_VISIBLE, XLSX_ONLY_SHEET, XLSX_SELF_CLOSING, XLSX_UNCLOSED_MERGE_CELL,
+    GENERATION_OUT_OF_RANGE_PDF, HYBRID_DIRECT_FORM_PDF, HYBRID_FORM_PDF, LAYOUT_DECK_PPTX,
+    LISTED_FIELD_FORM_PDF, MAX_LENGTH_FORM_PDF, MEDIA_BOX_BY_REFERENCE_PDF, MERGE_A_PDF,
+    MERGE_B_PDF, MERGE_C_PDF, MISPLACED_FORM_PDF, MULTILINE_FORM_PDF, NO_GEOMETRY_PDF,
+    OBJECT_NESTED_PAST_THE_BOUND_PDF, OBJECT_NUMBERED_PAST_A_MILLION_PDF,
+    OBJECT_STREAM_ASCII_HEX_PDF, OBJECT_STREAM_DECODING_EIGHTY_MIB_PDF, OBJECT_STREAM_INFLATED_PDF,
+    OBJECT_STREAM_LZW_PDF, OBJECT_STREAM_LZW_PREDICTOR_PDF, OBJECT_STREAM_ONE_OFFSET_PDF,
+    OBJECT_STREAM_PDF, OBJECT_STREAM_TRUNCATED_FLATE_PDF, OBJECT_STREAM_TRUNCATED_RUN_LENGTH_PDF,
+    OPTION_FORM_PDF, PAGE_DICTIONARY_INLINE_PDF, PAGE_TREE_DEEP_PDF,
+    PAGE_TREE_KIDS_BY_REFERENCE_PDF, PAGE_TREE_NAMED_TWICE_PDF, PAGE_TREE_NAMES_ITSELF_PDF,
+    PAGE_TREE_ROOT_BY_REFERENCE_PDF, PAGE_TREE_ROOT_WITHOUT_TYPE_PDF, PAGE_UNPARSABLE_PDF,
+    PAIRED_OPTIONS_FORM_PDF, PAIRED_RADIO_FORM_PDF, PICTURE_BMP, PICTURE_BROKEN_PNG, PICTURE_JPEG,
+    PICTURE_LARGE, PICTURE_OVERSIZE, PICTURE_PDF, PICTURE_PIXEL, PICTURE_PNG,
+    PICTURE_STALE_CRC_PNG, PICTURE_TALL, PICTURE_WEBP, PPTX_ASSETS, PPTX_BOXES, PPTX_BROKEN_SLOT,
+    PPTX_LIST_DISAGREES, PPTX_LIST_REORDERED, PPTX_MACRO, PPTX_MISSING_NOTES,
+    PPTX_NO_CONTENT_TYPES, PPTX_NO_LAYOUT, PPTX_NO_NOTES_MASTER, PPTX_NO_SHAPE_TREE, PPTX_NO_SIZE,
+    PPTX_NO_SLIDE_LIST, PPTX_NOTES_NO_BODY, PPTX_NOTES_TWO, PPTX_RUNS, PPTX_SECTIONS, PPTX_SIGNED,
+    PPTX_SLIDE_OUTSIDE, PPTX_TABLE, PPTX_TWO_NOTES_MASTERS, PPTX_TWO_TABLES, PPTX_UNLISTED_MASTER,
+    PUSHBUTTON_CAPTION_FORM_PDF, PUSHBUTTON_FORM_PDF, RADIO_OPTIONS_FORM_PDF,
+    RADIO_OUTRUN_FORM_PDF, RECTLESS_BUTTON_FORM_PDF, RECTLESS_FLAT_FORM_PDF, RECTLESS_FORM_PDF,
+    REPEATED_PAGE_ANNOTATED_PDF, REPEATED_PAGE_PDF, RICH_PDF, RICH_PPTX, ROTATED_PDF,
+    SIGNATURE_FORM_PDF, STATE_APPEARANCE_FORM_PDF, STATED_SIZE_FORM_PDF, TEMPLATE_DOCX,
+    TEMPLATE_PPTX, TEMPLATE_XLSX, TRUNCATED_PDF, TRUNCATED_XLSX, TWO_CATALOGS_PDF, WORD_AS_PPTX,
+    XLSX_ALL_HIDDEN, XLSX_BAD_MERGE_REF, XLSX_BROKEN_MERGES, XLSX_EDIT, XLSX_MACRO,
+    XLSX_NO_CONTENT_TYPES, XLSX_NO_FAMILY, XLSX_ONE_VISIBLE, XLSX_ONLY_SHEET, XLSX_SELF_CLOSING,
+    XLSX_UNCLOSED_MERGE_CELL,
 };
 use super::effect::{BoxKind, Scalar, Scope};
 use super::{
@@ -13911,6 +13912,407 @@ fn pptx_edit_cases() -> Vec<Case> {
                 },
             ],
         ),
+        // ── a new slide built on the deck's own layouts ───────────────────────────────────────
+        // A layout named by `p:cSld/@name` frames and styles the placeholders the slide copies, so
+        // the slide states neither, and the slide already there is untouched.
+        pptx_edit(
+            "add_slide",
+            Some("layout_named"),
+            LAYOUT_DECK_PPTX,
+            json!([{ "op": "add_slide", "after": 1, "layout": "Title Only", "title": "Only title" }]),
+            vec![
+                Effect::SlideCount {
+                    output: None,
+                    count: 2,
+                },
+                Effect::SlideLayout {
+                    output: None,
+                    slide: 2,
+                    layout: "Title Only",
+                },
+                Effect::SlidePlaceholder {
+                    output: None,
+                    slide: 2,
+                    placeholder: "title",
+                    frame: None,
+                    size_pt: None,
+                    text: "Only title",
+                },
+                Effect::SlideText {
+                    output: None,
+                    slide: 1,
+                    text: "Existing slide",
+                    present: true,
+                },
+            ],
+        ),
+        // The same deck with the presentation's master list removed: `p:sldMasterIdLst` is optional,
+        // so the deck is legal, and its layouts are still there in part-number order.
+        pptx_edit(
+            "add_slide",
+            Some("unlisted_master"),
+            PPTX_UNLISTED_MASTER,
+            json!([{ "op": "add_slide", "after": 1, "layout": "Title Only", "title": "Only title" }]),
+            vec![
+                Effect::SlideLayout {
+                    output: None,
+                    slide: 2,
+                    layout: "Title Only",
+                },
+                Effect::SlidePlaceholder {
+                    output: None,
+                    slide: 2,
+                    placeholder: "title",
+                    frame: None,
+                    size_pt: None,
+                    text: "Only title",
+                },
+            ],
+        ),
+        // No layout named: the deck's first layout of its first master, and the answer says which
+        // one it took. Its content placeholder states no type, so the file spells it `idx 1`.
+        pptx_edit(
+            "add_slide",
+            Some("layout_default"),
+            LAYOUT_DECK_PPTX,
+            json!([{ "op": "add_slide", "after": 1, "title": "Inserted", "bullets": ["one", "two"] }]),
+            vec![
+                Effect::SlideLayout {
+                    output: None,
+                    slide: 2,
+                    layout: "Title and Content",
+                },
+                Effect::SlidePlaceholder {
+                    output: None,
+                    slide: 2,
+                    placeholder: "title",
+                    frame: None,
+                    size_pt: None,
+                    text: "Inserted",
+                },
+                Effect::SlidePlaceholder {
+                    output: None,
+                    slide: 2,
+                    placeholder: "object 1",
+                    frame: None,
+                    size_pt: None,
+                    text: "one two",
+                },
+            ],
+        ),
+        // A layout named by its 1-based position among the deck's layouts.
+        pptx_edit(
+            "add_slide",
+            Some("layout_position"),
+            LAYOUT_DECK_PPTX,
+            json!([{ "op": "add_slide", "after": 1, "layout": 3 }]),
+            vec![Effect::SlideLayout {
+                output: None,
+                slide: 2,
+                layout: "Two Content",
+            }],
+        ),
+        // A layout with more content placeholders than the bullets need: the bullets go in the
+        // first and the second is instantiated empty, which the answer's note records.
+        pptx_edit(
+            "add_slide",
+            Some("layout_spare"),
+            LAYOUT_DECK_PPTX,
+            json!([{ "op": "add_slide", "after": 1, "layout": "Two Content", "bullets": ["one"] }]),
+            vec![
+                Effect::SlidePlaceholder {
+                    output: None,
+                    slide: 2,
+                    placeholder: "object 1",
+                    frame: None,
+                    size_pt: None,
+                    text: "one",
+                },
+                Effect::SlidePlaceholder {
+                    output: None,
+                    slide: 2,
+                    placeholder: "object 2",
+                    frame: None,
+                    size_pt: None,
+                    text: "",
+                },
+            ],
+        ),
+        // A layout that frames its title but states no placeholder bullets may go in: the call is
+        // refused rather than dropping the bullets.
+        pptx_refusal_on(
+            "add_slide",
+            "layout_no_body",
+            LAYOUT_DECK_PPTX,
+            json!([{ "op": "add_slide", "after": 1, "layout": "Title Only", "bullets": ["one"] }]),
+            Reason::contains(
+                "layout \"Title Only\" has no placeholder that holds bullets: its placeholders are title",
+            ),
+        ),
+        // An unknown name is refused with every layout the deck does list, so the caller can pick
+        // one.
+        pptx_refusal_on(
+            "add_slide",
+            "layout_unknown",
+            LAYOUT_DECK_PPTX,
+            json!([{ "op": "add_slide", "after": 1, "layout": "Nope" }]),
+            Reason::contains(
+                "no layout named \"Nope\": this presentation has 1. Title and Content, 2. Title Only, 3. Two Content, 4. (no name), 5. Unframed Title",
+            ),
+        ),
+        pptx_refusal_on(
+            "add_slide",
+            "layout_past",
+            LAYOUT_DECK_PPTX,
+            json!([{ "op": "add_slide", "after": 1, "layout": 9 }]),
+            Reason::contains("no layout 9: this presentation has 5 layout(s)"),
+        ),
+        // A layout the deck gives no name is addressed by its position, and the answer's own words
+        // say it has none.
+        pptx_edit(
+            "add_slide",
+            Some("layout_unnamed"),
+            LAYOUT_DECK_PPTX,
+            json!([{ "op": "add_slide", "after": 1, "layout": 4, "title": "Unnamed layout" }]),
+            vec![
+                Effect::SlideLayout {
+                    output: None,
+                    slide: 2,
+                    layout: "",
+                },
+                Effect::SlidePlaceholder {
+                    output: None,
+                    slide: 2,
+                    placeholder: "title",
+                    frame: None,
+                    size_pt: None,
+                    text: "Unnamed layout",
+                },
+            ],
+        ),
+        pptx_refusal_on(
+            "add_slide",
+            "layout_type",
+            LAYOUT_DECK_PPTX,
+            json!([{ "op": "add_slide", "after": 1, "layout": true }]),
+            Reason::contains("layout must be the name a layout states or its position, got: true"),
+        ),
+        // `basic.pptx`'s one layout states no placeholder at all, which is what every deck this
+        // engine creates has, so the engine offers its own title and body, places both and says so.
+        pptx_edit(
+            "add_slide",
+            Some("layout_places_itself"),
+            BASIC_PPTX,
+            json!([{ "op": "add_slide", "title": "Inserted", "bullets": ["one"] }]),
+            vec![
+                Effect::SlidePlaceholder {
+                    output: None,
+                    slide: 4,
+                    placeholder: "title",
+                    frame: Some([365760, 274320, 8412480, 731520]),
+                    size_pt: Some(28.0),
+                    text: "Inserted",
+                },
+                Effect::SlidePlaceholder {
+                    output: None,
+                    slide: 4,
+                    placeholder: "body 1",
+                    frame: Some([914400, 1285875, 7315200, 3086100]),
+                    size_pt: None,
+                    text: "one",
+                },
+            ],
+        ),
+        // A layout that styles its title but states no frame: the engine places the title in its own
+        // frame, and the run states no size, so the layout's 30 pt is what the page shows.
+        pptx_edit(
+            "add_slide",
+            Some("layout_unframed"),
+            LAYOUT_DECK_PPTX,
+            json!([{ "op": "add_slide", "after": 1, "layout": "Unframed Title", "title": "Styled by the layout" }]),
+            vec![
+                Effect::SlideLayout {
+                    output: None,
+                    slide: 2,
+                    layout: "Unframed Title",
+                },
+                Effect::SlidePlaceholder {
+                    output: None,
+                    slide: 2,
+                    placeholder: "title",
+                    frame: Some([365760, 274320, 8412480, 731520]),
+                    size_pt: None,
+                    text: "Styled by the layout",
+                },
+            ],
+        ),
+        // ── a paragraph added to or removed from one table cell ───────────────────────────────
+        // Row 2, cell 1 is the second row's first grid cell — `Cell D` — so the paragraph lands
+        // there, and the cell's two paragraphs read back joined by a space.
+        pptx_edit(
+            "add_paragraph",
+            Some("cell"),
+            PPTX_TABLE,
+            json!([{ "op": "add_paragraph", "slide": 1, "table": 1, "row": 2, "cell": 1, "text": "Added" }]),
+            vec![Effect::SlideCell {
+                output: None,
+                slide: 1,
+                table: 1,
+                row: 2,
+                cell: 1,
+                text: "Cell D Added",
+            }],
+        ),
+        // A cell that loses its only paragraph keeps one empty one: the table still holds a cell a
+        // reader may read.
+        pptx_edit(
+            "remove_paragraph",
+            Some("cell"),
+            PPTX_TABLE,
+            json!([{ "op": "remove_paragraph", "slide": 1, "table": 1, "row": 1, "cell": 1, "find": "Cell B" }]),
+            vec![Effect::SlideCell {
+                output: None,
+                slide: 1,
+                table: 1,
+                row: 1,
+                cell: 1,
+                text: "",
+            }],
+        ),
+        // A slide holding two tables keeps both: the second table's cells are addressable, and its
+        // text is the block the reading prints second.
+        pptx_edit(
+            "add_paragraph",
+            Some("cell_second_table"),
+            PPTX_TWO_TABLES,
+            json!([{ "op": "add_paragraph", "slide": 1, "table": 2, "row": 2, "cell": 2, "text": "Added" }]),
+            vec![Effect::SlideCell {
+                output: None,
+                slide: 1,
+                table: 2,
+                row: 2,
+                cell: 2,
+                text: "D2 Added",
+            }],
+        ),
+        // A merge is addressed by the cell it starts in: the absorbed cell's own address names its
+        // owner, so the paragraph lands there and the absorbed cell stays empty.
+        pptx_edit(
+            "add_paragraph",
+            Some("cell_merged"),
+            RICH_PPTX,
+            json!([{ "op": "add_paragraph", "slide": 1, "table": 1, "row": 1, "cell": 2, "text": "Merged" }]),
+            vec![
+                Effect::SlideCell {
+                    output: None,
+                    slide: 1,
+                    table: 1,
+                    row: 1,
+                    cell: 1,
+                    text: "A1 Merged",
+                },
+                Effect::SlideCell {
+                    output: None,
+                    slide: 1,
+                    table: 1,
+                    row: 1,
+                    cell: 2,
+                    text: "",
+                },
+            ],
+        ),
+        // The address is the absorbed cell — row 1, cell 2 of the grid, the one `hMerge` hides —
+        // because a merge is addressed by the cell it starts in: the removal reaches `R1C1`'s own
+        // paragraph, which leaves the cell one empty one, and the row below is untouched.
+        pptx_edit(
+            "remove_paragraph",
+            Some("cell_merged"),
+            RICH_PPTX,
+            json!([{ "op": "remove_paragraph", "slide": 1, "find": "A1", "table": 1, "row": 1, "cell": 2 }]),
+            vec![
+                Effect::SlideCell {
+                    output: None,
+                    slide: 1,
+                    table: 1,
+                    row: 1,
+                    cell: 1,
+                    text: "",
+                },
+                Effect::SlideCell {
+                    output: None,
+                    slide: 1,
+                    table: 1,
+                    row: 2,
+                    cell: 1,
+                    text: "A2",
+                },
+            ],
+        ),
+        // `after` names the slide's own text, so it cannot be given beside a cell's address.
+        pptx_refusal_on(
+            "add_paragraph",
+            "cell_after",
+            PPTX_TABLE,
+            json!([{ "op": "add_paragraph", "slide": 1, "text": "Added", "after": "Cell A", "table": 1, "row": 1, "cell": 1 }]),
+            Reason::contains(
+                "a cell is addressed by table, row and cell, and after names the slide's own text, so the two cannot be given together",
+            ),
+        ),
+        pptx_refusal_on(
+            "add_paragraph",
+            "cell_partial",
+            PPTX_TABLE,
+            json!([{ "op": "add_paragraph", "slide": 1, "text": "Added", "table": 1, "row": 1 }]),
+            Reason::contains("a table cell is addressed by table, row and cell together"),
+        ),
+        pptx_refusal_on(
+            "add_paragraph",
+            "cell_no_table",
+            PPTX_TABLE,
+            json!([{ "op": "add_paragraph", "slide": 1, "text": "Added", "table": 2, "row": 1, "cell": 1 }]),
+            Reason::contains("no table 2: slide 1 has 1 table(s)"),
+        ),
+        pptx_refusal_on(
+            "remove_paragraph",
+            "cell_no_row",
+            PPTX_TABLE,
+            json!([{ "op": "remove_paragraph", "slide": 1, "find": "Cell B", "table": 1, "row": 3, "cell": 1 }]),
+            Reason::contains("no row 3 in table 1: it has 2 row(s)"),
+        ),
+        pptx_refusal_on(
+            "remove_paragraph",
+            "cell_no_cell",
+            PPTX_TABLE,
+            json!([{ "op": "remove_paragraph", "slide": 1, "find": "Cell B", "table": 1, "row": 1, "cell": 9 }]),
+            Reason::contains("no cell 9 in row 1 of table 1: it has 2 cell(s)"),
+        ),
+        // A cell address stated as a string names no cell, and the answer says so rather than
+        // claiming the table has no such cell.
+        pptx_refusal_on(
+            "add_paragraph",
+            "cell_not_whole",
+            PPTX_TABLE,
+            json!([{ "op": "add_paragraph", "slide": 1, "text": "Added", "table": 1, "row": 1, "cell": "1" }]),
+            Reason::contains(r#"cell must be a whole number, and "1" is not one"#),
+        ),
+        // A whole number the table does not hold is refused with the count it does hold, so a
+        // negative cell states the range rather than claiming -1 is not a whole number.
+        pptx_refusal_on(
+            "add_paragraph",
+            "cell_negative",
+            PPTX_TABLE,
+            json!([{ "op": "add_paragraph", "slide": 1, "text": "Added", "table": 1, "row": 1, "cell": -1 }]),
+            Reason::contains("no cell -1 in row 1 of table 1: it has 2 cell(s)"),
+        ),
+        // A find the addressed cell does not hold is refused with that cell's own address, since
+        // the reasons a slide's miss gives name text the slide shows.
+        pptx_refusal_on(
+            "remove_paragraph",
+            "cell_missing",
+            PPTX_TABLE,
+            json!([{ "op": "remove_paragraph", "slide": 1, "find": "Cell C", "table": 1, "row": 2, "cell": 1 }]),
+            Reason::contains("the text \"Cell C\" is not in row 2, cell 1 of table 1 on slide 1"),
+        ),
         pptx_edit(
             "delete_slide",
             None,
@@ -14157,12 +14559,33 @@ fn pptx_edit_paths() -> Vec<Case> {
             ],
         ),
         // ── a deck with nothing to build a slide, a notes slide or a body on ──────────────────
+        // A deck that carries no layout still takes a slide: the engine places the title and body
+        // itself, and the answer says so rather than refusing.
+        pptx_edit(
+            "add_slide",
+            Some("no_layout_fallback"),
+            PPTX_NO_LAYOUT,
+            json!([{ "op": "add_slide", "after": 1, "title": "Inserted", "bullets": ["one"] }]),
+            vec![
+                Effect::SlideCount {
+                    output: None,
+                    count: 3,
+                },
+                Effect::SlideTitles {
+                    output: None,
+                    titles: &["No layout", "Inserted", "Second slide"],
+                },
+            ],
+        ),
+        // A layout the deck does not have is still refused: the deck carries none to name.
         pptx_refusal_on(
             "add_slide",
             "no_layout",
             PPTX_NO_LAYOUT,
-            json!([{ "op": "add_slide", "after": 1, "title": "Inserted" }]),
-            Reason::contains("the presentation has no slide layout to build a new slide on"),
+            json!([{ "op": "add_slide", "after": 1, "title": "Inserted", "layout": "Title Only" }]),
+            Reason::contains(
+                "the presentation has no slide layout, so no layout can be named for the new slide",
+            ),
         ),
         pptx_refusal_on(
             "add_notes",
@@ -14601,14 +15024,15 @@ fn pptx_edit_paths() -> Vec<Case> {
             ],
         ),
         // ── paragraphs inside a table ─────────────────────────────────────────────────────────
-        // A paragraph added to the slide's own text cannot be anchored on text a table holds.
+        // A paragraph added to the slide's own text cannot be anchored on text a table holds; the
+        // refusal names the cell's own address, which is what writes there.
         pptx_refusal_on(
             "add_paragraph",
             "in_table",
             PPTX_TABLE,
             json!([{ "op": "add_paragraph", "slide": 1, "text": "Added line", "after": "Cell A" }]),
             Reason::contains(
-                "the text \"Cell A\" is inside a table on slide 1: add_paragraph writes into the slide's own text, not into a table",
+                "the text \"Cell A\" is inside a table on slide 1: after names the slide's own text, so address the cell with table, row and cell",
             ),
         ),
         // A paragraph inside a cell is addressed like any other, as long as the cell keeps one.
@@ -14632,23 +15056,51 @@ fn pptx_edit_paths() -> Vec<Case> {
                 },
             ],
         ),
+        // A shape's body may not lose its last paragraph: the body would be one no reader holds.
         pptx_refusal_on(
             "remove_paragraph",
             "shape_last",
             PPTX_TABLE,
             json!([{ "op": "remove_paragraph", "slide": 1, "find": "Body line" }]),
             Reason::contains(
-                "removing \"Body line\" would leave the shape's text body with no paragraph — a text body must keep one",
+                "removing \"Body line\" would leave a shape's text body with no paragraph — a text body must keep one",
             ),
         ),
-        pptx_refusal_on(
+        // A cell's last paragraph is blanked rather than removed, so the cell keeps one and the
+        // table still holds every cell the format requires.
+        pptx_edit(
             "remove_paragraph",
-            "table_cell_last",
+            Some("table_cell_last"),
             PPTX_TABLE,
             json!([{ "op": "remove_paragraph", "slide": 1, "find": "Cell B" }]),
-            Reason::contains(
-                "removing \"Cell B\" would leave the table cell's text body with no paragraph — a text body must keep one",
-            ),
+            vec![
+                Effect::SlideCell {
+                    output: None,
+                    slide: 1,
+                    table: 1,
+                    row: 1,
+                    cell: 1,
+                    text: "",
+                },
+                Effect::ElementCount {
+                    output: None,
+                    part: SLIDE_ONE,
+                    element: "a:p",
+                    count: 7,
+                },
+                Effect::ElementCount {
+                    output: None,
+                    part: SLIDE_ONE,
+                    element: "a:tc",
+                    count: 4,
+                },
+                Effect::SlideText {
+                    output: None,
+                    slide: 1,
+                    text: "Cell B",
+                    present: false,
+                },
+            ],
         ),
         // Every paragraph holding the fragment is rewritten, so the cell's second paragraph — which
         // holds "Cell A" inside "Cell A2" — is rewritten with the first.
@@ -14906,6 +15358,18 @@ fn pptx_edit_paths() -> Vec<Case> {
             BASIC_PPTX,
             json!([{ "op": "format_text", "slide": 1, "find": "Alpha", "color": "12" }]),
             Reason::contains("color must be 6 hex digits, with an optional leading \"#\", got: 12"),
+        ),
+        // `format_text` searches every paragraph on the slide, a table cell's included, so a cell
+        // address would be answered with matches the caller did not scope: it is refused, and the
+        // sentence names the two operations that do take one.
+        pptx_refusal_on(
+            "format_text",
+            "cell_address",
+            RICH_PPTX,
+            json!([{ "op": "format_text", "slide": 1, "find": "A1", "bold": true, "table": 1, "row": 1, "cell": 1 }]),
+            Reason::contains(
+                "a table cell is addressed by add_paragraph and remove_paragraph; this operation addresses every match on the slide, table cells included",
+            ),
         ),
         pptx_refusal_on(
             "add_slide",

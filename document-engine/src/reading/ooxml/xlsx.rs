@@ -24,13 +24,13 @@
 
 use super::chart;
 use super::{
-    Family, Part, Relationship, ZipEntry, append_entity, attr, flatten, numfmt, part_dir,
-    read_relationships, read_zip_entry, rel_id, relationship_targets, rels_part_of, resolve_part,
-    scan_elements, unopened_parts, unreadable, write_media_parts,
+    Family, Part, Relationship, ZipEntry, append_entity, flatten, numfmt, read_relationships,
+    read_zip_entry, relationship_targets, resolve_part, scan_names, unopened_parts, unreadable,
+    write_media_parts,
 };
 use crate::reading::output::{column_letters, note, sheet_header, text_block, text_lines};
 use crate::reading::{DocOutcome, SkippedImages, ensure_out_dir};
-use crate::support::{column_index, mark, one_line};
+use crate::support::{attr, column_index, mark, one_line, part_directory, rel_id, rels_part_for};
 use crate::unshown::{Unshown, UnshownKind};
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
@@ -738,7 +738,7 @@ fn sheet_relationships<R: Read + Seek>(
     name: &str,
     notes: &mut Vec<String>,
 ) -> Vec<Relationship> {
-    let Some(rels) = read_relationships(archive, &rels_part_of(part)) else {
+    let Some(rels) = read_relationships(archive, &rels_part_for(part)) else {
         notes.push(note("note_xlsx_sheet_rels_unreadable", &[("name", name)]));
         return Vec::new();
     };
@@ -767,7 +767,7 @@ fn sheet_charts<R: Read + Seek>(
     part: &str,
     rels: &[Relationship],
 ) -> Vec<String> {
-    let base = part_dir(part);
+    let base = part_directory(part);
     let mut charts: Vec<String> = Vec::new();
     for rel in rels
         .iter()
@@ -783,8 +783,9 @@ fn sheet_charts<R: Read + Seek>(
         let Some(xml) = read_zip_entry(archive, &drawing).bytes() else {
             continue;
         };
-        let drawing_rels = read_relationships(archive, &rels_part_of(&drawing)).unwrap_or_default();
-        for chart in chart::chart_parts(&xml, &drawing_rels, part_dir(&drawing)) {
+        let drawing_rels =
+            read_relationships(archive, &rels_part_for(&drawing)).unwrap_or_default();
+        for chart in chart::chart_parts(&xml, &drawing_rels, part_directory(&drawing)) {
             if !charts.contains(&chart) {
                 charts.push(chart);
             }
@@ -805,7 +806,7 @@ fn read_persons<R: Read + Seek>(
     };
     read_zip_entry(archive, &part)
         .bytes()
-        .and_then(|xml| scan_elements(&xml, b"person", person_entry))
+        .and_then(|xml| scan_names(&xml, &[b"person"], person_entry))
         .unwrap_or_default()
         .into_iter()
         .collect()

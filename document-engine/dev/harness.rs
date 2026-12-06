@@ -2244,7 +2244,7 @@ pub(crate) fn compare_reading(
     }
     let passed = problems.is_empty();
     let declared = if passed && !forgiven.is_empty() {
-        declaration.map(|declaration| declaration.reason.clone())
+        declaration.map(|declaration| declaration.reason().to_string())
     } else {
         None
     };
