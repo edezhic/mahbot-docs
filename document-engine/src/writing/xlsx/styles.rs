@@ -35,14 +35,13 @@ use super::Editor;
 use super::xml;
 use super::{
     COLUMN, RANGE, ROW, Rect, STYLES_REL_TYPE, WORKBOOK, WORKBOOK_RELS, col_entries, column_number,
-    column_style_entries, ensure_sheet_data, inherited_style, insert_sheet_row, js_number,
+    column_style_entries, ensure_sheet_data, inherited_style, insert_rows, js_number,
     materialize_addresses, quoted, rect_label, rects_overlap, require_range_cap, row_cells,
     row_number, row_style_of, same_rect, sheet_body, sheet_edit, sheet_merges, sheet_part,
     sheet_rows, stringified, style_of, widen_dimension,
 };
 use crate::operation::Failure;
-use crate::support::column_letters;
-use crate::support::{part_directory, resolve_part};
+use crate::support::{column_letters, escaped_x_string_attribute, part_directory, resolve_part};
 use crate::vocabulary::vocabulary;
 
 /// The blocks of a `<styleSheet>` an edit reads or grows, and the element name one entry of each
@@ -354,10 +353,10 @@ fn number_format_id(styles: &str, format_code: &str) -> Result<(String, u64), Fa
         else {
             continue;
         };
-        let Some(code) = xml::attribute_value(entry, "formatCode") else {
+        let Some(code) = xml::x_string_attribute(entry, "formatCode") else {
             continue;
         };
-        formats.push((id, xml::xml_unescape(code)));
+        formats.push((id, code));
     }
     if let Some((id, _)) = formats.iter().find(|(_, code)| code == format_code) {
         return Ok((styles.to_string(), *id));
@@ -371,7 +370,7 @@ fn number_format_id(styles: &str, format_code: &str) -> Result<(String, u64), Fa
         .saturating_add(1);
     let added = format!(
         "<numFmt numFmtId=\"{id}\" formatCode=\"{}\"/>",
-        xml::xml_escape(format_code)
+        escaped_x_string_attribute(format_code)
     );
     let block = format!(
         "<numFmts count=\"{}\">{}{added}</numFmts>",
@@ -461,7 +460,7 @@ fn format_font(font: &str, edit: &CellFormat) -> String {
         out = replace_font_child(
             &without,
             "name",
-            &format!("<name val=\"{}\"/>", xml::xml_escape(font)),
+            &format!("<name val=\"{}\"/>", escaped_x_string_attribute(font)),
         );
     }
     format!("{}{out}</font>", parts.open)
@@ -1450,12 +1449,12 @@ fn format_row(editor: &mut Editor, part: &str, edit: &Value) -> Result<(), Failu
             ));
         }
         let source = materialize_addresses(sheet)?;
-        let rows = sheet_rows(&source)?;
-        insert_sheet_row(
+        insert_rows(
             &source,
-            &rows,
-            row,
-            &format!("<row r=\"{row}\" ht=\"{height}\" customHeight=\"1\"/>"),
+            &[(
+                row,
+                format!("<row r=\"{row}\" ht=\"{height}\" customHeight=\"1\"/>"),
+            )],
         )
     })
 }
@@ -1670,6 +1669,34 @@ mod tests {
         );
         let (_, id) = number_format_id(&bare, "0.00").expect("a format");
         assert_eq!(id, 164);
+    }
+
+    /// A format code and a font name are texts the styles part carries, so a character the format
+    /// cannot state as itself goes out with the format's own escape — and the escaped code reads
+    /// back as the code the caller stated, so a second call reuses the entry rather than adding one.
+    #[test]
+    fn a_format_code_and_a_font_name_carry_a_character_the_part_cannot_hold() {
+        let (styles, id) = number_format_id(STYLES, "0.00\u{1}").expect("a format");
+        assert!(
+            styles.contains(&format!(
+                "<numFmt numFmtId=\"{id}\" formatCode=\"0.00_x0001_\"/>"
+            )),
+            "{styles}"
+        );
+        let (again, same) = number_format_id(&styles, "0.00\u{1}").expect("a format");
+        assert_eq!(same, id);
+        assert_eq!(
+            again, styles,
+            "the escaped code is the code it was asked for"
+        );
+        let font = format_font(
+            r#"<font><sz val="11"/><name val="Calibri"/></font>"#,
+            &CellFormat {
+                font: Some("Arial\u{1}".to_string()),
+                ..CellFormat::default()
+            },
+        );
+        assert!(font.contains(r#"val="Arial_x0001_""#), "{font}");
     }
 
     #[test]

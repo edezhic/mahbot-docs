@@ -73,17 +73,10 @@
     },
     {
       "key": "xlsx/workbook/2/text/moved",
-      "count": 4,
-      "cause": "formula-value",
+      "count": 6,
+      "cause": "words-agree",
       "category": "out-of-scope",
-      "reason": "The workbook states no column widths, no row heights and no margins, so each side lays its cells out on its own defaults: the record's text starts at 54.822 pt on a 13.776 pt row pitch, the outside suite's defaults for a workbook that states none, and the engine's starts at 79.2 pt on a 15 pt pitch, the vocabulary's stated defaults. Every word the engine draws agrees with the record's; the one it does not draw is the formula value the missing decision below accounts for."
-    },
-    {
-      "key": "xlsx/workbook/2/text/missing",
-      "count": 1,
-      "cause": "formula-value",
-      "category": "out-of-scope",
-      "reason": "The cell states a formula and no cached value, so the engine draws nothing for it and names it as a formula value not drawn; the outside suite computed 3,720.00 and printed it. The engine does not evaluate formulas: what the workbook states is what is drawn."
+      "reason": "The workbook states no column widths, no row heights and no margins, so each side lays its cells out on its own defaults: the record's text starts at 54.822 pt on a 13.776 pt row pitch, the outside suite's defaults for a workbook that states none, and the engine's starts at 79.2 pt on a 15 pt pitch, the vocabulary's stated defaults. Every word agrees, the formula value included: the profile makes the reference recompute the cell, so both sides now draw 3,720.00, and only where each line sits differs."
     },
     {
       "key": "xlsx/workbook/3/text/moved",

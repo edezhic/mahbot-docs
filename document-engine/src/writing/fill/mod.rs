@@ -33,7 +33,9 @@
 //! which walks a worksheet's cells and then its shared-string table. The two paths share the value
 //! check, the package open and — in [`render`] — the plainer `{name}` pass. A workbook has no
 //! section mechanism, so it takes text, numbers and booleans only; the families with sections take
-//! a list or a map as well, and refuse a structure where one value is expected.
+//! a list or a map as well, and refuse a structure where one value is expected. A filled workbook's
+//! formula caches are refreshed from one computation of the whole package, as the edit path
+//! refreshes them.
 //!
 //! The copy is written from the parts the sample holds: a folder entry is not a part, so the
 //! sample's folder entries are not carried over, exactly as on the edit path. Nothing judges them —
@@ -65,9 +67,15 @@ use parts::Part;
 /// is written to `output` with `create_new`. The declared `format` names the family the caller
 /// expects — `pptx` the presentation, `xlsx` the workbook, anything else (including an absent
 /// value) the Word document, as the reference decides it — while what the sample really is comes
-/// from its own parts.
-pub(crate) fn fill_operation(request: &Request, family: Family, output: &Path) -> Outcome {
-    match run(request, family, output) {
+/// from its own parts. `formula` is the request's own `formula` value, parsed once by the operation
+/// surface through [`super::formula_input`]; only a workbook reads it.
+pub(crate) fn fill_operation(
+    request: &Request,
+    family: Family,
+    output: &Path,
+    formula: &crate::FormulaInput,
+) -> Outcome {
+    match run(request, family, output, formula) {
         Ok((missing, placeholders, notes)) => Outcome {
             outputs: vec![output.to_path_buf()],
             missing,
@@ -87,6 +95,7 @@ fn run(
     request: &Request,
     family: Family,
     output: &Path,
+    formula: &crate::FormulaInput,
 ) -> Result<(Vec<String>, usize, Vec<String>), Failure> {
     let marks = &vocabulary().marks;
     // The reference checks the value map before it opens the sample. This engine checks the
@@ -138,8 +147,13 @@ fn run(
     }
     let mut filled = parts;
     let mut answer = Filling::default();
+    let mut refresh_notes = Vec::new();
     if family == Family::Xlsx {
         workbook::fill(&mut filled, &scope, &mut answer)?;
+        // A filled workbook's formula caches are refreshed from one computation of the whole
+        // package, exactly as the edit path refreshes them. The fill path walks no other part of
+        // its own, so the refresh is held to the whole edit-work budget.
+        refresh_notes = super::xlsx::refresh_within_budget(&mut filled, formula)?.notes();
     } else {
         let selection = content::select(&filled).map_err(|reason| fill_failure([reason]))?;
         let (lexed, sects) = lex_parts(&filled, &selection)?;
@@ -159,7 +173,9 @@ fn run(
     })?;
     write_new(output, &written, FILL_WRITE_FAILED)?;
     let missing = answer.missing_names();
-    Ok((missing, answer.tags.len(), answer.notes()))
+    let mut notes = answer.notes();
+    notes.extend(refresh_notes);
+    Ok((missing, answer.tags.len(), notes))
 }
 
 /// The lex pass, with the section list it collects.
@@ -772,6 +788,29 @@ mod tests {
                 "the sample nests sections {} deep, and the engine reads at most {bound}",
                 bound + 1
             )
+        );
+    }
+
+    /// A value the fill writes into a workbook is stated the way a spreadsheet states a text: a
+    /// character XML cannot carry goes out as the format's own escape, so the produced package stays
+    /// one another program opens.
+    #[test]
+    fn a_workbook_fill_escapes_a_character_xml_cannot_carry() {
+        let directory = scratch();
+        let template = directory.path().join("escape.xlsx");
+        std::fs::write(&template, build::xlsx_template()).expect("the sample is written");
+        let outcome = fill(
+            directory.path(),
+            &template,
+            "xlsx",
+            json!({ "name": "a\u{1}b", "city": "c" }),
+        );
+        assert!(outcome.failure.is_none(), "{:?}", outcome.failure);
+        let sheet = crate::test_support::part(&outcome.outputs[0], "xl/worksheets/sheet1.xml");
+        assert!(sheet.contains("a_x0001_b"), "{sheet}");
+        assert!(
+            !sheet.contains('\u{1}'),
+            "no raw control character: {sheet}"
         );
     }
 

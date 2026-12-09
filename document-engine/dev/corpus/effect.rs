@@ -8,6 +8,7 @@
 //! Every effect reads the canonical value, never bytes, so an effect is as spelling-independent as
 //! the model it reads.
 
+use super::same_number;
 use crate::canonical::ooxml::RELATIONSHIP_ATTRIBUTES;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -20,15 +21,24 @@ pub enum Scalar {
     Bool(bool),
     /// A formula's text, without its leading `=`.
     Formula(&'static str),
+    /// The value a formula cell's cached `<v>` states, as a number.
+    Computed(f64),
+    /// The value a formula cell's cached `<v>` states, as text.
+    ComputedText(&'static str),
+    /// The value a formula cell's cached `<v>` states, as a logical value.
+    ComputedBool(bool),
+    /// The value a formula cell's cached `<v>` states, as an error literal.
+    ComputedError(&'static str),
 }
 
 impl std::fmt::Display for Scalar {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Text(text) => write!(f, "{text:?}"),
-            Self::Number(number) => write!(f, "{number}"),
-            Self::Bool(value) => write!(f, "{value}"),
+            Self::Number(number) | Self::Computed(number) => write!(f, "{number}"),
+            Self::Bool(value) | Self::ComputedBool(value) => write!(f, "{value}"),
             Self::Formula(text) => write!(f, "Formula({text:?})"),
+            Self::ComputedText(text) | Self::ComputedError(text) => write!(f, "{text:?}"),
         }
     }
 }
@@ -139,6 +149,20 @@ pub enum Effect {
         output: Option<&'static str>,
         sheet: &'static str,
         cell: &'static str,
+    },
+    /// An attribute of a cell, or of one of its children: `<c r="A1" cm="1">`, or
+    /// `<c r="A1"><f t="array" ref="A1:A3">…</f></c>` for the formula's own `ref`. Names are local,
+    /// so a case names `cm` rather than a prefixed spelling.
+    CellAttribute {
+        output: Option<&'static str>,
+        sheet: &'static str,
+        cell: &'static str,
+        /// The child element the attribute sits on (`f`), or `None` for the cell's own.
+        child: Option<&'static str>,
+        /// The attribute's local name, without its namespace prefix.
+        attribute: &'static str,
+        /// The value the attribute must carry.
+        value: &'static str,
     },
     /// A merged range is present (or absent).
     Merged {
@@ -538,14 +562,32 @@ impl Effect {
                 ..
             } => {
                 let found = cell_value(value, sheet, cell)?;
-                let matches = match (&found, want) {
-                    (CellValue::Number(actual), Scalar::Number(want)) => {
-                        (actual - want).abs() < 1e-9
-                    }
-                    (CellValue::Text(actual), Scalar::Text(want)) => actual == want,
-                    (CellValue::Bool(actual), Scalar::Bool(want)) => actual == &want,
-                    (CellValue::Formula(actual), Scalar::Formula(want)) => actual == want,
-                    _ => false,
+                let matches = match want {
+                    Scalar::Computed(want) => matches!(
+                        cell_cached(value, sheet, cell)?,
+                        Some(CellValue::Number(actual)) if same_number(actual, want)
+                    ),
+                    Scalar::ComputedText(want) => matches!(
+                        cell_cached(value, sheet, cell)?,
+                        Some(CellValue::Text(actual)) if actual == want
+                    ),
+                    Scalar::ComputedBool(want) => matches!(
+                        cell_cached(value, sheet, cell)?,
+                        Some(CellValue::Bool(actual)) if actual == want
+                    ),
+                    Scalar::ComputedError(want) => matches!(
+                        cell_cached(value, sheet, cell)?,
+                        Some(CellValue::Error(actual)) if actual == want
+                    ),
+                    _ => match (&found, want) {
+                        (CellValue::Number(actual), Scalar::Number(want)) => {
+                            same_number(*actual, want)
+                        }
+                        (CellValue::Text(actual), Scalar::Text(want)) => actual == want,
+                        (CellValue::Bool(actual), Scalar::Bool(want)) => actual == &want,
+                        (CellValue::Formula(actual), Scalar::Formula(want)) => actual == want,
+                        _ => false,
+                    },
                 };
                 expect(matches, || {
                     format!("{sheet}!{cell} holds {found:?}, expected {want}")
@@ -555,6 +597,22 @@ impl Effect {
                 let found = cell_value(value, sheet, cell)?;
                 expect(found.is_empty(), || {
                     format!("{sheet}!{cell} still holds {found:?}")
+                })
+            }
+            Self::CellAttribute {
+                sheet,
+                cell,
+                child,
+                attribute: name,
+                value: expected,
+                ..
+            } => {
+                let found = cell_attribute(value, sheet, cell, child, name)?;
+                expect(found == Some(expected), || match found {
+                    Some(found) => {
+                        format!("{sheet}!{cell} states {name}={found:?}, expected {expected:?}")
+                    }
+                    None => format!("{sheet}!{cell} states no {name}, expected {expected:?}"),
                 })
             }
             Self::Merged {
@@ -951,6 +1009,7 @@ impl Effect {
             | Self::SheetNames { output, .. }
             | Self::Cell { output, .. }
             | Self::CellAbsent { output, .. }
+            | Self::CellAttribute { output, .. }
             | Self::Merged { output, .. }
             | Self::CellFormat { output, .. }
             | Self::NumberFormat { output, .. }
@@ -1043,6 +1102,17 @@ impl Effect {
                 sheet, cell, value, ..
             } => format!("{sheet}!{cell} = {value}"),
             Self::CellAbsent { sheet, cell, .. } => format!("{sheet}!{cell} empty"),
+            Self::CellAttribute {
+                sheet,
+                cell,
+                child,
+                attribute,
+                value,
+                ..
+            } => match child {
+                None => format!("{sheet}!{cell} {attribute}={value}"),
+                Some(child) => format!("{sheet}!{cell} {child}/{attribute}={value}"),
+            },
             Self::Merged {
                 sheet,
                 range,
@@ -1732,6 +1802,9 @@ enum CellValue {
     Text(String),
     Number(f64),
     Bool(bool),
+    /// An error literal a cell states with `t="e"`: the text is the literal itself, and it is a kind
+    /// of its own so that a computed error and a computed text are never proved by one comparison.
+    Error(String),
     Formula(String),
     Empty,
 }
@@ -1776,6 +1849,63 @@ fn cell_value(value: &Value, sheet: &str, reference: &str) -> Result<CellValue, 
             Err(_) => CellValue::Text(raw),
         },
     })
+}
+
+/// The value a formula cell's cached `<v>` states, or `None` when the cell holds no formula or no
+/// value. This is the one reading of a formula cell's cache the effect model makes: a formula's text
+/// is proved by [`Scalar::Formula`], and the value another program reads is proved by
+/// [`Scalar::Computed`] and its siblings — a number, a text (`t="str"`), a logical (`t="b"`) and an
+/// error (`t="e"`), each its own kind so no two of them are proved by one comparison.
+fn cell_cached(value: &Value, sheet: &str, reference: &str) -> Result<Option<CellValue>, String> {
+    let part = sheet_part(value, sheet)?;
+    let tree = part_tree(value, &part)?;
+    let Some(cell) = elements(tree, "c")
+        .into_iter()
+        .find(|cell| attribute(cell, "r") == Some(reference))
+    else {
+        return Ok(None);
+    };
+    if elements(cell, "f").into_iter().next().is_none() {
+        return Ok(None);
+    }
+    let raw = elements(cell, "v")
+        .into_iter()
+        .next()
+        .map(element_text)
+        .unwrap_or_default();
+    Ok(Some(match attribute(cell, "t").unwrap_or("n") {
+        "b" => CellValue::Bool(raw == "1"),
+        "str" => CellValue::Text(raw),
+        "e" => CellValue::Error(raw),
+        _ => match raw.parse::<f64>() {
+            Ok(number) => CellValue::Number(number),
+            Err(_) => CellValue::Text(raw),
+        },
+    }))
+}
+
+/// An attribute of a cell, or of the child element `child` of it: `None` when the cell states no
+/// such attribute. The names are local, so a case names `cm` rather than a prefixed spelling.
+fn cell_attribute<'a>(
+    value: &'a Value,
+    sheet: &str,
+    reference: &str,
+    child: Option<&str>,
+    name: &str,
+) -> Result<Option<&'a str>, String> {
+    let part = sheet_part(value, sheet)?;
+    let tree = part_tree(value, &part)?;
+    let cell = elements(tree, "c")
+        .into_iter()
+        .find(|cell| attribute(cell, "r") == Some(reference))
+        .ok_or_else(|| format!("{sheet}!{reference} holds no cell"))?;
+    let Some(child) = child else {
+        return Ok(attribute_local(cell, name));
+    };
+    Ok(elements_local(cell, child)
+        .into_iter()
+        .next()
+        .and_then(|element| attribute_local(element, name)))
 }
 
 /// One shared string, by index.
@@ -2125,7 +2255,7 @@ mod tests {
             output: None,
             sheet: "Data",
             cell: "F2",
-            code: "# ?/?",
+            code: "0.00 @",
         };
         assert!(check(&held, &value).passed, "{:?}", check(&held, &value));
         let wrong = Effect::NumberFormat {

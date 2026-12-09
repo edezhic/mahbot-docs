@@ -1,6 +1,7 @@
 {
   "id": "docx/report",
   "format": "docx",
+  "direct": false,
   "chain": [
     {
       "operation": "create",
@@ -108,7 +109,7 @@
     }
   ],
   "source": {
-    "digest": "sha256-826b89a116c97adb95967e2ba56fecbd449d42e5735d97f04da03a4391f0917d",
+    "digest": "sha256-d02683c7b390a67f5b63e036a528ca78fe244db80b5a758ac31e7ae529d8168c",
     "metadata_excluded": [
       "the two dcterms dates in docProps/core.xml, which the writer stamps with the time it wrote the file"
     ]
@@ -122,7 +123,7 @@
       "the six-letter tag the reference puts in front of every font subset's name",
       "the reference's own encoding of a face — the subset it splits the face into, the program, the widths and the character map of that subset — which the reference chooses differently from one run to the next; what a page drew in is recorded by the face's name and the face file's digest instead"
     ],
-    "digest": "sha256-ac4851d5ea5d4e5c88cfc125317ff3693dc2ca9d029a3cf76f4d630fef707140"
+    "digest": "sha256-7d832915975cd29854078255d6d55f3a70b4c9c8465102c0577086cb6c291504"
   },
   "pages": {
     "blank": [],

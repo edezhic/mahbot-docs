@@ -37,6 +37,12 @@
 //! An edit is one object in `edits` whose `op` is one of its family's sub-operations; a path a
 //! sub-operation takes (an `add_image`'s `image`) travels inside that object.
 //!
+//! A `formula` value — the moment and the seed a workbook's formulas are evaluated with — is read
+//! by every operation, whatever its family: a request that states a malformed one is refused, so a
+//! misspelled moment cannot quietly leave a date or time function uncomputed, and an absent one
+//! states neither. The surface parses it once and hands the parsed input to the handler rather than
+//! letting each writer read the request again; `writing`'s module doc states where it enters.
+//!
 //! Which (operation, family) pairs are carried out is the writing half's progress, and the engine
 //! states it as data in this module: every operation names the families it accepts and the handler
 //! that answers each accepted pair, and the dispatch reads that statement and nothing else. The
@@ -231,8 +237,17 @@ fn dispatch(request: &Request, statement: Statement) -> Outcome {
             ),
         );
     }
+    // The request's moment and seed are parsed here, once, whatever operation carries the request
+    // out: only a workbook's computation reads them, but a misspelled value must not quietly leave
+    // the date and time functions uncomputed, and every writer is handed the parsed answer rather than
+    // reading the request's `formula` value again.
+    let formula = match crate::writing::formula_input(request) {
+        Ok(formula) => formula,
+        Err(failure) => return Outcome::failed(&failure.class, failure.reason),
+    };
     // The statement is the one answer for the pair: a family it does not hold was refused above.
-    pair.handler.answer(request, &outputs, pair.family)
+    pair.handler
+        .answer(request, &outputs, pair.family, &formula)
 }
 
 /// The destination must exist, be a directory and not be a symlink. That is all this can answer
@@ -359,6 +374,9 @@ impl Operation {
 enum Handler {
     /// A whole-operation answer: the request, and the output paths the surface derived for it.
     Action(fn(&Request, &[PathBuf]) -> Outcome),
+    /// A package creation, whose family the dispatcher passes for the same reason it does an edit's:
+    /// the row that names the family and the code that makes the package cannot disagree.
+    Create,
     /// A package edit's port. The dispatch passes the pair's family, so the row that names the
     /// family and the code that opens the package cannot disagree.
     Edit(crate::writing::Port),
@@ -368,12 +386,22 @@ enum Handler {
 }
 
 impl Handler {
-    /// The outcome for one accepted pair.
-    fn answer(self, request: &Request, outputs: &[PathBuf], family: Family) -> Outcome {
+    /// The outcome for one accepted pair. `formula` is the request's `formula` value, parsed once by
+    /// the dispatch; an action reads nothing of it.
+    fn answer(
+        self,
+        request: &Request,
+        outputs: &[PathBuf],
+        family: Family,
+        formula: &crate::FormulaInput,
+    ) -> Outcome {
         match self {
             Self::Action(action) => action(request, outputs),
-            Self::Edit(port) => crate::writing::edit_operation(request, family, port, &outputs[0]),
-            Self::Fill => crate::writing::fill_operation(request, family, &outputs[0]),
+            Self::Create => crate::writing::create_operation(request, family, &outputs[0], formula),
+            Self::Edit(port) => {
+                crate::writing::edit_operation(request, family, port, &outputs[0], formula)
+            }
+            Self::Fill => crate::writing::fill_operation(request, family, &outputs[0], formula),
         }
     }
 }
@@ -395,10 +423,10 @@ const fn pair(family: Family, handler: Handler) -> Pair {
 
 /// `create` accepts every family: a document can be made of any of the four.
 const CREATE: &[Pair] = &[
-    pair(Family::Docx, Handler::Action(docx_create)),
-    pair(Family::Xlsx, Handler::Action(xlsx_create)),
-    pair(Family::Pptx, Handler::Action(pptx_create)),
-    pair(Family::Pdf, Handler::Action(pdf_create)),
+    pair(Family::Docx, Handler::Create),
+    pair(Family::Xlsx, Handler::Create),
+    pair(Family::Pptx, Handler::Create),
+    pair(Family::Pdf, Handler::Create),
 ];
 
 /// `fill_template` accepts the three OOXML families: a PDF has no placeholder template of its own.
@@ -445,18 +473,6 @@ fn pdf_image(request: &Request, outputs: &[PathBuf]) -> Outcome {
 }
 fn pdf_form_fill(request: &Request, outputs: &[PathBuf]) -> Outcome {
     crate::writing::pdf::fill_form(request, &outputs[0])
-}
-fn pdf_create(request: &Request, outputs: &[PathBuf]) -> Outcome {
-    crate::writing::pdf::create(request, &outputs[0])
-}
-fn docx_create(request: &Request, outputs: &[PathBuf]) -> Outcome {
-    crate::writing::docx::create::create(request, &outputs[0])
-}
-fn pptx_create(request: &Request, outputs: &[PathBuf]) -> Outcome {
-    crate::writing::pptx::create(request, &outputs[0])
-}
-fn xlsx_create(request: &Request, outputs: &[PathBuf]) -> Outcome {
-    crate::writing::xlsx::create(request, &outputs[0])
 }
 
 /// What the engine's statement says about one (operation, family) pair.
@@ -1103,6 +1119,47 @@ mod tests {
             std::fs::read(dir.path().join("taken.pdf")).expect("read"),
             b"keep me"
         );
+    }
+
+    #[test]
+    fn a_malformed_formula_input_is_refused_whatever_the_operation() {
+        let dir = scratch();
+        // Every operation reads the formula value and validates it, though a Word one computes no
+        // formula with it: a misspelled moment must not quietly leave a date or time function
+        // uncomputed.
+        let outcome = execute(&request(
+            dir.path(),
+            "create",
+            json!({ "format": "docx", "formula": "soon" }),
+        ));
+        let failure = outcome.failure.expect("a failure");
+        assert!(failure.is_usage(), "{failure:?}");
+        assert!(
+            failure
+                .reason
+                .contains("the formula input is not a moment and a seed"),
+            "{failure:?}"
+        );
+    }
+
+    #[test]
+    fn a_misspelled_formula_option_is_refused_rather_than_read_as_none() {
+        let dir = scratch();
+        // A key the options object does not hold is refused, so a misspelt `moment` cannot silently
+        // leave every date and time function uncomputed and answer as if the caller had stated nothing.
+        for formula in [
+            json!({ "formual": {} }),
+            json!({ "moment": { "unix_seconds": 0, "zone_offset_min": 0 } }),
+        ] {
+            let outcome = execute(&request(
+                dir.path(),
+                "create",
+                json!({ "format": "xlsx", "formula": formula }),
+            ));
+            let failure = outcome.failure.expect("a failure");
+            assert!(failure.is_usage(), "{failure:?}");
+            assert!(failure.reason.contains("unknown field"), "{failure:?}");
+        }
     }
 
     #[test]

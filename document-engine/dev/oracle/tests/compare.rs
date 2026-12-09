@@ -43,6 +43,7 @@ fn prepared(decisions: Decisions) -> Prepared {
         &calibration,
         crate::oracle::canonical::digest(include_bytes!("../compare/calibration.json")),
         crate::oracle::canonical::digest(include_bytes!("../compare/decisions.json")),
+        crate::oracle::canonical::digest(include_bytes!("../compare/cell-decisions.json")),
     );
     Prepared {
         record,
@@ -51,6 +52,11 @@ fn prepared(decisions: Decisions) -> Prepared {
         outside: None,
         calibration,
         decisions,
+        cell_decisions: crate::oracle::compare::cells::CellDecisions::read_with_digest(
+            &crate::oracle::compare::Options::new().root,
+        )
+        .expect("the committed cell decisions")
+        .0,
         identity,
         pdf_absence: None,
     }
@@ -597,6 +603,14 @@ fn a_measurement_does_not_require_the_calibration_to_agree_with_the_record() {
             "decisions.json",
             std::fs::read(
                 Path::new(env!("CARGO_MANIFEST_DIR")).join("dev/oracle/compare/decisions.json"),
+            )
+            .unwrap(),
+        ),
+        (
+            "cell-decisions.json",
+            std::fs::read(
+                Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("dev/oracle/compare/cell-decisions.json"),
             )
             .unwrap(),
         ),

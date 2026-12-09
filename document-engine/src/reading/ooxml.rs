@@ -37,8 +37,6 @@ use zip::ZipArchive;
 mod chart;
 mod docx;
 pub(crate) use docx::{DOCX_BODY_PART, convert_docx};
-/// Excel's number formats, shared by the sheet and chart readers.
-pub(crate) mod numfmt;
 /// A slide's DrawingML tables, shared by the reader and the writer's cell addressing.
 pub(crate) mod pptx_table;
 mod xlsx;

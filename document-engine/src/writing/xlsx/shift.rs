@@ -11,9 +11,14 @@
 //! # Invariants
 //!
 //! - Formulas, defined names, charts and pivot caches keep their text on purpose: rewriting a
-//!   formula's references is a spreadsheet engine's job, and a wrong rewrite is worse than a stale
-//!   one. The notes this module raises say so, and they are raised here rather than at each call
-//!   site, so no row or column operation can forget them.
+//!   cell's formula is a spreadsheet engine's job, and a wrong rewrite is worse than a stale one. A
+//!   cell's formula text is not rewritten, but the value it shows is: the refresh that runs after
+//!   every workbook edit computes the whole workbook again, so a reference this shift left stale in
+//!   the text is evaluated exactly as the text reads — stale in the text, fresh in the value. The one
+//!   formula text a shift does move is the rule's own: a conditional format's and a data validation's
+//!   formulas name the cells the rule covers, so they move with its range. The notes this module
+//!   raises say the text was left alone, and they are raised here rather than at
+//!   each call site, so no row or column operation can forget them.
 //! - A note is raised only when the shift really moved an address: an insert past the used range
 //!   moves nothing and owes nothing.
 //! - A shift that moved nothing returns the part it was handed, so a part rewritten for nothing is
@@ -30,12 +35,13 @@ use super::super::opc::relationships;
 use super::Editor;
 use super::xml;
 use super::{
-    COLUMN, COUNT_ATTRIBUTE, ROW, insert_sheet_row, materialize_addresses, remove_column,
-    row_cells, sheet_edit, sheet_part, sheet_row_max, sheet_rows, used_range, workbook_sheet_list,
+    COLUMN, COUNT_ATTRIBUTE, ROW, insert_rows, materialize_addresses, remove_column, row_cells,
+    sheet_edit, sheet_part, sheet_row_max, sheet_rows, used_range, workbook_sheet_list,
 };
 use crate::operation::Failure;
-use crate::support::column_letters;
-use crate::support::{part_directory, rels_part_for, resolve_part};
+use crate::support::{
+    column_letters, escaped_x_string, part_directory, rels_part_for, resolve_part,
+};
 use crate::vocabulary::vocabulary;
 
 /// The kinds of reference a shift leaves naming the cells it moved, once each, in the order the
@@ -82,7 +88,7 @@ static PANE_SELECTION: LazyLock<Regex> = LazyLock::new(|| {
 });
 static EXTENDED_FORMULA: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(&format!(
-        "({})([\\s\\S]*?){}",
+        "({})([\\s\\S]*?)({})",
         xml::open_tag("xm:f"),
         xml::close_tag("xm:f")
     ))
@@ -804,8 +810,9 @@ fn shift_breaks(block: &str, at: u64, delta: i64, max: u64) -> String {
 
 // ── formulas ────────────────────────────────────────────────────────────────────────────────
 
-/// One end of a sheet qualifier, as two capture groups: a quoted name and a bare one. The quoted
-/// spelling is the literal `'` a formula is written with, never the `&apos;` XML escapes it to.
+/// One end of a sheet qualifier, as two capture groups: a quoted name and a bare one. The pattern
+/// is matched against the text a reader sees, so the quoted spelling is the `'` the part's `&apos;`
+/// became.
 const SHEET_NAME_PATTERN: &str = r"(?:'((?:[^']|'')*)'|([\p{L}_][\p{L}\p{N}_.]*))";
 
 /// A cell range (`A1`, `A1:B2`) or a whole-line range (`B:D`, `3:7`), each end with or without its
@@ -836,6 +843,10 @@ struct RefMatch {
 
 /// One match split into what it names: the reference itself, the sheet its qualifier names, and,
 /// for a 3-D range, the qualifier's other end.
+///
+/// `captures` hold a formula's text as a reader sees it — the part's entities and the `_xHHHH_`
+/// escape both undone where the text was taken ([`cell_formulas`] and its siblings) — so a name is
+/// compared with what a reader sees rather than with the spelling the part chose.
 fn ref_match(captures: &regex::Captures<'_>) -> RefMatch {
     let quoted = captures.get(1).map(|found| found.as_str());
     let bare = captures.get(2).map(|found| found.as_str());
@@ -843,9 +854,10 @@ fn ref_match(captures: &regex::Captures<'_>) -> RefMatch {
     let last_bare = captures.get(4).map(|found| found.as_str());
     let qualified = captures.get(5).map(|found| found.as_str());
     let local = captures.get(6).map(|found| found.as_str());
+    // The `''` a quoted name doubles its apostrophe with is a formula quoting rule, unquoted here.
     let name = |quoted: Option<&str>, bare: Option<&str>| match (quoted, bare) {
         (None, None) => None,
-        _ => Some(xml::xml_unescape(quoted.or(bare).unwrap_or_default()).replace("''", "'")),
+        _ => Some(quoted.or(bare).unwrap_or_default().replace("''", "'")),
     };
     let ends: Vec<&str> = quoted.unwrap_or_default().split(':').collect();
     let range = ends.len() == 2;
@@ -894,9 +906,10 @@ fn next_char(text: &str, at: usize) -> usize {
         .map_or(1, char::len_utf8)
 }
 
-/// `text` with every reference to the sheet named `sheet_name` moved by the shift: a reference the
-/// file qualified with its own name moves with it, while a reference to any other sheet keeps its
-/// text, and a 3-D range keeps its own text because this shift moves the cells of ONE sheet.
+/// `text` as a reader sees it — the part's XML entities and the format's escape both undone — with
+/// every reference to the sheet named `sheet_name` moved by the shift: a reference the file
+/// qualified with its own name moves with it, while a reference to any other sheet keeps its text,
+/// and a 3-D range keeps its own text because this shift moves the cells of ONE sheet.
 fn shift_formula(text: &str, kind: &str, at: u64, delta: i64, sheet_name: &str) -> String {
     let wanted = sheet_name.to_lowercase();
     let mut out = String::with_capacity(text.len());
@@ -945,9 +958,9 @@ fn shift_formula(text: &str, kind: &str, at: u64, delta: i64, sheet_name: &str) 
     out
 }
 
-/// The references `text` spells under a qualifier naming the sheet `sheet_name` — what a formula
-/// held by ANOTHER part writes about this one. Either end of a 3-D range names the sheet, since the
-/// range covers every sheet between them.
+/// The references `text` — a formula as a reader sees it — spells under a qualifier naming the
+/// sheet `sheet_name`: what a formula held by ANOTHER part writes about this one. Either end of a
+/// 3-D range names the sheet, since the range covers every sheet between them.
 pub(super) fn qualified_refs(text: &str, sheet_name: &str) -> Vec<String> {
     let wanted = sheet_name.to_lowercase();
     let mut out = Vec::new();
@@ -997,21 +1010,47 @@ fn extended_rule(
             entry = format!("{}{range}{}", &entry[..sqref.start], &entry[sqref.end..]);
         }
     }
-    Some(
-        EXTENDED_FORMULA
-            .replace_all(&entry, |captures: &regex::Captures<'_>| {
-                let text = captures.get(2).map_or("", |found| found.as_str());
-                let moved = shift_formula(text, kind, at, delta, sheet_name);
-                if moved == text {
-                    return captures
-                        .get(0)
-                        .map_or(String::new(), |found| found.as_str().to_string());
-                }
-                // The element's own name is the pattern's, so the rewrite states it once.
-                format!("<xm:f>{moved}</xm:f>")
-            })
-            .into_owned(),
-    )
+    Some(shift_matched(
+        &EXTENDED_FORMULA,
+        &entry,
+        kind,
+        at,
+        delta,
+        sheet_name,
+    ))
+}
+
+/// `text` with the formula each match of `pattern` holds shifted, every other byte of the part kept:
+/// the body is read as a reader sees it — a CDATA section's content, the part's entities, then the
+/// escape — moved, and written back as the character data the format states a formula in. A match
+/// the shift leaves alone is answered exactly as the part states it.
+///
+/// `pattern` must capture the element's open tag, its body and its close tag, in that order.
+fn shift_matched(
+    pattern: &Regex,
+    text: &str,
+    kind: &str,
+    at: u64,
+    delta: i64,
+    sheet_name: &str,
+) -> String {
+    pattern
+        .replace_all(text, |captures: &regex::Captures<'_>| {
+            let body = xml::element_text(captures.get(2).map_or("", |found| found.as_str()));
+            let moved = shift_formula(&body, kind, at, delta, sheet_name);
+            if moved == body {
+                return captures
+                    .get(0)
+                    .map_or(String::new(), |found| found.as_str().to_string());
+            }
+            format!(
+                "{}{}{}",
+                captures.get(1).map_or("", |found| found.as_str()),
+                escaped_x_string(&moved),
+                captures.get(3).map_or("", |found| found.as_str())
+            )
+        })
+        .into_owned()
 }
 
 /// `xml` with the extended rules above moved. An extended conditional format keeps its range beside
@@ -1142,7 +1181,7 @@ fn ref_element(element: &str, kind: &str, at: u64, delta: i64) -> Option<String>
 // ── the parts a shift leaves behind ─────────────────────────────────────────────────────────
 
 /// The `<f>` elements a part holds: a cell's formula, with the `ref` a shared formula states and
-/// the formula's own text, unescaped so a name it spells through markup reads as the name it means.
+/// the formula's own text as a reader sees it, which is what [`ref_match`] reads a qualifier in.
 pub(super) struct CellFormula {
     pub(super) range: Option<String>,
     pub(super) text: String,
@@ -1174,7 +1213,8 @@ pub(super) fn cell_formulas(text: &str) -> Vec<CellFormula> {
                     .captures(attributes)
                     .and_then(|reference| reference.get(1))
                     .map(|found| found.as_str().to_string()),
-                text: xml::xml_unescape(captures.get(3).map_or("", |found| found.as_str())),
+                text: xml::element_text(captures.get(3).map_or("", |found| found.as_str()))
+                    .into_owned(),
             }
         })
         .collect()
@@ -1182,7 +1222,7 @@ pub(super) fn cell_formulas(text: &str) -> Vec<CellFormula> {
 
 /// The formulas a SHEET part holds outside its cells: a conditional format's `<formula>` and a data
 /// validation's `<formula1>`/`<formula2>`, plus the `<xm:f>` body an extended rule writes its copy
-/// of one in.
+/// of one in — each as a reader sees it: the part's entities and the format's escape undone.
 pub(super) fn rule_formulas(sheet: &str) -> Vec<String> {
     static EXTENDED: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(&format!(
@@ -1196,20 +1236,21 @@ pub(super) fn rule_formulas(sheet: &str) -> Vec<String> {
     for name in ["formula", "formula1", "formula2"] {
         for found in xml::element_pattern(name).find_iter(sheet) {
             if let Some(parts) = xml::element_parts(found.as_str(), name) {
-                out.push(xml::xml_unescape(&parts.body));
+                out.push(xml::element_text(&parts.body).into_owned());
             }
         }
     }
     for captures in EXTENDED.captures_iter(sheet) {
         if let Some(body) = captures.get(1) {
-            out.push(xml::xml_unescape(body.as_str()));
+            out.push(xml::element_text(body.as_str()).into_owned());
         }
     }
     out
 }
 
 /// The addresses a cell- or range-anchored part names in its own text, which is what a shift has to
-/// move for the part to be left behind: the `ref` of a comment, of a table and of its autofilter.
+/// move for the part to be left behind: the `ref` of a comment, of a table and of its autofilter,
+/// as a reader sees it.
 fn part_refs(text: &str) -> Vec<String> {
     static PATTERN: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r#"\bref="([^"]*)""#).expect("a part's reference must be a pattern")
@@ -1217,11 +1258,12 @@ fn part_refs(text: &str) -> Vec<String> {
     PATTERN
         .captures_iter(text)
         .filter_map(|captures| captures.get(1))
-        .map(|found| found.as_str().to_string())
+        .map(|found| xml::decoded_x_string(found.as_str()).into_owned())
         .collect()
 }
 
-/// The ranges a workbook's `<definedName>` elements state, unescaped.
+/// The formula each `<definedName>` element states, as a reader sees it: the part's entities and the
+/// format's escape both undone, so a name spelled with either layer is the sheet it names.
 pub(super) fn defined_name_texts(text: &str) -> Vec<String> {
     static PATTERN: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(&format!(
@@ -1234,7 +1276,7 @@ pub(super) fn defined_name_texts(text: &str) -> Vec<String> {
     PATTERN
         .captures_iter(text)
         .filter_map(|captures| captures.get(1))
-        .map(|found| xml::xml_unescape(found.as_str()))
+        .map(|found| xml::element_text(found.as_str()).into_owned())
         .collect()
 }
 
@@ -1560,47 +1602,25 @@ fn shift_sheet(
     // The ranges conditional formatting and data validation name are moved above with their
     // `sqref`; the references their own formulas carry move with them. A cell's `<f>` is not
     // touched — see [`formula_note`].
-    let conditional = &RULE_FORMULA;
     sqrefs = replace_elements(&sqrefs, "conditionalFormatting", |block| {
-        Some(
-            conditional
-                .replace_all(block, |captures: &regex::Captures<'_>| {
-                    format!(
-                        "{}{}{}",
-                        captures.get(1).map_or("", |found| found.as_str()),
-                        shift_formula(
-                            captures.get(2).map_or("", |found| found.as_str()),
-                            kind,
-                            at,
-                            delta,
-                            options.sheet_name
-                        ),
-                        captures.get(3).map_or("", |found| found.as_str())
-                    )
-                })
-                .into_owned(),
-        )
+        Some(shift_matched(
+            &RULE_FORMULA,
+            block,
+            kind,
+            at,
+            delta,
+            options.sheet_name,
+        ))
     });
-    let validation = &VALIDATION_FORMULA;
     sqrefs = replace_elements(&sqrefs, "dataValidation", |entry| {
-        Some(
-            validation
-                .replace_all(entry, |captures: &regex::Captures<'_>| {
-                    format!(
-                        "{}{}{}",
-                        captures.get(1).map_or("", |found| found.as_str()),
-                        shift_formula(
-                            captures.get(2).map_or("", |found| found.as_str()),
-                            kind,
-                            at,
-                            delta,
-                            options.sheet_name
-                        ),
-                        captures.get(3).map_or("", |found| found.as_str())
-                    )
-                })
-                .into_owned(),
-        )
+        Some(shift_matched(
+            &VALIDATION_FORMULA,
+            entry,
+            kind,
+            at,
+            delta,
+            options.sheet_name,
+        ))
     });
     // The extended forms of the same two rules live in an `<extLst>` beside them.
     let moved = extended_rules(editor, &sqrefs, kind, at, delta, options.sheet_name);
@@ -1706,8 +1726,7 @@ pub(super) fn insert_row(
             addressed: false,
         };
         let shifted = shift_sheet(editor, xml_text, ROW, row, 1, &options)?;
-        let rows = sheet_rows(&shifted)?;
-        insert_sheet_row(&shifted, &rows, row, &format!("<row r=\"{row}\"/>"))
+        insert_rows(&shifted, &[(row, format!("<row r=\"{row}\"/>"))])
     })
 }
 
@@ -1961,6 +1980,16 @@ mod tests {
             "a 3-D range covers every sheet between its ends and stays as it is"
         );
         assert_eq!(
+            shift_formula("a_x0001_b!B2", ROW, 2, 1, "a_x0001_b"),
+            "a_x0001_b!B3",
+            "a sheet whose name spells the escape is the sheet the qualifier names"
+        );
+        assert_eq!(
+            shift_formula("'a\u{1}b'!B2", ROW, 2, 1, "a\u{1}b"),
+            "'a\u{1}b'!B3",
+            "a sheet whose own name holds the character the escape spells is that sheet too"
+        );
+        assert_eq!(
             shift_formula("B2", ROW, 2, -1, "Data"),
             "#REF!",
             "a reference to the deleted line itself becomes Excel's own error"
@@ -1975,10 +2004,101 @@ mod tests {
         );
     }
 
+    /// A part spells a formula's quotes as `&quot;`, and the write path reads the body as a reader
+    /// sees it: a reference inside a string literal is not moved, and the part's own spelling is what
+    /// goes back into it.
+    #[test]
+    fn a_rule_formula_is_moved_with_the_part_s_spelling_kept() {
+        assert_eq!(
+            shift_matched(
+                &RULE_FORMULA,
+                r"<formula>IF(A2=&quot;B2&quot;,1,0)</formula>",
+                ROW,
+                2,
+                1,
+                "Data"
+            ),
+            r"<formula>IF(A3=&quot;B2&quot;,1,0)</formula>"
+        );
+        // A formula the shift leaves alone keeps every byte the part states.
+        assert_eq!(
+            shift_matched(
+                &RULE_FORMULA,
+                r"<formula>&quot;x&quot;&amp;1</formula>",
+                ROW,
+                2,
+                1,
+                "Data"
+            ),
+            r"<formula>&quot;x&quot;&amp;1</formula>"
+        );
+        // The part's escape is undone before the move and written back after it, so a formula whose
+        // text spells the escape keeps spelling it, and the reference beside it is moved.
+        assert_eq!(
+            shift_matched(
+                &RULE_FORMULA,
+                "<formula>_x005F_x0041_&amp;A1</formula>",
+                ROW,
+                1,
+                1,
+                "Data"
+            ),
+            "<formula>_x005F_x0041_&amp;A2</formula>"
+        );
+        // A qualifier spelled the same way names its sheet: both layers are undone before the
+        // match, so the reference a rule holds is the one that moves.
+        assert_eq!(
+            shift_matched(
+                &RULE_FORMULA,
+                "<formula>SUM(a_x005F_x0001_b!A1)</formula>",
+                ROW,
+                1,
+                1,
+                "a_x0001_b"
+            ),
+            "<formula>SUM(a_x005F_x0001_b!A2)</formula>"
+        );
+        // A body a part wrote as a CDATA section states the same text: the reference in it moves,
+        // and the moved text is written back as the character data that reads the same way.
+        assert_eq!(
+            shift_matched(
+                &RULE_FORMULA,
+                "<formula><![CDATA[SUM(A1:A3)]]></formula>",
+                ROW,
+                2,
+                1,
+                "Data"
+            ),
+            "<formula>SUM(A1:A4)</formula>"
+        );
+    }
+
+    #[test]
+    fn a_cell_formula_is_taken_as_a_reader_sees_it() {
+        let part = r#"<c r="A1"><f>IF(A1=&quot;B2&quot;,1,0)</f></c>"#;
+        assert_eq!(cell_formulas(part)[0].text, r#"IF(A1="B2",1,0)"#);
+        // Both layers: a name whose own text spells the escape is written protected, and read back
+        // as the name it is.
+        let part = r#"<c r="A1"><f>SUM(a_x005F_x0001_b!A1)</f></c>"#;
+        assert_eq!(cell_formulas(part)[0].text, "SUM(a_x0001_b!A1)");
+    }
+
     #[test]
     fn a_qualified_reference_names_its_sheet_whichever_end_of_a_range_it_is() {
         assert_eq!(qualified_refs("Data!A1", "Data"), vec!["A1".to_string()]);
         assert_eq!(qualified_refs("Other!A1", "Data"), Vec::<String>::new());
+        // The extractors hand this the text a reader sees, so a name that spells the format's
+        // escape, or an entity's characters, is the sheet the workbook list holds.
+        assert_eq!(
+            qualified_refs("a_x0001_b!A1", "a_x0001_b"),
+            vec!["A1".to_string()],
+            "a qualifier that spells the escape names the sheet whose name spells it"
+        );
+        assert_eq!(
+            qualified_refs("'a&b'!A1", "a&b"),
+            vec!["A1".to_string()],
+            "a name spelled through markup is undone once, where the formula is taken"
+        );
         assert_eq!(
             qualified_refs("'Week 1:Week 5'!D5", "Week 5"),
             vec!["D5".to_string()]

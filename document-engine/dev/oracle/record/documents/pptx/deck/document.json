@@ -1,6 +1,7 @@
 {
   "id": "pptx/deck",
   "format": "pptx",
+  "direct": false,
   "chain": [
     {
       "operation": "create",
@@ -71,7 +72,7 @@
     }
   ],
   "source": {
-    "digest": "sha256-774be1fc65f569f5c39a76cd49a79bc960bd27b9fdb8b2b1e612805095401f4e",
+    "digest": "sha256-920afa62f3d907ac59e93e71274d966fa52a648f3c1f233a1106a2d7659b387d",
     "metadata_excluded": [
       "the two dcterms dates in docProps/core.xml, which the writer stamps with the time it wrote the file"
     ]
@@ -85,7 +86,7 @@
       "the six-letter tag the reference puts in front of every font subset's name",
       "the reference's own encoding of a face — the subset it splits the face into, the program, the widths and the character map of that subset — which the reference chooses differently from one run to the next; what a page drew in is recorded by the face's name and the face file's digest instead"
     ],
-    "digest": "sha256-e64e168f93d42cadc102444340a3d97dcce5239ae3ce6c841c99bf9536da4218"
+    "digest": "sha256-5fcc38d8ce7ac08f4392e7aa372b4b13d00df5918c54a07654b76c981f0a99af"
   },
   "pages": {
     "blank": [],

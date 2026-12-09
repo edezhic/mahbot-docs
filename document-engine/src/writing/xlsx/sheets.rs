@@ -39,7 +39,9 @@ use super::{
     rect_label, rects_overlap, same_rect, sheet_edit, sheet_merges, sheet_part, stringified,
 };
 use crate::operation::Failure;
-use crate::support::{numbered_parts, part_directory, rels_part_for, resolve_part};
+use crate::support::{
+    escaped_x_string_attribute, numbered_parts, part_directory, rels_part_for, resolve_part,
+};
 use crate::vocabulary::vocabulary;
 
 /// The workbook's sheet list close, the picture id a drawing numbers, and the drawing root's close:
@@ -248,7 +250,7 @@ pub(super) fn add_sheet(editor: &mut Editor, edit: &Value) -> Result<(), Failure
     })?;
     let element = format!(
         "<sheet name=\"{}\" sheetId=\"{sheet_id}\" r:id=\"{id}\"/>",
-        xml::xml_escape(&name)
+        escaped_x_string_attribute(&name)
     );
     let workbook = workbook.unwrap_or_default();
     let written = format!(
@@ -287,7 +289,11 @@ pub(super) fn rename_sheet(editor: &mut Editor, edit: &Value) -> Result<(), Fail
     let renamed = format!(
         "{}{}{}",
         &sheet.workbook[..target.start],
-        xml::set_xml_attribute(&target.text, "name", Some(&xml::xml_escape(&next))),
+        xml::set_xml_attribute(
+            &target.text,
+            "name",
+            Some(&escaped_x_string_attribute(&next))
+        ),
         &sheet.workbook[target.end..]
     );
     editor.rewrite(WORKBOOK, &sheet.workbook, &renamed);
@@ -602,23 +608,22 @@ pub(super) fn move_sheet(editor: &mut Editor, edit: &Value) -> Result<(), Failur
 
 // ── the references a rename or a delete leaves behind ───────────────────────────────────────
 
-/// The formulas a chart part's series carry: the body of each `<c:f>`, unescaped like a cell's own
-/// formula.
+/// The formulas a chart part's series carry: the body of each `<c:f>`, as a reader sees it — the
+/// part's entities and the format's escape both undone, like a cell's own formula.
 fn chart_formulas(chart: &str) -> Vec<String> {
     xml::element_pattern("c:f")
         .find_iter(chart)
         .filter_map(|found| xml::element_parts(found.as_str(), "c:f"))
-        .map(|parts| xml::xml_unescape(&parts.body))
+        .map(|parts| xml::element_text(&parts.body).into_owned())
         .collect()
 }
 
-/// The target each `<hyperlink>` element names through its `location` attribute, unescaped.
+/// The target each `<hyperlink>` element names through its `location` attribute, as a reader sees
+/// it — the apostrophes and ampersands a quoted sheet name spells read as themselves.
 fn hyperlink_locations(sheet: &str) -> Vec<String> {
     xml::element_pattern("hyperlink")
         .find_iter(sheet)
-        .map(|found| {
-            xml::xml_unescape(xml::attribute_value(found.as_str(), "location").unwrap_or_default())
-        })
+        .filter_map(|found| xml::x_string_attribute(found.as_str(), "location"))
         .collect()
 }
 
@@ -634,7 +639,7 @@ fn sheet_reference_kinds(
     name: &str,
     sheets: &[WorkbookSheet],
     workbook: &str,
-) -> Result<Vec<&'static str>, Failure> {
+) -> Result<Vec<String>, Failure> {
     let marks = &vocabulary().marks;
     let names = |text: &str| !super::shift::qualified_refs(text, name).is_empty();
     let mut parts = Vec::new();
@@ -643,26 +648,38 @@ fn sheet_reference_kinds(
             parts.push(text);
         }
     }
-    let mut kinds = Vec::new();
-    if parts.iter().any(|xml| {
-        super::shift::cell_formulas(xml)
-            .iter()
-            .any(|f| names(&f.text))
-    }) {
-        kinds.push(marks.get("edit_kind_formulas"));
+    let mut kinds: Vec<String> = Vec::new();
+    // How many formulas still name the sheet, which is the number the answer states: the kinds say
+    // what was left behind and the count says how much.
+    let formulas = parts
+        .iter()
+        .map(|xml| {
+            super::shift::cell_formulas(xml)
+                .iter()
+                .filter(|formula| names(&formula.text))
+                .count()
+        })
+        .sum::<usize>();
+    if formulas > 0 {
+        let count = u64::try_from(formulas).unwrap_or(u64::MAX);
+        let phrase = if formulas == 1 { "formula" } else { "formulas" };
+        kinds.push(marks.format(
+            "edit_kind_formulas",
+            &[("count", &count.to_string()), ("phrase", phrase)],
+        ));
     }
     if parts.iter().any(|xml| {
         super::shift::rule_formulas(xml)
             .iter()
             .any(|text| names(text))
     }) {
-        kinds.push(marks.get("edit_kind_rule_formulas"));
+        kinds.push(marks.get("edit_kind_rule_formulas").to_owned());
     }
     if super::shift::defined_name_texts(workbook)
         .iter()
         .any(|text| names(text))
     {
-        kinds.push(marks.get("edit_kind_defined_names"));
+        kinds.push(marks.get("edit_kind_defined_names").to_owned());
     }
     let charts: Vec<String> = editor
         .part_names()
@@ -673,7 +690,7 @@ fn sheet_reference_kinds(
         if let Some(text) = editor.read(&chart)?
             && chart_formulas(&text).iter().any(|formula| names(formula))
         {
-            kinds.push(marks.get("edit_kind_chart_series"));
+            kinds.push(marks.get("edit_kind_chart_series").to_owned());
             break;
         }
     }
@@ -681,7 +698,7 @@ fn sheet_reference_kinds(
         .iter()
         .any(|xml| hyperlink_locations(xml).iter().any(|target| names(target)))
     {
-        kinds.push(marks.get("edit_kind_links"));
+        kinds.push(marks.get("edit_kind_links").to_owned());
     }
     Ok(kinds)
 }
@@ -848,9 +865,26 @@ mod tests {
         let kinds =
             sheet_reference_kinds(&mut editor, "Data", &list.sheets, &workbook).expect("the kinds");
         assert!(
-            kinds.contains(&vocabulary().marks.get("edit_kind_defined_names")),
+            kinds.contains(&vocabulary().marks.get("edit_kind_defined_names").to_owned()),
             "the workbook's own defined names spell the sheet: {kinds:?}"
         );
+    }
+
+    /// A hyperlink's location and a chart's series formula are taken as a reader sees them — the
+    /// part's entities and the format's escape both undone — so a sheet whose name spells either is
+    /// found in both.
+    #[test]
+    fn a_link_and_a_chart_formula_are_taken_as_a_reader_sees_them() {
+        let sheet =
+            r#"<hyperlinks><hyperlink ref="A1" location="&apos;a&amp;b&apos;!B2"/></hyperlinks>"#;
+        assert_eq!(hyperlink_locations(sheet), ["'a&b'!B2"]);
+        let sheet =
+            r#"<hyperlinks><hyperlink ref="A1" location="a_x005F_x0001_b!B2"/></hyperlinks>"#;
+        assert_eq!(hyperlink_locations(sheet), ["a_x0001_b!B2"]);
+        let chart = r"<c:ser><c:f>&apos;D&amp;ta&apos;!$B$1</c:f></c:ser>";
+        assert_eq!(chart_formulas(chart), ["'D&ta'!$B$1"]);
+        let chart = r"<c:ser><c:f>a_x005F_x0001_b!$B$1</c:f></c:ser>";
+        assert_eq!(chart_formulas(chart), ["a_x0001_b!$B$1"]);
     }
 
     #[test]

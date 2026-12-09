@@ -7,10 +7,13 @@
 //!
 //! - **A value is shown the way Excel shows it, or not at all.** A cell's number format
 //!   decides what is printed ([`numfmt`]); a format this reader cannot read, reproduce or
-//!   display prints the stored value under its stored-value mark
-//!   ([`mark`](crate::support::mark) `number_stored_mark`) — a raw number is never
-//!   passed off as the display, and a wrong one is never invented. The one exception, stated
-//!   rather than marked: a `t="d"` cell holds ISO text and is shown as the workbook wrote it.
+//!   display prints the value it has under a mark rather than passing a raw number off as the
+//!   display — the file's own stored text under the stored-value mark
+//!   ([`mark`](crate::support::mark) `number_stored_mark`), or a value the engine computed
+//!   under the computed-stored mark (`number_computed_mark`), so the reading never claims the
+//!   file stored a number the engine computed — and a wrong one is never invented. The one
+//!   exception, stated rather than marked: a `t="d"` cell holds ISO text and is shown as the
+//!   workbook wrote it.
 //! - **A part the package left incomplete is never passed off as a whole one.** A cut
 //!   workbook part still yields the sheets and names it got to ([`xlsx_note_cut`]); a cut
 //!   sheet, styles or comments part is declined whole; a cut string table leaves its
@@ -19,19 +22,30 @@
 //! - **Structure is marked, never silently dropped**, by range rather than by cell. The merge
 //!   and link lists are swept down the sheet's rows ([`RowSweep`]), and the tests are bounded
 //!   by [`max_range_probes`], past which the rest of the marks are reported, not worked through.
+//! - **A formula is computed, and the file's own value is named where it differs.** The formula
+//!   engine reads the same package and computes each formula cell; the cell's line carries the
+//!   value it computed beside the formula, and the value the file states when the two differ. A
+//!   formula the engine could not compute keeps the value the file stores — marked as the file's
+//!   own — and names the reason it has none. What the engine computes, what it refuses and why is
+//!   `crate::formula`'s rule, stated there and not here.
 //! - **The notation the model reads is documented in the caller's description** — a mark this
 //!   module adds belongs there too.
 
 use super::chart;
 use super::{
-    Family, Part, Relationship, ZipEntry, append_entity, flatten, numfmt, read_relationships,
+    Family, Part, Relationship, ZipEntry, append_entity, flatten, read_relationships,
     read_zip_entry, relationship_targets, resolve_part, scan_names, unopened_parts, unreadable,
     write_media_parts,
 };
+use crate::numfmt;
 use crate::reading::output::{column_letters, note, sheet_header, text_block, text_lines};
 use crate::reading::{DocOutcome, SkippedImages, ensure_out_dir};
-use crate::support::{attr, column_index, mark, one_line, part_directory, rel_id, rels_part_for};
+use crate::support::{
+    attr, column_index, mark, one_line, part_directory, printed_x_string, rel_id, rels_part_for,
+    unescaped_x_string,
+};
 use crate::unshown::{Unshown, UnshownKind};
+use crate::{formula, number};
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
 use std::cmp::Reverse;
@@ -66,9 +80,15 @@ const CHART_SHEET_REL: &str = "/chartsheet";
 /// Extract sheet text and embedded images from an `.xlsx`/`.xlsm` package: every sheet in
 /// workbook order as `Sheet "<name>":` plus one indented line per valued cell, with hidden
 /// geometry, merged ranges and hyperlinks marked, comments and defined names following, and a
-/// sheet whose part is missing costing only itself and a note.
+/// sheet whose part is missing costing only itself and a note. A formula cell carries the value
+/// `formula` computed for it beside its formula text, and the value the file states where the two
+/// differ.
 #[must_use]
-pub(crate) fn convert_xlsx(bytes: &[u8], out_dir: &Path) -> DocOutcome {
+pub(crate) fn convert_xlsx(
+    bytes: &[u8],
+    out_dir: &Path,
+    formula: &crate::FormulaInput,
+) -> DocOutcome {
     let Ok(mut archive) = ZipArchive::new(Cursor::new(bytes)) else {
         return unreadable(Family::Xlsx);
     };
@@ -105,6 +125,11 @@ pub(crate) fn convert_xlsx(bytes: &[u8], out_dir: &Path) -> DocOutcome {
     } else if workbook.sheets.is_empty() {
         notes.push(mark("xlsx_note_no_sheets").to_owned());
     }
+    // The formulas are computed once, over the package this reader already holds: a cell's line
+    // shows the value the engine computed beside the formula, and the file's own value where the
+    // two differ.
+    let computed = formula::compute(&mut formula::ZipPackage(&mut archive), formula);
+    notes.extend(computed.notes());
     let persons = read_persons(&mut archive, &rels);
     let styles = read_styles(&mut archive, &rels, &mut notes);
     let mut unshown = Unshown::default();
@@ -128,6 +153,7 @@ pub(crate) fn convert_xlsx(bytes: &[u8], out_dir: &Path) -> DocOutcome {
         &workbook,
         &rels,
         &book,
+        &computed,
         &persons,
         &mut notes,
         &mut unshown,
@@ -172,6 +198,7 @@ fn sheet_blocks<R: Read + Seek>(
     workbook: &Workbook,
     rels: &[Relationship],
     book: &Book<'_>,
+    computed: &formula::Computed,
     persons: &HashMap<String, String>,
     notes: &mut Vec<String>,
     unshown: &mut Unshown,
@@ -182,11 +209,11 @@ fn sheet_blocks<R: Read + Seek>(
     let mut chart_sheets: HashSet<String> = HashSet::new();
     let mut described = HashSet::new();
     for (index, entry) in workbook.sheets.iter().enumerate() {
-        let name = entry.name.as_str();
+        let name = entry.shown();
         let (part, is_chart_sheet) = resolve_sheet(rels, entry, index);
         // The sheet's own relationships name its comments and hyperlink targets, the latter
         // resolving through the shared id -> target map.
-        let sheet_rels = sheet_relationships(archive, &part, name, notes);
+        let sheet_rels = sheet_relationships(archive, &part, &name, notes);
         let charts_here = sheet_charts(archive, &part, &sheet_rels);
         let (mut chart_lines, chart_described) = chart::lines(charts, &charts_here);
         // A chart sheet's chart belongs to the sheet, so the census leaves it out; the
@@ -208,14 +235,14 @@ fn sheet_blocks<R: Read + Seek>(
         // sheet, whose tab is known without its part and had no cells to read.
         let rows = read_zip_entry(archive, &part)
             .bytes()
-            .and_then(|xml| sheet_rows(&xml, *book, &link_targets));
+            .and_then(|xml| sheet_rows(&xml, *book, &link_targets, computed.sheet(&entry.name)));
         match rows {
             Some(read) => {
                 lost += read.lost_strings;
-                sheet_losses(name, &read, notes);
+                sheet_losses(&name, &read, notes);
                 let mut lines = read.lines;
-                let comments = cell_comments(archive, &sheet_rels, name, persons, notes);
-                lines.extend(comment_lines(comments, name, notes));
+                let comments = cell_comments(archive, &sheet_rels, &name, persons, notes);
+                lines.extend(comment_lines(comments, &name, notes));
                 lines.extend(chart_lines);
                 // A chart is no longer a loss only where its content was printed:
                 // a sheet whose own block is not delivered marks nothing.
@@ -226,7 +253,7 @@ fn sheet_blocks<R: Read + Seek>(
                 described.extend(chart_described);
                 blocks.push(sheet_block(entry, &chart_lines));
             }
-            None => notes.push(note("note_xlsx_sheet_unreadable", &[("name", name)])),
+            None => notes.push(note("note_xlsx_sheet_unreadable", &[("name", &name)])),
         }
     }
     (blocks, lost, chart_sheets, described)
@@ -237,7 +264,7 @@ fn sheet_blocks<R: Read + Seek>(
 /// always has its own line, so its tab is never read as a sheet that held nothing.
 fn sheet_block(entry: &SheetEntry, lines: &[String]) -> String {
     text_block(
-        &sheet_header(&entry.name, entry.state.as_deref()),
+        &sheet_header(&entry.shown(), entry.state.as_deref()),
         mark("xlsx_no_values"),
         lines,
     )
@@ -319,13 +346,20 @@ struct Workbook {
 
 /// One `<sheet>` entry of the workbook.
 struct SheetEntry {
-    /// The sheet's name, one line by construction ([`one_line`]): it reaches the sheet header,
-    /// the notes naming the sheet and the defined-names block, each a line of its own.
+    /// The sheet's name, decoded ([`unescaped_x_string`]): a sheet is looked up by this spelling,
+    /// and printed through [`SheetEntry::shown`].
     name: String,
     /// The relationship id naming the sheet's part.
     id: String,
     /// The visibility state the header marks.
     state: Option<String>,
+}
+
+impl SheetEntry {
+    /// The sheet's name as a mark prints it: its decoded spelling folded to one line.
+    fn shown(&self) -> String {
+        one_line(self.name.clone())
+    }
 }
 
 /// The workbook part, or `None` when it carries no workbook element (an empty entry, an error
@@ -395,7 +429,7 @@ fn workbook(xml: &[u8]) -> Option<Workbook> {
                 if event.local_name().as_ref() == b"definedName"
                     && let Some(mut name) = current.take()
                 {
-                    name.text = one_line(text.trim().to_owned());
+                    name.text = printed_x_string(text.trim());
                     names.push(name);
                 }
             }
@@ -421,7 +455,7 @@ fn workbook(xml: &[u8]) -> Option<Workbook> {
 /// part, and the state it marks.
 fn sheet_entry(event: &BytesStart<'_>) -> SheetEntry {
     SheetEntry {
-        name: one_line(attr(event, b"name").unwrap_or_default()),
+        name: unescaped_x_string(&attr(event, b"name").unwrap_or_default()).into_owned(),
         id: rel_id(event).unwrap_or_default(),
         state: attr(event, b"state"),
     }
@@ -444,13 +478,14 @@ struct DefinedName {
 /// One `<definedName .../>` as a name, or `None` when it carries no `name` or is a service name
 /// Excel writes for itself (`_xlnm.…`: print areas, `_FilterDatabase`, …) and never shows.
 fn defined_name(event: &BytesStart<'_>) -> Option<DefinedName> {
-    let name = attr(event, b"name")?;
+    let stated = attr(event, b"name")?;
+    let name = unescaped_x_string(&stated);
     if name.to_ascii_lowercase().starts_with("_xlnm.") {
         return None;
     }
     Some(DefinedName {
         local_sheet: attr(event, b"localSheetId").and_then(|id| id.trim().parse().ok()),
-        name: one_line(name),
+        name: one_line(name.into_owned()),
         text: String::new(),
     })
 }
@@ -470,7 +505,7 @@ fn defined_name_lines(names: &[DefinedName], sheets: &[SheetEntry]) -> Vec<Strin
                     "xlsx_defined_name_local",
                     &[
                         ("name", &name.name),
-                        ("sheet", &sheet.name),
+                        ("sheet", &sheet.shown()),
                         ("ref", &name.text),
                     ],
                 ),
@@ -484,28 +519,34 @@ fn defined_name_lines(names: &[DefinedName], sheets: &[SheetEntry]) -> Vec<Strin
 }
 
 /// Read `xl/sharedStrings.xml` into the strings a `t="s"` cell indexes: each `<si>` is the
-/// concatenation of its `<t>` texts, rich-text runs included.
+/// concatenation of its `<t>` texts, rich-text runs included and a phonetic run — a reading of
+/// the cell, drawn above it rather than being part of its text — left out.
 fn shared_strings(xml: &[u8]) -> Vec<String> {
     let mut reader = Reader::from_reader(xml);
     let mut buffer = Vec::new();
     let mut strings = Vec::new();
     let mut current = String::new();
+    let mut phonetic = 0usize;
     let mut in_text = false;
     loop {
         match reader.read_event_into(&mut buffer) {
             Ok(Event::Start(event)) => match event.local_name().as_ref() {
                 b"si" => current.clear(),
+                b"rPh" => phonetic += 1,
                 b"t" => in_text = true,
                 _ => {}
             },
-            Ok(Event::Text(event)) if in_text => {
+            Ok(Event::Text(event)) if in_text && phonetic == 0 => {
                 if let Ok(chunk) = event.xml10_content() {
                     current.push_str(&chunk);
                 }
             }
-            Ok(Event::GeneralRef(event)) if in_text => append_entity(&mut current, &event),
+            Ok(Event::GeneralRef(event)) if in_text && phonetic == 0 => {
+                append_entity(&mut current, &event);
+            }
             Ok(Event::End(event)) => match event.local_name().as_ref() {
                 b"t" => in_text = false,
+                b"rPh" => phonetic = phonetic.saturating_sub(1),
                 b"si" => strings.push(std::mem::take(&mut current)),
                 _ => {}
             },
@@ -528,11 +569,12 @@ struct Styles {
     /// Declared `numFmt` code by id.
     num_fmts: HashMap<u32, String>,
     /// The `numFmtId` of each `cellXfs` entry, in order: a cell's `s` indexes this, and `None`
-    /// is an entry this reader could not read — the cell then shows its stored value, marked.
+    /// is an entry this reader could not read — the value the cell has is then shown under a
+    /// mark rather than as a display.
     cell_xfs: Vec<Option<u32>>,
     /// Whether the workbook's formats were there to read and no table came back: the part is
     /// missing, will not parse, or declares a format but no cell format to name it from. Every
-    /// cell then shows its stored text marked, not one of a workbook declaring no format.
+    /// cell then shows the value it has under a mark, not one of a workbook declaring no format.
     lost: bool,
 }
 
@@ -666,7 +708,7 @@ fn add_num_fmt(event: &BytesStart<'_>, formats: &mut HashMap<u32, String>) {
         return;
     };
     if let Ok(id) = id.trim().parse() {
-        formats.insert(id, code);
+        formats.insert(id, unescaped_x_string(&code).into_owned());
     }
 }
 
@@ -812,18 +854,19 @@ fn read_persons<R: Read + Seek>(
         .collect()
 }
 
-/// One `<person id displayName/>` entry, or `None` when either attribute is
-/// absent. The display name is one line by construction ([`one_line`]): it stands
-/// inside a comment's line, so a break in it must not become a line there.
+/// One `<person id displayName/>` entry, or `None` when either attribute is absent. The display name
+/// is kept as the part states it: [`Comment::new`] undoes the format's escape and folds it to the
+/// one line a comment's line carries.
 fn person_entry(event: &BytesStart<'_>) -> Option<(String, String)> {
     let id = attr(event, b"id")?;
-    let name = one_line(attr(event, b"displayName")?);
+    let name = attr(event, b"displayName")?;
     Some((id, name))
 }
 
-/// One cell comment: the cell it is attached to, its author and its text as the part wrote it.
-/// The text keeps its lines — a threaded discussion's legacy stub leads each entry with a line,
-/// which is what tells it from a comment written by a person — and its shown line collapses them.
+/// One cell comment: the cell it is attached to, its author and its text, both with the part's
+/// escapes undone. The text keeps its lines — a threaded discussion's legacy stub leads each entry
+/// with a line, which is what tells it from a comment written by a person — and its shown line
+/// collapses them.
 struct Comment {
     reference: String,
     author: Author,
@@ -842,7 +885,9 @@ enum Author {
 
 impl Comment {
     /// The comment, or `None` when its text is blank once whitespace is collapsed
-    /// — a comment that shows nothing is not worth a line of its own.
+    /// — a comment that shows nothing is not worth a line of its own. Its text and the author's
+    /// name are read with the part's escapes undone, and the author is made one line here, since it
+    /// stands inside the comment's own line.
     fn new(reference: String, author: Author, text: &str) -> Option<Self> {
         if flatten(text).is_empty() {
             return None;
@@ -851,9 +896,10 @@ impl Comment {
             reference,
             author: match author {
                 Author::Named(name) if name.is_empty() => Author::None,
+                Author::Named(name) => Author::Named(printed_x_string(&name)),
                 author => author,
             },
-            text: text.to_owned(),
+            text: unescaped_x_string(text).into_owned(),
         })
     }
 
@@ -941,8 +987,9 @@ fn legacy_comments(xml: &[u8]) -> Option<Vec<Comment>> {
             Event::End(event) => match event.local_name().as_ref() {
                 b"author" => {
                     in_author = false;
-                    // The author is one line ([`one_line`]): it stands inside the comment's line.
-                    authors.push(one_line(std::mem::take(&mut author_text)));
+                    // Kept as the part states it: [`Comment::new`] undoes the escape and folds the
+                    // name to the one line the comment's line carries.
+                    authors.push(std::mem::take(&mut author_text));
                 }
                 b"text" => in_text = false,
                 b"comment" => {
@@ -1232,6 +1279,7 @@ fn sheet_rows(
     xml: &[u8],
     book: Book<'_>,
     link_targets: &HashMap<String, String>,
+    computed: Option<&formula::SheetComputed>,
 ) -> Option<SheetRead> {
     let mut part = Part::new(xml);
     let mut reader = Reader::from_reader(xml);
@@ -1244,6 +1292,8 @@ fn sheet_rows(
     let mut cell: Option<Cell> = None;
     let mut shared_formulas: HashMap<String, String> = HashMap::new();
     let (mut in_value, mut in_text, mut in_formula) = (false, false, false);
+    // A phonetic run inside an inline string is a reading of the cell, not its text.
+    let mut phonetic = 0usize;
     let (mut in_cols, mut in_merges, mut in_hyperlinks) = (false, false, false);
     let mut hidden_rows = BTreeSet::new();
     let mut column_ranges: Vec<ColumnRange> = Vec::new();
@@ -1305,6 +1355,7 @@ fn sheet_rows(
                 }
                 b"v" => in_value = true,
                 b"t" => in_text = true,
+                b"rPh" => phonetic += 1,
                 b"f" => {
                     in_formula = true;
                     if let Some(cell) = &mut cell {
@@ -1355,7 +1406,7 @@ fn sheet_rows(
                 {
                     if in_formula {
                         cell.formula.push_str(&chunk);
-                    } else if in_value || in_text {
+                    } else if (in_value || in_text) && phonetic == 0 {
                         cell.value.push_str(&chunk);
                     }
                 }
@@ -1364,7 +1415,7 @@ fn sheet_rows(
                 if let Some(cell) = &mut cell {
                     if in_formula {
                         append_entity(&mut cell.formula, &event);
-                    } else if in_value || in_text {
+                    } else if (in_value || in_text) && phonetic == 0 {
                         append_entity(&mut cell.value, &event);
                     }
                 }
@@ -1375,6 +1426,7 @@ fn sheet_rows(
                 b"hyperlinks" => in_hyperlinks = false,
                 b"v" => in_value = false,
                 b"t" => in_text = false,
+                b"rPh" => phonetic = phonetic.saturating_sub(1),
                 b"f" => {
                     in_formula = false;
                     if let Some(cell) = &mut cell {
@@ -1383,7 +1435,7 @@ fn sheet_rows(
                 }
                 b"c" => {
                     if let Some(mut cell) = cell.take() {
-                        let line = cell.line(book);
+                        let line = cell.line(book, computed);
                         if cell.shared_lost {
                             lost += 1;
                         }
@@ -1443,11 +1495,6 @@ fn row_default_style(event: &BytesStart<'_>) -> Option<Style> {
     })
 }
 
-/// The last column Excel can hold: XFD is the 16384th column. A `<col>`
-/// element's declared range is document-controlled, so it is clamped to the
-/// grid Excel itself has.
-const MAX_COLUMNS: u32 = 16_384;
-
 /// Where a cell's number format comes from.
 #[derive(Clone, Copy, Default)]
 enum Style {
@@ -1455,7 +1502,8 @@ enum Style {
     /// row or its column gives it.
     Index(usize),
     /// The cell, its row or its column names a style this reader cannot read: no table holds an
-    /// entry at it, so the cell's stored text is marked rather than shown as the schema default.
+    /// entry at it, so the value the cell has is shown under a mark rather than as the schema
+    /// default.
     Unread,
     /// The cell names no style of its own and neither its row nor its column gives
     /// it one.
@@ -1499,7 +1547,7 @@ fn collect_columns(
     }
     let Some(min) = attr(event, b"min")
         .and_then(|value| value.trim().parse::<u32>().ok())
-        .filter(|min| (1..=MAX_COLUMNS).contains(min))
+        .filter(|min| (1..=crate::support::GRID_COLUMNS).contains(min))
     else {
         *lost += 1;
         return;
@@ -1508,7 +1556,7 @@ fn collect_columns(
         None => min,
         Some(value) => {
             if let Ok(max) = value.trim().parse::<u32>() {
-                max.clamp(min, MAX_COLUMNS)
+                max.clamp(min, crate::support::GRID_COLUMNS)
             } else {
                 // `min` is placeable, so that column is hidden or styled; only the range's end,
                 // and the columns it would have covered beyond `min`, is left out.
@@ -1535,9 +1583,9 @@ fn resolve_columns(ranges: &[ColumnRange]) -> Columns {
         return Columns::default();
     }
     let mut hidden = BTreeSet::new();
-    let mut styles = vec![None; MAX_COLUMNS as usize];
-    let mut unhidden: BTreeSet<u32> = (1..=MAX_COLUMNS).collect();
-    let mut unstyled: BTreeSet<u32> = (1..=MAX_COLUMNS).collect();
+    let mut styles = vec![None; crate::support::GRID_COLUMNS as usize];
+    let mut unhidden: BTreeSet<u32> = (1..=crate::support::GRID_COLUMNS).collect();
+    let mut unstyled: BTreeSet<u32> = (1..=crate::support::GRID_COLUMNS).collect();
     // The columns of `range` not settled yet, taken out of `open`: a column is
     // looked at once however many elements name it.
     let settle = |open: &mut BTreeSet<u32>, range: &ColumnRange| {
@@ -1675,9 +1723,10 @@ struct Merge {
     reference: String,
 }
 
-/// One `<hyperlink>`: the rectangle it covers, the ref and display text as the workbook wrote
-/// them, and the raw target — a URL or a file path, never a package part, kept verbatim.
-/// Display and target are one line ([`one_line`]), since they stand inside the cell's line.
+/// One `<hyperlink>`: the rectangle it covers, its ref and its display text and target with the
+/// part's escapes undone — a target is a URL or a file path, never a package part, kept verbatim
+/// otherwise. Display and target are one line ([`one_line`]), since they stand inside the cell's
+/// line.
 struct Link {
     rect: Rect,
     reference: String,
@@ -1693,12 +1742,12 @@ impl Link {
         let rect = Rect::parse(&reference)?;
         let target = match rel_id(event) {
             Some(id) => one_line(targets.get(&id)?.clone()),
-            None => one_line(attr(event, b"location")?),
+            None => printed_x_string(&attr(event, b"location")?),
         };
         Some(Self {
             rect,
             reference,
-            display: attr(event, b"display").map(one_line),
+            display: attr(event, b"display").map(|display| printed_x_string(&display)),
             target,
         })
     }
@@ -1708,10 +1757,21 @@ impl Link {
 struct Shown {
     /// The text the cell's line carries: always one line ([`one_line`]).
     text: String,
-    /// Whether `text` is the value as the cell stores it rather than a display of
-    /// it, which is what makes the line carry the stored-value mark
+    /// How `text` stands to the value, which is the mark its line carries.
+    kind: Mark,
+}
+
+/// How a [`Shown`]'s text stands to the value it shows.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mark {
+    /// The text is a display of the value, under no mark.
+    Displayed,
+    /// The text is the value as the file stores it
     /// ([`mark`](crate::support::mark) `number_stored_mark`).
-    stored: bool,
+    Stored,
+    /// The text is the engine's own display of a computed number whose cell format this reader
+    /// cannot reproduce (`number_computed_mark`).
+    ComputedStored,
 }
 
 impl Shown {
@@ -1720,23 +1780,37 @@ impl Shown {
     fn displayed(text: String) -> Self {
         Self {
             text: one_line(text),
-            stored: false,
+            kind: Mark::Displayed,
         }
     }
 
-    /// The value as the cell stores it, under the stored-value mark.
+    /// The value as the file states it, its escape undone, under the stored-value mark.
     fn stored(text: String) -> Self {
         Self {
             text: one_line(text),
-            stored: true,
+            kind: Mark::Stored,
         }
     }
 
+    /// The engine's own display of a computed number, under the computed-stored mark: the file
+    /// states no text for it, so the line must not say it did.
+    fn computed_stored(text: String) -> Self {
+        Self {
+            text: one_line(text),
+            kind: Mark::ComputedStored,
+        }
+    }
+
+    /// Whether `text` is the value as the file stores it.
+    fn is_stored(&self) -> bool {
+        self.kind == Mark::Stored
+    }
+
     fn mark(&self) -> &'static str {
-        if self.stored {
-            mark("number_stored_mark")
-        } else {
-            ""
+        match self.kind {
+            Mark::Displayed => "",
+            Mark::Stored => mark("number_stored_mark"),
+            Mark::ComputedStored => mark("number_computed_mark"),
         }
     }
 }
@@ -1758,23 +1832,32 @@ struct CellLine {
     /// The cell address, from `r` or synthesised from its row and column.
     reference: String,
     held: Held,
+    /// The marks the formula half adds after the value and the formula: what it computed, what
+    /// the file states instead, why it computed nothing, the range an array spills into and the
+    /// range the file declares for it.
+    marks: String,
     /// The address's `(column, row)`, or `None` when it is not one.
     position: Option<(u32, u32)>,
 }
 
 impl CellLine {
     /// The line before its range and link marks: the address, the value as shown when the cell
-    /// holds one (with its stored mark), and the formula when it holds one.
+    /// holds one (with its mark), the formula when it holds one, and the marks the formula
+    /// half adds.
     fn text(&self) -> String {
-        match &self.held {
-            Held::Value(shown) if shown.stored => note(
+        let mut text = match &self.held {
+            Held::Value(shown) if shown.is_stored() => note(
                 "xlsx_cell_stored",
                 &[("ref", &self.reference), ("value", &shown.text)],
             ),
-            Held::Value(shown) => note(
-                "xlsx_cell",
-                &[("ref", &self.reference), ("value", &shown.text)],
-            ),
+            Held::Value(shown) => {
+                let mut line = note(
+                    "xlsx_cell",
+                    &[("ref", &self.reference), ("value", &shown.text)],
+                );
+                line.push_str(shown.mark());
+                line
+            }
             Held::ValueAndFormula(shown, formula) => {
                 let mut line = note(
                     "xlsx_cell_formula",
@@ -1791,7 +1874,9 @@ impl CellLine {
                 "xlsx_cell_formula_only",
                 &[("ref", &self.reference), ("formula", formula)],
             ),
-        }
+        };
+        text.push_str(&self.marks);
+        text
     }
 
     /// The value the cell shows, when it holds one.
@@ -2115,7 +2200,7 @@ impl Cell {
         let reference = cell_reference(event, row, next_column);
         let style = match attr(event, b"s") {
             // A cell naming a style this reader cannot read is not one of an
-            // unformatted cell: its stored text is shown marked as stored rather
+            // unformatted cell: the value it has is shown under a mark rather
             // than passed off as the display, and the cell takes no row or column
             // style either.
             Some(style) => style.trim().parse().map_or(Style::Unread, Style::Index),
@@ -2168,14 +2253,46 @@ impl Cell {
         }
     }
 
-    /// What the cell holds. `None` when it holds neither a value nor a formula.
-    fn line(&mut self, book: Book<'_>) -> Option<CellLine> {
-        let shown = self.value(book);
-        // The formula is the workbook's own text like a value, and it is printed on
-        // the cell's line, so it is one line too ([`one_line`]).
-        let formula = self
-            .has_formula
-            .then(|| one_line(self.formula.trim().to_owned()));
+    /// What the cell holds. `None` when it holds neither a value nor a formula. `sheet` is the
+    /// formula half's answer for this sheet, whose cell for this address is what the line shows.
+    fn line(&mut self, book: Book<'_>, sheet: Option<&formula::SheetComputed>) -> Option<CellLine> {
+        let position = cell_position(&self.reference);
+        // The model addresses a cell by a 1-based column, the address by a 0-based one.
+        let held = sheet.zip(position).and_then(|(sheet, (column, row))| {
+            let column = column.checked_add(1)?;
+            Some((sheet.cell(column, row)?, sheet.spill(column, row)))
+        });
+        let (computed, spill) = held.map_or((None, None), |(cell, spill)| (Some(cell), spill));
+        let (shown, marks) = match computed.and_then(|cell| self.computed(cell, spill, book)) {
+            Some(parts) => parts,
+            None => (self.value(book), String::new()),
+        };
+        // The formula half reads a shared formula's follower into the text it stands for, so its
+        // own text is the one printed; the part's text stands where the engine holds none. Either
+        // way it is the workbook's own text like a value, and it is printed on the cell's line, so
+        // it is one line too ([`one_line`]).
+        // A data table's cells state no formula text of their own — the table's formula is the cell
+        // beside it, and Excel writes `<f t="dataTable"/>` on every cell the table fills — so the
+        // line names the table rather than printing an empty `(=)`.
+        let mut marks = marks;
+        let formula = if computed.is_some_and(|cell| cell.data_table) {
+            marks.push_str(mark("xlsx_cell_data_table"));
+            None
+        } else if computed.is_some_and(|cell| cell.formula.is_none()) {
+            // The model holds this cell with no formula of its own: a spill's target, a data table's
+            // body, a cell of an array's rectangle, or a plain value. The `<f>` the part states on
+            // it, where it states one, is the array's or the table's declaration and not this
+            // cell's formula, so no line prints an empty `(=)`.
+            None
+        } else {
+            computed
+                .and_then(|cell| cell.formula.as_deref())
+                .map(|text| one_line(text.to_owned()))
+                .or_else(|| {
+                    self.has_formula
+                        .then(|| printed_x_string(self.formula.trim()))
+                })
+        };
         let held = match (shown, formula) {
             (Some(shown), Some(formula)) => Held::ValueAndFormula(shown, formula),
             (Some(shown), None) => Held::Value(shown),
@@ -2183,16 +2300,102 @@ impl Cell {
             (None, None) => return None,
         };
         Some(CellLine {
-            position: cell_position(&self.reference),
+            position,
             reference: std::mem::take(&mut self.reference),
             held,
+            marks,
         })
+    }
+
+    /// What the formula half makes of one cell: the value its line shows and the marks that
+    /// qualify it — what it computed, what the file states instead, why it computed nothing and,
+    /// for an array's anchor, the range it spills into and the range the file declares for it.
+    /// `None` for a cell the model holds as neither a formula nor a spill target, whose value the
+    /// part itself states.
+    fn computed(
+        &self,
+        cell: &formula::CellComputed,
+        spill: Option<&formula::Spill>,
+        book: Book<'_>,
+    ) -> Option<(Option<Shown>, String)> {
+        if cell.formula.is_none() && !cell.spill {
+            return None;
+        }
+        // The file's own value is shown from the text it states with the format's escape undone,
+        // the same reading the page and the computation take, so the three cannot disagree.
+        let stored = unescaped_x_string(self.value.trim());
+        let stated = cell
+            .stated
+            .as_ref()
+            .and_then(|value| self.computed_shown(value, Some(&stored), book));
+        let mut marks = String::new();
+        let Some(held) = cell.value.as_ref() else {
+            // The engine computed nothing: the value the file stores is what the cell shows, and
+            // the reason the engine has none follows it.
+            if stated.is_some() {
+                marks.push_str(mark("xlsx_cell_from_cache"));
+            }
+            if let Some(reason) = &cell.uncomputed {
+                marks.push_str(&note(
+                    "xlsx_formula_uncomputed",
+                    &[("reason", &reason.sentence())],
+                ));
+            }
+            marks.push_str(&spill_marks(spill));
+            return Some((stated, marks));
+        };
+        let value = formula::Spill::shown(spill, held).scalar();
+        let shown = self.computed_shown(value, None, book);
+        if shown.is_none() {
+            // A value that shows as nothing leaves the line its formula alone, and the mark says
+            // the computation produced nothing.
+            marks.push_str(mark("xlsx_cell_computed_nothing"));
+        } else if cell.stated.is_none() {
+            marks.push_str(mark("xlsx_cell_computed"));
+        }
+        // The file's own value is named only where the two exist and disagree, and a value that
+        // shows as nothing is named as the nothing the file states.
+        if let Some(stated_value) = &cell.stated
+            && !same_value(value, stated_value)
+        {
+            marks.push_str(&match &stated {
+                Some(shown) => note("xlsx_cell_states", &[("value", &shown.text)]),
+                None => mark("xlsx_cell_states_nothing").to_owned(),
+            });
+        }
+        marks.push_str(&spill_marks(spill));
+        Some((shown, marks))
+    }
+
+    /// A value from the formula half as this cell's own format shows it, or `None` when it shows
+    /// as nothing. `stored` is the text the file states for the cell, its escape undone, which a
+    /// number the file states falls back to when its format cannot be reproduced; a value the
+    /// engine computed passes `None`.
+    fn computed_shown(
+        &self,
+        value: &formula::Value,
+        stored: Option<&str>,
+        book: Book<'_>,
+    ) -> Option<Shown> {
+        let shown = match value {
+            // Every caller passes one value — the file's stated value, or the element the cell
+            // shows — so an array never arrives; the arm is what makes the match total.
+            formula::Value::Array(_) => return self.computed_shown(value.scalar(), stored, book),
+            formula::Value::Empty => return None,
+            formula::Value::Number(number) => self.number(*number, stored, book),
+            formula::Value::Text(text) => Shown::displayed(text.clone()),
+            formula::Value::Bool(true) => Shown::displayed(mark("xlsx_boolean_true").to_owned()),
+            formula::Value::Bool(false) => Shown::displayed(mark("xlsx_boolean_false").to_owned()),
+            formula::Value::Error(error) => Shown::displayed(error.literal().to_owned()),
+        };
+        (!shown.text.is_empty()).then_some(shown)
     }
 
     /// The cell's value as shown, resolved by the `t` attribute — `None` when it holds none, or
     /// one that shows as nothing. A shared-string or inline string keeps its spacing; every other
-    /// type is trimmed of the indentation a pretty-printed part puts inside `<v>`. A line break
-    /// in a value becomes one line (`\n`), so no value can stand where the reader's lines do.
+    /// type is trimmed of the indentation a pretty-printed part puts inside `<v>`. A text is read
+    /// with the format's own escape undone, and a line break in a value becomes one line (`\n`),
+    /// so no value can stand where the reader's lines do.
     fn value(&mut self, book: Book<'_>) -> Option<Shown> {
         let shown = match self.kind.as_deref() {
             // A `t="s"` cell holds an index into the table, so one it does not hold is text that
@@ -2210,35 +2413,63 @@ impl Cell {
                     self.shared_lost = true;
                     return None;
                 };
-                Shown::displayed(text.clone())
+                Shown::displayed(unescaped_x_string(text).into_owned())
             }
-            Some("b") => Shown::displayed(match self.value.trim() {
+            Some("b") => Shown::displayed(match unescaped_x_string(self.value.trim()).as_ref() {
                 "1" => mark("xlsx_boolean_true").to_owned(),
                 "0" => mark("xlsx_boolean_false").to_owned(),
                 other => other.to_owned(),
             }),
-            Some("inlineStr") => Shown::displayed(self.value.clone()),
+            Some("inlineStr") => Shown::displayed(unescaped_x_string(&self.value).into_owned()),
             // A numeric cell (`t` absent or `n`) is shown as its number format
-            // displays it.
-            None | Some("n") => self.number(book),
-            _ => Shown::displayed(self.value.trim().to_owned()),
+            // displays it; text that is not a number is shown as the text it states.
+            None | Some("n") => {
+                // The text is read with its escapes undone before it is parsed, so a stored
+                // `_x0031_` is the number one and the page reads it the same way.
+                let raw = unescaped_x_string(self.value.trim());
+                match raw.parse::<f64>() {
+                    Ok(value) => self.number(value, Some(raw.as_ref()), book),
+                    Err(_) => Shown::displayed(raw.into_owned()),
+                }
+            }
+            // Everything else — a `t="str"` cell's text, a `t="d"` cell's ISO date, and a `t="e"`
+            // cell, whose stored text is the error's literal — is shown as the text it states: an
+            // error is never run through a number format, and none of them is a number to mark.
+            _ => Shown::displayed(unescaped_x_string(self.value.trim()).into_owned()),
         };
         (!shown.text.is_empty()).then_some(shown)
     }
 
-    /// A numeric cell's value as shown, or its stored text under the stored-value mark
-    /// when no display of it was produced.
-    fn number(&self, book: Book<'_>) -> Shown {
-        let raw = self.value.trim().to_owned();
+    /// A number as the cell's own format shows it: the format's display, General's fifteen digits
+    /// where the format is General or none can be read, and — when a readable format cannot be
+    /// reproduced — the file's own stored text under the stored mark, or, for a value the engine
+    /// computed, General's display under the computed-stored mark.
+    fn number(&self, value: f64, stored: Option<&str>, book: Book<'_>) -> Shown {
+        let fallback = || match stored {
+            Some(text) => Shown::stored(text.to_owned()),
+            None => Shown::computed_stored(number::general(value)),
+        };
+        let Some((id, code)) = self.format(book) else {
+            return fallback();
+        };
+        match numfmt::general_or_display(value, id, code, book.date1904) {
+            Some(shown) => Shown::displayed(shown),
+            None => fallback(),
+        }
+    }
+
+    /// The number format this cell shows: the `numFmtId` its style resolves to and the code the
+    /// workbook declares for it, or `None` when the format is one this reader cannot read — the
+    /// value the cell has is then shown under a mark rather than as a display.
+    fn format<'b>(&self, book: Book<'b>) -> Option<(u32, Option<&'b str>)> {
         // `s` defaults to the first entry, so a cell naming none and one naming `0` are the
         // same cell to Excel.
-        let table = &book.styles.cell_xfs;
         let index = match self.style {
-            Style::Unread => return Shown::stored(raw),
+            Style::Unread => return None,
             Style::Index(index) => index,
             Style::None => 0,
         };
-        let id = match table.get(index) {
+        let id = match book.styles.cell_xfs.get(index) {
             // The schema's default entry 0 — which a cell naming no style also shows —
             // stands in for itself where the workbook declares no format at all, the one
             // way a table this reader did read comes back empty.
@@ -2246,20 +2477,46 @@ impl Cell {
             // Every other entry the table does not hold, and an entry whose own
             // declaration this reader could not read, is a display it cannot know: the
             // cell's stored text is marked rather than passed off as the display.
-            None | Some(None) => return Shown::stored(raw),
+            None | Some(None) => return None,
             Some(Some(id)) => *id,
         };
-        let code = book.styles.num_fmts.get(&id).map(String::as_str);
-        if numfmt::is_general(id, code) {
-            return Shown::displayed(raw);
+        Some((id, book.styles.num_fmts.get(&id).map(String::as_str)))
+    }
+}
+
+/// The marks an array's anchor carries: the range its result fills — only when it fills more than the
+/// anchor's own cell — and the range the file declares for it when that is not the same one, whether
+/// the file claims more cells than the result filled or the result fills past the file's claim.
+fn spill_marks(spill: Option<&formula::Spill>) -> String {
+    let Some(spill) = spill else {
+        return String::new();
+    };
+    let mut marks = String::new();
+    if spill.spills_beyond_the_anchor()
+        && let Some(range) = spill.range()
+    {
+        marks.push_str(&note("xlsx_formula_spills", &[("range", &range)]));
+    }
+    if let Some(declared) = spill.declared() {
+        marks.push_str(&note("xlsx_formula_declares", &[("range", &declared)]));
+    }
+    marks
+}
+
+/// Whether two values are the same as the cell displays them: numbers agree at fifteen
+/// significant digits ([`crate::number::same`]), text compares exactly — the file's stated text
+/// against the computed text is a display comparison, not a formula's case-insensitive one — and
+/// a logical value and an error compare as themselves.
+fn same_value(left: &formula::Value, right: &formula::Value) -> bool {
+    match (left.scalar(), right.scalar()) {
+        (formula::Value::Empty, formula::Value::Empty) => true,
+        (formula::Value::Number(left), formula::Value::Number(right)) => {
+            number::same(*left, *right)
         }
-        let Ok(value) = raw.parse::<f64>() else {
-            return Shown::displayed(raw);
-        };
-        match numfmt::display(value, id, code, book.date1904) {
-            Some(shown) => Shown::displayed(shown),
-            None => Shown::stored(raw),
-        }
+        (formula::Value::Text(left), formula::Value::Text(right)) => left == right,
+        (formula::Value::Bool(left), formula::Value::Bool(right)) => left == right,
+        (formula::Value::Error(left), formula::Value::Error(right)) => left == right,
+        _ => false,
     }
 }
 
@@ -2296,16 +2553,84 @@ mod tests {
             images,
             notes,
             ..
-        } = convert_xlsx(&bytes, dir.path())
+        } = convert_xlsx(&bytes, dir.path(), &crate::FormulaInput::default())
         else {
             panic!("expected Text outcome for a well-formed xlsx");
         };
         assert_eq!(
             text,
-            "Sheet \"Data\":\n  A1: hello\n  B1: 42\n  A2: =SUM(B1:B2)\n  B2: TRUE\n  A3: inline\n  B3: 7\n  C3: jog (=B1&1)\n  A4: rich text\n  A5: Жук\n  B5: Отчёт\n\nSheet \"More\": (no values)"
+            "Sheet \"Data\":\n  A1: hello\n  B1: 42\n  A2: 42 (=SUM(B1:B2)) (computed)\n  B2: TRUE\n  A3: inline\n  B3: 7\n  C3: 421 (=B1&1) (the file states jog)\n  A4: rich text\n  A5: Жук\n  B5: Отчёт\n\nSheet \"More\": (no values)"
         );
         assert!(images.is_empty(), "a workbook with no media writes none");
         assert!(notes.is_empty(), "nothing was skipped: {notes:?}");
+    }
+
+    /// A phonetic run is a reading of the cell, drawn above it rather than being part of its text,
+    /// so it must not join the string a `t="s"` cell shows.
+    #[test]
+    fn xlsx_leaves_a_phonetic_run_out_of_the_string() {
+        let strings = shared_strings(
+            br#"<sst><si><t>&#26481;&#20140;</t><rPh sb="0" eb="2"><t>&#12392;&#12358;&#12365;&#12359;&#12358;</t></rPh></si><si><rPh><t>kana</t></rPh><t>plain</t></si></sst>"#,
+        );
+        assert_eq!(strings, ["東京", "plain"]);
+    }
+
+    /// The same rule holds inside an inline string, which is the cell's own text rather than a
+    /// table's entry.
+    #[test]
+    fn xlsx_leaves_a_phonetic_run_out_of_an_inline_string() {
+        let bytes = zip_fixture(&[
+            ("xl/workbook.xml", WORKBOOK),
+            ("xl/_rels/workbook.xml.rels", WORKBOOK_RELS),
+            (
+                "xl/worksheets/sheet1.xml",
+                br#"<worksheet><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>&#26481;&#20140;</t><rPh sb="0" eb="2"><t>&#12392;&#12358;&#12365;&#12359;&#12358;</t></rPh></is></c></row></sheetData></worksheet>"#,
+            ),
+            (
+                "xl/worksheets/sheet2.xml",
+                b"<worksheet><sheetData/></worksheet>",
+            ),
+        ]);
+        let dir = tempfile::tempdir().expect("tempdir");
+        let DocOutcome::Text { text, .. } =
+            convert_xlsx(&bytes, dir.path(), &crate::FormulaInput::default())
+        else {
+            panic!("expected Text outcome for a well-formed xlsx");
+        };
+        assert_eq!(
+            text,
+            "Sheet \"Data\":\n  A1: 東京\n\nSheet \"More\": (no values)"
+        );
+    }
+
+    /// A stored value that shows as nothing is still a value the file states: a computed value that
+    /// differs from it names the nothing the file states, where a cell that states no value at all
+    /// is the one marked as computed.
+    #[test]
+    fn a_stated_value_that_shows_as_nothing_is_named_as_what_the_file_states() {
+        let bytes = zip_fixture(&[
+            ("xl/workbook.xml", WORKBOOK),
+            ("xl/_rels/workbook.xml.rels", WORKBOOK_RELS),
+            (
+                "xl/worksheets/sheet1.xml",
+                br#"<worksheet><sheetData><row r="1"><c r="A1" t="str"><f>1+1</f><v></v></c><c r="B1" t="str"><f>2+2</f><v>4</v></c><c r="C1"><f>3+3</f></c></row></sheetData></worksheet>"#,
+            ),
+            (
+                "xl/worksheets/sheet2.xml",
+                b"<worksheet><sheetData/></worksheet>",
+            ),
+        ]);
+        let dir = tempfile::tempdir().expect("tempdir");
+        let DocOutcome::Text { text, .. } =
+            convert_xlsx(&bytes, dir.path(), &crate::FormulaInput::default())
+        else {
+            panic!("expected Text outcome for a well-formed xlsx");
+        };
+        assert_eq!(
+            text,
+            "Sheet \"Data\":\n  A1: 2 (=1+1) (the file states nothing)\n  B1: 4 (=2+2) (the file states 4)\n  \
+             C1: 6 (=3+3) (computed)\n\nSheet \"More\": (no values)"
+        );
     }
 
     /// A workbook whose relationship list cannot be read still yields its sheets: the parts are
@@ -2324,7 +2649,9 @@ mod tests {
             ),
         ]);
         let dir = tempfile::tempdir().expect("tempdir");
-        let DocOutcome::Text { text, notes, .. } = convert_xlsx(&bytes, dir.path()) else {
+        let DocOutcome::Text { text, notes, .. } =
+            convert_xlsx(&bytes, dir.path(), &crate::FormulaInput::default())
+        else {
             panic!("expected Text outcome for a well-formed xlsx");
         };
         assert_eq!(text, "Sheet \"Data\":\n  A1: 1\n\nSheet \"More\":\n  B1: 2");
@@ -2336,6 +2663,10 @@ mod tests {
     /// cut relationships part the parts it would have named — each loss said, never passed off as
     /// a shorter workbook.
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one fixture asserting every part a cut package loses, in the order it loses them"
+    )]
     fn xlsx_reads_parts_the_package_left_missing_or_cut() {
         let data: &[u8] =
             br#"<worksheet><sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData></worksheet>"#;
@@ -2431,7 +2762,9 @@ mod tests {
         for (label, parts, expected_text, expected_notes) in cases {
             let bytes = zip_fixture(&parts);
             let dir = tempfile::tempdir().expect("tempdir");
-            let DocOutcome::Text { text, notes, .. } = convert_xlsx(&bytes, dir.path()) else {
+            let DocOutcome::Text { text, notes, .. } =
+                convert_xlsx(&bytes, dir.path(), &crate::FormulaInput::default())
+            else {
                 panic!("expected Text outcome for a readable workbook: {label}");
             };
             assert_eq!(text, expected_text, "{label}");
@@ -2509,14 +2842,16 @@ mod tests {
             let Some((expected_text, expected_notes)) = expected else {
                 assert!(
                     matches!(
-                        convert_xlsx(&bytes, dir.path()),
+                        convert_xlsx(&bytes, dir.path(), &crate::FormulaInput::default()),
                         DocOutcome::Unreadable { .. }
                     ),
                     "{label}"
                 );
                 continue;
             };
-            let DocOutcome::Text { text, notes, .. } = convert_xlsx(&bytes, dir.path()) else {
+            let DocOutcome::Text { text, notes, .. } =
+                convert_xlsx(&bytes, dir.path(), &crate::FormulaInput::default())
+            else {
                 panic!("expected Text outcome for a readable workbook: {label}");
             };
             assert_eq!(text, expected_text, "{label}");
@@ -2524,8 +2859,9 @@ mod tests {
         }
     }
 
-    /// Shared formulas: a definition teaches the references that come after it,
-    /// so a reference with no text of its own still reads back as its formula.
+    /// Shared formulas: a definition teaches the references that come after it, so a reference
+    /// with no text of its own still reads back as its formula — translated to the cell it stands
+    /// in, as the formula engine reads it.
     #[test]
     fn xlsx_resolves_shared_formulas() {
         let bytes = zip_fixture(&[
@@ -2543,10 +2879,15 @@ mod tests {
             ),
         ]);
         let dir = tempfile::tempdir().expect("tempdir");
-        let DocOutcome::Text { text, .. } = convert_xlsx(&bytes, dir.path()) else {
+        let DocOutcome::Text { text, .. } =
+            convert_xlsx(&bytes, dir.path(), &crate::FormulaInput::default())
+        else {
             panic!("expected Text outcome for a well-formed xlsx");
         };
-        assert_eq!(text, "Sheet \"S\":\n  A1: 2 (=B1*2)\n  A2: 4 (=B1*2)");
+        assert_eq!(
+            text,
+            "Sheet \"S\":\n  A1: 0 (=B1*2) (the file states 2)\n  A2: 0 (=B2*2) (the file states 4)"
+        );
     }
 
     /// Media and charts are reported the same way the Word path reports its
@@ -2578,7 +2919,7 @@ mod tests {
             notes,
             unshown,
             ..
-        } = convert_xlsx(&bytes, dir.path())
+        } = convert_xlsx(&bytes, dir.path(), &crate::FormulaInput::default())
         else {
             panic!("expected Text outcome for a well-formed xlsx");
         };
@@ -2670,7 +3011,7 @@ mod tests {
                 notes,
                 unshown,
                 ..
-            } = convert_xlsx(&bytes, dir.path())
+            } = convert_xlsx(&bytes, dir.path(), &crate::FormulaInput::default())
             else {
                 panic!("expected Text outcome for a well-formed xlsx: {label}");
             };
@@ -2758,7 +3099,9 @@ mod tests {
             &[("chart1.xml", COLUMN_CHART.as_bytes()), ("chart2.xml", pie)],
         );
         let dir = tempfile::tempdir().expect("tempdir");
-        let DocOutcome::Text { text, unshown, .. } = convert_xlsx(&bytes, dir.path()) else {
+        let DocOutcome::Text { text, unshown, .. } =
+            convert_xlsx(&bytes, dir.path(), &crate::FormulaInput::default())
+        else {
             panic!("expected Text outcome for a well-formed xlsx");
         };
         assert_eq!(
@@ -2839,7 +3182,9 @@ mod tests {
         for (label, parts, expected_text, expected_notes) in cases {
             let bytes = zip_fixture(&parts);
             let dir = tempfile::tempdir().expect("tempdir");
-            let DocOutcome::Text { text, notes, .. } = convert_xlsx(&bytes, dir.path()) else {
+            let DocOutcome::Text { text, notes, .. } =
+                convert_xlsx(&bytes, dir.path(), &crate::FormulaInput::default())
+            else {
                 panic!("expected Text outcome for a readable workbook: {label}");
             };
             assert_eq!(text, expected_text, "{label}");
@@ -2848,8 +3193,9 @@ mod tests {
     }
 
     /// A cell is shown the way its number format displays it — a date, a percentage and a custom
-    /// currency resolved through `numFmtId`s — and the stored text (marked) for a format this
-    /// reader cannot reproduce or one that shows nothing.
+    /// currency resolved through `numFmtId`s, the last stated with the format's own escape as well
+    /// as with an entity — and the stored text (marked) for a format this reader cannot reproduce
+    /// or one that shows nothing.
     #[test]
     fn xlsx_renders_cells_with_their_number_formats() {
         let bytes = zip_fixture(&[
@@ -2863,20 +3209,22 @@ mod tests {
             ),
             (
                 "xl/styles.xml",
-                br##"<styleSheet><numFmts><numFmt numFmtId="164" formatCode="#,##0.00&quot; &#8364;&quot;"/><numFmt numFmtId="165" formatCode="# ?/?"/><numFmt numFmtId="166" formatCode=";;;"/></numFmts><cellXfs count="6"><xf numFmtId="0"/><xf numFmtId="14"/><xf numFmtId="9"/><xf numFmtId="164"/><xf numFmtId="165"/><xf numFmtId="166"/></cellXfs></styleSheet>"##,
+                br##"<styleSheet><numFmts><numFmt numFmtId="164" formatCode="#,##0.00&quot; &#8364;&quot;"/><numFmt numFmtId="165" formatCode="# ?/?"/><numFmt numFmtId="166" formatCode=";;;"/><numFmt numFmtId="167" formatCode="#,##0.00&quot; _x20AC_&quot;"/></numFmts><cellXfs count="7"><xf numFmtId="0"/><xf numFmtId="14"/><xf numFmtId="9"/><xf numFmtId="164"/><xf numFmtId="165"/><xf numFmtId="166"/><xf numFmtId="167"/></cellXfs></styleSheet>"##,
             ),
             (
                 "xl/worksheets/sheet1.xml",
-                br#"<worksheet><sheetData><row r="1"><c r="A1" s="1"><v>46300</v></c><c r="B1" s="2"><v>0.25</v></c><c r="C1" s="3"><v>1234.5</v></c><c r="D1" s="4"><v>1.5</v></c><c r="E1" s="5"><v>5</v></c><c r="F1"><v>42</v></c></row></sheetData></worksheet>"#,
+                br#"<worksheet><sheetData><row r="1"><c r="A1" s="1"><v>46300</v></c><c r="B1" s="2"><v>0.25</v></c><c r="C1" s="3"><v>1234.5</v></c><c r="D1" s="4"><v>1.5</v></c><c r="E1" s="5"><v>5</v></c><c r="F1"><v>42</v></c><c r="G1" s="6"><v>1234.5</v></c><c r="H1"><v>_x0031_</v></c></row></sheetData></worksheet>"#,
             ),
         ]);
         let dir = tempfile::tempdir().expect("tempdir");
-        let DocOutcome::Text { text, notes, .. } = convert_xlsx(&bytes, dir.path()) else {
+        let DocOutcome::Text { text, notes, .. } =
+            convert_xlsx(&bytes, dir.path(), &crate::FormulaInput::default())
+        else {
             panic!("expected Text outcome for a well-formed xlsx");
         };
         assert_eq!(
             text,
-            "Sheet \"Data\":\n  A1: 2026-10-05\n  B1: 25%\n  C1: 1,234.50 €\n  D1: 1.5 (stored number, format not shown)\n  E1: 5 (stored number, format not shown)\n  F1: 42"
+            "Sheet \"Data\":\n  A1: 10-05-26\n  B1: 25%\n  C1: 1,234.50 €\n  D1: 1 1/2\n  E1: 5 (stored number, format not shown)\n  F1: 42\n  G1: 1,234.50 €\n  H1: 1"
         );
         assert!(notes.is_empty(), "nothing was skipped: {notes:?}");
     }
@@ -2902,10 +3250,12 @@ mod tests {
             ),
         ]);
         let dir = tempfile::tempdir().expect("tempdir");
-        let DocOutcome::Text { text, .. } = convert_xlsx(&bytes, dir.path()) else {
+        let DocOutcome::Text { text, .. } =
+            convert_xlsx(&bytes, dir.path(), &crate::FormulaInput::default())
+        else {
             panic!("expected Text outcome for a well-formed xlsx");
         };
-        assert_eq!(text, "Sheet \"Data\":\n  A1: 1904-01-01");
+        assert_eq!(text, "Sheet \"Data\":\n  A1: 01-01-04");
     }
 
     /// A cell shows the format its style gives it: a cell format declaring none of its own shows
@@ -2923,16 +3273,16 @@ mod tests {
                 "a cell format inheriting from its base style",
                 base_styles,
                 br#"<worksheet><sheetData><row r="1"><c r="A1" s="0"><v>45000</v></c><c r="B1" s="1"><v>45000</v></c><c r="C1" s="2"><v>0.25</v></c><c r="D1" s="3"><v>45000</v></c><c r="E1" s="4"><v>45000</v></c><c r="F1" s="5"><v>45000</v></c><c r="G1" s="6"><v>45000</v></c><c r="H1" s="7"><v>45000</v></c><c r="I1" s="8"><v>45000</v></c></row></sheetData></worksheet>"#.as_slice(),
-                "Sheet \"Data\":\n  A1: 45000\n  B1: 2023-03-15\n  C1: 25%\n  D1: 45000\n  \
+                "Sheet \"Data\":\n  A1: 45000\n  B1: 03-15-23\n  C1: 25%\n  D1: 45000\n  \
                  E1: 45000 (stored number, format not shown)\n  \
-                 F1: 45000 (stored number, format not shown)\n  G1: 2023-03-15\n  \
+                 F1: 45000 (stored number, format not shown)\n  G1: 03-15-23\n  \
                  H1: 45000 (stored number, format not shown)\n  I1: 45000",
             ),
             (
                 "a row's or column's default cell style",
                 default_styles,
                 br#"<worksheet><cols><col min="2" max="2" style="2"/><col min="4" max="4" style="1"/></cols><sheetData><row r="1" s="1" customFormat="1"><c r="A1"><v>45000</v></c><c r="B1"><v>45000</v></c><c r="C1" s="0"><v>45000</v></c></row><row r="2"><c r="A2"><v>45000</v></c><c><v>0.25</v></c><c r="D2"><v>45000</v></c></row><row r="3" s="1"><c r="A3"><v>45000</v></c></row><row r="4" customFormat="1"><c r="B4"><v>45000</v></c></row></sheetData></worksheet>"#.as_slice(),
-                "Sheet \"Data\":\n  A1: 2023-03-15\n  B1: 2023-03-15\n  C1: 45000\n  A2: 45000\n  B2: 25%\n  D2: 2023-03-15\n  A3: 45000\n  B4: 45000",
+                "Sheet \"Data\":\n  A1: 03-15-23\n  B1: 03-15-23\n  C1: 45000\n  A2: 45000\n  B2: 25%\n  D2: 03-15-23\n  A3: 45000\n  B4: 45000",
             ),
         ];
         for (label, styles, sheet, expected_text) in cases {
@@ -2949,7 +3299,9 @@ mod tests {
                 ("xl/worksheets/sheet1.xml", sheet),
             ]);
             let dir = tempfile::tempdir().expect("tempdir");
-            let DocOutcome::Text { text, notes, .. } = convert_xlsx(&bytes, dir.path()) else {
+            let DocOutcome::Text { text, notes, .. } =
+                convert_xlsx(&bytes, dir.path(), &crate::FormulaInput::default())
+            else {
                 panic!("expected Text outcome for a well-formed xlsx: {label}");
             };
             assert_eq!(text, expected_text, "{label}");
@@ -2989,7 +3341,9 @@ mod tests {
             }
             let bytes = zip_fixture(&parts);
             let dir = tempfile::tempdir().expect("tempdir");
-            let DocOutcome::Text { text, notes, .. } = convert_xlsx(&bytes, dir.path()) else {
+            let DocOutcome::Text { text, notes, .. } =
+                convert_xlsx(&bytes, dir.path(), &crate::FormulaInput::default())
+            else {
                 panic!("expected Text outcome for a readable workbook");
             };
             assert_eq!(
@@ -3097,7 +3451,7 @@ mod tests {
                 ("xl/comments1.xml", comments),
             ]);
             let dir = tempfile::tempdir().expect("tempdir");
-            let DocOutcome::Text { text, notes, .. } = convert_xlsx(&bytes, dir.path()) else {
+            let DocOutcome::Text { text, notes, .. } = convert_xlsx(&bytes, dir.path(), &crate::FormulaInput::default()) else {
                 panic!("expected Text outcome for a readable workbook: {label}");
             };
             assert_eq!(text, expected_text, "{label}");
@@ -3108,7 +3462,9 @@ mod tests {
     /// A cell naming a format the workbook's table does not hold — an index past its `cellXfs`,
     /// an entry whose declaration does not parse, an entry inheriting from a base style that does
     /// not parse either, a row or column naming an unreadable `s` — shows its stored value
-    /// marked. A cell showing only its formula has no stored value to mark.
+    /// marked. A formula cell shows the engine's own display under the computed-stored mark,
+    /// because the file states no value for it; a cell showing only its formula has no value to
+    /// mark.
     #[test]
     fn xlsx_marks_a_cell_whose_format_the_table_does_not_hold() {
         let bytes = zip_fixture(&[
@@ -3130,13 +3486,16 @@ mod tests {
             ),
         ]);
         let dir = tempfile::tempdir().expect("tempdir");
-        let DocOutcome::Text { text, notes, .. } = convert_xlsx(&bytes, dir.path()) else {
+        let DocOutcome::Text { text, notes, .. } =
+            convert_xlsx(&bytes, dir.path(), &crate::FormulaInput::default())
+        else {
             panic!("expected Text outcome for a well-formed xlsx");
         };
         assert_eq!(
             text,
             "Sheet \"Data\":\n  A1: 1234.5\n  B1: 1234.5 (stored number, format not shown)\n  \
-             C1: =SUM(A1)\n  D1: 1234.5 (stored number, format not shown)\n  \
+             C1: 1234.5 (=SUM(A1)) (computed number, format not shown) (computed)\n  \
+             D1: 1234.5 (stored number, format not shown)\n  \
              E1: 1234.5 (stored number, format not shown)\n  \
              A2: 1234.5 (stored number, format not shown)\n  \
              B2: 1234.5 (stored number, format not shown)\n  \
@@ -3146,9 +3505,46 @@ mod tests {
         assert!(notes.is_empty(), "nothing was skipped: {notes:?}");
     }
 
-    /// A hidden sheet is marked in its header — the state a workbook writes is one
-    /// of two words, whichever case it writes them in — and a sheet's hidden rows
-    /// and columns are compressed and annotated before its cells.
+    /// A number the engine computed under a format this reader cannot reproduce is the engine's
+    /// own General display under the computed-stored mark, never the stored-value mark: the file
+    /// states no value for the cell, so a line claiming one would be a lie.
+    #[test]
+    fn xlsx_marks_a_computed_number_whose_format_it_cannot_reproduce_as_computed() {
+        let bytes = zip_fixture(&[
+            (
+                "xl/workbook.xml",
+                br#"<workbook><sheets><sheet name="Data" r:id="rId1"/></sheets></workbook>"#,
+            ),
+            (
+                "xl/_rels/workbook.xml.rels",
+                br#"<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>"#,
+            ),
+            (
+                "xl/styles.xml",
+                br#"<styleSheet><numFmts><numFmt numFmtId="164" formatCode="0.00 @"/></numFmts><cellXfs count="2"><xf numFmtId="0"/><xf numFmtId="164"/></cellXfs></styleSheet>"#,
+            ),
+            (
+                "xl/worksheets/sheet1.xml",
+                br#"<worksheet><sheetData><row r="1"><c r="A1" s="1"><f>1+1</f></c></row></sheetData></worksheet>"#,
+            ),
+        ]);
+        let dir = tempfile::tempdir().expect("tempdir");
+        let DocOutcome::Text { text, notes, .. } =
+            convert_xlsx(&bytes, dir.path(), &crate::FormulaInput::default())
+        else {
+            panic!("expected Text outcome for a well-formed xlsx");
+        };
+        assert_eq!(
+            text,
+            "Sheet \"Data\":\n  A1: 2 (=1+1) (computed number, format not shown) (computed)"
+        );
+        assert!(
+            !text.contains("stored number"),
+            "a computed value is not the file's stored one: {text}"
+        );
+        assert!(notes.is_empty(), "nothing was skipped: {notes:?}");
+    }
+
     #[test]
     fn xlsx_marks_hidden_sheets_rows_and_columns() {
         let bytes = zip_fixture(&[
@@ -3174,7 +3570,9 @@ mod tests {
             ),
         ]);
         let dir = tempfile::tempdir().expect("tempdir");
-        let DocOutcome::Text { text, .. } = convert_xlsx(&bytes, dir.path()) else {
+        let DocOutcome::Text { text, .. } =
+            convert_xlsx(&bytes, dir.path(), &crate::FormulaInput::default())
+        else {
             panic!("expected Text outcome for a well-formed xlsx");
         };
         assert_eq!(
@@ -3204,7 +3602,9 @@ mod tests {
             ),
         ]);
         let dir = tempfile::tempdir().expect("tempdir");
-        let DocOutcome::Text { text, notes, .. } = convert_xlsx(&bytes, dir.path()) else {
+        let DocOutcome::Text { text, notes, .. } =
+            convert_xlsx(&bytes, dir.path(), &crate::FormulaInput::default())
+        else {
             panic!("expected Text outcome for a well-formed xlsx");
         };
         assert_eq!(text, "Sheet \"Data\":\n  (hidden columns: C)\n  A1: 1");
@@ -3254,7 +3654,9 @@ mod tests {
                 ("xl/worksheets/sheet1.xml", sheet),
             ]);
             let dir = tempfile::tempdir().expect("tempdir");
-            let DocOutcome::Text { text, notes, .. } = convert_xlsx(&bytes, dir.path()) else {
+            let DocOutcome::Text { text, notes, .. } =
+                convert_xlsx(&bytes, dir.path(), &crate::FormulaInput::default())
+            else {
                 panic!("expected Text outcome for a well-formed xlsx: {label}");
             };
             assert_eq!(text, expected_text, "{label}");
@@ -3290,7 +3692,9 @@ mod tests {
             ("xl/worksheets/sheet1.xml", sheet.as_bytes()),
         ]);
         let dir = tempfile::tempdir().expect("tempdir");
-        let DocOutcome::Text { text, notes, .. } = convert_xlsx(&bytes, dir.path()) else {
+        let DocOutcome::Text { text, notes, .. } =
+            convert_xlsx(&bytes, dir.path(), &crate::FormulaInput::default())
+        else {
             panic!("expected Text outcome for a well-formed xlsx");
         };
         // The cells before the budget still carry their mark.
@@ -3327,21 +3731,66 @@ mod tests {
             ),
             (
                 "xl/comments1.xml",
-                br#"<comments><authors><author>Ivan Petrov</author></authors><commentList><comment ref="A1" authorId="0"><text><r><t>check</t></r><r><t> this</t></r></text></comment><comment ref="B1" authorId="7"><text>no such author</text></comment></commentList></comments>"#,
+                br#"<comments><authors><author>Ivan_x0020_Petrov</author></authors><commentList><comment ref="A1" authorId="0"><text><r><t>check</t></r><r><t> this</t></r></text></comment><comment ref="B1" authorId="7"><text>no such author</text></comment><comment ref="A1" authorId="0"><text>see _x0041_1</text></comment></commentList></comments>"#,
             ),
         ]);
         let dir = tempfile::tempdir().expect("tempdir");
-        let DocOutcome::Text { text, notes, .. } = convert_xlsx(&bytes, dir.path()) else {
+        let DocOutcome::Text { text, notes, .. } =
+            convert_xlsx(&bytes, dir.path(), &crate::FormulaInput::default())
+        else {
             panic!("expected Text outcome for a well-formed xlsx");
         };
+        // A comment's author and text are printed as the characters the part states, its escapes
+        // undone: `Ivan_x0020_Petrov` is the author's name and `_x0041_1` is the cell A1.
         assert_eq!(
             text,
             "Sheet \"Data\":\n  A1: 1\n  B1: 2\n  \
-             A1 comment (Ivan Petrov): check this\n  B1 comment: no such author"
+             A1 comment (Ivan Petrov): check this\n  A1 comment (Ivan Petrov): see A1\n  \
+             B1 comment: no such author"
         );
         assert_eq!(
             notes,
             ["sheet \"Data\": 1 comment author(s) could not be resolved"]
+        );
+    }
+
+    /// A comment's author is read with the format's escape undone before it is folded to one line, so
+    /// a break its spelling holds becomes the two characters `\n` inside the line rather than a real
+    /// break there — the same rule every other name in a reading follows.
+    #[test]
+    fn a_comment_author_spelling_a_break_is_folded_after_the_escape_is_undone() {
+        let bytes = zip_fixture(&[
+            (
+                "xl/workbook.xml",
+                br#"<workbook><sheets><sheet name="Data" r:id="rId1"/></sheets></workbook>"#,
+            ),
+            (
+                "xl/_rels/workbook.xml.rels",
+                br#"<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>"#,
+            ),
+            (
+                "xl/worksheets/sheet1.xml",
+                br#"<worksheet><sheetData><row r="1"><c r="A1"><v>1</v></c><c r="B1"><v>2</v></c></row></sheetData></worksheet>"#,
+            ),
+            (
+                "xl/worksheets/_rels/sheet1.xml.rels",
+                br#"<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments" Target="../comments1.xml"/></Relationships>"#,
+            ),
+            (
+                "xl/comments1.xml",
+                br#"<comments><authors><author>Legacy_x000A_Author</author></authors><commentList><comment ref="A1" authorId="0"><text>one</text></comment><comment ref="B1" authorId="0"><text>two</text></comment></commentList></comments>"#,
+            ),
+        ]);
+        let dir = tempfile::tempdir().expect("tempdir");
+        let DocOutcome::Text { text, .. } =
+            convert_xlsx(&bytes, dir.path(), &crate::FormulaInput::default())
+        else {
+            panic!("expected Text outcome for a well-formed xlsx");
+        };
+        assert_eq!(
+            text,
+            "Sheet \"Data\":\n  A1: 1\n  B1: 2\n  A1 comment (Legacy\\nAuthor): one\n  \
+             B1 comment (Legacy\\nAuthor): two"
         );
     }
 
@@ -3391,7 +3840,9 @@ a reply</text></comment><comment ref="A2" authorId="0"><text>legacy two</text></
             ),
         ]);
         let dir = tempfile::tempdir().expect("tempdir");
-        let DocOutcome::Text { text, notes, .. } = convert_xlsx(&bytes, dir.path()) else {
+        let DocOutcome::Text { text, notes, .. } =
+            convert_xlsx(&bytes, dir.path(), &crate::FormulaInput::default())
+        else {
             panic!("expected Text outcome for a well-formed xlsx");
         };
         assert_eq!(
@@ -3452,7 +3903,9 @@ a reply</text></comment><comment ref="A2" authorId="0"><text>legacy two</text></
             }
             let bytes = zip_fixture(&parts);
             let dir = tempfile::tempdir().expect("tempdir");
-            let DocOutcome::Text { text, notes, .. } = convert_xlsx(&bytes, dir.path()) else {
+            let DocOutcome::Text { text, notes, .. } =
+                convert_xlsx(&bytes, dir.path(), &crate::FormulaInput::default())
+            else {
                 panic!("expected Text outcome for a well-formed xlsx");
             };
             assert_eq!(
@@ -3486,11 +3939,13 @@ a reply</text></comment><comment ref="A2" authorId="0"><text>legacy two</text></
             ),
             (
                 "xl/worksheets/sheet1.xml",
-                br#"<worksheet><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Site</t></is></c><c r="B1"><v>2</v></c><c r="E1" t="inlineStr"><is><t>Report</t></is></c><c r="F1"><v>7</v></c></row></sheetData><hyperlinks><hyperlink ref="A1" r:id="rId1"/><hyperlink ref="C1" location="Sheet2!A1" display="Go"/><hyperlink ref="D2" location="Sheet2!B2"/><hyperlink ref="E1" location="Sheet2!C3" display="&#1054;&#1090;&#1095;&#1105;&#1090;"/><hyperlink ref="F1" location="Sheet2!D4" display="7"/></hyperlinks></worksheet>"#,
+                br#"<worksheet><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Site</t></is></c><c r="B1"><v>2</v></c><c r="E1" t="inlineStr"><is><t>Report</t></is></c><c r="F1"><v>7</v></c></row></sheetData><hyperlinks><hyperlink ref="A1" r:id="rId1"/><hyperlink ref="C1" location="Sheet2!A1" display="Go"/><hyperlink ref="D2" location="Sheet2!B2"/><hyperlink ref="E1" location="Sheet2!C3" display="&#1054;&#1090;&#1095;&#1105;&#1090;"/><hyperlink ref="F1" location="Sheet2!D4" display="7"/><hyperlink ref="H1" location="_x0053_heet2!E5" display="_x0041_"/></hyperlinks></worksheet>"#,
             ),
         ]);
         let dir = tempfile::tempdir().expect("tempdir");
-        let DocOutcome::Text { text, notes, .. } = convert_xlsx(&bytes, dir.path()) else {
+        let DocOutcome::Text { text, notes, .. } =
+            convert_xlsx(&bytes, dir.path(), &crate::FormulaInput::default())
+        else {
             panic!("expected Text outcome for a well-formed xlsx");
         };
         // A caption is named in front of the target where it is not what the cell's
@@ -3500,7 +3955,8 @@ a reply</text></comment><comment ref="A2" authorId="0"><text>legacy two</text></
             text,
             "Sheet \"Data\":\n  A1: Site (link: https://example.com/a)\n  B1: 2\n  \
              E1: Report (link: Отчёт -> Sheet2!C3)\n  F1: 7 (link: Sheet2!D4)\n  \
-             C1: Go (link: Sheet2!A1)\n  D2: (link: Sheet2!B2)"
+             C1: Go (link: Sheet2!A1)\n  D2: (link: Sheet2!B2)\n  \
+             H1: A (link: Sheet2!E5)"
         );
         assert!(notes.is_empty(), "nothing was skipped: {notes:?}");
     }
@@ -3561,7 +4017,8 @@ two</t></is></c><c r="C1" t="inlineStr"><is><t>cr&#13;&#10;lf</t></is></c><c r="
                     ),
                 ],
                 "Sheet \"Data\\nSet\":\n  A1: x (link: Cap\\ntion -> Sheet2!A1)\n  \
-                 B1: 1 (=SUM(A1,\\nB1))\n  \
+                 B1: 1 (=SUM(A1,\\nB1)) (the file's stored value) (not computed: a circular \
+                 reference and the workbook does not iterate)\n  \
                  C1: 1a\\nb\n  \
                  A1 comment (Ivan\\nPetrov): note\n\n\
                  Defined names:\n  Ra\\nte (sheet \"Data\\nSet\"): Data\\nSet!$B$1",
@@ -3570,7 +4027,9 @@ two</t></is></c><c r="C1" t="inlineStr"><is><t>cr&#13;&#10;lf</t></is></c><c r="
         for (label, parts, expected_text) in cases {
             let bytes = zip_fixture(&parts);
             let dir = tempfile::tempdir().expect("tempdir");
-            let DocOutcome::Text { text, notes, .. } = convert_xlsx(&bytes, dir.path()) else {
+            let DocOutcome::Text { text, notes, .. } =
+                convert_xlsx(&bytes, dir.path(), &crate::FormulaInput::default())
+            else {
                 panic!("expected Text outcome for a well-formed xlsx: {label}");
             };
             assert_eq!(text, expected_text, "{label}");
@@ -3612,7 +4071,9 @@ two</t></is></c><c r="C1" t="inlineStr"><is><t>cr&#13;&#10;lf</t></is></c><c r="
                 ("xl/worksheets/sheet1.xml", sheet),
             ]);
             let dir = tempfile::tempdir().expect("tempdir");
-            let DocOutcome::Text { text, notes, .. } = convert_xlsx(&bytes, dir.path()) else {
+            let DocOutcome::Text { text, notes, .. } =
+                convert_xlsx(&bytes, dir.path(), &crate::FormulaInput::default())
+            else {
                 panic!("expected Text outcome for a well-formed xlsx: {label}");
             };
             assert_eq!(text, expected_text, "{label}");
@@ -3633,7 +4094,7 @@ two</t></is></c><c r="C1" t="inlineStr"><is><t>cr&#13;&#10;lf</t></is></c><c r="
         let bytes = zip_fixture(&[
             (
                 "xl/workbook.xml",
-                br#"<workbook><sheets><sheet name="Data" r:id="rId1"/><sheet name="More" r:id="rId2"/></sheets><definedNames><definedName name="Rate"><![CDATA[Data!$B$1]]></definedName><definedName name="Tax" localSheetId="0" hidden="1">Data!$B$2</definedName><definedName name="Local" localSheetId="1">More!$A$1</definedName><definedName name="NoText"/><definedName name="_xlnm.print_area" localSheetId="0">Data!$A$1:$C$9</definedName></definedNames></workbook>"#,
+                br#"<workbook><sheets><sheet name="Data" r:id="rId1"/><sheet name="More" r:id="rId2"/></sheets><definedNames><definedName name="Rate"><![CDATA[Data!$B$1]]></definedName><definedName name="Tax" localSheetId="0" hidden="1">Data!$B$2</definedName><definedName name="Local" localSheetId="1">More!$A$1</definedName><definedName name="NoText"/><definedName name="_x0052_ate_x0032_">Data_x0021_!$B$3</definedName><definedName name="_xlnm.print_area" localSheetId="0">Data!$A$1:$C$9</definedName></definedNames></workbook>"#,
             ),
             (
                 "xl/_rels/workbook.xml.rels",
@@ -3649,13 +4110,18 @@ two</t></is></c><c r="C1" t="inlineStr"><is><t>cr&#13;&#10;lf</t></is></c><c r="
             ),
         ]);
         let dir = tempfile::tempdir().expect("tempdir");
-        let DocOutcome::Text { text, notes, .. } = convert_xlsx(&bytes, dir.path()) else {
+        let DocOutcome::Text { text, notes, .. } =
+            convert_xlsx(&bytes, dir.path(), &crate::FormulaInput::default())
+        else {
             panic!("expected Text outcome for a well-formed xlsx");
         };
+        // A name and the text it stands for are printed as the characters the part states, their
+        // escapes undone: `_x0052_ate_x0032_` is `Rate2` and `Data_x0021_` is `Data!`.
         assert_eq!(
             text,
             "Sheet \"Data\": (no values)\n\nSheet \"More\": (no values)\n\n\
-             Defined names:\n  Rate: Data!$B$1\n  Tax (sheet \"Data\"): Data!$B$2\n  Local (sheet \"More\"): More!$A$1"
+             Defined names:\n  Rate: Data!$B$1\n  Tax (sheet \"Data\"): Data!$B$2\n  \
+             Local (sheet \"More\"): More!$A$1\n  Rate2: Data!!$B$3"
         );
         assert!(notes.is_empty(), "nothing was skipped: {notes:?}");
     }
@@ -3711,18 +4177,310 @@ two</t></is></c><c r="C1" t="inlineStr"><is><t>cr&#13;&#10;lf</t></is></c><c r="
             ),
         ]);
         let dir = tempfile::tempdir().expect("tempdir");
-        let DocOutcome::Text { text, notes, .. } = convert_xlsx(&bytes, dir.path()) else {
+        let DocOutcome::Text { text, notes, .. } =
+            convert_xlsx(&bytes, dir.path(), &crate::FormulaInput::default())
+        else {
             panic!("expected Text outcome for a well-formed xlsx");
         };
         assert_eq!(
             text,
             "Sheet \"Отчёт\":\n  (hidden columns: C)\n  A1: Итого (merged A1:B1)\n  \
-             C1: 2026-10-05\n  A2: Ставка\n  B2: 12.50%\n  C2: 1,234.50 ₽\n  \
+             C1: 10-05-26\n  A2: Ставка\n  B2: 12.50%\n  C2: 1,234.50 ₽\n  \
              A4: Сайт (link: https://example.com)\n  B4: 2024-02-29T13:45:07Z\n  \
              B2 comment (Иван Петров): Проверить ставку\n\n\
              Sheet \"Служебный\" (hidden):\n  B1: 1\n\n\
              Defined names:\n  Ставка: Отчёт!$B$2\n  Порог (sheet \"Служебный\"): Служебный!$B$1"
         );
         assert!(notes.is_empty(), "nothing was skipped: {notes:?}");
+    }
+
+    /// A one-sheet workbook whose sheet part is `sheet`: what every formula test starts from.
+    fn formula_workbook(sheet: &[u8]) -> Vec<u8> {
+        zip_fixture(&[
+            (
+                "xl/workbook.xml",
+                br#"<workbook><sheets><sheet name="Data" r:id="rId1"/></sheets></workbook>"#,
+            ),
+            (
+                "xl/_rels/workbook.xml.rels",
+                br#"<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>"#,
+            ),
+            ("xl/worksheets/sheet1.xml", sheet),
+        ])
+    }
+
+    /// The reading of `sheet` as a workbook's one sheet, with no moment and no seed stated.
+    fn read_sheet(sheet: &[u8]) -> (String, Vec<String>) {
+        let bytes = formula_workbook(sheet);
+        let dir = tempfile::tempdir().expect("tempdir");
+        let DocOutcome::Text { text, notes, .. } =
+            convert_xlsx(&bytes, dir.path(), &crate::FormulaInput::default())
+        else {
+            panic!("expected Text outcome for a well-formed xlsx");
+        };
+        (text, notes)
+    }
+
+    /// A formula the file caches nothing for shows the value the engine computed, marked as
+    /// computed rather than as the file's.
+    #[test]
+    fn xlsx_reads_a_formula_with_no_cached_value_as_the_value_it_computes() {
+        let (text, notes) = read_sheet(
+            br#"<worksheet><sheetData><row r="1"><c r="A1"><f>1+1</f></c></row></sheetData></worksheet>"#,
+        );
+        assert_eq!(text, "Sheet \"Data\":\n  A1: 2 (=1+1) (computed)");
+        assert!(notes.is_empty(), "nothing was skipped: {notes:?}");
+    }
+
+    /// A cache the file wrote and never recalculated is not the value: the engine's is shown, and
+    /// the file's own is named beside it.
+    #[test]
+    fn xlsx_reads_a_stale_cache_as_the_computed_value_and_names_the_files() {
+        let (text, notes) = read_sheet(
+            br#"<worksheet><sheetData><row r="1"><c r="A1"><f>1+1</f><v>3</v></c></row></sheetData></worksheet>"#,
+        );
+        assert_eq!(text, "Sheet \"Data\":\n  A1: 2 (=1+1) (the file states 3)");
+        assert!(notes.is_empty(), "nothing was skipped: {notes:?}");
+    }
+
+    /// A cache that agrees with the computation is not mentioned: the line carries the value and
+    /// the formula and nothing else.
+    #[test]
+    fn xlsx_says_nothing_when_the_file_agrees_with_the_computation() {
+        let (text, notes) = read_sheet(
+            br#"<worksheet><sheetData><row r="1"><c r="A1"><f>1+1</f><v>2</v></c></row></sheetData></worksheet>"#,
+        );
+        assert_eq!(text, "Sheet \"Data\":\n  A1: 2 (=1+1)");
+        assert!(notes.is_empty(), "nothing was skipped: {notes:?}");
+    }
+
+    /// A function the format defines and this engine does not is uncomputed: the line keeps the
+    /// formula and says which function, with no value slot to pass off as one.
+    #[test]
+    fn xlsx_names_the_function_it_cannot_compute() {
+        let (text, notes) = read_sheet(
+            br#"<worksheet><sheetData><row r="1"><c r="A1"><f>CONVERT(1,2,3)</f></c></row></sheetData></worksheet>"#,
+        );
+        assert_eq!(
+            text,
+            "Sheet \"Data\":\n  A1: =CONVERT(1,2,3) (not computed: CONVERT is not implemented)"
+        );
+        assert!(notes.is_empty(), "nothing was skipped: {notes:?}");
+    }
+
+    /// A `SUM` over the cells it names is computed from them, so the reading carries the total the
+    /// cells add up to rather than whatever the file last stored.
+    #[test]
+    fn xlsx_computes_a_sum_over_the_cells_it_names() {
+        let (text, notes) = read_sheet(
+            br#"<worksheet><sheetData><row r="1"><c r="A1"><v>1</v></c><c r="B1"><v>2</v></c><c r="C1"><f>SUM(A1:B1)</f></c></row></sheetData></worksheet>"#,
+        );
+        assert_eq!(
+            text,
+            "Sheet \"Data\":\n  A1: 1\n  B1: 2\n  C1: 3 (=SUM(A1:B1)) (computed)"
+        );
+        assert!(notes.is_empty(), "nothing was skipped: {notes:?}");
+    }
+
+    /// A shared formula's follower reads the expression translated to its own cell, and computes
+    /// from the cells that expression names — not the master's text and not the master's value.
+    #[test]
+    fn xlsx_reads_a_shared_formulas_follower_as_its_translated_expression() {
+        let (text, notes) = read_sheet(
+            br#"<worksheet><sheetData><row r="1"><c r="A1"><f t="shared" ref="A1:A2" si="0">B1*2</f></c><c r="B1"><v>2</v></c></row><row r="2"><c r="A2"><f t="shared" si="0"/></c><c r="B2"><v>5</v></c></row></sheetData></worksheet>"#,
+        );
+        assert_eq!(
+            text,
+            "Sheet \"Data\":\n  A1: 4 (=B1*2) (computed)\n  B1: 2\n  \
+             A2: 10 (=B2*2) (computed)\n  B2: 5"
+        );
+        assert!(notes.is_empty(), "nothing was skipped: {notes:?}");
+    }
+
+    /// A date function with no moment stated is uncomputed, and the value the file stores is
+    /// what the cell shows — marked as the file's own.
+    #[test]
+    fn xlsx_leaves_a_volatile_formula_uncomputed_with_no_moment_stated() {
+        let (text, notes) = read_sheet(
+            br#"<worksheet><sheetData><row r="1"><c r="A1"><f>TODAY()</f></c><c r="B1"><f>TODAY()</f><v>45000</v></c></row></sheetData></worksheet>"#,
+        );
+        assert_eq!(
+            text,
+            "Sheet \"Data\":\n  \
+             A1: =TODAY() (not computed: a volatile function with no instant stated)\n  \
+             B1: 45000 (=TODAY()) (the file's stored value) \
+             (not computed: a volatile function with no instant stated)"
+        );
+        assert!(notes.is_empty(), "nothing was skipped: {notes:?}");
+    }
+
+    /// An array formula's anchor names the range it spills into; the cells it fills that the file
+    /// states nothing for have no line of their own, because the anchor's names the range.
+    #[test]
+    fn xlsx_names_the_range_an_array_formula_spills_into() {
+        let (text, notes) = read_sheet(
+            br#"<worksheet><sheetData><row r="1"><c r="A1"><f t="array" ref="A1:A2">SEQUENCE(2)</f></c></row></sheetData></worksheet>"#,
+        );
+        assert_eq!(
+            text,
+            "Sheet \"Data\":\n  A1: 1 (=SEQUENCE(2)) (computed) (spills A1:A2)"
+        );
+        assert!(notes.is_empty(), "nothing was skipped: {notes:?}");
+    }
+
+    /// A legacy array's result that is shorter than the rectangle it was entered over leaves `#N/A`
+    /// in the surplus, which is a real error cell: a cell of it the file states a value for names
+    /// that value beside the error, and the array's own line names the whole rectangle.
+    #[test]
+    fn xlsx_marks_a_surplus_cell_na_beside_the_value_the_file_states() {
+        let (text, notes) = read_sheet(
+            br#"<worksheet><sheetData><row r="1"><c r="A1"><v>1</v></c><c r="B1"><f t="array" ref="B1:B3">{1;2}</f></c></row><row r="3"><c r="B3"><v>7</v></c></row></sheetData></worksheet>"#,
+        );
+        assert_eq!(
+            text,
+            "Sheet \"Data\":\n  A1: 1\n  B1: 1 (={1;2}) (computed) (spills B1:B3)\n  \
+             B3: #N/A (the file states 7)"
+        );
+        assert!(notes.is_empty(), "nothing was skipped: {notes:?}");
+    }
+
+    /// A cell of an array's rectangle whose array the engine could not compute keeps the value the
+    /// file states, named as the file's with the reason the anchor has — never a bare `(=)`.
+    #[test]
+    fn xlsx_marks_a_surplus_cell_of_an_uncomputed_array() {
+        let (text, notes) = read_sheet(
+            br#"<worksheet><sheetData><row r="1"><c r="A1"><f t="array" ref="A1:A2">CONVERT(1,2,3)</f></c></row><row r="2"><c r="A2"><v>5</v></c></row></sheetData></worksheet>"#,
+        );
+        assert_eq!(
+            text,
+            "Sheet \"Data\":\n  A1: =CONVERT(1,2,3) (not computed: CONVERT is not implemented) \
+             (the file declares A1:A2)\n  \
+             A2: 5 (the file's stored value) (not computed: CONVERT is not implemented)"
+        );
+        assert!(notes.is_empty(), "nothing was skipped: {notes:?}");
+    }
+
+    /// A text a part states as `_xHHHH_` reads as the character itself — the format's own way of
+    /// stating a character XML cannot hold — and a text that spells the escape reads as itself.
+    #[test]
+    fn xlsx_reads_an_escaped_character_as_the_character_it_states() {
+        let (text, notes) = read_sheet(
+            br#"<worksheet><sheetData><row r="1"><c r="A1" t="str"><v>a_x0001_b</v></c><c r="B1" t="str"><v>_x005F_x0001_</v></c></row></sheetData></worksheet>"#,
+        );
+        assert_eq!(text, "Sheet \"Data\":\n  A1: a\u{1}b\n  B1: _x0001_");
+        assert!(notes.is_empty(), "nothing was skipped: {notes:?}");
+    }
+
+    /// A sheet's file spelling is decoded before its computed cells are looked up: a name stating
+    /// `_x000A_` finds the computation under the name it decodes to, while the header prints that
+    /// name folded to one line.
+    #[test]
+    fn xlsx_finds_a_sheets_computed_cells_by_its_decoded_name() {
+        let bytes = zip_fixture(&[
+            (
+                "xl/workbook.xml",
+                br#"<workbook><sheets><sheet name="Data_x000A_Sheet" r:id="rId1"/></sheets></workbook>"#,
+            ),
+            (
+                "xl/_rels/workbook.xml.rels",
+                br#"<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>"#,
+            ),
+            (
+                "xl/worksheets/sheet1.xml",
+                br#"<worksheet><sheetData><row r="1"><c r="A1"><f>1+1</f><v>3</v></c></row></sheetData></worksheet>"#,
+            ),
+        ]);
+        let dir = tempfile::tempdir().expect("tempdir");
+        let DocOutcome::Text { text, notes, .. } =
+            convert_xlsx(&bytes, dir.path(), &crate::FormulaInput::default())
+        else {
+            panic!("expected Text outcome for a well-formed xlsx");
+        };
+        assert_eq!(
+            text,
+            "Sheet \"Data\\nSheet\":\n  A1: 2 (=1+1) (the file states 3)"
+        );
+        assert!(notes.is_empty(), "nothing was skipped: {notes:?}");
+    }
+
+    /// A legacy array formula's result of one value repeats across the whole rectangle it was entered
+    /// over: a cell of the rectangle the file states only a value for reads as the computed value,
+    /// and the range filled is the whole rectangle.
+    #[test]
+    fn xlsx_repeats_a_legacy_arrays_one_answer_across_its_rectangle() {
+        let (text, notes) = read_sheet(
+            br#"<worksheet><sheetData><row r="1"><c r="A1"><v>1</v></c><c r="B1"><f t="array" ref="B1:B2">A1*5</f></c></row><row r="2"><c r="B2"><f t="array" ref="B1:B2"/><v>0</v></c></row></sheetData></worksheet>"#,
+        );
+        assert_eq!(
+            text,
+            "Sheet \"Data\":\n  A1: 1\n  B1: 5 (=A1*5) (computed) (spills B1:B2)\n  B2: 5 (the file states 0)"
+        );
+        assert!(notes.is_empty(), "nothing was skipped: {notes:?}");
+    }
+
+    /// A legacy array's rectangle may start before the cell that states its formula: every cell of
+    /// it, the anchor included, reads as the element at its own position in the rectangle, so no
+    /// element is read twice and none is lost.
+    #[test]
+    fn xlsx_reads_each_cell_of_a_legacy_array_at_its_own_position() {
+        let (text, notes) = read_sheet(
+            br#"<worksheet><sheetData><row r="1"><c r="A1"><v>0</v></c><c r="B1"><v>0</v></c></row><row r="2"><c r="A2"><v>0</v></c><c r="B2"><f t="array" ref="A1:B2">{1,2;3,4}</f></c></row></sheetData></worksheet>"#,
+        );
+        assert_eq!(
+            text,
+            "Sheet \"Data\":\n  A1: 1 (the file states 0)\n  B1: 2 (the file states 0)\n  \
+             A2: 3 (the file states 0)\n  B2: 4 (={1,2;3,4}) (computed) (spills A1:B2)"
+        );
+        assert!(notes.is_empty(), "nothing was skipped: {notes:?}");
+    }
+
+    /// A cell whose `<f>` states an array's rectangle and no formula states no formula of its own:
+    /// its line is the value it holds, never an empty `(=)`, whether or not the rectangle's
+    /// top-left anchors a formula.
+    #[test]
+    fn xlsx_reads_an_array_declaration_with_no_formula_as_the_value_it_holds() {
+        let (text, notes) = read_sheet(
+            br#"<worksheet><sheetData><row r="1"><c r="B1"><f t="array" ref="B1:B2"/><v>2</v></c></row></sheetData></worksheet>"#,
+        );
+        assert_eq!(text, "Sheet \"Data\":\n  B1: 2");
+        assert!(notes.is_empty(), "nothing was skipped: {notes:?}");
+    }
+
+    /// A computation that produces no value leaves the value slot out and says so, so the line is
+    /// never read as a cell that holds nothing.
+    #[test]
+    fn xlsx_marks_a_computation_that_produces_nothing() {
+        let (text, notes) = read_sheet(
+            br#"<worksheet><sheetData><row r="1"><c r="A1"><f>""</f></c></row></sheetData></worksheet>"#,
+        );
+        assert_eq!(text, "Sheet \"Data\":\n  A1: =\"\" (computed: nothing)");
+        assert!(notes.is_empty(), "nothing was skipped: {notes:?}");
+    }
+
+    /// A computed error shows its literal in the value slot, as Excel shows it.
+    #[test]
+    fn xlsx_shows_a_computed_error_as_its_literal() {
+        let (text, notes) = read_sheet(
+            br#"<worksheet><sheetData><row r="1"><c r="A1"><f>1/0</f></c></row></sheetData></worksheet>"#,
+        );
+        assert_eq!(text, "Sheet \"Data\":\n  A1: #DIV/0! (=1/0) (computed)");
+        assert!(notes.is_empty(), "nothing was skipped: {notes:?}");
+    }
+
+    /// A random function with no seed stated derives one from the document, and the reading says
+    /// so once rather than leaving a value that changes between readings unexplained.
+    #[test]
+    fn xlsx_says_once_that_a_derived_seed_was_used() {
+        let (text, notes) = read_sheet(
+            br#"<worksheet><sheetData><row r="1"><c r="A1"><f>RAND()</f></c><c r="B1"><f>RAND()</f></c></row></sheetData></worksheet>"#,
+        );
+        assert!(
+            text.starts_with("Sheet \"Data\":\n  A1: 0.") && text.contains(" (=RAND()) (computed)"),
+            "both random cells show a computed value: {text}"
+        );
+        assert_eq!(
+            notes,
+            ["the random functions used a seed derived from the shape of the document's formulas"]
+        );
     }
 }

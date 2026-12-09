@@ -585,6 +585,76 @@ pub const WITNESSES: &[Witness] = &[
         witness: "Unaccepted tracked changes: 3 insertions, 2 deletions, 2 moves, 3 formatting changes (authors: Anna Petrova, Ivan Petrov).",
     },
     Witness {
+        mark: "formula_reason_array",
+        document: "formulas-tables.xlsx",
+        witness: "A11: =SEQUENCE(2000000) (not computed: the array is larger than the engine's bound)",
+    },
+    Witness {
+        mark: "formula_reason_arguments",
+        document: "formulas-bounds.xlsx",
+        witness: "(not computed: a call states more arguments than the engine's bound)",
+    },
+    Witness {
+        mark: "formula_reason_circular",
+        document: "formulas-hidden.xlsx",
+        witness: "B1: =B1+1 (not computed: a circular reference and the workbook does not iterate)",
+    },
+    Witness {
+        mark: "formula_reason_depth",
+        document: "formulas-tables.xlsx",
+        witness: "A13: =(((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((1))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))) (not computed: the formula is nested past the engine's depth bound)",
+    },
+    Witness {
+        mark: "formula_reason_external",
+        document: "formulas-external.xlsx",
+        witness: "A1: =[Book1.xlsx]Sheet1!A1 (not computed: a reference to another workbook)",
+    },
+    Witness {
+        mark: "formula_reason_function",
+        document: "formulas.xlsx",
+        witness: "C2: =CONVERT(1,2,3) (not computed: CONVERT is not implemented)",
+    },
+    Witness {
+        mark: "formula_reason_environment",
+        document: "formulas-families.xlsx",
+        witness: "C14: =CELL(\"width\") (not computed: the answer is the caller's environment — a file name, a directory or a column width — which the engine does not read)",
+    },
+    Witness {
+        mark: "formula_reason_text",
+        document: "formulas-bounds.xlsx",
+        witness: "(not computed: the formula's text is longer than the engine's bound)",
+    },
+    Witness {
+        mark: "formula_reason_structured",
+        document: "formulas-tables.xlsx",
+        witness: "A10: =NOSUCHTABLE[Column] (not computed: a structured reference the engine cannot resolve)",
+    },
+    Witness {
+        mark: "formula_reason_syntax",
+        document: "formulas-tables.xlsx",
+        witness: "A9: =1+ (not computed: the formula is not one the engine can read)",
+    },
+    Witness {
+        mark: "formula_reason_vba",
+        document: "formulas-macro.xlsx",
+        witness: "A1: =MyUDF(1) (not computed: a macro function)",
+    },
+    Witness {
+        mark: "formula_reason_volatile",
+        document: "formulas.xlsx",
+        witness: "A1: =TODAY() (not computed: a volatile function with no instant stated)",
+    },
+    Witness {
+        mark: "formula_reason_xlm",
+        document: "formulas-macro.xlsx",
+        witness: "A1: =1+1 (not computed: an XLM macro sheet)",
+    },
+    Witness {
+        mark: "formula_seed_derived",
+        document: "formulas-tables.xlsx",
+        witness: "the random functions used a seed derived from the shape of the document's formulas",
+    },
+    Witness {
         mark: "legacy_note_doc_cut",
         document: "legacy-cut.doc",
         witness: "the reader stopped early — some of the document's text may be missing",
@@ -754,6 +824,11 @@ pub const WITNESSES: &[Witness] = &[
         mark: "note_xlsx_threaded_comments_unreadable",
         document: "broken-parts.xlsx",
         witness: "sheet \"BadThread\": its threaded comments could not be read",
+    },
+    Witness {
+        mark: "number_computed_mark",
+        document: "formulas-derived.xlsx",
+        witness: "6 (=SUM(A1:A3)) (computed number, format not shown)",
     },
     Witness {
         mark: "number_stored_mark",
@@ -1116,14 +1191,34 @@ pub const WITNESSES: &[Witness] = &[
         witness: "A1: Name",
     },
     Witness {
+        mark: "xlsx_cell_computed",
+        document: "formulas.xlsx",
+        witness: "A3: 3 (=SUM(A1:A2)) (computed)",
+    },
+    Witness {
+        mark: "xlsx_cell_computed_nothing",
+        document: "formulas.xlsx",
+        witness: "D2: =\"\" (computed: nothing)",
+    },
+    Witness {
+        mark: "xlsx_cell_data_table",
+        document: "formulas-tables.xlsx",
+        witness: "B2: 20 (data table)",
+    },
+    Witness {
         mark: "xlsx_cell_formula",
         document: "rich.xlsx",
-        witness: "B2: 3 (=SUM(B5:B6))",
+        witness: "B2: 0 (=SUM(B5:B6)) (the file states 3)",
     },
     Witness {
         mark: "xlsx_cell_formula_only",
-        document: "rich.xlsx",
-        witness: "A4: =1+1",
+        document: "formulas.xlsx",
+        witness: "A1: =TODAY()",
+    },
+    Witness {
+        mark: "xlsx_cell_from_cache",
+        document: "formulas-tables.xlsx",
+        witness: "A1: 45000 (=TODAY()) (the file's stored value) (not computed: a volatile function with no instant stated)",
     },
     Witness {
         mark: "xlsx_cell_in_merged_range",
@@ -1139,6 +1234,16 @@ pub const WITNESSES: &[Witness] = &[
         mark: "xlsx_cell_merged",
         document: "rich.xlsx",
         witness: "A1: Title (merged A1:B1)",
+    },
+    Witness {
+        mark: "xlsx_cell_states",
+        document: "formulas.xlsx",
+        witness: "D1: 3 (=A1+A2) (the file states 99)",
+    },
+    Witness {
+        mark: "xlsx_cell_states_nothing",
+        document: "formulas-derived.xlsx",
+        witness: "E1: 2x (=B1&\"x\") (the file states nothing)",
     },
     Witness {
         mark: "xlsx_cell_stored",
@@ -1169,6 +1274,21 @@ pub const WITNESSES: &[Witness] = &[
         mark: "xlsx_defined_name_local",
         document: "rich.xlsx",
         witness: "Local (sheet \"Data\"): Data!$B$2",
+    },
+    Witness {
+        mark: "xlsx_formula_declares",
+        document: "formulas-derived.xlsx",
+        witness: "G1: 1 (={1;2}) (computed) (spills G1:G2) (the file declares G1:G5)",
+    },
+    Witness {
+        mark: "xlsx_formula_spills",
+        document: "formulas.xlsx",
+        witness: "G1: 1 (=SEQUENCE(3)) (computed) (spills G1:G3)",
+    },
+    Witness {
+        mark: "xlsx_formula_uncomputed",
+        document: "formulas.xlsx",
+        witness: "A1: =TODAY() (not computed: a volatile function with no instant stated)",
     },
     Witness {
         mark: "xlsx_hidden_columns",
@@ -1262,6 +1382,10 @@ pub const UNPRODUCIBLE: &[Unproducible] = &[
         marks: &["engine_failed"],
     },
     Unproducible {
+        reason: "every half prints it when the formula engine panics, which only a defect in the engine can make happen: a synthesized document and a generated request always compute, and `src/formula/eval.rs`'s `a_package_that_panics_answers_a_computation_that_computed_nothing` witnesses the degradation a panic is answered with.",
+        marks: &["formula_not_computed"],
+    },
+    Unproducible {
         reason: "a page the tree names is delivered or reported, and the shapes that make it reported — a page named twice, a dictionary nested past the reader's bound, a `/Kids` entry the file does not resolve, a subtree stating a hostile `/Count` — are ones the product reader answers differently, so a corpus document that printed it would be a declared reading divergence, and none is recorded; the failed raster it also covers is an environmental write failure a synthesized document cannot force either.",
         marks: &["unshown_page"],
     },
@@ -1318,6 +1442,18 @@ pub const UNPRODUCIBLE: &[Unproducible] = &[
         reason: "a rasterised page would have to draw nothing for a character no face holds; the carried set draws every character of every generated document, and `tests/reading.rs`'s `a_page_pictures_undrawn_characters_are_counted_in_the_reading` builds a page whose character no face maps",
         marks: &["render_picture_undrawn"],
     },
+    Unproducible {
+        reason: "a cell's evaluation would have to take more than twenty million steps; no builder states a formula with enough large ranges to reach the bound, and one would spend the gate's time for a single reason",
+        marks: &["formula_reason_work"],
+    },
+    Unproducible {
+        reason: "every formula of one workbook would have to spend two hundred million steps between them; no builder states a workbook whose formulas are heavy enough to pass the call's own bound, and one would spend the gate's time for a single reason",
+        marks: &["formula_reason_budget"],
+    },
+    Unproducible {
+        reason: "a workbook would have to add more than two million computed cells; two `SEQUENCE(1024,1024)` anchors would do it inside every other bound, and a generated workbook that heavy is deliberately not built",
+        marks: &["formula_reason_model"],
+    },
 ];
 
 /// One writing mark and the corpus case whose recorded answer renders it.
@@ -1332,6 +1468,11 @@ pub struct WritingWitness {
 
 /// Every writing mark, with the case that witnesses it.
 pub const WRITING_WITNESSES: &[WritingWitness] = &[
+    WritingWitness {
+        mark: "edit_formula_malformed",
+        case: "xlsx/create@malformed_formula_input",
+        witness: "the formula input is not a moment and a seed",
+    },
     // ── the Word edit's marks ─────────────────────────────────────────────────────────────────────
     // The fragments a sentence is composed from (`edit_docx_addressed_*`, `edit_docx_edited_*`,
     // `edit_break_reason`, `edit_reached_*`) are witnessed by the sentence that carries them.
@@ -1671,6 +1812,16 @@ pub const WRITING_WITNESSES: &[WritingWitness] = &[
         witness: "a format_cells edit names more than one target (range or column), but takes exactly one",
     },
     WritingWitness {
+        mark: "edit_formula_uncomputed",
+        case: "xlsx/xlsx_edit/set_cell@formula_uncomputed",
+        witness: "1 formula value could not be computed; the workbook asks for a recalculation",
+    },
+    WritingWitness {
+        mark: "edit_formula_unwritten",
+        case: "xlsx/create@computed_blocked_spill_read",
+        witness: "a computed value could not be written, so the workbook asks for a recalculation",
+    },
+    WritingWitness {
         mark: "edit_formula_note",
         case: "xlsx/xlsx_edit/delete_row",
         witness: "[the sheet's 1 formula was left as it is while a cell it names moved — check the references]",
@@ -1798,7 +1949,7 @@ pub const WRITING_WITNESSES: &[WritingWitness] = &[
     WritingWitness {
         mark: "edit_kind_formulas",
         case: "xlsx/xlsx_edit/rename_sheet@dangling_references",
-        witness: "the workbook's formulas",
+        witness: "the workbook's 1 formula",
     },
     WritingWitness {
         mark: "edit_kind_links",
@@ -1923,7 +2074,7 @@ pub const WRITING_WITNESSES: &[WritingWitness] = &[
     WritingWitness {
         mark: "edit_sheet_renamed",
         case: "xlsx/xlsx_edit/rename_sheet@dangling_references",
-        witness: "[the sheet \"First\" is now \"Start\", but the workbook's formulas, the workbook's defined names, the charts' series and the sheets' links still name \"First\" — those references were not rewritten]",
+        witness: "[the sheet \"First\" is now \"Start\", but the workbook's 1 formula, the workbook's defined names, the charts' series and the sheets' links still name \"First\" — those references were not rewritten]",
     },
     WritingWitness {
         mark: "edit_shift_range_gone",
@@ -3053,8 +3204,18 @@ pub const RENDER_WITNESSES: &[Witness] = &[
     },
     Witness {
         mark: "render_unshown_formula",
-        document: "rich.xlsx",
+        document: "formulas.xlsx",
         witness: "1 formula value not drawn",
+    },
+    Witness {
+        mark: "render_formula_cached",
+        document: "formulas-tables.xlsx",
+        witness: "1 formula value drawn from the file's stored value",
+    },
+    Witness {
+        mark: "formula_seed_derived",
+        document: "formulas-tables.xlsx",
+        witness: "the random functions used a seed derived from the shape of the document's formulas",
     },
     Witness {
         mark: "render_placeholder_default",
@@ -3253,6 +3414,10 @@ pub const UNRENDERED: &[Unproducible] = &[
     Unproducible {
         reason: "a page past the size a render may draw is refused by the surface test's own hand-built document; no reading corpus document states one",
         marks: &["render_page_size"],
+    },
+    Unproducible {
+        reason: "the rendering prints it when the formula engine panics, which only a defect in the engine can make happen: every corpus workbook computes, and `src/formula/eval.rs`'s `a_package_that_panics_answers_a_computation_that_computed_nothing` witnesses the degradation a panic is answered with",
+        marks: &["formula_not_computed"],
     },
     Unproducible {
         reason: "a package would have to expand past the bytes one render may hold; the package reader's own unit test reaches both bounds with numbers small enough to test, and no corpus document comes near",

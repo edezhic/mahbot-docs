@@ -348,6 +348,10 @@ const SENTENCES: &[(&str, &str)] = &[
     ),
     ("edit_format_widened_one", "those cells are one merged cell"),
     (
+        "edit_formula_malformed",
+        "the formula input is not a moment and a seed: {reason}",
+    ),
+    (
         "edit_formula_note",
         "[the sheet's {count} {phrase} while {moved} moved — check the references]",
     ),
@@ -359,6 +363,14 @@ const SENTENCES: &[(&str, &str)] = &[
     ),
     ("edit_formula_subject_many", "cells they name"),
     ("edit_formula_subject_one", "a cell it names"),
+    (
+        "edit_formula_uncomputed",
+        "{count} formula value{s} could not be computed; the workbook asks for a recalculation",
+    ),
+    (
+        "edit_formula_unwritten",
+        "a computed value could not be written, so the workbook asks for a recalculation",
+    ),
     (
         "edit_height_span",
         "height_points must be {bounds} points, got: {value}",
@@ -399,7 +411,7 @@ const SENTENCES: &[(&str, &str)] = &[
     ("edit_kind_comments", "the sheet's comments"),
     ("edit_kind_defined_names", "the workbook's defined names"),
     ("edit_kind_drawing_anchors", "the sheet's drawing anchors"),
-    ("edit_kind_formulas", "the workbook's formulas"),
+    ("edit_kind_formulas", "the workbook's {count} {phrase}"),
     ("edit_kind_links", "the sheets' links"),
     (
         "edit_kind_other_sheets",
@@ -1011,6 +1023,14 @@ const SENTENCES: &[(&str, &str)] = &[
         "Filetype \"{family}\" is supported only with the paid XlsxModule",
     ),
     ("fill_zip_contains", "Zip file contains : {files}"),
+    (
+        "formula_not_computed",
+        "the workbook's formulas were not computed, so no cell shows a computed value, only what the file states",
+    ),
+    (
+        "formula_seed_derived",
+        "the random functions used a seed derived from the shape of the document's formulas",
+    ),
     (
         "note_box_past_edge",
         "[the {what}'s box reaches past {where} — the part beyond {where}'s edge is not shown on it]",

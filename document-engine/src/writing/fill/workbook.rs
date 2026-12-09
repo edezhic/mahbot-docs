@@ -28,7 +28,7 @@ use super::render::{self, Run, Scope};
 use super::{Filling, fill_failure};
 use crate::operation::Failure;
 use crate::reading::ooxml::SHARED_STRINGS_PART;
-use crate::support::column_letters;
+use crate::support::{column_letters, escaped_x_string};
 use crate::writing::xlsx::style_of;
 use crate::writing::{interpolated, xml};
 
@@ -148,7 +148,7 @@ fn fill_cell(
     let inline = |content: &str| {
         format!(
             "<c r=\"{reference}\"{style} t=\"inlineStr\"><is><t xml:space=\"preserve\">{}</t></is></c>",
-            xml::xml_escape(content)
+            escaped_x_string(content)
         )
     };
     let Some(name) = whole_placeholder(text) else {

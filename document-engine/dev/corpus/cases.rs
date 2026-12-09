@@ -30,13 +30,13 @@ use super::documents::{
     DOCX_EDIT, DOCX_MACRO, DOCX_REVISIONS, DOCX_STRICT, EMPTY_CHOICE_FORM_PDF, ENCRYPTED_PDF,
     FILL_ARCHIVE_DOCX, FILL_BAD_DELIMITERS_DOCX, FILL_COMPILE_BEFORE_RENDER_DOCX,
     FILL_CORRUPT_DOCX, FILL_DELIMITER_DOCX, FILL_DOT_DOCX, FILL_DUPLICATE_CLOSE_DOCX,
-    FILL_DUPLICATE_OPEN_DOCX, FILL_DUPLICATE_XLSX, FILL_EMPTY_ZIP, FILL_HEADER_ONLY_DOCX,
-    FILL_INVALID_XML_DOCX, FILL_LIST_DOCX, FILL_LOOP_POSITION_DOCX, FILL_MACRO_DOCM,
-    FILL_MACRO_PLAIN_XLSX, FILL_MACRO_PPTM, FILL_MACRO_XLSX, FILL_MALFORMED_XML_DOCX,
-    FILL_MISMATCH_CLOSE_DOCX, FILL_MISSING_DOCX, FILL_MULTI_ERROR_DOCX, FILL_NESTED_DOCX,
-    FILL_NEXT_PAGE_DOCX, FILL_NO_CONTENT_TYPES_XLSX, FILL_NO_MAIN_DOCX, FILL_NOTES_PPTX,
-    FILL_NUMBER_XLSX, FILL_NUMBERED_XLSX, FILL_ODD_SHEETS_XLSX, FILL_ORDER_XLSX, FILL_PARTS_DOCX,
-    FILL_PLAIN_DOCX, FILL_PREFIX_DELIMITERS_DOCX, FILL_RAW_AND_SECTION_DOCX,
+    FILL_DUPLICATE_OPEN_DOCX, FILL_DUPLICATE_XLSX, FILL_EMPTY_ZIP, FILL_FORMULA_XLSX,
+    FILL_HEADER_ONLY_DOCX, FILL_INVALID_XML_DOCX, FILL_LIST_DOCX, FILL_LOOP_POSITION_DOCX,
+    FILL_MACRO_DOCM, FILL_MACRO_PLAIN_XLSX, FILL_MACRO_PPTM, FILL_MACRO_XLSX,
+    FILL_MALFORMED_XML_DOCX, FILL_MISMATCH_CLOSE_DOCX, FILL_MISSING_DOCX, FILL_MULTI_ERROR_DOCX,
+    FILL_NESTED_DOCX, FILL_NEXT_PAGE_DOCX, FILL_NO_CONTENT_TYPES_XLSX, FILL_NO_MAIN_DOCX,
+    FILL_NOTES_PPTX, FILL_NUMBER_XLSX, FILL_NUMBERED_XLSX, FILL_ODD_SHEETS_XLSX, FILL_ORDER_XLSX,
+    FILL_PARTS_DOCX, FILL_PLAIN_DOCX, FILL_PREFIX_DELIMITERS_DOCX, FILL_RAW_AND_SECTION_DOCX,
     FILL_RAW_NOT_IN_PARAGRAPH_DOCX, FILL_RAW_TEXT_DOCX, FILL_RAW_TWO_IN_PARAGRAPH_DOCX,
     FILL_RAW_TWO_OUTSIDE_DOCX, FILL_RAW_VALUE_DOCX, FILL_REPEATED_SECTION_DOCX, FILL_ROWS_DOCX,
     FILL_SCOPE_DOCX, FILL_SECTIONS_DOCX, FILL_SIGNED_DOCX, FILL_SIGNED_XLSX, FILL_SLIDE_ONLY_PPTX,
@@ -48,9 +48,9 @@ use super::documents::{
     FILL_UNREADABLE_XLSX, FILL_UNTERMINATED_AFTER_TAG_DOCX, FILL_UNTERMINATED_DELIMITER_DOCX,
     FILL_UNTERMINATED_DELIMITER_THEN_TAG_DOCX, FILL_UNTERMINATED_UNCLOSED_DOCX,
     FILL_UNTERMINATED_UNOPENED_DOCX, FILL_WORD_AS_XLSX, FILL_ZERO_XLSX, FORM_PDF,
-    GENERATION_OUT_OF_RANGE_PDF, HYBRID_DIRECT_FORM_PDF, HYBRID_FORM_PDF, LAYOUT_DECK_PPTX,
-    LISTED_FIELD_FORM_PDF, MAX_LENGTH_FORM_PDF, MEDIA_BOX_BY_REFERENCE_PDF, MERGE_A_PDF,
-    MERGE_B_PDF, MERGE_C_PDF, MISPLACED_FORM_PDF, MULTILINE_FORM_PDF, NO_GEOMETRY_PDF,
+    FORMULAS_DERIVED_XLSX, GENERATION_OUT_OF_RANGE_PDF, HYBRID_DIRECT_FORM_PDF, HYBRID_FORM_PDF,
+    LAYOUT_DECK_PPTX, LISTED_FIELD_FORM_PDF, MAX_LENGTH_FORM_PDF, MEDIA_BOX_BY_REFERENCE_PDF,
+    MERGE_A_PDF, MERGE_B_PDF, MERGE_C_PDF, MISPLACED_FORM_PDF, MULTILINE_FORM_PDF, NO_GEOMETRY_PDF,
     OBJECT_NESTED_PAST_THE_BOUND_PDF, OBJECT_NUMBERED_PAST_A_MILLION_PDF,
     OBJECT_STREAM_ASCII_HEX_PDF, OBJECT_STREAM_DECODING_EIGHTY_MIB_PDF, OBJECT_STREAM_INFLATED_PDF,
     OBJECT_STREAM_LZW_PDF, OBJECT_STREAM_LZW_PREDICTOR_PDF, OBJECT_STREAM_ONE_OFFSET_PDF,
@@ -7379,16 +7379,25 @@ fn xlsx_create_cases() -> Vec<Case> {
                 value: Scalar::Text("past"),
             }],
         ),
-        // A formula cell stores the formula, where a string that begins with `=` stores the text.
+        // A formula cell stores the formula, where a string that begins with `=` stores the text;
+        // its cached value is the one the engine computed, which is what another program reads.
         xlsx_created(
             "formula",
-            sheets(json!([{ "name": "F", "rows": [[{ "formula": "=SUM(A1:A2)" }]] }])),
-            vec![Effect::Cell {
-                output: None,
-                sheet: "F",
-                cell: "A1",
-                value: Scalar::Formula("SUM(A1:A2)"),
-            }],
+            sheets(json!([{ "name": "F", "rows": [[1, 2, { "formula": "=SUM(A1:B1)" }]] }])),
+            vec![
+                Effect::Cell {
+                    output: None,
+                    sheet: "F",
+                    cell: "C1",
+                    value: Scalar::Formula("SUM(A1:B1)"),
+                },
+                Effect::Cell {
+                    output: None,
+                    sheet: "F",
+                    cell: "C1",
+                    value: Scalar::Computed(3.0),
+                },
+            ],
         ),
         xlsx_created(
             "text_formula",
@@ -7399,6 +7408,284 @@ fn xlsx_create_cases() -> Vec<Case> {
                 cell: "A1",
                 value: Scalar::Text("=SUM(A1:A2)"),
             }],
+        ),
+        // A table's own brackets hold the table's own `#` and `@`, so a structured reference is
+        // stored as the caller wrote it: a writer that read either as one of Excel's two operators
+        // would store `SUM(_xlfn.ANCHORARRAY(Table1[)Data])`.
+        xlsx_created(
+            "formula_table_reference",
+            sheets(json!([{
+                "name": "F",
+                "rows": [[
+                    { "formula": "=SUM(Table1[#Data])" },
+                    { "formula": "=Table1[@Amount]*2" }
+                ]]
+            }])),
+            vec![
+                Effect::Cell {
+                    output: None,
+                    sheet: "F",
+                    cell: "A1",
+                    value: Scalar::Formula("SUM(Table1[#Data])"),
+                },
+                Effect::Cell {
+                    output: None,
+                    sheet: "F",
+                    cell: "B1",
+                    value: Scalar::Formula("Table1[@Amount]*2"),
+                },
+            ],
+        ),
+        // A name written in another script is a reference like any other: the writer takes what a
+        // reference character is from the formula's own lexer, so an `@` before a Cyrillic name is
+        // the implicit-intersection operator rather than part of the name.
+        xlsx_created(
+            "formula_cyrillic_reference",
+            sheets(json!([{
+                "name": "Данные",
+                "rows": [[5, { "formula": "=@Данные!A1" }]]
+            }])),
+            vec![
+                Effect::Cell {
+                    output: None,
+                    sheet: "Данные",
+                    cell: "B1",
+                    value: Scalar::Formula("_xlfn.SINGLE(Данные!A1)"),
+                },
+                Effect::Cell {
+                    output: None,
+                    sheet: "Данные",
+                    cell: "B1",
+                    value: Scalar::Computed(5.0),
+                },
+            ],
+        ),
+        // The kinds a computed value takes beyond a number, each asserted as the cache the produced
+        // file carries: text, a logical and an error are read by a different `t` attribute, so a
+        // writer that stored the wrong kind would fail here even with the right transcript.
+        xlsx_created(
+            "computed_text",
+            sheets(json!([{
+                "name": "F",
+                "rows": [[{ "formula": "=UPPER(TRUE)" }]]
+            }])),
+            vec![
+                Effect::Cell {
+                    output: None,
+                    sheet: "F",
+                    cell: "A1",
+                    value: Scalar::Formula("UPPER(TRUE)"),
+                },
+                Effect::Cell {
+                    output: None,
+                    sheet: "F",
+                    cell: "A1",
+                    value: Scalar::ComputedText("TRUE"),
+                },
+            ],
+        ),
+        xlsx_created(
+            "computed_logical",
+            sheets(json!([{ "name": "F", "rows": [[{ "formula": "=1=1" }]] }])),
+            vec![
+                Effect::Cell {
+                    output: None,
+                    sheet: "F",
+                    cell: "A1",
+                    value: Scalar::Formula("1=1"),
+                },
+                Effect::Cell {
+                    output: None,
+                    sheet: "F",
+                    cell: "A1",
+                    value: Scalar::ComputedBool(true),
+                },
+            ],
+        ),
+        xlsx_created(
+            "computed_error",
+            sheets(json!([{ "name": "F", "rows": [[{ "formula": "=NA()" }]] }])),
+            vec![
+                Effect::Cell {
+                    output: None,
+                    sheet: "F",
+                    cell: "A1",
+                    value: Scalar::Formula("NA()"),
+                },
+                Effect::Cell {
+                    output: None,
+                    sheet: "F",
+                    cell: "A1",
+                    value: Scalar::ComputedError("#N/A"),
+                },
+            ],
+        ),
+        // The cache is the double the arithmetic made, not a value rounded to the fifteen digits a
+        // display shows: `100/3*3` is 100, and a cache written from a rounded intermediate states
+        // 99.9999999999999 here.
+        xlsx_created(
+            "computed_arithmetic",
+            sheets(json!([{ "name": "F", "rows": [[{ "formula": "=100/3*3" }]] }])),
+            vec![
+                Effect::Cell {
+                    output: None,
+                    sheet: "F",
+                    cell: "A1",
+                    value: Scalar::Formula("100/3*3"),
+                },
+                Effect::Cell {
+                    output: None,
+                    sheet: "F",
+                    cell: "A1",
+                    value: Scalar::Computed(100.0),
+                },
+            ],
+        ),
+        // A volatile formula is computed from the moment the request states: 2023-11-14 in a zone
+        // at UTC, so the produced file carries the serial a person would see rather than no value
+        // and a recalculation request.
+        xlsx_created(
+            "computed_volatile_moment",
+            json!({
+                "sheets": [{ "name": "V", "rows": [[{ "formula": "=TODAY()" }]] }],
+                "formula": { "moment": { "unix_seconds": 1_700_000_000, "zone_offset_minutes": 0 } },
+            }),
+            vec![
+                Effect::Cell {
+                    output: None,
+                    sheet: "V",
+                    cell: "A1",
+                    value: Scalar::Formula("TODAY()"),
+                },
+                Effect::Cell {
+                    output: None,
+                    sheet: "V",
+                    cell: "A1",
+                    value: Scalar::Computed(45244.0),
+                },
+            ],
+        ),
+        // A reference to a spill's anchor is the cell, not the array the anchor spills: the file the
+        // engine writes carries the anchor's own value beside the formula that reads it, so another
+        // program reads 2 where a spilled array would have given it 2, 3 and 4.
+        xlsx_created(
+            "computed_spill_anchor",
+            sheets(json!([{ "name": "S", "rows": [[
+                { "formula": "=SEQUENCE(3)" },
+                { "formula": "=A1+1" }
+            ]] }])),
+            vec![
+                Effect::Cell {
+                    output: None,
+                    sheet: "S",
+                    cell: "A1",
+                    value: Scalar::Formula("_xlfn.SEQUENCE(3)"),
+                },
+                Effect::Cell {
+                    output: None,
+                    sheet: "S",
+                    cell: "A1",
+                    value: Scalar::Computed(1.0),
+                },
+                Effect::Cell {
+                    output: None,
+                    sheet: "S",
+                    cell: "B1",
+                    value: Scalar::Formula("A1+1"),
+                },
+                Effect::Cell {
+                    output: None,
+                    sheet: "S",
+                    cell: "B1",
+                    value: Scalar::Computed(2.0),
+                },
+            ],
+        ),
+        // An array formula the refresh materialises: the anchor states the formula and the range it
+        // fills, and the cells that range reaches carry the result's own elements — so the cell
+        // beside the array that reads the second element reads 2 and answers 3.
+        xlsx_created(
+            "computed_array_rectangle",
+            sheets(json!([{ "name": "A", "rows": [[
+                { "formula": "={1;2}" },
+                { "formula": "=A2+1" }
+            ]] }])),
+            vec![
+                Effect::Cell {
+                    output: None,
+                    sheet: "A",
+                    cell: "A1",
+                    value: Scalar::Formula("{1;2}"),
+                },
+                Effect::Cell {
+                    output: None,
+                    sheet: "A",
+                    cell: "A1",
+                    value: Scalar::Computed(1.0),
+                },
+                Effect::Cell {
+                    output: None,
+                    sheet: "A",
+                    cell: "A2",
+                    value: Scalar::Number(2.0),
+                },
+                Effect::Cell {
+                    output: None,
+                    sheet: "A",
+                    cell: "B1",
+                    value: Scalar::Formula("A2+1"),
+                },
+                Effect::Cell {
+                    output: None,
+                    sheet: "A",
+                    cell: "B1",
+                    value: Scalar::Computed(3.0),
+                },
+            ],
+        ),
+        // A spill anchor blocked by a value in its rectangle answers `#SPILL!`, and so does every
+        // cell that reads it — but `#SPILL!` states a placement rather than a value the formula
+        // produced, so the produced file states no value for those cells and the workbook asks for a
+        // recalculation instead: the formula and the obstruction are both still there, so a program
+        // that recalculates arrives at the same error.
+        xlsx_created(
+            "computed_blocked_spill_read",
+            sheets(json!([{ "name": "S", "rows": [
+                [{ "formula": "=SEQUENCE(3)" }, { "formula": "=A1" }],
+                [7, { "formula": "=SUM(A1)" }]
+            ] }])),
+            vec![
+                Effect::Cell {
+                    output: None,
+                    sheet: "S",
+                    cell: "A1",
+                    value: Scalar::Formula("_xlfn.SEQUENCE(3)"),
+                },
+                Effect::Cell {
+                    output: None,
+                    sheet: "S",
+                    cell: "B1",
+                    value: Scalar::Formula("A1"),
+                },
+                Effect::Cell {
+                    output: None,
+                    sheet: "S",
+                    cell: "B2",
+                    value: Scalar::Formula("SUM(A1)"),
+                },
+                Effect::Text {
+                    output: None,
+                    part: Some("xl/worksheets/sheet1.xml"),
+                    text: "#SPILL!",
+                    present: false,
+                },
+                Effect::ElementCount {
+                    output: None,
+                    part: "xl/workbook.xml",
+                    element: "calcPr",
+                    count: 1,
+                },
+            ],
         ),
         xlsx_created(
             "number_rounded_integer",
@@ -7565,6 +7852,11 @@ fn xlsx_create_cases() -> Vec<Case> {
             }],
         ),
         // ── refusals ────────────────────────────────────────────────────────────────────────────
+        xlsx_refused(
+            "malformed_formula_input",
+            json!({ "sheets": [{ "name": "Data", "rows": [[1]] }], "formula": "soon" }),
+            "the formula input is not a moment and a seed",
+        ),
         xlsx_refused(
             "null_sheet",
             sheets(json!([null])),
@@ -7885,7 +8177,46 @@ fn fill_template_cases() -> Vec<Case> {
                     value: Scalar::Text("Minsk"),
                 },
             ],
-        ),
+        )
+        .named("template"),
+        // A formula cell beside the placeholders it reads: the fill writes `{count}` as a real
+        // number and the refresh computes `B1*2` from the number it just wrote, so the cache the
+        // produced file carries is the filled value's and not the sample's own.
+        produced(
+            Family::Xlsx,
+            "fill_template",
+            None,
+            vec![FILL_FORMULA_XLSX],
+            json!({
+                "op": "fill_template",
+                "template": "$in/fill-formula.xlsx",
+                "format": "xlsx",
+                "values": { "name": "Ada", "city": "Minsk", "count": 21 },
+                "output": "$out/filled.xlsx",
+            }),
+            vec!["filled.xlsx"],
+            vec![
+                Effect::Cell {
+                    output: None,
+                    sheet: "People",
+                    cell: "B1",
+                    value: Scalar::Number(21.0),
+                },
+                Effect::Cell {
+                    output: None,
+                    sheet: "People",
+                    cell: "C1",
+                    value: Scalar::Formula("B1*2"),
+                },
+                Effect::Cell {
+                    output: None,
+                    sheet: "People",
+                    cell: "C1",
+                    value: Scalar::Computed(42.0),
+                },
+            ],
+        )
+        .named("formula"),
         // The workbook family's own surface. A whole-cell shared string keeps its index and changes
         // only its entry; a partial one is substituted in the table's own pass, and so is an entry
         // nothing references; a cell whose writer left its `r` out is addressed by its position; a
@@ -12835,12 +13166,155 @@ fn xlsx_edit_cases() -> Vec<Case> {
                 "cell": "D2",
                 "value": { "formula": "SUM(B2:B3)" },
             }]),
+            vec![
+                Effect::Cell {
+                    output: None,
+                    sheet: "First",
+                    cell: "D2",
+                    value: Scalar::Formula("SUM(B2:B3)"),
+                },
+                Effect::Cell {
+                    output: None,
+                    sheet: "First",
+                    cell: "D2",
+                    value: Scalar::Computed(3.0),
+                },
+            ],
+        ),
+        // A formula the engine cannot compute is written as the caller stated it, and the answer
+        // names that the workbook asks for a recalculation.
+        workbook_edit(
+            "set_cell",
+            "formula_uncomputed",
+            XLSX_EDIT,
+            json!([{
+                "op": "set_cell",
+                "sheet": "First",
+                "cell": "D2",
+                "value": { "formula": "CONVERT(1,2,3)" },
+            }]),
             vec![Effect::Cell {
                 output: None,
                 sheet: "First",
                 cell: "D2",
-                value: Scalar::Formula("SUM(B2:B3)"),
+                value: Scalar::Formula("CONVERT(1,2,3)"),
             }],
+        ),
+        // A legacy array owns the rectangle the file declares, however wide it is: the refresh fills
+        // the values the formula computes, writes `#N/A` into the surplus, and leaves the anchor's
+        // own `ref` exactly as the file states it — so the formula reading the surplus cell answers
+        // that error.
+        workbook_edit(
+            "set_cell",
+            "computed_legacy_array_surplus",
+            FORMULAS_DERIVED_XLSX,
+            json!([{ "op": "set_cell", "sheet": "Array", "cell": "F1", "value": "Touched" }]),
+            vec![
+                Effect::Cell {
+                    output: None,
+                    sheet: "Array",
+                    cell: "F1",
+                    value: Scalar::Text("Touched"),
+                },
+                Effect::Cell {
+                    output: None,
+                    sheet: "Array",
+                    cell: "O1",
+                    value: Scalar::Formula("{7;8}"),
+                },
+                Effect::CellAttribute {
+                    output: None,
+                    sheet: "Array",
+                    cell: "O1",
+                    child: Some("f"),
+                    attribute: "ref",
+                    value: "O1:O3",
+                },
+                Effect::Cell {
+                    output: None,
+                    sheet: "Array",
+                    cell: "O2",
+                    value: Scalar::Number(8.0),
+                },
+                Effect::CellAttribute {
+                    output: None,
+                    sheet: "Array",
+                    cell: "O3",
+                    child: None,
+                    attribute: "t",
+                    value: "e",
+                },
+                Effect::Cell {
+                    output: None,
+                    sheet: "Array",
+                    cell: "O3",
+                    value: Scalar::Text("#N/A"),
+                },
+                Effect::Cell {
+                    output: None,
+                    sheet: "Array",
+                    cell: "P1",
+                    value: Scalar::Formula("O3+1"),
+                },
+                Effect::Cell {
+                    output: None,
+                    sheet: "Array",
+                    cell: "P1",
+                    value: Scalar::ComputedError("#N/A"),
+                },
+            ],
+        ),
+        // A dynamic array is marked by the cell metadata record its anchor names, and the refresh
+        // neither drops that record nor leaves the file's wider claim in place: the anchor keeps its
+        // `cm`, its `ref` states the range the result filled, and the cell the file claimed beyond
+        // that range keeps the value the file states.
+        workbook_edit(
+            "set_cell",
+            "computed_dynamic_marker_kept",
+            FORMULAS_DERIVED_XLSX,
+            json!([{ "op": "set_cell", "sheet": "Array", "cell": "F1", "value": "Touched" }]),
+            vec![
+                Effect::Cell {
+                    output: None,
+                    sheet: "Array",
+                    cell: "F1",
+                    value: Scalar::Text("Touched"),
+                },
+                Effect::CellAttribute {
+                    output: None,
+                    sheet: "Array",
+                    cell: "G1",
+                    child: None,
+                    attribute: "cm",
+                    value: "1",
+                },
+                Effect::CellAttribute {
+                    output: None,
+                    sheet: "Array",
+                    cell: "G1",
+                    child: Some("f"),
+                    attribute: "ref",
+                    value: "G1:G2",
+                },
+                Effect::Cell {
+                    output: None,
+                    sheet: "Array",
+                    cell: "G1",
+                    value: Scalar::Computed(1.0),
+                },
+                Effect::Cell {
+                    output: None,
+                    sheet: "Array",
+                    cell: "G2",
+                    value: Scalar::Number(2.0),
+                },
+                Effect::Cell {
+                    output: None,
+                    sheet: "Array",
+                    cell: "G3",
+                    value: Scalar::Number(77.0),
+                },
+            ],
         ),
         workbook_edit(
             "set_cell",

@@ -292,6 +292,126 @@ fn a_workbook_page_draws_the_cells_its_reading_gives() {
 }
 
 #[test]
+fn a_legacy_arrays_rectangle_is_drawn_as_the_values_it_computed() {
+    // A legacy array formula's rectangle states the formula on its anchor and only a value on the
+    // cells below: the page draws the value the anchor computed into each of them, never the formula
+    // text. A stale cache is not drawn either, which its own test proves.
+    let directory = scratch();
+    let path = write(
+        directory.path(),
+        "derived.xlsx",
+        &build::xlsx_formulas_derived(),
+    );
+    let (_, pages) = pages(&path, "derived.xlsx");
+    let reading = reading_text(&path, "derived.xlsx", directory.path());
+    let text: Vec<&str> = pages
+        .iter()
+        .flat_map(|page| page.lines.iter())
+        .map(|line| line.text.as_str())
+        .collect();
+    assert_words_are_read(&text, &reading);
+    assert!(
+        !text.iter().any(|line| line.contains("A1:A2*2+1")),
+        "a page draws values, never formula text: {text:?}"
+    );
+    let words: Vec<&str> = text
+        .iter()
+        .flat_map(|line| line.split_whitespace())
+        .collect();
+    for drawn in ["5", "8", "#N/A", "#CALC!"] {
+        assert!(
+            words.contains(&drawn),
+            "the value the array computed is drawn: {drawn} is missing from {text:?}"
+        );
+    }
+}
+
+#[test]
+fn a_value_the_file_states_below_an_errored_array_is_drawn() {
+    // A dynamic array whose formula answers an error fills nothing, so the cell below it keeps the
+    // value the file states — a zero — and the page draws it: what the file states is drawn where
+    // the engine has no value of its own. The page holds those two lines and no others, so the line
+    // that draws the zero is the cell's own.
+    let directory = scratch();
+    let path = write(
+        directory.path(),
+        "errored.xlsx",
+        &build::xlsx_errored_dynamic_array(),
+    );
+    let (_, pages) = pages(&path, "errored.xlsx");
+    let mut text: Vec<&str> = pages
+        .iter()
+        .flat_map(|page| page.lines.iter())
+        .map(|line| line.text.as_str())
+        .collect();
+    text.sort_unstable();
+    assert_eq!(
+        text,
+        ["#CALC!", "0"],
+        "the errored anchor and the value the file states are the page"
+    );
+}
+
+#[test]
+fn a_legacy_arrays_stale_cache_is_not_drawn() {
+    // The cell below a legacy array's anchor states the zero it last held, which is not what the
+    // array computes: the page draws the array's own answer in both cells, and the file's stale
+    // cache nowhere — the page's one cell that could draw a zero draws 6.
+    let directory = scratch();
+    let sheet = concat!(
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>"#,
+        r#"<row r="1"><c r="A1"><v>2</v></c><c r="B1"><f t="array" ref="B1:B2">A1*3</f></c></row>"#,
+        r#"<row r="2"><c r="B2"><v>0</v></c></row>"#,
+        r#"</sheetData></worksheet>"#,
+    );
+    let path = write(directory.path(), "stale.xlsx", &xlsx_workbook(sheet));
+    let (_, pages) = pages(&path, "stale.xlsx");
+    let text: Vec<&str> = pages
+        .iter()
+        .flat_map(|page| page.lines.iter())
+        .map(|line| line.text.as_str())
+        .collect();
+    let words: Vec<&str> = text
+        .iter()
+        .flat_map(|line| line.split_whitespace())
+        .collect();
+    assert_eq!(
+        words.iter().filter(|word| **word == "6").count(),
+        2,
+        "both cells of the rectangle draw the array's answer: {text:?}"
+    );
+    assert!(
+        !words.contains(&"0"),
+        "the stale cache the file states is not drawn: {text:?}"
+    );
+}
+
+#[test]
+fn a_legacy_arrays_anchor_draws_its_own_element() {
+    // The rectangle a legacy array owns may start before the cell that states its formula: every
+    // cell of it, the anchor included, draws the element at its own position in it, so the page
+    // shows each of the four once and none of the zeros the file states.
+    let directory = scratch();
+    let path = write(
+        directory.path(),
+        "own-element.xlsx",
+        &build::xlsx_array_anchored_inside_its_rectangle(),
+    );
+    let (_, pages) = pages(&path, "own-element.xlsx");
+    let mut words: Vec<&str> = pages
+        .iter()
+        .flat_map(|page| page.lines.iter())
+        .flat_map(|line| line.text.split_whitespace())
+        .collect();
+    words.sort_unstable();
+    assert_eq!(
+        words,
+        ["1", "10", "2", "3", "4"],
+        "each cell of the rectangle draws its own element, and the formula reading it draws their sum"
+    );
+}
+
+#[test]
 fn a_column_range_past_the_sheet_s_last_column_states_nothing_about_it() {
     // The workbook states a hidden range over columns past its only cell, a range whose end cannot be
     // read, and a range past the grid: the reading applies none of them to column A, so the render
@@ -803,7 +923,7 @@ fn a_word_header_kind_with_no_part_draws_none() {
 }
 
 #[test]
-fn a_workbook_formula_is_named_not_drawn() {
+fn a_volatile_formula_without_a_moment_is_named_not_drawn() {
     let directory = scratch();
     let request = Request {
         operation: "create".to_string(),
@@ -824,7 +944,7 @@ fn a_workbook_formula_is_named_not_drawn() {
         operation: "xlsx_edit".to_string(),
         values: serde_json::json!({
             "input": created,
-            "edits": [{"op": "set_cell", "sheet": "Sheet1", "cell": "B4", "value": {"formula": "=SUM(B2:B3)"}}]
+            "edits": [{"op": "set_cell", "sheet": "Sheet1", "cell": "B4", "value": {"formula": "=TODAY()"}}]
         })
         .as_object()
         .expect("an object")
@@ -835,6 +955,8 @@ fn a_workbook_formula_is_named_not_drawn() {
         },
     };
     let path = execute(&edit).outputs.first().expect("one file").clone();
+    // No `formula` value states a moment, so `TODAY` is volatile and uncomputed: the page has no
+    // value to draw, and names the formula instead.
     match render(&path, "book-2.xlsx", faces()) {
         Rendered::Pages { pages, notes, .. } => {
             let named: Vec<&str> = pages
@@ -1141,13 +1263,17 @@ fn render_parts(
     (reports, notes, sources)
 }
 
-/// The marks that state what a page *drew* where the document stated it differently — a run at a
-/// smaller size, a page's own margins, a placeholder drawn where its kind puts it, an anchor resolved
-/// to the text's own place, the face the pages are drawn in. They are notes of the document's, never
-/// losses: the report of what was not drawn holds losses only, and its name is its contract. The list
-/// is kept by hand, so the test below also checks the other direction — every line a corpus render
-/// puts in its notes is one of these — and a new mark of this kind therefore cannot slip in unlisted.
-const NOTES: [&str; 22] = [
+/// The marks a render states about the document rather than about one thing it did not draw: what a
+/// page *drew* where the document stated it differently — a run at a smaller size, a page's own
+/// margins, a placeholder drawn where its kind puts it, an anchor resolved to the text's own place,
+/// the face the pages are drawn in — and what the formula pass as a whole came to. They are notes of
+/// the document's, never losses: the report of what was not drawn holds losses only, and its name is
+/// its contract. The list is kept by hand, so the test below also checks the other direction — every
+/// line a corpus render puts in its notes is one of these — and a new mark of this kind therefore
+/// cannot slip in unlisted.
+const NOTES: [&str; 25] = [
+    "formula_not_computed",
+    "formula_seed_derived",
     "render_anchor_unresolved",
     "render_columns",
     "render_face_absent",
@@ -1160,6 +1286,7 @@ const NOTES: [&str; 22] = [
     "render_face_unshaped",
     "render_face_untrusted",
     "render_faces_cut_short",
+    "render_formula_cached",
     "render_justified",
     "render_line_face",
     "render_margins_refused",
@@ -1807,6 +1934,12 @@ fn line_words(
             part = rest.trim();
         }
         if hidden_cell {
+            continue;
+        }
+        // A formula-only line states the formula the renderer could not draw, not page text: the
+        // report names the value it left undrawn. (A line holding a value keeps its formula in a
+        // parenthesised span, which `unquoted` has already removed.)
+        if part.starts_with('=') {
             continue;
         }
         words.extend(tokens(part));

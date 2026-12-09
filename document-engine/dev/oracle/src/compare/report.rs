@@ -15,18 +15,19 @@ use serde::Serialize;
 
 use document_engine::vocabulary::Family;
 
+use crate::oracle::compare::cells::{CellDecision, CellOutcome};
 use crate::oracle::compare::decisions::Decision;
 use crate::oracle::compare::metric::{
-    Calibration, Control, DivergenceKind, DocumentOutcome, PageState,
+    Calibration, Control, DivergenceKind, DocumentOutcome, NotCompared, PageState,
 };
 use crate::oracle::compare::office::Feature;
 use crate::oracle::compare::render::{Drawn, SideDocument};
 use crate::oracle::compare::{Error, Rendered, metric};
 use crate::oracle::pdfium::{Rasteriser, bare};
 
-/// The report's shape version. Three states, for every divergence, the cause the comparison showed
-/// it to be — the quantity a recorded decision now has to accept.
-pub const SCHEMA: u32 = 3;
+/// The report's shape version. Four states the workbook cell comparison beside every divergence: a
+/// per-document table of the values the engine computed and the reference recorded.
+pub const SCHEMA: u32 = 4;
 
 /// The longest side an evidence image keeps. The comparison itself is at 1000 pixels; evidence is
 /// for a human to see what diverged, not to re-measure it.
@@ -49,6 +50,8 @@ pub struct Identity {
     pub calibration_sha256: String,
     /// The decisions' digest, bare hexadecimal.
     pub decisions_sha256: String,
+    /// The cell decisions' digest, bare hexadecimal.
+    pub cell_decisions_sha256: String,
     /// The tool that wrote the report.
     pub tool: String,
     /// The long side both sides were asked for.
@@ -75,6 +78,7 @@ impl Identity {
         calibration: &Calibration,
         calibration_sha256: String,
         decisions_sha256: String,
+        cell_decisions_sha256: String,
     ) -> Self {
         Self {
             engine_build: crate::crate_identity::crate_identity().build.clone(),
@@ -82,6 +86,7 @@ impl Identity {
             rasteriser,
             calibration_sha256: bare(&calibration_sha256).to_string(),
             decisions_sha256: bare(&decisions_sha256).to_string(),
+            cell_decisions_sha256: bare(&cell_decisions_sha256).to_string(),
             tool: crate::oracle::RECORDED_BY.to_string(),
             long_side_px: calibration.metric.long_side_px,
             max_scale: f64::from(calibration.metric.max_scale),
@@ -186,6 +191,15 @@ pub struct DecisionsReport {
     pub stale: Vec<String>,
 }
 
+/// The cell decisions this run used, and the ones that no longer cover a disagreement.
+#[derive(Clone, Debug, Serialize)]
+pub struct CellDecisionsReport {
+    /// The decisions that covered a disagreement.
+    pub used: Vec<CellDecision>,
+    /// The selectors that cover none. A stale cell decision fails the run.
+    pub stale: Vec<String>,
+}
+
 /// One piece of evidence, keyed by the divergence it explains.
 #[derive(Clone, Debug, Serialize)]
 pub struct Evidence {
@@ -217,8 +231,20 @@ pub struct Summary {
     pub not_compared: usize,
     /// How many mechanism failures.
     pub mechanism_failures: usize,
+    /// How many workbook cells were judged.
+    pub cells_compared: usize,
+    /// How many of them agreed.
+    pub cells_agreed: usize,
+    /// How many cell disagreements a recorded decision covers.
+    pub cells_decided: usize,
+    /// How many cells were skipped because their formula is volatile.
+    pub cells_volatile: usize,
+    /// How many cell disagreements no decision covers.
+    pub cells_unreviewed: usize,
     /// How many recorded decisions no longer attach.
     pub stale_decisions: usize,
+    /// How many recorded cell decisions no longer cover a disagreement.
+    pub stale_cell_decisions: usize,
     /// How many controls did not fire.
     pub controls_failed: usize,
     /// Whether the run failed. A divergence never makes this true by itself.
@@ -242,6 +268,10 @@ pub struct Report {
     pub controls: Vec<Control>,
     /// The decisions this run used and the ones that went stale.
     pub decisions: DecisionsReport,
+    /// Every workbook's cell comparison, in corpus order.
+    pub cells: Vec<CellOutcome>,
+    /// The cell decisions this run used and the ones that went stale.
+    pub cell_decisions: CellDecisionsReport,
     /// The evidence, one entry per divergence.
     pub evidence: Vec<Evidence>,
     /// The counts.
@@ -310,11 +340,30 @@ impl Report {
             families,
             controls,
             decisions: DecisionsReport { used, stale },
+            cells: Vec::new(),
+            cell_decisions: CellDecisionsReport {
+                used: Vec::new(),
+                stale: Vec::new(),
+            },
             evidence: Vec::new(),
             summary: Summary::default(),
         };
         report.summary = report.count();
         report
+    }
+
+    /// Add the workbook cell comparison and the decisions that cover it, and recount.
+    #[must_use]
+    pub fn with_cells(
+        mut self,
+        cells: Vec<CellOutcome>,
+        used: Vec<CellDecision>,
+        stale: Vec<String>,
+    ) -> Self {
+        self.cells = cells;
+        self.cell_decisions = CellDecisionsReport { used, stale };
+        self.summary = self.count();
+        self
     }
 
     /// State that a family was not compared, with the reason this run has for it.
@@ -348,6 +397,7 @@ impl Report {
                 .map(|family| family.documents.len())
                 .sum(),
             stale_decisions: self.decisions.stale.len(),
+            stale_cell_decisions: self.cell_decisions.stale.len(),
             controls_failed: self
                 .controls
                 .iter()
@@ -355,6 +405,13 @@ impl Report {
                 .count(),
             ..Summary::default()
         };
+        for outcome in &self.cells {
+            summary.cells_compared += outcome.compared;
+            summary.cells_agreed += outcome.agreed;
+            summary.cells_decided += outcome.decided;
+            summary.cells_volatile += outcome.volatile;
+            summary.cells_unreviewed += outcome.unreviewed;
+        }
         for family in &self.families {
             for document in &family.documents {
                 summary.outside_pages += document.outside_pages.unwrap_or(0) as usize;
@@ -374,9 +431,12 @@ impl Report {
             }
         }
         summary.failed = summary.stale_decisions > 0
+            || summary.stale_cell_decisions > 0
             || summary.controls_failed > 0
             || summary.mechanism_failures > 0
-            || summary.compared == 0;
+            // Nothing compared at all: neither a page nor a cell. A run whose pages were not
+            // compared but whose workbook cells were has still judged something.
+            || (summary.compared == 0 && summary.cells_compared == 0);
         summary
     }
 }
@@ -384,6 +444,46 @@ impl Report {
 /// "page N" for a finding about a page, or "document" for one about the whole document.
 fn where_(page: Option<u32>) -> String {
     page.map_or_else(|| "document".to_string(), |page| format!("page {page}"))
+}
+
+/// One run of findings that share a reason: the first and last page it covers, and the reason.
+type Run<'a> = ((Option<u32>, Option<u32>), &'a str);
+
+/// The findings whose reasons are the same, each with the pages the run covers: a document-level
+/// finding is `document`, one page is `page N` and a run of pages is `pages N-M`. Only adjacent
+/// pages form a run, so a range never covers a page the run does not hold.
+fn runs(findings: &[NotCompared]) -> Vec<(String, String)> {
+    let mut runs: Vec<Run<'_>> = Vec::new();
+    for finding in findings {
+        match runs.last_mut() {
+            Some(((_, last), reason))
+                if *reason == finding.reason.as_str() && continues(*last, finding.page) =>
+            {
+                *last = finding.page;
+            }
+            _ => runs.push(((finding.page, finding.page), &finding.reason)),
+        }
+    }
+    runs.into_iter()
+        .map(|((first, last), reason)| {
+            let range = match (first, last) {
+                (Some(first), Some(last)) if first != last => format!("pages {first}-{last}"),
+                (_, Some(last)) => format!("page {last}"),
+                _ => "document".to_string(),
+            };
+            (range, reason.to_string())
+        })
+        .collect()
+}
+
+/// Whether a finding carries on the run its predecessor ended: the next page of the same run, or
+/// another statement about the document as a whole.
+fn continues(last: Option<u32>, page: Option<u32>) -> bool {
+    match (last, page) {
+        (Some(last), Some(page)) => last.saturating_add(1) == page,
+        (None, None) => true,
+        (Some(_), None) | (None, Some(_)) => false,
+    }
 }
 
 /// "1 page", "2 pages", or "-" when the side did not open the document.
@@ -481,13 +581,11 @@ pub fn print(report: &Report, out: &mut dyn Write) {
                     stated.detail
                 );
             }
-            for missing in &document.not_compared {
-                let _ = writeln!(
-                    out,
-                    "  {}: not compared — {}",
-                    where_(missing.page),
-                    missing.reason
-                );
+            // A statement that covers a run of pages is printed once with the pages it covers: a
+            // workbook whose whole layout is not claimed states that on every page it draws, and
+            // repeating it would bury the divergences it explains.
+            for (range, reason) in runs(&document.not_compared) {
+                let _ = writeln!(out, "  {range}: not compared — {reason}");
             }
             for failure in &document.mechanism_failures {
                 let _ = writeln!(
@@ -599,6 +697,56 @@ pub fn print(report: &Report, out: &mut dyn Write) {
     for key in &report.decisions.stale {
         let _ = writeln!(out, "  stale decision: {key}");
     }
+    if !report.cells.is_empty() {
+        let _ = writeln!(
+            out,
+            "workbook cells: the engine's own computed values against the record's, per cell; no face decides a value"
+        );
+        for outcome in &report.cells {
+            let Some(reason) = &outcome.not_compared else {
+                let _ = writeln!(
+                    out,
+                    "  {}: {} compared, {} agreed, {} decided, {} volatile, {} unreviewed",
+                    outcome.document,
+                    outcome.compared,
+                    outcome.agreed,
+                    outcome.decided,
+                    outcome.volatile,
+                    outcome.unreviewed
+                );
+                for disagreement in outcome
+                    .disagreements
+                    .iter()
+                    .filter(|disagreement| disagreement.decided_by.is_none())
+                {
+                    let _ = writeln!(
+                        out,
+                        "    {}!{}: UNREVIEWED {} — engine {}, reference {}{}",
+                        disagreement.sheet,
+                        disagreement.cell,
+                        disagreement.cause.as_str(),
+                        disagreement.engine,
+                        disagreement.reference,
+                        disagreement
+                            .uncomputed
+                            .as_ref()
+                            .map_or_else(String::new, |reason| { format!(" ({reason})") })
+                    );
+                }
+                continue;
+            };
+            let _ = writeln!(out, "  {}: not compared — {reason}", outcome.document);
+        }
+        let _ = writeln!(
+            out,
+            "cell decisions: {} used, {} stale",
+            report.cell_decisions.used.len(),
+            report.cell_decisions.stale.len()
+        );
+        for key in &report.cell_decisions.stale {
+            let _ = writeln!(out, "  stale cell decision: {key}");
+        }
+    }
 }
 
 /// Print the summary line and the verdict.
@@ -618,6 +766,16 @@ pub fn print_summary(report: &Report, out: &mut dyn Write) {
         summary.mechanism_failures,
         summary.stale_decisions,
         summary.controls_failed
+    );
+    let _ = writeln!(
+        out,
+        "cells: {} compared, {} agreed, {} decided, {} volatile, {} unreviewed, {} stale decisions",
+        summary.cells_compared,
+        summary.cells_agreed,
+        summary.cells_decided,
+        summary.cells_volatile,
+        summary.cells_unreviewed,
+        summary.stale_cell_decisions
     );
     let _ = writeln!(
         out,
@@ -908,6 +1066,7 @@ mod tests {
                 .unwrap(),
             calibration_sha256: "00".repeat(32),
             decisions_sha256: "00".repeat(32),
+            cell_decisions_sha256: "00".repeat(32),
             tool: "page-oracle 0.1.0".to_string(),
             long_side_px: calibration.metric.long_side_px,
             max_scale: f64::from(calibration.metric.max_scale),
@@ -916,6 +1075,49 @@ mod tests {
             ink_luminance: calibration.metric.ink_luminance,
             dimension_rounding_px: calibration.metric.dimension_rounding_px,
         }
+    }
+
+    /// A statement that covers a run of pages is printed once with the pages it covers, so a
+    /// workbook whose whole layout is not claimed does not bury the divergences it explains. Only
+    /// adjacent pages form a run: a page the run does not hold is never printed inside its range.
+    #[test]
+    fn a_run_of_pages_that_share_a_reason_is_printed_once() {
+        let findings = vec![
+            NotCompared {
+                page: Some(1),
+                reason: "no layout".to_string(),
+            },
+            NotCompared {
+                page: Some(2),
+                reason: "no layout".to_string(),
+            },
+            NotCompared {
+                page: Some(4),
+                reason: "no layout".to_string(),
+            },
+            NotCompared {
+                page: Some(5),
+                reason: "a face".to_string(),
+            },
+            NotCompared {
+                page: Some(6),
+                reason: "no layout".to_string(),
+            },
+            NotCompared {
+                page: None,
+                reason: "no layout".to_string(),
+            },
+        ];
+        assert_eq!(
+            runs(&findings),
+            vec![
+                ("pages 1-2".to_string(), "no layout".to_string()),
+                ("page 4".to_string(), "no layout".to_string()),
+                ("page 5".to_string(), "a face".to_string()),
+                ("page 6".to_string(), "no layout".to_string()),
+                ("document".to_string(), "no layout".to_string()),
+            ]
+        );
     }
 
     fn control() -> Control {
@@ -966,6 +1168,20 @@ mod tests {
             stated: Vec::new(),
             not_compared: Vec::new(),
             mechanism_failures: Vec::new(),
+        }
+    }
+
+    /// A workbook whose two cells agreed, which no record file stands behind.
+    fn cell_outcome() -> CellOutcome {
+        CellOutcome {
+            document: "xlsx/sample".to_string(),
+            not_compared: None,
+            compared: 2,
+            agreed: 2,
+            decided: 0,
+            volatile: 0,
+            unreviewed: 0,
+            disagreements: Vec::new(),
         }
     }
 
@@ -1115,6 +1331,41 @@ mod tests {
             Vec::new(),
             Vec::new(),
             Vec::new(),
+        );
+        assert!(report.summary().failed);
+    }
+
+    #[test]
+    fn a_run_that_compared_only_workbook_cells_does_not_fail() {
+        // The pages are not compared on a machine whose faces are not the record's, but a cell's
+        // value is decided by no face: a run that judged the cells has judged something.
+        let report = Report::new(
+            identity(),
+            Scope::new(&[], &[], ""),
+            vec![control()],
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+        )
+        .with_cells(vec![cell_outcome()], Vec::new(), Vec::new());
+        assert!(!report.summary().failed);
+        assert_eq!(report.summary().cells_compared, 2);
+    }
+
+    #[test]
+    fn a_stale_cell_decision_fails_the_run() {
+        let report = Report::new(
+            identity(),
+            Scope::new(&[], &[], ""),
+            vec![control()],
+            vec![outcome()],
+            Vec::new(),
+            Vec::new(),
+        )
+        .with_cells(
+            vec![cell_outcome()],
+            Vec::new(),
+            vec!["xlsx/sample/Calc!B5".to_string()],
         );
         assert!(report.summary().failed);
     }

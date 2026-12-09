@@ -1,7 +1,7 @@
 # The gate
 
 The instrument that judges the document engine against **what was recorded last time**. It runs a
-corpus generated in code — 895 writer cases and 102 readings — through the engine's own writer and
+corpus generated in code — 910 writer cases and 114 readings — through the engine's own writer and
 reader, compares each transcript with `dev/baseline/baseline.json` by a declared canonical model per
 format, and checks each case's declared effect.
 
@@ -11,9 +11,9 @@ so a green run now means "agrees with the record" — the gate detects *change*,
 outside implementation, and a green gate is not a statement of correctness. A behaviour change is
 accepted by re-recording the baseline and reviewing the difference, which is the only way the record
 moves. The outside opinion that remains is the oracle's comparison (`dev/oracle/`): the engine's
-Office pages against the pages LibreOffice laid out for the same documents, and the engine's PDF
-pages against PDFium. The baseline says what "unchanged" means; the oracle says what the outside
-programs show.
+Office pages against the pages LibreOffice laid out for the same documents, each workbook's cells
+against the record's cell values, and the engine's PDF pages against PDFium. The baseline says what
+"unchanged" means; the oracle says what the outside programs show.
 
 The product's own reader sources stay here as byte-for-byte copies under `dev/reference_sources/`,
 compiled in; one test — and the gate command's own crate run — replays every recorded reading
@@ -82,16 +82,17 @@ The root workspace holds one member: `document-engine`, the engine crate the har
 development-only target of. `cargo test -p document-engine` runs the crate's own suite (including its
 vocabulary restatement scan) and this harness; the harness is the `gate` target. The development
 oracle is the crate's other development-only target, `dev/oracle_target.rs`: it records what
-LibreOffice lays out for the documents the engine writes, and it compares the engine's own pages
-against two outside opinions — the Office pages against that committed record, on content, and the
-PDF pages against PDFium, on pixels (`dev/oracle/compare/README.md`). The Office half needs no
-outside program at compare time, so an ordinary run compares all four families on a machine whose
-faces match the record's; only the PDF half is skipped, with a stated reason, on a machine without
-PDFium, and only the Office half is reported as not compared, with a stated reason, on a machine
-whose faces differ. It is a report, not a gate.
+LibreOffice lays out for the documents the corpus declares, and it compares the engine's own output
+against two outside opinions — the Office pages against that committed record, on content, each
+workbook's cells against the record's cell values, and the PDF pages against PDFium, on pixels
+(`dev/oracle/compare/README.md`). The Office half needs no outside program at compare time, so an
+ordinary run compares all four families on a machine whose faces match the record's; only the PDF
+half is skipped, with a stated reason, on a machine without PDFium, and only the Office half is
+reported as not compared, with a stated reason, on a machine whose faces differ. It is a report, not
+a gate.
 
 The harness needs no external runtime: it drives the crate's own writer and reader, and the
-product's reader sources compiled in. A pass — 895 cases and 102 readings — is bounded by the run
+product's reader sources compiled in. A pass — 910 cases and 114 readings — is bounded by the run
 budget below, a backstop rather than a target; a crate run makes two passes, the engine's own and the
 product-reader replay's, each with its own budget. The suite walks the whole corpus with the crate's
 engine twice — the gate test's run, which the tests that read its report share, and the determinism
@@ -178,7 +179,7 @@ readings whose page picture was drawn with them, are reported as not compared.
 | `dev/tests/coverage.rs` | The corpus's depth: every reading mark is witnessed by a recorded reading or recorded as unproducible with its reason, every mark only the writing half prints is witnessed by a recorded case's answer or recorded unreached with its reason, neither ledger's "not produced" side names a mark a recorded answer really prints, every per-family failure verdict is witnessed, and every corpus document is in the baseline. |
 | `dev/tests/teeth.rs` | The comparison has teeth: a reading or a produced case altered in a field its sample populates — a picture dropped, a note or a loss reworded, an output renamed, a produced file's content changed, a status flipped — fails it, and so does a detection answer changed for one input. |
 | `dev/tests/declared.rs` | The declared reading divergences: a difference a declaration names passes and is listed with its reason and its field-level difference, a difference outside the named fields fails, a detection difference and a reader failure are never forgiven, the engine's own comparison forgives nothing, a declared document is compared past the difference cap, a declaration whose readings agree, whose document the record does not hold or whose document the corpus no longer reads is stale, and the committed file is checked and held to the corpus. |
-| `dev/tests/pptx_create_parts.rs`, `dev/tests/pptx_create.rs` | What the model cannot see about a created deck: the shipped parts are pinned by digest and are exactly the crate's captured set, the core properties carry fixed strings, two stamps and the library's revision, the application properties state the frozen slide count, notes count, titles and format string, the archive states exactly the frozen entry set, a `.jpg` and a `.jpeg` source both arrive as a `.jpeg` media part, and a created deck is one the crate's own editor can open. Permanent and outside the baseline. |
+| `dev/tests/pptx_create_parts.rs`, `dev/tests/pptx_create.rs` | What the model cannot see about a created deck: the shipped parts are pinned by digest and are exactly the crate's captured set, the core properties carry the engine's own name where the library stated its, two stamps and the library's revision, the application properties state the frozen slide count, notes count, titles, format string, and the engine's own application and company, the archive states exactly the frozen entry set, a `.jpg` and a `.jpeg` source both arrive as a `.jpeg` media part, and a created deck is one the crate's own editor can open. Permanent and outside the baseline. |
 | `dev/tests/docx_create_parts.rs`, `dev/tests/docx_create_entries.rs`, `dev/tests/docx_assets_identity.rs` | What the model cannot see about a created Word document: the shipped parts and fragments are pinned by digest, the archive states exactly the frozen entry list as a set — folder entries included — and the crate's identity covers the captured parts and the layout data but leaves out the notices, the README and the probes. Permanent and outside the baseline. |
 | `dev/tests/pdf_create_shapes.rs` | What the PDF model cannot see about a created document: the description entries it drops — `/Producer`, `/Creator`, the two dates, a key the rules do not name, a date it does not validate and an entry cleared with an empty string — pinned as frozen values. The mark-by-mark drawing comparison retired with the kit; the graphics state a painted path is drawn under is pinned by the engine's own `tests/pdf_text_drawing.rs` instead. Permanent and outside the baseline. |
 | `dev/baseline/baseline.json` | The recorded engine baseline (canonical documents, tens of megabytes — it grows with the corpus). |
@@ -428,17 +429,17 @@ builders have one home in `document_engine::test_support`, which the crate's own
   list, a named map, `{.}` inside a list and `{.}` at the root (`list_in_placeholder`,
   `map_in_placeholder`, `dot_in_placeholder`, `dot_in_root`) — and a member whose value is
   null, which is a name no value answered (`null_value`);
-- the workbook fill in depth, since it is one of the families of `fill_template` the crate's writer
-  carries out: a shared-string table's whole-cell, partial and unreferenced entries, a whole-cell
-  number beside a boolean and a formula-looking substitute written as text, an address-less cell
-  and a run set collapsed to one, a row number no `u32` holds and one at `u32::MAX`, each followed
-  by a row without one, a literal past `u64` in a number cell, a worksheet part the name pattern does
-  not reach, an
-  archive ordered differently from the sheets, a duplicate part name, a package with no
-  `[Content_Types].xml`, an array, a string and a scalar value map beside the structures and nulls
-  it refuses, a macro-enabled sample named as one and under an ordinary name, a signed sample, a
-  template's main type under a workbook's name, another family's package, and a file that is not a
-  ZIP;
+- the workbook fill in depth, since it is one of the families of `fill_template` the crate's
+  writer carries out: a shared-string table's whole-cell, partial and unreferenced entries, a
+  whole-cell number beside a boolean and a formula-looking substitute written as text, a formula
+  cell whose cached value the refresh computes from the number the fill wrote, an address-less
+  cell and a run set collapsed to one, a row number no `u32` holds and one at `u32::MAX`, each
+  followed by a row without one, a literal past `u64` in a number cell, a worksheet part the name
+  pattern does not reach, an archive ordered differently from the sheets, a duplicate part name, a
+  package with no `[Content_Types].xml`, an array, a string and a scalar value map beside the
+  structures and nulls it refuses, a macro-enabled sample named as one and under an ordinary name,
+  a signed sample, a template's main type under a workbook's name, another family's package, and a
+  file that is not a ZIP;
 - every `docx_edit` sub-operation (9), every `xlsx_edit` sub-operation (14) and every `pptx_edit`
   sub-operation (14), each with the precondition it needs — a second sheet to move, a merged range
   to unmerge, a picture to place, a paragraph to remove that is not the last one;
@@ -510,25 +511,25 @@ builders have one home in `document_engine::test_support`, which the crate's own
   partial-run and whole-paragraph notes a formatting request raises; table cells addressed by
   `add_paragraph` and `remove_paragraph` and a cell address refused by the find-based text ops,
   where a shape's last paragraph is refused and a cell's is blanked, a slide's second table
-  addressable beside its first; a new slide built on a layout
-  named by name or by position, or on the deck's default, with the frame the engine places itself
-  where neither the layout nor its master states one, the layout's own typography inherited where
-  the layout styles a title it does not frame, and a spare content placeholder left empty, and the
-  refusals a layout raises — no placeholder that holds bullets, no such name and no such position;
-  a picture and a table placed past the slide's edge; slides with no shape tree and no text body;
-  a notes part with no body; a slide stored outside `ppt/slides/`; a slide slot the package cannot
-  resolve; a deck that lists no master, whose layout parts are still offered in part-number order;
-  and the find refusals — a fragment across a paragraph boundary, the reader's indentation, its
-  label, a tab, a diagram's text and a comment's text. Its inputs are generated for the purpose:
-  one deck per promise (no size, no layout, no notes master, a missing notes part, no content
-  types, a list that disagrees and one reordered, sections and custom shows, a macro project, a
-  signature part, the chart-picture-comment-diagram deck, a body of mixed runs, a table whose cell
-  holds two paragraphs, a merged table cell, a deck of five layouts whose placeholders state their
-  own frames and text, the fifth styling its title without framing it, decks with no shape tree or
-  no text body, a notes part with no body, a slide outside the slides folder and a slot that
-  resolves to nothing), and the diagram-bearing deck the reading corpus already holds, whose diagram
-  text a case supplied to the kit so its refusal names the diagram while the crate derives the same
-  text itself;
+  addressable beside its first; a new slide built on a layout named by name or by position, or on
+  the deck's default, with the frame the engine places itself where neither the layout nor its
+  master states one, the layout's own typography inherited where the layout styles a title it does
+  not frame, and a spare content placeholder left empty, and the refusals a layout raises — no
+  placeholder that holds bullets, no such name and no such position; a picture and a table placed
+  past the slide's edge; slides with no shape tree and no text body; a notes part with no body; a
+  slide stored outside `ppt/slides/`; a slide slot the package cannot resolve; a deck that lists
+  no master, whose layout parts are still offered in part-number order; and the find refusals — a
+  fragment across a paragraph boundary, the reader's indentation, its label, a tab, a diagram's
+  text and a comment's text. Its inputs are generated for the purpose: one deck per promise (no
+  size, no layout, no notes master, a missing notes part, no content types, a list that disagrees
+  and one reordered, sections and custom shows, a macro project, a signature part, the
+  chart-picture-comment-diagram deck, a body of mixed runs, a table whose cell holds two
+  paragraphs, a merged table cell, a deck of five layouts whose placeholders state their own
+  frames and text, the fifth styling its title without framing it, decks with no shape tree or no
+  text body, a notes part with no body, a slide outside the slides folder and a slot that resolves
+  to nothing), and the diagram-bearing deck the reading corpus already holds, whose diagram text a
+  case supplied to the kit so its refusal names the diagram while the crate derives the same text
+  itself;
 - the eight PDF actions, with form filling over every field kind a form can hold and flattening
   both on and off;
 - the five PDF page actions in depth, since they are the actions the crate's writer carries out
@@ -613,6 +614,97 @@ the baseline, in both directions: a mark recorded as not produced must not be on
 prints. A writing mark both halves print (a Word mark, a chart label) is witnessed by the
 reading ledger, which reads the same vocabulary entry.
 
+## Formulas
+
+The engine computes a workbook's formulas itself, and the harness holds it to that in four places.
+
+- **The reading.** A formula cell's line carries the value the engine computed beside the formula,
+  marks a value the file does not state as computed, names the value the file states where the two
+  differ, and names the reason a formula has no value. A computed number whose cell format the
+  reader cannot reproduce is shown as the engine's own display under the computed-stored mark,
+  because the file states no text for it. The twelve formula workbooks are `formulas.xlsx`
+  (arithmetic, text, dates, a shared formula, a spill, a converging circular reference, defined
+  names with scope and a formula reading one, a cross-sheet reference, a stale cache, a function
+  outside the manifest, an undefined name, a whole fifteen-digit number stated and computed, an
+  argument's own error carried through a function, and a volatile function with no instant
+  stated), `formulas-dates.xlsx` (the 1904 system), `formulas-macro.xlsx` (a macro project, an XLM
+  macro sheet), `formulas-external.xlsx` (an external workbook), `formulas-hidden.xlsx` (a visible
+  sheet reading a hidden one), `formulas-tables.xlsx` (a data table, a legacy array, a spill and a
+  blocked spill, a cell that reads a blocked spill's anchor, a spill wider than the sheet, every
+  error the engine produces — the classic seven beside `#SPILL!` and `#CALC!` — the
+  data-connection errors it reads, a formula for each remaining uncomputed reason including one
+  nested past the parser's bound, a random function on the hidden sheet, and a table read as a
+  bare name and with `[#Data]`, `[#All]` and one column) and `formulas-derived.xlsx` (a legacy
+  array whose rectangle the file states the way Excel writes it — the formula and the range on the
+  anchor, only a value on the cells below, stale — a formula reading them, a computed number under
+  a format the reader declines, a stored text that is the empty string, two dynamic arrays, marked
+  by their cell metadata, whose declarations are wider than the results they fill — one spilling
+  two cells into five, one filling a single cell — a legacy array formula entered over two cells,
+  four legacy array formulas whose one answer — a number, a one-cell array, a text and an error —
+  repeats across the rectangle each was entered over, a legacy array whose result is shorter than
+  its rectangle so the surplus carries `#N/A` and a formula reading that surplus, a legacy array
+  whose result is longer than its rectangle so it is truncated to it, a legacy array entered over a
+  two-by-two block, a dynamic array whose declaration is narrower than the result it fills, and a
+  dynamic array whose formula answers an error so its declaration stands and the cell below keeps
+  the file's value), `formulas-families.xlsx` (one formula on each of eleven function families,
+  the two decimal-rounding cases, the two places above a value, a count and a blank count over a
+  range holding an error, a conditional total and an error fallback over a range, the two
+  aggregates that take the whole of what they are given, a text value inside an array, `CELL`
+  and `INFO`, the arrays a window, an address and a range branch spill, the array a caller
+  writes in an argument a function reads as one value — a criteria array, a rank, an index, a
+  lookup value, a stack of choices and a reference that answers one number per row it covers — a
+  name `LET` binds to a range and to an array, both approximate match modes, a reference to a
+  spill's anchor, ranges that do not line up, a sort index that is not a position and a multiple
+  of a negative significance), `formulas-arrays.xlsx` (the legacy array formulas as Excel saves
+  them: a choice, a maximum, a rounding, an absolute and an error guard over a range, and the
+  coercion rules that separate a value inside an array from one inside a reference) and
+  `formulas-witnesses.xlsx` (the manifest's own witness: one row block for every function the
+  engine implements, its ordinary call, one call per shape kind — a range, an error argument, an
+  omitted argument and text where a number is expected — and, where a function lifts over an
+  array, the call that shows it lifting) and `formulas-bounds.xlsx` (a formula past the text
+  bound and a call past the argument bound, each with the sentence it is named by) and
+  `escapes.xlsx` (the format's own `_xHHHH_` escape spelled on a sheet's name, a value, a defined
+  name, a table's name and a column: `D_x0061_ta` is the sheet `Data`, `_x0031_` is the number
+  one, a formula over the defined name computes 2 where the file states a stale 3, a structured
+  reference names the table and its column, and a text that spells the escape reads as the text it
+  spells — the page, the reading and the computation read each one as the characters it names). A volatile
+  cell's value cannot be recorded; the reading corpus states no moment, so a date or time
+  formula is uncomputed and its line says so, while a random function reads a seed derived from
+  the shape of the document's formulas and the reading's notes say that it did. Both are
+  deterministic.
+- **The effects.** A writer case that writes a formula declares both the formula's text
+  (`Scalar::Formula`) and the value the file caches (`Scalar::Computed`, `Scalar::ComputedText`,
+  `Scalar::ComputedBool` or `Scalar::ComputedError`), so a wrong computed value fails the case even
+  when the transcript matches. `Scalar::Computed` reads the cell's `<v>` and never its `<f>`, and
+  compares at the engine's own rule — two numbers that agree at fifteen significant digits, the
+  comparison the engine itself makes — so a cache off at that precision is a difference rather than
+  a match; each kind is read from its own `t` attribute — a text from `t="str"`, an error from
+  `t="e"` — so a cache of the wrong kind is a difference rather than a match. One create case states
+  the moment its volatile formula reads, so a produced workbook's cache of `TODAY()` is witnessed end
+  to end rather than only left uncomputed.
+- **The written file.** A workbook a case writes carries the computed value for every formula the
+  engine could compute, keeps the file's own value for one it could not, asks for a recalculation
+  whenever the cache it writes is not the computation's whole answer, and drops a stale calculation
+  chain with its content-type override and its relationship. The create
+  and edit cases and the fill cases are the witnesses: the workbook fill's template holds a formula
+  cell whose cache is computed from the number the fill has just written, so the refresh is exercised
+  by a gate case and not only by the edit path.
+- **The outside opinion.** The oracle records what LibreOffice computes for every cell of every
+  workbook in its corpus, under a forced recalculation that is part of the record's identity, and
+  compares it with the engine's own values through `document_engine::test_support::formula_cells`.
+  The comparison is on the value, not the formatted text; a cell agrees, is a reviewed decision (at a
+  cell, a range or a function family), or is a volatile cell the record marks rather than holds. The
+  corpus's eight formula workbooks are recorded too — `xlsx/formulas`, `xlsx/formulas-dates`,
+  `xlsx/formulas-tables`, `xlsx/formulas-volatile`, `xlsx/formulas-families`, `xlsx/formulas-arrays`,
+  `xlsx/formulas-witnesses` and `xlsx/formulas-written` — and judged on their cells, not their
+  pages, so the reference's own answer is held cell by cell for every function the manifest
+  implements and for the shapes that change a function's answer, where a wrong value would
+  otherwise pass unnoticed. A witness is complete over the manifest: a test fails on a function
+  the table does not name, on a witness that states no shape, and on a call the engine cannot
+  compute or whose array answers another shape than the table states. The decisions live in
+  `dev/oracle/compare/cell-decisions.json`, and a decision the comparison no longer bears out is
+  stale and fails the run. `dev/oracle/README.md` states the recalculation pin and the pass rule.
+
 ## Declared reading divergences
 
 The record holds the engine's own reading, and the product-reader replay holds the product reader to
@@ -695,7 +787,7 @@ loss stays named instead of being recorded away.
 The policy applies to the product-reader replay alone. The crate's own reading against the record and
 the no-op control compare with no declarations at all: a control that can be forgiven forgives
 nothing. `dev/declared.rs` holds the shape the file must have, the matching rule and the replay; the
-readings that agree with the product stay byte-identical, and eighteen do not. Each declaration states
+readings that agree with the product stay byte-identical, and thirty-one do not. Each declaration states
 its document and the fields it lies in in `dev/baseline/declared-readings.json`; a reason several
 documents share is stated once under `reasons` and named by a declaration's `reason_key`, so a
 correction is one edit rather than one per document. This list names what each one is:
@@ -726,7 +818,26 @@ correction is one edit rather than one per document. This list names what each o
   a table block whose rows and cells a caller addresses, where the product reader flattens a table's
   cells into the slide's body lines. Each names `["reading"]["text"]` alone, and `wide-table.pptx`
   also names `["reading"]["notes"]`, where the reading says how many columns the table states past
-  the reader's bound.
+  the reader's bound;
+- `formulas.xlsx`, `formulas-dates.xlsx`, `formulas-macro.xlsx`, `formulas-external.xlsx`,
+  `formulas-hidden.xlsx`, `formulas-tables.xlsx`, `formulas-derived.xlsx`,
+  `formulas-families.xlsx`, `formulas-arrays.xlsx`, `formulas-witnesses.xlsx` and
+  `formulas-bounds.xlsx` — workbooks whose
+  formula cells the product reader quotes rather than evaluates, where the engine computes each
+  value, prints a shared follower's translated expression, marks a value the file does not state as
+  computed, names a value the file states differently, names an uncomputed formula's reason, prints
+  each cell the file states as the array computes it — a legacy array's rectangle with `#N/A` in a
+  surplus, a dynamic array's anchor naming the range it spills — names the range an array filled and
+  the rectangle the file declares when the two differ, and names a data table. Each names `["reading"]["text"]` alone, and
+  `formulas-tables.xlsx` also names `["reading"]["notes"]`, where the reading says a random function
+  derived its seed from the workbook;
+- `escapes.xlsx` — a workbook whose values, sheet names, defined names and table names spell the
+  format's own `_xHHHH_` escape: the engine reads each as the characters it names, where the product
+  reader never undoes the escape and prints its spelling. It names `["reading"]["text"]` alone;
+- `rich.xlsx` — a workbook that differs for two causes at once: its two formula cells are evaluated
+  by the engine and only quoted by the product reader, and its date cell is shown in the built-in
+  number format it states where the product reader prints the serial. It names `["reading"]["text"]`
+  alone.
 
 ## The canonical model
 
@@ -804,10 +915,13 @@ recorded from a no-op. Every produced case declares what it is supposed to chang
 absent, a table cell, a formatting property, a sheet-name list, a merged range, a slide count and
 its titles, a page's rotation or box, a page annotation's subtype and rectangle, a form field's
 value, whether the form still names an XFA entry, a flattened form — and the gate checks it
-against the canonical model. The workbook's effects can also assert a cell's formula text, its
-number format (resolved through the styles part), a column's width, a row's height, the presence or
-absence of a part, and the workbook's defined names in order; a formula cell is never mistaken for
-an empty one, so `CellAbsent` cannot pass over a formula a call failed to remove. The Word effects
+against the canonical model. The workbook's effects can also assert a cell's formula text and the
+value the formula cell caches (`Scalar::Computed` and its siblings read the `<v>`), an attribute of
+the cell or of its `<f>` child (`<c cm="1">`, `<f t="array" ref="A1:A3">`, which is how a dynamic
+array's marker and a legacy array's rectangle are asserted), its number format
+(resolved through the styles part), a column's width, a row's height, the presence or absence of a
+part, and the workbook's defined names in order; a formula cell is never mistaken for an empty one,
+so `CellAbsent` cannot pass over a formula a call failed to remove. The Word effects
 also read a paragraph property's own attribute (`<w:ind w:left="400"/>`, `<w:spacing w:line="280"/>`,
 the `lineRule` beside it) and an attribute of its child (`<w:numPr><w:ilvl w:val="1"/>`), so an
 indent, a spacing and a list level are asserted as the value written rather than as a count; the

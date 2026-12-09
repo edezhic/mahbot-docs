@@ -1,8 +1,9 @@
 //! The small helpers both halves share: path and name handling, text flattening, entity decoding,
-//! the extension tables a package's media parts are classified by, the one reader of a cell address,
-//! a plain reader of a vocabulary mark, and the streaming XML walk (`attr`, `rel_id`, `scan_names`)
-//! that the deck traversal, the reading's chart/docx/xlsx/table walks and the writer's own readers
-//! all read a part's elements through.
+//! the escape a spreadsheet states a character XML cannot carry with, the extension tables a
+//! package's media parts are classified by, the one reader of a cell address, a plain reader of a
+//! vocabulary mark, and the streaming XML walk (`attr`, `rel_id`, `scan_names`) that the deck
+//! traversal, the reading's chart/docx/xlsx/table walks and the writer's own readers all read a
+//! part's elements through.
 //!
 //! A name taken from a document is untrusted, so [`neutralized_name`] is what every artifact name
 //! is built from. A line break in a document's text is flattened by [`one_line`] before it reaches
@@ -10,6 +11,7 @@
 
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
+use std::borrow::Cow;
 
 /// Recognised image extensions: what the engine treats as a picture wherever it sees a name.
 pub(crate) const IMAGE_EXTENSIONS: &[&str] = &["jpg", "jpeg", "png", "webp", "heic", "heif"];
@@ -19,6 +21,12 @@ pub(crate) const VIDEO_EXTENSIONS: &[&str] = &[
     "mp4", "m4v", "mov", "mkv", "avi", "webm", "flv", "wmv", "mpg", "mpeg", "ogv", "3gp", "3g2",
     "vob", "rm", "rmvb", "asf", "f4v", "divx", "m2ts",
 ];
+
+/// Excel's last column (XFD): the grid every address the engine reads or writes is held inside.
+pub(crate) const GRID_COLUMNS: u32 = 16_384;
+
+/// Excel's last row: the grid every address the engine reads or writes is held inside.
+pub(crate) const GRID_ROWS: u32 = 1_048_576;
 
 /// The zero-based column index of a cell reference (`"B12"` -> `1`), or `None` when it does
 /// not start with a column letter — the inverse of [`column_letters`]. Both halves address
@@ -248,31 +256,146 @@ pub(crate) fn capped<T>(mut items: Vec<T>, max: usize) -> (Vec<T>, Vec<T>) {
     }
 }
 
-/// `text` as one line: every break a text stack may take becomes `\n`.
-pub(crate) fn one_line(text: String) -> String {
+/// `text` with every break [`LINE_BREAKS`] names replaced by `fold`, a CRLF counted as one break, or
+/// `None` when the text takes no break at all — so a one-line value is answered without an
+/// allocation. [`one_line`] and a page's own fold differ only in what they replace a break with.
+pub(crate) fn folded_lines(text: &str, fold: &str) -> Option<String> {
     if !text.chars().any(is_line_break) {
-        return text;
+        return None;
     }
-    let mut out = String::with_capacity(text.len() + 4);
+    let mut out = String::with_capacity(text.len() + fold.len());
     let mut characters = text.chars().peekable();
     while let Some(character) = characters.next() {
         match character {
             '\r' => {
                 characters.next_if_eq(&'\n');
-                out.push_str("\\n");
+                out.push_str(fold);
             }
-            _ if is_line_break(character) => out.push_str("\\n"),
+            _ if is_line_break(character) => out.push_str(fold),
             _ => out.push(character),
         }
+    }
+    Some(out)
+}
+
+/// `text` as one line: every break a text stack may take becomes `\n`.
+pub(crate) fn one_line(text: String) -> String {
+    folded_lines(&text, "\\n").unwrap_or(text)
+}
+
+/// The characters a text stack takes a line break at: what [`folded_lines`] replaces for a report and
+/// for a page, so the two read a stored value the same way.
+const LINE_BREAKS: [char; 7] = [
+    '\n', '\r', '\u{0B}', '\u{0C}', '\u{85}', '\u{2028}', '\u{2029}',
+];
+
+fn is_line_break(character: char) -> bool {
+    LINE_BREAKS.contains(&character)
+}
+
+/// Whether XML 1.0 cannot carry the character at all, which no part may state as itself.
+pub(crate) fn unrepresentable(character: char) -> bool {
+    matches!(
+        character,
+        '\u{0}'..='\u{8}' | '\u{b}' | '\u{c}' | '\u{e}'..='\u{1f}' | '\u{fffe}' | '\u{ffff}'
+    )
+}
+
+/// Whether a spreadsheet part cannot carry the character as itself: one XML 1.0 forbids, and a
+/// carriage return, which XML's own line-ending normalisation would read back as a line feed.
+pub(crate) fn uncarryable(character: char) -> bool {
+    unrepresentable(character) || character == '\r'
+}
+
+/// The entity XML states one of its own five characters as, when `character` is one.
+pub(crate) fn xml_entity(character: char) -> Option<&'static str> {
+    Some(match character {
+        '&' => "&amp;",
+        '<' => "&lt;",
+        '>' => "&gt;",
+        '"' => "&quot;",
+        '\'' => "&apos;",
+        _ => return None,
+    })
+}
+
+/// The character an `_xHHHH_` escape at the start of `text` spells and the bytes it spans, when one
+/// starts there.
+fn escaped_character(text: &str) -> Option<(char, usize)> {
+    let rest = text.strip_prefix("_x")?;
+    let (digits, rest) = rest.split_at_checked(4)?;
+    let rest = rest.strip_prefix('_')?;
+    if !digits.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    let character = u32::from_str_radix(digits, 16)
+        .ok()
+        .and_then(char::from_u32)?;
+    Some((character, text.len() - rest.len()))
+}
+
+/// `text` as a spreadsheet's `ST_Xstring` states it: XML's predefined characters escaped, and every
+/// character the part cannot carry as itself written `_xHHHH_` — the format's own escape, which
+/// [`unescaped_x_string`] undoes — with the escape's own spelling escaped as `_x005F_`, so a text
+/// that holds one reads back as itself.
+pub(crate) fn escaped_x_string(text: &str) -> String {
+    escaped(text, false)
+}
+
+/// The same text as an attribute value states it: every character [`escaped_x_string`] escapes, and
+/// also a tab and a line break, which XML's own attribute normalisation reads back as a space — so a
+/// sheet name, a number format or a face's name carrying one reads back as the characters it holds.
+pub(crate) fn escaped_x_string_attribute(text: &str) -> String {
+    escaped(text, true)
+}
+
+/// [`escaped_x_string`], with `attribute` adding the two characters an attribute value cannot state.
+fn escaped(text: &str, attribute: bool) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(character) = rest.chars().next() {
+        if let Some(entity) = xml_entity(character) {
+            out.push_str(entity);
+        } else if character == '_' && escaped_character(rest).is_some() {
+            out.push_str("_x005F_");
+        } else if uncarryable(character) || (attribute && matches!(character, '\t' | '\n')) {
+            let _ = write!(out, "_x{:04X}_", u32::from(character));
+        } else {
+            out.push(character);
+        }
+        rest = &rest[character.len_utf8()..];
     }
     out
 }
 
-fn is_line_break(character: char) -> bool {
-    matches!(
-        character,
-        '\n' | '\r' | '\u{0B}' | '\u{0C}' | '\u{85}' | '\u{2028}' | '\u{2029}'
-    )
+/// A value a spreadsheet part states, with the part's XML entities already undone, as a report
+/// prints it: the format's escape undone, then every line break folded to one, so a value that
+/// spells a break reads as the single line a report holds.
+pub(crate) fn printed_x_string(text: &str) -> String {
+    one_line(unescaped_x_string(text).into_owned())
+}
+
+/// `text` with the `_xHHHH_` escapes a spreadsheet's `ST_Xstring` carries undone — the half of
+/// [`escaped_x_string`]'s work the XML layer does not do, since XML's own entities are undone by
+/// whoever read the text. A text with no escape to undo is answered borrowed, which is every cell
+/// on a page that states none.
+pub(crate) fn unescaped_x_string(text: &str) -> Cow<'_, str> {
+    if !text.contains("_x") {
+        return Cow::Borrowed(text);
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(character) = rest.chars().next() {
+        if let Some((escaped, span)) = escaped_character(rest) {
+            out.push(escaped);
+            rest = &rest[span..];
+        } else {
+            out.push(character);
+            rest = &rest[character.len_utf8()..];
+        }
+    }
+    Cow::Owned(out)
 }
 
 /// Neutralize a name taken from an untrusted source: control characters, line breaks, both path
@@ -376,6 +499,8 @@ pub(crate) fn decode_html_entities(s: &str) -> String {
 
 #[cfg(test)]
 pub(crate) mod test {
+    use super::{escaped_x_string, escaped_x_string_attribute, unescaped_x_string};
+
     /// A `width` × `height` RGB PNG whose samples vary with their position, so a test that needs
     /// a picture no reader can mistake for a flat colour has one.
     #[must_use]
@@ -405,5 +530,44 @@ pub(crate) mod test {
                 .expect("a PNG encoder writes into memory");
         }
         bytes
+    }
+
+    /// A character the format cannot carry as itself — one XML forbids, and a carriage return,
+    /// which XML would read back as a line feed — goes out as the format's own escape and comes
+    /// back as itself.
+    #[test]
+    fn a_character_the_format_cannot_carry_survives_its_own_escape() {
+        let text = "a\u{1}b\u{1f}c\rd";
+        let escaped = escaped_x_string(text);
+        assert_eq!(escaped, "a_x0001_b_x001F_c_x000D_d");
+        assert_eq!(unescaped_x_string(&escaped), text);
+    }
+
+    /// A text that spells the escape is escaped itself, so it reads back as the text it was, and
+    /// the five characters XML states as entities are the only other escape the text gains.
+    #[test]
+    fn a_text_spelling_the_escape_is_escaped_so_it_reads_back_as_itself() {
+        assert_eq!(escaped_x_string("_x0001_"), "_x005F_x0001_");
+        assert_eq!(unescaped_x_string("_x005F_x0001_"), "_x0001_");
+        assert_eq!(escaped_x_string("a & b"), "a &amp; b");
+        // The format defines no `_X` escape, so a text spelling one is the text it is, both ways.
+        assert_eq!(escaped_x_string("_X0041_"), "_X0041_");
+        assert_eq!(unescaped_x_string("_X0041_"), "_X0041_");
+        // A text with nothing to undo is answered borrowed rather than copied.
+        assert!(matches!(
+            unescaped_x_string("plain"),
+            std::borrow::Cow::Borrowed(_)
+        ));
+    }
+
+    /// A tab and a line break are carried as themselves in an element's text, where they are
+    /// content, and as the format's escape in an attribute value, where XML reads them back as a
+    /// space.
+    #[test]
+    fn an_attribute_states_a_tab_and_a_line_break_with_the_escape() {
+        let text = "a\tb\nc";
+        assert_eq!(escaped_x_string(text), text);
+        assert_eq!(escaped_x_string_attribute(text), "a_x0009_b_x000A_c");
+        assert_eq!(unescaped_x_string("a_x0009_b_x000A_c"), text);
     }
 }

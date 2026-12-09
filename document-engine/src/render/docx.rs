@@ -94,6 +94,10 @@ use super::{Item, Laid, Page, Rule, Text, parsed};
 
 /// Lay a docx document out as its pages.
 ///
+/// The formula input is unused: a Word document holds no formula. The arm takes it because the
+/// dispatcher hands every Office arm the same three arguments — the package, the faces and the
+/// workbook's formula input — so a family's arm has one signature.
+///
 /// # Errors
 ///
 /// The package holds no readable `word/document.xml`. That is the caller's to fix and is refused with
@@ -104,7 +108,11 @@ use super::{Item, Laid, Page, Rule, Text, parsed};
     reason = "one document's whole layout: the faces it embeds, the theme its runs resolve through, \
               the body's blocks and the report of what was not drawn"
 )]
-pub(crate) fn render(parts: &[(String, Vec<u8>)], faces: &Faces) -> Result<Laid, Failure> {
+pub(crate) fn render(
+    parts: &[(String, Vec<u8>)],
+    faces: &Faces,
+    _formula: &crate::FormulaInput,
+) -> Result<Laid, Failure> {
     let package = Package::new(parts);
     let document = match package.part("word/document.xml").map(tree) {
         Some(Ok(document)) => document,
@@ -3558,6 +3566,11 @@ mod tests {
     use super::*;
     use crate::render::{lines_of, pictures_of};
 
+    /// [`super::render`] with the default formula input: a Word document holds no formula.
+    fn laid_out(parts: &[(String, Vec<u8>)], faces: &Faces) -> Result<Laid, Failure> {
+        super::render(parts, faces, &crate::FormulaInput::default())
+    }
+
     /// The section a test document is drawn on: A4 with an inch of margin on every side.
     const SECTION: &str = concat!(
         r#"<w:sectPr><w:pgSz w:w="11906" w:h="16838"/>"#,
@@ -3595,7 +3608,7 @@ mod tests {
             "word/document.xml",
             body("<w:p><w:r><w:t>Alpha</w:t></w:r></w:p>", section).as_bytes(),
         )]);
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         assert!(
             laid.notes
                 .iter()
@@ -3627,7 +3640,7 @@ mod tests {
 
     #[test]
     fn a_paragraph_is_one_line_at_the_page_s_own_margin() {
-        let laid = render(
+        let laid = laid_out(
             &alone(r"<w:p><w:r><w:t>Hello</w:t></w:r></w:p>"),
             Faces::carried(),
         )
@@ -3667,7 +3680,7 @@ mod tests {
         // nothing: a paragraph that states nothing runs the way its first strong character does, and
         // this one's is Hebrew. A left-to-right paragraph is placed from the column's left edge; a
         // right-to-left one is mirrored across it, so the two stand at opposite ends of the page.
-        let stated = render(
+        let stated = laid_out(
             &alone(concat!(
                 r#"<w:p><w:pPr><w:bidi w:val="0"/></w:pPr>"#,
                 r"<w:r><w:t>שלום</w:t></w:r></w:p>",
@@ -3685,7 +3698,7 @@ mod tests {
 
         // The same paragraph stating nothing runs the way its characters do, which is what makes the
         // statement above the thing that placed it.
-        let silent = render(
+        let silent = laid_out(
             &alone(r"<w:p><w:r><w:t>שלום</w:t></w:r></w:p>"),
             Faces::carried(),
         )
@@ -3725,7 +3738,7 @@ mod tests {
             ("word/styles.xml", styles.as_bytes()),
             ("word/theme/theme1.xml", THEME.as_bytes()),
         ]);
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         assert_eq!(laid.pages[0].faces, vec!["DejaVu Sans".to_string()]);
     }
 
@@ -3758,7 +3771,7 @@ mod tests {
                 .map('漢', 1)
                 .build(),
         ]);
-        let laid = render(&parts, &faces).expect("it renders");
+        let laid = laid_out(&parts, &faces).expect("it renders");
         assert_eq!(laid.pages[0].faces, vec!["Fixture Han".to_string()]);
     }
 
@@ -3771,7 +3784,7 @@ mod tests {
             let blocks = format!(
                 r#"<w:p><w:r><w:rPr><w:sz w:val="{size}"/>{kern}</w:rPr><w:t>AVATAR</w:t></w:r></w:p>"#
             );
-            let laid = render(&alone(&blocks), Faces::carried()).expect("it renders");
+            let laid = laid_out(&alone(&blocks), Faces::carried()).expect("it renders");
             first_run(&laid.pages[0])
                 .width_pt
                 .expect("the run is shaped")
@@ -3820,7 +3833,7 @@ mod tests {
             ("word/document.xml", body(blocks, SECTION).as_bytes()),
             ("word/styles.xml", MARK_STYLES.as_bytes()),
         ]);
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         let lines = lines_of(&laid.pages[0].items);
         assert_eq!(lines.len(), 1, "{lines:?}");
         let arabic = Faces::carried().metrics(
@@ -3857,7 +3870,7 @@ mod tests {
             ("word/document.xml", body(blocks, SECTION).as_bytes()),
             ("word/styles.xml", MARK_STYLES.as_bytes()),
         ]);
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         let arabic = Faces::carried().metrics(
             &Named {
                 complex: Some("Noto Sans Arabic".to_string()),
@@ -3908,7 +3921,7 @@ mod tests {
             ),
             ("word/styles.xml", MARK_STYLES.as_bytes()),
         ]);
-        let laid = render(&own, Faces::carried()).expect("it renders");
+        let laid = laid_out(&own, Faces::carried()).expect("it renders");
         assert!(laid.pages[0].notes.is_empty(), "{:?}", laid.pages[0].notes);
     }
 
@@ -3926,7 +3939,7 @@ mod tests {
             r#"<w:r><w:fldChar w:fldCharType="end"/></w:r>"#,
             r#"<w:r><w:t xml:space="preserve"> of all</w:t></w:r></w:p>"#,
         );
-        let laid = render(&alone(blocks), Faces::carried()).expect("it renders");
+        let laid = laid_out(&alone(blocks), Faces::carried()).expect("it renders");
         let runs: Vec<&Text> = laid.pages[0]
             .items
             .iter()
@@ -3960,7 +3973,7 @@ mod tests {
 
     #[test]
     fn a_page_break_in_a_paragraph_starts_the_next_page() {
-        let laid = render(
+        let laid = laid_out(
             &alone(concat!(
                 r"<w:p><w:r><w:t>First</w:t></w:r></w:p>",
                 r#"<w:p><w:r><w:br w:type="page"/></w:r></w:p>"#,
@@ -3990,7 +4003,7 @@ mod tests {
             ("word/document.xml", body(table, SECTION).as_bytes()),
             ("word/styles.xml", STYLES.as_bytes()),
         ]);
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         let page = &laid.pages[0];
         let lines = lines_of(&page.items);
         assert_eq!(lines.len(), 1, "{lines:?}");
@@ -4033,7 +4046,7 @@ mod tests {
             ("word/document.xml", body(table, SECTION).as_bytes()),
             ("word/styles.xml", STYLES.as_bytes()),
         ]);
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         let page = &laid.pages[0];
         assert_eq!(lines_of(&page.items).len(), 1);
         let third = page
@@ -4115,7 +4128,7 @@ mod tests {
             ),
             ("word/media/picture.png", &picture),
         ]);
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         let page = &laid.pages[0];
         let pictures = pictures_of(&page.items);
         assert_eq!(pictures.len(), 1);
@@ -4171,7 +4184,7 @@ mod tests {
             ),
             ("word/media/picture.png", &picture),
         ]);
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         let pictures = pictures_of(&laid.pages[0].items);
         assert_eq!(pictures.len(), 1, "{pictures:?}");
         assert!(
@@ -4206,7 +4219,7 @@ mod tests {
             ),
             ("word/media/picture.png", &picture),
         ]);
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         assert_eq!(pictures_of(&laid.pages[0].items).len(), 1);
         // The picture is drawn, so the line states what was done rather than what was lost: it is a
         // note, and the page's report of what was not drawn stays empty.
@@ -4228,7 +4241,7 @@ mod tests {
             "word/document.xml",
             body(r"<w:p><w:r><w:t>Column text</w:t></w:r></w:p>", &section).as_bytes(),
         )]);
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         assert_eq!(lines_of(&laid.pages[0].items)[0].text, "Column text");
         assert!(
             laid.notes.iter().any(|line| line.contains("2 columns")),
@@ -4250,7 +4263,7 @@ mod tests {
             r"<w:p><w:r><w:t>Landscape page</w:t></w:r></w:p>"
         );
         let parts = package(&[("word/document.xml", body(blocks, &landscape).as_bytes())]);
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         assert_eq!(laid.pages.len(), 2, "the section break starts a page");
         // Both pages are drawn on the last section's page: the document's own first section states
         // a portrait page, and the report says the document states two rather than drawing it.
@@ -4281,7 +4294,7 @@ mod tests {
             ),
             ("word/media/picture.png", b"not a picture"),
         ]);
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         let page = &laid.pages[0];
         assert_eq!(pictures_of(&page.items), Vec::new());
         assert_eq!(
@@ -4295,7 +4308,7 @@ mod tests {
         // A VML shape that names no picture of its own draws nothing this arm can name: it is a
         // shape, as the workbook and PowerPoint arms name a frame holding nothing — not a picture
         // whose part is missing.
-        let laid = render(
+        let laid = laid_out(
             &alone(concat!(
                 r#"<w:p><w:r><w:pict><v:shape style="width:10pt;height:10pt">"#,
                 r"<v:fill/></v:shape></w:pict></w:r></w:p>",
@@ -4330,7 +4343,7 @@ mod tests {
             "word/charts/chart1.xml".to_string(),
             b"<c:chartSpace/>".to_vec(),
         ));
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         let page = &laid.pages[0];
         assert_eq!(page.unshown.drawn(), Vec::<String>::new());
         assert_eq!(
@@ -4350,7 +4363,7 @@ mod tests {
         // count, so the frame itself is the page's loss.
         let mut parts = alone(&chart("rIdChart"));
         parts.push(chart_rels("charts/gone.xml"));
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         assert_eq!(laid.pages[0].unshown.count(UnshownKind::MissingPart), 1);
         assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
     }
@@ -4366,7 +4379,7 @@ mod tests {
             "word/charts/chart1.xml".to_string(),
             b"<c:chartSpace/>".to_vec(),
         ));
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         assert_eq!(laid.pages[0].unshown.drawn(), Vec::<String>::new());
         assert_eq!(
             laid.unshown,
@@ -4416,7 +4429,7 @@ mod tests {
             ("word/header1.xml", header.as_bytes()),
             ("word/footer1.xml", footer.as_bytes()),
         ]);
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         assert_eq!(laid.pages.len(), 2);
         for (index, page) in laid.pages.iter().enumerate() {
             let lines = lines_of(&page.items);
@@ -4453,7 +4466,7 @@ mod tests {
             ),
             ("word/header1.xml", header.as_bytes()),
         ]);
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         let lines = lines_of(&laid.pages[0].items);
         let header = lines
             .iter()
@@ -4496,7 +4509,7 @@ mod tests {
             ),
             ("word/header1.xml", header.as_bytes()),
         ]);
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         assert_eq!(laid.pages.len(), 2);
         let texts = |page: &Page| -> Vec<String> {
             lines_of(&page.items)
@@ -4537,7 +4550,7 @@ mod tests {
             ("word/header1.xml", header.as_bytes()),
             ("word/settings.xml", settings.as_bytes()),
         ]);
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         assert_eq!(laid.pages.len(), 2);
         let texts = |page: &Page| -> Vec<String> {
             lines_of(&page.items)
@@ -4600,7 +4613,7 @@ mod tests {
                     settings.as_bytes().to_vec(),
                 ));
             }
-            let laid = render(&parts, Faces::carried()).expect("it renders");
+            let laid = laid_out(&parts, Faces::carried()).expect("it renders");
             assert_eq!(laid.pages.len(), 2);
             let texts = |page: &Page| -> Vec<String> {
                 lines_of(&page.items)
@@ -4663,7 +4676,7 @@ mod tests {
             ("word/media/image1.emf", b"x"),
             ("word/embeddings/oleObject1.bin", b"x"),
         ]);
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         let lines: Vec<&str> = laid.unshown.iter().map(String::as_str).collect();
         assert!(
             lines
@@ -4700,7 +4713,7 @@ mod tests {
             ("word/_rels/document.xml.rels", rels.as_bytes()),
             ("word/media/preview.png", &crate::test_support::build::png()),
         ]);
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         assert_eq!(
             pictures_of(&laid.pages[0].items).len(),
             1,
@@ -4727,7 +4740,7 @@ mod tests {
                 b"<Relationships></Relationships>",
             ),
         ]);
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         assert_eq!(laid.pages[0].unshown.count(UnshownKind::MissingPart), 1);
         assert_eq!(laid.pages[0].unshown.count(UnshownKind::Shape), 0);
         assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
@@ -4766,7 +4779,7 @@ mod tests {
         for (name, bytes) in [preview, inner] {
             parts.push((format!("word/media/{name}"), bytes.to_vec()));
         }
-        render(&parts, Faces::carried()).expect("it renders")
+        laid_out(&parts, Faces::carried()).expect("it renders")
     }
 
     #[test]
@@ -4833,7 +4846,7 @@ mod tests {
         );
         let blocks = format!(r"<w:p><w:r>{drawing}</w:r></w:p>");
         let parts = package(&[("word/document.xml", body(&blocks, SECTION).as_bytes())]);
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         assert_eq!(
             lines_of(&laid.pages[0].items)[0].text,
             "Below",
@@ -4867,7 +4880,7 @@ mod tests {
     #[test]
     fn a_package_with_no_document_part_is_refused() {
         let parts = package(&[("word/styles.xml", b"<w:styles/>")]);
-        let Err(failure) = render(&parts, Faces::carried()) else {
+        let Err(failure) = laid_out(&parts, Faces::carried()) else {
             panic!("the package is refused");
         };
         assert_eq!(failure.class, "usage");
@@ -4887,7 +4900,7 @@ mod tests {
         }
         deep.push_str("</w:body></w:document>");
         let parts = package(&[("word/document.xml", deep.as_bytes())]);
-        let Err(failure) = render(&parts, Faces::carried()) else {
+        let Err(failure) = laid_out(&parts, Faces::carried()) else {
             panic!("the body is refused");
         };
         assert_eq!(failure.class, "usage");
@@ -4906,7 +4919,7 @@ mod tests {
     #[test]
     fn a_document_with_no_body_is_empty_not_unreadable() {
         let parts = package(&[("word/document.xml", b"<w:document/>")]);
-        let laid = render(&parts, Faces::carried()).expect("it reads");
+        let laid = laid_out(&parts, Faces::carried()).expect("it reads");
         assert!(laid.pages.is_empty(), "there is no page to draw");
     }
 
@@ -4930,7 +4943,7 @@ mod tests {
             ),
         ]);
         parts.push(("word/media/drawing.emf".to_string(), b"EMF bytes".to_vec()));
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         assert_eq!(
             laid.pages[0].unshown.drawn(),
             Vec::<String>::new(),
@@ -4964,7 +4977,7 @@ mod tests {
             ),
         ]);
         parts.push(("word/media/drawing.emf".to_string(), b"EMF bytes".to_vec()));
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         assert_eq!(laid.pages[0].unshown.drawn(), Vec::<String>::new());
         assert_eq!(
             laid.unshown,
@@ -4991,7 +5004,7 @@ mod tests {
                 relationships(&[("rIdDrawing", "media/drawing.emf")]).as_bytes(),
             ),
         ]);
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         assert_eq!(
             laid.pages[0].unshown.drawn(),
             vec![
@@ -5022,7 +5035,7 @@ mod tests {
             ),
             ("word/media/movie.mp4", b"video"),
         ]);
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         assert_eq!(
             laid.unshown,
             vec![
@@ -5054,7 +5067,7 @@ mod tests {
             ("word/document.xml", body(drawing, SECTION).as_bytes()),
             ("word/_rels/document.xml.rels", rels.as_bytes()),
         ]);
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         assert_eq!(laid.pages[0].unshown.count(UnshownKind::Link), 1);
         assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
     }
@@ -5083,7 +5096,7 @@ mod tests {
             ("word/media/preview.emf", b"EMF bytes"),
             ("word/embeddings/oleObject1.bin", b"OLE bytes"),
         ]);
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         assert_eq!(
             laid.unshown,
             vec![
@@ -5118,7 +5131,7 @@ mod tests {
             ("word/_rels/document.xml.rels", rels.as_bytes()),
             ("word/media/image1.png", &crate::test_support::build::png()),
         ]);
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         assert_eq!(laid.pages[0].unshown.count(UnshownKind::Picture), 1);
         assert_eq!(laid.pages[0].unshown.count(UnshownKind::Shape), 0);
     }
@@ -5148,7 +5161,7 @@ mod tests {
             ("word/_rels/document.xml.rels", rels.as_bytes()),
             ("word/media/image1.png", &crate::test_support::build::png()),
         ]);
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         assert_eq!(laid.pages[0].unshown.count(UnshownKind::Link), 1);
         assert_eq!(pictures_of(&laid.pages[0].items).len(), 1);
         assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
@@ -5180,7 +5193,7 @@ mod tests {
             ("word/media/image1.png", &crate::test_support::build::png()),
             ("word/media/movie.mp4", b"MP4 bytes"),
         ]);
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         assert_eq!(laid.pages[0].unshown.count(UnshownKind::Link), 0);
         assert_eq!(pictures_of(&laid.pages[0].items).len(), 1);
         assert_eq!(laid.unshown.len(), 1, "{:?}", laid.unshown);
@@ -5205,7 +5218,7 @@ mod tests {
             ("word/_rels/document.xml.rels", rels.as_bytes()),
             ("word/media/image1.png", &crate::test_support::build::png()),
         ]);
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         assert_eq!(laid.pages[0].unshown.count(UnshownKind::Link), 1);
         assert_eq!(pictures_of(&laid.pages[0].items).len(), 1);
     }

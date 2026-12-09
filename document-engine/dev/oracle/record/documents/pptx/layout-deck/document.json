@@ -1,6 +1,7 @@
 {
   "id": "pptx/layout-deck",
   "format": "pptx",
+  "direct": false,
   "chain": [
     {
       "operation": "pptx_edit",

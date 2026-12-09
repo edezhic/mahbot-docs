@@ -173,8 +173,9 @@ pub(crate) fn write_parts(output: &Path, parts: &[(String, Vec<u8>)]) -> Result<
 
 /// The answer a `create` arm that writes one package gives: the file `run` wrote, or the failure it
 /// met. A created file's answer carries no notes and no losses — except the Word arm's, which is the
-/// one `create` family whose notes are its own: a picture the caller sized past the page, a page
-/// break left out at either edge, and the three a table of contents or a page-count token raises.
+/// one `create` family whose notes are its own (a picture the caller sized past the page, a page
+/// break left out at either edge, and the three a table of contents or a page-count token raises),
+/// and the workbook arm's, whose refresh names a formula it could not compute and a seed it derived.
 pub(crate) fn single_output(output: &Path, result: Result<(), Failure>) -> Outcome {
     match result {
         Ok(()) => Outcome::produced(vec![output.to_path_buf()]),

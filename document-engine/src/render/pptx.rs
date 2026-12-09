@@ -146,7 +146,11 @@ const LINE_HEIGHT: f64 = 1.2;
 /// The package holds no readable `ppt/presentation.xml`, or the presentation states more slides than
 /// a render may produce. Both are the caller's to fix and are refused with the vocabulary's own
 /// sentence; a page past the size bound is refused by the finishing pass every family shares.
-pub(crate) fn render(parts: &[(String, Vec<u8>)], faces: &Faces) -> Result<Laid, Failure> {
+pub(crate) fn render(
+    parts: &[(String, Vec<u8>)],
+    faces: &Faces,
+    _formula: &crate::FormulaInput,
+) -> Result<Laid, Failure> {
     let package = Package::new(parts);
     // A presentation part that reached one of its bounds is named as that bound, not as a file that
     // could not be read; one the package does not hold is unreadable.
@@ -2947,6 +2951,11 @@ mod tests {
     use super::*;
     use crate::render::{lines_of, pictures_of};
 
+    /// [`super::render`] with the default formula input: a deck holds no formula.
+    fn laid_out(parts: &[(String, Vec<u8>)], faces: &Faces) -> Result<Laid, Failure> {
+        super::render(parts, faces, &crate::FormulaInput::default())
+    }
+
     /// The namespaces a test's parts declare, as the format declares them.
     const A: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
     const R: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
@@ -3230,7 +3239,7 @@ mod tests {
     fn a_one_slide_deck_is_one_page_of_the_size_its_presentation_states() {
         let body = format!("<a:bodyPr/><a:p>{}</a:p>", run("Quarterly review", 2_800));
         let shapes = text_box((0, 0, 6_096_000, 914_400), &body);
-        let laid = render(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders");
+        let laid = laid_out(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders");
         assert_eq!(laid.pages.len(), 1);
         let page = &laid.pages[0];
         assert!((page.width_pt - 960.0).abs() < 0.01, "{}", page.width_pt);
@@ -3253,7 +3262,7 @@ mod tests {
             run("world", 1_800)
         );
         let shapes = text_box((0, 0, 6_096_000, 914_400), &body);
-        let laid = render(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders");
+        let laid = laid_out(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders");
         let lines = lines_of(&laid.pages[0].items);
         assert_eq!(lines.len(), 1, "{lines:?}");
         assert_eq!(lines[0].text, "Hello world");
@@ -3267,7 +3276,7 @@ mod tests {
             run("engine", 1_800),
         );
         let shapes = text_box((0, 0, 6_096_000, 914_400), &body);
-        let laid = render(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders");
+        let laid = laid_out(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders");
         let page = &laid.pages[0];
         assert!(
             page.items
@@ -3307,7 +3316,7 @@ mod tests {
                 ("ppt/media/image1.png", png()),
             ],
         );
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         let pictures = pictures_of(&laid.pages[0].items);
         assert_eq!(pictures.len(), 1, "{pictures:?}");
         assert!(
@@ -3360,7 +3369,7 @@ mod tests {
                 ("ppt/media/image1.png", png()),
             ],
         );
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         assert_eq!(laid.pages[0].unshown.count(UnshownKind::Link), 1);
         assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
         assert_eq!(pictures_of(&laid.pages[0].items).len(), 1);
@@ -3394,7 +3403,7 @@ mod tests {
                 ("ppt/media/clip.mp4", b"MP4".to_vec()),
             ],
         );
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         assert_eq!(laid.pages[0].unshown.count(UnshownKind::Link), 0);
         assert_eq!(pictures_of(&laid.pages[0].items).len(), 1);
         assert_eq!(laid.unshown.len(), 1, "{:?}", laid.unshown);
@@ -3426,7 +3435,7 @@ mod tests {
                 ("ppt/media/still.emf", b"EMF bytes".to_vec()),
             ],
         );
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         assert_eq!(laid.pages[0].unshown.count(UnshownKind::Link), 1);
         assert_eq!(laid.pages[0].unshown.count(UnshownKind::Picture), 0);
         assert_eq!(laid.unshown.len(), 1, "{:?}", laid.unshown);
@@ -3453,7 +3462,7 @@ mod tests {
                 ("ppt/media/image1.png", png()),
             ],
         );
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         assert_eq!(pictures_of(&laid.pages[0].items).len(), 1);
         assert_eq!(laid.pages[0].unshown.count(UnshownKind::Crop), 1);
         assert_eq!(
@@ -3487,7 +3496,7 @@ mod tests {
                 ("ppt/media/image1.emf", b"an EMF".to_vec()),
             ],
         );
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         assert_eq!(laid.pages[0].unshown.count(UnshownKind::Drawing), 0);
         assert_eq!(laid.pages[0].unshown.count(UnshownKind::Picture), 0);
         assert_eq!(laid.unshown, ["1 embedded drawing not drawn"]);
@@ -3513,7 +3522,7 @@ mod tests {
                 relationships.into_bytes(),
             )],
         );
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         assert_eq!(laid.pages[0].unshown.count(UnshownKind::MissingPart), 1);
         assert_eq!(
             laid.pages[0].unshown.drawn(),
@@ -3542,7 +3551,7 @@ mod tests {
                 relationships.into_bytes(),
             )],
         );
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         assert_eq!(laid.pages[0].unshown.count(UnshownKind::Picture), 1);
     }
 
@@ -3558,7 +3567,7 @@ mod tests {
                     .into_bytes();
             }
         }
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         assert!(laid.pages.is_empty(), "a hidden slide is not a page");
         assert_eq!(laid.unshown, ["slide 1 is hidden; it is not drawn"]);
     }
@@ -3577,7 +3586,7 @@ mod tests {
             )
             .into_bytes(),
         ));
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         assert_eq!(laid.pages.len(), 1);
         assert_eq!(
             laid.unshown,
@@ -3619,7 +3628,7 @@ mod tests {
                 ("ppt/diagrams/data1.xml", b"<dgm:dataModel/>".to_vec()),
             ],
         );
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         let lines: Vec<&str> = laid.unshown.iter().map(String::as_str).collect();
         assert_eq!(
             lines
@@ -3668,7 +3677,7 @@ mod tests {
                 ("ppt/media/preview.png", crate::test_support::build::png()),
             ],
         );
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         assert_eq!(
             pictures_of(&laid.pages[0].items).len(),
             1,
@@ -3707,7 +3716,7 @@ mod tests {
                 ("ppt/media/picture.png", crate::test_support::build::png()),
             ],
         );
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         assert_eq!(pictures_of(&laid.pages[0].items).len(), 1);
         assert_eq!(laid.pages[0].unshown.drawn(), Vec::<String>::new());
         assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
@@ -3767,7 +3776,7 @@ mod tests {
                 ("ppt/embeddings/oleObject1.bin", b"x".to_vec()),
             ],
         );
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         assert_eq!(laid.pages[0].unshown.count(UnshownKind::Object), 0);
         assert_eq!(laid.pages[0].unshown.count(UnshownKind::Drawing), 0);
         assert_eq!(
@@ -3833,7 +3842,7 @@ mod tests {
             ("ppt/media/preview.emf".to_string(), b"an EMF".to_vec()),
             ("ppt/embeddings/oleObject1.bin".to_string(), b"x".to_vec()),
         ];
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         assert_eq!(laid.pages.len(), 1, "only the visible slide is a page");
         let lines: Vec<&str> = laid.unshown.iter().map(String::as_str).collect();
         assert!(
@@ -3860,7 +3869,7 @@ mod tests {
     fn a_slide_size_stating_only_cx_honours_it_and_names_the_height() {
         // The width is the deck's own and the height is the default page's; the notes name the axis
         // the deck did not state rather than saying it stated a size that is no number.
-        let laid = render(&sized_deck("cx=\"12192000\""), Faces::carried()).expect("it renders");
+        let laid = laid_out(&sized_deck("cx=\"12192000\""), Faces::carried()).expect("it renders");
         let page = &laid.pages[0];
         assert!((page.width_pt - 960.0).abs() < 0.01, "{}", page.width_pt);
         assert!(
@@ -3883,7 +3892,7 @@ mod tests {
     fn a_slide_size_stating_a_width_that_is_no_number_names_the_width_and_the_default() {
         // A stated axis this arm cannot draw is named, not silently replaced by the default: the
         // other axis is still the deck's own.
-        let laid = render(&sized_deck("cx=\"wide\" cy=\"6858000\""), Faces::carried())
+        let laid = laid_out(&sized_deck("cx=\"wide\" cy=\"6858000\""), Faces::carried())
             .expect("it renders");
         let page = &laid.pages[0];
         assert!(
@@ -3905,7 +3914,7 @@ mod tests {
 
     #[test]
     fn a_slide_size_stating_both_axes_prints_nothing() {
-        let laid = render(&deck(WIDESCREEN, "", &[]), Faces::carried()).expect("it renders");
+        let laid = laid_out(&deck(WIDESCREEN, "", &[]), Faces::carried()).expect("it renders");
         assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
         let page = &laid.pages[0];
         assert!((page.width_pt - 960.0).abs() < 0.01, "{}", page.width_pt);
@@ -3916,7 +3925,7 @@ mod tests {
     fn a_slide_part_the_package_does_not_hold_is_named_and_has_no_page() {
         let mut parts = deck(WIDESCREEN, "", &[]);
         parts.retain(|(name, _)| name != "ppt/slides/slide1.xml");
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         // A page the renderer cannot produce at all is named as such, never handed back as a blank
         // page, so the deck is one page shorter and the loss is stated.
         assert!(laid.pages.is_empty());
@@ -3932,7 +3941,7 @@ mod tests {
              <p:nvPr><p:ph type=\"title\"/></p:nvPr></p:nvSpPr>\
              <p:txBody><a:bodyPr/><a:p><a:r><a:rPr lang=\"en-US\" sz=\"2800\"/>\
              <a:t>Agenda</a:t></a:r></a:p></p:txBody></p:sp>";
-        let laid = render(&deck(WIDESCREEN, shapes, &[]), Faces::carried()).expect("it renders");
+        let laid = laid_out(&deck(WIDESCREEN, shapes, &[]), Faces::carried()).expect("it renders");
         let page = &laid.pages[0];
         // The text is drawn where the placeholder's kind puts it, so nothing was lost — but where it
         // stands is not what the document stated, so the answer's notes say so rather than a report.
@@ -3973,7 +3982,7 @@ mod tests {
             &plain_body("Subtitle"),
         );
         let parts = layout_deck_in(&master, &layout, &slide(&shapes));
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         let subtitle = text_of(&laid.pages[0], "Subtitle");
         assert!(
             (subtitle.size_pt - 12.0).abs() < 0.01,
@@ -3990,7 +3999,7 @@ mod tests {
              <p:nvPr><p:ph idx=\"1\" type=\"title\"/></p:nvPr></p:nvSpPr>\
              <p:txBody><a:bodyPr/><a:p><a:r><a:rPr lang=\"en-US\" sz=\"2800\"/>\
              <a:t>Agenda</a:t></a:r></a:p></p:txBody></p:sp>";
-        let laid = render(&deck(WIDESCREEN, shapes, &[]), Faces::carried()).expect("it renders");
+        let laid = laid_out(&deck(WIDESCREEN, shapes, &[]), Faces::carried()).expect("it renders");
         let page = &laid.pages[0];
         let lines = lines_of(&page.items);
         assert_eq!(lines.len(), 1);
@@ -4026,7 +4035,7 @@ mod tests {
              <p:sp><p:nvSpPr><p:cNvPr id=\"5\" name=\"Title 4\"/>\
              <p:nvPr><p:ph type=\"title\"/></p:nvPr></p:nvSpPr>\
              <p:spPr><a:gradFill/></p:spPr></p:sp>";
-        let laid = render(&deck(WIDESCREEN, shapes, &[]), Faces::carried()).expect("it renders");
+        let laid = laid_out(&deck(WIDESCREEN, shapes, &[]), Faces::carried()).expect("it renders");
         let page = &laid.pages[0];
         assert_eq!(page.defaulted(), 0);
         assert_eq!(page.unshown.count(UnshownKind::Shape), 1);
@@ -4039,7 +4048,7 @@ mod tests {
         // all: it keeps its line height and draws no marker, exactly as the faithful `<a:p/>` does.
         let shapes = placeholder_shape(r#"<p:ph idx="1"/>"#, "<a:bodyPr/><a:p/>");
         let parts = layout_deck(&layout(TITLE_STATES, CONTENT_STATES), &slide(&shapes));
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         let page = &laid.pages[0];
         assert!(page.items.is_empty(), "{} items", page.items.len());
         assert_eq!(page.unshown.count(UnshownKind::Shape), 0);
@@ -4054,7 +4063,7 @@ mod tests {
              <p:txBody><a:bodyPr/><a:p><a:r><a:rPr lang=\"en-US\" sz=\"1600\"/>\
              <a:t>Filled</a:t></a:r></a:p></p:txBody></p:sp>";
         let parts = deck(WIDESCREEN, shapes, &[]);
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         let fill = laid.pages[0].items.iter().find_map(|item| match item {
             Item::Rule(rule)
                 if (rule.colour[0] - 1.0).abs() < f64::EPSILON
@@ -4086,7 +4095,7 @@ mod tests {
             cell("Region"),
             cell("Revenue"),
         );
-        let laid = render(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders");
+        let laid = laid_out(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders");
         let page = &laid.pages[0];
         let lines = lines_of(&page.items);
         assert_eq!(lines.len(), 1, "{lines:?}");
@@ -4134,7 +4143,7 @@ mod tests {
             "<Relationships xmlns=\"{REL}\"><Relationship Id=\"rId1\" Type=\"{R}/chart\" \
              Target=\"../charts/chart1.xml\"/></Relationships>"
         );
-        let laid = render(
+        let laid = laid_out(
             &deck(
                 WIDESCREEN,
                 &shapes,
@@ -4189,7 +4198,7 @@ mod tests {
                 relationships.into_bytes(),
             )],
         );
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         assert_eq!(laid.pages[0].unshown.count(UnshownKind::MissingPart), 1);
         assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
     }
@@ -4221,7 +4230,7 @@ mod tests {
                 ("ppt/chart/chart1.xml", b"<c:chartSpace/>".to_vec()),
             ],
         );
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         assert_eq!(laid.pages[0].unshown.count(UnshownKind::MissingPart), 1);
         assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
     }
@@ -4247,7 +4256,7 @@ mod tests {
                 ("ppt/media/image1.png", png()),
             ],
         );
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         assert_eq!(laid.pages[0].unshown.count(UnshownKind::Picture), 1);
         assert_eq!(laid.pages[0].unshown.count(UnshownKind::Shape), 0);
     }
@@ -4275,7 +4284,7 @@ mod tests {
                 relationships.into_bytes(),
             )],
         );
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         assert_eq!(laid.pages[0].unshown.count(UnshownKind::MissingPart), 1);
         assert_eq!(laid.pages[0].unshown.count(UnshownKind::Shape), 0);
         assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
@@ -4292,7 +4301,7 @@ mod tests {
              <a:graphicData uri=\"{A}/ole\"><p:oleObj r:id=\"rId9\" progId=\"Package\"/>\
              </a:graphicData></a:graphic></p:graphicFrame>"
         );
-        let laid = render(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders");
+        let laid = laid_out(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders");
         assert_eq!(laid.pages[0].unshown.count(UnshownKind::MissingPart), 1);
         assert_eq!(laid.pages[0].unshown.count(UnshownKind::Shape), 0);
         assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
@@ -4341,7 +4350,7 @@ mod tests {
                 b"<c:chartSpace/>".to_vec(),
             ),
         ];
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         assert_eq!(laid.pages.len(), 2);
         for page in &laid.pages {
             assert_eq!(
@@ -4378,7 +4387,7 @@ mod tests {
              <a:ext cx=\"2540000\" cy=\"2540000\"/><a:chOff x=\"0\" y=\"0\"/>\
              <a:chExt cx=\"1270000\" cy=\"1270000\"/></a:xfrm></p:grpSpPr>{child}</p:grpSp>"
         );
-        let laid = render(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders");
+        let laid = laid_out(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders");
         let lines = lines_of(&laid.pages[0].items);
         assert_eq!(lines.len(), 1, "{lines:?}");
         // The group doubles its child: its box starts 100 points right, and its text is drawn at
@@ -4409,7 +4418,7 @@ mod tests {
                  <a:chExt cx=\"12192000\" cy=\"6858000\"/></a:xfrm></p:grpSpPr>{inner}</p:grpSp>"
             )
         };
-        let laid = render(
+        let laid = laid_out(
             &deck(WIDESCREEN, &collapsed(&collapsed(&child)), &[]),
             Faces::carried(),
         )
@@ -4459,7 +4468,7 @@ mod tests {
             let body = format!("<a:bodyPr/><a:p>{properties}{}</a:p>", run("مرحبا", 1_800));
             let shapes = text_box((0, 0, 6_096_000, 914_400), &body);
             let laid =
-                render(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders");
+                laid_out(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders");
             lines_of(&laid.pages[0].items)
         };
         let stated = paragraph(r#"<a:pPr rtl="0"/>"#);
@@ -4490,7 +4499,7 @@ mod tests {
             );
             let shapes = text_box((0, 0, 6_096_000, 914_400), &body);
             let laid =
-                render(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders");
+                laid_out(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders");
             laid.pages[0]
                 .items
                 .iter()
@@ -4567,7 +4576,7 @@ mod tests {
         // text colour where the master's title style states 44, and anchors it to the frame's bottom.
         let shapes = placeholder_shape(r#"<p:ph type="title"/>"#, &plain_body("Deck title"));
         let parts = layout_deck(&layout(TITLE_STATES, CONTENT_STATES), &slide(&shapes));
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         let title = text_of(&laid.pages[0], "Deck title");
         assert!((title.size_pt - 40.0).abs() < 0.01, "{}", title.size_pt);
         assert!(title.bold, "the layout states it bold");
@@ -4591,7 +4600,7 @@ mod tests {
     fn a_content_placeholder_takes_its_size_colour_bullet_and_margin_from_its_layout() {
         let shapes = placeholder_shape(r#"<p:ph idx="1"/>"#, &plain_body("Content"));
         let parts = layout_deck(&layout(TITLE_STATES, CONTENT_STATES), &slide(&shapes));
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         let page = &laid.pages[0];
         let content = text_of(page, "Content");
         assert!((content.size_pt - 20.0).abs() < 0.01, "{}", content.size_pt);
@@ -4679,7 +4688,7 @@ mod tests {
                     .into_bytes(),
             ),
         ]);
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         let content = text_of(&laid.pages[0], "Themed");
         assert_eq!(
             content.colour,
@@ -4696,7 +4705,7 @@ mod tests {
                     <a:srgbClr val=\"FF0000\"/></a:solidFill></a:rPr><a:t>Stated</a:t></a:r></a:p>";
         let shapes = placeholder_shape(r#"<p:ph idx="1"/>"#, body);
         let parts = layout_deck(&layout(TITLE_STATES, CONTENT_STATES), &slide(&shapes));
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         let stated = text_of(&laid.pages[0], "Stated");
         assert!((stated.size_pt - 12.0).abs() < 0.01, "{}", stated.size_pt);
         assert!(stated.bold);
@@ -4714,7 +4723,7 @@ mod tests {
         let body = "<a:bodyPr/><a:p><a:r><a:rPr lang=\"en-US\"/><a:t>Marked</a:t></a:r>\
                     <a:endParaRPr sz=\"4000\"/></a:p>";
         let shapes = text_box((0, 0, 6_096_000, 914_400), body);
-        let laid = render(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders");
+        let laid = laid_out(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders");
         let marked = text_of(&laid.pages[0], "Marked");
         assert!((marked.size_pt - 40.0).abs() < 0.01, "{}", marked.size_pt);
     }
@@ -4729,7 +4738,7 @@ mod tests {
             placeholder_shape(r#"<p:ph idx="1"/>"#, &plain_body("Content")),
         );
         let parts = layout_deck(&layout(BARE_STATES, BARE_STATES), &slide(&shapes));
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         let page = &laid.pages[0];
         let title = text_of(page, "Deck title");
         assert!((title.size_pt - 44.0).abs() < 0.01, "{}", title.size_pt);
@@ -4751,7 +4760,7 @@ mod tests {
             &layout(TITLE_STATES, CONTENT_STATES),
             &slide_with(&shapes, ovr),
         );
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         let title = text_of(&laid.pages[0], "Deck title");
         assert_eq!(
             title.colour,
@@ -4773,7 +4782,7 @@ mod tests {
         let size = |properties: &str| {
             let shapes = text_box((0, 0, 6_096_000, 914_400), &body(properties));
             let laid =
-                render(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders");
+                laid_out(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders");
             text_of(&laid.pages[0], "Level").size_pt
         };
         assert!((size("") - 40.0).abs() < 0.01, "{}", size(""));
@@ -4790,7 +4799,7 @@ mod tests {
                     </a:lvl999999999pPr></a:lstStyle><a:p><a:pPr lvl=\"999999999\"/>\
                     <a:r><a:rPr lang=\"en-US\"/><a:t>Deep</a:t></a:r></a:p>";
         let shapes = text_box((0, 0, 6_096_000, 914_400), body);
-        let laid = render(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders");
+        let laid = laid_out(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders");
         let deep = text_of(&laid.pages[0], "Deep");
         assert!((deep.size_pt - 20.0).abs() < 0.01, "{}", deep.size_pt);
     }
@@ -4800,7 +4809,7 @@ mod tests {
         // A text box of the engine's own states nothing: it names no placeholder, so no layout or
         // master answers for it and it is drawn at the deck's own default size in black.
         let shapes = text_box((0, 0, 6_096_000, 914_400), &plain_body("Text box"));
-        let laid = render(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders");
+        let laid = laid_out(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders");
         let text = text_of(&laid.pages[0], "Text box");
         assert!(
             (text.size_pt - DECK_SIZE_PT).abs() < 0.01,
@@ -4819,7 +4828,7 @@ mod tests {
                       <a:ext cx=\"2540000\" cy=\"127000\"/></a:xfrm><a:solidFill>\
                       <a:schemeClr val=\"accent1\"/></a:solidFill></p:spPr></p:sp>";
         let parts = layout_deck(&layout(TITLE_STATES, CONTENT_STATES), &slide(shapes));
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         let page = &laid.pages[0];
         let rule = page
             .items
@@ -4850,7 +4859,7 @@ mod tests {
                  </p:spPr></p:sp>"
             );
             let parts = layout_deck(&layout(TITLE_STATES, CONTENT_STATES), &slide(&shapes));
-            let laid = render(&parts, Faces::carried()).expect("it renders");
+            let laid = laid_out(&parts, Faces::carried()).expect("it renders");
             laid.pages[0]
                 .items
                 .iter()

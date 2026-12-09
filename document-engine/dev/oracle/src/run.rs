@@ -1,7 +1,9 @@
 //! The two explicit invocations, and the survey they share.
 //!
 //! A **survey** is one pass over the whole corpus: the engine writes every document, the outside
-//! reference converts each one, and the pages it produced are described. Nothing is written to the
+//! reference converts each one, and the pages it produced are described — and, for a workbook, the
+//! document is converted a second time so the values the reference computed are read cell by cell.
+//! Nothing is written to the
 //! workspace by a survey; it lives in a temporary area that is removed when it ends.
 //!
 //! `verify` surveys once and compares what it found with the committed record. `record` surveys
@@ -29,12 +31,12 @@ use crate::oracle::corpus::{self, Document};
 use crate::oracle::engine::{self, Built};
 use crate::oracle::fonts::{self, FontSet};
 use crate::oracle::record::{
-    Ambient, BlankPageRecord, DocumentRecord, DrawnFace, EngineFontIdentity, FontIdentity,
-    Identity, Invocation, Paper, Produced, Record, ReferenceIdentity, Source, Visibility, numbers,
-    used_faces,
+    Ambient, BlankPageRecord, CellTable, DocumentRecord, DrawnFace, EngineFontIdentity,
+    FontIdentity, Identity, Invocation, Paper, Produced, Record, ReferenceIdentity, Source,
+    Visibility, numbers, used_faces,
 };
 use crate::oracle::reference::{Converter, Reference};
-use crate::oracle::{Format, LOCALE, RE_RECORD_TOLERANCE_PT, TempArea, pages, reference};
+use crate::oracle::{Format, LOCALE, RE_RECORD_TOLERANCE_PT, TempArea, pages, reference, workbook};
 
 /// The record's root: `dev/oracle/record`, beside the oracle's own sources. The crate's manifest
 /// directory is the crate's root now that the oracle is a target of it, so the path carries the
@@ -531,6 +533,7 @@ pub(crate) fn ambient() -> Ambient {
                 .into_iter()
                 .map(|format| (format.name().to_string(), format.filter().to_string()))
                 .collect(),
+            recalculation: reference::RECALCULATION.to_string(),
         },
         locale: LOCALE.to_string(),
         re_record_tolerance_pt: RE_RECORD_TOLERANCE_PT,
@@ -603,10 +606,49 @@ fn lay_out(
         Ok(pdf) => pdf,
         Err(reason) => return Outcome::Failed(reason),
     };
-    match document_record(document, &built, &pdf, set) {
+    // A workbook is converted a second time, with its own filter, so the reference's own computed
+    // values are recorded beside its pages: a page draws a formatted display, and a cell's answer is
+    // not a display. The export is a reading of the reference, not of the engine, so it is the
+    // outside opinion the cell comparison judges the engine's computation against.
+    let cells = match document.format {
+        Format::Xlsx => {
+            let directory = corpus
+                .join("produced-cells")
+                .join(document.id.replace('/', "-"));
+            match reference_cells(document, &built, converter, &directory) {
+                Ok(cells) => Some(cells),
+                Err(reason) => return Outcome::Failed(reason),
+            }
+        }
+        Format::Docx | Format::Pptx => None,
+    };
+    match document_record(document, &built, &pdf, cells, set) {
         Ok(record) => Outcome::Laid(Box::new(record), pdf, engine_faces(&built, document)),
         Err(reason) => Outcome::Failed(reason),
     }
+}
+
+/// The filter the reference converts a workbook with when its computed cells are read: its own
+/// `xlsx` export. The profile's recalculation mode ([`reference::RECALCULATION`]) decides whether the
+/// values it states were recomputed on load.
+const WORKBOOK_FILTER: &str = "Calc MS Excel 2007 XML";
+
+/// The reference's own per-cell values for a workbook: a second conversion, with the workbook's own
+/// export filter, read cell by cell.
+fn reference_cells(
+    document: &Document,
+    built: &Built,
+    converter: &Converter,
+    directory: &Path,
+) -> Result<CellTable, String> {
+    let bytes = converter.convert_to(
+        built.path.as_path(),
+        directory,
+        WORKBOOK_FILTER,
+        document.format.name(),
+    )?;
+    let exported = workbook::read(&bytes)?;
+    Ok(exported.table(document.volatile_cells, reference::RECALCULATION))
 }
 
 /// The faces the engine's own pages of `built` drew text in, with the digest of each face's file.
@@ -708,6 +750,7 @@ fn document_record(
     document: &Document,
     built: &Built,
     pdf: &[u8],
+    cells: Option<CellTable>,
     set: &FontSet,
 ) -> Result<DocumentRecord, String> {
     let described = pages::describe(pdf)?;
@@ -725,6 +768,7 @@ fn document_record(
     Ok(DocumentRecord {
         id: document.id.to_string(),
         format: document.format.name().to_string(),
+        direct: matches!(document.source, corpus::Source::Direct(_)),
         chain: built.chain.clone(),
         source: Source {
             digest: built.digest.clone(),
@@ -753,6 +797,7 @@ fn document_record(
                 .collect(),
             pages: described.pages,
         },
+        cells,
         faces: fonts::classify(&named, &used, set)?,
         engine_computed: document
             .engine_computed
@@ -776,8 +821,12 @@ fn describe(document: &DocumentRecord) -> String {
     } else {
         document.faces.used.join(", ")
     };
+    let cells = document.cells.as_ref().map_or_else(String::new, |cells| {
+        let count: usize = cells.sheets.iter().map(|sheet| sheet.cells.len()).sum();
+        format!(", {count} cells")
+    });
     format!(
-        "{count} {pages}, {} empty, faces: {faces}",
+        "{count} {pages}, {} empty{cells}, faces: {faces}",
         document.pages.blank.len()
     )
 }
@@ -793,6 +842,7 @@ mod tests {
         DocumentRecord {
             id: id.to_string(),
             format: "docx".to_string(),
+            direct: false,
             chain: Vec::new(),
             source: Source {
                 digest: "sha256-source".to_string(),
@@ -819,6 +869,7 @@ mod tests {
                     pictures: Vec::new(),
                 }],
             },
+            cells: None,
             faces: FaceReport {
                 named: Vec::new(),
                 default: None,
@@ -860,6 +911,7 @@ mod tests {
                 invocation: Invocation {
                     arguments: Vec::new(),
                     filters: BTreeMap::new(),
+                    recalculation: reference::RECALCULATION.to_string(),
                 },
                 locale: LOCALE.to_string(),
                 paper: Paper {

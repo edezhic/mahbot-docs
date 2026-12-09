@@ -16,7 +16,7 @@ pub mod effect;
 mod ledger;
 
 pub use document_engine::test_support::{
-    Document, arabic_case_heading, arabic_case_text, build, documents, legacy_formats,
+    Document, arabic_case_heading, arabic_case_text, build, documents, legacy_formats, same_number,
     tall_cell_text,
 };
 pub use effect::Effect;

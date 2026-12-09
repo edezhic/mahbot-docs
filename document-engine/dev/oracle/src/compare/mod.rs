@@ -5,7 +5,9 @@
 //! - the **Office** families (Word, PowerPoint, Excel) are compared page by page against the
 //!   committed record — the pages the outside reference laid out for the same documents. Page
 //!   count, page size, every line's text, position and size, every picture's box and whether a page
-//!   drew text at all are compared; pixels are not. It needs no outside software at compare time
+//!   drew text at all are compared; pixels are not. A workbook is also compared **cell by cell**
+//!   against the values the reference recorded, because a page draws a formatted display. It needs
+//!   no outside software at compare time
 //!   and runs on a machine whose faces match the record's, saying so when they do not ([`office`]);
 //! - a **PDF** is compared against PDFium, an independent rasteriser: the page count, the page's
 //!   pixel dimensions and the drawn page. It needs the rasteriser, and a machine without one
@@ -14,10 +16,11 @@
 //! This is a report, not a gate. A divergence is printed and recorded, with evidence; the run fails
 //! only when the mechanism failed — the outside tool could not be driven, it produced nothing, it
 //! answered in a shape this comparison does not know, nothing was compared, a control did not fire,
-//! a document the record covers could not be rendered, or a recorded decision no longer attaches to
-//! a divergence. A run refuses before it judges anything when it cannot mean anything: a different
-//! rasteriser digest, a rasteriser, calibration or decisions record that does not hold, or an
-//! evidence directory this tool did not write.
+//! a document the record covers could not be rendered, or a recorded decision (a page's or a cell's)
+//! no longer attaches to a divergence. A run refuses before it judges anything when it cannot mean
+//! anything: a different
+//! rasteriser digest, a rasteriser, calibration, decisions or cell-decisions record that does not
+//! hold, or an evidence directory this tool did not write.
 //!
 //! Both sides of a PDF comparison read the same file, so text and faces are the same input by
 //! construction; what that half proves is the drawing. The Office half proves something else: that
@@ -25,6 +28,7 @@
 //! placed it.
 
 pub mod cases;
+pub mod cells;
 pub mod decisions;
 pub mod measure;
 pub mod metric;
@@ -80,6 +84,10 @@ pub const OFFICE_SCOPE: &[(&str, &str)] = &[
         "every picture's box, matched one-to-one within stated tolerances",
     ),
     ("faces used", "whether a page drew text at all"),
+    (
+        "cell values",
+        "every cell a workbook states: the engine's own computed value against the reference's, cell by cell, at fifteen significant digits for a number and exactly for text, a boolean or an error",
+    ),
 ];
 
 /// What the PDF comparison does not compare, with the reason.
@@ -128,6 +136,10 @@ pub const OFFICE_NOT_COMPARED: &[(&str, &str)] = &[
     (
         "animations",
         "a PDF shows a slide's final state only, and a created deck carries none",
+    ),
+    (
+        "a cell's formatting",
+        "the cell comparison judges values, not how a cell is drawn: a number format, an alignment and a fill are the page comparison's subject, and the record states a cell's value and not its style",
     ),
 ];
 
@@ -225,8 +237,8 @@ impl Default for Options {
 #[derive(Clone, Debug)]
 pub enum Error {
     /// The invocation cannot mean anything: a different rasteriser digest, a rasteriser,
-    /// calibration or decisions record that does not hold, or an evidence directory that is not this
-    /// tool's own. The binary exits 2.
+    /// calibration, decisions or cell-decisions record that does not hold, or an evidence directory
+    /// that is not this tool's own. The binary exits 2.
     Refused(String),
     /// The mechanism failed: the outside tool could not be driven, the fixed set could not be
     /// produced or measured, or the report could not be written. The binary exits 1.
@@ -263,6 +275,8 @@ pub struct Prepared {
     pub calibration: Calibration,
     /// The committed decisions.
     pub decisions: Decisions,
+    /// The committed cell decisions.
+    pub cell_decisions: cells::CellDecisions,
     /// What this run is, as the report states it.
     pub identity: Identity,
     /// Why the PDF half does not run on this machine, when the outside rasteriser is absent. `None`
@@ -284,9 +298,10 @@ pub struct Prepared {
 /// # Errors
 ///
 /// [`Error::Refused`] when the invocation cannot mean anything: a different rasteriser digest, a
-/// rasteriser, calibration or decisions record that does not hold, a calibration measured with
-/// another build than the record names (a comparison only), or an evidence directory that is not
-/// this tool's own. [`Error::Failed`] when the library or the helper cannot be found or digested.
+/// rasteriser, calibration, decisions or cell-decisions record that does not hold, a calibration
+/// measured with another build than the record names (a comparison only), or an evidence directory
+/// that is not this tool's own. [`Error::Failed`] when the library or the helper cannot be found or
+/// digested.
 pub fn prepare(options: &Options) -> Result<Prepared, Error> {
     // An evidence directory this tool did not write cannot be replaced, so refuse before any work.
     // `--measure` writes no report, so it claims none.
@@ -333,17 +348,21 @@ pub fn prepare(options: &Options) -> Result<Prepared, Error> {
     }
     let (decisions, decisions_sha256) =
         Decisions::read_with_digest(&options.root).map_err(Error::Refused)?;
+    let (cell_decisions, cell_decisions_sha256) =
+        cells::CellDecisions::read_with_digest(&options.root).map_err(Error::Refused)?;
     let identity = Identity::new(
         record.clone(),
         &calibration,
         calibration_sha256,
         decisions_sha256,
+        cell_decisions_sha256,
     );
     Ok(Prepared {
         record,
         outside,
         calibration,
         decisions,
+        cell_decisions,
         identity,
         pdf_absence,
     })
@@ -515,9 +534,12 @@ where
         &crate::oracle::run::record_root(),
     )?;
     // A machine whose face set is not the record's drew another picture, so the Office cases are
-    // not compared and their decisions are not checked: neither a pass nor a failure.
+    // not compared and their decisions are not checked: neither a pass nor a failure. A cell's value
+    // is no picture, so the workbook comparison runs either way.
     let office_absence = office.not_compared.clone();
     outcomes.extend(office.outcomes);
+    let mut cell_outcomes = office.cells;
+    let (cell_used, cell_stale) = prepared.cell_decisions.check(&mut cell_outcomes);
 
     let mut counts = BTreeMap::new();
     for outcome in &outcomes {
@@ -540,7 +562,8 @@ where
         outcomes,
         used,
         stale,
-    );
+    )
+    .with_cells(cell_outcomes, cell_used, cell_stale);
     if let Some(reason) = &prepared.pdf_absence {
         report.not_compared(Family::Pdf, reason);
     }

@@ -1,6 +1,7 @@
 {
   "id": "xlsx/workbook",
   "format": "xlsx",
+  "direct": false,
   "chain": [
     {
       "operation": "create",
@@ -116,13 +117,21 @@
               "formula": "=SUM(B2:B4)"
             },
             "number_format": "#,##0.00"
+          },
+          {
+            "op": "set_cell",
+            "sheet": "Detail",
+            "cell": "B6",
+            "value": {
+              "formula": "=TEXTJOIN(\", \",TRUE,A2:A4)"
+            }
           }
         ]
       }
     }
   ],
   "source": {
-    "digest": "sha256-8862d63f0946a6617545328b97cb709f0b0ee667a54b7be6d3bbeccb108686fc",
+    "digest": "sha256-69d35b67e466d26bd14a6a1d0c0e418cdaa1f5e5238e48a4723efe6c7f9d954e",
     "metadata_excluded": [
       "the two dcterms dates in docProps/core.xml, which the writer stamps with the time it wrote the file"
     ]
@@ -136,7 +145,7 @@
       "the six-letter tag the reference puts in front of every font subset's name",
       "the reference's own encoding of a face — the subset it splits the face into, the program, the widths and the character map of that subset — which the reference chooses differently from one run to the next; what a page drew in is recorded by the face's name and the face file's digest instead"
     ],
-    "digest": "sha256-a85cdd32c81a354870f6f2b5cb9ec14cd3ddb75972939a5cfa0ddb30a4d32aba"
+    "digest": "sha256-2f5aaf15a3c0d97fef3f0e286f6ee1a4b756f4b540f1a95af6587f3e5918d81a"
   },
   "pages": {
     "blank": [],
@@ -231,6 +240,12 @@
             "x_pt": 108.227,
             "y_pt": 135.921,
             "size_pt": 10.998
+          },
+          {
+            "text": "North, South, East",
+            "x_pt": 102.019,
+            "y_pt": 149.698,
+            "size_pt": 10.998
           }
         ],
         "pictures": []
@@ -251,6 +266,218 @@
           }
         ],
         "pictures": []
+      }
+    ]
+  },
+  "cells": {
+    "recalculation": "always",
+    "sheets": [
+      {
+        "name": "Summary",
+        "cells": [
+          {
+            "cell": "A1",
+            "value": {
+              "text": "Kind"
+            }
+          },
+          {
+            "cell": "B1",
+            "value": {
+              "text": "Value"
+            }
+          },
+          {
+            "cell": "C1",
+            "value": {
+              "text": "Note"
+            }
+          },
+          {
+            "cell": "A2",
+            "value": {
+              "text": "text"
+            }
+          },
+          {
+            "cell": "B2",
+            "value": {
+              "text": "hello"
+            }
+          },
+          {
+            "cell": "C2",
+            "value": {
+              "text": "an inline string"
+            }
+          },
+          {
+            "cell": "A3",
+            "value": {
+              "text": "number"
+            }
+          },
+          {
+            "cell": "B3",
+            "value": {
+              "number": 42.0
+            }
+          },
+          {
+            "cell": "C3",
+            "value": {
+              "text": "a whole number"
+            }
+          },
+          {
+            "cell": "A4",
+            "value": {
+              "text": "boolean"
+            }
+          },
+          {
+            "cell": "B4",
+            "value": {
+              "bool": true
+            }
+          },
+          {
+            "cell": "C4",
+            "value": {
+              "text": "a boolean"
+            }
+          },
+          {
+            "cell": "A5",
+            "value": {
+              "text": "amount"
+            }
+          },
+          {
+            "cell": "B5",
+            "value": {
+              "number": 1234.5
+            }
+          },
+          {
+            "cell": "C5",
+            "value": {
+              "text": "the edit step gives it a money format"
+            }
+          },
+          {
+            "cell": "A6",
+            "value": {
+              "text": "share"
+            }
+          },
+          {
+            "cell": "B6",
+            "value": {
+              "number": 0.185
+            }
+          },
+          {
+            "cell": "C6",
+            "value": {
+              "text": "the edit step gives it a percentage format"
+            }
+          },
+          {
+            "cell": "A7",
+            "value": {
+              "text": "date"
+            }
+          },
+          {
+            "cell": "B7",
+            "value": {
+              "number": 46024.0
+            }
+          },
+          {
+            "cell": "C7",
+            "value": {
+              "text": "the edit step gives it a date format"
+            }
+          }
+        ]
+      },
+      {
+        "name": "Detail",
+        "cells": [
+          {
+            "cell": "A1",
+            "value": {
+              "text": "Region"
+            }
+          },
+          {
+            "cell": "B1",
+            "value": {
+              "text": "Revenue"
+            }
+          },
+          {
+            "cell": "A2",
+            "value": {
+              "text": "North"
+            }
+          },
+          {
+            "cell": "B2",
+            "value": {
+              "number": 1200.0
+            }
+          },
+          {
+            "cell": "A3",
+            "value": {
+              "text": "South"
+            }
+          },
+          {
+            "cell": "B3",
+            "value": {
+              "number": 980.0
+            }
+          },
+          {
+            "cell": "A4",
+            "value": {
+              "text": "East"
+            }
+          },
+          {
+            "cell": "B4",
+            "value": {
+              "number": 1540.0
+            }
+          },
+          {
+            "cell": "B5",
+            "value": {
+              "number": 3720.0
+            }
+          },
+          {
+            "cell": "B6",
+            "value": {
+              "text": "North, South, East"
+            }
+          }
+        ]
+      },
+      {
+        "name": "Notes",
+        "cells": [
+          {
+            "cell": "A1",
+            "value": {
+              "text": "A third sheet, so the workbook's pages are decided by more than one sheet's content."
+            }
+          }
+        ]
       }
     ]
   },

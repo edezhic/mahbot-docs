@@ -1,11 +1,11 @@
-//! The development oracle: what the outside references show for the documents the engine's own
-//! writer produces.
+//! The development oracle: what the outside references show for the documents the engine produces,
+//! and the few the corpus builds directly because no operation can.
 //!
 //! The gate judges files. It cannot say what a page of a document this system produces looks like.
 //! This target has two parts, both explicit and both development only:
 //!
 //! - the **record** ([`record`], [`run`]) captures what LibreOffice lays out for every Office
-//!   document the engine writes;
+//!   document the corpus declares, and the per-cell values it computes for a workbook ([`workbook`]);
 //! - the **comparison** ([`compare`]) judges the engine's own pages against two outside opinions:
 //!   the Office pages against that record, on content, and a page of a PDF against PDFium, an
 //!   independent rasteriser, on pixels.
@@ -24,8 +24,9 @@
 //!
 //! # What a record is
 //!
-//! For each corpus document — produced by [`document_engine::operation`], declared in [`corpus`] and
-//! generated in code — the record holds, under `record/documents/<id>/`:
+//! For each corpus document — produced by [`document_engine::operation`], or built directly by a
+//! corpus builder because no operation can, declared in [`corpus`] and generated in code — the record
+//! holds, under `record/documents/<id>/`:
 //!
 //! - `produced.pdf`, the document the outside reference produced, kept as produced because the
 //!   pages must be rasterisable later;
@@ -33,11 +34,13 @@
 //!   under: every page's size in points, every line of text with where it sits and how big it is,
 //!   every picture with its box, the faces every page drew a glyph in, which pages carry no ink and
 //!   why, the digest of the engine's own output it was produced from, what the reference does not
-//!   show, and which numbers the document prints from the engine's layout pass rather than from the
-//!   reference.
+//!   show, which numbers the document prints from the engine's layout pass rather than from the
+//!   reference, whether the document is the writer's product or a builder's own bytes, and — for a
+//!   workbook — the per-cell values the reference computed after recalculating it.
 //!
 //! `record/identity.json` states the reference once for the whole record — its version and build,
-//! the conversion options, the pinned locale and paper, and the font set it was given, with the
+//! the conversion options and the workbook recalculation mode, the pinned locale and paper, and the
+//! font set it was given, with the
 //! digest of every face it laid a page out in. `record/fonts.conf` is that font set's
 //! configuration, byte for byte.
 //!
@@ -52,20 +55,23 @@
 //! A record entry is a **captured artefact, not a sample document**. No binary sample document is
 //! committed anywhere in this workspace; every corpus input is synthesised in code. The recorded
 //! PDFs are the outside reference's own output, kept so the pages can be rasterised later, and
-//! nothing in the engine's build or tests reads them.
+//! the oracle's own tests read them.
 //!
 //! A PDF is what the record holds for a Word, PowerPoint or Excel document, because that is what the
 //! reference produces for those families. A PDF *input* is not recorded: it is compared against an
 //! independent rasteriser by [`compare`], which judges the engine's own PDF output. The Office
-//! documents the record covers are compared against it, page by page.
+//! documents that claim a layout are compared against it page by page, and a workbook's cells against
+//! the values it recorded, cell by cell; the formula workbooks the corpus builds state no page
+//! geometry, so their pages are not compared.
 //!
 //! # What the comparison is
 //!
 //! [`compare`] has two halves. The Office half compares the engine's own renderer against the
 //! committed record — the page count, each page's size in points, every line's text, position and
-//! size, every picture's box, and whether a page drew text — and needs no outside software
+//! size, every picture's box, and whether a page drew text — and a workbook's own computed values
+//! against the record's, cell by cell; it needs no outside software
 //! at compare time, so it runs on a machine whose faces match the record's and says so when they do
-//! not. The PDF half compares the engine's own PDF pages
+//! not. A cell's value is decided by no face, so the cell comparison runs either way. The PDF half compares the engine's own PDF pages
 //! against PDFium: the page count, the page's pixel dimensions, and the drawn page, at a fixed long
 //! side and with a per-content-class threshold. It is a report, not a gate: a divergence does not
 //! fail it, and only a failed mechanism does. It proves the engine's own output against both outside
@@ -98,6 +104,7 @@ pub mod positions;
 pub mod record;
 pub mod reference;
 pub mod run;
+pub mod workbook;
 
 /// The tool a record names as its writer. The committed record holds `"recorded_by": "page-oracle
 /// 0.1.0"` and verification compares it, so the name is preserved rather than derived from the

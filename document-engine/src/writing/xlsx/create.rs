@@ -4,10 +4,16 @@
 //! `=` stays a text cell while a formula cell stays a formula — and this port is that writer, one
 //! part for one part: `[Content_Types].xml`, the root relationship list, `xl/workbook.xml` and its
 //! relationship list, the minimal styles part every created workbook carries, and one worksheet per
-//! sheet. It reuses the edit path's styles part, sheet-name check and merge reading, and it shares
-//! the cell serialiser with `set_cell` through one routine whose `omit_empty` argument is the only
-//! difference between them: a created sheet leaves an empty text cell out of its row, while an edit
-//! writes one — that is how `set_cell` empties a cell — so the two writers cannot drift apart.
+//! sheet — plus the two properties parts, which the reference wrote none of and this engine does,
+//! because a file the engine builds names itself as its producer and its author. It reuses the edit
+//! path's styles part, sheet-name check and merge reading, and it shares the cell serialiser with
+//! `set_cell` through one routine whose `omit_empty` argument is the only difference between them: a
+//! created sheet leaves an empty text cell out of its row, while an edit writes one — that is how
+//! `set_cell` empties a cell — so the two writers cannot drift apart.
+//!
+//! A created formula cell states its `<f>` and no value; the value it shows is the one the whole
+//! workbook computes, written by [`super::refresh`] before the package is written, exactly as the
+//! edit path writes it.
 //!
 //! # The order the reference answers in
 //!
@@ -77,18 +83,42 @@ use serde_json::Value;
 use super::super::create as shared;
 use super::super::{package, quoted, stringified};
 use super::{
-    Rect, STYLES, STYLES_CONTENT_TYPE, STYLES_REL_TYPE, WORKBOOK, WORKBOOK_RELS,
+    Rect, Refreshed, STYLES, STYLES_CONTENT_TYPE, STYLES_REL_TYPE, WORKBOOK, WORKBOOK_RELS,
     WORKSHEET_CONTENT_TYPE, WORKSHEET_REL_TYPE, check_sheet_name, merge_rect, rect_label,
     rects_overlap, styles::MINIMAL_STYLES, value_cell,
 };
 use crate::operation::{Failure, Outcome, Request};
-use crate::support::column_letters;
+use crate::support::{column_letters, escaped_x_string_attribute};
 use crate::vocabulary::{Family, vocabulary};
+use crate::writing::PRODUCER;
 use crate::writing::opc::REL_NS;
 
 /// The content type the workbook part is declared with.
 const WORKBOOK_CONTENT_TYPE: &str =
     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml";
+
+/// The application properties part a created workbook carries: it names the engine as the
+/// application that produced the file and as its company.
+const APP: &str = "docProps/app.xml";
+
+/// The core properties part a created workbook carries: the title, the author and the last author,
+/// which name the engine, and the two moments the workbook was made.
+const CORE: &str = "docProps/core.xml";
+
+/// The content type the application properties part is declared with.
+const APP_CONTENT_TYPE: &str =
+    "application/vnd.openxmlformats-officedocument.extended-properties+xml";
+
+/// The content type the core properties part is declared with.
+const CORE_CONTENT_TYPE: &str = "application/vnd.openxmlformats-package.core-properties+xml";
+
+/// The relationship type the package's root names the application properties with.
+const APP_REL_TYPE: &str =
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties";
+
+/// The relationship type the package's root names the core properties with.
+const CORE_REL_TYPE: &str =
+    "http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties";
 
 /// The relationship type the package's root names its main part with.
 const OFFICE_DOCUMENT_REL_TYPE: &str =
@@ -114,12 +144,26 @@ const ROOT_RELS: &str = "_rels/.rels";
 const WORKBOOK_DIR: &str = "xl/";
 
 /// `create`'s spreadsheet family: the workbook the request's sheets make, written to `output`.
-pub(crate) fn create(request: &Request, output: &Path) -> Outcome {
-    shared::single_output(output, run(request, output))
+/// `formula` is the request's own `formula` value, parsed once by the operation surface through
+/// [`crate::writing::formula_input`]: the moment and the seed the created workbook's formulas are
+/// computed with.
+pub(crate) fn create(request: &Request, output: &Path, formula: &crate::FormulaInput) -> Outcome {
+    let result = run(request, output, formula);
+    let notes = result
+        .as_ref()
+        .map_or_else(|_| Vec::new(), Refreshed::notes);
+    let mut outcome = shared::single_output(output, result.map(|_| ()));
+    outcome.notes = notes;
+    outcome
 }
 
-/// The body: check the request in the reference's order, build every part, and write it.
-fn run(request: &Request, output: &Path) -> Result<(), Failure> {
+/// The body: check the request in the reference's order, build every part, refresh the workbook's
+/// formula caches, and write it.
+fn run(
+    request: &Request,
+    output: &Path,
+    formula: &crate::FormulaInput,
+) -> Result<Refreshed, Failure> {
     // The reference refuses a Word-only shape before it reads the sheet list.
     shared::refuse_word_only(request, Family::Xlsx)?;
     let sheets = sheets(request)?;
@@ -128,7 +172,11 @@ fn run(request: &Request, output: &Path) -> Result<(), Failure> {
         let part = format!("{WORKBOOK_DIR}{}", worksheet_target(index));
         parts.push((part, worksheet(sheet)?.into_bytes()));
     }
-    shared::write_parts(output, &parts)
+    // A created formula cell states its `<f>` and nothing else; the value it shows is the one the
+    // whole workbook computes.
+    let refreshed = super::refresh::refresh_within_budget(&mut parts, formula)?;
+    shared::write_parts(output, &parts)?;
+    Ok(refreshed)
 }
 
 /// One sheet of the workbook being built, each of its three fields checked where the reference
@@ -281,8 +329,9 @@ fn worksheet_target(index: usize) -> String {
     format!("worksheets/sheet{}.xml", index + 1)
 }
 
-/// The parts every created workbook carries, in the order the reference writes them: its content
-/// types, the root relationship list, the workbook and its relationships, and the minimal styles.
+/// The parts every created workbook carries: its content types, the root relationship list, the
+/// workbook and its relationships, the minimal styles, and the two properties parts — the five the
+/// reference writes in this order, plus the two it wrote none of.
 fn fixed_parts(sheets: &[Sheet<'_>]) -> Vec<(String, Vec<u8>)> {
     vec![
         (
@@ -296,11 +345,13 @@ fn fixed_parts(sheets: &[Sheet<'_>]) -> Vec<(String, Vec<u8>)> {
             workbook_rels(sheets).into_bytes(),
         ),
         (STYLES.to_string(), MINIMAL_STYLES.clone().into_bytes()),
+        (APP.to_string(), app().into_bytes()),
+        (CORE.to_string(), core().into_bytes()),
     ]
 }
 
 /// `[Content_Types].xml`: the two defaults the package's parts are named by, the workbook, one
-/// worksheet per sheet and the styles part.
+/// worksheet per sheet, the styles part and the application properties.
 fn content_types(sheets: &[Sheet<'_>]) -> String {
     let mut out = format!(
         "{DECLARATION}<Types xmlns=\"{PACKAGE_NS}/content-types\">\
@@ -318,17 +369,53 @@ fn content_types(sheets: &[Sheet<'_>]) -> String {
     }
     write!(
         out,
-        "<Override PartName=\"/{STYLES}\" ContentType=\"{STYLES_CONTENT_TYPE}\"/></Types>"
+        "<Override PartName=\"/{STYLES}\" ContentType=\"{STYLES_CONTENT_TYPE}\"/>\
+         <Override PartName=\"/{APP}\" ContentType=\"{APP_CONTENT_TYPE}\"/>\
+         <Override PartName=\"/{CORE}\" ContentType=\"{CORE_CONTENT_TYPE}\"/></Types>"
     )
     .expect("writing to a string cannot fail");
     out
 }
 
-/// `_rels/.rels`: the one relationship that names the workbook as the package's main part.
+/// `docProps/app.xml`: the application properties, which name the engine as the application that
+/// produced the workbook and as its company. The reference stated no properties part at all, so this
+/// one states only that.
+fn app() -> String {
+    format!(
+        "{DECLARATION}<Properties \
+         xmlns=\"http://schemas.openxmlformats.org/officeDocument/2006/extended-properties\" \
+         xmlns:vt=\"http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes\">\
+         <Application>{PRODUCER}</Application><Company>{PRODUCER}</Company></Properties>"
+    )
+}
+
+/// `docProps/core.xml`: the core properties, which name the engine as the workbook's title, its
+/// author and its last author — every field a producer or an author is named in — and state the two
+/// moments it was made. The reference stated no core properties part at all.
+fn core() -> String {
+    let now = crate::writing::date::now_w3cdtf_millis();
+    format!(
+        "{DECLARATION}<cp:coreProperties \
+         xmlns:cp=\"http://schemas.openxmlformats.org/package/2006/metadata/core-properties\" \
+         xmlns:dc=\"http://purl.org/dc/elements/1.1/\" \
+         xmlns:dcterms=\"http://purl.org/dc/terms/\" \
+         xmlns:dcmitype=\"http://purl.org/dc/dcmitype/\" \
+         xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\">\
+         <dc:title>{PRODUCER} Workbook</dc:title><dc:creator>{PRODUCER}</dc:creator>\
+         <cp:lastModifiedBy>{PRODUCER}</cp:lastModifiedBy><cp:revision>1</cp:revision>\
+         <dcterms:created xsi:type=\"dcterms:W3CDTF\">{now}</dcterms:created>\
+         <dcterms:modified xsi:type=\"dcterms:W3CDTF\">{now}</dcterms:modified>\
+         </cp:coreProperties>"
+    )
+}
+
+/// `_rels/.rels`: the workbook as the package's main part, and the two properties parts beside it.
 fn root_rels() -> String {
     format!(
         "{DECLARATION}<Relationships xmlns=\"{PACKAGE_NS}/relationships\">\
          <Relationship Id=\"rId1\" Type=\"{OFFICE_DOCUMENT_REL_TYPE}\" Target=\"{WORKBOOK}\"/>\
+         <Relationship Id=\"rId2\" Type=\"{APP_REL_TYPE}\" Target=\"{APP}\"/>\
+         <Relationship Id=\"rId3\" Type=\"{CORE_REL_TYPE}\" Target=\"{CORE}\"/>\
          </Relationships>"
     )
 }
@@ -342,7 +429,7 @@ fn workbook(sheets: &[Sheet<'_>]) -> String {
         write!(
             out,
             "<sheet name=\"{}\" sheetId=\"{}\" r:id=\"rId{}\"/>",
-            super::super::xml::xml_escape(&sheet.name),
+            escaped_x_string_attribute(&sheet.name),
             index + 1,
             index + 1
         )
@@ -428,6 +515,7 @@ mod tests {
         run(
             &request(values, directory.path()),
             &directory.path().join("book.xlsx"),
+            &crate::FormulaInput::default(),
         )
         .expect_err("a failure")
     }
@@ -442,6 +530,75 @@ mod tests {
                 base_name: "book".to_string(),
             },
         }
+    }
+
+    /// A workbook the engine builds names the engine in every field that names a producer or an
+    /// author — the application and the company, the title, the author and the last author — so a
+    /// program reading the file knows what wrote it.
+    #[test]
+    fn a_created_workbook_names_the_engine_as_its_producer() {
+        let directory = crate::testing::scratch();
+        let values = json!({ "sheets": [{ "name": "Sheet1", "rows": [[1]] }] });
+        let path = directory.path().join("book.xlsx");
+        run(
+            &request(&values, directory.path()),
+            &path,
+            &crate::FormulaInput::default(),
+        )
+        .expect("the workbook is created");
+        let app = crate::test_support::part(&path, "docProps/app.xml");
+        for element in ["Application", "Company"] {
+            assert!(
+                app.contains(&format!("<{element}>{PRODUCER}</{element}>")),
+                "{element}: {app}"
+            );
+        }
+        let core = crate::test_support::part(&path, "docProps/core.xml");
+        for element in ["dc:title", "dc:creator", "cp:lastModifiedBy"] {
+            assert!(
+                core.contains(&format!("<{element}>{PRODUCER}")),
+                "{element}: {core}"
+            );
+        }
+    }
+
+    /// A sheet name the caller states is text the part carries, so a character the format cannot
+    /// state as itself — a control character, and a tab, which XML would read back as a space inside
+    /// an attribute — goes out with the format's own escape and reads back as itself. A formula
+    /// naming such a sheet goes out by the same rule, and the whole flow holds: created, written,
+    /// read back, and computed against the sheet it names.
+    #[test]
+    fn a_created_sheet_name_carries_a_character_the_part_cannot_hold() {
+        let directory = crate::testing::scratch();
+        let values = json!({ "sheets": [
+            { "name": "a\u{1}b", "rows": [[1]] },
+            { "name": "a\tb", "rows": [[1]] },
+            { "name": "Calc", "rows": [[{ "formula": "='a\u{1}b'!A1+1" }]] },
+        ] });
+        let path = directory.path().join("book.xlsx");
+        run(
+            &request(&values, directory.path()),
+            &path,
+            &crate::FormulaInput::default(),
+        )
+        .expect("the workbook is created");
+        let workbook = crate::test_support::part(&path, "xl/workbook.xml");
+        assert!(workbook.contains("name=\"a_x0001_b\""), "{workbook}");
+        assert!(workbook.contains("name=\"a_x0009_b\""), "{workbook}");
+        assert!(!workbook.contains('\u{1}'), "{workbook}");
+        // The formula is carried with the same escape and the value it computes is written beside it.
+        let calc = crate::test_support::part(&path, "xl/worksheets/sheet3.xml");
+        assert!(calc.contains("<f>&apos;a_x0001_b&apos;!A1+1</f>"), "{calc}");
+        assert!(calc.contains("<v>2</v>"), "{calc}");
+        // The sheet the file names is the sheet a reading of it names, and the formula reads back as
+        // the caller stated it and computed against that sheet.
+        let crate::reading::Reading::Text { text, .. } =
+            crate::reading::read(&path, "book.xlsx", directory.path())
+        else {
+            panic!("a created workbook reads as text");
+        };
+        assert!(text.contains("Sheet \"a\tb\":"), "{text}");
+        assert!(text.contains("A1: 2 (='a\u{1}b'!A1+1)"), "{text}");
     }
 
     #[test]
@@ -497,6 +654,27 @@ mod tests {
             format!(
                 "{DECLARATION}<worksheet xmlns=\"{MAIN_NS}\"><sheetData><row r=\"3\"><c r=\"B3\" t=\"inlineStr\"><is><t xml:space=\"preserve\">a</t></is></c></row></sheetData></worksheet>"
             )
+        );
+    }
+
+    #[test]
+    fn a_created_formula_cell_carries_the_value_the_workbook_computes() {
+        let directory = crate::testing::scratch();
+        let values = json!({
+            "sheets": [{ "name": "Data", "rows": [[1], [2], [{ "formula": "=SUM(A1:A2)" }]] }]
+        });
+        let output = directory.path().join("book.xlsx");
+        let outcome = create(
+            &request(&values, directory.path()),
+            &output,
+            &crate::FormulaInput::default(),
+        );
+
+        assert!(outcome.failure.is_none(), "{:?}", outcome.failure);
+        let sheet = crate::test_support::part(&output, "xl/worksheets/sheet1.xml");
+        assert!(
+            sheet.contains("<c r=\"A3\"><f>SUM(A1:A2)</f><v>3</v></c>"),
+            "the cell states its formula and the value the workbook computes: {sheet}"
         );
     }
 

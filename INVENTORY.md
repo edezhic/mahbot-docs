@@ -40,7 +40,7 @@ gate and the development oracle are development-only targets of it — `dev/gate
 | Target | What it is |
 |---|---|
 | `document-engine/dev/gate.rs` | the gate: the engine against what was recorded last time |
-| `document-engine/dev/oracle_target.rs` | the development oracle: what LibreOffice lays out for the documents the engine writes, the engine's Office pages compared against that record on content, and the engine's PDF pages compared against PDFium |
+| `document-engine/dev/oracle_target.rs` | the development oracle: what LibreOffice lays out for the documents the corpus declares, the engine's Office pages and workbook cells compared against that record on content, and the engine's PDF pages compared against PDFium |
 
 ## Layout
 
@@ -106,9 +106,10 @@ place. Document code inside them:
   none of them is a sample document.
 - No sample document is recorded either, but `document-engine/dev/oracle/record/` does hold binary
   PDFs. They are a **captured artefact**: a sample document is an input the writer is judged on, and
-  these are an outside producer's output for the writer's own documents, kept so the pages can be
-  rasterised and reviewed later. Reading them needs nothing but the workspace, and nothing in the
-  engine's build or tests reads them.
+  these are an outside producer's output for the documents the corpus declares — the writer's own
+  products and seven formula workbooks the corpus builds directly — kept so the pages can be
+  rasterised and reviewed later. Reading them needs nothing but the workspace, and the oracle's own
+  tests read them.
 - No settings: the document part has no config key, no migration and no Settings entry.
 - Nothing in the tree needs a JavaScript runtime, and no build step reads a JavaScript file:
   the kit that did retired with its bundle, its generator and its lockfile.
@@ -121,7 +122,7 @@ compile them and the crate's isolated copy leaves them out; they are never binar
 never reaches them, and their dependencies are dev-dependencies.
 
 The **gate** judges the engine against what was recorded last time. It runs a corpus generated in
-code — 895 writer cases and 102 readings — in a child process of its own per entry, several in flight
+code — 910 writer cases and 114 readings — in a child process of its own per entry, several in flight
 at once, the product-reader replay beside it being the one pass that runs in process; it compares
 each transcript with `dev/baseline/baseline.json` by a declared canonical model per format, and
 checks each case's declared effect. A test that observes what supervision does to one case walks
@@ -135,16 +136,23 @@ compiled there, and the gate command's crate run and one test replay the recorde
 them, so the engine is still held to reading as the product does, apart from the differences
 `dev/baseline/declared-readings.json` declares — each with its document, the
 fields it lies in and its reason — and a declaration the readings no longer bear out fails the run
-as stale. Eighteen readings are declared: one whose page tree states a page inline beside a reference,
+as stale. Thirty-one readings are declared: one whose page tree states a page inline beside a reference,
 one whose page states two columns row by row and draws a line twice in the same place — the engine
 reads it column by column and delivers the duplicate once, where the product reader follows the
 content stream — the same page in a document that states its own order in a structure tree, which
 the engine does not consult, one whose page is turned a quarter clockwise for display and one
 written right to left, each read in the orientation and the direction a person sees it in where the
-product reader delivers its columns interleaved, and four whose page pictures are rasterised with
-the engine's own face set while the product reader draws them with its library's resolver, and
-nine decks whose reading states the deck's layouts and each slide's own layout — and, for three of
-them, each slide's table as a table block — where the product reader prints the slides' text alone.
+product reader delivers its columns interleaved, four whose page pictures are rasterised with
+the engine's own face set while the product reader draws them with its library's resolver, nine
+decks whose reading states the deck's layouts and each slide's own layout — and, for three of
+them, each slide's table as a table block — where the product reader prints the slides' text alone,
+and thirteen workbooks — twelve whose formula cells the product reader quotes rather than evaluates,
+where the engine computes each value, prints a shared follower's translated expression, marks a
+value the file does not state as computed, names a value the file states differently, prints a
+spilled range's values and names a data table, one that differs for two causes at once, its
+formula cells evaluated and its date cell shown in the number format it states where the product
+reader prints the serial, and one whose values, sheet names, defined names and table names spell the
+format's own `_xHHHH_` escape, which the engine undoes and the product reader does not.
 Two kinds of entry depend on the machine's faces and say so: a writer case declares it
 (`Case::machine_faces`), and a reading whose page picture was rasterised carries the families it was
 drawn in. A run whose face set differs from the baseline's reports both as not compared rather than
@@ -158,28 +166,30 @@ tests. See `document-engine/dev/README.md` for the model, the engine boundary, t
 bounds and how to run it.
 
 The **oracle** is a report, not a gate: it records what LibreOffice lays out for the Office documents
-the engine writes, and compares the engine's pages against two outside opinions — the Office pages
+the corpus declares, and compares the engine's output against two outside opinions — the Office pages
 against that record, on content (page count, page size, every line's text, position and size, the
-pictures drawn and whether a page drew text), and the engine's PDF pages against PDFium, on
-pixels. A family or a document it cannot compare is reported as not compared, with its reason. See
-`document-engine/dev/oracle/README.md`.
+pictures drawn and whether a page drew text), each workbook's cells against the record's cell values,
+and the engine's PDF pages against PDFium, on pixels. A family or a document it cannot compare is
+reported as not compared, with its reason. See `document-engine/dev/oracle/README.md`.
 
 Nothing in the product was changed to build either.
 
 ## `document-engine/` — the document engine crate (new work, not copied from the product)
 
-The crate the product will depend on instead of its own document modules. It owns five things and
+The crate the product will depend on instead of its own document modules. It owns six things and
 nothing of the tool interface: reading (`detect`, `read`, `render_page`), rendering (one `render`
 call turning any of the four families into its pages, each with its size in points and a picture,
 plus the description and the named gaps, drawn with a face set the caller states), operations (one
 `execute` call for the thirteen operations, returning the neutral outcome the gate records), the
-vocabulary (`vocabulary.json` plus the embedded font; a mark the `rules` section states is read from
-there at load time, never copied), and the font layer beneath all three — one parser for the
-containers a document and a platform state, one shaper, one bidirectional ordering, one line breaker
-and one set of faces (`src/font/`). It depends on nothing in this workspace but itself: the gate and
-the oracle are its own development-only targets. A deck's own facts — its layouts, the master behind
-each and a placeholder's family — have one home in `src/deck.rs`, read by the reading, the rendering
-and the writing half alike.
+formula engine (`src/formula/` computes the formulas a workbook states, `src/number.rs` is the one
+home of the way a number is shown and `src/numfmt.rs` the one home of the number formats it is
+shown under), the vocabulary (`vocabulary.json` plus the embedded font; a mark the `rules` section
+states is read from there at load time, never copied), and the font layer beneath all of them —
+one parser for the containers a document and a platform state, one shaper, one bidirectional
+ordering, one line breaker and one set of faces (`src/font/`). It depends on nothing in this
+workspace but itself: the gate and the oracle are its own development-only targets. A deck's own
+facts — its layouts, the master behind each and a placeholder's family — have one home in
+`src/deck.rs`, read by the reading, the rendering and the writing half alike.
 
 The reading half has landed: whole-file content-first detection, every family the product reads
 (PDF, Word, Excel, PowerPoint and the legacy binary formats), the pictures, notes and unshown report,
@@ -198,6 +208,37 @@ are drawn put it, and a machine's faces decide a character the crate's own canno
 document draws the same picture only under the same set of faces. A bullet or a mark is drawn as the
 shape it names, and a character no face in the set can draw is named through the answer's
 unsupported-character channel — a page of the engine's own output shows no placeholder box.
+
+A workbook's formulas are computed by the engine itself: `src/formula/` parses and evaluates the
+formula text a package states, reads the workbook's sheets (hidden ones included), its defined
+names and their scope, its shared formulas, its data tables, its date system and its iteration
+settings, and both kinds of array formula — a legacy one, which the cell metadata does not mark as
+dynamic, entered over the rectangle its `ref` states: a result of one value repeats across the
+whole rectangle, a shorter result leaves `#N/A` in the surplus, a longer one is truncated, and
+every cell of the rectangle, the anchor included, shows the element at its own position in it; and
+a dynamic one, whose anchor's cell metadata marks the kind, whose result spills into the cells it
+reaches — and answers every cell's value, the value the file caches and the reason a formula could
+not be computed. It covers arithmetic, comparison, text, dates and times in both of Excel's date
+systems, logic, information, lookup and reference, statistics, mathematics, trigonometry,
+financial, engineering and database functions; a declared manifest is the set it implements, so a
+name the format defines and the manifest does not is uncomputed and named by function rather than
+answered with `#NAME?`. Three exclusions are named: a function the workbook's macros define, an
+XLM macro sheet and a reference to another workbook. The date and time functions read the moment
+the caller states; with none stated they are uncomputed and the file's value is shown. The random
+functions read the seed; with none stated they derive one from the shape of the document's
+formulas. The reading prints
+the computed value beside the formula and names the file's own value where it differs; the
+renderer draws the computed value, the file's cache when the engine could not compute one, and
+nothing (named) when neither exists; a workbook the writer produces carries the computed values —
+a legacy array's rectangle kept as the file declares it, its surplus carrying `#N/A`, and a
+dynamic array's `ref` held to the range it filled — drops a stale calculation chain with its
+content-type override and its relationship, and asks for a recalculation whenever the cache it
+writes is not the computation's whole answer. The format's own
+`_xHHHH_` escape is undone
+wherever a name or a formula is read — a sheet's name, a defined name and its body, a table's name
+and its columns, a stored value and a formula's text — so the page, the reading and the computation
+read the characters the file names, and a formula the writer carries spells a character the part
+cannot hold the same way, so it reads back as stated.
 
 The font layer beneath the page view is the engine's own and the only source of a glyph: a face
 comes from the document, from the machine or from the crate, and no platform text stack is
@@ -268,28 +309,29 @@ the tabs a paragraph may state, and the canvas a document stating no page is dra
 its own page there so neither canvas can move the other.
 
 The writing half is landing one (operation, family) pair at a time. For a package, `src/writing/`
-opens it, changes the parts an edit names and writes it back, carrying every part the edit does not
-name through with the content it had: `xlsx_edit` — the workbook edit, all fourteen sub-operations —
-`docx_edit` — the Word edit, all nine — and `pptx_edit` — the presentation edit, all fourteen — are
-carried out end to end. `mod.rs` holds the `Editor`, `package.rs` the archive, `xml.rs` the string
-surgery, `opc.rs` the packaging conventions every family's edit shares, `image.rs` the picture a
-placement embeds, `text.rs` the paragraph machinery the Word and presentation edits share, `xlsx/`
-the workbook port, `docx/` the Word port (under `docx/create/` the document a created Word document
-is built from, and under `docx/layout/` the pinned library's layout pass) and `pptx/` the
-presentation port (the deck's own layouts a new slide is built on, its slide text, the slide, picture
-and table it writes, and — under `pptx/create/` — the deck a created presentation is built from: the
-content walk, the pinned writer library's own serialiser transliterated, the package around it, and
-the post-pass that declares titles and corrects the application properties). A
-created deck's invariant parts are not hand-written: they were captured from the kit's own output,
-before it retired, into `assets/pptx-create/`, mirroring the archive's paths, and are written exactly
-as captured. Nothing re-derives them now; `dev/tests/pptx_create_parts.rs` pins the shipped bytes and
-the set the crate's own table names, so a change there is a deliberate replacement of a frozen
-expectation. A created Word document is the same shape of
-port, one library deeper: `docx/create/` walks the content list and serialises each block, and
-`docx/layout/` is the pinned library's layout pass — the measurer over the width tables shipped as
-data, the line breaker, the paginator and the passes that settle a table of contents' page numbers
-and a page-count token — so the numbers a created document shows are the pinned library's own for the
-shapes a created document reaches, which `docx/layout/disposition.rs` states one module at a time.
+opens it, changes the parts an edit names and writes it back, carrying every part the edit does
+not name through with the content it had: `xlsx_edit` — the workbook edit, all fourteen
+sub-operations — `docx_edit` — the Word edit, all nine — and `pptx_edit` — the presentation edit,
+all fourteen — are carried out end to end. `mod.rs` holds the `Editor`, `package.rs` the archive,
+`xml.rs` the string surgery, `opc.rs` the packaging conventions every family's edit shares,
+`image.rs` the picture a placement embeds, `text.rs` the paragraph machinery the Word and
+presentation edits share, `xlsx/` the workbook port, `docx/` the Word port (under `docx/create/`
+the document a created Word document is built from, and under `docx/layout/` the pinned library's
+layout pass) and `pptx/` the presentation port (the deck's own layouts a new slide is built on,
+its slide text, the slide, picture and table it writes, and — under `pptx/create/` — the deck a
+created presentation is built from: the content walk, the pinned writer library's own serialiser
+transliterated, the package around it, and the post-pass that declares titles and corrects the
+application properties). A created deck's invariant parts are not hand-written: they were captured
+from the kit's own output, before it retired, into `assets/pptx-create/`, mirroring the archive's
+paths, and are written exactly as captured. Nothing re-derives them now;
+`dev/tests/pptx_create_parts.rs` pins the shipped bytes and the set the crate's own table names,
+so a change there is a deliberate replacement of a frozen expectation. A created Word document is
+the same shape of port, one library deeper: `docx/create/` walks the content list and serialises
+each block, and `docx/layout/` is the pinned library's layout pass — the measurer over the width
+tables shipped as data, the line breaker, the paginator and the passes that settle a table of
+contents' page numbers and a page-count token — so the numbers a created document shows are the
+pinned library's own for the shapes a created document reaches, which `docx/layout/disposition.rs`
+states one module at a time.
 
 For a PDF, `src/writing/pdf/` is the object model the page actions build on (`lopdf`, which the
 crate's lockfile already resolved through `pdf-extract`): a page is deep-copied between documents
@@ -365,24 +407,25 @@ lockfile and build script are gone, so the provenance hash that covered them no 
 gate copies the product's reader sources rather than linking them, so nothing in this workspace can
 rewrite the product's.
 
-The crate's own asset directory holds six things: the writer's face; `fonts/` — the faces the engine
-carries beside it, so that a machine with no fonts of its own still draws the scripts a document most
-often needs (see below); `linebreak/` — the line-start and line-end prohibitions the breaker applies,
-read as data; `pptx-create/` — the parts a created
-deck does not vary in, captured from the kit's own output before it retired and written exactly as
-captured; `docx-create/` — the same for a created Word document, plus the fragments its
-footnotes, numbering and content-types parts are built around; and `docx-layout/` — the pinned
-`docx` library's width, supplementary, Arabic and East Asian face tables, its character-class ranges,
-the layout constants the port reads, its module list, the probe scripts its exclusions rest on, and
-its licence. These bytes are frozen expectations now: nothing re-derives them, so a change to either
-captured-part directory or to the layout data is a deliberate replacement. Their line endings differ
-part by part, so the root `.gitattributes` pins the two captured-part directories with rules scoped
-to those directories alone rather than a blanket setting. Two licences ship beside the data they
-cover: `pptxgenjs-LICENSE.txt` for the deck's captured parts (the output of `pptxgenjs` 4.0.1, which
-ships under the MIT licence), and `docx-layout/LICENSE` for the `docx` 9.12.0 tables — and for the
-Word parts captured in `docx-create/`, which the same library writes. `docx-create/` holds no licence
-file of its own, and `docx-layout/README.md` is where the pointer to the licence that covers it
-lives. The `docx` tables' provenance and unresolved licence question are that README's too.
+The crate's own asset directory holds six things: the writer's face; `fonts/` — the faces the
+engine carries beside it, so that a machine with no fonts of its own still draws the scripts a
+document most often needs (see below); `linebreak/` — the line-start and line-end prohibitions the
+breaker applies, read as data; `pptx-create/` — the parts a created deck does not vary in,
+captured from the kit's own output before it retired and written exactly as captured;
+`docx-create/` — the same for a created Word document, plus the fragments its footnotes, numbering
+and content-types parts are built around; and `docx-layout/` — the pinned `docx` library's width,
+supplementary, Arabic and East Asian face tables, its character-class ranges, the layout constants
+the port reads, its module list, the probe scripts its exclusions rest on, and its licence. These
+bytes are frozen expectations now: nothing re-derives them, so a change to either captured-part
+directory or to the layout data is a deliberate replacement. Their line endings differ part by
+part, so the root `.gitattributes` pins the two captured-part directories with rules scoped to
+those directories alone rather than a blanket setting. Two licences ship beside the data they
+cover: `pptxgenjs-LICENSE.txt` for the deck's captured parts (the output of `pptxgenjs` 4.0.1,
+which ships under the MIT licence), and `docx-layout/LICENSE` for the `docx` 9.12.0 tables — and
+for the Word parts captured in `docx-create/`, which the same library writes. `docx-create/` holds
+no licence file of its own, and `docx-layout/README.md` is where the pointer to the licence that
+covers it lives. The `docx` tables' provenance and unresolved licence question are that README's
+too.
 
 The carried faces, and what they are for. `assets/NotoSans-Regular.ttf` is the writer's own face and
 draws Latin, Greek and Cyrillic; `assets/fonts/` holds one Noto Sans program each for Arabic, Hebrew,
@@ -414,14 +457,17 @@ number and contents entry a created document shows.
 The gate above judges **files**. It cannot say what a page of a document this system produces
 looks like. This target has two explicit, development-only parts:
 
-- the **record** — what LibreOffice lays out for every Office document the engine writes, captured
-  as the outside opinion the engine's own renderer is judged against;
-- the **comparison** — the engine's own Office pages against that record, on content, and its PDF
-  pages against **PDFium**, an independent rasteriser, on pixels.
+- the **record** — what LibreOffice lays out for every Office document the corpus declares, the
+  writer's products and seven formula workbooks the corpus builds directly, captured as the outside
+  opinion the engine's own renderer is judged against;
+- the **comparison** — the engine's own Office pages against that record, on content, each
+  workbook's cells against the record's cell values, and its PDF pages against **PDFium**, an
+  independent rasteriser, on pixels.
 
 Both halves compare the engine's own renderer, and every family is compared: page count, page size,
-lines, pictures and whether a page drew text for Word, PowerPoint and Excel, and page count, pixel
-dimensions and the drawn page for a PDF. The Office half needs no outside software at compare time —
+lines, pictures and whether a page drew text for the Word, PowerPoint and Excel documents that claim
+a layout, a workbook's cell values against the record's, and page count, pixel dimensions and the
+drawn page for a PDF. The Office half needs no outside software at compare time —
 it reads the committed record and the engine — so only the PDF half is skipped, with a stated reason,
 on a machine without PDFium. It is not a check on arbitrary user PDFs. `dev/oracle/compare/README.md`
 states the whole contract, including the coverage table that names what the record exercises and what
@@ -431,8 +477,7 @@ It was a package of its own with its own resolution; it is a development-only te
 crate now, so it shares the one lockfile and reads the engine's identity from the crate's own
 `crate_identity` module when its comparison runs. It is a **report, not a gate**: a divergence is
 reviewed by a person, not by an exit code, and where the outside program is absent the mode says so
-and passes. Its corpus is
-declared in `dev/oracle/src/corpus.rs` and generated in code — eight
+and passes. Its corpus is declared in `dev/oracle/src/corpus.rs` and generated in code — sixteen
 documents and nine operations over the three Office families — and its record lives under
 `dev/oracle/record/`: per document, the PDF the reference produced and `document.json`, the canonical
 description of its pages; once for the whole record, `identity.json` (the reference's version and
@@ -442,25 +487,26 @@ page drew a glyph in) and `fonts.conf`, the font configuration the reference was
 Four properties are worth stating here because they are what makes the record usable:
 
 - **It is bound to the engine's own output.** `document.json` carries the canonical digest of the
-  document the writer produced, with the dates the writer stamps left out, so a change to our writer
-  makes the entry stale and fails the run — as does an entry whose corpus document disappeared.
+  document the writer produced, with the dates the writer stamps left out, so a change to our
+  writer makes the entry stale and fails the run — as does an entry whose corpus document
+  disappeared.
 - **The kept document is bound to its entry.** Reading the record digests and re-describes every
   kept PDF and refuses when its entry is not what the file shows — the same object graph, pages,
-  blank pages and drawn faces — and `fonts.conf` must be the configuration the identity digests and
-  must name the directories the identity states. A replaced artefact, or an entry edited by hand, is
-  refused rather than trusted by a later rasteriser.
-- **It is reproduced, not asserted.** The `record` mode surveys twice and refuses to write anything
-  unless the second run reproduces the first's pages under the record's canonical equality, then
-  reads the written record back and compares it with what it wrote, failing the run when the record
-  does not describe itself or reads back as something else;
-  the `verify` mode checks the committed record against the reference on the machine and refuses when the
-  version, build, locale, paper, tolerance, font set or the tool's own version is not the one
-  recorded. Every conversion's input is digested before and after, so a reference that rewrote the
-  document it was given fails the run rather than being trusted.
-- **The font set is supplied and proved.** A headless build's own fontconfig names no directories, so
-  the run hands the reference an explicit configuration naming the machine's fonts and the
-  reference's own, and a probe document naming one machine face proves the reference could see it; a
-  build that cannot is refused rather than recorded.
+  blank pages and drawn faces — and `fonts.conf` must be the configuration the identity digests
+  and must name the directories the identity states. A replaced artefact, or an entry edited by
+  hand, is refused rather than trusted by a later rasteriser.
+- **It is reproduced, not asserted.** The `record` mode surveys twice and refuses to write
+  anything unless the second run reproduces the first's pages under the record's canonical
+  equality, then reads the written record back and compares it with what it wrote, failing the run
+  when the record does not describe itself or reads back as something else; the `verify` mode
+  checks the committed record against the reference on the machine and refuses when the version,
+  build, locale, paper, tolerance, font set or the tool's own version is not the one recorded.
+  Every conversion's input is digested before and after, so a reference that rewrote the document
+  it was given fails the run rather than being trusted.
+- **The font set is supplied and proved.** A headless build's own fontconfig names no directories,
+  so the run hands the reference an explicit configuration naming the machine's fonts and the
+  reference's own, and a probe document naming one machine face proves the reference could see it;
+  a build that cannot is refused rather than recorded.
 
 ### The comparison
 
@@ -468,7 +514,8 @@ Four properties are worth stating here because they are what makes the record us
 PDFium release, the platform, the library and archive digests and PDFium's licence notice),
 `calibration.json` (the metric, the per-class thresholds, the measurement each was chosen from, the
 library digest they were measured with, and the Office tolerances), `decisions.json` (what a recorded
-divergence was decided to be, or nothing) and `pdfium/` (the licence notices). `evidence/` is
+page divergence was decided to be, or nothing), `cell-decisions.json` (what a recorded cell
+disagreement was decided to be, or nothing) and `pdfium/` (the licence notices). `evidence/` is
 generated by a run, replaced rather than accumulated, and ignored by version control.
 
 The fixed set is five PDFs the engine produces, declared in `dev/oracle/src/compare/cases.rs` and
@@ -481,15 +528,17 @@ applied by each library's own page model, and the fixed set carries no cropped o
 those two are stated rather than exercised. Form widgets cannot be matched by the minimal binding and
 a page carrying one states the difference and suppresses the pixel comparison.
 
-The Office half needs no fixed set of its own: it compares the record's eight documents against the
-engine's renderer, page by page — page count, each page's size in points, every line's text, position
-and size, every picture's box, and whether a page drew text — and states that face identity, glyph
-shapes, pixel appearance, word spacing, hidden slides, notes pages and animations are not compared,
-with the reason. It runs whether or not PDFium is present, and a run without it prints
-`pdf: not compared — <reason>` and still compares the Office pages. Every report also carries a
-coverage section naming, for each promised feature, the corpus document that exercises it or the
-reason no recorded document can; the legacy `.doc`, `.xls` and `.ppt` formats are a named exception
-there, read-only with their structure lost.
+The Office half needs no fixed set of its own: it compares the record's sixteen documents against the
+engine's renderer — page by page for the documents that claim a layout (page count, each page's size
+in points, every line's text, position and size, every picture's box, and whether a page drew text),
+and cell by cell for the seven formula workbooks the corpus builds and for the workbook the writer
+edits out of one, whose pages state no geometry and are reported as not compared — and states that
+face identity, glyph shapes, pixel appearance, word spacing, hidden slides, notes pages and
+animations are not compared, with the reason. It runs whether or not PDFium is present, and a run
+without it prints `pdf: not compared — <reason>` and still compares the Office pages. Every report
+also carries a coverage section naming, for each promised feature, the corpus document that exercises
+it or the reason no recorded document can; the legacy `.doc`, `.xls` and `.ppt` formats are a named
+exception there, read-only with their structure lost.
 
 The PDF half reports the page count, the page's pixel dimensions and the drawn page, and states that
 text, faces and the size in points are not compared, with the reason. The comparison is a report, not

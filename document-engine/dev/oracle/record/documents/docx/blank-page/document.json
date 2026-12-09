@@ -1,6 +1,7 @@
 {
   "id": "docx/blank-page",
   "format": "docx",
+  "direct": false,
   "chain": [
     {
       "operation": "create",
@@ -26,7 +27,7 @@
     }
   ],
   "source": {
-    "digest": "sha256-d6b1ab330e131b8c2464b6bb4221db08729aeff3461c9ce9d22290884fc1de2a",
+    "digest": "sha256-c5c45b5b7d67a65f24cd46946a63ba99778efb5b0cf0f96851504c8ed861d4e5",
     "metadata_excluded": [
       "the two dcterms dates in docProps/core.xml, which the writer stamps with the time it wrote the file"
     ]
@@ -40,7 +41,7 @@
       "the six-letter tag the reference puts in front of every font subset's name",
       "the reference's own encoding of a face — the subset it splits the face into, the program, the widths and the character map of that subset — which the reference chooses differently from one run to the next; what a page drew in is recorded by the face's name and the face file's digest instead"
     ],
-    "digest": "sha256-cc7a9a334feb615b7346d79ea9d8dd18e25549f992912906fa719c8048edd02d"
+    "digest": "sha256-76ec7f84b752439115d3d9722a9495b9331b9300008bd22872c8e9a198ff4350"
   },
   "pages": {
     "blank": [

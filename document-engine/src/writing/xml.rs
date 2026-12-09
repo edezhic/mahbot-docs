@@ -14,7 +14,7 @@
 //! A name is a format word the caller states (an element's own name), so the regular expressions
 //! built from it are the caller's own and not a document's bytes.
 
-use std::borrow::Borrow;
+use std::borrow::{Borrow, Cow};
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex};
 
@@ -493,13 +493,9 @@ pub(super) fn writable_element(
 pub(super) fn xml_escape(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     for character in value.chars() {
-        match character {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&apos;"),
-            _ => out.push(character),
+        match crate::support::xml_entity(character) {
+            Some(entity) => out.push_str(entity),
+            None => out.push(character),
         }
     }
     out
@@ -518,6 +514,54 @@ pub(super) fn holds_entity(text: &str) -> bool {
 #[must_use]
 pub(super) fn escaped_text(value: &str) -> String {
     xml_escape(&xml_unescape(value))
+}
+
+/// `text` with both layers the format encodes it in undone — its XML entities, then the `_xHHHH_`
+/// escape — so a value a part states where the text is plain is the spelling a reader sees. An
+/// element's body, which may hold a CDATA section or a comment, is [`element_text`]'s.
+/// A text that states neither layer is answered borrowed.
+#[must_use]
+pub(super) fn decoded_x_string(text: &str) -> Cow<'_, str> {
+    if !holds_entity(text) && !text.contains("_x") {
+        return Cow::Borrowed(text);
+    }
+    Cow::Owned(crate::support::unescaped_x_string(&xml_unescape(text)).into_owned())
+}
+
+/// An element's body as a reader sees it: a comment dropped, a CDATA section's content taken as
+/// itself, every other run's entities undone, and then the `_xHHHH_` escape — so a formula or a
+/// defined name a part wrote with markup is the text it states, not the markup around it. A body
+/// that states no markup is [`decoded_x_string`]'s, and one that states neither is answered
+/// borrowed.
+#[must_use]
+pub(super) fn element_text(body: &str) -> Cow<'_, str> {
+    if !body.contains('<') {
+        return decoded_x_string(body);
+    }
+    let mut out = String::with_capacity(body.len());
+    let mut rest = body;
+    while let Some(at) = rest.find('<') {
+        out.push_str(&xml_unescape(&rest[..at]));
+        rest = &rest[at..];
+        if let Some(inner) = rest.strip_prefix("<![CDATA[") {
+            let (text, after) = inner.split_once("]]>").unwrap_or((inner, ""));
+            out.push_str(text);
+            rest = after;
+        } else if let Some(inner) = rest.strip_prefix("<!--") {
+            rest = inner.split_once("-->").map_or("", |(_, after)| after);
+        } else {
+            out.push('<');
+            rest = &rest[1..];
+        }
+    }
+    out.push_str(&xml_unescape(rest));
+    Cow::Owned(crate::support::unescaped_x_string(&out).into_owned())
+}
+
+/// An attribute of a spreadsheet part as the text it states ([`decoded_x_string`]).
+#[must_use]
+pub(super) fn x_string_attribute(text: &str, name: &str) -> Option<String> {
+    attribute_value(text, name).map(|value| decoded_x_string(value).into_owned())
 }
 
 /// `text` with its entity references resolved, so a value is matched against the text a reader
@@ -778,6 +822,21 @@ mod tests {
             insert_ordered_child("<w:i/>", "w:b", "<w:b/>", &["b", "i"]),
             "<w:b/><w:i/>"
         );
+    }
+
+    #[test]
+    fn an_element_body_is_read_as_a_reader_sees_it_whatever_markup_it_uses() {
+        // A CDATA section is another way a part states the same text, and a comment is markup a
+        // reader never sees: neither is part of the value.
+        assert_eq!(element_text("<![CDATA[SUM(A1)]]>"), "SUM(A1)");
+        assert_eq!(element_text("A1<!-- a note -->+B1"), "A1+B1");
+        assert_eq!(
+            element_text("IF(A1=&quot;B2&quot;,1,0)"),
+            r#"IF(A1="B2",1,0)"#
+        );
+        assert_eq!(element_text("a_x005F_x0001_b"), "a_x0001_b");
+        // A body that states neither markup nor an escape is borrowed rather than copied.
+        assert!(matches!(element_text("SUM(A1)"), Cow::Borrowed(_)));
     }
 
     #[test]

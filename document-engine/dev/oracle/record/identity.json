@@ -1,5 +1,5 @@
 {
-  "schema": 9,
+  "schema": 10,
   "recorded_by": "page-oracle 0.1.0",
   "page_text_extractor": "page-oracle positions 1 (1226fad831272734)",
   "line_band_pt": 4.0,
@@ -24,7 +24,8 @@
       "docx": "writer_pdf_Export",
       "pptx": "impress_pdf_Export",
       "xlsx": "calc_pdf_Export"
-    }
+    },
+    "recalculation": "always"
   },
   "locale": "en-US",
   "paper": {
@@ -71,6 +72,12 @@
         "family": "Helvetica",
         "file": "/System/Library/Fonts/Helvetica.ttc",
         "digest": "sha256-25eceb458d4baf628ee0b6a135a9f8ac5ec7b2826646720834bd2bf00dfc825a"
+      },
+      {
+        "face": "LiberationSans",
+        "family": "Liberation Sans",
+        "file": "/Applications/LibreOffice.app/Contents/Resources/fonts/truetype/LiberationSans-Regular.ttf",
+        "digest": "sha256-76d04c18ea243f426b7de1f3ad208e927008f961dc5945e5aad352d0dfde8ee8"
       },
       {
         "face": "OpenSymbol",

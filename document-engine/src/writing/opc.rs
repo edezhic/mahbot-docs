@@ -328,17 +328,23 @@ pub(super) fn with_override(
 }
 
 /// `[Content_Types].xml` with the `<Override>` of `part` removed — the same declaration
-/// [`override_for`] finds, by the same rule.
+/// [`override_for`] finds, by the same rule — or the list unchanged when it declares the part
+/// nowhere.
+pub(super) fn without_override(xml_text: &str, part: &str) -> String {
+    match override_for(xml_text, part) {
+        None => xml_text.to_string(),
+        Some((start, end)) => format!("{}{}", &xml_text[..start], &xml_text[end..]),
+    }
+}
+
+/// `[Content_Types].xml` with the `<Override>` of `part` removed, through the editor's own walk.
 ///
 /// # Errors
 ///
 /// The walk over the list takes the call past its work budget.
 pub(super) fn remove_override(editor: &mut Editor, part: &str) -> Result<(), Failure> {
     editor.part_edit(CONTENT_TYPES, |xml_text| {
-        Ok(match override_for(xml_text, part) {
-            None => xml_text.to_string(),
-            Some((start, end)) => format!("{}{}", &xml_text[..start], &xml_text[end..]),
-        })
+        Ok(without_override(xml_text, part))
     })
 }
 

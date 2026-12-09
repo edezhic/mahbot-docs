@@ -1,13 +1,18 @@
-//! The Office comparison: the engine's own pages against the committed record.
+//! The Office comparison: the engine's own pages against the committed record, and a workbook's own
+//! computed values against the values the record holds.
 //!
-//! Every document the corpus declares is produced by the engine's writer, rendered by
-//! [`document_engine::render`], and compared page by page with the entry the record holds for it.
-//! Nothing outside the workspace is needed: the record is committed, the renderer is the engine's,
+//! Every document the corpus declares is produced — by the engine's writer, or by the builder a
+//! direct document names — rendered by
+//! [`document_engine::render`], and compared page by page with the entry the record holds for it. A
+//! workbook is also compared cell by cell ([`super::cells`]), because a page draws a formatted
+//! display and a cell's own answer is not a display. Nothing outside the workspace is needed: the
+//! record is committed, the renderer is the engine's,
 //! and this half of the comparison reads no rasteriser and starts no process. It therefore runs on a
 //! machine whose faces match the record's — the set's own digest, and the digest of every face's file
 //! the record pins — and reports the Office cases as not compared when they do not: the engine draws
 //! a character its own face cannot in a face this machine installs, so another set, or another
-//! version of a face in it, is another picture.
+//! version of a face in it, is another picture. The cell comparison is not gated on the face set: no
+//! face decides a value.
 //!
 //! # What is compared
 //!
@@ -62,6 +67,7 @@ use document_engine::vocabulary::Family;
 use crate::oracle::chain::Assets;
 use crate::oracle::compare::Error;
 use crate::oracle::compare::cases::Class;
+use crate::oracle::compare::cells::CellOutcome;
 use crate::oracle::compare::metric::{
     Attribution, Cause, Divergence, DivergenceKind, DocumentOutcome, MechanismFailure,
     MechanismKind, NotCompared, OfficeTolerances, PageOutcome, PageState, key,
@@ -122,6 +128,22 @@ pub const COVERAGE: &[(&str, Option<&str>, Option<&str>)] = &[
     ("Excel values", Some("xlsx/workbook"), None),
     ("Excel merged ranges", Some("xlsx/workbook"), None),
     ("Excel number formats", Some("xlsx/workbook"), None),
+    ("Excel formulas", Some("xlsx/formulas"), None),
+    (
+        "Excel spills and array formulas",
+        Some("xlsx/formulas-tables"),
+        None,
+    ),
+    (
+        "Excel dates in the 1904 system",
+        Some("xlsx/formulas-dates"),
+        None,
+    ),
+    (
+        "Excel volatile functions",
+        Some("xlsx/formulas-volatile"),
+        None,
+    ),
     (
         "a workbook page break",
         None,
@@ -277,16 +299,20 @@ pub(crate) fn checked(
 pub struct Judged {
     /// Each corpus document's outcome.
     pub outcomes: Vec<DocumentOutcome>,
+    /// Each workbook's cell comparison, in corpus order.
+    pub cells: Vec<CellOutcome>,
     /// Why the Office half judged nothing, when this machine's face set is not the record's. The
     /// Office cases are then reported as not compared — neither a pass nor a failure — because a
-    /// picture is only comparable under the set it was drawn with.
+    /// picture is only comparable under the set it was drawn with. The workbook cells are compared
+    /// either way: no face decides a value.
     pub not_compared: Option<String>,
 }
 
 /// Compare every corpus document against the record at `root`.
 ///
-/// The engine's writer produces each document in a temporary area that is removed when the call
-/// ends; the record is read from its committed home. A record that cannot be read is not a failure
+/// Each document is produced in a temporary area that is removed when the call ends — by the writer,
+/// or by the builder a direct document names — and the record is read from its committed home. A
+/// record that cannot be read is not a failure
 /// of this half: every document is then reported as not compared, with the record's own sentence,
 /// so a reader sees that the outside opinion is missing rather than that the engine disagreed with
 /// it.
@@ -316,7 +342,7 @@ pub fn run(tolerances: &OfficeTolerances, root: &std::path::Path) -> Result<Judg
         Assets::write(&temp.path().join("assets"), corpus::ASSETS).map_err(Error::Failed)?;
     // The ambient state is checked from the identity alone, before any document is read: a record
     // grouped by other numbers means something else, whatever its documents do.
-    let record = match Record::identity(root) {
+    let (record, pages_absence) = match Record::identity(root) {
         Ok((identity, _)) => {
             let ambient = identity.ambient_differences(&run::ambient());
             if !ambient.is_empty() {
@@ -326,22 +352,20 @@ pub fn run(tolerances: &OfficeTolerances, root: &std::path::Path) -> Result<Judg
                 )));
             }
             let set = Faces::system().digest();
-            if identity.engine_fonts.digest != set {
-                return Ok(Judged {
-                    outcomes: Vec::new(),
-                    not_compared: Some(format!(
-                        "the engine's face set is {set}, and the record states {}; a picture is only \
-                         comparable under the set it was drawn with, so run the oracle's `record` \
-                         mode on a machine whose faces match",
-                        identity.engine_fonts.digest
-                    )),
-                });
-            }
-            Record::read(root, identity)
+            let absence = (identity.engine_fonts.digest != set).then(|| {
+                format!(
+                    "the engine's face set is {set}, and the record states {}; a picture is only \
+                     comparable under the set it was drawn with, so run the oracle's `record` \
+                     mode on a machine whose faces match",
+                    identity.engine_fonts.digest
+                )
+            });
+            (Record::read(root, identity), absence)
         }
-        Err(reason) => Err(reason),
+        Err(reason) => (Err(reason), None),
     };
     let mut outcomes = Vec::with_capacity(corpus::documents().len());
+    let mut cells = Vec::new();
     for document in corpus::documents() {
         let built = engine::build(document, temp.path(), &assets).map_err(|error| {
             Error::Failed(format!(
@@ -349,30 +373,51 @@ pub fn run(tolerances: &OfficeTolerances, root: &std::path::Path) -> Result<Judg
                 document.id
             ))
         })?;
-        // The record was written by an outside program drawing with this machine's own faces, so the
-        // engine draws with them too: the comparison is of two pictures of one machine's fonts.
-        let rendered =
-            document_engine::render::render(&built.path, document.name(), Faces::system());
-        let mut outcome = match &record {
-            Ok(record) => compare_entry(
-                document,
-                record.documents.get(document.id),
-                &rendered,
-                tolerances,
-            ),
-            Err(reason) => uncovered(
-                document,
-                &rendered,
-                &format!("the record cannot be read: {reason}"),
-            ),
-        };
-        // A refusal can carry a path; the report must not change between runs.
-        outcome.redact(&[temp.path()]);
-        outcomes.push(outcome);
+        // A page is compared only under the face set it was drawn with; a cell's value is decided by
+        // no face, so the workbook comparison runs whatever this machine's faces are.
+        if pages_absence.is_none() {
+            // The record was written by an outside program drawing with this machine's own faces, so
+            // the engine draws with them too: the comparison is of two pictures of one machine's
+            // fonts.
+            let rendered =
+                document_engine::render::render(&built.path, document.name(), Faces::system());
+            let mut outcome = match &record {
+                Ok(record) => compare_entry(
+                    document,
+                    record.documents.get(document.id),
+                    &rendered,
+                    tolerances,
+                ),
+                Err(reason) => uncovered(
+                    document,
+                    &rendered,
+                    &format!("the record cannot be read: {reason}"),
+                ),
+            };
+            // A refusal can carry a path; the report must not change between runs.
+            outcome.redact(&[temp.path()]);
+            outcomes.push(outcome);
+        }
+        if document.format == Format::Xlsx {
+            let mut outcome = match &record {
+                Ok(record) => crate::oracle::compare::cells::compare(
+                    document,
+                    &built,
+                    record.documents.get(document.id),
+                ),
+                Err(reason) => crate::oracle::compare::cells::CellOutcome::uncovered(
+                    document.id,
+                    format!("the record cannot be read: {reason}"),
+                ),
+            };
+            outcome.redact(&[temp.path()]);
+            cells.push(outcome);
+        }
     }
     Ok(Judged {
         outcomes,
-        not_compared: None,
+        cells,
+        not_compared: pages_absence,
     })
 }
 
@@ -425,6 +470,29 @@ pub fn compare_entry(
         return outcome;
     };
     outcome.engine_pages = Some(pages.len() as u32);
+    // A workbook whose layout is not claimed states no geometry, so each side lays its cells out
+    // on its own defaults: its pages are not a picture claim, and the record says so. Every page is
+    // reported with that statement rather than compared, and the page count is not a divergence
+    // either — what such a document is recorded for is the cell comparison, which runs below.
+    let claimed = document.layout == corpus::Layout::PagesClaimed;
+    if !claimed {
+        for page in pages {
+            outcome.pages.push(PageOutcome {
+                page: page.number as u32,
+                engine: None,
+                outside: None,
+                outside_points: None,
+                engine_points: Some((page.width_pt, page.height_pt)),
+                pixels: None,
+                outcome: PageState::NotCompared,
+            });
+            outcome.not_compared.push(NotCompared {
+                page: Some(page.number as u32),
+                reason: corpus::LAYOUT_NOT_CLAIMED.to_string(),
+            });
+        }
+        return outcome;
+    }
     if pages.len() as u32 != entry.pages.pages.len() as u32 {
         outcome.divergences.push(Divergence::new(
             None,

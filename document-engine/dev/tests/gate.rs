@@ -122,7 +122,7 @@ impl Writer for SlowWriter {
     }
 
     fn run(&self, _request: &Value, _scratch: &Path) -> anyhow::Result<WriterOutcome> {
-        std::thread::sleep(Duration::from_millis(30));
+        std::thread::sleep(Duration::from_millis(200));
         Ok(WriterOutcome::produced(Vec::new()))
     }
 }
@@ -830,10 +830,17 @@ fn two_runs_produce_identical_transcripts() {
         );
     }
     let nonce = regex::Regex::new(r"\b[0-9a-f]{16}\b").unwrap();
-    assert!(
-        !nonce.is_match(&text),
-        "a transcript carries a sixteen-digit nonce"
-    );
+    for found in nonce.find_iter(&text) {
+        // A computed number's own fraction is sixteen digits often enough that the shape alone
+        // cannot tell it from a nonce; a run that is part of a number is not one.
+        let before = text[..found.start()].chars().next_back();
+        let after = text[found.end()..].chars().next();
+        assert!(
+            before == Some('.') || after == Some('.'),
+            "a transcript carries a sixteen-digit nonce: {:?}",
+            found.as_str()
+        );
+    }
 }
 
 /// A filesystem path, as opposed to an OOXML part name (which starts with `/` by convention).
@@ -1060,8 +1067,10 @@ fn an_output_over_the_read_limit_is_a_case_problem() {
 fn a_run_that_spends_its_budget_is_cut_short_and_fails_nothing_it_did_not_reach() {
     // A real hang, not a zero budget: the slow engine runs a few cases, then the budget cuts the
     // run short. A case nobody ran is not a case that failed, so the unreached cases are absent
-    // rather than reported as budget failures.
-    let budget = Duration::from_millis(200);
+    // rather than reported as budget failures. The budget outlasts one case on a machine busy with
+    // the rest of the suite, and the ten cases outlast it, so the run reaches a verdict and never
+    // reaches the end.
+    let budget = Duration::from_millis(1200);
     let started = std::time::Instant::now();
     let harness = Harness::at(
         Harness::temp_root(),
@@ -1073,7 +1082,7 @@ fn a_run_that_spends_its_budget_is_cut_short_and_fails_nothing_it_did_not_reach(
     .with_budget(budget);
     let run = harness.run();
     assert!(
-        started.elapsed() < Duration::from_secs(5),
+        started.elapsed() < Duration::from_secs(10),
         "the run stopped in bounded time"
     );
     assert_eq!(

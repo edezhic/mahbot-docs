@@ -80,7 +80,7 @@ use super::graph::{self, Document};
 use super::{scan, serialise};
 use crate::operation::Failure;
 use crate::vocabulary::{self, vocabulary};
-use crate::writing::js_round;
+use crate::writing::{PRODUCER, js_round};
 
 /// A page box as the format states it: the corner the array names first and the two sides. A
 /// reversed corner pair gives a negative side, which the reference does not normalise either.
@@ -1266,10 +1266,6 @@ fn moved_points(numbers: &[f64], scale: f64, tx: f64, ty: f64) -> Vec<Object> {
     }
     moved
 }
-
-/// The producer a document built by this engine names itself with. It is a value written into the
-/// file, not a sentence of the answer, so it is not a vocabulary mark.
-const PRODUCER: &str = "mahbot";
 
 /// A document built by this engine names itself as the producer and dates the file it just made; a
 /// caller's description then overrides or clears any of that.

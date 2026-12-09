@@ -1,6 +1,7 @@
 # The record
 
-What LibreOffice shows for every Office document the engine's writer produces. `../README.md` says
+What LibreOffice shows for every Office document the corpus declares — the writer's products, and the
+few the corpus builds directly because no operation can. `../README.md` says
 how the record is produced and what the machinery is; this file says how to read what is here.
 
 **This is a captured artefact, not a sample document.** A sample document is an input the writer is
@@ -9,8 +10,11 @@ an output an outside producer was judged on, kept so the pages can be rasterised
 Nothing in the engine's build or tests reads it; the oracle's own tests read it to prove it is whole.
 The comparison reads this record twice: the Office half judges the engine's own rendered pages
 against the pages recorded here — page count, page size, every line's text, position and size, every
-picture's box and whether a page drew text — and the PDF half judges the engine's own PDF
-output against PDFium (`../compare/README.md`).
+picture's box and whether a page drew text — and, for a workbook, its own computed cell values
+against the ones recorded here; the PDF half judges the engine's own PDF
+output against PDFium (`../compare/README.md`). A workbook the corpus builds is the exception the
+entry itself states: it holds no geometry, so its pages are recorded but not compared, and what the
+record is for there is the `cells` table.
 
 Reading an entry needs nothing but this directory: no LibreOffice, no network, no build. Reading it
 also checks it: the kept PDF must be the one its entry describes — the same object graph, and the
@@ -25,10 +29,14 @@ identity states. `../README.md` shows the tree.
 - `chain` is what produced the document, with `"$previous"` standing for the file the previous
   operation wrote and `"$asset:picture"` for the generated picture. It is path-free, so the entry
   reads the same on any machine.
-- `source.digest` is the canonical content of the engine's own output — its parts in sorted order,
-  with the two dates the writer stamps left out. If our writer changes, this digest changes and the
-  entry is stale: the run fails rather than letting a recorded page stand as if it still described
-  today's output.
+- `direct` is `true` for a document the corpus builds from a builder's own bytes rather than
+  producing with an operation — a formula workbook the writer cannot produce. Its `chain` is empty,
+  and its provenance is stated rather than left to be read from an empty list.
+- `source.digest` is the canonical content of the document the corpus built — the engine's own
+  output for a writer product, the builder's own bytes for a direct document — its parts in sorted
+  order, with the two dates the writer stamps left out. If our writer changes, this digest changes
+  and the entry is stale: the run fails rather than letting a recorded page stand as if it still
+  described today's output.
 - `produced.filter` is the export filter, `produced.metadata_excluded` what the digest leaves out,
   and `produced.digest` the digest of the kept file's object graph with the reference's own stamps
   and its font encoding left out (see `../src/canonical.rs` for exactly what, and why).
@@ -71,6 +79,13 @@ identity states. `../README.md` shows the tree.
   document (`../src/corpus.rs`) and stated per document rather than per family, because the export
   draws what a printed page would show and nothing else. Its silence about a thing is never a
   mandate about that thing.
+- `cells` is a workbook's per-cell values, read from a second export of the same document after the
+  reference recalculated it (`identity.json`'s `invocation.recalculation` states the mode, and the
+  table repeats it). Each sheet states its name and every cell it states: `cell` is an address such
+  as `B5`, and `value` is a number, text, a boolean, an error's literal, `empty`, or `volatile` for a
+  cell whose formula reads the clock or a random source and therefore answers differently on every
+  run. A cell the sheet does not state is not listed: an absent cell and an empty one are different
+  statements. Every other family states none.
 
 ## The faces
 
@@ -103,8 +118,9 @@ the record until it is re-recorded.
 
 `DOCUMENT_ENGINE_RECORD=1 cargo test -p document-engine --test oracle -- --ignored --exact record`
 re-records the whole corpus; without the variable the mode refuses, because `--ignored` alone reaches
-every hidden mode. It surveys twice, refuses unless the second run reproduces the first's pages,
-writes this directory and prints what it removed because the corpus no longer declares it. Review the
+every hidden mode. It surveys twice, refuses unless the second run reproduces the first's pages and
+its workbook cells (the declared volatile ones compared as markers), writes this directory and
+prints what it removed because the corpus no longer declares it. Review the
 diff: every changed page is a line of `document.json`.
 
 An entry the corpus no longer declares is **stale and fails the run**: it is never silently kept or

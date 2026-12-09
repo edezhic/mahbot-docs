@@ -11,7 +11,7 @@ use super::content::{self, Config};
 use super::errors;
 use super::parts::{self, Kind, Part, Placeholder, Position};
 use super::{CONTINUOUS_TYPE, Filling, HEADER_FOOTER_REFS};
-use crate::support::one_line;
+use crate::support::{escaped_x_string, one_line, unescaped_x_string, unrepresentable};
 use crate::vocabulary::Family;
 use crate::writing::{code_unit, interpolated, xml};
 
@@ -399,7 +399,7 @@ fn render_placeholder(
             else {
                 return;
             };
-            if has_corrupt_characters(&text) {
+            if text.chars().any(unrepresentable) {
                 state
                     .errors
                     .push(errors::corrupt_characters(&placeholder.value));
@@ -789,13 +789,6 @@ fn inside_paragraph_loop(sub: &[Part]) -> bool {
     false
 }
 
-/// The control characters XML cannot carry.
-fn has_corrupt_characters(text: &str) -> bool {
-    text.chars().any(
-        |character| matches!(character, '\u{0}'..='\u{8}' | '\u{b}' | '\u{c}' | '\u{e}'..='\u{1f}'),
-    )
-}
-
 /// A value's line breaks as the run breaks the reference writes for them.
 fn render_line_breaks(value: &str, state: &State<'_>) -> Vec<String> {
     let config = state.config;
@@ -1146,6 +1139,24 @@ impl Run {
             Self::Workbook => format!("<{name} xml:space=\"preserve\">{content}</{name}>"),
         }
     }
+
+    /// `text` as this run's own format states it: a spreadsheet writes a character it cannot carry
+    /// with the format's own escape, and a drawing run has none to write it with.
+    fn escape(self, text: &str) -> String {
+        match self {
+            Self::Drawing => xml::xml_escape(text),
+            Self::Workbook => escaped_x_string(text),
+        }
+    }
+
+    /// `text` with the escapes this run's own format states undone — the reader's half of
+    /// [`Self::escape`], so a text the fill writes out is not escaped twice.
+    fn unescape(self, text: &str) -> String {
+        match self {
+            Self::Drawing => text.to_owned(),
+            Self::Workbook => unescaped_x_string(text).into_owned(),
+        }
+    }
 }
 
 /// The kit's `fillTextContainers`: every `element` of `text` whose runs hold a plain `{name}` tag
@@ -1181,7 +1192,7 @@ fn rewrite_runs(element: &str, run: Run, text: &str) -> String {
         .replace_all(element, |_: &regex::Captures<'_>| {
             let content = if first { text } else { "" };
             first = false;
-            run.element(&xml::xml_escape(content))
+            run.element(&run.escape(content))
         })
         .into_owned()
 }
@@ -1192,13 +1203,13 @@ pub(super) fn placeholder_text(element: &str, run: Run) -> Option<String> {
     PLACEHOLDER_PATTERN.is_match(&text).then_some(text)
 }
 
-/// The joined, unescaped text of every run of `element`.
+/// The joined text of every run of `element`, with the escapes the run's own format states undone.
 pub(super) fn run_text(element: &str, run: Run) -> String {
     let mut joined = String::new();
     for found in run.pattern().captures_iter(element) {
         joined.push_str(found.get(1).map_or("", |found| found.as_str()));
     }
-    xml::xml_unescape(&joined)
+    run.unescape(&xml::xml_unescape(&joined))
 }
 
 /// The run element of a presenter-notes page, capturing its text.
@@ -1221,3 +1232,25 @@ fn run_pattern(run: Run) -> Regex {
 /// A plain `{name}` tag, the only kind the plainer passes understand.
 static PLACEHOLDER_PATTERN: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\{([^{}]+)\}").expect("the tag pattern is a fixed pattern"));
+
+#[cfg(test)]
+mod tests {
+    use super::{Run, rewrite_runs, run_text};
+
+    /// A run of a workbook part reads back the escape its own format states, so a template text
+    /// that already spells one is written out as the character it states rather than escaped twice;
+    /// a drawing run has no escape of its own, so a text spelling one is the text it is.
+    #[test]
+    fn a_workbook_run_is_escaped_once() {
+        let element = r"<si><t>{name}_x0001_</t></si>";
+        assert_eq!(run_text(element, Run::Workbook), "{name}\u{1}");
+        assert_eq!(
+            rewrite_runs(element, Run::Workbook, "value\u{1}"),
+            r#"<si><t xml:space="preserve">value_x0001_</t></si>"#
+        );
+        assert_eq!(
+            run_text(r"<a:t>{name}_x0001_</a:t>", Run::Drawing),
+            "{name}_x0001_"
+        );
+    }
+}

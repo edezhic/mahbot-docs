@@ -41,13 +41,11 @@
 //!   calls an excess counted.
 
 use super::{
-    Relationship, ZipEntry, append_entity, is_chart_part, numfmt, read_zip_entry, resolve_part,
-    scan_names,
+    Relationship, ZipEntry, append_entity, is_chart_part, read_zip_entry, resolve_part, scan_names,
 };
+use crate::numfmt;
 use crate::reading::output::{chart_excess, chart_header, chart_series, chart_size, note};
-use crate::support::mark;
-use crate::support::one_line;
-use crate::support::{attr, rel_id};
+use crate::support::{attr, mark, one_line, printed_x_string, rel_id, unescaped_x_string};
 use quick_xml::Reader;
 use quick_xml::events::{BytesRef, BytesStart, Event};
 use std::collections::{BTreeMap, HashMap};
@@ -230,6 +228,23 @@ impl Series {
             Slot::Category => &mut self.categories,
             Slot::Value => &mut self.values,
             Slot::Size => &mut self.sizes,
+        }
+    }
+
+    /// Undo the format's escape in every cache's format code, once per series rather than once per
+    /// point: a code spelling `_x20AC_` is the euro sign it stands for, exactly as a cell's own
+    /// `numFmt` is read.
+    fn decode_formats(&mut self) {
+        let Self {
+            categories,
+            values,
+            sizes,
+            ..
+        } = self;
+        for cache in categories.iter_mut().chain(values).chain(sizes) {
+            if let Some(format) = &mut cache.format {
+                *format = unescaped_x_string(format).into_owned();
+            }
         }
     }
 }
@@ -723,7 +738,11 @@ impl Parser {
         if self.series_depth == Some(depth + 1) {
             self.series_depth = None;
             if let Some(mut series) = self.series.take() {
-                series.name = series.name.map(one_line).filter(|name| !name.is_empty());
+                series.name = series
+                    .name
+                    .map(|name| printed_x_string(&name))
+                    .filter(|name| !name.is_empty());
+                series.decode_formats();
                 self.series_done.push(series);
             }
         }
@@ -882,13 +901,19 @@ fn series_line(index: usize, series: &Series, date1904: bool, attached: bool) ->
 /// or the text the part wrote.
 fn point_text(cache: &Cache, index: usize, date1904: bool) -> Option<(String, bool)> {
     let stored = cache.points.get(&index)?;
-    let written = || one_line(stored.trim().to_owned());
+    // The cache's own values are the same `ST_Xstring` a cell's are, so the escape is undone before
+    // the text is shown, exactly as a cell's value is read.
+    let written = || printed_x_string(stored.trim());
     if !cache.numeric {
         return Some((written(), false));
     }
     let format = cache.format.as_deref();
     if numfmt::is_general(0, format) {
-        return Some((written(), false));
+        // A General number is shown by the crate's one fifteen-digit rule, as a cell's is.
+        return Some(match stored.trim().parse::<f64>() {
+            Ok(value) => (crate::number::general(value), false),
+            Err(_) => (written(), false),
+        });
     }
     let display = stored
         .trim()
@@ -1017,7 +1042,7 @@ mod tests {
         let formatted = format!(
             r#"<c:lineChart><c:ser><c:tx><c:strRef><c:strCache><c:pt idx="0"><c:v>Sales</c:v></c:pt></c:strCache></c:strRef></c:tx><c:cat>{dates}</c:cat><c:val>{shares}</c:val></c:ser></c:lineChart>"#
         );
-        let values = cache("numCache", Some("# ?/?"), &["1.5"]);
+        let values = cache("numCache", Some("0.00 @"), &["1.5"]);
         let unreproduced = format!(
             r#"<c:pieChart><c:ser><c:tx><c:strRef><c:strCache><c:pt idx="0"><c:v>Share</c:v></c:pt></c:strCache></c:strRef></c:tx><c:val>{values}</c:val></c:ser></c:pieChart>"#
         );
@@ -1027,7 +1052,7 @@ mod tests {
                 chart_space(&formatted, "", ""),
                 &[
                     "Chart (line chart):",
-                    "  Series \"Sales\": 2023-10-01: 25.00%, 2023-11-01: 50.00%",
+                    "  Series \"Sales\": Oct-23: 25.00%, Nov-23: 50.00%",
                 ][..],
             ),
             (
@@ -1041,6 +1066,35 @@ mod tests {
         ] {
             assert_eq!(lines_of(&xml), shown, "{label}");
         }
+    }
+
+    /// A format code that spells the format's own escape is the code it stands for, exactly as a
+    /// cell's `numFmt` is read: `_x20AC_` is the euro sign, not padding.
+    #[test]
+    fn a_cached_values_format_code_is_read_with_its_escape_undone() {
+        let values = cache("numCache", Some("_x20AC_#,##0"), &["1234"]);
+        let plot = format!(
+            r#"<c:lineChart><c:ser><c:tx><c:strRef><c:strCache><c:pt idx="0"><c:v>Sales</c:v></c:pt></c:strCache></c:strRef></c:tx><c:val>{values}</c:val></c:ser></c:lineChart>"#
+        );
+        assert_eq!(
+            lines_of(&chart_space(&plot, "", "")),
+            ["Chart (line chart):", "  Series \"Sales\": \u{20ac}1,234",]
+        );
+    }
+
+    /// The cache's own text is the `ST_Xstring` a cell's is: a series name and a category label
+    /// spelling the format's escape read as the characters they spell, as a cell's value does.
+    #[test]
+    fn a_cached_text_is_read_with_its_escape_undone() {
+        let plot = format!(
+            r#"<c:lineChart><c:ser><c:tx><c:strRef><c:strCache><c:pt idx="0"><c:v>_x0041_ sales</c:v></c:pt></c:strCache></c:strRef></c:tx><c:cat>{}</c:cat><c:val>{}</c:val></c:ser></c:lineChart>"#,
+            cache("strCache", None, &["_x0042_"]),
+            cache("numCache", None, &["1"]),
+        );
+        assert_eq!(
+            lines_of(&chart_space(&plot, "", "")),
+            ["Chart (line chart):", "  Series \"A sales\": B: 1",]
+        );
     }
 
     /// A series without a name is numbered, a chart without a plot type prints no kind, several

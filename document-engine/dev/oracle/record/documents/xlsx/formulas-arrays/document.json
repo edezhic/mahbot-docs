@@ -1,0 +1,310 @@
+{
+  "id": "xlsx/formulas-arrays",
+  "format": "xlsx",
+  "direct": true,
+  "chain": [],
+  "source": {
+    "digest": "sha256-ff3bc70bca72123fefc2c0216646710f87d9890e924ba32b1477c13e762650b6",
+    "metadata_excluded": [
+      "the two dcterms dates in docProps/core.xml, which the writer stamps with the time it wrote the file"
+    ]
+  },
+  "produced": {
+    "filter": "calc_pdf_Export",
+    "metadata_excluded": [
+      "the document dates and the trailer's identifier, which the reference stamps with the time it ran",
+      "the document checksum the reference writes into the trailer, which covers those stamps",
+      "the whole XMP packet, which carries the reference's own dates and document identifiers and is replaced by a placeholder rather than read",
+      "the six-letter tag the reference puts in front of every font subset's name",
+      "the reference's own encoding of a face — the subset it splits the face into, the program, the widths and the character map of that subset — which the reference chooses differently from one run to the next; what a page drew in is recorded by the face's name and the face file's digest instead"
+    ],
+    "digest": "sha256-c595437b9271a53982f86901e508a167c8093b9d4bf2fee92101ea145727d842"
+  },
+  "pages": {
+    "blank": [],
+    "pages": [
+      {
+        "page": 1,
+        "width_pt": 612.0,
+        "height_pt": 792.0,
+        "faces": [
+          "Carlito"
+        ],
+        "lines": [
+          {
+            "text": "1 0",
+            "x_pt": 94.422,
+            "y_pt": 80.816,
+            "size_pt": 10.998
+          },
+          {
+            "text": "2 2",
+            "x_pt": 94.422,
+            "y_pt": 94.592,
+            "size_pt": 10.998
+          },
+          {
+            "text": "3 3",
+            "x_pt": 94.422,
+            "y_pt": 108.369,
+            "size_pt": 10.998
+          },
+          {
+            "text": "2",
+            "x_pt": 188.816,
+            "y_pt": 122.145,
+            "size_pt": 10.998
+          },
+          {
+            "text": "3",
+            "x_pt": 188.816,
+            "y_pt": 135.921,
+            "size_pt": 10.998
+          },
+          {
+            "text": "0.33",
+            "x_pt": 174.898,
+            "y_pt": 149.698,
+            "size_pt": 10.998
+          },
+          {
+            "text": "0.67",
+            "x_pt": 174.898,
+            "y_pt": 163.474,
+            "size_pt": 10.998
+          },
+          {
+            "text": "1",
+            "x_pt": 188.816,
+            "y_pt": 177.25,
+            "size_pt": 10.998
+          },
+          {
+            "text": "1",
+            "x_pt": 188.816,
+            "y_pt": 191.027,
+            "size_pt": 10.998
+          },
+          {
+            "text": "0",
+            "x_pt": 188.816,
+            "y_pt": 204.803,
+            "size_pt": 10.998
+          },
+          {
+            "text": "1",
+            "x_pt": 188.816,
+            "y_pt": 218.58,
+            "size_pt": 10.998
+          },
+          {
+            "text": "1",
+            "x_pt": 188.816,
+            "y_pt": 232.356,
+            "size_pt": 10.998
+          },
+          {
+            "text": "1",
+            "x_pt": 188.816,
+            "y_pt": 246.132,
+            "size_pt": 10.998
+          },
+          {
+            "text": "1",
+            "x_pt": 188.816,
+            "y_pt": 259.909,
+            "size_pt": 10.998
+          },
+          {
+            "text": "2",
+            "x_pt": 188.816,
+            "y_pt": 273.685,
+            "size_pt": 10.998
+          },
+          {
+            "text": "2",
+            "x_pt": 188.816,
+            "y_pt": 287.461,
+            "size_pt": 10.998
+          },
+          {
+            "text": "20",
+            "x_pt": 183.26,
+            "y_pt": 301.238,
+            "size_pt": 10.998
+          },
+          {
+            "text": "2",
+            "x_pt": 188.816,
+            "y_pt": 315.014,
+            "size_pt": 10.998
+          }
+        ],
+        "pictures": []
+      }
+    ]
+  },
+  "cells": {
+    "recalculation": "always",
+    "sheets": [
+      {
+        "name": "Arrays",
+        "cells": [
+          {
+            "cell": "A1",
+            "value": {
+              "number": 1.0
+            }
+          },
+          {
+            "cell": "C1",
+            "value": {
+              "number": 0.0
+            }
+          },
+          {
+            "cell": "A2",
+            "value": {
+              "number": 2.0
+            }
+          },
+          {
+            "cell": "C2",
+            "value": {
+              "number": 2.0
+            }
+          },
+          {
+            "cell": "A3",
+            "value": {
+              "number": 3.0
+            }
+          },
+          {
+            "cell": "C3",
+            "value": {
+              "number": 3.0
+            }
+          },
+          {
+            "cell": "C4",
+            "value": {
+              "number": 2.0
+            }
+          },
+          {
+            "cell": "C5",
+            "value": {
+              "number": 3.0
+            }
+          },
+          {
+            "cell": "C6",
+            "value": {
+              "number": 0.33
+            }
+          },
+          {
+            "cell": "C7",
+            "value": {
+              "number": 0.67
+            }
+          },
+          {
+            "cell": "C8",
+            "value": {
+              "number": 1.0
+            }
+          },
+          {
+            "cell": "C9",
+            "value": {
+              "number": 1.0
+            }
+          },
+          {
+            "cell": "C10",
+            "value": {
+              "number": 0.0
+            }
+          },
+          {
+            "cell": "C11",
+            "value": {
+              "number": 1.0
+            }
+          },
+          {
+            "cell": "C12",
+            "value": {
+              "number": 1.0
+            }
+          },
+          {
+            "cell": "C13",
+            "value": {
+              "number": 1.0
+            }
+          },
+          {
+            "cell": "C14",
+            "value": {
+              "number": 1.0
+            }
+          },
+          {
+            "cell": "C15",
+            "value": {
+              "number": 2.0
+            }
+          },
+          {
+            "cell": "C16",
+            "value": {
+              "number": 2.0
+            }
+          },
+          {
+            "cell": "C17",
+            "value": {
+              "number": 20.0
+            }
+          },
+          {
+            "cell": "C18",
+            "value": {
+              "number": 2.0
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "faces": {
+    "named": [
+      {
+        "face": "Calibri",
+        "source": "the workbook's font table",
+        "metric_substitute": "Carlito"
+      }
+    ],
+    "default": null,
+    "used": [
+      "Carlito"
+    ],
+    "metric_compatible": [
+      {
+        "face": "Carlito",
+        "substitutes": "Calibri"
+      }
+    ],
+    "not_metric_compatible": [],
+    "without_metric_substitute": []
+  },
+  "engine_computed": [],
+  "not_shown": [
+    "the layout of this workbook's pages: it states no column widths, row heights or margins, so each side lays its cells out on its own defaults and breaks the pages where its own metrics do; what this document is recorded for is the cell comparison, which reads every value it states",
+    "a formula's own text: the export shows the value the reference computed from it",
+    "an array formula's own shape: the export states a value in every cell the array covers, not the block the formula was entered over"
+  ]
+}

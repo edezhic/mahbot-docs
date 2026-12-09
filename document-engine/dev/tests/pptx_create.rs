@@ -8,16 +8,18 @@
 //!
 //! Three claims:
 //!
-//! - [`the_core_properties_are_the_frozen_strings_with_this_runs_utc_dates`]: the library's own
-//!   fixed strings, its revision of 1, and two stamps that are in the shape the format states, mean
-//!   UTC, and sit within a stated tolerance of this run's clock.
-//! - [`the_application_properties_state_the_frozen_counts_titles_and_format`]: the part's slide and
-//!   notes counts, its title list and its format string.
-//! - [`the_archive_holds_exactly_the_frozen_entries_and_no_folders`]: the archive's entry set, so a
+//! - [`the_core_properties_are_the_frozen_strings_with_this_runs_utc_dates`][]: the engine's own
+//!   strings where the library stated its, a revision of 1, and two stamps that are in the shape the
+//!   format states, mean UTC, and sit within a stated tolerance of this run's clock.
+//! - [`the_application_properties_state_the_frozen_counts_titles_format_and_application`][]: the
+//!   part's slide and notes counts, its title list, its format string, the engine's name as the
+//!   application that wrote the deck, and the engine's name as the company.
+//! - [`the_archive_holds_exactly_the_frozen_entries_and_no_folders`][]: the archive's entry set, so a
 //!   part the writer omits or adds is visible, and no folder entry is written.
 //!
-//! Each value these tests assert was the kit's output and is now a frozen expectation: the kit has
-//! retired, so nothing can re-derive it, and a change here is a deliberate replacement.
+//! Each value these tests assert is a frozen expectation — the kit's output where the kit wrote it,
+//! the engine's own name where the library named itself — and nothing re-derives it, so a change
+//! here is a deliberate replacement.
 
 use crate::corpus::build;
 use crate::engine::Writer;
@@ -38,19 +40,19 @@ use std::sync::LazyLock;
 /// cannot show it, and the crate's `now_w3cdtf` is then the only statement that its `Z` means UTC.
 const TOLERANCE_SECS: i64 = 300;
 
-/// The library's own strings, which no request changes.
-const TITLE: &str = "PptxGenJS Presentation";
-const SUBJECT: &str = "PptxGenJS Presentation";
-const CREATOR: &str = "PptxGenJS";
-const LAST_MODIFIED_BY: &str = "PptxGenJS";
+/// The engine's own strings where the library named itself, which no request changes.
+const TITLE: &str = "mahbot Presentation";
+const SUBJECT: &str = "mahbot Presentation";
+const CREATOR: &str = "mahbot";
+const LAST_MODIFIED_BY: &str = "mahbot";
 const REVISION: &str = "1";
 
 // ── the core properties ──────────────────────────────────────────────────────────────────────
 
 #[test]
 fn the_core_properties_are_the_frozen_strings_with_this_runs_utc_dates() {
-    // The library's fixed strings were the kit's output and are now a frozen expectation: the kit
-    // has retired, so nothing re-derives them. The dates are this run's clock, not a frozen value.
+    // The strings name the engine where the library named itself, and the revision of 1 was the
+    // kit's output; the dates are this run's clock, not a frozen value.
     let scratch = tempfile::tempdir().expect("a temporary directory");
     let crate_writer = CrateWriter;
 
@@ -126,7 +128,7 @@ fn core_decks() -> Vec<(&'static str, Value)> {
 // ── the application properties ──────────────────────────────────────────────────────────────
 
 #[test]
-fn the_application_properties_state_the_frozen_counts_titles_and_format() {
+fn the_application_properties_state_the_frozen_counts_titles_format_and_application() {
     // The counts, the title list and the format string were the kit's output and are now frozen
     // expectations. The part is compared by content, because it is content and not bytes that must
     // agree: the elements and their text are what is pinned, not the whitespace between them.
@@ -219,6 +221,18 @@ fn the_application_properties_state_the_frozen_counts_titles_and_format() {
             element_text(&ours, "PresentationFormat").as_deref(),
             Some("On-screen Show (16:9)"),
             "{name}: the format string"
+        );
+        // A file the engine builds names the engine, not the program the library's default names:
+        // in the application that wrote it and in the company the library claimed to be.
+        assert_eq!(
+            element_text(&ours, "Application").as_deref(),
+            Some("mahbot"),
+            "{name}: the application"
+        );
+        assert_eq!(
+            element_text(&ours, "Company").as_deref(),
+            Some("mahbot"),
+            "{name}: the company"
         );
     }
 }

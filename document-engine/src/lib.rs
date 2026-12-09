@@ -5,14 +5,17 @@
 //!
 //! - [`reading`]: deciding what a file is (content first, over the whole file), reading it, and
 //!   rendering one page of a PDF to a picture. A caller needs all three and none of them makes it
-//!   know formats.
+//!   know formats. A workbook's formulas are computed from the package itself, so a cell's line
+//!   carries the value the engine computed beside the formula and names the value the file states
+//!   where the two differ.
 //! - [`render`]: one call turns a document of any family into its pages. Each page carries its own
 //!   size in points and, unless the page could not be produced, a picture of it at one stated long
 //!   side, together with the lines, pictures and faces the renderer placed — the description the
-//!   outside comparison reads. A document that cannot be read is refused with a class; a document
-//!   that reads but holds something the renderer cannot draw still renders, and the gap is named on
-//!   the page that could not draw it or in the document's own report, in the reading half's own
-//!   shape — a part no page draws being the document's loss, and a line stating what *was* drawn
+//!   outside comparison reads. A workbook's page draws the value the engine computed for a formula
+//!   cell, not the value the file caches. A document that cannot be read is refused with a class; a
+//!   document that reads but holds something the renderer cannot draw still renders, and the gap is
+//!   named on the page that could not draw it or in the document's own report, in the reading half's
+//!   own shape — a part no page draws being the document's loss, and a line stating what *was* drawn
 //!   being a note rather than either report. The renderer is native: it consults no outside program,
 //!   and it draws each run in the face the set the caller hands in chooses for it, by the order
 //!   `font::set`'s module doc states — so a caller chooses between what a person on this machine
@@ -35,14 +38,25 @@
 //!   What the writing half carries out is a statement of (operation, family) pairs — the Word,
 //!   workbook and presentation edits, the five PDF page actions, the three PDF drawing actions, all
 //!   four families of `create`, and all three OOXML families of `fill_template` — and the dispatch
-//!   reads that statement and nothing else.
+//!   reads that statement and nothing else. A workbook operation also refreshes every formula's
+//!   cached value from one computation of the whole workbook, drops a stale calculation chain with
+//!   its content-type override and its relationship, and asks a reader to recalculate whenever the
+//!   cache it writes is not that computation's whole answer.
 //! - [`vocabulary`]: every reading, rendering and writing bound the engine enforces, every mark it
 //!   prints, who enforces and who prints each one, and the enumerations it shares between reading
 //!   and producing. The faces the crate carries are assets rather than vocabulary: each is embedded
 //!   at build time, read from there rather than restated in code, and drawn with only after the
 //!   faces the document and the machine supply have been tried.
 //!
-//! Beneath both halves sits the engine's own font layer (`font`): what a font file states, face by
+//! Beneath both halves sits the formula engine (`formula`): a workbook's formulas are parsed and
+//! evaluated by the crate itself, never read as a value the file happens to cache, and the module's
+//! own doc is the normative statement of what it computes, what it excludes and the bounds it is
+//! held to. The date and time functions read the moment the caller states through
+//! [`FormulaInput`], and with none stated they are uncomputed and the file's own value is shown;
+//! the random functions read the seed, and with none stated derive one from the document, so one
+//! document always answers the same way.
+//!
+//! Beside it sits the engine's own font layer (`font`): what a font file states, face by
 //! face — its containers, its tables, its character maps, its outlines and its names — the CFF
 //! parser and subsetter, and the bounds every count in a font is held to. Beside the parser it
 //! carries the character data a shaper reads: the script a character belongs to and which of a
@@ -133,6 +147,9 @@
 mod contained;
 mod deck;
 mod detect;
+mod formula;
+mod number;
+mod numfmt;
 pub mod operation;
 pub mod reading;
 pub mod render;
@@ -140,6 +157,37 @@ mod support;
 mod unshown;
 pub mod vocabulary;
 mod writing;
+
+/// The moment and the random seed a formula evaluation uses.
+///
+/// The date and time functions — `TODAY`, `NOW` and their kin — read the moment stated here; with
+/// none stated they are uncomputed and the file's own value, if it has one, is what a reading and a
+/// page show. The seed makes the random functions reproducible: with none stated the engine derives
+/// one from the shape of the document's formulas — its sheets and the cells that state one — so one
+/// document always answers the same way. The engine reads no clock of its own for a formula. An
+/// unknown key is refused, because a misspelt `seed` would otherwise silently change every random
+/// answer.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct FormulaInput {
+    /// The instant the date and time functions use, or `None` to leave them uncomputed.
+    pub moment: Option<Moment>,
+    /// The seed the random functions use, or `None` for one derived from the document.
+    pub seed: Option<u64>,
+}
+
+/// An instant a formula may use: whole seconds since the Unix epoch and the zone they are read in.
+///
+/// An unknown key is refused, because a misspelt `zone_offset_minutes` would otherwise silently
+/// read the moment in the wrong zone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Moment {
+    /// Seconds since 1970-01-01T00:00:00Z.
+    pub unix_seconds: i64,
+    /// The zone's offset from UTC in minutes; `TODAY` and `NOW` answer in this zone's civil time.
+    pub zone_offset_minutes: i32,
+}
 
 /// The engine's own font layer: the parser, the shaper, the character data and the set of faces a
 /// page draws with.

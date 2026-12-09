@@ -18,7 +18,11 @@
 //! type the reference adds after packing). The insertions are the only string work this module does.
 //!
 //! `docProps/core.xml` is built rather than captured: it states the moment the document was made, so
-//! no run of the reference produces the same bytes twice. Everything else a created package carries
+//! no run of the reference produces the same bytes twice. Two captured pieces carry one replacement:
+//! `docProps/app.xml`, where the reference stated an empty `Properties`, and the fragment
+//! `docProps/core.xml` opens with, where it stated a placeholder author. A file this engine builds
+//! names the engine in every field that names a producer or an author — the application and the
+//! company, the title, the author and the last author. Everything else a created package carries
 //! — the body, the header and footer parts, their relationship lists, the media parts — depends on
 //! the request and is built here.
 //!
@@ -428,8 +432,9 @@ fn relationships(build: &Build<'_>) -> String {
     out
 }
 
-/// The core properties part: the fixed creator and revision, and the two moments the document was
-/// made. The canonical model drops both moments and the revision, so only the fixed values compare.
+/// The core properties part: the engine's own name in the title, the author and the last author, the
+/// fixed revision, and the two moments the document was made. The canonical model drops both moments
+/// and the revision, so only the names compare.
 fn core() -> String {
     let now = crate::writing::date::now_w3cdtf_millis();
     format!(
@@ -471,4 +476,32 @@ pub(super) fn write(entries: &[(String, Vec<u8>)]) -> Result<Vec<u8>, Failure> {
         .finish()
         .map_err(|_| Failure::engine())
         .map(Cursor::into_inner)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::captured;
+    use crate::writing::PRODUCER;
+
+    /// The captured properties parts name the engine in every field that names a producer or an
+    /// author, as a file this engine builds must: the other created families state [`PRODUCER`] from
+    /// code, and this one ships it captured.
+    #[test]
+    fn the_captured_properties_name_the_engine() {
+        let app = std::str::from_utf8(captured("docProps/app.xml")).expect("the part is text");
+        for element in ["Application", "Company"] {
+            assert!(
+                app.contains(&format!("<{element}>{PRODUCER}</{element}>")),
+                "{element}: {app}"
+            );
+        }
+        let core = super::CORE_OPEN;
+        for element in ["dc:title", "dc:creator", "cp:lastModifiedBy"] {
+            assert!(
+                core.contains(&format!("<{element}>{PRODUCER}")),
+                "{element}: {core}"
+            );
+        }
+        assert!(!core.contains("Un-named"), "{core}");
+    }
 }

@@ -1,6 +1,7 @@
 {
   "id": "docx/header-only-page",
   "format": "docx",
+  "direct": false,
   "chain": [
     {
       "operation": "create",
@@ -28,7 +29,7 @@
     }
   ],
   "source": {
-    "digest": "sha256-ae7bc801acde9260ccceb9b18501892cc1658e1b8d9b6da28979e1cd36efdf0a",
+    "digest": "sha256-fe8b32a294685aba76916188df569eca9176a63cd3c7c374ace74342632b380e",
     "metadata_excluded": [
       "the two dcterms dates in docProps/core.xml, which the writer stamps with the time it wrote the file"
     ]
@@ -42,7 +43,7 @@
       "the six-letter tag the reference puts in front of every font subset's name",
       "the reference's own encoding of a face — the subset it splits the face into, the program, the widths and the character map of that subset — which the reference chooses differently from one run to the next; what a page drew in is recorded by the face's name and the face file's digest instead"
     ],
-    "digest": "sha256-47d5c629c389c0b53b260ee6b447ec855c5a800cb414a3f8c208c956311f349d"
+    "digest": "sha256-9be7d5baea0d3e3b9386fea91036363f355be4ce7689f9c8ee85e70a470887ba"
   },
   "pages": {
     "blank": [],

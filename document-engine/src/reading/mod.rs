@@ -38,6 +38,18 @@
 //! - **Content-first detection.** Magic bytes decide the format, and a container is opened to read
 //!   what it really holds (see the crate's content-first classifier). The name decides only what
 //!   the content cannot, so a renamed file is read for what it is.
+//! - **A spreadsheet formula is computed, and the file's own value is never passed off as the
+//!   engine's.** A workbook's formulas are evaluated from the package itself, and the reading prints
+//!   the computed value beside the formula, naming the value the file states where the two differ.
+//!   A formula the engine could not compute shows the value the file stores and the reason it has
+//!   none. An array formula's line names the range its result filled, and the rectangle the file
+//!   declares when the two differ: a legacy array fills the whole rectangle it was entered over — a
+//!   result of one value repeated across it, `#N/A` in a surplus, a longer result truncated — and a
+//!   dynamic one, which the cell metadata marks, fills what its result reaches. The date and time
+//!   functions read the moment and the random functions a seed, which [`read_with`] takes from the
+//!   caller ([`FormulaInput`](crate::FormulaInput)): [`read`] states neither, so a date or time
+//!   function is uncomputed and the random functions derive a seed from the document, which the
+//!   reading's notes say once.
 //! - **`out_dir` is created on demand** and is the only place artifacts are written. No artifact
 //!   name carries a path a file supplies: a package's media entry contributes its base name, a
 //!   legacy picture is named from its slot. The file being read is never overwritten, however the
@@ -54,6 +66,13 @@
 //! them is a declared reading divergence: the gate names the field that differs and the reason, so
 //! the gain stays visible instead of being recorded away as a difference nobody looked at.
 //!
+//! - **A workbook's formulas.** The reference prints a formula cell's own text and never evaluates
+//!   it, and it copies a shared formula's master text verbatim; the engine computes the value,
+//!   prints a shared follower's translated expression, marks a value the file does not state as
+//!   computed, names a value the file states differently, names an uncomputed formula's reason,
+//!   prints each cell the file states as the array computes it, names the range an array filled and
+//!   the rectangle the file declares when the two differ, and names a data table. A formula-bearing
+//!   workbook is a declared reading divergence for this reason.
 //! - **A page the page tree names twice.** The reference lists it twice: its reading carries the
 //!   page's text twice and, for a page without usable text, two rasters of it. The structure reader
 //!   delivers it once, so the reading keeps both namings' text, draws the page once and reports the
@@ -331,11 +350,31 @@ pub fn detect(path: &Path, file_name: &str) -> std::io::Result<Kind> {
 /// package carries the password reason; bytes the engine does not read are
 /// [`Reading::Unsupported`].
 ///
-/// Plain text is returned as it is. No size bound applies: the whole file is read.
+/// Plain text is returned as it is. No size bound applies: the whole file is read. It is
+/// [`read_with`] with no moment and no seed stated: a date or time formula is uncomputed and the
+/// value the file stores is what the reading shows, and the random functions derive a seed from the
+/// shape of the document's formulas.
 #[must_use]
 pub fn read(path: &Path, file_name: &str, out_dir: &Path) -> Reading {
+    read_with(path, file_name, out_dir, &crate::FormulaInput::default())
+}
+
+/// [`read`], with the moment and the seed a spreadsheet's formulas are computed under.
+///
+/// A formula whose value depends on when it is evaluated — `TODAY`, `NOW` and their kin — reads
+/// `formula.moment`; with none stated it is uncomputed and the file's own value is what the reading
+/// shows. `formula.seed` makes the random functions reproducible; with none stated the engine
+/// derives one from the shape of the document's formulas, so one document always answers the same
+/// way, and the reading's `notes` say that it did.
+#[must_use]
+pub fn read_with(
+    path: &Path,
+    file_name: &str,
+    out_dir: &Path,
+    formula: &crate::FormulaInput,
+) -> Reading {
     // A decoder's panic costs the reading, never the process, and prints nothing.
-    match crate::contained::contain_panics(|| read_inner(path, file_name, out_dir)) {
+    match crate::contained::contain_panics(|| read_inner(path, file_name, out_dir, formula)) {
         Ok(reading) => reading,
         // The fallback is the vocabulary's fixed reason for a file it could not read: the embedded
         // file is part of this crate, so the lookup cannot fail on caller input.
@@ -345,8 +384,13 @@ pub fn read(path: &Path, file_name: &str, out_dir: &Path) -> Reading {
     }
 }
 
-/// The reading itself, inside [`read`]'s panic boundary.
-fn read_inner(path: &Path, file_name: &str, out_dir: &Path) -> Reading {
+/// The reading itself, inside [`read_with`]'s panic boundary.
+fn read_inner(
+    path: &Path,
+    file_name: &str,
+    out_dir: &Path,
+    formula: &crate::FormulaInput,
+) -> Reading {
     let Ok(bytes) = read_whole(path) else {
         return Reading::Unreadable {
             reason: reason(crate::vocabulary::REASON_COULD_NOT_BE_READ),
@@ -354,7 +398,13 @@ fn read_inner(path: &Path, file_name: &str, out_dir: &Path) -> Reading {
     };
     // The one file a reading must never overwrite, however the caller points `out_dir`.
     let input = InputFile::new(path);
-    outcome(convert_document(bytes, file_name, out_dir, input.as_ref()))
+    outcome(convert_document(
+        bytes,
+        file_name,
+        out_dir,
+        input.as_ref(),
+        formula,
+    ))
 }
 
 /// One vocabulary mark's text.
@@ -685,13 +735,15 @@ fn artifact(path: &Path) -> ImageArtifact {
 /// Convert `bytes` named `file_name`, writing extracted page/embedded images into `out_dir`
 /// (created if missing). Synchronous and CPU-bound; format detection is content-first, with the
 /// name as a secondary signal. `input` is the file being read, canonicalized: the only path an
-/// artifact must never take.
+/// artifact must never take. `formula` is the moment and seed a workbook's formulas are computed
+/// under.
 #[must_use]
 fn convert_document(
     bytes: Vec<u8>,
     file_name: &str,
     out_dir: &Path,
     input: Option<&InputFile>,
+    formula: &crate::FormulaInput,
 ) -> DocOutcome {
     match crate::detect::classify(&bytes, file_name) {
         // The PDF arm takes the bytes it was handed: its two passes and its font rewrite each want
@@ -701,7 +753,7 @@ fn convert_document(
             reason: reason(crate::vocabulary::REASON_PASSWORD_PROTECTED),
         },
         Kind::Docx => crate::reading::ooxml::convert_docx(&bytes, out_dir),
-        Kind::Xlsx => crate::reading::ooxml::convert_xlsx(&bytes, out_dir),
+        Kind::Xlsx => crate::reading::ooxml::convert_xlsx(&bytes, out_dir, formula),
         Kind::Pptx => crate::reading::ooxml::convert_pptx(&bytes, out_dir),
         Kind::LegacyDoc => crate::reading::legacy::convert(
             &bytes,
@@ -2481,11 +2533,11 @@ mod tests {
     fn markdown_and_extensionless_utf8_are_text() {
         let dir = tempfile::tempdir().expect("tempdir");
         assert!(matches!(
-            convert_document(b"# Title\n\nBody".to_vec(), "notes.md", dir.path(), None),
+            convert_document(b"# Title\n\nBody".to_vec(), "notes.md", dir.path(), None, &crate::FormulaInput::default()),
             DocOutcome::Text { text, .. } if text == "# Title\n\nBody"
         ));
         assert!(matches!(
-            convert_document(b"plain words".to_vec(), "README", dir.path(), None),
+            convert_document(b"plain words".to_vec(), "README", dir.path(), None, &crate::FormulaInput::default()),
             DocOutcome::Text { text, .. } if text == "plain words"
         ));
     }
@@ -2631,7 +2683,7 @@ mod tests {
         for name in ["words.docx", "words.docm", "words.bin"] {
             assert!(
                 matches!(
-                    convert_document(bytes.clone(), name, dir.path(), None),
+                    convert_document(bytes.clone(), name, dir.path(), None, &crate::FormulaInput::default()),
                     DocOutcome::Text { text, .. } if text == "Hello legacy doc"
                 ),
                 "{name} must read as the old document its container says it is"
@@ -2660,7 +2712,7 @@ mod tests {
         for name in ["secret.docx", "book.xlsx", "old.doc", "old.xls", "blob.bin"] {
             assert!(
                 matches!(
-                    convert_document(bytes.clone(), name, dir.path(), None),
+                    convert_document(bytes.clone(), name, dir.path(), None, &crate::FormulaInput::default()),
                     DocOutcome::Unreadable { reason } if reason == "password-protected"
                 ),
                 "{name} must be a password prompt"
@@ -2712,7 +2764,13 @@ mod tests {
         for name in ["mail.msg", "blob.bin"] {
             assert!(
                 matches!(
-                    convert_document(bytes.clone(), name, dir.path(), None),
+                    convert_document(
+                        bytes.clone(),
+                        name,
+                        dir.path(),
+                        None,
+                        &crate::FormulaInput::default()
+                    ),
                     DocOutcome::Unsupported
                 ),
                 "{name} names no document, so the ordinary read applies"
@@ -2720,14 +2778,14 @@ mod tests {
         }
         assert!(
             matches!(
-                convert_document(bytes.clone(), "mail.docx", dir.path(), None),
+                convert_document(bytes.clone(), "mail.docx", dir.path(), None, &crate::FormulaInput::default()),
                 DocOutcome::Unreadable { reason } if reason == "corrupt or unsupported .docx"
             ),
             "a package name makes the reader answer a corrupt .docx"
         );
         assert!(
             matches!(
-                convert_document(bytes.clone(), "mail.doc", dir.path(), None),
+                convert_document(bytes.clone(), "mail.doc", dir.path(), None, &crate::FormulaInput::default()),
                 DocOutcome::Unreadable { reason } if reason == "corrupt or unreadable .doc"
             ),
             "an old format's name hands the container to that reader"
@@ -2742,6 +2800,7 @@ mod tests {
             "x.pdf",
             dir.path(),
             None,
+            &crate::FormulaInput::default(),
         );
         assert!(
             matches!(outcome, DocOutcome::Unreadable { reason } if reason == "could not be parsed")
@@ -2756,7 +2815,13 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         for name in ["bundle.zip", "bundle.bin"] {
             assert!(matches!(
-                convert_document(bytes.clone(), name, dir.path(), None),
+                convert_document(
+                    bytes.clone(),
+                    name,
+                    dir.path(),
+                    None,
+                    &crate::FormulaInput::default()
+                ),
                 DocOutcome::Unsupported
             ));
             assert_eq!(crate::detect::classify(&bytes, name), Kind::Unsupported);
@@ -2788,7 +2853,7 @@ mod tests {
     fn ooxml_zip_packages_dispatch_to_their_arm() {
         let dir = tempfile::tempdir().expect("tempdir");
         assert!(matches!(
-            convert_document(one_cell_xlsx(), "book.xlsx", dir.path(), None),
+            convert_document(one_cell_xlsx(), "book.xlsx", dir.path(), None, &crate::FormulaInput::default()),
             DocOutcome::Text { text, .. } if text == "Sheet \"S\":\n  A1: cell"
         ));
 
@@ -2807,7 +2872,7 @@ mod tests {
             ),
         ]);
         assert!(matches!(
-            convert_document(pptx.clone(), "deck.pptx", dir.path(), None),
+            convert_document(pptx.clone(), "deck.pptx", dir.path(), None, &crate::FormulaInput::default()),
             DocOutcome::Text { text, .. } if text == "Slide 1:\n  hello"
         ));
     }
@@ -2825,7 +2890,13 @@ mod tests {
     /// Convert a text-layer page carrying `image` and decode the one image file the page wrote.
     fn decode_written_embedded_image(image: ImageXObject) -> image::RgbImage {
         let dir = tempfile::tempdir().expect("tempdir");
-        let outcome = convert_document(text_pdf(&[image]), "scan.pdf", dir.path(), None);
+        let outcome = convert_document(
+            text_pdf(&[image]),
+            "scan.pdf",
+            dir.path(),
+            None,
+            &crate::FormulaInput::default(),
+        );
         let DocOutcome::Text { images, notes, .. } = outcome else {
             panic!("expected Text outcome for a text-layer PDF");
         };
@@ -2892,7 +2963,13 @@ mod tests {
             ];
 
             let dir = tempfile::tempdir().expect("tempdir");
-            let outcome = convert_document(assemble_pdf(&objects), "scan.pdf", dir.path(), None);
+            let outcome = convert_document(
+                assemble_pdf(&objects),
+                "scan.pdf",
+                dir.path(),
+                None,
+                &crate::FormulaInput::default(),
+            );
             let DocOutcome::Text { images, notes, .. } = outcome else {
                 panic!("{label}: expected Text outcome for a text-layer PDF");
             };
@@ -2919,6 +2996,7 @@ mod tests {
             "scan.pdf",
             dir.path(),
             None,
+            &crate::FormulaInput::default(),
         );
         let DocOutcome::Text { images, notes, .. } = outcome else {
             panic!("expected Text outcome for a text-layer PDF");
@@ -2956,7 +3034,13 @@ mod tests {
         // JPEG 2000 bytes this module's decoder rejects outright.
         let image = ImageXObject::rgb(2, 2, Some("JPXDecode"), b"RGBRGB12".to_vec());
         let dir = tempfile::tempdir().expect("tempdir");
-        let outcome = convert_document(text_pdf(&[image]), "scan.pdf", dir.path(), None);
+        let outcome = convert_document(
+            text_pdf(&[image]),
+            "scan.pdf",
+            dir.path(),
+            None,
+            &crate::FormulaInput::default(),
+        );
         let DocOutcome::Text { images, notes, .. } = outcome else {
             panic!("expected Text outcome for a text-layer PDF");
         };
@@ -2976,7 +3060,13 @@ mod tests {
     fn pdf_notes_a_declared_geometry_over_the_raster_envelope() {
         let image = ImageXObject::rgb(20_000, 20_000, None, Vec::new());
         let dir = tempfile::tempdir().expect("tempdir");
-        let outcome = convert_document(text_pdf(&[image]), "scan.pdf", dir.path(), None);
+        let outcome = convert_document(
+            text_pdf(&[image]),
+            "scan.pdf",
+            dir.path(),
+            None,
+            &crate::FormulaInput::default(),
+        );
         let DocOutcome::Text { images, notes, .. } = outcome else {
             panic!("expected Text outcome for a text-layer PDF");
         };
@@ -3000,7 +3090,13 @@ mod tests {
             .expect("encode the source JPEG");
         let image = ImageXObject::rgb(4, 2, Some("DCTDecode"), jpeg.clone());
         let dir = tempfile::tempdir().expect("tempdir");
-        let outcome = convert_document(text_pdf(&[image]), "scan.pdf", dir.path(), None);
+        let outcome = convert_document(
+            text_pdf(&[image]),
+            "scan.pdf",
+            dir.path(),
+            None,
+            &crate::FormulaInput::default(),
+        );
         let DocOutcome::Text { images, notes, .. } = outcome else {
             panic!("expected Text outcome for a text-layer PDF");
         };
@@ -3025,7 +3121,13 @@ mod tests {
             data: [0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3].repeat(4),
         };
         let dir = tempfile::tempdir().expect("tempdir");
-        let outcome = convert_document(text_pdf(&[image]), "scan.pdf", dir.path(), None);
+        let outcome = convert_document(
+            text_pdf(&[image]),
+            "scan.pdf",
+            dir.path(),
+            None,
+            &crate::FormulaInput::default(),
+        );
         let DocOutcome::Text { images, notes, .. } = outcome else {
             panic!("expected Text outcome for a text-layer PDF");
         };
@@ -3067,7 +3169,13 @@ mod tests {
             ("/MediaBox [0 0 612 792]", PAGE_THAT_FAILS_MIDWAY),
         ]);
         let dir = tempfile::tempdir().expect("tempdir");
-        let outcome = convert_document(bytes.clone(), "report.pdf", dir.path(), None);
+        let outcome = convert_document(
+            bytes.clone(),
+            "report.pdf",
+            dir.path(),
+            None,
+            &crate::FormulaInput::default(),
+        );
         let DocOutcome::Text {
             text,
             images,
@@ -3116,7 +3224,13 @@ mod tests {
         // delivered text is not a loss — the flag must clear.
         let bytes = pdf_with_all_pages_failing_midway();
         let dir = tempfile::tempdir().expect("tempdir");
-        let outcome = convert_document(bytes.clone(), "report.pdf", dir.path(), None);
+        let outcome = convert_document(
+            bytes.clone(),
+            "report.pdf",
+            dir.path(),
+            None,
+            &crate::FormulaInput::default(),
+        );
         let DocOutcome::Text {
             text,
             images,
@@ -3153,7 +3267,13 @@ mod tests {
         // find a page (hayro's structure scan still finds the one the document has).
         bytes.insert(b"%PDF-1.4\n".len(), b' ');
         let dir = tempfile::tempdir().expect("tempdir");
-        let outcome = convert_document(bytes.clone(), "report.pdf", dir.path(), None);
+        let outcome = convert_document(
+            bytes.clone(),
+            "report.pdf",
+            dir.path(),
+            None,
+            &crate::FormulaInput::default(),
+        );
         let DocOutcome::Text {
             text,
             images,
@@ -3185,7 +3305,13 @@ mod tests {
             ),
         ]);
         let dir = tempfile::tempdir().expect("tempdir");
-        let outcome = convert_document(bytes.clone(), "scan.pdf", dir.path(), None);
+        let outcome = convert_document(
+            bytes.clone(),
+            "scan.pdf",
+            dir.path(),
+            None,
+            &crate::FormulaInput::default(),
+        );
         let DocOutcome::Text {
             text,
             images,
@@ -3263,7 +3389,13 @@ mod tests {
             "the fixture must set the hidden word inside the page but outside the crop"
         );
         let dir = tempfile::tempdir().expect("tempdir");
-        let outcome = convert_document(bytes.clone(), "cropped.pdf", dir.path(), None);
+        let outcome = convert_document(
+            bytes.clone(),
+            "cropped.pdf",
+            dir.path(),
+            None,
+            &crate::FormulaInput::default(),
+        );
         let DocOutcome::Text { text, notes, .. } = outcome else {
             panic!("expected Text outcome for a PDF with cropped pages");
         };
@@ -3299,7 +3431,13 @@ mod tests {
             "/MediaBox [0 0 612 792]",
             b"0.1 0.5 0.9 rg 0 0 612 792 re f",
         )]);
-        let outcome = convert_document(bytes.clone(), "scan.pdf", &blocked, None);
+        let outcome = convert_document(
+            bytes.clone(),
+            "scan.pdf",
+            &blocked,
+            None,
+            &crate::FormulaInput::default(),
+        );
         let DocOutcome::Text {
             images, unshown, ..
         } = outcome
@@ -3366,7 +3504,13 @@ mod tests {
     #[test]
     fn pdf_page_without_text_layer_is_rasterized() {
         let dir = tempfile::tempdir().expect("tempdir");
-        let outcome = convert_document(image_only_pdf(), "scan.pdf", dir.path(), None);
+        let outcome = convert_document(
+            image_only_pdf(),
+            "scan.pdf",
+            dir.path(),
+            None,
+            &crate::FormulaInput::default(),
+        );
         let DocOutcome::Text {
             text,
             images,
@@ -3409,7 +3553,13 @@ mod tests {
             ),
         ]);
         let dir = tempfile::tempdir().expect("tempdir");
-        let outcome = convert_document(bytes.clone(), "report.pdf", dir.path(), None);
+        let outcome = convert_document(
+            bytes.clone(),
+            "report.pdf",
+            dir.path(),
+            None,
+            &crate::FormulaInput::default(),
+        );
         let DocOutcome::Text {
             text,
             images,
@@ -3456,7 +3606,13 @@ mod tests {
             &format!(" /AcroForm {acroform}"),
         );
         let dir = tempfile::tempdir().expect("tempdir");
-        let outcome = convert_document(bytes.clone(), "form.pdf", dir.path(), None);
+        let outcome = convert_document(
+            bytes.clone(),
+            "form.pdf",
+            dir.path(),
+            None,
+            &crate::FormulaInput::default(),
+        );
         let DocOutcome::Text {
             text,
             images,
@@ -3498,7 +3654,13 @@ mod tests {
             &format!(" /AcroForm {acroform}"),
         );
         let dir = tempfile::tempdir().expect("tempdir");
-        let outcome = convert_document(bytes.clone(), "scan.pdf", dir.path(), None);
+        let outcome = convert_document(
+            bytes.clone(),
+            "scan.pdf",
+            dir.path(),
+            None,
+            &crate::FormulaInput::default(),
+        );
         let DocOutcome::Text {
             text,
             images,
@@ -3551,7 +3713,13 @@ mod tests {
             &format!(" /Info {info}"),
         );
         let dir = tempfile::tempdir().expect("tempdir");
-        let outcome = convert_document(bytes.clone(), "described.pdf", dir.path(), None);
+        let outcome = convert_document(
+            bytes.clone(),
+            "described.pdf",
+            dir.path(),
+            None,
+            &crate::FormulaInput::default(),
+        );
         let DocOutcome::Text { text, notes, .. } = outcome else {
             panic!("expected Text outcome for a described PDF");
         };

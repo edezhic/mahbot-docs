@@ -1,10 +1,12 @@
 //! Rendering: a document drawn as its pages.
 //!
-//! One call, [`render`], takes a document of any family and answers its pages. Each page carries
-//! its own size in points and, unless the page could not be produced, a picture of it at one stated
-//! long side. The answer also carries the text lines the renderer placed, with their position and
-//! size, the pictures it drew, and the faces it used — the description the outside comparison reads
-//! — plus the report of what it found and did not draw, in the shape the reading half uses.
+//! One call, [`render`], takes a document of any family and answers its pages; [`render_with`] is
+//! the same call for a caller that states the moment and the seed a formula is evaluated with. Each
+//! page carries its own size in points and, unless the page could not be produced, a picture of it
+//! at one stated long side. The answer also carries the text lines the renderer placed, with their
+//! position and size, the pictures it drew, and the faces it used — the description the outside
+//! comparison reads — plus the report of what it found and did not draw, in the shape the reading
+//! half uses.
 //!
 //! A document that cannot be read at all is refused with a class; a document that reads but holds
 //! something the renderer cannot draw still renders, and the gap is named — on the page that could
@@ -41,6 +43,19 @@
 //! what it is a picture of ([`RenderedPage::source`]) when the document names it: a deck's slide, a
 //! workbook's sheet and the page within it, so a page the document hides or the renderer could not
 //! produce never renumbers the pages after it.
+//!
+//! # What a workbook's formulas are drawn as
+//!
+//! A workbook's formulas are computed by the crate itself (`formula`'s rules, stated once in its
+//! module doc), never trusted from the file. A formula cell draws the value the engine computed for
+//! it, shown by the cell's own number format; the value an array formula's result fills — a spill's
+//! target and a legacy array's rectangle, `#N/A` in a surplus included — is drawn in that cell, in
+//! the anchor's own number format, so an array appears as the values a person would see. A formula
+//! the engine could not compute draws the value the file stores
+//! for it, and the document's notes state how many were drawn that way — a note, because the page
+//! drew what the document stated. A formula with neither draws nothing, and the page that opens
+//! the sheet names it among what it did not draw. A value that is nothing — an empty cell, an empty
+//! string — draws nothing and is no loss: the cell is blank, which is what the workbook states.
 //!
 //! # The report's one rule
 //!
@@ -209,22 +224,46 @@ pub enum Rendered {
 /// The picture's long side and the page's bounds are the vocabulary's; a caller does not choose
 /// them. `faces` is the set the document's text is drawn from, and the faces the document embeds
 /// join it, so one document drawn with one set is one picture.
+///
+/// The moment and the seed a workbook's formulas are evaluated with are [`crate::FormulaInput`]'s
+/// own default: a date or time function is uncomputed and draws the value the file stores, and the
+/// random ones use a seed derived from the shape of the document's formulas. A caller that states
+/// its own is [`render_with`].
 #[must_use]
 pub fn render(path: &Path, file_name: &str, faces: &Faces) -> Rendered {
-    crate::contained::contain_panics(|| render_inner(path, file_name, faces))
+    render_with(path, file_name, faces, &crate::FormulaInput::default())
+}
+
+/// [`render`] with the moment and the seed a workbook's formulas are evaluated with.
+///
+/// The input decides only what a formula cannot: the value a date or time function answers and the
+/// seed the random ones draw from. Every other page is the same picture [`render`] draws.
+#[must_use]
+pub fn render_with(
+    path: &Path,
+    file_name: &str,
+    faces: &Faces,
+    formula: &crate::FormulaInput,
+) -> Rendered {
+    crate::contained::contain_panics(|| render_inner(path, file_name, faces, formula))
         .unwrap_or_else(|_| Rendered::Refused(Failure::internal(crate::contained::engine_failed())))
 }
 
 /// [`render`] inside its panic boundary.
-fn render_inner(path: &Path, file_name: &str, faces: &Faces) -> Rendered {
+fn render_inner(
+    path: &Path,
+    file_name: &str,
+    faces: &Faces,
+    formula: &crate::FormulaInput,
+) -> Rendered {
     let Ok(kind) = crate::reading::detect(path, file_name) else {
         return refused_mark("render_unreadable");
     };
     match kind {
         crate::reading::Kind::Pdf => pdf::render(path, faces),
-        crate::reading::Kind::Docx => office(path, Family::Docx, docx::render, faces),
-        crate::reading::Kind::Xlsx => office(path, Family::Xlsx, xlsx::render, faces),
-        crate::reading::Kind::Pptx => office(path, Family::Pptx, pptx::render, faces),
+        crate::reading::Kind::Docx => office(path, Family::Docx, docx::render, faces, formula),
+        crate::reading::Kind::Xlsx => office(path, Family::Xlsx, xlsx::render, faces, formula),
+        crate::reading::Kind::Pptx => office(path, Family::Pptx, pptx::render, faces, formula),
         crate::reading::Kind::LegacyDoc
         | crate::reading::Kind::LegacyXls
         | crate::reading::Kind::LegacyPpt => refused_mark("render_legacy"),
@@ -306,11 +345,19 @@ pub(crate) struct Laid {
 }
 
 /// The arm that lays one family's package out as its pages, drawing with the set it is given and
-/// answering the set it drew with — the caller's plus the faces the document embeds.
-type Arm = fn(&[(String, Vec<u8>)], &Faces) -> Result<Laid, Failure>;
+/// answering the set it drew with — the caller's plus the faces the document embeds. The formula
+/// input is the moment and the seed a workbook's formulas are evaluated with; a family that holds
+/// no formula ignores it.
+type Arm = fn(&[(String, Vec<u8>)], &Faces, &crate::FormulaInput) -> Result<Laid, Failure>;
 
 /// Render an OOXML package with the arm that lays its family out.
-fn office(path: &Path, family: Family, arm: Arm, faces: &Faces) -> Rendered {
+fn office(
+    path: &Path,
+    family: Family,
+    arm: Arm,
+    faces: &Faces,
+    formula: &crate::FormulaInput,
+) -> Rendered {
     let Ok(bytes) = crate::reading::read_whole(path) else {
         return refused_mark("render_unreadable");
     };
@@ -345,7 +392,7 @@ fn office(path: &Path, family: Family, arm: Arm, faces: &Faces) -> Rendered {
             ));
         }
     };
-    match arm(&parts, faces) {
+    match arm(&parts, faces, formula) {
         Ok(mut laid) => {
             // The pages' glyphs and face ids were recorded against the set the arm drew with, which
             // holds the faces the document embeds as well as the caller's.

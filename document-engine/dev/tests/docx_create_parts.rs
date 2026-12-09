@@ -1,8 +1,11 @@
-//! The parts a created Word document ships: the kit's own bytes, frozen before it retired.
+//! The parts a created Word document ships, frozen before the kit retired.
 //!
-//! These bytes were the JavaScript kit's output, captured before it retired. Nothing can
-//! re-derive them, so a change here is a deliberate replacement of a frozen expectation rather
-//! than a re-capture.
+//! These bytes were the JavaScript kit's output, captured before it retired, with one replacement:
+//! the properties parts name the engine in every field that names a producer or an author —
+//! `app.xml` as the application and the company, `core-open.xml` as the title, the author and the
+//! last author — because a file the engine builds must not name a program that did not write it and
+//! must not leave a placeholder in its place. Nothing can re-derive the rest, so a change here is a
+//! deliberate replacement of a frozen expectation rather than a re-capture.
 //!
 //! [`SHIPPED`] pins every file the crate ships by its digest, and the test asserts it against the
 //! files on disk in both directions: a shipped file with no entry fails, and an entry with no file
@@ -22,7 +25,7 @@ const SHIPPED: &[(&str, &str)] = &[
     ),
     (
         "app.xml",
-        "579eba9a8d602575736c3880cf5b529aabbadee0e8cc0e4df8573db0ceadbd4b",
+        "eaef74a727b9a256e7b421d60e462062a242279ffa26933da035207f9b3fb6e3",
     ),
     (
         "content-types.xml",
@@ -30,7 +33,7 @@ const SHIPPED: &[(&str, &str)] = &[
     ),
     (
         "core-open.xml",
-        "f6e4982314f1928342dc0ea2c741a4c3ec60b26c9197c83ca42356ec7a914171",
+        "db954df2f324abeb0594d35b52144212dd9b4d8f67c72ea06f910308ef8b05ed",
     ),
     (
         "custom.xml",

@@ -369,7 +369,7 @@ pub struct Limits {
     pub chart_points_max: usize,
     /// The most texts one chart part's reading prints.
     pub chart_texts_max: usize,
-    /// The longest number-format code a reading parses.
+    /// The longest number-format code a format may state.
     pub number_format_code_max: usize,
     /// The most placeholders one number format may hold.
     pub number_format_placeholders_max: usize,
@@ -499,6 +499,59 @@ pub struct EngineBounds {
     /// lines, so this is what bounds the sweep's work on a page of many aligned wide gaps; a page
     /// past it establishes no layout and keeps the order its content stream states.
     pub page_order_bands_max: usize,
+    /// The deepest formula nesting an evaluation descends: a cell's formula may call a function
+    /// whose argument is another cell's formula, and a workbook can make that chain as long as it
+    /// likes; the expression inside one cell's formula is counted from that formula's own start.
+    /// 256 is far past an ordinary workbook and well inside the stack a contained panic can answer;
+    /// a formula past it is uncomputed and named.
+    pub formula_depth_max: usize,
+    /// The deepest nesting a formula's own text may state: 64, the limit Excel itself enforces, so a
+    /// formula a person could write is read and a crafted one is refused before the parse descends.
+    /// A bracket, a call's argument, an array constant, an implicit-intersection `@`, a sign and each
+    /// postfix operator is one level.
+    pub formula_nesting_max: usize,
+    /// The longest formula text the engine reads: 8 192 characters, Excel's own cell-formula limit.
+    pub formula_text_chars_max: usize,
+    /// The longest text one cell may hold: 32 767 characters, Excel's own cell limit. A formula
+    /// whose text result is longer answers `#VALUE!`, which is what Excel says, and every path that
+    /// builds text is held to it as it builds, so a chain of doublings cannot allocate past it.
+    pub formula_text_output_max: usize,
+    /// The most arguments one function call may state: 255, Excel's own limit.
+    pub formula_arguments_max: usize,
+    /// The most cells one array result or spill may cover: 1 048 576, one whole Excel column. An
+    /// array past it is uncomputed rather than materialised.
+    pub formula_array_cells_max: usize,
+    /// The most cells a workbook's formula model may hold: 2 000 000, a large real workbook many
+    /// times over. It counts every cell the file states and every cell a computation adds that the
+    /// file does not state — the cells of an array a formula keeps and of the rectangle it fills,
+    /// and the body of a data table a file declares without stating its cells — each counted
+    /// once when it is added, an array before the model stores it and a table's body before it is
+    /// built, and an array's cells given back when the value that held them is replaced or dropped,
+    /// so the counter's own peak is the model plus the one array being decided. A workbook whose own
+    /// cells pass it computes nothing and every formula is named as uncomputed; a computation that
+    /// would add past it stops there, and the cell it would have added is named instead, so a
+    /// crafted package is held to the same bound however few cells it states.
+    pub formula_model_cells_max: usize,
+    /// The most evaluation steps one formula cell's evaluation may spend: 20 000 000, which leaves
+    /// every ordinary workbook far inside it and bounds a crafted one. A formula past it is
+    /// uncomputed and named.
+    pub formula_work_max: u64,
+    /// The most evaluation steps the whole call may spend across every cell and every pass: ten
+    /// times one cell's bound. A cell's own bound is not a bound on the workbook — a workbook of
+    /// two million cells each near its own limit, or a circular reference iterated a thousand
+    /// times, would run far past it — so the work one call may do is stated once, here. A step past
+    /// it is uncomputed with the call's own reason, named on the cell that spent it.
+    pub formula_total_work_max: u64,
+    /// The most passes a circular reference's fixed-point iteration may make: 1 000, past Excel's
+    /// own default of 100 and well inside a bounded run. The workbook's own iteration settings are
+    /// honoured inside this clamp.
+    pub formula_iterations_max: usize,
+    /// The most passes the cells the file does not state — a spill's targets and a data table's
+    /// body — may take to settle: 8, a chain of derived cells resolving one link per pass, so a
+    /// workbook deeper than this is answered from the last pass rather than run without end.
+    pub formula_derived_passes_max: usize,
+    /// The longest defined name a workbook may state: 255 characters, Excel's own limit.
+    pub formula_name_length_max: usize,
 }
 
 /// The thresholds the reading's page-order reconstruction decides by: how a page's lines are

@@ -54,8 +54,8 @@ pub(crate) enum UnshownKind {
     Shape,
     /// A picture a renderer could not place or embed.
     Picture,
-    /// A formula cell whose computed value the workbook does not state, so there is nothing to
-    /// draw.
+    /// A formula cell the engine could not compute and the workbook states no value for, so there
+    /// is nothing to draw.
     Formula,
     /// A picture whose stated crop was not applied, drawn whole into its frame.
     Crop,

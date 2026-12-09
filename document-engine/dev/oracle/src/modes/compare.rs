@@ -11,8 +11,8 @@
 //! (nothing compared, a control did not fire, a stale decision, the outside tool produced nothing,
 //! the outside tool could not be driven, it answered in a shape this comparison does not know, or a
 //! document the record covers could not be rendered), `2` when the invocation cannot mean anything
-//! (a different rasteriser digest, a rasteriser, calibration or decisions record that does not
-//! hold, or an evidence directory that is not this tool's own).
+//! (a different rasteriser digest, a rasteriser, calibration, decisions or cell-decisions record that
+//! does not hold, or an evidence directory that is not this tool's own).
 //!
 //! `--measure` prints the numbers a deliberate re-calibration is written from; it is not part of a
 //! run, and it is PDF-only, so it does need the rasteriser.

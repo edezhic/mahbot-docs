@@ -152,6 +152,98 @@ pub const RANGE_BUDGET_XLSX: Document = Document {
     build: build::xlsx_range_budget,
 };
 
+/// A workbook of arithmetic, a volatile function, an error, text, a stale cache, a shared formula,
+/// a spill, a cross-sheet reference, a converging circular reference, a lookup and two defined
+/// names.
+pub const FORMULAS_XLSX: Document = Document {
+    name: "formulas.xlsx",
+    build: build::xlsx_formulas,
+};
+
+/// A workbook counting its dates from 1904, so a date's serial and the year, month and day read
+/// back from it are the 1904 system's.
+pub const FORMULAS_DATES_XLSX: Document = Document {
+    name: "formulas-dates.xlsx",
+    build: build::xlsx_formulas_dates,
+};
+
+/// A macro-enabled workbook whose unknown function is a macro function and whose XLM macro sheet
+/// is named as one.
+pub const FORMULAS_MACRO_XLSX: Document = Document {
+    name: "formulas-macro.xlsx",
+    build: build::xlsx_formulas_macro,
+};
+
+/// A workbook whose formula reads another workbook.
+pub const FORMULAS_EXTERNAL_XLSX: Document = Document {
+    name: "formulas-external.xlsx",
+    build: build::xlsx_formulas_external,
+};
+
+/// A workbook whose visible sheet reads a hidden one, and whose second formula is a circular
+/// reference in a workbook that does not iterate.
+pub const FORMULAS_HIDDEN_XLSX: Document = Document {
+    name: "formulas-hidden.xlsx",
+    build: build::xlsx_formulas_hidden,
+};
+
+/// A workbook of a what-if data table, a legacy array formula, a spill with and without room, every
+/// error a formula can compute, and the reasons a formula is uncomputed.
+pub const FORMULAS_TABLES_XLSX: Document = Document {
+    name: "formulas-tables.xlsx",
+    build: build::xlsx_formulas_tables,
+};
+
+/// A workbook whose legacy array formulas own the rectangles they were entered over — the cells
+/// below the anchor stating only a stale value, a result shorter than its rectangle leaving `#N/A`
+/// in the surplus and one longer than it truncated — whose other formulas read the values the engine
+/// derived for them, and whose dynamic arrays, marked by their cell metadata, spill into the cells
+/// their results reach.
+pub const FORMULAS_DERIVED_XLSX: Document = Document {
+    name: "formulas-derived.xlsx",
+    build: build::xlsx_formulas_derived,
+};
+
+/// A workbook with one formula per function family — maths, trigonometry, statistics, text, dates,
+/// logic, information, lookup, financial, engineering and database — and the arrays an argument a
+/// function reads as one value may hold.
+pub const FORMULAS_FAMILIES_XLSX: Document = Document {
+    name: "formulas-families.xlsx",
+    build: build::xlsx_formulas_families,
+};
+
+/// A workbook of legacy array formulas: a choice, a maximum, a rounding, an absolute and an error
+/// guard over a range, and the coercion rules that separate a value inside an array from one inside
+/// a reference.
+pub const FORMULAS_ARRAYS_XLSX: Document = Document {
+    name: "formulas-arrays.xlsx",
+    build: build::xlsx_formulas_arrays,
+};
+
+/// A workbook whose two formulas pass the engine's bounds for a formula's text and for the
+/// arguments one call states.
+pub const FORMULAS_BOUNDS_XLSX: Document = Document {
+    name: "formulas-bounds.xlsx",
+    build: build::xlsx_formulas_bounds,
+};
+
+/// The manifest's witness workbook: one row block per function the engine implements, its ordinary
+/// call, the calls whose argument shape changes its answer, and the call that shows it lifting over
+/// an array.
+pub const FORMULAS_WITNESSES_XLSX: Document = Document {
+    name: "formulas-witnesses.xlsx",
+    build: build::xlsx_formulas_witnesses,
+};
+
+/// A workbook whose values, sheet names, defined names and table names spell the format's own
+/// escape: a sheet named `D_x0061_ta` is `Data`, `_x0031_` is the number one, and a formula states a
+/// stale cache. The page, the reading and the computation read every one of them as the characters
+/// they spell.
+pub const ESCAPES_XLSX: Document = Document {
+    name: "escapes.xlsx",
+    build: build::xlsx_escapes,
+};
+
 /// The workbook every `xlsx_edit` behaviour case runs on: three sheets (one hidden), a defined
 /// name of each scope, a drawing, a chart, a table, a pivot and every geometry an edit moves.
 /// These are edit inputs, not reading documents: the reading baseline must not move.
@@ -868,6 +960,13 @@ pub const FILL_TOP_ROW_XLSX: Document = Document {
 pub const FILL_NUMBER_XLSX: Document = Document {
     name: "fill-number.xlsx",
     build: build::xlsx_fill_number,
+};
+
+/// A workbook whose sheet holds a formula beside the placeholders it reads: the fill writes the
+/// number and the refresh computes the formula's cache from it.
+pub const FILL_FORMULA_XLSX: Document = Document {
+    name: "fill-formula.xlsx",
+    build: build::xlsx_fill_formula,
 };
 
 /// A macro-enabled workbook, named as a macro-enabled workbook.
@@ -2124,6 +2223,18 @@ pub fn reader_documents() -> Vec<Document> {
         BROKEN_PARTS_XLSX,
         COLUMN_DEFINITIONS_XLSX,
         RANGE_BUDGET_XLSX,
+        FORMULAS_XLSX,
+        FORMULAS_DATES_XLSX,
+        FORMULAS_MACRO_XLSX,
+        FORMULAS_EXTERNAL_XLSX,
+        FORMULAS_HIDDEN_XLSX,
+        FORMULAS_TABLES_XLSX,
+        FORMULAS_DERIVED_XLSX,
+        FORMULAS_FAMILIES_XLSX,
+        FORMULAS_ARRAYS_XLSX,
+        FORMULAS_WITNESSES_XLSX,
+        FORMULAS_BOUNDS_XLSX,
+        ESCAPES_XLSX,
         RICH_PPTX,
         DIAGRAM_MEDIA_PPTX,
         MANY_PICTURES_PPTX,
@@ -2377,6 +2488,7 @@ pub fn writer_documents() -> Vec<Document> {
         FILL_NUMBERED_XLSX,
         FILL_TOP_ROW_XLSX,
         FILL_NUMBER_XLSX,
+        FILL_FORMULA_XLSX,
         FILL_MACRO_XLSX,
         FILL_MACRO_PLAIN_XLSX,
         FILL_SIGNED_XLSX,

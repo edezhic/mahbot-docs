@@ -24,6 +24,7 @@ pub mod coverage;
 pub mod documents;
 pub mod docx_fixture;
 pub mod font;
+pub mod formulas;
 pub mod layout;
 pub mod legacy_formats;
 pub mod marks;
@@ -53,6 +54,125 @@ pub fn part(path: &std::path::Path, name: &str) -> String {
         .find(|(part, _)| part == name)
         .expect("the package holds the part");
     String::from_utf8_lossy(content).into_owned()
+}
+
+/// One value a formula cell computed, in the shape a comparison outside the crate reads.
+#[derive(Clone, Debug, PartialEq)]
+pub enum FormulaValue {
+    Number(f64),
+    Text(String),
+    Bool(bool),
+    /// The error's literal, as Excel prints it.
+    Error(String),
+    Empty,
+}
+
+/// One cell the engine's formula evaluation answered, with the reason it could not when it could
+/// not. This is the channel the outside comparison reads the engine's own values through: the
+/// reading and the page state a formatted display, and a comparison of values must not be a
+/// comparison of displays.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FormulaCell {
+    /// The sheet's name as the workbook states it.
+    pub sheet: String,
+    /// The cell's 1-based column.
+    pub column: u32,
+    /// The cell's 1-based row.
+    pub row: u32,
+    /// The value the engine computed, or `None` when it could not.
+    pub value: Option<FormulaValue>,
+    /// The vocabulary's sentence for why the engine could not compute a value.
+    pub uncomputed: Option<String>,
+    /// Whether the computation put this cell's value here rather than the file stating it: a cell an
+    /// array's result fills, or a what-if data table's body cell.
+    pub spill: bool,
+    /// Whether this cell is a what-if data table's own cell — its anchor or one of its body cells —
+    /// whose value the table derived rather than the file stating it. A table's body cell is
+    /// derived like a spill target but is not one, so the two are stated apart.
+    pub data_table: bool,
+}
+
+/// Every cell a workbook's formula evaluation answered, in workbook order, by sheet and address.
+///
+/// A document that is not a readable workbook answers nothing; the caller's own check is what says
+/// so. The moment and seed are the ones a volatile formula would read.
+#[must_use]
+pub fn formula_cells(path: &std::path::Path, input: &crate::FormulaInput) -> Vec<FormulaCell> {
+    let Ok(bytes) = std::fs::read(path) else {
+        return Vec::new();
+    };
+    let Ok(mut archive) = zip::ZipArchive::new(std::io::Cursor::new(bytes)) else {
+        return Vec::new();
+    };
+    let computed = crate::formula::compute(&mut crate::formula::ZipPackage(&mut archive), input);
+    let mut cells = Vec::new();
+    for sheet in &computed.sheets {
+        let mut keys: Vec<(u32, u32)> = sheet.cells.keys().copied().collect();
+        keys.sort_unstable();
+        for key in keys {
+            let Some(cell) = sheet.cells.get(&key) else {
+                continue;
+            };
+            // A cell the engine computed answers the element it shows — the anchor of an array its
+            // own element, not the array — a cell it holds as no formula answers the value the file
+            // states, and a formula it could not compute answers nothing.
+            let value = match (&cell.value, cell.formula.is_some()) {
+                (Some(value), _) => Some(formula_value(crate::formula::Spill::shown(
+                    sheet.spill(key.0, key.1),
+                    value,
+                ))),
+                (None, false) => cell.stated.as_ref().map(formula_value),
+                (None, true) => None,
+            };
+            cells.push(FormulaCell {
+                sheet: sheet.name.clone(),
+                column: key.0,
+                row: key.1,
+                value,
+                uncomputed: cell.uncomputed.as_ref().map(|reason| reason.sentence()),
+                spill: cell.spill,
+                data_table: cell.data_table,
+            });
+        }
+    }
+    cells
+}
+
+/// One computed value in the shape the comparison outside the crate reads. Its caller picks the
+/// element the cell shows ([`crate::formula::Spill::shown`]); the array that still reaches here is a
+/// single-cell result, whose one element is the one the cell shows.
+fn formula_value(value: &crate::formula::Value) -> FormulaValue {
+    match value {
+        crate::formula::Value::Empty => FormulaValue::Empty,
+        crate::formula::Value::Number(number) => FormulaValue::Number(*number),
+        crate::formula::Value::Text(text) => FormulaValue::Text(text.clone()),
+        crate::formula::Value::Bool(flag) => FormulaValue::Bool(*flag),
+        crate::formula::Value::Error(error) => FormulaValue::Error(error.literal().to_owned()),
+        crate::formula::Value::Array(_) => formula_value(value.scalar()),
+    }
+}
+
+/// A column's index, counted from zero, from the letters a cell address spells it with — the
+/// crate's own rule ([`crate::support::column_index`]), so a comparison outside the crate reads an
+/// address the way the engine does.
+#[must_use]
+pub fn column_index(letters: &str) -> Option<u32> {
+    crate::support::column_index(letters)
+}
+
+/// A column's letters from its index, counted from zero — the crate's own rule
+/// ([`crate::support::column_letters`]), the other half of [`column_index`].
+#[must_use]
+pub fn column_letters(index: usize) -> String {
+    crate::support::column_letters(index)
+}
+
+/// Whether two numbers are the same value to Excel: the engine's own fifteen-significant-digit rule
+/// ([`crate::number::same`]), so a comparison outside the crate holds a number to the same rule the
+/// engine's arithmetic does.
+#[must_use]
+pub fn same_number(one: f64, other: f64) -> bool {
+    crate::number::same(one, other)
 }
 
 /// One generated input document: a name and the code that builds its bytes.
@@ -183,5 +303,33 @@ fn docx_request(values: serde_json::Map<String, serde_json::Value>) -> crate::op
             directory: std::env::temp_dir(),
             base_name: "fixture".to_string(),
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The channel the outside comparison reads answers the element a cell shows, as the reading,
+    /// the page and the writer do: a cell of an array whose rectangle starts before its anchor
+    /// answers its own element, and a formula reading the rectangle sums those same elements.
+    #[test]
+    fn a_cell_of_an_array_answers_the_element_it_shows() {
+        let directory = tempfile::TempDir::new().expect("a temporary directory");
+        let path = directory.path().join("array.xlsx");
+        std::fs::write(&path, build::xlsx_array_anchored_inside_its_rectangle())
+            .expect("the workbook is written");
+        let cells = formula_cells(&path, &crate::FormulaInput::default());
+        let value = |column, row| {
+            cells
+                .iter()
+                .find(|cell| (cell.column, cell.row) == (column, row))
+                .and_then(|cell| cell.value.clone())
+        };
+        assert_eq!(value(1, 1), Some(FormulaValue::Number(1.0)));
+        assert_eq!(value(2, 1), Some(FormulaValue::Number(2.0)));
+        assert_eq!(value(1, 2), Some(FormulaValue::Number(3.0)));
+        assert_eq!(value(2, 2), Some(FormulaValue::Number(4.0)));
+        assert_eq!(value(4, 1), Some(FormulaValue::Number(10.0)));
     }
 }

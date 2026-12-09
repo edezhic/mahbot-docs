@@ -6,6 +6,13 @@
 //! reads it from there. What the scan sees and what it cannot see are recorded once, in
 //! `VOCABULARY.md`.
 //!
+//! The formula library's function files (`src/formula/functions/`) state Excel's own function
+//! semantics — an argument position, a radix, a calendar constant — not a bound this engine
+//! enforces, so the whole vocabulary's numbers are not scanned there. The engine's own `formula_*`
+//! bounds are still scanned in that directory, so a bound hard-coded in the largest part of the
+//! formula half is not invisible to the invariant; the evaluator and parser that read the `engine`
+//! section are scanned like any other source.
+//!
 //! A word or a number that the reader needs as *format knowledge* — a PDF field kind, an Info
 //! dictionary key, a Word part name, a BIFF format code, Excel's last column — is not a
 //! restatement of a mark or a bound. Those are named one by one in [`FORMAT_NAMES`] and
@@ -43,9 +50,15 @@ fn root() -> &'static Path {
 /// vocabulary.
 fn sources() -> Vec<PathBuf> {
     let corpus = root().join("src").join("test_support");
+    // The function library states Excel's own function semantics: an argument position, a radix,
+    // the year `YEARFRAC` counts from. Those numbers are the format's knowledge, not a bound this
+    // engine enforces, so the whole vocabulary is not scanned there; the engine's own `formula_*`
+    // bounds are scanned by their own check, and the evaluator and parser that read the `engine`
+    // section are scanned like any other source.
+    let functions = root().join("src").join("formula").join("functions");
     common::rust_files(&root().join("src"))
         .into_iter()
-        .filter(|path| !path.starts_with(&corpus))
+        .filter(|path| !path.starts_with(&corpus) && !path.starts_with(&functions))
         .collect()
 }
 
@@ -251,6 +264,78 @@ const FORMAT_NAMES: &[(&str, &[(&str, &str)])] = &[
             "row",
             "the `<row>` element's local name, format knowledge rather than a printed word",
         )],
+    ),
+    (
+        "src/formula/book.rs",
+        &[(
+            "row",
+            "the `<row>` element's local name, format knowledge rather than a printed word",
+        )],
+    ),
+    (
+        "src/formula/lexer.rs",
+        &[
+            (
+                "TRUE",
+                "the formula grammar's logical literal, format knowledge rather than a printed word",
+            ),
+            (
+                "FALSE",
+                "the formula grammar's logical literal, format knowledge rather than a printed word",
+            ),
+        ],
+    ),
+    (
+        "src/formula/eval.rs",
+        &[
+            (
+                "TRUE",
+                "the word a text is read as a logical value with, format knowledge rather than a printed word",
+            ),
+            (
+                "FALSE",
+                "the word a text is read as a logical value with, format knowledge rather than a printed word",
+            ),
+        ],
+    ),
+    (
+        "src/formula/criteria.rs",
+        &[
+            (
+                "TRUE",
+                "the word a criterion states a logical value with, format knowledge rather than a printed word",
+            ),
+            (
+                "FALSE",
+                "the word a criterion states a logical value with, format knowledge rather than a printed word",
+            ),
+        ],
+    ),
+    (
+        "src/formula/functions/mod.rs",
+        &[
+            (
+                "TRUE",
+                "the `TRUE()` function's name, format knowledge rather than a printed word",
+            ),
+            (
+                "FALSE",
+                "the `FALSE()` function's name, format knowledge rather than a printed word",
+            ),
+        ],
+    ),
+    (
+        "src/formula/manifest.rs",
+        &[
+            (
+                "TRUE",
+                "the `TRUE()` function's name, format knowledge rather than a printed word",
+            ),
+            (
+                "FALSE",
+                "the `FALSE()` function's name, format knowledge rather than a printed word",
+            ),
+        ],
     ),
     (
         "src/render/docx.rs",
@@ -672,6 +757,35 @@ struct Exemption {
 /// crate's own halves enforce is read from the vocabulary is
 /// [`every_bound_the_crate_enforces_is_read_from_the_vocabulary`].
 const EXEMPTIONS: &[Exemption] = &[
+    // ── a format's own encoding range ───────────────────────────────────────────────────────────
+    Exemption {
+        file: "src/font/cff.rs",
+        value: 32767.0,
+        count: 1,
+        quantity: "the largest integer a CFF DICT operand states as a 16-bit value",
+        reason: "the encoding bound of the format's own operand type, not a bound this engine \
+                 enforces; it collides with the longest text a cell may hold only as a number",
+    },
+    // ── a function's own argument limit ─────────────────────────────────────────────────────────
+    Exemption {
+        file: "src/formula/functions/maths.rs",
+        value: 255.0,
+        count: 1,
+        quantity: "the zeroes `BASE` pads its answer to, which Excel caps at 255",
+        reason: "Excel's own limit on `BASE`'s third argument, not a bound this engine enforces: a \
+                 longer one is `#NUM!` there and here, and the text a cell may hold is \
+                 `formula_text_output_max`, which every text path reads",
+    },
+    // ── Excel's own iteration defaults ──────────────────────────────────────────────────────────
+    Exemption {
+        file: "src/formula/book.rs",
+        value: 100.0,
+        count: 1,
+        quantity: "the passes a workbook that states no iteration count asks for",
+        reason: "Excel's own default for a workbook that turns iteration on and states no count, \
+                 not a bound this engine enforces: the engine's own pass cap is \
+                 `formula_iterations_max`, which the same file reads",
+    },
     // ── the engine's own placement for a placeholder no part frames ─────────────────────────────
     Exemption {
         file: "src/deck.rs",
@@ -686,7 +800,7 @@ const EXEMPTIONS: &[Exemption] = &[
         file: "src/writing/docx/create/link.rs",
         value: 255.0,
         count: 1,
-        quantity: "a hyperlink fragment's length in bytes",
+        quantity: "a hyperlink fragment's bytes, which Word caps",
         reason: "the longest fragment the reference writes as a hyperlink's own anchor: Word's own limit, \
          not a bound this engine enforces",
     },
@@ -1619,7 +1733,7 @@ const EXEMPTIONS: &[Exemption] = &[
         reason: "Word's nine outline and heading levels",
     },
     Exemption {
-        file: "src/reading/ooxml/numfmt.rs",
+        file: "src/numfmt.rs",
         value: 3.0,
         count: 12,
         quantity: "",
@@ -1627,56 +1741,56 @@ const EXEMPTIONS: &[Exemption] = &[
          month shift, and the run of three a stated date's year or month name is written at",
     },
     Exemption {
-        file: "src/reading/ooxml/numfmt.rs",
+        file: "src/numfmt.rs",
         value: 4.0,
         count: 4,
         quantity: "",
         reason: "BIFF built-in format code 4, the condition arm it shares with code 3 and the leap-year divisor",
     },
     Exemption {
-        file: "src/reading/ooxml/numfmt.rs",
+        file: "src/numfmt.rs",
         value: 6.0,
         count: 2,
         quantity: "",
         reason: "BIFF built-in format code 6 and the six comparison operators (`CONDITIONS`)",
     },
     Exemption {
-        file: "src/reading/ooxml/numfmt.rs",
+        file: "src/numfmt.rs",
         value: 8.0,
         count: 1,
         quantity: "",
         reason: "BIFF built-in format code 8",
     },
     Exemption {
-        file: "src/reading/ooxml/numfmt.rs",
+        file: "src/numfmt.rs",
         value: 9.0,
         count: 3,
         quantity: "",
         reason: "BIFF built-in format code 9 and the civil-date month shift",
     },
     Exemption {
-        file: "src/reading/ooxml/numfmt.rs",
+        file: "src/numfmt.rs",
         value: 10.0,
         count: 4,
         quantity: "",
         reason: "BIFF built-in format code 10, the decimal base in `checked_mul(10)` and the month phase",
     },
     Exemption {
-        file: "src/reading/ooxml/numfmt.rs",
+        file: "src/numfmt.rs",
         value: 16.0,
         count: 1,
         quantity: "",
         reason: "BIFF built-in format code 16 (`d-mmm`)",
     },
     Exemption {
-        file: "src/reading/ooxml/numfmt.rs",
+        file: "src/numfmt.rs",
         value: 30.0,
         count: 1,
         quantity: "",
         reason: "the decimal digits before a display is declined (`MAX_SCALED`)",
     },
     Exemption {
-        file: "src/reading/ooxml/numfmt.rs",
+        file: "src/numfmt.rs",
         value: 100.0,
         count: 5,
         quantity: "",
@@ -1684,25 +1798,26 @@ const EXEMPTIONS: &[Exemption] = &[
          stated date's `yy` run names",
     },
     Exemption {
-        file: "src/reading/ooxml/numfmt.rs",
+        file: "src/numfmt.rs",
         value: 1000.0,
         count: 2,
         quantity: "",
         reason: "a number format's thousands scaling",
     },
     Exemption {
-        file: "src/reading/ooxml/xlsx.rs",
-        value: 16_384.0,
-        count: 1,
-        quantity: "",
-        reason: "Excel's last column (XFD), the grid limit a `<col>` range is clamped to",
-    },
-    Exemption {
         file: "src/support.rs",
         value: 4.0,
         count: 2,
         quantity: "",
-        reason: "the four spare bytes `one_line` reserves and the buffer `decode_html_entities` encodes a character into",
+        reason: "the buffer `decode_html_entities` encodes a character into, and the four hex digits \
+         of an `_xHHHH_` escape",
+    },
+    Exemption {
+        file: "src/support.rs",
+        value: 16.0,
+        count: 1,
+        quantity: "",
+        reason: "the radix an `_xHHHH_` escape's four digits are read in",
     },
     Exemption {
         file: "src/vocabulary.rs",
@@ -1742,7 +1857,7 @@ const EXEMPTIONS: &[Exemption] = &[
     Exemption {
         file: "src/writing/xlsx/shift.rs",
         value: 3.0,
-        count: 7,
+        count: 6,
         quantity: "",
         reason: "a regular-expression capture-group index (the third group), not a bound",
     },
@@ -1844,11 +1959,18 @@ const EXEMPTIONS: &[Exemption] = &[
         reason: "the four bytes of an RGBA pixel, in a page's own raster and in each picture it embeds",
     },
     Exemption {
-        file: "src/render/xlsx.rs",
+        file: "src/support.rs",
         value: 16_384.0,
         count: 1,
         quantity: "",
-        reason: "Excel's own last column, the grid the part was written for",
+        reason: "Excel's last column (XFD), the grid every address the engine reads is held inside",
+    },
+    Exemption {
+        file: "src/support.rs",
+        value: 1_048_576.0,
+        count: 1,
+        quantity: "",
+        reason: "Excel's last row, the grid every address the engine reads is held inside",
     },
     Exemption {
         file: "src/render/xlsx.rs",
@@ -1916,6 +2038,22 @@ const EXEMPTIONS: &[Exemption] = &[
     },
     // ── the names a PDF's own dictionaries state ─────────────────────────────────────────────────
     Exemption {
+        file: "src/number.rs",
+        value: 4.0,
+        count: 1,
+        quantity: "",
+        reason: "the exponent below which the General format prints a value positionally, which is \
+         the display's own rule and not a bound this engine enforces",
+    },
+    Exemption {
+        file: "src/writing/pdf/scan.rs",
+        value: 8192.0,
+        count: 1,
+        quantity: "",
+        reason: "the bytes one pass of a stream's inflation reads at a time, a buffer size and not a \
+         bound this engine enforces",
+    },
+    Exemption {
         file: "src/font/pdf/names.rs",
         value: 3.0,
         count: 2,
@@ -1929,6 +2067,43 @@ const EXEMPTIONS: &[Exemption] = &[
         count: 1,
         quantity: "the base an escaped name's digits are read in",
         reason: "hexadecimal is the base a `#`-escape states, not a bound this engine enforces",
+    },
+    // ── the formula engine's own calendar, codes and argument positions ─────────────────────────
+    Exemption {
+        file: "src/formula/eval.rs",
+        value: 30.0,
+        count: 1,
+        quantity: "the bits splitmix64's first mixer shifts by",
+        reason: "a generator's own mixing constant, not a bound this engine enforces",
+    },
+    Exemption {
+        file: "src/formula/functions/engineering.rs",
+        value: 8.0,
+        count: 6,
+        quantity: "the radix of an octal numeral",
+        reason: "`OCT2*` and `*2OCT` read and write base 8, which is the function's own semantics, \
+                 not a bound this engine enforces",
+    },
+    Exemption {
+        file: "src/formula/functions/logic.rs",
+        value: 8.0,
+        count: 1,
+        quantity: "the code `ERROR.TYPE` answers `#GETTING_DATA` with",
+        reason: "Excel's own error code, not a bound this engine enforces",
+    },
+    Exemption {
+        file: "src/formula/functions/maths.rs",
+        value: 8.0,
+        count: 1,
+        quantity: "the index `AGGREGATE` reads as `STDEV.P`",
+        reason: "a function's own argument value, not a bound this engine enforces",
+    },
+    Exemption {
+        file: "src/formula/functions/dates.rs",
+        value: 8.0,
+        count: 1,
+        quantity: "the month August, which has thirty-one days",
+        reason: "a month's number and its length, not a bound this engine enforces",
     },
 ];
 
@@ -2296,6 +2471,34 @@ fn no_limit_or_mark_is_restated_outside_the_vocabulary() {
     assert!(
         found.is_empty(),
         "a limit or a mark is restated outside vocabulary.json:\n{}",
+        found.join("\n")
+    );
+}
+
+#[test]
+fn no_formula_bound_is_restated_in_the_function_library() {
+    // The function library states Excel's own semantics — an argument position, a radix, a calendar
+    // constant — so the whole vocabulary's numbers are not scanned there. The engine's own formula
+    // bounds are, because a bound hard-coded in the largest part of the formula half would
+    // otherwise be invisible to this check.
+    let json = document_engine::vocabulary::json();
+    let bounds: Vec<f64> = entries("engine")
+        .into_iter()
+        .filter(|name| name.starts_with("formula_"))
+        .filter_map(|name| json["engine"][&name].as_f64())
+        .collect();
+    assert!(!bounds.is_empty(), "the engine states its formula bounds");
+    let mut found = Vec::new();
+    for path in common::rust_files(&root().join("src").join("formula").join("functions")) {
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()));
+        for finding in scan(&text, &bounds, &exemptions_for(&path), &[]) {
+            found.push(format!("{}:{finding}", path.display()));
+        }
+    }
+    assert!(
+        found.is_empty(),
+        "a formula bound is restated in the function library:\n{}",
         found.join("\n")
     );
 }
@@ -2720,11 +2923,19 @@ fn entries(section: &str) -> Vec<String> {
 fn half_sources() -> Vec<(Producer, String)> {
     let mut halves = Vec::new();
     for (half, directories) in [
-        (Producer::Reading, &["reading"][..]),
-        (Producer::Writing, &["writing"][..]),
+        // The formula engine is shared by all three halves — reading, writing and rendering each
+        // run it — so its sources count as each half's own, and a formula bound's `enforced`
+        // entry naming all three is checked against the module that reads it. The number-format
+        // module is shared the same way, by the two halves that show a cell's number: the reading
+        // that prints it and the rendering that draws it.
+        (Producer::Reading, &["reading", "formula", "numfmt"][..]),
+        (Producer::Writing, &["writing", "formula"][..]),
         // The rendering half draws with the font layer, and the layer states the bounds a face is
         // parsed under, so its sources are the rendering half's own.
-        (Producer::Rendering, &["render", "font"][..]),
+        (
+            Producer::Rendering,
+            &["render", "font", "formula", "numfmt"][..],
+        ),
     ] {
         let mut own: Vec<PathBuf> = sources()
             .into_iter()

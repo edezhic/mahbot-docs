@@ -72,6 +72,23 @@ pub const ARGUMENTS: &[&str] = &[
     "--nofirststartwizard",
 ];
 
+/// What the record names for the reference's recalculation mode: `always`, `never` or `prompt`.
+///
+/// LibreOffice's default for OOXML is never to recalculate on load, so a cell the reference exported
+/// would be the value the file happened to cache rather than the one its formula computes — a
+/// comparison against the engine's own computation would then be vacuous. The profile therefore
+/// tells the reference to always recalculate both load modes — the OOXML one for the workbooks this
+/// record covers, and the ODF one so a document of either format is treated the same. The mode is
+/// what LibreOffice is told (`RECALCULATION_MODE`); this string is what the record names, derived
+/// from that mode so the two cannot drift. The value is part of the record's identity
+/// ([`crate::oracle::record::Invocation::recalculation`]), because a record made under another mode
+/// states another set of values.
+pub const RECALCULATION: &str = match RECALCULATION_MODE {
+    0 => "always",
+    1 => "never",
+    _ => "prompt",
+};
+
 /// The reference this machine has.
 pub struct Reference {
     /// The program's name.
@@ -277,15 +294,40 @@ impl Converter {
     /// The input cannot be read, the conversion timed out, failed or produced nothing, or the
     /// reference modified the document it was given.
     pub fn convert(&self, input: &Path, out_dir: &Path) -> Result<Vec<u8>, String> {
-        directory(out_dir)?;
         let format = format_of(input)?;
+        self.convert_to(input, out_dir, format.filter(), "pdf")
+    }
+
+    /// Convert one document with `filter` and answer with the produced `extension`'s bytes.
+    ///
+    /// This is the generic conversion: [`Self::convert`] is the PDF one every family's page record
+    /// rests on, and a workbook is converted a second time with its own filter to read the values the
+    /// reference computed ([`crate::oracle::workbook`]). The produced file is the input's stem plus
+    /// `.` and `extension`, in a directory of its own: an older document with the same name must
+    /// never be mistaken for this run's output.
+    ///
+    /// The input's digest is taken before and after the conversion, and a conversion that changed
+    /// the document it was given is refused, whatever the filter.
+    ///
+    /// # Errors
+    ///
+    /// The input cannot be read, the conversion timed out, failed or produced nothing, or the
+    /// reference modified the document it was given.
+    pub fn convert_to(
+        &self,
+        input: &Path,
+        out_dir: &Path,
+        filter: &str,
+        extension: &str,
+    ) -> Result<Vec<u8>, String> {
+        directory(out_dir)?;
         let stem = input.file_stem().ok_or_else(|| {
             format!(
                 "{} states no file name, so no produced document can be named after it",
                 input.display()
             )
         })?;
-        let produced = out_dir.join(format!("{}.pdf", stem.to_string_lossy()));
+        let produced = out_dir.join(format!("{}.{extension}", stem.to_string_lossy()));
         if produced.exists() {
             return Err(format!(
                 "{} already holds a document this run did not produce; a conversion needs a directory of its own",
@@ -300,7 +342,7 @@ impl Converter {
         command.arg(format!("-env:UserInstallation={}", file_url(&self.profile)));
         command
             .arg("--convert-to")
-            .arg(format!("pdf:{}", format.filter()));
+            .arg(format!("{extension}:{filter}"));
         command.arg("--outdir").arg(out_dir).arg(input);
         command.env("FONTCONFIG_FILE", &self.fonts);
         command.env("XDG_CACHE_HOME", &self.cache);
@@ -379,14 +421,27 @@ fn format_of(input: &Path) -> Result<Format, String> {
 }
 
 /// The profile's locale pin, written before the reference's first run.
+///
+/// Two settings: the locale, which decides number and date spellings and a workbook's default paper,
+/// and the workbook load mode, which decides whether a formula's value is recomputed on open
+/// ([`RECALCULATION`]). Both are written before the first run, because a profile the reference has
+/// already decided for itself is not the profile a record means.
 fn locale_pin() -> String {
     format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
          <oor:items xmlns:oor=\"http://openoffice.org/2001/registry\" xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\">\n\
          <item oor:path=\"/org.openoffice.Setup/L10N\"><prop oor:name=\"ooSetupSystemLocale\" oor:op=\"fuse\"><value>{LOCALE}</value></prop></item>\n\
+         <item oor:path=\"/org.openoffice.Office.Calc/Formula/Load\"><prop oor:name=\"OOXMLRecalcMode\" oor:op=\"fuse\"><value>{RECALCULATION_MODE}</value></prop></item>\n\
+         <item oor:path=\"/org.openoffice.Office.Calc/Formula/Load\"><prop oor:name=\"ODFRecalcMode\" oor:op=\"fuse\"><value>{RECALCULATION_MODE}</value></prop></item>\n\
          </oor:items>\n"
     )
 }
+
+/// The load mode the profile tells LibreOffice: `0` is "always recalculate", `1` "never" and `2`
+/// "prompt".
+///
+/// This is what LibreOffice is told; [`RECALCULATION`] is the word the record names for it.
+const RECALCULATION_MODE: u8 = 0;
 
 /// Create `path` and every directory above it.
 fn directory(path: &Path) -> Result<(), String> {
@@ -920,6 +975,14 @@ mod tests {
         assert!(
             pin.contains("ooSetupSystemLocale"),
             "the pin states no locale setting: {pin}"
+        );
+        assert!(
+            pin.contains("OOXMLRecalcMode\" oor:op=\"fuse\"><value>0</value>"),
+            "the pin does not force a workbook to be recalculated: {pin}"
+        );
+        assert!(
+            pin.contains("ODFRecalcMode\" oor:op=\"fuse\"><value>0</value>"),
+            "the pin does not force an ODF workbook to be recalculated: {pin}"
         );
         assert_eq!(std::fs::read_to_string(&converter.fonts).unwrap(), config);
     }

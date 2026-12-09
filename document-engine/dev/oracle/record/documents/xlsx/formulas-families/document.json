@@ -1,0 +1,1058 @@
+{
+  "id": "xlsx/formulas-families",
+  "format": "xlsx",
+  "direct": true,
+  "chain": [],
+  "source": {
+    "digest": "sha256-9dfb9b2f0ad2e5168315e0427399bc42598309c52042df4028c18f299fb61752",
+    "metadata_excluded": [
+      "the two dcterms dates in docProps/core.xml, which the writer stamps with the time it wrote the file"
+    ]
+  },
+  "produced": {
+    "filter": "calc_pdf_Export",
+    "metadata_excluded": [
+      "the document dates and the trailer's identifier, which the reference stamps with the time it ran",
+      "the document checksum the reference writes into the trailer, which covers those stamps",
+      "the whole XMP packet, which carries the reference's own dates and document identifiers and is replaced by a placeholder rather than read",
+      "the six-letter tag the reference puts in front of every font subset's name",
+      "the reference's own encoding of a face — the subset it splits the face into, the program, the widths and the character map of that subset — which the reference chooses differently from one run to the next; what a page drew in is recorded by the face's name and the face file's digest instead"
+    ],
+    "digest": "sha256-e9aa48f42dfcb48346694615897ad7124a96042dc62fb4bb9e19611493507527"
+  },
+  "pages": {
+    "blank": [],
+    "pages": [
+      {
+        "page": 1,
+        "width_pt": 612.0,
+        "height_pt": 792.0,
+        "faces": [
+          "Carlito"
+        ],
+        "lines": [
+          {
+            "text": "Family Formula More Array #NAME?",
+            "x_pt": 54.822,
+            "y_pt": 80.816,
+            "size_pt": 10.998
+          },
+          {
+            "text": "Maths 1024 2 1",
+            "x_pt": 54.822,
+            "y_pt": 94.592,
+            "size_pt": 10.998
+          },
+          {
+            "text": "Trigonome 1 0 2",
+            "x_pt": 54.822,
+            "y_pt": 108.369,
+            "size_pt": 10.998
+          },
+          {
+            "text": "Statistics 1.118034 10",
+            "x_pt": 54.822,
+            "y_pt": 122.145,
+            "size_pt": 10.998
+          },
+          {
+            "text": "Text 1,234.50 1 3",
+            "x_pt": 54.822,
+            "y_pt": 135.921,
+            "size_pt": 10.998
+          },
+          {
+            "text": "Dates ### 3 4",
+            "x_pt": 54.822,
+            "y_pt": 149.698,
+            "size_pt": 10.998
+          },
+          {
+            "text": "Logic small 1",
+            "x_pt": 54.822,
+            "y_pt": 163.474,
+            "size_pt": 10.998
+          },
+          {
+            "text": "Informatio TRUE 2 $A$1",
+            "x_pt": 54.822,
+            "y_pt": 177.25,
+            "size_pt": 10.998
+          },
+          {
+            "text": "Lookup 20 4 $A$2",
+            "x_pt": 54.822,
+            "y_pt": 191.027,
+            "size_pt": 10.998
+          },
+          {
+            "text": "Financial $188.71 6",
+            "x_pt": 54.822,
+            "y_pt": 204.803,
+            "size_pt": 10.998
+          },
+          {
+            "text": "EngineerinFF 12 1",
+            "x_pt": 54.822,
+            "y_pt": 218.58,
+            "size_pt": 10.998
+          },
+          {
+            "text": "Database 55 0 2",
+            "x_pt": 54.822,
+            "y_pt": 232.356,
+            "size_pt": 10.998
+          },
+          {
+            "text": "Rounding 1.01 0 3",
+            "x_pt": 54.822,
+            "y_pt": 246.132,
+            "size_pt": 10.998
+          },
+          {
+            "text": "Rounding ( 1.01 8 4",
+            "x_pt": 54.822,
+            "y_pt": 259.909,
+            "size_pt": 10.998
+          },
+          {
+            "text": "Array crite 5 6.5",
+            "x_pt": 54.822,
+            "y_pt": 273.685,
+            "size_pt": 10.998
+          },
+          {
+            "text": "Array rank 7 5",
+            "x_pt": 54.822,
+            "y_pt": 287.461,
+            "size_pt": 10.998
+          },
+          {
+            "text": "Array inde 3 3",
+            "x_pt": 54.822,
+            "y_pt": 301.238,
+            "size_pt": 10.998
+          },
+          {
+            "text": "Array look 30 30",
+            "x_pt": 54.822,
+            "y_pt": 315.014,
+            "size_pt": 10.998
+          },
+          {
+            "text": "Row of a r 10 6",
+            "x_pt": 54.822,
+            "y_pt": 328.791,
+            "size_pt": 10.998
+          },
+          {
+            "text": "Stacked ch 21 3",
+            "x_pt": 54.822,
+            "y_pt": 342.567,
+            "size_pt": 10.998
+          },
+          {
+            "text": "Array rows 33 110",
+            "x_pt": 54.822,
+            "y_pt": 356.343,
+            "size_pt": 10.998
+          },
+          {
+            "text": "Array colu 22 30",
+            "x_pt": 54.822,
+            "y_pt": 370.12,
+            "size_pt": 10.998
+          },
+          {
+            "text": "Array retu 22 21",
+            "x_pt": 54.822,
+            "y_pt": 383.896,
+            "size_pt": 10.998
+          },
+          {
+            "text": "Let binding #NAME? #NAME?",
+            "x_pt": 54.822,
+            "y_pt": 397.672,
+            "size_pt": 10.998
+          },
+          {
+            "text": "Let array #NAME? #NAME? #NAME?",
+            "x_pt": 54.822,
+            "y_pt": 411.449,
+            "size_pt": 10.998
+          },
+          {
+            "text": "Approxima 30 20 #NAME?",
+            "x_pt": 54.822,
+            "y_pt": 425.225,
+            "size_pt": 10.998
+          },
+          {
+            "text": "Approxima 3 2 #NAME?",
+            "x_pt": 54.822,
+            "y_pt": 439.002,
+            "size_pt": 10.998
+          },
+          {
+            "text": "Spill ancho #NAME? #NAME?",
+            "x_pt": 54.822,
+            "y_pt": 452.778,
+            "size_pt": 10.998
+          },
+          {
+            "text": "Ranges tha Err:502 #NAME?",
+            "x_pt": 54.822,
+            "y_pt": 466.554,
+            "size_pt": 10.998
+          },
+          {
+            "text": "Negative m -3 -3 -2",
+            "x_pt": 54.822,
+            "y_pt": 480.331,
+            "size_pt": 10.998
+          }
+        ],
+        "pictures": []
+      },
+      {
+        "page": 2,
+        "width_pt": 612.0,
+        "height_pt": 792.0,
+        "faces": [
+          "Carlito"
+        ],
+        "lines": [
+          {
+            "text": "1 10 1 Item Amount Amount",
+            "x_pt": 94.422,
+            "y_pt": 80.816,
+            "size_pt": 10.998
+          },
+          {
+            "text": "2 20 #DIV/0! alpha 10 >20",
+            "x_pt": 94.422,
+            "y_pt": 94.592,
+            "size_pt": 10.998
+          },
+          {
+            "text": "3 30 3 beta 25",
+            "x_pt": 94.422,
+            "y_pt": 108.369,
+            "size_pt": 10.998
+          },
+          {
+            "text": "4 40 gamma 30",
+            "x_pt": 94.422,
+            "y_pt": 122.145,
+            "size_pt": 10.998
+          }
+        ],
+        "pictures": []
+      }
+    ]
+  },
+  "cells": {
+    "recalculation": "always",
+    "sheets": [
+      {
+        "name": "Families",
+        "cells": [
+          {
+            "cell": "A1",
+            "value": {
+              "text": "Family"
+            }
+          },
+          {
+            "cell": "B1",
+            "value": {
+              "text": "Formula"
+            }
+          },
+          {
+            "cell": "C1",
+            "value": {
+              "text": "More"
+            }
+          },
+          {
+            "cell": "D1",
+            "value": {
+              "text": "Array"
+            }
+          },
+          {
+            "cell": "H1",
+            "value": {
+              "error": "#NAME?"
+            }
+          },
+          {
+            "cell": "A2",
+            "value": {
+              "text": "Maths"
+            }
+          },
+          {
+            "cell": "B2",
+            "value": {
+              "number": 1024.0
+            }
+          },
+          {
+            "cell": "C2",
+            "value": {
+              "number": 2.0
+            }
+          },
+          {
+            "cell": "D2",
+            "value": {
+              "number": 1.0
+            }
+          },
+          {
+            "cell": "A3",
+            "value": {
+              "text": "Trigonometry"
+            }
+          },
+          {
+            "cell": "B3",
+            "value": {
+              "number": 1.0
+            }
+          },
+          {
+            "cell": "C3",
+            "value": {
+              "number": 0.0
+            }
+          },
+          {
+            "cell": "D3",
+            "value": {
+              "number": 2.0
+            }
+          },
+          {
+            "cell": "A4",
+            "value": {
+              "text": "Statistics"
+            }
+          },
+          {
+            "cell": "B4",
+            "value": {
+              "number": 1.1180339887499
+            }
+          },
+          {
+            "cell": "C4",
+            "value": {
+              "number": 10.0
+            }
+          },
+          {
+            "cell": "A5",
+            "value": {
+              "text": "Text"
+            }
+          },
+          {
+            "cell": "B5",
+            "value": {
+              "text": "1,234.50"
+            }
+          },
+          {
+            "cell": "C5",
+            "value": {
+              "number": 1.0
+            }
+          },
+          {
+            "cell": "D5",
+            "value": {
+              "number": 3.0
+            }
+          },
+          {
+            "cell": "A6",
+            "value": {
+              "text": "Dates"
+            }
+          },
+          {
+            "cell": "B6",
+            "value": {
+              "number": 45351.0
+            }
+          },
+          {
+            "cell": "C6",
+            "value": {
+              "number": 3.0
+            }
+          },
+          {
+            "cell": "D6",
+            "value": {
+              "number": 4.0
+            }
+          },
+          {
+            "cell": "A7",
+            "value": {
+              "text": "Logic"
+            }
+          },
+          {
+            "cell": "B7",
+            "value": {
+              "text": "small"
+            }
+          },
+          {
+            "cell": "C7",
+            "value": {
+              "number": 1.0
+            }
+          },
+          {
+            "cell": "A8",
+            "value": {
+              "text": "Information"
+            }
+          },
+          {
+            "cell": "B8",
+            "value": {
+              "bool": true
+            }
+          },
+          {
+            "cell": "C8",
+            "value": {
+              "number": 2.0
+            }
+          },
+          {
+            "cell": "D8",
+            "value": {
+              "text": "$A$1"
+            }
+          },
+          {
+            "cell": "A9",
+            "value": {
+              "text": "Lookup"
+            }
+          },
+          {
+            "cell": "B9",
+            "value": {
+              "number": 20.0
+            }
+          },
+          {
+            "cell": "C9",
+            "value": {
+              "number": 4.0
+            }
+          },
+          {
+            "cell": "D9",
+            "value": {
+              "text": "$A$2"
+            }
+          },
+          {
+            "cell": "A10",
+            "value": {
+              "text": "Financial"
+            }
+          },
+          {
+            "cell": "B10",
+            "value": {
+              "number": 188.712336440109
+            }
+          },
+          {
+            "cell": "C10",
+            "value": {
+              "number": 6.0
+            }
+          },
+          {
+            "cell": "A11",
+            "value": {
+              "text": "Engineering"
+            }
+          },
+          {
+            "cell": "B11",
+            "value": {
+              "text": "FF"
+            }
+          },
+          {
+            "cell": "C11",
+            "value": {
+              "number": 12.0
+            }
+          },
+          {
+            "cell": "D11",
+            "value": {
+              "number": 1.0
+            }
+          },
+          {
+            "cell": "A12",
+            "value": {
+              "text": "Database"
+            }
+          },
+          {
+            "cell": "B12",
+            "value": {
+              "number": 55.0
+            }
+          },
+          {
+            "cell": "C12",
+            "value": {
+              "number": 0.0
+            }
+          },
+          {
+            "cell": "D12",
+            "value": {
+              "number": 2.0
+            }
+          },
+          {
+            "cell": "A13",
+            "value": {
+              "text": "Rounding"
+            }
+          },
+          {
+            "cell": "B13",
+            "value": {
+              "number": 1.01
+            }
+          },
+          {
+            "cell": "C13",
+            "value": {
+              "number": 0.0
+            }
+          },
+          {
+            "cell": "D13",
+            "value": {
+              "number": 3.0
+            }
+          },
+          {
+            "cell": "A14",
+            "value": {
+              "text": "Rounding (multiple)"
+            }
+          },
+          {
+            "cell": "B14",
+            "value": {
+              "number": 1.01
+            }
+          },
+          {
+            "cell": "C14",
+            "value": {
+              "number": 8.0
+            }
+          },
+          {
+            "cell": "D14",
+            "value": {
+              "number": 4.0
+            }
+          },
+          {
+            "cell": "A15",
+            "value": {
+              "text": "Array criteria"
+            }
+          },
+          {
+            "cell": "B15",
+            "value": {
+              "number": 5.0
+            }
+          },
+          {
+            "cell": "C15",
+            "value": {
+              "number": 6.5
+            }
+          },
+          {
+            "cell": "A16",
+            "value": {
+              "text": "Array rank"
+            }
+          },
+          {
+            "cell": "B16",
+            "value": {
+              "number": 7.0
+            }
+          },
+          {
+            "cell": "C16",
+            "value": {
+              "number": 5.0
+            }
+          },
+          {
+            "cell": "A17",
+            "value": {
+              "text": "Array index"
+            }
+          },
+          {
+            "cell": "B17",
+            "value": {
+              "number": 3.0
+            }
+          },
+          {
+            "cell": "C17",
+            "value": {
+              "number": 3.0
+            }
+          },
+          {
+            "cell": "A18",
+            "value": {
+              "text": "Array lookup"
+            }
+          },
+          {
+            "cell": "B18",
+            "value": {
+              "number": 30.0
+            }
+          },
+          {
+            "cell": "C18",
+            "value": {
+              "number": 30.0
+            }
+          },
+          {
+            "cell": "A19",
+            "value": {
+              "text": "Row of a range"
+            }
+          },
+          {
+            "cell": "B19",
+            "value": {
+              "number": 10.0
+            }
+          },
+          {
+            "cell": "C19",
+            "value": {
+              "number": 6.0
+            }
+          },
+          {
+            "cell": "A20",
+            "value": {
+              "text": "Stacked choice"
+            }
+          },
+          {
+            "cell": "B20",
+            "value": {
+              "number": 21.0
+            }
+          },
+          {
+            "cell": "C20",
+            "value": {
+              "number": 3.0
+            }
+          },
+          {
+            "cell": "A21",
+            "value": {
+              "text": "Array rows"
+            }
+          },
+          {
+            "cell": "B21",
+            "value": {
+              "number": 33.0
+            }
+          },
+          {
+            "cell": "C21",
+            "value": {
+              "number": 110.0
+            }
+          },
+          {
+            "cell": "A22",
+            "value": {
+              "text": "Array columns of a lookup"
+            }
+          },
+          {
+            "cell": "B22",
+            "value": {
+              "number": 22.0
+            }
+          },
+          {
+            "cell": "C22",
+            "value": {
+              "number": 30.0
+            }
+          },
+          {
+            "cell": "A23",
+            "value": {
+              "text": "Array return"
+            }
+          },
+          {
+            "cell": "B23",
+            "value": {
+              "number": 22.0
+            }
+          },
+          {
+            "cell": "C23",
+            "value": {
+              "number": 21.0
+            }
+          },
+          {
+            "cell": "A24",
+            "value": {
+              "text": "Let binding"
+            }
+          },
+          {
+            "cell": "B24",
+            "value": {
+              "error": "#NAME?"
+            }
+          },
+          {
+            "cell": "C24",
+            "value": {
+              "error": "#NAME?"
+            }
+          },
+          {
+            "cell": "A25",
+            "value": {
+              "text": "Let array"
+            }
+          },
+          {
+            "cell": "B25",
+            "value": {
+              "error": "#NAME?"
+            }
+          },
+          {
+            "cell": "C25",
+            "value": {
+              "error": "#NAME?"
+            }
+          },
+          {
+            "cell": "D25",
+            "value": {
+              "error": "#NAME?"
+            }
+          },
+          {
+            "cell": "A26",
+            "value": {
+              "text": "Approximate lookup"
+            }
+          },
+          {
+            "cell": "B26",
+            "value": {
+              "number": 30.0
+            }
+          },
+          {
+            "cell": "C26",
+            "value": {
+              "number": 20.0
+            }
+          },
+          {
+            "cell": "D26",
+            "value": {
+              "error": "#NAME?"
+            }
+          },
+          {
+            "cell": "A27",
+            "value": {
+              "text": "Approximate match"
+            }
+          },
+          {
+            "cell": "B27",
+            "value": {
+              "number": 3.0
+            }
+          },
+          {
+            "cell": "C27",
+            "value": {
+              "number": 2.0
+            }
+          },
+          {
+            "cell": "D27",
+            "value": {
+              "error": "#NAME?"
+            }
+          },
+          {
+            "cell": "A28",
+            "value": {
+              "text": "Spill anchor"
+            }
+          },
+          {
+            "cell": "B28",
+            "value": {
+              "error": "#NAME?"
+            }
+          },
+          {
+            "cell": "C28",
+            "value": {
+              "error": "#NAME?"
+            }
+          },
+          {
+            "cell": "A29",
+            "value": {
+              "text": "Ranges that do not line up"
+            }
+          },
+          {
+            "cell": "B29",
+            "value": {
+              "error": "#VALUE!"
+            }
+          },
+          {
+            "cell": "C29",
+            "value": {
+              "error": "#NAME?"
+            }
+          },
+          {
+            "cell": "A30",
+            "value": {
+              "text": "Negative multiple"
+            }
+          },
+          {
+            "cell": "B30",
+            "value": {
+              "number": -3.0
+            }
+          },
+          {
+            "cell": "C30",
+            "value": {
+              "number": -3.0
+            }
+          },
+          {
+            "cell": "D30",
+            "value": {
+              "number": -2.0
+            }
+          }
+        ]
+      },
+      {
+        "name": "Data",
+        "cells": [
+          {
+            "cell": "A1",
+            "value": {
+              "number": 1.0
+            }
+          },
+          {
+            "cell": "B1",
+            "value": {
+              "number": 10.0
+            }
+          },
+          {
+            "cell": "C1",
+            "value": {
+              "number": 1.0
+            }
+          },
+          {
+            "cell": "D1",
+            "value": {
+              "text": "Item"
+            }
+          },
+          {
+            "cell": "E1",
+            "value": {
+              "text": "Amount"
+            }
+          },
+          {
+            "cell": "G1",
+            "value": {
+              "text": "Amount"
+            }
+          },
+          {
+            "cell": "A2",
+            "value": {
+              "number": 2.0
+            }
+          },
+          {
+            "cell": "B2",
+            "value": {
+              "number": 20.0
+            }
+          },
+          {
+            "cell": "C2",
+            "value": {
+              "error": "#DIV/0!"
+            }
+          },
+          {
+            "cell": "D2",
+            "value": {
+              "text": "alpha"
+            }
+          },
+          {
+            "cell": "E2",
+            "value": {
+              "number": 10.0
+            }
+          },
+          {
+            "cell": "G2",
+            "value": {
+              "text": ">20"
+            }
+          },
+          {
+            "cell": "A3",
+            "value": {
+              "number": 3.0
+            }
+          },
+          {
+            "cell": "B3",
+            "value": {
+              "number": 30.0
+            }
+          },
+          {
+            "cell": "C3",
+            "value": {
+              "number": 3.0
+            }
+          },
+          {
+            "cell": "D3",
+            "value": {
+              "text": "beta"
+            }
+          },
+          {
+            "cell": "E3",
+            "value": {
+              "number": 25.0
+            }
+          },
+          {
+            "cell": "A4",
+            "value": {
+              "number": 4.0
+            }
+          },
+          {
+            "cell": "B4",
+            "value": {
+              "number": 40.0
+            }
+          },
+          {
+            "cell": "D4",
+            "value": {
+              "text": "gamma"
+            }
+          },
+          {
+            "cell": "E4",
+            "value": {
+              "number": 30.0
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "faces": {
+    "named": [
+      {
+        "face": "Calibri",
+        "source": "the workbook's font table",
+        "metric_substitute": "Carlito"
+      }
+    ],
+    "default": null,
+    "used": [
+      "Carlito"
+    ],
+    "metric_compatible": [
+      {
+        "face": "Carlito",
+        "substitutes": "Calibri"
+      }
+    ],
+    "not_metric_compatible": [],
+    "without_metric_substitute": []
+  },
+  "engine_computed": [],
+  "not_shown": [
+    "the layout of this workbook's pages: it states no column widths, row heights or margins, so each side lays its cells out on its own defaults and breaks the pages where its own metrics do; what this document is recorded for is the cell comparison, which reads every value it states",
+    "a formula's own text: the export shows the value the reference computed from it",
+    "a date's own spelling: the export states a serial number, and the page draws it in the number format the cell states"
+  ]
+}

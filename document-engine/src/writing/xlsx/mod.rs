@@ -6,22 +6,30 @@
 //! (`sheetRows`, `rowCells`, `usedRange`, `colEntries`, `workbookSheetList`, `sheetPart`,
 //! `cellAddress`, `rowNumber`, `columnNumber`, `checkSheetName`, `valueCell`), the cells a call
 //! writes (`setCell`, `writeCell`, `clearCell`, `emptiedCell`) and the worksheet structure an edit
-//! needs (`sheetBody`, `ensureSheetData`, `insertWorksheetChild`, `insertCell`, `insertSheetRow`,
-//! `removeColumn`, `materializeAddresses`, `insertDimension`, `dimensionRef`, `widenDimension`,
-//! `shiftSheetData`); the OPC plumbing every arm shares now lives in [`super::opc`].
+//! needs (`sheetBody`, `ensureSheetData`, `insertWorksheetChild`, `removeColumn`,
+//! `materializeAddresses`, `insertDimension`, `dimensionRef`, `widenDimension`, `shiftSheetData`);
+//! the OPC plumbing every arm shares now lives in [`super::opc`].
 //!
 //! [`styles`] carries the whole styles-part engine and `format_cells`; [`shift`] the row and
 //! column operations with every reference shift, formula note and stale-reference scan; [`sheets`]
-//! merges, the sheet add/rename/delete/move and a picture.
+//! merges, the sheet add/rename/delete/move and a picture; [`refresh`] the formula caches every
+//! produced workbook carries, computed once over the whole package.
 //!
 //! # Invariants
 //!
 //! - A part an edit does not name keeps its exact bytes; a part it names is rewritten with the
 //!   kit's own string surgery, so the elements, their order and their identifiers are the ones
 //!   the kit writes.
+//! - The one stated exception to that rule is a workbook's formula caches: after the edits run,
+//!   [`refresh`] computes the whole workbook once and writes each formula cell's value — an array's
+//!   rectangle with `#N/A` in a surplus included — drops the stale calculation chain with its
+//!   override and relationship, and states the recalculation [`refresh`]'s module doc names. A cell
+//!   formula's own text is never rewritten: what the refresh writes is its value and, for an array,
+//!   the range stated beside it.
 //! - Every walk over a part's text is charged against the call's budget, through
 //!   [`Editor::read`], [`Editor::part_edit`] and [`Editor::part_edit_guarded`]; a helper here never
-//!   reads a part on its own.
+//!   reads a part on its own. The refresh is the exception and not an edit: what it reads, what it
+//!   writes and what each of the two is held to is stated once, in `refresh`'s module doc.
 //! - Every bound is read through the vocabulary's typed rule views (`rule_view!`), and every
 //!   printed sentence from `vocabulary()`. Lengths are counted in characters, the unit the kit
 //!   counts code points in.
@@ -29,11 +37,13 @@
 //!   cannot be read is refused in the kit's own words.
 //!
 mod create;
+mod refresh;
 mod sheets;
 mod shift;
 mod styles;
 
 pub(crate) use create::create;
+pub(crate) use refresh::{Refreshed, refresh, refresh_within_budget};
 
 use std::collections::HashMap;
 use std::sync::LazyLock;
@@ -43,9 +53,11 @@ use serde_json::Value;
 
 use super::opc::{is_digits, relationships};
 use super::xml;
-use super::{Editor, edit_text, interpolated, js_number, number_text, quoted, stringified};
+use super::{
+    Editor, code_units, edit_text, interpolated, js_number, number_text, quoted, stringified,
+};
 use crate::operation::Failure;
-use crate::support::{column_letters, resolve_part};
+use crate::support::{column_letters, escaped_x_string, resolve_part};
 use crate::vocabulary::vocabulary;
 
 /// The workbook part every sheet, style and defined name is reached through.
@@ -536,7 +548,7 @@ fn workbook_sheet_list(editor: &mut Editor) -> Result<SheetList, Failure> {
             let relation = id.and_then(|id| relations.iter().find(|entry| entry.id == id));
             let target = relation.map(|entry| entry.target.as_str());
             WorkbookSheet {
-                name: xml::xml_unescape(xml::attribute_value(text, "name").unwrap_or_default()),
+                name: xml::x_string_attribute(text, "name").unwrap_or_default(),
                 state: xml::attribute_value(text, "state").map(str::to_string),
                 sheet_id: xml::attribute_value(text, "sheetId")
                     .filter(|value| is_digits(value))
@@ -826,9 +838,168 @@ fn formula_of(reference: &str, value: &Value) -> Result<String, Failure> {
     ))
 }
 
+/// A formula as a file stores it.
+///
+/// Excel writes a function it added after the format's first edition behind `_xlfn.` — or
+/// `_xlfn._xlws.` for the two the worksheet-function library owns — the implicit-intersection `@`
+/// as `_xlfn.SINGLE(…)` and the spill `#` as `_xlfn.ANCHORARRAY(…)`. A file that states the
+/// function-bar spelling instead is one another program reads as `#NAME?` the moment it
+/// recalculates, so the text a caller states is translated here, once, before it is written.
+///
+/// A `#` or `@` inside a table's brackets is the table's own, and the formula lexer is what says
+/// so: the spans it marks are copied as the caller wrote them. A formula the lexer cannot read is
+/// written as it stands.
+pub(crate) fn stored_formula(formula: &str) -> String {
+    let Some(spans) = crate::formula::verbatim(formula) else {
+        return formula.to_owned();
+    };
+    let characters: Vec<char> = formula.chars().collect();
+    // The lexer's spans are byte offsets and this scan counts characters, so each byte offset is
+    // read as the character that stands at it.
+    let mut characters_at = Vec::with_capacity(formula.len() + 1);
+    let mut count = 0usize;
+    for character in &characters {
+        for _ in 0..character.len_utf8() {
+            characters_at.push(count);
+        }
+        count += 1;
+    }
+    characters_at.push(count);
+    let mut verbatim: std::collections::VecDeque<(usize, usize)> = spans
+        .into_iter()
+        .map(|(start, end)| (characters_at[start], characters_at[end]))
+        .collect();
+    let mut out = String::with_capacity(formula.len());
+    // Where in `out` the primary expression that just ended began, so a `#` can wrap it.
+    let mut primary: Option<usize> = None;
+    // Each open bracket's own offset and the primary it sits inside, and how many `@`s wait for
+    // their operand to end.
+    let mut brackets: Vec<(usize, Option<usize>)> = Vec::new();
+    let mut singles = 0usize;
+    let mut index = 0;
+    while index < characters.len() {
+        // A span the scan has passed is dropped, so one it entered part-way cannot block the next.
+        while verbatim.front().is_some_and(|&(_, end)| end <= index) {
+            verbatim.pop_front();
+        }
+        if let Some(&(start, end)) = verbatim.front()
+            && start <= index
+        {
+            let at = out.len();
+            out.extend(&characters[index..end]);
+            primary.get_or_insert(at);
+            index = end;
+            continue;
+        }
+        let character = characters[index];
+        match character {
+            '"' | '\'' => {
+                let start = out.len();
+                index = copy_quoted(&characters, index, &mut out);
+                primary.get_or_insert(start);
+            }
+            '@' => {
+                out.push_str("_xlfn.SINGLE(");
+                singles += 1;
+                index += 1;
+            }
+            '#' => {
+                match primary.take() {
+                    Some(start) => {
+                        out.insert_str(start, "_xlfn.ANCHORARRAY(");
+                        out.push(')');
+                    }
+                    None => out.push('#'),
+                }
+                index += 1;
+            }
+            '(' => {
+                brackets.push((out.len(), primary));
+                out.push('(');
+                primary = None;
+                index += 1;
+            }
+            ')' => {
+                close_singles(&mut out, &mut singles);
+                out.push(')');
+                // A call's primary is the name it started with; a bracketed expression's is the
+                // bracket itself.
+                if let Some((start, outer)) = brackets.pop() {
+                    primary = outer.or(Some(start));
+                }
+                index += 1;
+            }
+            character if is_reference_character(character) => {
+                let start = out.len();
+                let mut end = index;
+                while end < characters.len() && is_reference_character(characters[end]) {
+                    end += 1;
+                }
+                let word: String = characters[index..end].iter().collect();
+                if characters.get(end) == Some(&'(')
+                    && let Some(prefix) = crate::formula::stored_prefix(&word)
+                {
+                    out.push_str(prefix);
+                }
+                out.push_str(&word);
+                // A word that follows a reference's own punctuation extends the same primary, so
+                // `Data!A1` and `A1:B2` are one primary and a `#` wraps all of it.
+                primary.get_or_insert(start);
+                index = end;
+            }
+            other => {
+                close_singles(&mut out, &mut singles);
+                primary = None;
+                out.push(other);
+                index += 1;
+            }
+        }
+    }
+    close_singles(&mut out, &mut singles);
+    out
+}
+
+/// Close the `_xlfn.SINGLE(` calls an `@` opened, which end with the primary they prefix.
+fn close_singles(out: &mut String, singles: &mut usize) {
+    while *singles > 0 {
+        out.push(')');
+        *singles -= 1;
+    }
+}
+
+/// Whether `character` continues the run a `#` or `@` wraps: a name's own characters, which the
+/// formula lexer states, and the punctuation that joins names into one reference (`Data!A1`,
+/// `A1:B2`, `[Book1.xlsx]Sheet1!A1`). A name may be written in any script, so the range of
+/// characters is the lexer's to decide and not the ASCII one's.
+fn is_reference_character(character: char) -> bool {
+    crate::formula::is_word_character(character) || matches!(character, ':' | '!' | '[' | ']')
+}
+
+/// Copy the quoted run that starts at `index` — a text literal or a quoted sheet name, with its
+/// doubled quote — and answer the index past it.
+fn copy_quoted(characters: &[char], index: usize, out: &mut String) -> usize {
+    let quote = characters[index];
+    out.push(quote);
+    let mut index = index + 1;
+    while index < characters.len() {
+        out.push(characters[index]);
+        if characters[index] == quote {
+            if characters.get(index + 1) == Some(&quote) {
+                out.push(quote);
+                index += 2;
+                continue;
+            }
+            return index + 1;
+        }
+        index += 1;
+    }
+    index
+}
+
 /// The `<c>` a value makes at `reference`, with the style a `number_format` chose or the cell's
 /// own. Every attribute but the style is dropped: a `cm`/`vm` metadata reference names a value the
-/// cell no longer holds.
+/// cell no longer holds. (A refresh, which rewrites a value in place rather than making a new cell,
+/// keeps the `cm` record: it is what marks a dynamic array.)
 ///
 /// `omit_empty` is the only difference between the two writers that share this routine: a created
 /// sheet leaves an empty text cell out of its row, while an edit writes one — that is how
@@ -846,10 +1017,13 @@ pub(super) fn value_cell(
 ) -> Result<String, Failure> {
     let attribute = style.map_or_else(String::new, |style| format!(" s=\"{style}\""));
     if matches!(value, Value::Object(_) | Value::Array(_)) {
-        let formula = formula_of(reference, value)?;
+        let stated = formula_of(reference, value)?;
+        // The format's `<f>` is an `ST_Xstring`, so a character the part cannot hold is written as
+        // the format's own `_xHHHH_` escape and a spelling of that escape as `_x005F_`: the text is
+        // carried the way a text cell's is, so the escape reads back as the character it stands for.
         return Ok(format!(
             "<c r=\"{reference}\"{attribute}><f>{}</f></c>",
-            xml::xml_escape(&formula)
+            escaped_x_string(&stored_formula(&stated))
         ));
     }
     match value {
@@ -864,7 +1038,7 @@ pub(super) fn value_cell(
         Value::String(text) if omit_empty && text.is_empty() => Ok(String::new()),
         Value::String(text) => Ok(format!(
             "<c r=\"{reference}\"{attribute} t=\"inlineStr\"><is><t xml:space=\"preserve\">{}</t></is></c>",
-            xml::xml_escape(text)
+            escaped_x_string(text)
         )),
         _ => Err(Failure::usage(vocabulary().marks.format(
             "edit_value_kind",
@@ -969,7 +1143,7 @@ fn write_cell(
             address.row,
             value_cell(reference, value, style, false)?
         );
-        let written = insert_sheet_row(sheet, &rows, address.row, &element)?;
+        let written = insert_rows(sheet, &[(address.row, element)])?;
         return widen_dimension(&written, address.row, address.column);
     };
     let cells = row_cells(&row.xml)?;
@@ -980,13 +1154,15 @@ fn write_cell(
         .map(str::to_string)
         .or_else(|| existing.and_then(|cell| style_of(&cell.xml)));
     let element = value_cell(reference, value, cell_style.as_deref(), false)?;
-    let cell_xml = match existing {
-        Some(cell) => format!(
+    let cell_xml = if let Some(cell) = existing {
+        format!(
             "{}{element}{}",
             &row.xml[..cell.start],
             &row.xml[cell.end..]
-        ),
-        None => insert_cell(&row.xml, &cells, address.column, &element),
+        )
+    } else {
+        let column = u32::try_from(address.column.saturating_add(1)).unwrap_or(u32::MAX);
+        insert_cells(&row.xml, &cells, &[(column, element)]).0
     };
     let written = format!("{}{cell_xml}{}", &sheet[..row.start], &sheet[row.end..]);
     widen_dimension(&written, address.row, address.column)
@@ -1225,60 +1401,115 @@ fn insert_worksheet_child(sheet: &str, name: &str, element: &str) -> Result<Stri
     ))
 }
 
-/// A new cell inserted into its row at the address-ordered position.
-fn insert_cell(row_xml: &str, cells: &[SheetCell], column: usize, element: &str) -> String {
-    if let Some(after) = cells.iter().find(|cell| cell.column > column) {
-        return format!(
-            "{}{element}{}",
-            &row_xml[..after.start],
-            &row_xml[after.start..]
-        );
-    }
-    // A self-closing `<row r="1"/>` is opened to hold the new cell.
-    match xml::element_parts(row_xml, ROW) {
-        Some(parts) => format!("{}{}{element}</row>", parts.open, parts.body),
-        None => format!("{row_xml}{element}"),
-    }
-}
-
-/// A `<row>` inserted into the sheet's own `<sheetData>` in row order.
+/// A sheet with every row it does not state inserted once, at its row-ordered place, assembled in
+/// one pass: the rows the sheet states and the rows the edit adds are walked together, so a sheet
+/// that gains many rows is copied once rather than once per row. A missing row is written before
+/// the first stated row that addresses a later number and the rest at the end of the body; a
+/// `<sheetData/>` is opened to hold them. The rows are read from the text handed in, so an
+/// insertion point is always that text's own.
 ///
 /// # Errors
 ///
 /// The sheet part cannot hold a row — see [`sheet_body`].
-fn insert_sheet_row(
-    sheet: &str,
-    rows: &[SheetRow],
-    number: u64,
-    element: &str,
-) -> Result<String, Failure> {
+pub(super) fn insert_rows(sheet: &str, missing: &[(u64, String)]) -> Result<String, Failure> {
     let source = ensure_sheet_data(sheet)?;
+    let rows = sheet_rows(&source)?;
     let Some(body) = sheet_body(&source)? else {
         return Ok(source);
     };
-    if let Some(after) = rows.iter().find(|row| row.number > number) {
-        return Ok(format!(
-            "{}{element}{}",
-            &source[..after.start],
-            &source[after.start..]
-        ));
+    let mut out = String::with_capacity(source.len());
+    let mut copied = 0usize;
+    let mut next = 0usize;
+    if body.self_closing {
+        // A `<sheetData/>` is opened to hold the rows it gains.
+        out.push_str(&source[..body.index]);
+        out.push_str(
+            body.open
+                .get(..body.open.len().saturating_sub(2))
+                .unwrap_or_default(),
+        );
+        out.push('>');
+        for (_, element) in missing {
+            out.push_str(element);
+        }
+        out.push_str("</sheetData>");
+        copied = body.body_start;
+    } else {
+        for row in &rows {
+            while let Some((number, element)) = missing.get(next) {
+                if *number >= row.number {
+                    break;
+                }
+                out.push_str(&source[copied..row.start]);
+                out.push_str(element);
+                copied = row.start;
+                next += 1;
+            }
+        }
+        out.push_str(&source[copied..body.body_end]);
+        copied = body.body_end;
+        for (_, element) in missing.iter().skip(next) {
+            out.push_str(element);
+        }
     }
-    if !body.self_closing {
-        return Ok(format!(
-            "{}{element}{}",
-            &source[..body.body_end],
-            &source[body.body_end..]
-        ));
+    out.push_str(&source[copied..]);
+    Ok(out)
+}
+
+/// One row with every missing cell inserted at its address-ordered place, assembled in one pass:
+/// the row's own cells and the cells the edit adds are walked together, so the row's text is copied
+/// once however many cells it gains. A missing cell is written before the first stated cell that
+/// addresses a later column, and every one of them is written at the end of the row's body; a
+/// self-closing `<row r="1"/>` is opened to hold what it gains. The `u64` is what the added cells
+/// cost, in the writer's UTF-16 code units, for a caller that charges it against its own work.
+fn insert_cells(row_xml: &str, cells: &[SheetCell], missing: &[(u32, String)]) -> (String, u64) {
+    let mut out = String::with_capacity(row_xml.len());
+    let mut copied = 0usize;
+    let mut next = 0usize;
+    let mut added = 0usize;
+    // Where the row's body ends — the close tag it states, or the whole element when it states
+    // none — and whether the row had to be opened to hold what it gains.
+    let mut close = row_xml.len();
+    let mut opened = false;
+    if let Some(edges) = xml::element_edges(row_xml, ROW) {
+        if edges.self_closing {
+            out.push_str(
+                edges
+                    .open
+                    .get(..edges.open.len().saturating_sub(2))
+                    .unwrap_or_default(),
+            );
+            out.push('>');
+            opened = true;
+            copied = row_xml.len();
+        } else {
+            close = edges.close.unwrap_or(row_xml.len());
+            for cell in cells {
+                while let Some((column, element)) = missing.get(next) {
+                    let index = usize::try_from(column.saturating_sub(1)).unwrap_or(usize::MAX);
+                    if index >= cell.column {
+                        break;
+                    }
+                    out.push_str(&row_xml[copied..cell.start]);
+                    out.push_str(element);
+                    added = added.saturating_add(code_units(element));
+                    copied = cell.start;
+                    next += 1;
+                }
+            }
+        }
     }
-    let opened = body
-        .open
-        .get(..body.open.len().saturating_sub(2))
-        .unwrap_or_default();
-    Ok(format!(
-        "{}{opened}>{element}</sheetData>{}",
-        &source[..body.index],
-        &source[body.body_start..]
-    ))
+    out.push_str(&row_xml[copied..close]);
+    for (_, element) in missing.iter().skip(next) {
+        out.push_str(element);
+        added = added.saturating_add(code_units(element));
+    }
+    if opened {
+        out.push_str("</row>");
+    } else {
+        out.push_str(&row_xml[close..]);
+    }
+    (out, u64::try_from(added).unwrap_or(u64::MAX))
 }
 
 /// The cells a deleted column held, removed from their rows — the row itself stays, so the sheet
@@ -1795,6 +2026,65 @@ mod tests {
         Value::String(text.to_string())
     }
 
+    /// A formula is stored the way a file states it: a future function behind its prefix, and the
+    /// two operators Excel keeps as calls behind theirs.
+    #[test]
+    fn a_written_formula_is_stored_the_way_a_file_states_it() {
+        for (stated, stored) in [
+            ("SUM(A1:A2)", "SUM(A1:A2)"),
+            ("IF(A1>0,1,0)", "IF(A1>0,1,0)"),
+            ("CEILING.MATH(2.5)", "_xlfn.CEILING.MATH(2.5)"),
+            (
+                "TEXTJOIN(\",\",TRUE,A1:A3)",
+                "_xlfn.TEXTJOIN(\",\",TRUE,A1:A3)",
+            ),
+            ("FILTER(A1:B2,C1:C2)", "_xlfn._xlws.FILTER(A1:B2,C1:C2)"),
+            ("SORT(A1:A3)", "_xlfn._xlws.SORT(A1:A3)"),
+            ("SEQUENCE(3)", "_xlfn.SEQUENCE(3)"),
+            ("XLOOKUP(2,A1:A3,B1:B3)", "_xlfn.XLOOKUP(2,A1:A3,B1:B3)"),
+            // A string's own text and a quoted sheet's name are not function names.
+            ("\"TEXTJOIN(\"&A1", "\"TEXTJOIN(\"&A1"),
+            ("'TEXTJOIN'!A1", "'TEXTJOIN'!A1"),
+            ("'It''s'!A1", "'It''s'!A1"),
+            // The two operators Excel stores as calls.
+            ("A1#", "_xlfn.ANCHORARRAY(A1)"),
+            ("Data!A1#", "_xlfn.ANCHORARRAY(Data!A1)"),
+            ("SUM(A1:A3)#", "_xlfn.ANCHORARRAY(SUM(A1:A3))"),
+            ("@A1:A2", "_xlfn.SINGLE(A1:A2)"),
+            ("@SUM(A1:A3)*2", "_xlfn.SINGLE(SUM(A1:A3))*2"),
+            // A table's own brackets hold the table's own `#` and `@`, not the two operators.
+            ("SUM(Table1[#Data])", "SUM(Table1[#Data])"),
+            (
+                "SUM(Table1[[#Data],[Amount]])",
+                "SUM(Table1[[#Data],[Amount]])",
+            ),
+            ("Table1[@Amount]*2", "Table1[@Amount]*2"),
+            (
+                "SUM(Table1[#Data])#",
+                "_xlfn.ANCHORARRAY(SUM(Table1[#Data]))",
+            ),
+            // An error literal starts with `#` and is not the spill operator.
+            ("IF(A1=#N/A,0,1)", "IF(A1=#N/A,0,1)"),
+            // A name that already carries its prefix is not given a second one.
+            (
+                "_xlfn.TEXTJOIN(\",\",TRUE,A1:A3)",
+                "_xlfn.TEXTJOIN(\",\",TRUE,A1:A3)",
+            ),
+            (
+                "_xlfn._xlws.FILTER(A1:B2,C1:C2)",
+                "_xlfn._xlws.FILTER(A1:B2,C1:C2)",
+            ),
+            // A formula the lexer cannot read is written as the caller stated it.
+            ("\"unterminated", "\"unterminated"),
+            // A name may be written in any script, and `#`/`@` around one still name the operators.
+            ("Данные!A1#", "_xlfn.ANCHORARRAY(Данные!A1)"),
+            ("@Итог", "_xlfn.SINGLE(Итог)"),
+            ("'Лист 1'!A1#", "_xlfn.ANCHORARRAY('Лист 1'!A1)"),
+        ] {
+            assert_eq!(stored_formula(stated), stored, "{stated}");
+        }
+    }
+
     /// `book` written into a fresh directory and edited by the `edits` the closure builds from
     /// that directory — which is how a call that names a file beside the workbook finds it.
     fn produced_with(
@@ -1962,8 +2252,60 @@ mod tests {
             value_cell("A1", &value("a & b"), None, false).expect("a text"),
             "<c r=\"A1\" t=\"inlineStr\"><is><t xml:space=\"preserve\">a &amp; b</t></is></c>"
         );
+        // A text states a character the part cannot carry with the format's own escape, so the
+        // sheet stays one another program opens.
+        assert_eq!(
+            value_cell("A1", &value("a\u{1}b"), None, false).expect("a text"),
+            "<c r=\"A1\" t=\"inlineStr\"><is><t xml:space=\"preserve\">a_x0001_b</t></is></c>"
+        );
+        // A formula holding a character the part cannot carry is written with the format's own
+        // escape, so the text reads back as the caller stated it.
+        assert_eq!(
+            value_cell("A1", &json!({ "formula": "=\"a&b\"" }), None, false).expect("a formula"),
+            "<c r=\"A1\"><f>&quot;a&amp;b&quot;</f></c>"
+        );
+        assert_eq!(
+            value_cell("A1", &json!({ "formula": "=\"a\u{1}b\"" }), None, false)
+                .expect("a formula"),
+            "<c r=\"A1\"><f>&quot;a_x0001_b&quot;</f></c>"
+        );
         assert!(value_cell("A1", &Value::Null, None, false).is_err());
         assert!(value_cell("A1", &json!({ "x": 1 }), None, false).is_err());
+    }
+
+    /// A formula that spells the format's own escape is written with that spelling protected, so
+    /// the text reads back as the caller stated it rather than as the character the escape names —
+    /// a line break included, which the part carries as the escape rather than folded away.
+    #[test]
+    fn a_written_formula_protects_a_spelling_of_the_escape() {
+        assert_eq!(
+            value_cell("A1", &json!({ "formula": "=\"a_x0001_b\"" }), None, false)
+                .expect("a formula"),
+            "<c r=\"A1\"><f>&quot;a_x005F_x0001_b&quot;</f></c>"
+        );
+        assert_eq!(
+            value_cell("A1", &json!({ "formula": "=\"a_x000A_b\"" }), None, false)
+                .expect("a formula"),
+            "<c r=\"A1\"><f>&quot;a_x005F_x000A_b&quot;</f></c>"
+        );
+    }
+
+    /// A formula stating `_x0001_` reads back through the reading with that text unchanged, not as
+    /// the character the escape names.
+    #[test]
+    fn a_written_formula_stating_the_escape_reads_back_unchanged() {
+        let (outcome, directory) = produced(
+            crate::test_support::build::xlsx_basic(),
+            json!([{ "op": "set_cell", "sheet": "First", "cell": "C1", "value": { "formula": "=\"a_x0001_b\"" } }]),
+        );
+        assert!(outcome.failure.is_none(), "{:?}", outcome.failure);
+        let path = directory.path().join("edited.xlsx");
+        let crate::reading::Reading::Text { text, .. } =
+            crate::reading::read(&path, "edited.xlsx", directory.path())
+        else {
+            panic!("the produced workbook reads as text");
+        };
+        assert!(text.contains("(=\"a_x0001_b\")"), "{text}");
     }
 
     #[test]
@@ -1992,6 +2334,20 @@ mod tests {
         assert!(
             sheet.contains("<dimension ref=\"A1:C6\"/>"),
             "the extent covers the written cell: {sheet}"
+        );
+    }
+
+    #[test]
+    fn a_written_formula_cell_carries_the_value_the_workbook_computes() {
+        let (outcome, directory) = produced(
+            crate::test_support::build::xlsx_basic(),
+            json!([{ "op": "set_cell", "sheet": "First", "cell": "C1", "value": { "formula": "=B2+B3" } }]),
+        );
+        assert!(outcome.failure.is_none(), "{:?}", outcome.failure);
+        let sheet = part(&directory, "xl/worksheets/sheet1.xml");
+        assert!(
+            sheet.contains("<c r=\"C1\"><f>B2+B3</f><v>3</v></c>"),
+            "the cell states its formula and the value the workbook computes: {sheet}"
         );
     }
 
@@ -2113,8 +2469,11 @@ mod tests {
         );
         assert!(outcome.failure.is_none(), "{:?}", outcome.failure);
         let sheet = part(&directory, "xl/worksheets/sheet1.xml");
+        // The text is the file's own — `B5:B6`, which the shift did not rewrite — so the value the
+        // refresh writes is what that text computes over the sheet as it now stands, which is the
+        // empty sum. The cache is refreshed from the text the file holds; the text itself is not.
         assert!(
-            sheet.contains("<c r=\"A2\"><f>SUM(B5:B6)</f><v>3</v></c>"),
+            sheet.contains("<c r=\"A2\"><f>SUM(B5:B6)</f><v>0</v></c>"),
             "the formula moved with its cell and kept its own text: {sheet}"
         );
         assert!(
@@ -2239,6 +2598,27 @@ mod tests {
         let workbook = part(&directory, "xl/workbook.xml");
         assert!(workbook.contains("name=\"Renamed\""), "{workbook}");
         assert!(!workbook.contains("name=\"Second\""), "{workbook}");
+    }
+
+    /// A sheet name is text a spreadsheet part carries, so a character the format cannot state as
+    /// itself goes out with the format's own escape — and the engine reads the name back as it was
+    /// stated, so a later edit of that sheet finds it.
+    #[test]
+    fn a_sheet_name_carries_a_character_the_part_cannot_hold() {
+        let (outcome, directory) = produced(
+            crate::test_support::build::xlsx_basic(),
+            json!([
+                { "op": "rename_sheet", "sheet": "Second", "name": "a\u{1}b" },
+                { "op": "set_cell", "sheet": "a\u{1}b", "cell": "C1", "value": "Set" },
+                { "op": "add_sheet", "name": "c\u{2}d" },
+            ]),
+        );
+        assert!(outcome.failure.is_none(), "{:?}", outcome.failure);
+        let workbook = part(&directory, "xl/workbook.xml");
+        assert!(workbook.contains("name=\"a_x0001_b\""), "{workbook}");
+        assert!(workbook.contains("name=\"c_x0002_d\""), "{workbook}");
+        assert!(!workbook.contains(['\u{1}', '\u{2}']), "{workbook}");
+        assert!(part(&directory, "xl/worksheets/sheet2.xml").contains(">Set<"));
     }
 
     #[test]

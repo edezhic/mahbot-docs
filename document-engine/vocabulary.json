@@ -504,7 +504,19 @@
     "pptx_table_columns_max": 256,
     "page_order_chars_max": 65536,
     "page_rules_max": 3000,
-    "page_order_bands_max": 64
+    "page_order_bands_max": 64,
+    "formula_depth_max": 256,
+    "formula_nesting_max": 64,
+    "formula_text_chars_max": 8192,
+    "formula_text_output_max": 32767,
+    "formula_arguments_max": 255,
+    "formula_array_cells_max": 1048576,
+    "formula_model_cells_max": 2000000,
+    "formula_work_max": 20000000,
+    "formula_total_work_max": 200000000,
+    "formula_iterations_max": 1000,
+    "formula_derived_passes_max": 8,
+    "formula_name_length_max": 255
   },
   "reading_order": {
     "duplicate_draw_pt": 0.5,
@@ -1400,6 +1412,12 @@
         "reading"
       ]
     },
+    "number_computed_mark": {
+      "text": " (computed number, format not shown)",
+      "printed_by": [
+        "reading"
+      ]
+    },
     "pdf_annotation": {
       "text": "{kind} on page {n}",
       "printed_by": [
@@ -1886,6 +1904,12 @@
         "reading"
       ]
     },
+    "xlsx_cell_data_table": {
+      "text": " (data table)",
+      "printed_by": [
+        "reading"
+      ]
+    },
     "xlsx_cell_formula": {
       "text": "{ref}: {value} (={formula})",
       "printed_by": [
@@ -1918,6 +1942,150 @@
     },
     "xlsx_cell_stored": {
       "text": "{ref}: {value} (stored number, format not shown)",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "xlsx_cell_computed": {
+      "text": " (computed)",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "xlsx_cell_computed_nothing": {
+      "text": " (computed: nothing)",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "xlsx_cell_from_cache": {
+      "text": " (the file's stored value)",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "xlsx_cell_states": {
+      "text": " (the file states {value})",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "xlsx_cell_states_nothing": {
+      "text": " (the file states nothing)",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "xlsx_formula_declares": {
+      "text": " (the file declares {range})",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "xlsx_formula_spills": {
+      "text": " (spills {range})",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "xlsx_formula_uncomputed": {
+      "text": " (not computed: {reason})",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "formula_reason_vba": {
+      "text": "a macro function",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "formula_reason_xlm": {
+      "text": "an XLM macro sheet",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "formula_reason_external": {
+      "text": "a reference to another workbook",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "formula_reason_function": {
+      "text": "{function} is not implemented",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "formula_reason_volatile": {
+      "text": "a volatile function with no instant stated",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "formula_reason_depth": {
+      "text": "the formula is nested past the engine's depth bound",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "formula_reason_array": {
+      "text": "the array is larger than the engine's bound",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "formula_reason_arguments": {
+      "text": "a call states more arguments than the engine's bound",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "formula_reason_work": {
+      "text": "the formula takes more work than the engine's bound",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "formula_reason_budget": {
+      "text": "the workbook's computation reached the engine's total work bound",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "formula_reason_model": {
+      "text": "the workbook holds more cells than the engine's model bound",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "formula_reason_environment": {
+      "text": "the answer is the caller's environment — a file name, a directory or a column width — which the engine does not read",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "formula_reason_circular": {
+      "text": "a circular reference and the workbook does not iterate",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "formula_reason_syntax": {
+      "text": "the formula is not one the engine can read",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "formula_reason_structured": {
+      "text": "a structured reference the engine cannot resolve",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "formula_reason_text": {
+      "text": "the formula's text is longer than the engine's bound",
       "printed_by": [
         "reading"
       ]
@@ -2439,7 +2607,7 @@
       ]
     },
     "edit_kind_formulas": {
-      "text": "the workbook's formulas",
+      "text": "the workbook's {count} {phrase}",
       "printed_by": [
         "writing"
       ]
@@ -3016,6 +3184,24 @@
     },
     "fill_xlsx_needs_module": {
       "text": "Filetype \"{family}\" is supported only with the paid XlsxModule",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_formula_uncomputed": {
+      "text": "{count} formula value{s} could not be computed; the workbook asks for a recalculation",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_formula_unwritten": {
+      "text": "a computed value could not be written, so the workbook asks for a recalculation",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_formula_malformed": {
+      "text": "the formula input is not a moment and a seed: {reason}",
       "printed_by": [
         "writing"
       ]
@@ -4556,6 +4742,12 @@
         "rendering"
       ]
     },
+    "render_formula_cached": {
+      "text": "{count} formula value{s} drawn from the file's stored value",
+      "printed_by": [
+        "rendering"
+      ]
+    },
     "render_unshown_equation": {
       "text": "{count} equation{s} not drawn",
       "printed_by": [
@@ -4572,6 +4764,22 @@
       "text": "{count} picture{s} not drawn",
       "printed_by": [
         "rendering"
+      ]
+    },
+    "formula_seed_derived": {
+      "text": "the random functions used a seed derived from the shape of the document's formulas",
+      "printed_by": [
+        "reading",
+        "rendering",
+        "writing"
+      ]
+    },
+    "formula_not_computed": {
+      "text": "the workbook's formulas were not computed, so no cell shows a computed value, only what the file states",
+      "printed_by": [
+        "reading",
+        "rendering",
+        "writing"
       ]
     },
     "render_unshown_formula": {
@@ -4912,6 +5120,7 @@
     ],
     "zip_entry_max_bytes": [
       "reading",
+      "writing",
       "rendering"
     ],
     "xml_element_depth_max": [
@@ -4951,16 +5160,20 @@
       "reading"
     ],
     "number_format_code_max": [
-      "reading"
+      "reading",
+      "rendering"
     ],
     "number_format_placeholders_max": [
-      "reading"
+      "reading",
+      "rendering"
     ],
     "number_format_sections_max": [
-      "reading"
+      "reading",
+      "rendering"
     ],
     "number_format_sub_second_digits_max": [
-      "reading"
+      "reading",
+      "rendering"
     ],
     "pdf_marks_max": [
       "reading"
@@ -5146,6 +5359,66 @@
       "rendering"
     ],
     "faces_retained_bytes_max": [
+      "rendering"
+    ],
+    "formula_depth_max": [
+      "reading",
+      "writing",
+      "rendering"
+    ],
+    "formula_nesting_max": [
+      "reading",
+      "writing",
+      "rendering"
+    ],
+    "formula_text_chars_max": [
+      "reading",
+      "writing",
+      "rendering"
+    ],
+    "formula_arguments_max": [
+      "reading",
+      "writing",
+      "rendering"
+    ],
+    "formula_array_cells_max": [
+      "reading",
+      "writing",
+      "rendering"
+    ],
+    "formula_model_cells_max": [
+      "reading",
+      "writing",
+      "rendering"
+    ],
+    "formula_work_max": [
+      "reading",
+      "writing",
+      "rendering"
+    ],
+    "formula_total_work_max": [
+      "reading",
+      "writing",
+      "rendering"
+    ],
+    "formula_iterations_max": [
+      "reading",
+      "writing",
+      "rendering"
+    ],
+    "formula_derived_passes_max": [
+      "reading",
+      "writing",
+      "rendering"
+    ],
+    "formula_name_length_max": [
+      "reading",
+      "writing",
+      "rendering"
+    ],
+    "formula_text_output_max": [
+      "reading",
+      "writing",
       "rendering"
     ]
   }

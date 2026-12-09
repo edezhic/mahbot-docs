@@ -1,6 +1,7 @@
 {
   "id": "docx/filled-report",
   "format": "docx",
+  "direct": false,
   "chain": [
     {
       "operation": "fill_template",

@@ -3670,7 +3670,7 @@ mod tests {
         );
         let stored = concat!(
             r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart><c:plotArea><c:pieChart><c:ser>"#,
-            r#"<c:val><c:numCache><c:formatCode># ?/?</c:formatCode><c:pt idx="0"><c:v>1.5</c:v></c:pt></c:numCache></c:val>"#,
+            r#"<c:val><c:numCache><c:formatCode>0.00 @</c:formatCode><c:pt idx="0"><c:v>1.5</c:v></c:pt></c:numCache></c:val>"#,
             r#"</c:ser></c:pieChart></c:plotArea></c:chart></c:chartSpace>"#,
         );
         // Past the reading's bounds: more series, points and texts than it prints.

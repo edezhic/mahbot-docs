@@ -21,6 +21,7 @@ fn document(size: (f64, f64), lines: &[&str], source: &str) -> DocumentRecord {
     DocumentRecord {
         id: "docx/sample".to_string(),
         format: "docx".to_string(),
+        direct: false,
         chain: Vec::new(),
         source: Source {
             digest: source.to_string(),
@@ -51,6 +52,7 @@ fn document(size: (f64, f64), lines: &[&str], source: &str) -> DocumentRecord {
                 pictures: Vec::<PictureRecord>::new(),
             }],
         },
+        cells: None,
         faces: FaceReport {
             named: Vec::new(),
             default: Some("Times New Roman".to_string()),
@@ -89,6 +91,7 @@ fn identity(version: &str, locale: &str, paper: (f64, f64), face: &str) -> Ident
             filters: [("docx".to_string(), "writer_pdf_Export".to_string())]
                 .into_iter()
                 .collect(),
+            recalculation: "always".to_string(),
         },
         locale: locale.to_string(),
         paper: Paper {

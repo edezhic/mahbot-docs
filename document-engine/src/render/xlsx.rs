@@ -40,6 +40,11 @@
 //! sits on all come from the glyphs that are drawn. The writer's frozen width tables are its own
 //! page-count estimate and are not used here.
 //!
+//! # What a formula cell draws
+//!
+//! The rule for a formula cell — the engine's value, the file's cache when the engine has none, and
+//! nothing (named) when neither exists — is [`crate::render`]'s module doc, stated once there.
+//!
 //! # What the report counts
 //!
 //! What this arm cannot draw is named by the level that owns it: [`crate::render`] states the rule
@@ -52,9 +57,8 @@
 //!   the same document's absolute positions are this renderer's own. The outside comparison records
 //!   that as a decision.
 //! * A value is shown by the reading half's own number formatter, so a value reads and renders the
-//!   same way, except a date: a date is drawn the way its format code spells it (`dd/mm/yy` as
-//!   `02/01/26`), which is what the document states, while the reading keeps one civil spelling. A
-//!   format that formatter does not reproduce shows the stored value.
+//!   same way: a date is drawn the way its format code spells it (`dd/mm/yy` as `02/01/26`), as the
+//!   reading spells it too. A format that formatter does not reproduce shows the stored value.
 //! * A cell's text is drawn whole: it is neither clipped to its cell nor truncated by a neighbour
 //!   holding text. Excel clips; the line this arm places is the cell's text as stored, one line per
 //!   cell, its own breaks drawn as spaces.
@@ -75,7 +79,7 @@
 //! The bounds it enforces are the vocabulary's: the pages one call may produce, the largest page a
 //! document may state, and the things one page may hold ([`Page::push`]).
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use quick_xml::Reader;
 use quick_xml::events::{BytesEnd, BytesRef, BytesStart, Event};
@@ -84,10 +88,10 @@ use super::frame::{Holds, Media, Stated};
 use super::package::{Package, Relationship};
 use crate::font::order::{self, Direction};
 use crate::font::set::{Faces, Named, Run};
+use crate::formula;
 use crate::operation::Failure;
 use crate::reading::ooxml::{SHARED_STRINGS_PART, WORKBOOK_PART, is_true};
-use crate::support::one_line;
-use crate::support::{attr, column_index, mark};
+use crate::support::{attr, column_index, folded_lines, mark, one_line, unescaped_x_string};
 use crate::unshown::UnshownKind;
 use crate::vocabulary::vocabulary;
 
@@ -178,11 +182,6 @@ const STYLES_PART: &str = "xl/styles.xml";
 /// The folder a worksheet's part stands in, for a package that states no relationships.
 const SHEET_DIR: &str = "xl/worksheets";
 
-/// The most rows a worksheet may state, and the most columns: Excel's own grid, which is the grid
-/// every part this arm reads was written for.
-const ROWS_MAX: u32 = 1_048_576;
-const COLUMNS_MAX: u32 = 16_384;
-
 /// The name of a `<row>` element, as the bytes a part writes it with.
 const ROW: &[u8] = b"row";
 
@@ -230,7 +229,7 @@ fn book(xml: &[u8]) -> Option<Book> {
                         // mark counts the sheets the render did not draw — naming the first few —
                         // and how many there are is only knowable by the walk of the part itself.
                         book.sheets.push(SheetRef {
-                            name: one_line(name),
+                            name: unescaped_x_string(&name).into_owned(),
                             id: attr(&event, b"id").unwrap_or_default(),
                             hidden: attr(&event, b"state"),
                         });
@@ -240,8 +239,9 @@ fn book(xml: &[u8]) -> Option<Book> {
                     book.date1904 = attr(&event, b"date1904").as_deref().is_some_and(is_true);
                 }
                 b"definedName" => {
-                    book.titles |= attr(&event, b"name")
-                        .is_some_and(|name| name.eq_ignore_ascii_case("_xlnm.Print_Titles"));
+                    book.titles |= attr(&event, b"name").is_some_and(|name| {
+                        unescaped_x_string(&name).eq_ignore_ascii_case("_xlnm.Print_Titles")
+                    });
                 }
                 _ => {}
             },
@@ -266,10 +266,12 @@ fn sheet_part(
     )
 }
 
-/// The strings the `t="s"` cells index into, in the order the table holds them.
+/// The strings the `t="s"` cells index into, in the order the table holds them: a phonetic run is
+/// a reading of the cell drawn above it, not part of its text, so it is left out.
 fn shared_strings(xml: &[u8]) -> Vec<String> {
     let mut strings = Vec::new();
     let mut current = String::new();
+    let mut phonetic = 0usize;
     let mut in_text = false;
     let mut reader = Reader::from_reader(xml);
     let mut buffer = Vec::new();
@@ -277,17 +279,21 @@ fn shared_strings(xml: &[u8]) -> Vec<String> {
         match reader.read_event_into(&mut buffer) {
             Ok(Event::Start(event)) => match event.local_name().as_ref() {
                 b"si" => current.clear(),
+                b"rPh" => phonetic += 1,
                 b"t" => in_text = true,
                 _ => {}
             },
-            Ok(Event::Text(event)) if in_text => {
+            Ok(Event::Text(event)) if in_text && phonetic == 0 => {
                 if let Ok(chunk) = event.xml10_content() {
                     current.push_str(&chunk);
                 }
             }
-            Ok(Event::GeneralRef(event)) if in_text => append_entity(&mut current, &event),
+            Ok(Event::GeneralRef(event)) if in_text && phonetic == 0 => {
+                append_entity(&mut current, &event);
+            }
             Ok(Event::End(event)) => match event.local_name().as_ref() {
                 b"t" => in_text = false,
+                b"rPh" => phonetic = phonetic.saturating_sub(1),
                 b"si" => strings.push(std::mem::take(&mut current)),
                 _ => {}
             },
@@ -451,7 +457,9 @@ impl StyleWalk {
                     attr(event, b"numFmtId").and_then(|id| id.trim().parse::<u32>().ok()),
                     attr(event, b"formatCode"),
                 ) {
-                    self.styles.num_fmts.insert(id, code);
+                    self.styles
+                        .num_fmts
+                        .insert(id, unescaped_x_string(&code).into_owned());
                 }
             }
             b"font" if self.block == Some(Block::Fonts) => {
@@ -470,7 +478,7 @@ impl StyleWalk {
             }
             b"name" if self.block == Some(Block::Fonts) => {
                 if let Some(name) = attr(event, b"val") {
-                    self.face.name = name;
+                    self.face.name = unescaped_x_string(&name).into_owned();
                 }
             }
             b"b" if self.block == Some(Block::Fonts) => {
@@ -619,24 +627,43 @@ impl Styles {
 
 // ── the number format ─────────────────────────────────────────────────────────────────────────
 
-/// A cell's number as its format shows it, or the stored text where the reading's own formatter does
-/// not reproduce the format. One formatter for one number: the reading shows a value this way, and
-/// a page must show it the same way.
+/// A cell's number as its format shows it: General's fifteen significant digits, a format's own
+/// display, and the file's own stored text where the format cannot be reproduced. One formatter for
+/// one number: the reading shows a value this way, and a page must show it the same way.
 fn format_number(stored: &str, id: u32, code: Option<&String>, date1904: bool) -> String {
-    let text = stored.trim();
-    let code = code.map(String::as_str);
-    if crate::reading::ooxml::numfmt::is_general(id, code) {
-        return text.to_owned();
-    }
-    let Some(value) = parsed(text) else {
-        return text.to_owned();
+    let text = unescaped_x_string(stored.trim());
+    let Some(value) = parsed(&text) else {
+        return text.into_owned();
     };
-    // A date is drawn the way the code states it (`dd/mm/yy` as `02/01/26`), and anything the
-    // stated spelling does not cover falls back to the reading's own formatter, so a value that is
-    // not a date reads and renders the same way.
-    crate::reading::ooxml::numfmt::display_stated(value, id, code, date1904)
-        .or_else(|| crate::reading::ooxml::numfmt::display(value, id, code, date1904))
-        .unwrap_or_else(|| text.to_owned())
+    crate::numfmt::general_or_display(value, id, code.map(String::as_str), date1904)
+        .unwrap_or_else(|| text.into_owned())
+}
+
+/// A value the formula engine computed, as the cell that holds it shows it: its number by the
+/// cell's own format, its text as it stands, and Excel's spelling for everything else.
+///
+/// `style` is the cell's `s` index, resolved through the cell formats alone — the same resolution
+/// [`format_number`] uses, so a computed number and a stored one are shown by one format.
+fn format_value(value: &formula::Value, style: usize, styles: &Styles, date1904: bool) -> String {
+    match value {
+        formula::Value::Empty => String::new(),
+        formula::Value::Number(number) => {
+            let format = styles.format(style);
+            let code = styles.code(format.num_fmt);
+            let code = code.map(String::as_str);
+            crate::numfmt::general_or_display(*number, format.num_fmt, code, date1904)
+                .unwrap_or_else(|| crate::number::general(*number))
+        }
+        // A cell draws its text as one line, and its own breaks as spaces, whether the file states
+        // the text or a formula computed it.
+        formula::Value::Text(text) => one_cell_line(text),
+        formula::Value::Bool(true) => mark("xlsx_boolean_true").to_owned(),
+        formula::Value::Bool(false) => mark("xlsx_boolean_false").to_owned(),
+        formula::Value::Error(error) => error.literal().to_owned(),
+        // A cell draws one element of an array, which every caller picks at the cell's own position;
+        // the type's own fallback is the top-left.
+        formula::Value::Array(_) => format_value(value.scalar(), style, styles, date1904),
+    }
 }
 
 // ── the worksheet ──────────────────────────────────────────────────────────────────────────────
@@ -704,6 +731,10 @@ struct Worksheet {
     max_column: u32,
     placements: Vec<Placement>,
     formulas: usize,
+    /// The formula cells this sheet drew from the value the file stores, because the engine could
+    /// not compute one. A note of the document's — the page drew what the file stated — so the
+    /// sheets' counts are summed into the document's one line rather than repeated per sheet.
+    cached: usize,
     /// The range-to-cell tests this sheet's drawing may still spend on merged ranges, and whether it
     /// ran out: a sheet stating millions of ranges over millions of cells is bounded by the
     /// vocabulary's own probe budget, and the ranges it could not check are named.
@@ -849,8 +880,11 @@ struct Pending {
 /// The sheet's part read into the shape this arm lays out, or `None` when the part carries no
 /// worksheet element at all.
 #[expect(
+    clippy::too_many_arguments,
     clippy::too_many_lines,
-    reason = "one walk of the worksheet part, whose state is the part's own nesting"
+    reason = "one walk of the worksheet part, whose state is the part's own nesting and whose \
+              arguments are the package, what the workbook states for the sheet, the model's \
+              answer and the notes it adds to"
 )]
 fn worksheet(
     package: &Package<'_>,
@@ -859,6 +893,7 @@ fn worksheet(
     styles: &Styles,
     date1904: bool,
     frames: &[Frame],
+    computed: Option<&formula::SheetComputed>,
     notes: &mut Vec<String>,
 ) -> Option<Worksheet> {
     let xml = package.part(target)?;
@@ -876,11 +911,14 @@ fn worksheet(
     let mut data = false;
     let (mut in_rows_break, mut in_columns_break) = (false, false);
     let (mut in_value, mut in_inline, mut in_text) = (false, false, false);
+    // A phonetic run inside an inline string is a reading of the cell, not its text.
+    let mut phonetic = 0usize;
     let mut row = 0_u32;
     let mut next_column = 0_u32;
     let mut cell: Option<Pending> = None;
     let (mut max_row, mut max_column) = (0_u32, 0_u32);
     let mut formulas = 0_usize;
+    let mut cached = 0_usize;
 
     let mut reader = Reader::from_reader(xml);
     let mut buffer = Vec::new();
@@ -909,7 +947,7 @@ fn worksheet(
                             .as_deref()
                             .and_then(column_index)
                             .unwrap_or(next_column)
-                            .min(COLUMNS_MAX - 1);
+                            .min(crate::support::GRID_COLUMNS - 1);
                         next_column = column + 1;
                         cell = Some(Pending {
                             column,
@@ -928,6 +966,7 @@ fn worksheet(
                     }
                     b"is" => in_inline = true,
                     b"t" if in_inline => in_text = true,
+                    b"rPh" if in_inline => phonetic += 1,
                     b"mergeCells" => in_merges = true,
                     b"mergeCell" if in_merges => {
                         if let Some(range) = attr(&event, b"ref").as_deref().and_then(merge_of) {
@@ -974,7 +1013,10 @@ fn worksheet(
                 if let Ok(chunk) = event.xml10_content() {
                     if in_value && let Some(cell) = cell.as_mut() {
                         cell.value.push_str(&chunk);
-                    } else if in_text && let Some(cell) = cell.as_mut() {
+                    } else if in_text
+                        && phonetic == 0
+                        && let Some(cell) = cell.as_mut()
+                    {
                         cell.inline.push_str(&chunk);
                     }
                 }
@@ -983,7 +1025,7 @@ fn worksheet(
                 if let Some(cell) = cell.as_mut() {
                     if in_value {
                         append_entity(&mut cell.value, &event);
-                    } else if in_text {
+                    } else if in_text && phonetic == 0 {
                         append_entity(&mut cell.inline, &event);
                     }
                 }
@@ -996,19 +1038,57 @@ fn worksheet(
                 b"v" => in_value = false,
                 b"is" => in_inline = false,
                 b"t" => in_text = false,
+                b"rPh" => phonetic = phonetic.saturating_sub(1),
                 b"c" => {
                     if let Some(pending) = cell.take() {
-                        let text = pending_text(&pending, shared, styles, date1904);
-                        if pending.formula && pending.value.is_empty() {
-                            formulas += 1;
+                        // What the model holds for this cell, when it holds a formula or a spilled
+                        // array there: the value the engine computed, the value the file stores, or
+                        // neither. A cell the model holds as neither is drawn from the part's own
+                        // statement, which is what the reading draws it from too.
+                        let model = computed.and_then(|sheet| {
+                            let column = pending.column.saturating_add(1);
+                            let held = sheet.cell(column, row)?;
+                            (held.formula.is_some() || held.spill)
+                                .then(|| (held, sheet.spill(column, row)))
+                        });
+                        let mut shown: Option<(String, bool)> = None;
+                        if let Some((held, spill)) = model {
+                            if let Some(value) = &held.value {
+                                let value = formula::Spill::shown(spill, value).scalar();
+                                let text = format_value(value, pending.style, styles, date1904);
+                                // A value that shows as nothing — an empty cell, an empty string
+                                // — is a blank cell rather than a value not drawn.
+                                if !text.is_empty() {
+                                    shown = Some((text, value.number().is_some()));
+                                }
+                            } else if let Some(stated) = &held.stated {
+                                let stated = stated.scalar();
+                                let text = format_value(stated, pending.style, styles, date1904);
+                                if !text.is_empty() {
+                                    cached = cached.saturating_add(1);
+                                    shown = Some((text, stated.number().is_some()));
+                                }
+                            } else {
+                                // Neither the engine nor the file states a value for the cell: the
+                                // page has nothing to draw and says so.
+                                formulas = formulas.saturating_add(1);
+                            }
+                        } else {
+                            let text = pending_text(&pending, shared, styles, date1904);
+                            if pending.formula && pending.value.is_empty() {
+                                formulas = formulas.saturating_add(1);
+                            }
+                            if !text.is_empty() {
+                                shown = Some((text, pending.kind == Kind::Number));
+                            }
                         }
-                        if !text.is_empty() {
+                        if let Some((text, numeric)) = shown {
                             max_row = max_row.max(row);
                             max_column = max_column.max(pending.column);
                             cells.entry(row).or_default().push(Cell {
                                 row,
                                 column: pending.column,
-                                numeric: pending.kind == Kind::Number,
+                                numeric,
                                 text,
                                 style: pending.style,
                             });
@@ -1032,6 +1112,90 @@ fn worksheet(
         breaks.sort_unstable();
         breaks.dedup();
         breaks.truncate(vocabulary().render.pages_max);
+    }
+    // A spill target is drawn as the cell it would have been, in the anchor's own number format: a
+    // spilled date or currency column would otherwise draw its raw serials, and a target the part
+    // states itself is already a cell the page holds. The walk goes spill by spill over the
+    // rectangle the model recorded, so the pass is linear in the cells it adds.
+    let mut spilled_rows: Vec<u32> = Vec::new();
+    if let Some(computed) = computed {
+        // The columns a row already draws, so a target the part states is not drawn twice.
+        let mut drawn: HashMap<u32, HashSet<u32>> = HashMap::new();
+        for spill in &computed.spills {
+            let Some((first_column, first_row, last_column, last_row)) = spill.filled else {
+                continue;
+            };
+            let (anchor_column, anchor_row) = spill.anchor;
+            // The anchor is the cell that states the formula, and its format is the one the result
+            // is shown under; a target whose anchor is not among the drawn cells falls back to the
+            // sheet's default format.
+            let style = cells
+                .get(&anchor_row)
+                .and_then(|row_cells| {
+                    row_cells
+                        .iter()
+                        .find(|cell| cell.column == anchor_column.saturating_sub(1))
+                })
+                .map_or(0, |cell| cell.style);
+            for row in first_row..=last_row {
+                for column in first_column..=last_column {
+                    // The anchor states the formula itself rather than a target of it.
+                    if (column, row) == spill.anchor {
+                        continue;
+                    }
+                    let Some(held) = computed.cell(column, row) else {
+                        continue;
+                    };
+                    if !held.spill {
+                        continue;
+                    }
+                    let Some(value) = held.value.as_ref().map(formula::Value::scalar) else {
+                        continue;
+                    };
+                    let column = column.saturating_sub(1);
+                    if drawn
+                        .entry(row)
+                        .or_insert_with(|| {
+                            cells.get(&row).map_or_else(HashSet::new, |row_cells| {
+                                row_cells.iter().map(|cell| cell.column).collect()
+                            })
+                        })
+                        .contains(&column)
+                    {
+                        continue;
+                    }
+                    let text = format_value(value, style, styles, date1904);
+                    if text.is_empty() {
+                        continue;
+                    }
+                    rows.entry(row).or_insert(RowSpan {
+                        height_pt: None,
+                        hidden: false,
+                    });
+                    cells.entry(row).or_default().push(Cell {
+                        row,
+                        column,
+                        numeric: value.number().is_some(),
+                        text,
+                        style,
+                    });
+                    // The row's set holds what it draws, so a cell two spills cover is drawn once.
+                    drawn.entry(row).or_default().insert(column);
+                    spilled_rows.push(row);
+                    max_row = max_row.max(row);
+                    max_column = max_column.max(column);
+                }
+            }
+        }
+    }
+    spilled_rows.sort_unstable();
+    spilled_rows.dedup();
+    for row in spilled_rows {
+        if let Some(held) = cells.get_mut(&row) {
+            // A stable sort, so a row the part states keeps its own order and a spilled cell lands
+            // where its column puts it.
+            held.sort_by_key(|cell| cell.column);
+        }
     }
     let (canvas, margins_refused) = geometry(settings.paper, settings.landscape, settings.margins);
     let mut sheet = Worksheet {
@@ -1057,6 +1221,7 @@ fn worksheet(
         max_column,
         placements: Vec::new(),
         formulas,
+        cached,
         probes: std::cell::Cell::new(vocabulary().limits.xlsx_range_probes_max),
         exhausted: std::cell::Cell::new(false),
         stated: Vec::new(),
@@ -1327,7 +1492,7 @@ fn row_span(event: &BytesStart<'_>, previous: u32) -> (u32, RowSpan) {
     let number = attr(event, b"r")
         .and_then(|value| value.trim().parse().ok())
         .unwrap_or(previous.saturating_add(1))
-        .clamp(1, ROWS_MAX);
+        .clamp(1, crate::support::GRID_ROWS);
     (
         number,
         RowSpan {
@@ -1343,7 +1508,7 @@ fn row_span(event: &BytesStart<'_>, previous: u32) -> (u32, RowSpan) {
 fn break_of(event: &BytesStart<'_>) -> Option<u32> {
     attr(event, b"id")
         .and_then(|id| id.trim().parse().ok())
-        .map(|id: u32| id.min(ROWS_MAX))
+        .map(|id: u32| id.min(crate::support::GRID_ROWS))
 }
 
 /// One `<col>` range as the width it gives its columns, in points. The range is stated in Excel's
@@ -1354,12 +1519,15 @@ fn column_span(event: &BytesStart<'_>) -> Option<ColumnSpan> {
     let min = attr(event, b"min")
         .and_then(|value| value.trim().parse::<u32>().ok())?
         .checked_sub(1)
-        .filter(|min| *min < COLUMNS_MAX)?;
+        .filter(|min| *min < crate::support::GRID_COLUMNS)?;
     Some(ColumnSpan {
         min,
         max: attr(event, b"max")
             .and_then(|value| value.trim().parse::<u32>().ok())
-            .map_or(min, |max| max.saturating_sub(1).clamp(min, COLUMNS_MAX - 1)),
+            .map_or(min, |max| {
+                max.saturating_sub(1)
+                    .clamp(min, crate::support::GRID_COLUMNS - 1)
+            }),
         // A range that states no width — one that states only a style — leaves its columns on the
         // sheet's own default rather than collapsing them.
         width_pt: attr(event, b"width")
@@ -1397,15 +1565,18 @@ fn pending_text(cell: &Pending, shared: &[String], styles: &Styles, date1904: bo
             .parse::<usize>()
             .ok()
             .and_then(|index| shared.get(index))
-            .map_or_else(String::new, |text| one_cell_line(text)),
-        Kind::Inline => one_cell_line(&cell.inline),
-        Kind::Text | Kind::Error => one_cell_line(stored),
-        Kind::Boolean => if stored == "1" || is_true(stored) {
-            mark("xlsx_boolean_true")
-        } else {
-            mark("xlsx_boolean_false")
+            .map_or_else(String::new, |text| one_cell_line(&unescaped_x_string(text))),
+        Kind::Inline => one_cell_line(&unescaped_x_string(&cell.inline)),
+        Kind::Text | Kind::Error => one_cell_line(&unescaped_x_string(stored)),
+        Kind::Boolean => {
+            let stored = unescaped_x_string(stored);
+            if stored == "1" || is_true(&stored) {
+                mark("xlsx_boolean_true")
+            } else {
+                mark("xlsx_boolean_false")
+            }
+            .to_owned()
         }
-        .to_owned(),
         Kind::Number => {
             if stored.is_empty() {
                 return String::new();
@@ -1421,9 +1592,11 @@ fn pending_text(cell: &Pending, shared: &[String], styles: &Styles, date1904: bo
     }
 }
 
-/// `text` as one line: a cell draws its own breaks as spaces, so one cell is one line on the page.
+/// `text` as the page draws it: every break [`one_line`] folds for a report becomes a space, so a
+/// value spelling `_x2028_` or a CRLF reads as one line on the page and in the reading.
 fn one_cell_line(text: &str) -> String {
-    text.replace(&['\r', '\n'][..], " ").trim().to_owned()
+    let text = text.trim();
+    folded_lines(text, " ").unwrap_or_else(|| text.to_owned())
 }
 
 /// A merged range's first and last cell, from the `ref` it states.
@@ -1446,7 +1619,10 @@ fn cell_address(reference: &str) -> Option<(u32, u32)> {
         .trim_start_matches('$')
         .parse::<u32>()
         .ok()?;
-    Some((column.min(COLUMNS_MAX - 1), row.clamp(1, ROWS_MAX)))
+    Some((
+        column.min(crate::support::GRID_COLUMNS - 1),
+        row.clamp(1, crate::support::GRID_ROWS),
+    ))
 }
 
 /// A sheet's page geometry: the paper its `pageSetup` names, or the vocabulary's own page for one
@@ -1926,8 +2102,8 @@ impl Anchor {
     /// grid's columns and a row inside its rows, each by its own last one.
     fn set(&mut self, field: AnchorField, value: i64, from: bool, to: bool) {
         let number = u32::try_from(value).unwrap_or_default();
-        let column = number.min(COLUMNS_MAX - 1);
-        let row = number.min(ROWS_MAX - 1);
+        let column = number.min(crate::support::GRID_COLUMNS - 1);
+        let row = number.min(crate::support::GRID_ROWS - 1);
         match (field, from, to) {
             (AnchorField::Column, true, _) => self.first_column = column,
             (AnchorField::ColumnOff, true, _) => self.column_off = value,
@@ -1953,7 +2129,16 @@ impl Anchor {
 /// The package holds no readable `xl/workbook.xml`. That is the caller's to fix and is refused with
 /// the vocabulary's own sentence; a page past the size bound is refused by the finishing pass every
 /// family shares.
-pub(crate) fn render(parts: &[(String, Vec<u8>)], faces: &Faces) -> Result<Laid, Failure> {
+#[expect(
+    clippy::too_many_lines,
+    reason = "one workbook's whole layout: the formula pass, every sheet's pages and the census of \
+              the parts no page draws"
+)]
+pub(crate) fn render(
+    parts: &[(String, Vec<u8>)],
+    faces: &Faces,
+    formula: &crate::FormulaInput,
+) -> Result<Laid, Failure> {
     let package = Package::new(parts);
     let workbook = package
         .part(WORKBOOK_PART)
@@ -1966,7 +2151,12 @@ pub(crate) fn render(parts: &[(String, Vec<u8>)], faces: &Faces) -> Result<Laid,
     let shared = package
         .part(SHARED_STRINGS_PART)
         .map_or_else(Vec::new, shared_strings);
+    // The workbook's formulas are computed once, over the parts this arm already holds: a formula
+    // cell draws the value the engine computed for it, and the file's own value only where the
+    // engine has none.
+    let computed = formula::compute(&mut formula::MemoryPackage::new(parts), formula);
     let mut laid = Laid::default();
+    laid.notes.extend(computed.notes());
     if workbook.titles {
         laid.unshown.push(
             crate::vocabulary::vocabulary()
@@ -1976,6 +2166,7 @@ pub(crate) fn render(parts: &[(String, Vec<u8>)], faces: &Faces) -> Result<Laid,
         );
     }
     let mut complete = true;
+    let mut cached = 0_usize;
     let bound = vocabulary().render.pages_max;
     // Every sheet's drawings, read before any page is laid out: an embedded object's own preview is
     // the object where the census counts the object's own part, so the part its frame holds is
@@ -2013,7 +2204,7 @@ pub(crate) fn render(parts: &[(String, Vec<u8>)], faces: &Faces) -> Result<Laid,
         if entry.hidden.is_some() {
             laid.unshown.push(vocabulary().marks.format(
                 "render_sheet_hidden",
-                &[("name", &crate::support::one_line(entry.name.clone()))],
+                &[("name", &one_line(entry.name.clone()))],
             ));
             continue;
         }
@@ -2038,6 +2229,7 @@ pub(crate) fn render(parts: &[(String, Vec<u8>)], faces: &Faces) -> Result<Laid,
             &styles,
             workbook.date1904,
             drawings.of(&target),
+            computed.sheet(&entry.name),
             &mut laid.notes,
         );
         let Some(mut sheet) = sheet else {
@@ -2046,11 +2238,13 @@ pub(crate) fn render(parts: &[(String, Vec<u8>)], faces: &Faces) -> Result<Laid,
             // part stands for it.
             laid.unshown.push(vocabulary().marks.format(
                 "render_sheet_missing",
-                &[("name", &crate::support::one_line(entry.name.clone()))],
+                &[("name", &one_line(entry.name.clone()))],
             ));
             continue;
         };
-        if !draw(&mut laid, &mut sheet, &styles, &package, &entry.name, faces) {
+        let every_page = draw(&mut laid, &mut sheet, &styles, &package, &entry.name, faces);
+        cached = cached.saturating_add(sheet.cached);
+        if !every_page {
             complete = false;
             break;
         }
@@ -2062,6 +2256,19 @@ pub(crate) fn render(parts: &[(String, Vec<u8>)], faces: &Faces) -> Result<Laid,
                     .to_string(),
             );
         }
+    }
+    // A workbook that drew a formula's value from the file's cache says so once, with the document's
+    // other notes: the page drew what the file stated, and the count is what the document drew that
+    // way. One line for the document, because a note is a statement about the document and two
+    // sheets drawing one value each are two values, not two identical sentences.
+    if cached > 0 {
+        laid.notes.push(vocabulary().marks.format(
+            "render_formula_cached",
+            &[
+                ("count", &cached.to_string()),
+                ("s", crate::support::plural(cached)),
+            ],
+        ));
     }
     if !complete {
         laid.unshown.push(super::finish::truncated_mark());
@@ -2121,7 +2328,7 @@ fn draw(
             page.source = Some(vocabulary().marks.format(
                 "render_sheet_source",
                 &[
-                    ("name", &crate::support::one_line(name.to_string())),
+                    ("name", &one_line(name.to_string())),
                     ("n", &(laid.pages.len() - first + 1).to_string()),
                 ],
             ));
@@ -2178,7 +2385,7 @@ fn names(names: impl Iterator<Item = String>, total: usize) -> String {
     let max = vocabulary().render.report_names_max;
     let listed: Vec<String> = names.take(max).collect();
     let rest = total.saturating_sub(listed.len());
-    let line = crate::support::one_line(listed.join(", "));
+    let line = one_line(listed.join(", "));
     if rest == 0 {
         return line;
     }
@@ -2582,6 +2789,12 @@ mod tests {
     use crate::vocabulary::Family;
     use std::fmt::Write as _;
 
+    /// [`super::render`] with the default formula input: no moment and no seed, so a volatile
+    /// function is uncomputed and a random one uses a seed the engine derives.
+    fn laid_out(parts: &[(String, Vec<u8>)], faces: &Faces) -> Result<Laid, Failure> {
+        super::render(parts, faces, &crate::FormulaInput::default())
+    }
+
     /// The spreadsheet namespace a test workbook states.
     const MAIN_NS: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
 
@@ -2646,6 +2859,12 @@ mod tests {
     /// An inline string cell.
     fn cell(reference: &str, text: &str) -> String {
         format!("<c r=\"{reference}\" t=\"inlineStr\"><is><t>{text}</t></is></c>")
+    }
+
+    /// A formula cell: its text and, when the file states one, the value it caches.
+    fn formula(reference: &str, text: &str, cached: Option<&str>) -> String {
+        let value = cached.map_or_else(String::new, |value| format!("<v>{value}</v>"));
+        format!("<c r=\"{reference}\"><f>{text}</f>{value}</c>")
     }
 
     /// A sheet's relationship to a drawing part, the relationships that drawing part states, and —
@@ -2775,7 +2994,7 @@ mod tests {
     #[test]
     fn a_one_sheet_workbook_is_one_page_of_the_default_page() {
         let data = sheet(&format!("<row r=\"1\">{}</row>", cell("A1", "Hello")));
-        let laid = render(&book(&[("Data", &data, None)]), Faces::carried()).expect("it renders");
+        let laid = laid_out(&book(&[("Data", &data, None)]), Faces::carried()).expect("it renders");
         assert_eq!(laid.pages.len(), 1);
         let size = Canvas::default().size;
         let (width, height) = (size.width, size.height);
@@ -2799,7 +3018,7 @@ mod tests {
             cell("A1", "Kind"),
             cell("B1", "Value")
         ));
-        let laid = render(&book(&[("Data", &data, None)]), Faces::carried()).expect("it renders");
+        let laid = laid_out(&book(&[("Data", &data, None)]), Faces::carried()).expect("it renders");
         let lines = lines_of(&laid.pages[0].items);
         assert_eq!(lines.len(), 1, "{lines:?}");
         assert_eq!(lines[0].text, "Kind Value");
@@ -2811,6 +3030,22 @@ mod tests {
         );
     }
 
+    /// A value the format's escape decodes to a line break is one line on the page, as the reading
+    /// folds it: every break a text stack takes becomes a space here, not a raw glyph, and a CRLF is
+    /// one break rather than two.
+    #[test]
+    fn a_value_that_spells_a_line_break_is_one_line_on_the_page() {
+        let data = sheet(&format!(
+            "<row r=\"1\">{}</row><row r=\"2\">{}</row>",
+            cell("A1", "a_x2028_b_x000B_c"),
+            cell("A2", "d_x000D__x000A_e")
+        ));
+        let laid = laid_out(&book(&[("Data", &data, None)]), Faces::carried()).expect("it renders");
+        let lines = lines_of(&laid.pages[0].items);
+        assert_eq!(lines[0].text, "a b c", "{lines:?}");
+        assert_eq!(lines[1].text, "d e", "{lines:?}");
+    }
+
     #[test]
     fn a_merged_range_draws_its_value_once() {
         let data = format!(
@@ -2819,7 +3054,7 @@ mod tests {
             cell("A1", "Wide"),
             cell("B1", "covered")
         );
-        let laid = render(&book(&[("Data", &data, None)]), Faces::carried()).expect("it renders");
+        let laid = laid_out(&book(&[("Data", &data, None)]), Faces::carried()).expect("it renders");
         let lines = lines_of(&laid.pages[0].items);
         assert_eq!(lines.len(), 1, "{lines:?}");
         assert_eq!(lines[0].text, "Wide");
@@ -2844,7 +3079,7 @@ mod tests {
                 .as_bytes()
                 .to_vec(),
         ));
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         let line = lines_of(&laid.pages[0].items).remove(0);
         let margin = Canvas::default().left;
         let box_width = 3.0 * default_column_width();
@@ -2856,6 +3091,15 @@ mod tests {
         );
     }
 
+    /// A text a part states as `_xHHHH_` draws the character itself: the escape is how a spreadsheet
+    /// states a character XML cannot hold, so the page shows what the file means.
+    #[test]
+    fn a_text_stating_an_escaped_character_draws_the_character() {
+        let data = sheet(&format!("<row r=\"1\">{}</row>", cell("A1", "_x0041_")));
+        let laid = laid_out(&book(&[("Data", &data, None)]), Faces::carried()).expect("it renders");
+        assert_eq!(lines_of(&laid.pages[0].items)[0].text, "A");
+    }
+
     #[test]
     fn a_column_wider_than_the_page_is_named() {
         // A column the sheet states wider than its printable area cannot be banded any narrower, so
@@ -2865,7 +3109,7 @@ mod tests {
              </cols><sheetData><row r=\"1\"><c r=\"A1\"><v>42</v></c></row></sheetData>\
              </worksheet>",
         );
-        let laid = render(&book(&[("Data", &data, None)]), Faces::carried()).expect("it renders");
+        let laid = laid_out(&book(&[("Data", &data, None)]), Faces::carried()).expect("it renders");
         assert!(
             laid.pages[0]
                 .stated
@@ -2891,7 +3135,7 @@ mod tests {
             cell("A1", "Hi"),
             cell("B1", &long)
         );
-        let laid = render(&book(&[("Data", &data, None)]), Faces::carried()).expect("it renders");
+        let laid = laid_out(&book(&[("Data", &data, None)]), Faces::carried()).expect("it renders");
         assert_eq!(laid.pages.len(), 1, "one page across");
         assert!(
             !laid.pages[0]
@@ -2932,9 +3176,10 @@ mod tests {
              <sheetData><row r=\"1\" ht=\"30\" customHeight=\"1\"><c r=\"A1\"><v>42</v></c></row>\
              </sheetData></worksheet>",
         );
-        let plain = render(&book(&[("Data", &plain, None)]), Faces::carried()).expect("it renders");
+        let plain =
+            laid_out(&book(&[("Data", &plain, None)]), Faces::carried()).expect("it renders");
         let stated =
-            render(&book(&[("Data", &stated, None)]), Faces::carried()).expect("it renders");
+            laid_out(&book(&[("Data", &stated, None)]), Faces::carried()).expect("it renders");
         let plain = lines_of(&plain.pages[0].items).remove(0);
         let stated = lines_of(&stated.pages[0].items).remove(0);
         let margin = Canvas::default().left;
@@ -2967,7 +3212,7 @@ mod tests {
             cell("A1", "First"),
             cell("A2", "Second")
         );
-        let laid = render(&book(&[("Data", &data, None)]), Faces::carried()).expect("it renders");
+        let laid = laid_out(&book(&[("Data", &data, None)]), Faces::carried()).expect("it renders");
         assert_eq!(laid.pages.len(), 2);
         assert_eq!(lines_of(&laid.pages[0].items)[0].text, "First");
         assert_eq!(lines_of(&laid.pages[1].items)[0].text, "Second");
@@ -2976,23 +3221,113 @@ mod tests {
     #[test]
     fn a_formatted_number_and_percentage_are_drawn_as_their_format_shows_them() {
         let data = "<worksheet><sheetData><row r=\"1\"><c r=\"A1\" s=\"1\"><v>1234.5</v></c>\
-                    <c r=\"B1\" s=\"2\"><v>0.185</v></c></row></sheetData></worksheet>";
+                    <c r=\"B1\" s=\"2\"><v>0.185</v></c>\
+                    <c r=\"C1\" s=\"3\"><v>1</v></c></row></sheetData></worksheet>";
         let mut parts = book(&[("Data", data, None)]);
         parts.push((
             STYLES_PART.to_string(),
-            "<styleSheet><numFmts count=\"2\"><numFmt numFmtId=\"164\" formatCode=\"#,##0.00\"/>\
-             <numFmt numFmtId=\"165\" formatCode=\"0.0%\"/></numFmts>\
+            "<styleSheet><numFmts count=\"3\"><numFmt numFmtId=\"164\" formatCode=\"#,##0.00\"/>\
+             <numFmt numFmtId=\"165\" formatCode=\"0.0%\"/>\
+             <numFmt numFmtId=\"166\" formatCode=\"0&quot; _x20AC_&quot;\"/></numFmts>\
              <fonts count=\"1\"><font><sz val=\"11\"/><name val=\"Calibri\"/></font></fonts>\
-             <cellXfs count=\"3\"><xf numFmtId=\"0\" fontId=\"0\" borderId=\"0\"/>\
+             <cellXfs count=\"4\"><xf numFmtId=\"0\" fontId=\"0\" borderId=\"0\"/>\
              <xf numFmtId=\"164\" fontId=\"0\" borderId=\"0\"/>\
-             <xf numFmtId=\"165\" fontId=\"0\" borderId=\"0\"/></cellXfs></styleSheet>"
+             <xf numFmtId=\"165\" fontId=\"0\" borderId=\"0\"/>\
+             <xf numFmtId=\"166\" fontId=\"0\" borderId=\"0\"/></cellXfs></styleSheet>"
                 .as_bytes()
                 .to_vec(),
         ));
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         let lines = lines_of(&laid.pages[0].items);
         assert_eq!(lines.len(), 1, "{lines:?}");
-        assert_eq!(lines[0].text, "1,234.50 18.5%");
+        // A format code is text the styles part carries, so the escape it states is undone: the
+        // currency sign is the euro both as an entity and as `_x20AC_`.
+        assert_eq!(lines[0].text, "1,234.50 18.5% 1 €");
+    }
+
+    /// A stored text is drawn as the text it states, its escapes undone — the same rule the
+    /// reading's line follows, so the page and the reading show one cell alike — and a `<v>` that is
+    /// a number only once decoded is the number it states.
+    #[test]
+    fn a_stored_text_is_drawn_as_the_text_it_states() {
+        assert_eq!(format_number("a_x0001_b", 0, None, false), "a\u{1}b");
+        assert_eq!(format_number("_x0031_", 0, None, false), "1");
+    }
+
+    /// A phonetic run is a reading of the cell drawn above it, not part of its text: neither a
+    /// shared string nor an inline string carries it onto the page.
+    #[test]
+    fn a_phonetic_run_is_not_drawn_as_part_of_the_cell_s_text() {
+        let strings = shared_strings(
+            br#"<sst><si><t>&#26481;&#20140;</t><rPh sb="0" eb="2"><t>&#12392;&#12358;&#12365;&#12359;&#12358;</t></rPh></si></sst>"#,
+        );
+        assert_eq!(strings, ["東京"]);
+        let data = sheet(
+            r#"<row r="1"><c r="A1" t="inlineStr"><is><t>&#26481;&#20140;</t><rPh sb="0" eb="2"><t>&#12392;&#12358;&#12365;&#12359;&#12358;</t></rPh></is></c></row>"#,
+        );
+        let parts = book(&[("Data", &data, None)]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert_eq!(lines_of(&laid.pages[0].items)[0].text, "東京");
+    }
+
+    /// A sheet's name is read with the format's escape undone, so the sheet the workbook names is
+    /// the sheet the computation holds: a stale cache is not drawn in place of the computed value.
+    #[test]
+    fn a_sheet_name_stating_an_escape_is_found_by_its_computed_cells() {
+        let data = sheet(r#"<row r="1"><c r="A1"><f>1+1</f><v>99</v></c></row>"#);
+        let parts = book(&[("a_x0001_b", &data, None)]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert_eq!(lines_of(&laid.pages[0].items)[0].text, "2");
+        assert_eq!(
+            laid.pages[0].source.as_deref(),
+            Some("sheet \"a\u{1}b\", page 1")
+        );
+    }
+
+    /// A decoded sheet name holding a line break is still the key the computation is found under,
+    /// and the page's source prints that name folded to one line.
+    #[test]
+    fn a_sheet_name_whose_decoded_spelling_holds_a_line_break_is_found_and_printed_folded() {
+        let data = sheet(r#"<row r="1"><c r="A1"><f>1+1</f><v>99</v></c></row>"#);
+        let parts = book(&[("Data_x000A_Sheet", &data, None)]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert_eq!(lines_of(&laid.pages[0].items)[0].text, "2");
+        assert_eq!(
+            laid.pages[0].source.as_deref(),
+            Some("sheet \"Data\\nSheet\", page 1")
+        );
+    }
+
+    /// A workbook whose values, sheet names, defined names and table names spell the format's own
+    /// escape draws what the engine computed: the page, the reading and the computation read the
+    /// escape as the character it spells.
+    #[test]
+    fn a_workbook_whose_values_spell_the_escape_draws_what_the_engine_computed() {
+        let parts = crate::writing::read_package(&crate::test_support::build::xlsx_escapes())
+            .expect("the escape workbook is a package");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let drawn: Vec<String> = laid
+            .pages
+            .iter()
+            .flat_map(|page| lines_of(&page.items))
+            .map(|line| line.text.clone())
+            .collect();
+        // The number the escape spells, the text holding the character it spells, the value the
+        // engine computed where the file states `_x0033_`, the text the formula computed, and the
+        // text that spells the escape as itself.
+        assert_eq!(drawn[0], "1 a\u{1}b 2 a\u{1}b! _x0001_");
+        // The table's own name and column, and the total a structured reference computes.
+        assert_eq!(drawn[1], "Name Value 3");
+        assert!(
+            laid.pages
+                .iter()
+                .any(|page| page.source.as_deref() == Some("sheet \"Data\", page 1")),
+            "{:?}",
+            laid.pages
+                .iter()
+                .map(|page| &page.source)
+                .collect::<Vec<_>>()
+        );
     }
 
     #[test]
@@ -3013,7 +3348,7 @@ mod tests {
             "xl/charts/chart1.xml".to_string(),
             b"<chartSpace/>".to_vec(),
         ));
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         assert!(
             laid.unshown
                 .iter()
@@ -3087,7 +3422,7 @@ mod tests {
                 b"<chartSpace/>".to_vec(),
             ),
         ];
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         let lines: Vec<&str> = laid.unshown.iter().map(String::as_str).collect();
         assert!(
             lines.iter().any(|line| line.contains("chart sheet")),
@@ -3114,7 +3449,7 @@ mod tests {
             .into_bytes(),
         ));
         parts.push(("xl/embeddings/oleObject1.bin".to_string(), b"x".to_vec()));
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         let lines: Vec<&str> = laid.unshown.iter().map(String::as_str).collect();
         assert_eq!(
             lines
@@ -3134,12 +3469,12 @@ mod tests {
 
     #[test]
     fn an_empty_worksheet_is_one_page() {
-        // The sheet's one row states a formula and no value, so no cell holds text and the sheet has
-        // no row to band: without the fallback the sheet would have no page at all, and its stated
-        // line and its formula count would be dropped with it.
+        // The sheet's one row states a formula the engine cannot compute and no value, so no cell
+        // holds text and the sheet has no row to band: without the fallback the sheet would have no
+        // page at all, and its stated line and its formula count would be dropped with it.
         let data = "<worksheet><pageSetup paperSize=\"99\"/><sheetData>\
-                    <row r=\"1\"><c r=\"A1\"><f>1+1</f></c></row></sheetData></worksheet>";
-        let laid = render(&book(&[("Data", data, None)]), Faces::carried()).expect("it renders");
+                    <row r=\"1\"><c r=\"A1\"><f>TODAY()</f></c></row></sheetData></worksheet>";
+        let laid = laid_out(&book(&[("Data", data, None)]), Faces::carried()).expect("it renders");
         assert_eq!(laid.pages.len(), 1);
         assert!(
             laid.notes.iter().any(|line| line.contains("paper size 99")),
@@ -3147,6 +3482,133 @@ mod tests {
             laid.notes
         );
         assert_eq!(laid.pages[0].unshown.count(UnshownKind::Formula), 1);
+    }
+
+    #[test]
+    fn a_formula_cell_draws_the_value_the_engine_computed() {
+        let data = sheet(&format!(
+            "<row r=\"1\">{}</row>",
+            formula("A1", "1+1", None)
+        ));
+        let laid = laid_out(&book(&[("Data", &data, None)]), Faces::carried()).expect("it renders");
+        assert_eq!(lines_of(&laid.pages[0].items)[0].text, "2");
+        assert_eq!(laid.pages[0].unshown.count(UnshownKind::Formula), 0);
+        assert!(laid.notes.is_empty(), "{:?}", laid.notes);
+    }
+
+    #[test]
+    fn a_formula_the_engine_cannot_compute_draws_the_file_s_value_and_the_document_says_so() {
+        // `TODAY()` reads a moment the caller states none of, so the engine computes nothing and the
+        // page draws the value the file caches. What the page did is a note of the document's — the
+        // page drew what the file stated — and never a loss.
+        let data = sheet(&format!(
+            "<row r=\"1\">{}</row>",
+            formula("A1", "TODAY()", Some("46000"))
+        ));
+        let laid = laid_out(&book(&[("Data", &data, None)]), Faces::carried()).expect("it renders");
+        assert_eq!(lines_of(&laid.pages[0].items)[0].text, "46000");
+        assert_eq!(laid.pages[0].unshown.count(UnshownKind::Formula), 0);
+        assert!(
+            laid.notes
+                .iter()
+                .any(|line| line.contains("1 formula value drawn from the file's stored value")),
+            "{:?}",
+            laid.notes
+        );
+    }
+
+    #[test]
+    fn a_formula_with_neither_a_computed_nor_a_stored_value_is_named() {
+        let data = sheet(&format!(
+            "<row r=\"1\">{}</row>",
+            formula("A1", "TODAY()", None)
+        ));
+        let laid = laid_out(&book(&[("Data", &data, None)]), Faces::carried()).expect("it renders");
+        assert_eq!(lines_of(&laid.pages[0].items), []);
+        assert_eq!(laid.pages[0].unshown.count(UnshownKind::Formula), 1);
+        assert!(
+            laid.pages[0]
+                .unshown
+                .drawn()
+                .iter()
+                .any(|line| line.contains("1 formula value not drawn")),
+            "{:?}",
+            laid.pages[0].unshown.drawn()
+        );
+    }
+
+    #[test]
+    fn a_formula_computing_to_the_empty_string_draws_nothing_and_is_no_loss() {
+        let data = sheet(&format!(
+            "<row r=\"1\">{}</row>",
+            formula("A1", "\"\"", None)
+        ));
+        let laid = laid_out(&book(&[("Data", &data, None)]), Faces::carried()).expect("it renders");
+        assert_eq!(lines_of(&laid.pages[0].items), []);
+        assert_eq!(laid.pages[0].unshown.count(UnshownKind::Formula), 0);
+    }
+
+    #[test]
+    fn a_formula_computing_an_error_draws_the_literal() {
+        let data = sheet(&format!(
+            "<row r=\"1\">{}</row>",
+            formula("A1", "1/0", None)
+        ));
+        let laid = laid_out(&book(&[("Data", &data, None)]), Faces::carried()).expect("it renders");
+        assert_eq!(lines_of(&laid.pages[0].items)[0].text, "#DIV/0!");
+        assert_eq!(laid.pages[0].unshown.count(UnshownKind::Formula), 0);
+    }
+
+    #[test]
+    fn a_spilled_array_draws_every_value_it_covers() {
+        // The part states the anchor alone; the two cells the array spills into are the page's too,
+        // so the range appears as the three values a person would see.
+        let data = sheet(&format!(
+            "<row r=\"1\">{}</row>",
+            formula("A1", "SEQUENCE(3)", None)
+        ));
+        let laid = laid_out(&book(&[("Data", &data, None)]), Faces::carried()).expect("it renders");
+        let texts: Vec<String> = lines_of(&laid.pages[0].items)
+            .into_iter()
+            .map(|line| line.text)
+            .collect();
+        assert_eq!(texts, ["1", "2", "3"]);
+        assert_eq!(laid.pages[0].unshown.count(UnshownKind::Formula), 0);
+    }
+
+    #[test]
+    fn a_spilled_array_draws_its_values_in_the_anchor_s_number_format() {
+        // The anchor carries a date format and spills three dates into cells the part does not
+        // state. Drawn in the sheet's default format they would be raw serials; drawn in the
+        // anchor's they are the dates a person sees.
+        let data =
+            sheet("<row r=\"1\"><c r=\"A1\" s=\"1\"><f>SEQUENCE(3,1,DATE(2024,1,1))</f></c></row>");
+        let mut parts = book(&[("Data", &data, None)]);
+        parts.push((
+            STYLES_PART.to_string(),
+            "<styleSheet><cellXfs count=\"2\"><xf numFmtId=\"0\"/><xf numFmtId=\"14\"/>\
+             </cellXfs></styleSheet>"
+                .as_bytes()
+                .to_vec(),
+        ));
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let texts: Vec<String> = lines_of(&laid.pages[0].items)
+            .into_iter()
+            .map(|line| line.text)
+            .collect();
+        assert_eq!(texts, ["01-01-24", "01-02-24", "01-03-24"]);
+    }
+
+    #[test]
+    fn a_general_number_is_drawn_with_fifteen_digits() {
+        // Every number the engine prints follows General, so the double's own digits are never what
+        // the page shows.
+        let data = sheet(&format!(
+            "<row r=\"1\">{}</row>",
+            formula("A1", "0.1+0.2", None)
+        ));
+        let laid = laid_out(&book(&[("Data", &data, None)]), Faces::carried()).expect("it renders");
+        assert_eq!(lines_of(&laid.pages[0].items)[0].text, "0.3");
     }
 
     #[test]
@@ -3165,7 +3627,7 @@ mod tests {
             &[("rId1", "image1.emf")],
             &["image1.emf"],
         );
-        let laid = render(&emf, Faces::carried()).expect("it renders");
+        let laid = laid_out(&emf, Faces::carried()).expect("it renders");
         let lines: Vec<&str> = laid.unshown.iter().map(String::as_str).collect();
         assert!(
             lines
@@ -3191,7 +3653,7 @@ mod tests {
             &[("rId1", "image1.png")],
             &["image1.png"],
         );
-        let laid = render(&png, Faces::carried()).expect("it renders");
+        let laid = laid_out(&png, Faces::carried()).expect("it renders");
         let lines: Vec<&str> = laid.unshown.iter().map(String::as_str).collect();
         assert!(
             lines
@@ -3222,7 +3684,7 @@ mod tests {
             &[],
             &[],
         );
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         assert_eq!(laid.pages[0].unshown.count(UnshownKind::Shape), 1);
         assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
     }
@@ -3244,7 +3706,7 @@ mod tests {
             ),
         ));
         parts.push(("xl/diagrams/data1.xml".to_string(), b"<dgm/>".to_vec()));
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         assert!(
             laid.unshown
                 .iter()
@@ -3296,7 +3758,7 @@ mod tests {
         ));
         parts.push(("xl/embeddings/oleObject1.bin".to_string(), b"x".to_vec()));
         parts.push(("xl/media/image1.emf".to_string(), b"x".to_vec()));
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         assert_eq!(laid.pages.len(), 1, "only the visible sheet is a page");
         let lines: Vec<&str> = laid.unshown.iter().map(String::as_str).collect();
         assert!(
@@ -3326,7 +3788,7 @@ mod tests {
             &[("rId1", "image1.emf")],
             &["image1.emf"],
         );
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         let lines: Vec<&str> = laid.unshown.iter().map(String::as_str).collect();
         assert_eq!(
             lines
@@ -3365,7 +3827,7 @@ mod tests {
             &[("rId1", "image1.emf")],
             &["image1.emf"],
         );
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         assert!(
             laid.unshown
                 .iter()
@@ -3388,7 +3850,7 @@ mod tests {
             &[("rId1", "image1.png")],
             &[],
         );
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         assert_eq!(laid.pages[0].unshown.count(UnshownKind::Picture), 1);
         assert_eq!(laid.pages[0].unshown.count(UnshownKind::Drawing), 0);
         assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
@@ -3406,7 +3868,7 @@ mod tests {
             &[],
             &[],
         );
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         assert_eq!(laid.pages[0].unshown.count(UnshownKind::Picture), 1);
         assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
     }
@@ -3423,7 +3885,7 @@ mod tests {
             &[("rId1", "image1.emf")],
             &[],
         );
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         assert_eq!(laid.pages[0].unshown.count(UnshownKind::MissingPart), 1);
         assert_eq!(laid.pages[0].unshown.count(UnshownKind::Drawing), 0);
         assert_eq!(laid.pages[0].unshown.count(UnshownKind::Picture), 0);
@@ -3449,7 +3911,7 @@ mod tests {
                 "{ANCHOR_BOX}<sp><nvSpPr><cNvPr id=\"1025\" name=\"Object 1\"/></nvSpPr></sp>"
             )),
         ));
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         assert_eq!(laid.pages[0].unshown.count(UnshownKind::MissingPart), 1);
         assert_eq!(laid.pages[0].unshown.count(UnshownKind::Shape), 0);
         assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
@@ -3457,14 +3919,16 @@ mod tests {
 
     #[test]
     fn a_value_wider_than_the_page_is_named_by_the_finish_pass() {
-        // A right-aligned value wider than its cell spills to the left, past the page's edge: the
-        // finishing pass every family shares names it, and the page still draws it.
-        let digits = "9".repeat(200);
+        // A value wider than the page reaches past its edge: the finishing pass every family shares
+        // names it, and the page still draws it. A number cannot state such a width — General shows
+        // it in eleven characters — so the value is the text a cell holds.
+        let text = "9".repeat(200);
         let data = format!(
-            "<worksheet><sheetData><row r=\"1\"><c r=\"A1\"><v>{digits}</v></c></row>\
-             </sheetData></worksheet>"
+            "<worksheet><sheetData><row r=\"1\">{}</row>\
+             </sheetData></worksheet>",
+            cell("A1", &text)
         );
-        let laid = render(&book(&[("Data", &data, None)]), Faces::carried()).expect("it renders");
+        let laid = laid_out(&book(&[("Data", &data, None)]), Faces::carried()).expect("it renders");
         let rendered = finish::finish(Family::Xlsx, laid, |pages, _| {
             Ok(Drawn {
                 pictures: pages.iter().map(|_| PagePicture::OverBudget).collect(),
@@ -3526,7 +3990,7 @@ mod tests {
             "xl/media/image1.png".to_string(),
             crate::test_support::build::png(),
         ));
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         assert_eq!(laid.pages.len(), bound, "the sheet stops at the page bound");
         assert_eq!(
             pictures_of(&laid.pages[0].items).len(),
@@ -3549,7 +4013,7 @@ mod tests {
             &[("rId1", "image1.pict")],
             &["image1.pict"],
         );
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         assert_eq!(
             laid.unshown,
             [vocabulary()
@@ -3576,7 +4040,7 @@ mod tests {
         .into_iter()
         .filter(|(name, _)| name != "xl/embeddings/oleObject1.bin")
         .collect();
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         assert_eq!(
             laid.unshown,
             [vocabulary()
@@ -3599,7 +4063,7 @@ mod tests {
             &[("rId1", "blob.dat")],
             &["blob.dat"],
         );
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         assert_eq!(
             laid.unshown,
             [vocabulary()
@@ -3623,7 +4087,7 @@ mod tests {
             &[("rId1", "image1.emf")],
             &["image1.emf"],
         );
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         let lines: Vec<&str> = laid.unshown.iter().map(String::as_str).collect();
         assert!(
             lines
@@ -3682,7 +4146,7 @@ mod tests {
         parts.push(("xl/embeddings/oleObject1.bin".to_string(), b"x".to_vec()));
         parts.push(("xl/media/image1.emf".to_string(), b"x".to_vec()));
         parts.push(("xl/media/image2.emf".to_string(), b"x".to_vec()));
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         let lines: Vec<&str> = laid.unshown.iter().map(String::as_str).collect();
         assert!(
             lines
@@ -3750,7 +4214,7 @@ mod tests {
         ));
         parts.push(("xl/embeddings/oleObject1.bin".to_string(), b"x".to_vec()));
         parts.push(("xl/media/image1.emf".to_string(), b"x".to_vec()));
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         assert_eq!(
             laid.pages.len(),
             bound,
@@ -3803,7 +4267,7 @@ mod tests {
         ));
         parts.push(("xl/embeddings/oleObject1.bin".to_string(), b"x".to_vec()));
         parts.push(("xl/media/image1.emf".to_string(), b"x".to_vec()));
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         let lines: Vec<&str> = laid.unshown.iter().map(String::as_str).collect();
         assert_eq!(
             lines
@@ -3823,7 +4287,7 @@ mod tests {
     #[test]
     fn a_hidden_sheet_is_not_drawn_and_is_named() {
         let data = sheet(&format!("<row r=\"1\">{}</row>", cell("A1", "Hidden")));
-        let laid = render(&book(&[("Notes", &data, Some("hidden"))]), Faces::carried())
+        let laid = laid_out(&book(&[("Notes", &data, Some("hidden"))]), Faces::carried())
             .expect("it renders");
         assert!(laid.pages.is_empty());
         assert_eq!(laid.unshown.len(), 1, "{:?}", laid.unshown);
@@ -3836,7 +4300,7 @@ mod tests {
             "<worksheet><pageSetup paperSize=\"99\"/><sheetData><row r=\"1\">{}</row></sheetData></worksheet>",
             cell("A1", "Hello")
         );
-        let laid = render(&book(&[("Data", &data, None)]), Faces::carried()).expect("it renders");
+        let laid = laid_out(&book(&[("Data", &data, None)]), Faces::carried()).expect("it renders");
         // The page is drawn at its default size, so the line states what was done: it is a note, and
         // the page's report of what was not drawn stays empty.
         assert!(
@@ -3858,7 +4322,28 @@ mod tests {
              </definedNames></workbook>"
         )
         .into_bytes();
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert!(
+            laid.unshown.iter().any(|line| line.contains("titles")),
+            "{:?}",
+            laid.unshown
+        );
+    }
+
+    /// A defined name is read with the format's escape undone, as the reading and the computation
+    /// read it, so a `Print_Titles` name spelled with the escape is the same built-in name.
+    #[test]
+    fn print_titles_named_with_the_escape_are_recognised() {
+        let data = sheet(&format!("<row r=\"1\">{}</row>", cell("A1", "Hello")));
+        let mut parts = book(&[("Data", &data, None)]);
+        parts[0].1 = format!(
+            "<workbook xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\"><sheets>\
+             <sheet name=\"Data\" sheetId=\"1\" r:id=\"rId1\"/></sheets>\
+             <definedNames><definedName name=\"_x005F_xlnm.Print_Titles\">Data!$1:$1</definedName>\
+             </definedNames></workbook>"
+        )
+        .into_bytes();
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         assert!(
             laid.unshown.iter().any(|line| line.contains("titles")),
             "{:?}",
@@ -3875,7 +4360,7 @@ mod tests {
             cell("A1", "North"),
             cell("A3", "7")
         );
-        let laid = render(&book(&[("Data", &data, None)]), Faces::carried()).expect("it renders");
+        let laid = laid_out(&book(&[("Data", &data, None)]), Faces::carried()).expect("it renders");
         let lines = lines_of(&laid.pages[0].items);
         assert_eq!(lines.len(), 2, "{lines:?}");
         assert!(
@@ -3897,7 +4382,7 @@ mod tests {
              <c r=\"C1\"><v>7</v></c></row></sheetData></worksheet>",
             cell("A1", "North")
         );
-        let laid = render(&book(&[("Data", &data, None)]), Faces::carried()).expect("it renders");
+        let laid = laid_out(&book(&[("Data", &data, None)]), Faces::carried()).expect("it renders");
         let lines = lines_of(&laid.pages[0].items);
         assert_eq!(lines.len(), 1, "{lines:?}");
         assert_eq!(lines[0].text, "North 7");
@@ -3919,7 +4404,8 @@ mod tests {
             "<worksheet><sheetFormatPr defaultRowHeight=\"30\" defaultColWidth=\"20\"/>\
              <sheetData><row r=\"1\"><c r=\"A1\"><v>42</v></c></row></sheetData></worksheet>",
         );
-        let laid = render(&book(&[("Data", &stated, None)]), Faces::carried()).expect("it renders");
+        let laid =
+            laid_out(&book(&[("Data", &stated, None)]), Faces::carried()).expect("it renders");
         let line = lines_of(&laid.pages[0].items).remove(0);
         let margin = Canvas::default().left;
         let expected_x = margin + column_width_pt(20.0) - CELL_MARGIN_PT - cell_width("42");
@@ -3944,8 +4430,11 @@ mod tests {
                    </twoCellAnchor></wsDr>";
         let anchors = anchors(xml.as_bytes());
         assert_eq!(anchors.len(), 1);
-        assert_eq!(anchors[0].first_row, ROWS_MAX - 1);
-        assert_eq!(anchors[0].last_column, Some(COLUMNS_MAX - 1));
+        assert_eq!(anchors[0].first_row, crate::support::GRID_ROWS - 1);
+        assert_eq!(
+            anchors[0].last_column,
+            Some(crate::support::GRID_COLUMNS - 1)
+        );
         assert_eq!(anchors[0].last_row, Some(1));
     }
 
@@ -3959,7 +4448,7 @@ mod tests {
     #[test]
     fn a_date_format_is_drawn_the_way_the_code_states_it() {
         // 46024 is 2026-01-02 in Excel's 1900 system, and the code states day, month and a two-digit
-        // year, so the page draws `02/01/26` — the same day the reading spells `2026-01-02`.
+        // year, so the page draws `02/01/26`; the reading spells the cell's own format the same way.
         let data = "<worksheet><sheetData><row r=\"1\"><c r=\"A1\" s=\"1\"><v>46024</v></c>\
                     </row></sheetData></worksheet>";
         let mut parts = book(&[("Data", data, None)]);
@@ -3971,7 +4460,7 @@ mod tests {
                 .as_bytes()
                 .to_vec(),
         ));
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         let lines = lines_of(&laid.pages[0].items);
         assert_eq!(lines.len(), 1, "{lines:?}");
         assert_eq!(lines[0].text, "02/01/26");
@@ -4006,7 +4495,7 @@ mod tests {
             "xl/media/image1.png".to_string(),
             crate::test_support::build::png(),
         ));
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         assert_eq!(laid.pages[0].unshown.count(UnshownKind::Link), 1);
         assert_eq!(pictures_of(&laid.pages[0].items).len(), 1);
         assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
@@ -4041,7 +4530,7 @@ mod tests {
             crate::test_support::build::png(),
         ));
         parts.push(("xl/media/clip.mp4".to_string(), b"MP4".to_vec()));
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         assert_eq!(laid.pages[0].unshown.count(UnshownKind::Link), 0);
         assert_eq!(pictures_of(&laid.pages[0].items).len(), 1);
         assert_eq!(laid.unshown.len(), 1, "{:?}", laid.unshown);
@@ -4073,7 +4562,7 @@ mod tests {
             "xl/media/image1.png".to_string(),
             crate::test_support::build::png(),
         ));
-        let laid = render(&parts, Faces::carried()).expect("it renders");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         assert_eq!(laid.pages[0].unshown.count(UnshownKind::Link), 1);
         assert_eq!(pictures_of(&laid.pages[0].items).len(), 1);
         assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);

@@ -1,0 +1,824 @@
+{
+  "schema": 1,
+  "decisions": [
+    {
+      "document": "xlsx/formulas",
+      "cell": "Calc!C2",
+      "reason": "CONVERT is a function the engine does not implement, so it answers no value and names the reason; the reference reads CONVERT(1,2,3) as a call with arguments it cannot accept and answers #VALUE!. Both sides refuse the cell; the engine refuses in its own channel rather than with an error literal.",
+      "side": "reference",
+      "cause": "uncomputed"
+    },
+    {
+      "document": "xlsx/formulas",
+      "cell": "Calc!G2:G3",
+      "reason": "G1's SEQUENCE spills into G2 and G3, so the engine answers 2 and 3 there. The reference does not know SEQUENCE: it computes #NAME? at G1 and states no cells below it, so the spilled cells are missing from its export rather than wrong.",
+      "side": "reference",
+      "cause": "function"
+    },
+    {
+      "document": "xlsx/formulas",
+      "cell": "function:SEQUENCE",
+      "reason": "The reference's function set has no SEQUENCE, so it answers #NAME? where the engine spills 1, 2, 3. The engine's answer is the one the format defines; the disagreement is the reference's missing function.",
+      "side": "reference",
+      "cause": "function"
+    },
+    {
+      "document": "xlsx/formulas-tables",
+      "cell": "Errors!A4",
+      "reason": "The formula is the error literal #REF!. The engine answers #REF!, which is what the literal states; the reference reads a bare error literal in a formula as a name and answers #NAME?.",
+      "side": "reference",
+      "cause": "reference-quirk"
+    },
+    {
+      "document": "xlsx/formulas-tables",
+      "cell": "Errors!A5",
+      "reason": "SQRT(-1) is #NUM! in the engine's arithmetic, which is the error the format defines for a square root of a negative number; the reference answers #VALUE!.",
+      "side": "reference",
+      "cause": "reference-quirk"
+    },
+    {
+      "document": "xlsx/formulas-tables",
+      "cell": "Errors!A9",
+      "reason": "`1+` is not a formula the engine can read, so it answers no value and states that reason; the reference answers #N/A. Both sides refuse the cell, and the engine says why.",
+      "side": "reference",
+      "cause": "uncomputed"
+    },
+    {
+      "document": "xlsx/formulas-tables",
+      "cell": "Errors!A10",
+      "reason": "The structured reference names a table the workbook does not hold, so the engine cannot resolve it and answers no value with that reason; the reference answers #VALUE!.",
+      "side": "reference",
+      "cause": "uncomputed"
+    },
+    {
+      "document": "xlsx/formulas-tables",
+      "cell": "Errors!A11",
+      "reason": "SEQUENCE(2000000) asks for more cells than the engine's own bound allows, so it answers no value with that reason rather than an array of two million cells; the reference answers #NAME? because it does not know the function at all.",
+      "side": "reference",
+      "cause": "uncomputed"
+    },
+    {
+      "document": "xlsx/formulas-tables",
+      "cell": "Errors!A12",
+      "reason": "A12+1 reads itself. The workbook enables iteration for ten passes, so the engine answers the value the last pass computed, which is what Excel answers; the reference reports the circular reference as #N/A and states no iterated value.",
+      "side": "reference",
+      "cause": "reference-quirk"
+    },
+    {
+      "document": "xlsx/formulas-tables",
+      "cell": "Errors!A13",
+      "reason": "The formula nests sixty-five levels deep, past the engine's stated depth bound and past the format's own limit of sixty-four nested levels, so the engine answers no value and names the bound. The reference has no such limit and answers 1. Excel refuses a formula nested deeper than sixty-four, so the engine's refusal is the rule a person meets.",
+      "side": "reference",
+      "cause": "uncomputed"
+    },
+    {
+      "document": "xlsx/formulas-tables",
+      "cell": "Records!D2",
+      "reason": "A bare table name is the table's data body, so ROWS(Table1) counts the three data rows and not the header. The reference counts the header row too and answers 4; Excel's rule, which the engine follows, excludes it.",
+      "side": "reference",
+      "cause": "reference-quirk"
+    },
+    {
+      "document": "xlsx/formulas-tables",
+      "cell": "Spill!A2:A3",
+      "reason": "A1's SEQUENCE spills into A2 and A3, so the engine answers 2 and 3 there. The reference does not know SEQUENCE: it computes #NAME? at A1 and states no cells below it, so the spilled cells are missing from its export rather than wrong.",
+      "side": "reference",
+      "cause": "function"
+    },
+    {
+      "document": "xlsx/formulas-tables",
+      "cell": "function:SEQUENCE",
+      "reason": "The reference's function set has no SEQUENCE, so it answers #NAME? where the engine spills 1, 2, 3, and where a blocked spill would be #SPILL!. The engine's answer is the one the format defines; the disagreement is the reference's missing function.",
+      "side": "reference",
+      "cause": "function"
+    },
+    {
+      "document": "xlsx/formulas-tables",
+      "cell": "Errors!B1",
+      "reason": "CONVERT is a function the engine does not implement, so it answers no value and names the reason; the file caches 7, which the page draws. The reference reads CONVERT(1,2,3) as a call with arguments it cannot accept and answers #VALUE!. Both sides refuse the cell; the engine refuses in its own channel rather than with an error literal.",
+      "side": "reference",
+      "cause": "uncomputed"
+    },
+    {
+      "document": "xlsx/formulas-families",
+      "cell": "Families!B4",
+      "reason": "STDEV.P over 1, 2, 3 and 4 is the population standard deviation, sqrt(1.25) = 1.1180339887498949, which is what the engine answers and what Excel shows at fifteen digits. The reference answers 1.1180339887499, one part in 10^13 away from the value. The engine follows Excel.",
+      "side": "reference",
+      "cause": "value"
+    },
+    {
+      "document": "xlsx/formulas-families",
+      "cell": "Families!B10",
+      "reason": "PMT(0.05/12,60,-10000) is 188.7123364401099 in both the engine and a straight evaluation of the annuity formula, which Excel shows as 188.71233644011 at fifteen digits; the reference answers 188.712336440109, one unit in the last place lower. The engine follows Excel.",
+      "side": "reference",
+      "cause": "value"
+    },
+    {
+      "document": "xlsx/formulas-families",
+      "cell": "Families!C4",
+      "reason": "SUM over IF over a range: the engine lifts the condition over the range and sums the two values it keeps, 3 and 4, which is what Excel's dynamic arrays answer. The reference intersects the condition at the formula's own row — A4>2 is true there — so its IF answers the whole range and it sums 10.",
+      "side": "reference",
+      "cause": "reference-quirk"
+    },
+    {
+      "document": "xlsx/formulas-families",
+      "cell": "Families!C5",
+      "reason": "SUM over IFERROR over a range: the engine lifts the guard over the range and replaces only the error cell, so 1, 1 and 3 sum to 5, which is what Excel's dynamic arrays answer. The reference intersects the range at the formula's own row, which is past its end, so it guards one empty value and sums 1.",
+      "side": "reference",
+      "cause": "reference-quirk"
+    },
+    {
+      "document": "xlsx/formulas-families",
+      "cell": "Families!C7",
+      "reason": "INFO's numfile is the number of worksheets in the open workbooks, which is what the engine answers — this workbook holds two. The reference answers the number of open documents instead.",
+      "side": "reference",
+      "cause": "reference-quirk"
+    },
+    {
+      "document": "xlsx/formulas-families",
+      "cell": "Families!C14",
+      "reason": "A column's width is the caller's environment — the screen the workbook is shown on — which the engine does not read, so it answers no value and names the reason; the reference answers the width it lays the column out at.",
+      "side": "reference",
+      "cause": "uncomputed"
+    },
+    {
+      "document": "xlsx/formulas-witnesses",
+      "cell": "function:ISO.CEILING",
+      "reason": "The reference's export states no value for `_xlfn.ISO.CEILING`: its own function table holds no entry for the name, so it answers #NAME? where the engine rounds a number up to the significance the call states. The engine's answer is the one the format defines and the disagreement is the reference's missing function.",
+      "side": "reference",
+      "cause": "function"
+    },
+    {
+      "document": "xlsx/formulas-witnesses",
+      "cell": "function:NETWORKDAYS.INTL",
+      "reason": "The reference's export states no value for `_xlfn.NETWORKDAYS.INTL`: its own function table holds no entry for the name, so it answers #NAME? where the engine counts the working days between two dates by the weekend rule the call states. The engine's answer is the one the format defines and the disagreement is the reference's missing function.",
+      "side": "reference",
+      "cause": "function"
+    },
+    {
+      "document": "xlsx/formulas-witnesses",
+      "cell": "function:WORKDAY.INTL",
+      "reason": "The reference's export states no value for `_xlfn.WORKDAY.INTL`: its own function table holds no entry for the name, so it answers #NAME? where the engine answers the date a stated number of working days after a start date. The engine's answer is the one the format defines and the disagreement is the reference's missing function.",
+      "side": "reference",
+      "cause": "function"
+    },
+    {
+      "document": "xlsx/formulas-witnesses",
+      "cell": "function:ARRAYTOTEXT",
+      "reason": "The reference's export states no value for `_xlfn.ARRAYTOTEXT`: its own function table holds no entry for the name, so it answers #NAME? where the engine states an array as the text the format defines. The engine's answer is the one the format defines and the disagreement is the reference's missing function.",
+      "side": "reference",
+      "cause": "function"
+    },
+    {
+      "document": "xlsx/formulas-witnesses",
+      "cell": "function:VALUETOTEXT",
+      "reason": "The reference's export states no value for `_xlfn.VALUETOTEXT`: its own function table holds no entry for the name, so it answers #NAME? where the engine states one value as text, quoting a text value. The engine's answer is the one the format defines and the disagreement is the reference's missing function.",
+      "side": "reference",
+      "cause": "function"
+    },
+    {
+      "document": "xlsx/formulas-witnesses",
+      "cell": "function:FORECAST.LINEAR",
+      "reason": "The reference's export states no value for `_xlfn.FORECAST.LINEAR`: its own function table holds no entry for the name, so it answers #NAME? where the engine answers the linear regression's value, which the reference's older FORECAST also answers. The engine's answer is the one the format defines and the disagreement is the reference's missing function.",
+      "side": "reference",
+      "cause": "function"
+    },
+    {
+      "document": "xlsx/formulas-witnesses",
+      "cell": "function:TEXTAFTER",
+      "reason": "The reference's export states no value for `_xlfn.TEXTAFTER`: its own function table holds no entry for the name, so it answers #NAME? where the engine answers the text after a delimiter. The engine's answer is the one the format defines and the disagreement is the reference's missing function.",
+      "side": "reference",
+      "cause": "function"
+    },
+    {
+      "document": "xlsx/formulas-witnesses",
+      "cell": "function:NUMBERVALUE",
+      "reason": "The reference reads `_xlfn.NUMBERVALUE` but refuses the one- and two-argument forms the format allows, answering #VALUE!; the engine reads the text as the number it states, which is what Excel does.",
+      "side": "reference",
+      "cause": "function"
+    },
+    {
+      "document": "xlsx/formulas-witnesses",
+      "cell": "Witnesses!C752:D752",
+      "reason": "The engine answers whether the cell the argument names holds a formula: `Data!T1:T2` starts at a formula cell, so TRUE, and `Data!G1` holds an error literal and no formula, so FALSE. The reference answers the opposite for both — a range as no formula, and a literal error cell as one — so the disagreement is its own reading of the argument.",
+      "side": "reference",
+      "cause": "function"
+    },
+    {
+      "document": "xlsx/formulas-witnesses",
+      "cell": "function:ISEVEN",
+      "reason": "The engine coerces the text `2` to the number the argument reads, as Excel does, and answers TRUE or FALSE and answers a logical value; the reference computes the same answer and its export states it as 1 or 0, so the two differ in type and not in value.",
+      "side": "reference",
+      "cause": "formatting"
+    },
+    {
+      "document": "xlsx/formulas-witnesses",
+      "cell": "function:ISODD",
+      "reason": "The engine coerces the text `2` to the number the argument reads, as Excel does, and answers TRUE or FALSE and answers a logical value; the reference computes the same answer and its export states it as 1 or 0, so the two differ in type and not in value.",
+      "side": "reference",
+      "cause": "formatting"
+    },
+    {
+      "document": "xlsx/formulas-witnesses",
+      "cell": "function:ISLOGICAL",
+      "reason": "The engine answers whether the value is a logical value and answers a logical value; the reference computes the same answer and its export states it as 1 or 0, so the two differ in type and not in value.",
+      "side": "reference",
+      "cause": "formatting"
+    },
+    {
+      "document": "xlsx/formulas-witnesses",
+      "cell": "function:ERFC",
+      "reason": "The engine evaluates the complementary error function from the regularised incomplete gamma, which is the definition the format states and the reference computes the same quantity by its own route; the two answers agree in every digit but the last one or two of the double, which the fifteen-digit rule then shows as a unit in the last place. The reference is the side at fault: the last digit it states is its own route's, where the engine answers the definition at the resolution both programs promise.",
+      "side": "reference",
+      "cause": "value"
+    },
+    {
+      "document": "xlsx/formulas-witnesses",
+      "cell": "function:IRR",
+      "reason": "The engine solves the internal rate of return to the last bit of the double and the reference computes the same quantity by its own route; the two answers agree in every digit but the last one or two of the double, which the fifteen-digit rule then shows as a unit in the last place. The reference is the side at fault: the last digit it states is its own route's, where the engine answers the definition at the resolution both programs promise.",
+      "side": "reference",
+      "cause": "value"
+    },
+    {
+      "document": "xlsx/formulas-witnesses",
+      "cell": "function:XIRR",
+      "reason": "The engine solves the dated internal rate of return to the last bit of the double and the reference computes the same quantity by its own route; the two answers agree in every digit but the last one or two of the double, which the fifteen-digit rule then shows as a unit in the last place. The reference is the side at fault: the last digit it states is its own route's, where the engine answers the definition at the resolution both programs promise.",
+      "side": "reference",
+      "cause": "value"
+    },
+    {
+      "document": "xlsx/formulas-witnesses",
+      "cell": "function:NPV",
+      "reason": "The engine discounts each cash flow at the stated rate in the order the call states and the reference computes the same quantity by its own route; the two answers agree in every digit but the last one or two of the double, which the fifteen-digit rule then shows as a unit in the last place. The reference is the side at fault: the last digit it states is its own route's, where the engine answers the definition at the resolution both programs promise.",
+      "side": "reference",
+      "cause": "value"
+    },
+    {
+      "document": "xlsx/formulas-witnesses",
+      "cell": "function:NOMINAL",
+      "reason": "The engine converts the effective rate to the nominal one the call states and the reference computes the same quantity by its own route; the two answers agree in every digit but the last one or two of the double, which the fifteen-digit rule then shows as a unit in the last place. The reference is the side at fault: the last digit it states is its own route's, where the engine answers the definition at the resolution both programs promise.",
+      "side": "reference",
+      "cause": "value"
+    },
+    {
+      "document": "xlsx/formulas-witnesses",
+      "cell": "function:PDURATION",
+      "reason": "The engine solves the number of periods a growth needs and the reference computes the same quantity by its own route; the two answers agree in every digit but the last one or two of the double, which the fifteen-digit rule then shows as a unit in the last place. The reference is the side at fault: the last digit it states is its own route's, where the engine answers the definition at the resolution both programs promise.",
+      "side": "reference",
+      "cause": "value"
+    },
+    {
+      "document": "xlsx/formulas-witnesses",
+      "cell": "function:PPMT",
+      "reason": "The engine answers the principal part of one payment, which is the payment less the interest and the reference computes the same quantity by its own route; the two answers agree in every digit but the last one or two of the double, which the fifteen-digit rule then shows as a unit in the last place. The reference is the side at fault: the last digit it states is its own route's, where the engine answers the definition at the resolution both programs promise.",
+      "side": "reference",
+      "cause": "value"
+    },
+    {
+      "document": "xlsx/formulas-witnesses",
+      "cell": "function:NPER",
+      "reason": "The engine solves the number of periods an annuity needs and the reference computes the same quantity by its own route; the two answers agree in every digit but the last one or two of the double, which the fifteen-digit rule then shows as a unit in the last place. The reference is the side at fault: the last digit it states is its own route's, where the engine answers the definition at the resolution both programs promise.",
+      "side": "reference",
+      "cause": "value"
+    },
+    {
+      "document": "xlsx/formulas-witnesses",
+      "cell": "function:CUMPRINC",
+      "reason": "The engine sums the principal parts of the payments between the two periods and the reference computes the same quantity by its own route; the two answers agree in every digit but the last one or two of the double, which the fifteen-digit rule then shows as a unit in the last place. The reference is the side at fault: the last digit it states is its own route's, where the engine answers the definition at the resolution both programs promise.",
+      "side": "reference",
+      "cause": "value"
+    },
+    {
+      "document": "xlsx/formulas-witnesses",
+      "cell": "function:STDEV.P",
+      "reason": "The engine computes the population standard deviation from the deviations' squares and the reference computes the same quantity by its own route; the two answers agree in every digit but the last one or two of the double, which the fifteen-digit rule then shows as a unit in the last place. The reference is the side at fault: the last digit it states is its own route's, where the engine answers the definition at the resolution both programs promise.",
+      "side": "reference",
+      "cause": "value"
+    },
+    {
+      "document": "xlsx/formulas-witnesses",
+      "cell": "function:STDEVP",
+      "reason": "The engine computes the population standard deviation from the deviations' squares and the reference computes the same quantity by its own route; the two answers agree in every digit but the last one or two of the double, which the fifteen-digit rule then shows as a unit in the last place. The reference is the side at fault: the last digit it states is its own route's, where the engine answers the definition at the resolution both programs promise.",
+      "side": "reference",
+      "cause": "value"
+    },
+    {
+      "document": "xlsx/formulas-witnesses",
+      "cell": "function:STDEVPA",
+      "reason": "The engine computes the population standard deviation of the values it is given, coercing text and the reference computes the same quantity by its own route; the two answers agree in every digit but the last one or two of the double, which the fifteen-digit rule then shows as a unit in the last place. The reference is the side at fault: the last digit it states is its own route's, where the engine answers the definition at the resolution both programs promise.",
+      "side": "reference",
+      "cause": "value"
+    },
+    {
+      "document": "xlsx/formulas-witnesses",
+      "cell": "function:IMPOWER",
+      "reason": "The engine rounds the complex answer's components to the fifteen digits a cell shows, so (1+i)^2 is `2i`; the reference states the tiny real part its own arithmetic leaves. The engine's answer is the one a person sees, and the two agree in the digits that matter.",
+      "side": "reference",
+      "cause": "value"
+    },
+    {
+      "document": "xlsx/formulas-witnesses",
+      "cell": "function:CELL",
+      "reason": "The engine answers the address without a sheet name, which is what Excel's CELL(\"address\") states; the reference prefixes the sheet the cell is on.",
+      "side": "reference",
+      "cause": "function"
+    },
+    {
+      "document": "xlsx/formulas-witnesses",
+      "cell": "function:ERROR.TYPE",
+      "reason": "The engine answers the number that names the error's type, which is the whole purpose of the call; the reference propagates the error instead of answering.",
+      "side": "reference",
+      "cause": "function"
+    },
+    {
+      "document": "xlsx/formulas-witnesses",
+      "cell": "function:PERCENTRANK",
+      "reason": "Excel truncates a percentage rank to the significance the call states, so `PERCENTRANK(range,3,2)` is 0.66; the reference rounds it to 0.67.",
+      "side": "reference",
+      "cause": "function"
+    },
+    {
+      "document": "xlsx/formulas-witnesses",
+      "cell": "function:PERCENTRANK.INC",
+      "reason": "Excel truncates a percentage rank to the significance the call states; the reference rounds it.",
+      "side": "reference",
+      "cause": "function"
+    },
+    {
+      "document": "xlsx/formulas-witnesses",
+      "cell": "Witnesses!F272",
+      "reason": "The engine reads a year below 1900 the way Excel does, as that year of the 1900s, so `DATE(\"2\",1,1)` is 1902-01-01 and serial 732; the reference reads the two-digit year as 2002.",
+      "side": "reference",
+      "cause": "function"
+    },
+    {
+      "document": "xlsx/formulas-witnesses",
+      "cell": "Witnesses!F292",
+      "reason": "The engine reads the text `2` as the serial number two, whose day is the second of January 1900; the reference reads the text as a date with no day of its own.",
+      "side": "reference",
+      "cause": "function"
+    },
+    {
+      "document": "xlsx/formulas-witnesses",
+      "cell": "Witnesses!F302",
+      "reason": "The engine counts the days between the two dates by the 30/360 rule the basis states, so the count is 44647; the reference's own count is one day longer.",
+      "side": "reference",
+      "cause": "function"
+    },
+    {
+      "document": "xlsx/formulas-witnesses",
+      "cell": "Witnesses!F437",
+      "reason": "The engine answers the last day of the month the serial falls in, so serial two answers 31; the reference answers the following day for the same text argument.",
+      "side": "reference",
+      "cause": "function"
+    },
+    {
+      "document": "xlsx/formulas-witnesses",
+      "cell": "Witnesses!F1602",
+      "reason": "The engine divides the 30/360 day count by 360; the reference's count is one day longer, the same difference its DAYS360 states.",
+      "side": "reference",
+      "cause": "function"
+    },
+    {
+      "document": "xlsx/formulas-witnesses",
+      "cell": "function:INFO",
+      "reason": "The engine counts the workbook's own sheets, which is what `numfile` names; the reference counts the documents it has open.",
+      "side": "reference",
+      "cause": "function"
+    },
+    {
+      "document": "xlsx/formulas-witnesses",
+      "cell": "Witnesses!F157",
+      "reason": "The engine coerces the text `2` to the column number the argument expects, as Excel does; the reference refuses it with #VALUE!.",
+      "side": "reference",
+      "cause": "function"
+    },
+    {
+      "document": "xlsx/formulas-witnesses",
+      "cell": "Witnesses!F162",
+      "reason": "The engine coerces the text `2` to the row number the argument expects, as Excel does; the reference refuses it with #VALUE!.",
+      "side": "reference",
+      "cause": "function"
+    },
+    {
+      "document": "xlsx/formulas-witnesses",
+      "cell": "Witnesses!F807",
+      "reason": "The engine coerces the text `2` to the rank the argument expects, as Excel does; the reference refuses it with #VALUE!.",
+      "side": "reference",
+      "cause": "function"
+    },
+    {
+      "document": "xlsx/formulas-witnesses",
+      "cell": "Witnesses!F1252",
+      "reason": "The engine coerces the text `2` to the rank the argument expects, as Excel does; the reference refuses it with #VALUE!.",
+      "side": "reference",
+      "cause": "function"
+    },
+    {
+      "document": "xlsx/formulas-witnesses",
+      "cell": "Witnesses!F307",
+      "reason": "The engine coerces the text cost to the number it states and computes the depreciation, which is what Excel does; the reference refuses the call with #VALUE!.",
+      "side": "reference",
+      "cause": "function"
+    },
+    {
+      "document": "xlsx/formulas-witnesses",
+      "cell": "Witnesses!F322",
+      "reason": "The engine coerces the text cost to the number it states and computes the depreciation, which is what Excel does; the reference refuses the call with #VALUE!.",
+      "side": "reference",
+      "cause": "function"
+    },
+    {
+      "document": "xlsx/formulas-witnesses",
+      "cell": "function:TBILLEQ",
+      "reason": "The engine counts the days from settlement to maturity as their difference, which is the count the formula states; the reference counts one more, so every answer moves in its last digits.",
+      "side": "reference",
+      "cause": "value"
+    },
+    {
+      "document": "xlsx/formulas-witnesses",
+      "cell": "function:TBILLPRICE",
+      "reason": "The engine counts the days from settlement to maturity as their difference, which is the count the formula states; the reference counts one more, so its price is a day's discount lower.",
+      "side": "reference",
+      "cause": "value"
+    },
+    {
+      "document": "xlsx/formulas-witnesses",
+      "cell": "function:TBILLYIELD",
+      "reason": "The engine counts the days from settlement to maturity as their difference, which is the count the formula states; the reference counts one more, so its yield differs by the same day.",
+      "side": "reference",
+      "cause": "value"
+    },
+    {
+      "document": "xlsx/formulas-witnesses",
+      "cell": "Witnesses!D1447",
+      "reason": "The engine answers the argument's own error, which is what Excel answers before it transposes anything; the reference answers 0.",
+      "side": "reference",
+      "cause": "function"
+    },
+    {
+      "document": "xlsx/formulas-witnesses",
+      "cell": "Witnesses!D1422",
+      "reason": "The engine answers the argument's own error, which is what Excel answers before it splits anything; the reference answers the text `0`.",
+      "side": "reference",
+      "cause": "function"
+    },
+    {
+      "document": "xlsx/formulas-witnesses",
+      "cell": "Witnesses!D592",
+      "reason": "The engine answers the argument's own error, which is what Excel answers before it stacks anything; the reference answers #VALUE!.",
+      "side": "reference",
+      "cause": "function"
+    },
+    {
+      "document": "xlsx/formulas-witnesses",
+      "cell": "Witnesses!D1537",
+      "reason": "The engine answers the argument's own error, which is what Excel answers before it stacks anything; the reference answers #VALUE!.",
+      "side": "reference",
+      "cause": "function"
+    },
+    {
+      "document": "xlsx/formulas-witnesses",
+      "cell": "Witnesses!D897",
+      "reason": "The engine answers the argument's own error, which is what Excel answers; the reference answers #VALUE!.",
+      "side": "reference",
+      "cause": "function"
+    },
+    {
+      "document": "xlsx/formulas-witnesses",
+      "cell": "Witnesses!F57",
+      "reason": "ATANH of a value outside the interval it is defined on is #NUM!, which is the error the format defines; the reference answers #VALUE!.",
+      "side": "reference",
+      "cause": "function"
+    },
+    {
+      "document": "xlsx/formulas-witnesses",
+      "cell": "Witnesses!F847",
+      "reason": "The engine coerces the text `2` to the number a cell holds, as Excel does, so the lookup finds 20; the reference answers #N/A.",
+      "side": "reference",
+      "cause": "function"
+    },
+    {
+      "document": "xlsx/formulas-witnesses",
+      "cell": "Witnesses!D1262",
+      "reason": "The engine answers the argument's own error, which is what Excel answers; the reference answers 0.",
+      "side": "reference",
+      "cause": "function"
+    },
+    {
+      "document": "xlsx/formulas-witnesses",
+      "cell": "Witnesses!B532",
+      "reason": "The engine states the formula's own text as the file holds it; the reference rewrites the reference the formula names before stating it.",
+      "side": "reference",
+      "cause": "function"
+    },
+    {
+      "document": "xlsx/formulas-witnesses",
+      "cell": "Witnesses!C532",
+      "reason": "The engine reads the first cell of a range argument, which is the formula `Data!T1` holds; the reference refuses a range with #VALUE!.",
+      "side": "reference",
+      "cause": "function"
+    },
+    {
+      "document": "xlsx/formulas-witnesses",
+      "cell": "Witnesses!D532",
+      "reason": "The engine answers #N/A for a cell that holds no formula, which is what Excel answers; the reference states the cell's own value as if it were a formula.",
+      "side": "reference",
+      "cause": "function"
+    },
+    {
+      "document": "xlsx/formulas",
+      "cell": "Calc!A8:A9",
+      "reason": "The formula states FILTER in the spelling a file stores it with, `_xlfn._xlws.FILTER`, and the engine computes it and spills two values; the reference's import table holds no entry for that spelling and answers #NAME?, so it states no cell below the anchor either.",
+      "side": "reference",
+      "cause": "function"
+    },
+    {
+      "document": "xlsx/formulas",
+      "cell": "Calc!C8",
+      "reason": "The formula states the spill reference as `_xlfn.ANCHORARRAY(G1)`, which is how a file holds `G1#`, and the engine sums the three cells G1 spills; the reference's import table holds no entry for that spelling and answers #NAME?.",
+      "side": "reference",
+      "cause": "function"
+    },
+    {
+      "document": "xlsx/formulas-witnesses",
+      "cell": "Witnesses!G433",
+      "reason": "The engine converts the nominal rate to the effective one and the reference computes the same quantity by its own route; the two agree in every digit but the last one or two of the double, which the fifteen-digit rule then shows as a unit in the last place.",
+      "side": "reference",
+      "cause": "value"
+    },
+    {
+      "document": "xlsx/formulas-witnesses",
+      "cell": "Witnesses!G448:G450",
+      "reason": "These are the cells the anchor's array answer spills into; the anchor's own decision for ERFC states why the reference's answer differs, and these cells carry the same answer the anchor does.",
+      "side": "reference",
+      "cause": "value"
+    },
+    {
+      "document": "xlsx/formulas-witnesses",
+      "cell": "Witnesses!G453:G454",
+      "reason": "These are the cells the anchor's array answer spills into; the anchor's own decision for ERROR.TYPE states why the reference's answer differs, and these cells carry the same answer the anchor does.",
+      "side": "reference",
+      "cause": "function"
+    },
+    {
+      "document": "xlsx/formulas-witnesses",
+      "cell": "Witnesses!G463:G465",
+      "reason": "The engine answers whether the two texts are the same character for character and answers a logical value; the reference computes the same answer and its export states it as 1 or 0, so the two differ in type and not in value.",
+      "side": "reference",
+      "cause": "formatting"
+    },
+    {
+      "document": "xlsx/formulas-witnesses",
+      "cell": "Witnesses!G683",
+      "reason": "The engine evaluates the complex square root and rounds its components to the fifteen digits a cell shows; the reference computes the same quantity and states one more digit of the imaginary part, which is the last bit of the double.",
+      "side": "reference",
+      "cause": "value"
+    },
+    {
+      "document": "xlsx/formulas-witnesses",
+      "cell": "Witnesses!G700",
+      "reason": "The engine evaluates the complex tangent and rounds its components to the fifteen digits a cell shows; the reference computes the same quantity and states one more digit of the imaginary part, which is the last bit of the double.",
+      "side": "reference",
+      "cause": "value"
+    },
+    {
+      "document": "xlsx/formulas-witnesses",
+      "cell": "Witnesses!G738:G740",
+      "reason": "The engine answers whether the cell it names is empty and answers a logical value; the reference computes the same answer and its export states it as 1 or 0, so the two differ in type and not in value.",
+      "side": "reference",
+      "cause": "formatting"
+    },
+    {
+      "document": "xlsx/formulas-witnesses",
+      "cell": "Witnesses!G743:G744",
+      "reason": "The engine answers whether the value is an error and answers a logical value; the reference computes the same answer and its export states it as 1 or 0, so the two differ in type and not in value.",
+      "side": "reference",
+      "cause": "formatting"
+    },
+    {
+      "document": "xlsx/formulas-witnesses",
+      "cell": "Witnesses!G748:G750",
+      "reason": "These are the cells the anchor's array answer spills into; the anchor's own decision for ISEVEN states why the reference's answer differs, and these cells carry the same answer the anchor does.",
+      "side": "reference",
+      "cause": "formatting"
+    },
+    {
+      "document": "xlsx/formulas-witnesses",
+      "cell": "Witnesses!G758",
+      "reason": "These are the cells the anchor's array answer spills into; the anchor's own decision for ISLOGICAL states why the reference's answer differs, and these cells carry the same answer the anchor does.",
+      "side": "reference",
+      "cause": "formatting"
+    },
+    {
+      "document": "xlsx/formulas-witnesses",
+      "cell": "Witnesses!G763:G764",
+      "reason": "The engine answers whether the value is #N/A and answers a logical value; the reference computes the same answer and its export states it as 1 or 0, so the two differ in type and not in value.",
+      "side": "reference",
+      "cause": "formatting"
+    },
+    {
+      "document": "xlsx/formulas-witnesses",
+      "cell": "Witnesses!G768:G770",
+      "reason": "The engine answers whether the value is not text and answers a logical value; the reference computes the same answer and its export states it as 1 or 0, so the two differ in type and not in value.",
+      "side": "reference",
+      "cause": "formatting"
+    },
+    {
+      "document": "xlsx/formulas-witnesses",
+      "cell": "Witnesses!G773:G775",
+      "reason": "The engine answers whether the value is a number and answers a logical value; the reference computes the same answer and its export states it as 1 or 0, so the two differ in type and not in value.",
+      "side": "reference",
+      "cause": "formatting"
+    },
+    {
+      "document": "xlsx/formulas-witnesses",
+      "cell": "Witnesses!G778:G780",
+      "reason": "These are the cells the anchor's array answer spills into; the anchor's own decision for ISO.CEILING states why the reference's answer differs, and these cells carry the same answer the anchor does.",
+      "side": "reference",
+      "cause": "function"
+    },
+    {
+      "document": "xlsx/formulas-witnesses",
+      "cell": "Witnesses!G783:G785",
+      "reason": "These are the cells the anchor's array answer spills into; the anchor's own decision for ISODD states why the reference's answer differs, and these cells carry the same answer the anchor does.",
+      "side": "reference",
+      "cause": "formatting"
+    },
+    {
+      "document": "xlsx/formulas-witnesses",
+      "cell": "Witnesses!G803:G805",
+      "reason": "The engine answers whether the value is text and answers a logical value; the reference computes the same answer and its export states it as 1 or 0, so the two differ in type and not in value.",
+      "side": "reference",
+      "cause": "formatting"
+    },
+    {
+      "document": "xlsx/formulas-witnesses",
+      "cell": "Witnesses!G963",
+      "reason": "The engine answers the negation of the logical value and answers a logical value; the reference computes the same answer and its export states it as 1 or 0, so the two differ in type and not in value.",
+      "side": "reference",
+      "cause": "formatting"
+    },
+    {
+      "document": "xlsx/formulas-witnesses",
+      "cell": "Witnesses!G978:G980",
+      "reason": "These are the cells the anchor's array answer spills into; the anchor's own decision for NUMBERVALUE states why the reference's answer differs, and these cells carry the same answer the anchor does.",
+      "side": "reference",
+      "cause": "function"
+    },
+    {
+      "document": "xlsx/formulas-witnesses",
+      "cell": "Witnesses!G1378",
+      "reason": "The engine evaluates the tangent of the angle and the reference computes the same quantity by its own route; the two agree in every digit but the last one of the double, which the fifteen-digit rule then shows as a unit in the last place.",
+      "side": "reference",
+      "cause": "value"
+    },
+    {
+      "document": "xlsx/formulas-witnesses",
+      "cell": "Witnesses!G1388:G1389",
+      "reason": "These are the cells the anchor's array answer spills into; the anchor's own decision for TBILLEQ states why the reference's answer differs, and these cells carry the same answer the anchor does.",
+      "side": "reference",
+      "cause": "value"
+    },
+    {
+      "document": "xlsx/formulas-witnesses",
+      "cell": "Witnesses!G1393:G1394",
+      "reason": "These are the cells the anchor's array answer spills into; the anchor's own decision for TBILLPRICE states why the reference's answer differs, and these cells carry the same answer the anchor does.",
+      "side": "reference",
+      "cause": "value"
+    },
+    {
+      "document": "xlsx/formulas-witnesses",
+      "cell": "Witnesses!G1398:G1399",
+      "reason": "These are the cells the anchor's array answer spills into; the anchor's own decision for TBILLYIELD states why the reference's answer differs, and these cells carry the same answer the anchor does.",
+      "side": "reference",
+      "cause": "value"
+    },
+    {
+      "document": "xlsx/formulas",
+      "cell": "Calc!B8",
+      "reason": "The formula states the implicit intersection as `_xlfn.SINGLE(Calc!A1)`, which is how a file holds `@Calc!A1`, and the engine answers the cell's own value; the reference's import table holds no entry for that spelling and answers #NAME?.",
+      "side": "reference",
+      "cause": "function"
+    },
+    {
+      "document": "xlsx/formulas-witnesses",
+      "cell": "Witnesses!E12",
+      "reason": "ADDRESS with a sheet name spells the reference the way Excel spells one: the name, then `!`, then the cell — `Data!$C$2`. The reference writes its own address syntax, with a `.` between the sheet and the cell, which is not a reference any spreadsheet file holds.",
+      "side": "reference",
+      "cause": "reference-quirk"
+    },
+    {
+      "document": "xlsx/formulas-families",
+      "cell": "Families!B20",
+      "reason": "The engine stacks the ranges an index array chooses, which is what Excel's array form answers: 110, the sum of both ranges. The reference intersects each chosen range at the formula's own row and sums 21.",
+      "side": "reference",
+      "cause": "reference-quirk"
+    },
+    {
+      "document": "xlsx/formulas-families",
+      "cell": "Families!C23",
+      "reason": "An array lookup value answers one block per value, each the whole row of the return array: 1, 10, 2 and 20 sum to 33, which is what Excel's dynamic arrays answer. The reference pairs the k-th lookup value with the k-th column of the return array, so it reads 1 and 20 and sums 21.",
+      "side": "reference",
+      "cause": "reference-quirk"
+    },
+    {
+      "document": "xlsx/formulas-families",
+      "cell": "Families!H1",
+      "reason": "H1 is SEQUENCE(3), which the engine spills as 1, 2 and 3, the values the format defines and Excel answers. The reference's function set has no SEQUENCE, so it answers #NAME? and states no cell below.",
+      "side": "reference",
+      "cause": "function"
+    },
+    {
+      "document": "xlsx/formulas-families",
+      "cell": "Families!H2:H3",
+      "reason": "The cells H1's SEQUENCE spills into. The engine answers 2 and 3 there; the reference knows no SEQUENCE, so it states nothing below H1 and the cells are missing from its export rather than wrong.",
+      "side": "reference",
+      "cause": "function"
+    },
+    {
+      "document": "xlsx/formulas-families",
+      "cell": "Families!B28:C28",
+      "reason": "SUM(H1) and H1+1 read the anchor of a spill: the engine answers the anchor cell's own value, 1, and 2, which is what Excel answers. The reference reads H1 as #NAME? because it has no SEQUENCE, so both cells answer #NAME? on its side.",
+      "side": "reference",
+      "cause": "function"
+    },
+    {
+      "document": "xlsx/formulas-families",
+      "cell": "Families!B24:C25",
+      "reason": "A LET binding a range and a LET binding an array: the engine sums and averages every cell the name is bound to, which is what Excel answers. The reference's function set has no LET, so it answers #NAME? in all four cells.",
+      "side": "reference",
+      "cause": "function"
+    },
+    {
+      "document": "xlsx/formulas-families",
+      "cell": "Families!D25:D27",
+      "reason": "LET(x,Data!A1:A3,x) answers the array it binds, which the engine spills as 1, 2 and 3 in D25:D27. The reference has no LET, so it answers #NAME? at D25 and states nothing below it.",
+      "side": "reference",
+      "cause": "function"
+    },
+    {
+      "document": "xlsx/formulas-families",
+      "cell": "Families!C29",
+      "reason": "SORT(Data!A1:A4,-1) has a negative sort index, which Excel refuses as #VALUE! because the third argument is the order and the second is a position; the engine answers #VALUE!. The reference has no SORT at all, so it answers #NAME?.",
+      "side": "reference",
+      "cause": "function"
+    },
+    {
+      "document": "xlsx/formulas-tables",
+      "cell": "Spill!D1",
+      "reason": "The cell reads a blocked spill's anchor, so the engine answers the anchor's own error, #SPILL!. The reference does not know SEQUENCE: it computes #NAME? at the anchor, and a cell reading it answers #NAME? too, so the two sides refuse the cell for different reasons and the engine's is the format's.",
+      "side": "reference",
+      "cause": "function"
+    },
+    {
+      "document": "xlsx/formulas-tables",
+      "cell": "Spill!F1",
+      "reason": "SUM over a blocked spill's anchor is the anchor's error, #SPILL!, which is what Excel answers; the reference reads the anchor as #NAME? because it does not know SEQUENCE, and sums that to #NAME?.",
+      "side": "reference",
+      "cause": "function"
+    },
+    {
+      "document": "xlsx/formulas-tables",
+      "cell": "Spill!G1",
+      "reason": "The spilled-range operator over a blocked anchor is #SPILL!, as Excel answers it: the anchor exists and its rectangle is taken. The reference has no spilled-range operator and answers #VALUE!.",
+      "side": "reference",
+      "cause": "reference-quirk"
+    },
+    {
+      "document": "xlsx/formulas-witnesses",
+      "cell": "Data!U1",
+      "reason": "U1 states the array constant {1;2} and U2 holds a value, so the engine answers #SPILL!: the array cannot be placed. The reference does not spill an array constant written in a single cell, so it keeps the constant's first element and answers 1.",
+      "side": "reference",
+      "cause": "reference-quirk"
+    },
+    {
+      "document": "xlsx/formulas-witnesses",
+      "cell": "Witnesses!C702",
+      "reason": "INDEX over the blocked spill anchor at Data!U1 is the anchor's error, #SPILL!. The reference answers 1 because it does not spill the array constant at U1 and so reads a one-cell value there.",
+      "side": "reference",
+      "cause": "reference-quirk"
+    },
+    {
+      "document": "xlsx/formulas-written",
+      "cell": "Array!J1:J3",
+      "reason": "J1 is SEQUENCE(3), a dynamic array the writer wrote as 1, 2 and 3 across J1:J3. The engine answers those three values, which is what the format defines and what Excel shows. The reference's function set has no SEQUENCE, so it answers #NAME? at every cell of the anchor's declared block; the disagreement is the reference's missing function and not the writer's cache.",
+      "side": "reference",
+      "cause": "function"
+    },
+    {
+      "document": "xlsx/formulas-written",
+      "cell": "Array!S1",
+      "reason": "S1 is FILTER(A1:A3,A1:A3>9), which keeps no row, and an empty result is #CALC!, the error the format defines and what the engine answers. The writer states it as the cell's value, as a file does with any error a cell holds. The reference's function set has no FILTER, so it answers #NAME?.",
+      "side": "reference",
+      "cause": "function"
+    },
+    {
+      "document": "xlsx/formulas-written",
+      "cell": "Array!S2",
+      "reason": "S2 is the cell below the errored dynamic array's anchor: the file states a value of its own there and no result reaches it, so the engine answers the file's 0. The reference reads the anchor's declaration as one array over S1:S2 and answers #NAME? in both, so the disagreement is its missing FILTER rather than the value the file states.",
+      "side": "reference",
+      "cause": "function"
+    }
+  ]
+}

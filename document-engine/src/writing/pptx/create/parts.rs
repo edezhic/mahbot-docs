@@ -304,7 +304,9 @@ pub(super) fn content_types(slides: &[Slide]) -> String {
 }
 
 /// The application properties, as the library writes them: the note count is one per slide and the
-/// slide titles name each slide by its number, both of which [`super::complete`] corrects.
+/// slide titles name each slide by its number, both of which [`super::complete`] corrects. The
+/// application and the company are the engine's own, because the library named a program that did
+/// not write the file.
 pub(super) fn app(slides: &[Slide]) -> String {
     let count = slides.len();
     let mut titles = String::new();
@@ -319,7 +321,7 @@ pub(super) fn app(slides: &[Slide]) -> String {
             "xmlns:vt=\"http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes\">\n",
             "\t<TotalTime>0</TotalTime>\n",
             "\t<Words>0</Words>\n",
-            "\t<Application>Microsoft Office PowerPoint</Application>\n",
+            "\t<Application>{producer}</Application>\n",
             "\t<PresentationFormat>On-screen Show (16:9)</PresentationFormat>\n",
             "\t<Paragraphs>0</Paragraphs>\n",
             "\t<Slides>{count}</Slides>\n",
@@ -345,7 +347,7 @@ pub(super) fn app(slides: &[Slide]) -> String {
             "\t\t\t{titles}\n",
             "\t\t</vt:vector>\n",
             "\t</TitlesOfParts>\n",
-            "\t<Company>PptxGenJS</Company>\n",
+            "\t<Company>{producer}</Company>\n",
             "\t<LinksUpToDate>false</LinksUpToDate>\n",
             "\t<SharedDoc>false</SharedDoc>\n",
             "\t<HyperlinksChanged>false</HyperlinksChanged>\n",
@@ -355,30 +357,33 @@ pub(super) fn app(slides: &[Slide]) -> String {
         titles_size = count.saturating_add(3),
         count = count,
         titles = titles,
+        producer = crate::writing::PRODUCER,
     )
 }
 
-/// The core properties: the library's fixed strings, its revision, and the moment this deck was
-/// made. The model normalises the two dates and drops the revision, so a test against the
-/// reference is what holds them.
+/// The core properties: the engine's own name where the library stated its, its revision, and the
+/// moment this deck was made. The model normalises the two dates and drops the revision, so a test
+/// against the reference is what holds the strings.
 pub(super) fn core() -> String {
     let now = crate::writing::date::now_w3cdtf();
+    let producer = crate::writing::PRODUCER;
     format!(
         concat!(
             "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n",
             "\t<cp:coreProperties xmlns:cp=\"http://schemas.openxmlformats.org/package/2006/metadata/core-properties\" ",
             "xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:dcterms=\"http://purl.org/dc/terms/\" ",
             "xmlns:dcmitype=\"http://purl.org/dc/dcmitype/\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\">\n",
-            "\t\t<dc:title>PptxGenJS Presentation</dc:title>\n",
-            "\t\t<dc:subject>PptxGenJS Presentation</dc:subject>\n",
-            "\t\t<dc:creator>PptxGenJS</dc:creator>\n",
-            "\t\t<cp:lastModifiedBy>PptxGenJS</cp:lastModifiedBy>\n",
+            "\t\t<dc:title>{producer} Presentation</dc:title>\n",
+            "\t\t<dc:subject>{producer} Presentation</dc:subject>\n",
+            "\t\t<dc:creator>{producer}</dc:creator>\n",
+            "\t\t<cp:lastModifiedBy>{producer}</cp:lastModifiedBy>\n",
             "\t\t<cp:revision>1</cp:revision>\n",
             "\t\t<dcterms:created xsi:type=\"dcterms:W3CDTF\">{now}</dcterms:created>\n",
             "\t\t<dcterms:modified xsi:type=\"dcterms:W3CDTF\">{now}</dcterms:modified>\n",
             "\t</cp:coreProperties>",
         ),
         now = now,
+        producer = producer,
     )
 }
 

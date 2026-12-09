@@ -22,6 +22,16 @@
 //! its loss field: the crate records one where the reference raises one, and never infers a loss
 //! from a note's wording — which is why the PDF page actions' answers are notes-only, as the
 //! reference's are.
+//!
+//! A workbook's formulas are the one thing an edit's byte-for-byte rule gives way to. Once the
+//! edits have run, one computation of the whole workbook refreshes every formula cell's cached
+//! value, fills the cells an array's result reaches — a legacy array's whole rectangle, `#N/A` in a
+//! surplus included — drops the stale calculation chain and states the recalculation
+//! [`xlsx::refresh`]'s module doc names, the pass reached through [`Editor::refresh_formulas`]. The
+//! moment and the seed that computation uses enter here, from the request's own `formula` value
+//! through [`formula_input`]: an absent value states neither, so a date or time function is left
+//! uncomputed and a random one uses a seed derived from the shape of the workbook's formulas; a
+//! value that is present but not a formula input is refused.
 
 use std::borrow::Cow;
 use std::io::Write as _;
@@ -31,7 +41,17 @@ use std::sync::Arc;
 use serde_json::Value;
 
 use crate::operation::{Failure, Outcome, Request};
+use crate::support::one_line;
 use crate::vocabulary::{Family, Span, vocabulary};
+
+/// A number as the kit's `${value}` renders it, which is the stored-value spelling `crate::number`
+/// owns. Re-exported here so every writer reaches it by the same name.
+pub(super) use crate::number::js_number;
+
+/// The name a file this engine builds names itself with: the producer a created PDF states, and the
+/// application a created package's properties name. It is a value written into the file, not a
+/// sentence of the answer, so it is not a vocabulary mark.
+pub(crate) const PRODUCER: &str = "mahbot";
 
 pub(crate) mod create;
 mod date;
@@ -207,6 +227,36 @@ pub(super) fn value_map(request: &Request) -> Result<&Value, Failure> {
         .ok_or_else(Failure::engine)
 }
 
+/// The moment and the seed a produced workbook's formulas are evaluated with: the request's own
+/// `formula` value, or neither when the request states none.
+///
+/// This is the one place a request's `formula` value becomes a [`crate::FormulaInput`]: the
+/// operation surface parses it once, and every writer is handed the answer rather than reading the
+/// request again.
+///
+/// It is the writing half's one moment and one seed. A formula whose value depends on when it is
+/// evaluated reads the instant stated here, and a random function uses the seed stated here rather
+/// than one derived from the shape of the workbook's formulas; nothing else a produced file holds
+/// depends on either. An absent value states neither, so the date and time functions are left
+/// uncomputed and the seed is derived from the shape of the workbook's formulas, so one workbook
+/// always answers the same way.
+///
+/// # Errors
+///
+/// The request's `formula` value is present but does not parse as a [`crate::FormulaInput`].
+pub(super) fn formula_input(request: &Request) -> Result<crate::FormulaInput, Failure> {
+    match request.values.get("formula") {
+        // An absent object and a `null` state the same thing, as every other optional value does.
+        None | Some(serde_json::Value::Null) => Ok(crate::FormulaInput::default()),
+        Some(value) => serde_json::from_value(value.clone()).map_err(|error| {
+            Failure::usage(vocabulary().marks.format(
+                "edit_formula_malformed",
+                &[("reason", &one_line(error.to_string()))],
+            ))
+        }),
+    }
+}
+
 /// A value as the kit's `JSON.stringify` renders it, with an absent value as the kit's own
 /// `undefined`.
 pub(super) fn stringified(value: Option<&Value>) -> String {
@@ -270,29 +320,6 @@ fn write_json(value: &Value, out: &mut String) {
 /// place apart, so a product request carrying such a literal can print two ways.
 pub(super) fn number_text(value: &serde_json::Number) -> String {
     js_number(value.as_f64().unwrap_or_default())
-}
-
-/// A number as the kit's `${value}` renders it: a whole-valued double carries no fraction, a
-/// negative zero prints as `0`, and a magnitude below `1e-6` or at least `1e21` uses the exponent
-/// form JavaScript switches to, with the exponent's sign and no padding.
-pub(super) fn js_number(value: f64) -> String {
-    if value == 0.0 {
-        return "0".to_string();
-    }
-    let magnitude = value.abs();
-    if (1e-6..1e21).contains(&magnitude) {
-        // Rust's own `Display` is the shortest spelling that round-trips, written without an
-        // exponent: the same fixed form JavaScript uses over this range, whose digits pad a whole
-        // value out with zeros rather than expanding the double's exact binary value.
-        return format!("{value}");
-    }
-    let text = format!("{value:e}");
-    match text.split_once('e') {
-        Some((mantissa, exponent)) if !exponent.starts_with('-') => {
-            format!("{mantissa}e+{exponent}")
-        }
-        _ => text,
-    }
 }
 
 /// `text` without the whitespace ECMAScript's `trim` strips from both ends.
@@ -738,15 +765,8 @@ impl Editor {
         self.work = self
             .work
             .saturating_add(u64::try_from(length).unwrap_or(u64::MAX));
-        let limit = vocabulary().limits.edit_work_max_code_units;
-        if self.work > limit {
-            return Err(Failure::usage(vocabulary().marks.format(
-                "edit_work_over_budget",
-                &[
-                    ("megabytes", &rounded_mebibytes(self.work)),
-                    ("limit_megabytes", &rounded_mebibytes(limit)),
-                ],
-            )));
+        if self.work > vocabulary().limits.edit_work_max_code_units {
+            return Err(over_budget(self.work));
         }
         Ok(())
     }
@@ -760,6 +780,41 @@ impl Editor {
         if loss && !self.losses.contains(&message) {
             self.losses.push(message);
         }
+    }
+
+    /// Refresh the workbook's formula caches from one computation of the whole package, state the
+    /// recalculation `xlsx::refresh`'s module doc names, and drop a stale calculation chain — the one
+    /// pass that writes a part no edit named. The answer's count and the seed the random functions
+    /// used are the caller's to report; the notes they raise are kept here, once each, as notes and
+    /// not as losses.
+    ///
+    /// The pass is handed the budget the call has left and charges what it walks as it goes, so a
+    /// pass that would run past the budget stops there rather than after the whole package had been
+    /// walked; what it is held to is stated once, in `xlsx::refresh`'s module doc.
+    ///
+    /// The moment and the seed are the surface's one parse of the request's `formula` value, through
+    /// [`formula_input`].
+    ///
+    /// # Errors
+    ///
+    /// The refresh's work takes the call past the vocabulary's edit-work bound.
+    pub(crate) fn refresh_formulas(
+        &mut self,
+        input: &crate::FormulaInput,
+    ) -> Result<xlsx::Refreshed, Failure> {
+        let remaining = vocabulary()
+            .limits
+            .edit_work_max_code_units
+            .saturating_sub(self.work());
+        let refreshed = xlsx::refresh(&mut self.parts, input, remaining);
+        self.charge(usize::try_from(refreshed.work).unwrap_or(usize::MAX))?;
+        if refreshed.changed {
+            self.changed = true;
+        }
+        for note in refreshed.notes() {
+            self.note(note, false);
+        }
+        Ok(refreshed)
     }
 
     /// Record a change of the package's content — a value written or an address moved — rather than
@@ -834,6 +889,20 @@ pub(super) fn code_units(text: &str) -> usize {
     text.encode_utf16().count()
 }
 
+/// The refusal a call earns when the work it walked passes the vocabulary's edit-work bound — the
+/// one sentence every walk over a part's text is refused with, whether an [`Editor`] charged it or
+/// the refresh's own pass walked it.
+pub(super) fn over_budget(work: u64) -> Failure {
+    let limit = vocabulary().limits.edit_work_max_code_units;
+    Failure::usage(vocabulary().marks.format(
+        "edit_work_over_budget",
+        &[
+            ("megabytes", &rounded_mebibytes(work)),
+            ("limit_megabytes", &rounded_mebibytes(limit)),
+        ],
+    ))
+}
+
 /// A count of bytes or of code units in whole mebibytes, rounded the way the kit rounds the MB it
 /// states.
 fn rounded_mebibytes(count: u64) -> String {
@@ -857,14 +926,16 @@ pub(crate) const PPTX_PORT: Port = pptx::edit;
 /// is removed: a call that fails partway leaves nothing behind.
 ///
 /// The family decides how the package is opened and which refusals it earns; the port, which the
-/// operation's statement states beside it, edits the package.
+/// operation's statement states beside it, edits the package. `formula` is the request's own
+/// `formula` value, parsed once by the operation surface through [`formula_input`].
 pub(crate) fn edit_operation(
     request: &Request,
     family: Family,
     port: Port,
     output: &Path,
+    formula: &crate::FormulaInput,
 ) -> Outcome {
-    match run_edit(request, family, port, output) {
+    match run_edit(request, family, port, output, formula) {
         Ok(finished) => Outcome {
             outputs: vec![output.to_path_buf()],
             notes: finished.notes,
@@ -884,6 +955,7 @@ fn run_edit(
     family: Family,
     port: Port,
     output: &Path,
+    formula: &crate::FormulaInput,
 ) -> Result<Finished, Failure> {
     let marks = &vocabulary().marks;
     let Some(edits) = request.values.get("edits").and_then(Value::as_array) else {
@@ -916,9 +988,32 @@ fn run_edit(
         )));
     }
     port(&mut editor, edits)?;
+    // A workbook's formula caches are refreshed from one computation of the whole package, after
+    // the edits have written what they write and before the file is finished.
+    if family == Family::Xlsx {
+        editor.refresh_formulas(formula)?;
+    }
     let finished = editor.finish()?;
     write_new(output, &finished.bytes, EDIT_WRITE_FAILED)?;
     Ok(finished)
+}
+
+/// Carry out one `create` operation, writing `output`: the family decides which writer makes the
+/// package. The three families that hold no formula ignore `formula` — the request's own `formula`
+/// value, parsed once by the operation surface through [`formula_input`]; a workbook computes the
+/// values its formulas show from it.
+pub(crate) fn create_operation(
+    request: &Request,
+    family: Family,
+    output: &Path,
+    formula: &crate::FormulaInput,
+) -> Outcome {
+    match family {
+        Family::Docx => docx::create::create(request, output),
+        Family::Xlsx => xlsx::create(request, output, formula),
+        Family::Pptx => pptx::create(request, output),
+        Family::Pdf => pdf::create(request, output),
+    }
 }
 
 /// The refusal a failed edit write is answered with.
@@ -1061,6 +1156,91 @@ mod tests {
         assert_eq!(js_trim("\u{a0} padded \u{3000}"), "padded");
     }
 
+    #[test]
+    fn the_moment_and_the_seed_are_the_requests_own_or_neither() {
+        let stated = |value: Value| {
+            formula_input(&Request {
+                operation: "xlsx_edit".to_string(),
+                values: json!({ "formula": value })
+                    .as_object()
+                    .cloned()
+                    .unwrap_or_default(),
+                destination: Destination {
+                    directory: PathBuf::new(),
+                    base_name: "book".to_string(),
+                },
+            })
+        };
+        let input = stated(json!({
+            "moment": { "unix_seconds": 1_700_000_000, "zone_offset_minutes": 180 },
+            "seed": 7,
+        }))
+        .expect("a formula input");
+        assert_eq!(
+            input.moment,
+            Some(crate::Moment {
+                unix_seconds: 1_700_000_000,
+                zone_offset_minutes: 180,
+            })
+        );
+        assert_eq!(input.seed, Some(7));
+        // An absent value and a `null` state neither, as every other optional value does.
+        for values in [json!({}), json!({ "formula": null })] {
+            let absent = formula_input(&Request {
+                operation: "xlsx_edit".to_string(),
+                values: values.as_object().cloned().unwrap_or_default(),
+                destination: Destination {
+                    directory: PathBuf::new(),
+                    base_name: "book".to_string(),
+                },
+            })
+            .expect("an absent formula input");
+            assert_eq!(absent, crate::FormulaInput::default());
+        }
+    }
+
+    #[test]
+    fn a_malformed_formula_input_is_refused() {
+        let request = |value: Value| Request {
+            operation: "xlsx_edit".to_string(),
+            values: json!({ "formula": value })
+                .as_object()
+                .cloned()
+                .unwrap_or_default(),
+            destination: Destination {
+                directory: PathBuf::new(),
+                base_name: "book".to_string(),
+            },
+        };
+        let failure = formula_input(&request(json!("tomorrow")))
+            .expect_err("a string is not a formula input");
+        assert!(failure.is_usage());
+        assert!(
+            failure.reason.starts_with(
+                &vocabulary()
+                    .marks
+                    .format("edit_formula_malformed", &[("reason", "")])
+            ),
+            "{}",
+            failure.reason
+        );
+        let input = formula_input(&request(json!({
+            "moment": { "unix_seconds": 0, "zone_offset_minutes": 0 },
+            "seed": 7,
+        })))
+        .expect("a well-formed formula input");
+        assert_eq!(
+            input,
+            crate::FormulaInput {
+                moment: Some(crate::Moment {
+                    unix_seconds: 0,
+                    zone_offset_minutes: 0,
+                }),
+                seed: Some(7),
+            }
+        );
+    }
+
     /// `xlsx_basic` written into `directory` under `name`, answering its path.
     fn workbook(directory: &Path, name: &str) -> PathBuf {
         let path = directory.join(name);
@@ -1104,28 +1284,6 @@ mod tests {
             min_exclusive: false,
         };
         assert_eq!(span_bounds(&span), "between -2000 and 2000");
-    }
-
-    #[test]
-    fn a_number_is_the_one_javascript_prints() {
-        assert_eq!(js_number(2.0), "2");
-        assert_eq!(js_number(2.5), "2.5");
-        assert_eq!(js_number(0.0), "0");
-        // JavaScript prints a negative zero as `0`, which a zero turn's sine would otherwise break.
-        assert_eq!(js_number(-0.0), "0");
-        // Below 1e-6 and at or above 1e21 JavaScript switches to the exponent form.
-        assert_eq!(
-            js_number(6.123_233_995_736_766e-17),
-            "6.123233995736766e-17"
-        );
-        assert_eq!(js_number(1e-7), "1e-7");
-        assert_eq!(js_number(1e21), "1e+21");
-        // A whole value is printed from the digits its shortest spelling needs, padded with zeros,
-        // not from the double's exact binary value: the two differ past 2^53.
-        assert_eq!(js_number(1.234_567_890_123_456_8e18), "1234567890123456800");
-        assert_eq!(js_number(1e20), "100000000000000000000");
-        // Between the fraction and exponent thresholds the fixed form is used, however small.
-        assert_eq!(js_number(1.5e-6), "0.0000015");
     }
 
     #[test]

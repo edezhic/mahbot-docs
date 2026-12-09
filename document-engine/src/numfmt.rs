@@ -2,11 +2,17 @@
 //! it, or `None` when the format cannot be reproduced — a sheet cell's value and a
 //! chart cache's value alike, so one number is shown one way.
 //!
+//! The General format is not this module's: a value with no format of its own is shown by
+//! [`crate::number::general`], the crate's one statement of Excel's fifteen-significant-digit
+//! display, which the formula half and both reading halves share. [`display`] declines a General
+//! code rather than reproducing it, so the two cannot disagree; [`general_or_display`] is the one
+//! call that chooses between them for a computed value.
+//!
 //! # Invariants
 //!
 //! - **Never panics.** The format code, the placeholders and fractional-second digits a
-//!   section names, the scaled integer its display may need and the serial domain are
-//!   all bounded before they are used.
+//!   section names, the denominator a fraction searches, the scaled integer its display may
+//!   need and the serial domain are all bounded before they are used.
 //! - **Never silently wrong.** An unimplemented format, a value outside the format's
 //!   domain, a scaled value with no exact display, a format no section of which serves
 //!   the value, and a section that shows nothing or would have to carry the value's own
@@ -29,7 +35,9 @@
 //! - **A code is read as Excel reads it.** Digits go where the section puts them, with
 //!   the literals it stands between (`000-00-0000`), and a currency symbol or `%` prints
 //!   where it stands; what shows nothing of its own (a colour, a condition, a bare
-//!   locale, a `*` fill) leaves nothing behind. A fraction, a text placeholder, an
+//!   locale, a `*` fill) leaves nothing behind. A fraction is laid out as Excel lays one
+//!   out — the whole part, then the closest numerator and denominator the denominator's
+//!   own placeholders hold (`# ?/?` shows 1.5 as `1 1/2`) — while a text placeholder, an
 //!   unknown localized format word, a misplaced decimal point, a digit the layout has no
 //!   place for or a place the digits do not fill are declined rather than guessed at. A
 //!   section naming a fractional part keeps the point even with no digit behind it
@@ -70,8 +78,9 @@ fn max_sections() -> usize {
         .number_format_sections_max
 }
 
-/// The serial of 9999-12-31 in the 1900 system: the last day Excel's calendar holds.
-const SERIAL_LIMIT: i64 = 2_958_465;
+/// The serial of 9999-12-31 in the 1900 system: the last day Excel's calendar holds, and the bound a
+/// computed date is held to as well.
+pub(crate) const SERIAL_LIMIT: i64 = 2_958_465;
 
 /// The same last day in the 1904 system, whose day 0 is four years later.
 const SERIAL_LIMIT_1904: i64 = SERIAL_LIMIT - 1_462;
@@ -201,85 +210,25 @@ pub(crate) fn display(value: f64, id: u32, code: Option<&str>, date1904: bool) -
     Some(rendered.to_owned())
 }
 
-/// The same value, spelled the way the format code itself spells it: a date section's own order,
-/// separators and run lengths, so `dd/mm/yy` is `02/01/26` and `yyyy-mm-dd` is `2026-01-02`.
+/// A computed number as the cell that holds it shows it: General's display
+/// ([`crate::number::general`]) when the format is General or none can be read, and [`display`]'s
+/// otherwise.
 ///
-/// [`display`] keeps the reading's one civil spelling, which the reading's own output is frozen to.
-/// A page draws what the document states, so the renderer asks for this spelling instead; the two
-/// share this module's tokenizer and its date rules and differ only in how a date is written.
-///
-/// `None` when the section is not a date, or names something this spelling does not write — a
-/// month's name, an am/pm marker, an elapsed unit — so the caller falls back to [`display`].
+/// This is the one place that decision is made: the reading and the page both show a computed number
+/// through here, so a value cannot be displayed one way in the text and another way on the page. A
+/// format this reader cannot reproduce answers `None`, and each caller falls back its own way — the
+/// reading to the file's stored text under its mark, the renderer to General.
 #[must_use]
-pub(crate) fn display_stated(
+pub(crate) fn general_or_display(
     value: f64,
     id: u32,
     code: Option<&str>,
     date1904: bool,
 ) -> Option<String> {
-    if !value.is_finite() || !(0.0..=VALUE_LIMIT).contains(&value) {
-        return None;
+    if is_general(id, code) {
+        return Some(crate::number::general(value));
     }
-    let format = match code {
-        Some("") => return None,
-        Some(code) => code,
-        None => builtin(id)?,
-    };
-    if format.len() > max_format_length() {
-        return None;
-    }
-    let sections = split_sections(format)?;
-    let Selection { body, .. } = select_section(&sections, value)?;
-    let tokens = tokenize(body);
-    if !is_date(&tokens) {
-        return None;
-    }
-    let places = fractional_second_places(&tokens);
-    if places > max_sub_second_digits() {
-        return None;
-    }
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "a value bounded by VALUE_LIMIT has a day count that fits i64"
-    )]
-    let mut days = value.trunc() as i64;
-    let (mut seconds, _) = split_seconds(value.fract() * 86_400.0, places);
-    if seconds >= 86_400 {
-        seconds -= 86_400;
-        days += 1;
-    }
-    let (year, month, day) = civil_date(days, date1904)?;
-    let hour = seconds / 3_600;
-    let minute = (seconds % 3_600) / 60;
-    let second = seconds % 60;
-    let mut out = String::new();
-    for (index, token) in tokens.iter().enumerate() {
-        match token {
-            Tok::Date(Unit::Year, run) if *run >= 3 => {
-                let _ = write!(out, "{year:04}");
-            }
-            Tok::Date(Unit::Year, run) => push_unit(&mut out, year % 100, *run),
-            Tok::Date(Unit::Month, run) if minute_role(&tokens, index) => {
-                push_unit(&mut out, minute, *run);
-            }
-            // A month's own name is not a spelling this writer states.
-            Tok::Date(Unit::Month, run) if *run >= 3 => return None,
-            Tok::Date(Unit::Month, run) => push_unit(&mut out, i64::from(month), *run),
-            Tok::Date(Unit::Day, run) => push_unit(&mut out, i64::from(day), *run),
-            Tok::Date(Unit::Hour, run) => push_unit(&mut out, hour, *run),
-            Tok::Date(Unit::Minute, run) => push_unit(&mut out, minute, *run),
-            Tok::Date(Unit::Second, run) => push_unit(&mut out, second, *run),
-            Tok::Date(Unit::AmPm, _) | Tok::Elapsed(_) => return None,
-            // The format's own literal text, in the order it stands.
-            Tok::Raw(character) | Tok::Lit(character) => out.push(*character),
-            Tok::Slash => out.push('/'),
-            Tok::Dot => out.push('.'),
-            Tok::Comma => out.push(','),
-            _ => {}
-        }
-    }
-    let out = out.trim();
-    (!out.is_empty()).then(|| out.to_owned())
+    display(value, id, code, date1904)
 }
 
 /// One date unit at the width its run states: a run of two pads to two digits, a run of one does not.
@@ -556,6 +505,10 @@ enum Unit {
     AmPm,
 }
 
+/// The runs the two markers state: `AM/PM` and the shorter `A/P`.
+const AM_PM_RUN: usize = 5;
+const A_P_RUN: usize = 3;
+
 /// With the literal text a number format prints around its placeholders.
 #[derive(Clone, Copy)]
 enum Tok {
@@ -661,12 +614,12 @@ fn tokenize(section: &str) -> Vec<Tok> {
             's' | 'S' => push_date_run(&chars, &mut index, Unit::Second, &mut tokens),
             'm' | 'M' => push_date_run(&chars, &mut index, Unit::Month, &mut tokens),
             'a' | 'A' if starts_with_ignore_ascii_case(&chars, index, "am/pm") => {
-                tokens.push(Tok::Date(Unit::AmPm, 5));
-                index += 5;
+                tokens.push(Tok::Date(Unit::AmPm, AM_PM_RUN));
+                index += AM_PM_RUN;
             }
             'a' | 'A' if starts_with_ignore_ascii_case(&chars, index, "a/p") => {
-                tokens.push(Tok::Date(Unit::AmPm, 3));
-                index += 3;
+                tokens.push(Tok::Date(Unit::AmPm, A_P_RUN));
+                index += A_P_RUN;
             }
             'e' | 'E' if matches!(chars.get(index + 1), Some('+' | '-')) => {
                 tokens.push(Tok::ExpSign(chars[index + 1]));
@@ -740,7 +693,6 @@ fn is_date(tokens: &[Tok]) -> bool {
 )]
 struct DateShape {
     has_date: bool,
-    has_time: bool,
     hour: bool,
     minute: bool,
     second: bool,
@@ -753,32 +705,19 @@ fn date_shape(tokens: &[Tok]) -> DateShape {
     let mut shape = DateShape::default();
     for (index, tok) in tokens.iter().enumerate() {
         match tok {
-            Tok::Date(Unit::Month, _) if minute_role(tokens, index) => {
-                shape.has_time = true;
-                shape.minute = true;
-            }
+            Tok::Date(Unit::Month, _) if minute_role(tokens, index) => shape.minute = true,
             Tok::Date(Unit::Year | Unit::Month | Unit::Day, _) => shape.has_date = true,
-            Tok::Date(Unit::Hour, _) => {
-                shape.has_time = true;
-                shape.hour = true;
-            }
-            Tok::Date(Unit::Second, _) => {
-                shape.has_time = true;
-                shape.second = true;
-            }
-            Tok::Date(Unit::AmPm, _) => shape.has_time = true,
+            Tok::Date(Unit::Hour, _) => shape.hour = true,
+            Tok::Date(Unit::Second, _) => shape.second = true,
             Tok::Elapsed(Unit::Hour) => {
-                shape.has_time = true;
                 shape.hour = true;
                 shape.elapsed_hour = true;
             }
             Tok::Elapsed(Unit::Minute) => {
-                shape.has_time = true;
                 shape.minute = true;
                 shape.elapsed_minute = true;
             }
             Tok::Elapsed(Unit::Second) => {
-                shape.has_time = true;
                 shape.second = true;
                 shape.elapsed_second = true;
             }
@@ -808,6 +747,11 @@ fn minute_role(tokens: &[Tok], index: usize) -> bool {
 /// `None` outside the domain a serial has: a negative value or one past
 /// [`VALUE_LIMIT`] (Excel shows `#####`, this reader declines to guess), and a day the
 /// calendar Excel's epochs define does not hold.
+///
+/// The section is spelled as it stands, not as one civil spelling of the reading's own: each unit
+/// at the width its run states, a month or a weekday by name where the run asks for one, the
+/// marker the section writes and its literals where they stand, so `m/d/yyyy` is `1/5/2024`,
+/// `ddd, d mmm yyyy` is `Fri, 5 Jan 2024` and `yyyy-mm-dd` is `2024-01-05`.
 #[expect(
     clippy::cast_possible_truncation,
     reason = "a value bounded by VALUE_LIMIT has a day count that fits i64"
@@ -839,31 +783,116 @@ fn render_date(value: f64, date1904: bool, tokens: &[Tok]) -> Option<String> {
     let hour = seconds / 3_600;
     let minute = (seconds % 3_600) / 60;
     let second = seconds % 60;
-    let clock = format!("{hour:02}:{minute:02}:{second:02}{fraction}");
-    if shape.has_date {
-        let (year, month, day) = civil_date(days, date1904)?;
-        let mut out = format!("{year:04}-{month:02}-{day:02}");
-        if shape.has_time || seconds != 0 {
-            out.push(' ');
-            out.push_str(&clock);
+    // A section naming only a time says nothing about the day, so it never consults the calendar
+    // and a serial past the last day still shows its clock.
+    let (year, month, day) = if shape.has_date {
+        civil_date(days, date1904)?
+    } else {
+        (0, 0, 0)
+    };
+    // The fractional seconds belong to the second the section names, in place of the digits that
+    // state them.
+    let fraction_at = (places > 0)
+        .then(|| tokens.iter().rposition(|tok| matches!(tok, Tok::Dot)))
+        .flatten();
+    let mut out = String::new();
+    for (index, token) in tokens.iter().enumerate() {
+        match token {
+            Tok::Date(Unit::Year, run) if *run >= 3 => {
+                let _ = write!(out, "{year:04}");
+            }
+            Tok::Date(Unit::Year, run) => push_unit(&mut out, year % 100, *run),
+            Tok::Date(Unit::Month, run) if minute_role(tokens, index) => {
+                push_unit(&mut out, minute, *run);
+            }
+            // A month's or a weekday's name where the run asks for one, its number where it does
+            // not, and no spelling of its own for a run wider than the name's longest form.
+            Tok::Date(Unit::Month, run) if *run >= 3 => out.push_str(month_name(month, *run)?),
+            Tok::Date(Unit::Month, run) => push_unit(&mut out, i64::from(month), *run),
+            Tok::Date(Unit::Day, run) if *run >= 3 => {
+                out.push_str(weekday_name(days, date1904, *run)?);
+            }
+            Tok::Date(Unit::Day, run) => push_unit(&mut out, i64::from(day), *run),
+            Tok::Date(Unit::Hour, run) => push_unit(&mut out, hour, *run),
+            Tok::Date(Unit::Minute, run) => push_unit(&mut out, minute, *run),
+            Tok::Date(Unit::Second, run) => push_unit(&mut out, second, *run),
+            Tok::Date(Unit::AmPm, run) => out.push_str(marker(hour, *run)),
+            // The format's own literal text, in the order it stands.
+            Tok::Raw(character) | Tok::Lit(character) | Tok::Directive(character) => {
+                out.push(*character);
+            }
+            Tok::Slash => out.push('/'),
+            Tok::Comma => out.push(','),
+            Tok::Dot if Some(index) == fraction_at => {
+                out.push('.');
+                let _ = write!(out, "{ticks:0places$}");
+            }
+            Tok::Dot => out.push('.'),
+            _ => {}
         }
-        return Some(out);
     }
-    // Time-only: the units the section names, hour/minute/second order.
-    let mut parts = Vec::new();
-    if shape.hour {
-        parts.push(format!("{hour:02}"));
+    Some(out)
+}
+
+/// The month a `mmm`-`mmmmm` run names, its short form and its whole one, in English as the
+/// reading's one locale spells it.
+fn month_name(month: u32, run: usize) -> Option<&'static str> {
+    const MONTHS: [(&str, &str); 12] = [
+        ("Jan", "January"),
+        ("Feb", "February"),
+        ("Mar", "March"),
+        ("Apr", "April"),
+        ("May", "May"),
+        ("Jun", "June"),
+        ("Jul", "July"),
+        ("Aug", "August"),
+        ("Sep", "September"),
+        ("Oct", "October"),
+        ("Nov", "November"),
+        ("Dec", "December"),
+    ];
+    let month = usize::try_from(month).ok()?.checked_sub(1)?;
+    name_form(*MONTHS.get(month)?, run)
+}
+
+/// The weekday a `ddd` or `dddd` run names, Saturday first because the 1900 system's day 0 is the
+/// Saturday Excel numbers as its zero date. The 1904 system counts from a day the 1900 system
+/// numbers 1462, so a serial's weekday is its 1900 twin's.
+fn weekday_name(days: i64, date1904: bool, run: usize) -> Option<&'static str> {
+    const WEEKDAYS: [(&str, &str); 7] = [
+        ("Sat", "Saturday"),
+        ("Sun", "Sunday"),
+        ("Mon", "Monday"),
+        ("Tue", "Tuesday"),
+        ("Wed", "Wednesday"),
+        ("Thu", "Thursday"),
+        ("Fri", "Friday"),
+    ];
+    let serial = if date1904 { days + 1_462 } else { days };
+    let weekday = usize::try_from(serial.rem_euclid(7)).ok()?;
+    name_form(*WEEKDAYS.get(weekday)?, run)
+}
+
+/// A name at the width its run states: the short form a run as wide as it, the whole name one
+/// wider and its first letter one wider again — `mmm`, `mmmm` and `mmmmm` for a month. `None` for
+/// a run wider than that, which is a spelling this reader does not reproduce.
+fn name_form((short, whole): (&'static str, &'static str), run: usize) -> Option<&'static str> {
+    match run.checked_sub(short.len())? {
+        0 => Some(short),
+        1 => Some(whole),
+        2 => whole.get(..1),
+        _ => None,
     }
-    if shape.minute {
-        parts.push(format!("{minute:02}"));
+}
+
+/// The `AM/PM` or `A/P` marker an hour before noon or after it writes, in capitals.
+fn marker(hour: i64, run: usize) -> &'static str {
+    match (hour < 12, run) {
+        (true, AM_PM_RUN) => "AM",
+        (false, AM_PM_RUN) => "PM",
+        (true, _) => "A",
+        (false, _) => "P",
     }
-    if shape.second {
-        parts.push(format!("{second:02}{fraction}"));
-    }
-    if parts.is_empty() {
-        return Some(clock);
-    }
-    Some(parts.join(":"))
 }
 
 /// The section's own precision decides both: no fractional digit rounds the second itself,
@@ -1003,14 +1032,15 @@ fn decimal_point(tokens: &[Tok], first: usize, last: usize) -> Option<Point> {
     Some(point)
 }
 
-/// `None` for a form this reader does not implement: a fraction, the text placeholder, or a section
-/// naming no placeholder at all — a format string or a directive, never a number a cell holds.
+/// `None` for a form this reader does not implement: the text placeholder, or a section
+/// naming no placeholder at all — a format string or a directive, never a number a cell holds. A
+/// fraction is laid out by [`render_fraction`].
 fn render_number(value: f64, tokens: &[Tok]) -> Option<Rendered> {
-    if tokens
-        .iter()
-        .any(|tok| matches!(tok, Tok::Slash | Tok::Text))
-    {
+    if tokens.iter().any(|tok| matches!(tok, Tok::Text)) {
         return None;
+    }
+    if tokens.iter().any(|tok| matches!(tok, Tok::Slash)) {
+        return render_fraction(value, tokens);
     }
     if tokens.iter().any(|tok| matches!(tok, Tok::ExpSign(_))) {
         return render_scientific(value, tokens);
@@ -1263,6 +1293,264 @@ fn render_layered(
     })
 }
 
+/// The widest denominator a fraction section names: a `?` holds one digit and a `??` two, so the
+/// placeholders a section states decide the one searched, and no search runs past this. A section
+/// stating more places than this bound has digits names a fraction finer than a cell shows, and is
+/// declined rather than searched.
+const DENOMINATOR_BOUND: u32 = 999;
+
+/// The decimal digits a value states.
+fn decimal_digits(value: u32) -> u32 {
+    value.ilog10() + 1
+}
+
+/// A section that is a fraction: an optional whole part, the numerator's placeholders, the slash
+/// and the denominator — either its placeholders or the digits the section writes itself.
+struct FractionShape {
+    prefix: String,
+    integer: Vec<char>,
+    between: String,
+    numerator: Vec<char>,
+    denominator: Vec<char>,
+    /// The denominator the section writes (`?/16`), else `None` and the placeholders' width bounds
+    /// the one searched.
+    fixed: Option<u32>,
+    suffix: String,
+}
+
+/// `None` for a section that is no fraction this reader lays out: a second slash, a point, a `%` or
+/// a scaling comma beside it, no numerator or no denominator, or a denominator mixing written
+/// digits with placeholders.
+fn fraction_shape(tokens: &[Tok]) -> Option<FractionShape> {
+    let slash = tokens.iter().position(|tok| matches!(tok, Tok::Slash))?;
+    if tokens[slash + 1..]
+        .iter()
+        .any(|tok| matches!(tok, Tok::Slash))
+        || tokens.iter().any(|tok| {
+            matches!(
+                tok,
+                Tok::Dot
+                    | Tok::Percent
+                    | Tok::Comma
+                    | Tok::ExpSign(_)
+                    | Tok::Text
+                    | Tok::Date(..)
+                    | Tok::Elapsed(_)
+            )
+        })
+    {
+        return None;
+    }
+    // The numerator: the placeholder run the slash closes.
+    let numerator_start = tokens[..slash]
+        .iter()
+        .rposition(|tok| !matches!(tok, Tok::Digit(_)))
+        .map_or(0, |at| at + 1);
+    let numerator = placeholders(&tokens[numerator_start..slash])?;
+    if numerator.is_empty() {
+        return None;
+    }
+    // The whole part: the placeholder run before the numerator, with the section's own text on
+    // either side of it. Without one the fraction is improper and names the value itself.
+    let before = &tokens[..numerator_start];
+    let (prefix, integer, between) =
+        match before.iter().rposition(|tok| matches!(tok, Tok::Digit(_))) {
+            Some(end) => {
+                let start = before[..end]
+                    .iter()
+                    .rposition(|tok| !matches!(tok, Tok::Digit(_)))
+                    .map_or(0, |at| at + 1);
+                (
+                    literal_run(&before[..start])?,
+                    placeholders(&before[start..=end])?,
+                    literal_run(&before[end + 1..])?,
+                )
+            }
+            None => (literal_run(before)?, Vec::new(), String::new()),
+        };
+    // The denominator: the run of placeholders or written digits that follows the slash.
+    let rest = &tokens[slash + 1..];
+    let width = rest
+        .iter()
+        .take_while(|tok| match tok {
+            Tok::Digit(_) => true,
+            Tok::Raw(character) => character.is_ascii_digit(),
+            _ => false,
+        })
+        .count();
+    if width == 0 {
+        return None;
+    }
+    let run = &rest[..width];
+    let (denominator, fixed) = if run.iter().all(|tok| matches!(tok, Tok::Digit(_))) {
+        (placeholders(run)?, None)
+    } else if run
+        .iter()
+        .all(|tok| matches!(tok, Tok::Raw(character) if character.is_ascii_digit()))
+    {
+        let digits: String = run
+            .iter()
+            .filter_map(|tok| match tok {
+                Tok::Raw(character) => Some(*character),
+                _ => None,
+            })
+            .collect();
+        let fixed: u32 = digits.parse().ok()?;
+        if fixed == 0 {
+            return None;
+        }
+        (Vec::new(), Some(fixed))
+    } else {
+        return None;
+    };
+    Some(FractionShape {
+        prefix,
+        integer,
+        between,
+        numerator,
+        denominator,
+        fixed,
+        suffix: literal_run(&rest[width..])?,
+    })
+}
+
+/// The `0`, `#` and `?` placeholders a run states, or `None` for a token that is no placeholder.
+fn placeholders(tokens: &[Tok]) -> Option<Vec<char>> {
+    tokens
+        .iter()
+        .map(|tok| match tok {
+            Tok::Digit(placeholder) => Some(*placeholder),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The section's own text in `tokens`, or `None` for a token that is part of a fraction's layout
+/// rather than text around it.
+fn literal_run(tokens: &[Tok]) -> Option<String> {
+    let mut out = String::new();
+    for tok in tokens {
+        match tok {
+            Tok::Lit(character) | Tok::Raw(character) | Tok::Directive(character) => {
+                out.push(*character);
+            }
+            Tok::Star => {}
+            _ => return None,
+        }
+    }
+    Some(out)
+}
+
+/// A fraction laid out as Excel lays one out: the whole part the section names, then the closest
+/// numerator and denominator the denominator's width holds — or the denominator the section writes
+/// — so `# ?/?` shows 1.5 as `1 1/2` and `?/?` shows it as `3/2`. A value with no fractional part
+/// leaves the fraction's own field blank.
+fn render_fraction(value: f64, tokens: &[Tok]) -> Option<Rendered> {
+    let shape = fraction_shape(tokens)?;
+    let places = u32::try_from(shape.denominator.len()).ok()?;
+    if shape.integer.len() + shape.numerator.len() + shape.denominator.len() > max_placeholders()
+        || places > decimal_digits(DENOMINATOR_BOUND)
+    {
+        return None;
+    }
+    // Without a whole part the fraction is improper: it names the value itself, not its remainder.
+    let mixed = !shape.integer.is_empty();
+    let whole = if mixed { value.trunc() } else { 0.0 };
+    let fraction = value - whole;
+    let (mut numerator, denominator) = match shape.fixed {
+        Some(fixed) => (scaled_magnitude(fraction * f64::from(fixed), 0)?, fixed),
+        None => closest_fraction(fraction, places)?,
+    };
+    // A fraction that reaches its denominator is the whole number after this one.
+    let whole = if mixed && numerator == i128::from(denominator) {
+        numerator = 0;
+        whole + 1.0
+    } else {
+        whole
+    };
+    let mut out = shape.prefix;
+    let mut own = String::new();
+    if mixed {
+        let digits = scaled_magnitude(whole, 0)?.to_string();
+        // A whole part of nothing prints nothing unless a `0` forces its place.
+        let digits = if whole == 0.0 && !shape.integer.contains(&'0') {
+            String::new()
+        } else {
+            digits
+        };
+        out.push_str(&laid_out(&digits, &shape.integer));
+        out.push_str(&shape.between);
+        own.push_str(&digits);
+    }
+    let numerator_text = laid_out(&numerator.to_string(), &shape.numerator);
+    let denominator_text = match shape.fixed {
+        Some(fixed) => fixed.to_string(),
+        None => laid_out(&denominator.to_string(), &shape.denominator),
+    };
+    if mixed && numerator == 0 {
+        // A whole value leaves the fraction's field blank, at the width it would have shown.
+        out.push_str(&" ".repeat(numerator_text.len()));
+        out.push(' ');
+        out.push_str(&" ".repeat(denominator_text.len()));
+    } else {
+        out.push_str(&numerator_text);
+        out.push('/');
+        out.push_str(&denominator_text);
+        own.push_str(&numerator.to_string());
+        own.push_str(&denominator.to_string());
+    }
+    out.push_str(&shape.suffix);
+    Some(Rendered {
+        text: out,
+        shows_number: has_digits(&own),
+    })
+}
+
+/// The fraction closest to `fraction` whose denominator the placeholders' width holds: `?` states
+/// at most nine, `??` at most ninety-nine. A tie keeps the smaller denominator, which is the
+/// reduced form.
+fn closest_fraction(fraction: f64, places: u32) -> Option<(i128, u32)> {
+    let mut best = None;
+    let mut best_error = f64::INFINITY;
+    for denominator in 1..=DENOMINATOR_BOUND {
+        // A denominator with more digits than the placeholders state is one the section cannot
+        // write, and every wider one is too.
+        if decimal_digits(denominator) > places {
+            break;
+        }
+        let scaled = fraction * f64::from(denominator);
+        let error = (scaled - scaled.round()).abs() / f64::from(denominator);
+        if error < best_error {
+            best_error = error;
+            best = Some((scaled_magnitude(scaled, 0)?, denominator));
+        }
+    }
+    best
+}
+
+/// The digits laid into a placeholder run, right-aligned: a `0` fills its place with a zero, a `?`
+/// with a space and a `#` with nothing, and a number wider than the run keeps all its digits.
+fn laid_out(digits: &str, placeholders: &[char]) -> String {
+    let Some(padding) = placeholders.len().checked_sub(digits.len()) else {
+        return digits.to_owned();
+    };
+    let mut out = String::new();
+    for (index, placeholder) in placeholders.iter().enumerate() {
+        match index
+            .checked_sub(padding)
+            .and_then(|at| digits.as_bytes().get(at))
+        {
+            Some(digit) => out.push(char::from(*digit)),
+            None => match placeholder {
+                '0' => out.push('0'),
+                '?' => out.push(' '),
+                _ => {}
+            },
+        }
+    }
+    out
+}
+
 /// A mantissa the section's placeholders lay out, then `E`, the sign and the exponent.
 /// Excel normalises the mantissa into `[1, 10^width)`, `width` being the integer
 /// placeholders the section names, so the exponent is the largest multiple of that width at
@@ -1499,46 +1787,50 @@ fn group_thousands(digits: &str) -> String {
 }
 
 /// Days from the Unix epoch to 1899-12-31, the 1900 system's day 0.
-const EPOCH_1900: i64 = days_from_civil(1899, 12, 31);
+pub(crate) const EPOCH_1900: i64 = days_from_civil(1899, 12, 31);
 /// Days from the Unix epoch to 1904-01-01, the 1904 system's day 0.
-const EPOCH_1904: i64 = days_from_civil(1904, 1, 1);
+pub(crate) const EPOCH_1904: i64 = days_from_civil(1904, 1, 1);
 
 /// The serial's civil date, applying Excel's phantom 1900-02-29 (serial 60) in
 /// the 1900 system and the 1904 base otherwise. `None` for a serial day outside
-/// the calendar that system defines — day 0 of the 1900 system, the fake
-/// `1900-01-00` Excel writes for a zero date, and anything past 9999-12-31 in either.
-fn civil_date(serial_days: i64, date1904: bool) -> Option<(i64, u32, u32)> {
+/// the calendar that system defines — a negative one, and anything past 9999-12-31 in either.
+/// Day 0 of the 1900 system is the `1900-01-00` Excel shows for a zero date.
+///
+/// This is the crate's one conversion from a workbook's serial to a civil date: a displayed number
+/// and a computed `YEAR`/`MONTH`/`DAY` both read it, so the two cannot name different days.
+pub(crate) fn civil_date(serial_days: i64, date1904: bool) -> Option<(i64, u32, u32)> {
     if date1904 {
         return (0..=SERIAL_LIMIT_1904)
             .contains(&serial_days)
             .then(|| civil_from_days(EPOCH_1904 + serial_days));
     }
-    if !(1..=SERIAL_LIMIT).contains(&serial_days) {
+    if !(0..=SERIAL_LIMIT).contains(&serial_days) {
         return None;
     }
     Some(match serial_days.cmp(&60) {
         Ordering::Equal => (1900, 2, 29),
         Ordering::Greater => civil_from_days(EPOCH_1900 + serial_days - 1),
+        // The day before the system's first, which Excel numbers as the zero date's own.
+        Ordering::Less if serial_days == 0 => (1900, 1, 0),
         Ordering::Less => civil_from_days(EPOCH_1900 + serial_days),
     })
 }
 
 /// Days since 1970-01-01 for a proleptic Gregorian date (Howard Hinnant's
 /// `days_from_civil`).
-#[expect(
-    clippy::cast_possible_wrap,
-    clippy::cast_sign_loss,
-    reason = "the civil year is bounded by the callers, so every era and day count fits the type it \
-              is cast to and is non-negative where it is cast to an unsigned one"
-)]
-const fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
+///
+/// A day of zero is the 1900 system's own zero date, `1900-01-00`, and answers the day before the
+/// month's first rather than failing: [`civil_date`] names that date, and a formula asks what day it
+/// is on.
+pub(crate) const fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
     let year = if month <= 2 { year - 1 } else { year };
     let era = if year >= 0 { year } else { year - 399 } / 400;
-    let year_of_era = (year - era * 400) as u64;
-    let day_of_year =
-        (153 * (if month > 2 { month - 3 } else { month + 9 }) as u64 + 2) / 5 + (day as u64 - 1);
+    // March is month zero of the calendar's year, which is what the day-of-year arithmetic needs.
+    let month_index = (if month > 2 { month - 3 } else { month + 9 }) as i64;
+    let day_of_year = (153 * month_index + 2) / 5 + day as i64 - 1;
+    let year_of_era = year - era * 400;
     let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
-    era * 146_097 + day_of_era as i64 - 719_468
+    era * 146_097 + day_of_era - 719_468
 }
 
 /// The proleptic Gregorian `(year, month, day)` for days since 1970-01-01
@@ -1550,7 +1842,7 @@ const fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
     reason = "the day count is bounded by the callers, so every era, year and day-of-month here \
               fits the type it is cast to and is non-negative where it is cast to an unsigned one"
 )]
-const fn civil_from_days(days: i64) -> (i64, u32, u32) {
+pub(crate) const fn civil_from_days(days: i64) -> (i64, u32, u32) {
     let days = days + 719_468;
     let era = if days >= 0 { days } else { days - 146_096 } / 146_097;
     let day_of_era = (days - era * 146_097) as u64;
@@ -1989,7 +2281,13 @@ mod tests {
     #[test]
     fn unsupported_formats_come_back_as_none() {
         for (label, value, id, code, shown) in [
-            ("a date section for a fraction", 1.5, 12_u32, None, None),
+            (
+                "a fraction beside a percent",
+                1.5,
+                164_u32,
+                Some("# ?/?%"),
+                None,
+            ),
             ("an id beyond the table", 1.5, 999, None, None),
             (
                 "a declared code wins over an unknown id",
@@ -2047,26 +2345,86 @@ mod tests {
         }
     }
 
-    /// The 1900 system counts from its own epoch, `1904` from its, and a section
-    /// carrying both a date and a time appends the clock.
+    /// The 1900 system's zero date is `1900-01-00` — a day of nothing — and the conversion answers it
+    /// as the day before the month's first rather than failing, which is what a formula asking what
+    /// day it is on reads.
+    #[test]
+    fn the_zero_date_is_the_day_before_the_calendars_first() {
+        assert_eq!(civil_date(0, false), Some((1900, 1, 0)));
+        assert_eq!(days_from_civil(1900, 1, 0), days_from_civil(1899, 12, 31));
+        assert_eq!(days_from_civil(1900, 3, 0), days_from_civil(1900, 2, 28));
+    }
+
+    /// The 1900 system counts from its own epoch, `1904` from its, and a section is spelled as the
+    /// code writes it: the builtin date format is `m/d/yyyy`, so its own order and separators show.
     #[test]
     fn dates_follow_the_1900_system_by_default() {
         for (label, value, id, date1904, shown) in [
-            ("a 1900 serial", 45000.0, 14_u32, false, "2023-03-15"),
-            ("the 1900 leap-day fiction", 60.0, 14, false, "1900-02-29"),
-            ("the day after the fiction", 61.0, 14, false, "1900-03-01"),
-            ("a 1904 serial", 45000.0, 14, true, "2027-03-16"),
-            ("the 1904 epoch", 0.0, 14, true, "1904-01-01"),
+            ("a 1900 serial", 45000.0, 14_u32, false, "03-15-23"),
+            ("the 1900 leap-day fiction", 60.0, 14, false, "02-29-00"),
+            ("the day after the fiction", 61.0, 14, false, "03-01-00"),
+            ("a 1904 serial", 45000.0, 14, true, "03-16-27"),
+            ("the 1904 epoch", 0.0, 14, true, "01-01-04"),
+            ("the zero date", 0.0, 14, false, "01-00-00"),
+            ("a date and a time", 45000.5, 22, false, "3/15/23 12:00"),
+            // A section naming no time shows none, though the value carries one.
             (
-                "a date and a time",
+                "a date section with a time fraction",
                 45000.5,
-                22,
+                14,
                 false,
-                "2023-03-15 12:00:00",
+                "03-15-23",
             ),
         ] {
             assert_eq!(
                 display(value, id, None, date1904).as_deref(),
+                Some(shown),
+                "{label}"
+            );
+        }
+    }
+
+    /// A date section's units are written at the width their run states, a month or a weekday by
+    /// the name its run asks for, and the section's own literals where they stand.
+    #[test]
+    fn a_date_section_is_spelled_as_the_code_states_it() {
+        for (label, value, code, shown) in [
+            ("a short weekday", 45296.0, "ddd", "Fri"),
+            ("a full weekday", 45296.0, "dddd", "Friday"),
+            ("a short month", 45296.0, "mmm", "Jan"),
+            ("a full month", 45296.0, "mmmm", "January"),
+            ("a month's first letter", 45296.0, "mmmmm", "J"),
+            (
+                "the short month beside a weekday",
+                45296.0,
+                "ddd, d mmm yyyy",
+                "Fri, 5 Jan 2024",
+            ),
+            (
+                "a month in the middle of a date",
+                45296.0,
+                "d mmmm yyyy",
+                "5 January 2024",
+            ),
+            ("a two-digit year", 45296.0, "yy", "24"),
+            ("a one-digit month and day", 45296.0, "m/d/yyyy", "1/5/2024"),
+            (
+                "the same day in its own separators",
+                45296.0,
+                "yyyy-mm-dd",
+                "2024-01-05",
+            ),
+            ("an am/pm marker", 45296.5, "h:mm AM/PM", "12:00 PM"),
+            ("a one-letter marker", 45296.25, "h:mm A/P", "6:00 A"),
+            (
+                "a literal between the units",
+                45296.0,
+                "\"on \"d mmmm",
+                "on 5 January",
+            ),
+        ] {
+            assert_eq!(
+                display(value, 164, Some(code), false).as_deref(),
                 Some(shown),
                 "{label}"
             );
@@ -2132,10 +2490,106 @@ mod tests {
     fn a_negative_date_serial_is_declined() {
         for (label, value, id) in [
             ("a negative serial", -1.0, 14_u32),
-            // The 1900 system's day 0 is the fake `1900-01-00`, which is no date.
-            ("the 1900 day zero", 0.0, 14),
+            ("a negative serial with a clock", -0.5, 22),
         ] {
             assert_eq!(by_id(value, id), None, "{label}");
+        }
+    }
+
+    /// A fraction section shows the whole part the section names and the closest fraction its
+    /// denominator placeholders hold — at most nine for `?` and ninety-nine for `??` — or the
+    /// denominator the section writes itself. A value with no fractional part leaves the fraction's
+    /// field blank, and a section finer than three denominator places is declined.
+    #[test]
+    fn a_fraction_section_shows_a_whole_part_and_the_closest_fraction() {
+        for (label, value, id, code, shown) in [
+            (
+                "a mixed fraction",
+                1.5,
+                164_u32,
+                Some("# ?/?"),
+                Some("1 1/2"),
+            ),
+            ("the builtin fraction", 1.5, 12, None, Some("1 1/2")),
+            (
+                "a fraction with no whole part",
+                0.5,
+                164,
+                Some("?/?"),
+                Some("1/2"),
+            ),
+            (
+                "an improper fraction names the value",
+                1.5,
+                164,
+                Some("?/?"),
+                Some("3/2"),
+            ),
+            (
+                "the closest fraction two places hold",
+                2.14159,
+                164,
+                Some("# ??/??"),
+                Some("2 14/99"),
+            ),
+            (
+                "a written denominator is kept",
+                1.5,
+                164,
+                Some("# ?/16"),
+                Some("1 8/16"),
+            ),
+            (
+                "a written denominator of an improper fraction",
+                1.5,
+                164,
+                Some("?/16"),
+                Some("24/16"),
+            ),
+            (
+                "a whole value leaves the field blank",
+                3.0,
+                164,
+                Some("# ?/?"),
+                Some("3"),
+            ),
+            (
+                "a fraction rounding to one carries into the whole",
+                1.999,
+                164,
+                Some("# ?/?"),
+                Some("2"),
+            ),
+            (
+                "a forced whole part prints its zero",
+                0.5,
+                164,
+                Some("0 ?/?"),
+                Some("0 1/2"),
+            ),
+            (
+                "a minus is the reader's",
+                -1.5,
+                164,
+                Some("# ?/?"),
+                Some("-1 1/2"),
+            ),
+            (
+                "a literal after the fraction",
+                1.5,
+                164,
+                Some("# ?/? \"in\""),
+                Some("1 1/2 in"),
+            ),
+            (
+                "a denominator finer than a cell shows",
+                1.5,
+                164,
+                Some("# ????/????"),
+                None,
+            ),
+        ] {
+            assert_eq!(display(value, id, code, false).as_deref(), shown, "{label}");
         }
     }
 

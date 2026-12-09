@@ -1508,6 +1508,8 @@ const XLSX_SHARED_TYPE: &str =
     "application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml";
 const XLSX_STYLES_TYPE: &str =
     "application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml";
+const XLSX_METADATA_TYPE: &str =
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheetMetadata+xml";
 const XLSX_COMMENTS_TYPE: &str =
     "application/vnd.openxmlformats-officedocument.spreadsheetml.comments+xml";
 const XLSX_THREADED_TYPE: &str = "application/vnd.ms-excel.threadedcomments+xml";
@@ -2100,11 +2102,11 @@ pub fn xlsx_self_closing() -> Vec<u8> {
 }
 
 /// The styles part a workbook with dates and an unreproducible format needs: one builtin date
-/// format and one fraction format this reader cannot show.
+/// format and one format this reader cannot show (a text placeholder).
 const XLSX_RICH_STYLES: &str = concat!(
     r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
     r#"<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">"#,
-    r##"<numFmts count="1"><numFmt numFmtId="164" formatCode="# ?/?"/></numFmts>"##,
+    r##"<numFmts count="1"><numFmt numFmtId="164" formatCode="0.00 @"/></numFmts>"##,
     r#"<fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>"#,
     r#"<fills count="1"><fill><patternFill patternType="none"/></fill></fills>"#,
     r#"<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>"#,
@@ -2570,6 +2572,1441 @@ pub fn xlsx_range_budget() -> Vec<u8> {
         &workbook_rels,
         &content_types,
         &[("xl/worksheets/sheet1.xml", sheet.as_bytes())],
+    )
+}
+
+// ── xlsx: the formula corpus ────────────────────────────────────────────────────────────────
+
+/// The styles part a formula workbook carries: the default format and one builtin date format, so
+/// a computed serial shows as the date it names. The part is stated the way the format requires —
+/// two fills and the `Normal` cell style — so a reader applies it rather than falling back to its
+/// own default.
+const XLSX_FORMULA_STYLES: &str = concat!(
+    r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+    r#"<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">"#,
+    r#"<fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>"#,
+    r#"<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>"#,
+    r#"<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>"#,
+    r#"<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>"#,
+    r#"<cellXfs count="2">"#,
+    r#"<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>"#,
+    r#"<xf numFmtId="14" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>"#,
+    r#"</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>"#,
+);
+
+/// A workbook of arithmetic, a volatile function, an error, text, a stale cache, a shared formula,
+/// a spill, a cross-sheet reference, a converging circular reference, a lookup and two defined
+/// names: the formula reading's whole surface in one sheet.
+#[must_use]
+pub fn xlsx_formulas() -> Vec<u8> {
+    let workbook = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+        r#"<workbookPr/>"#,
+        r#"<sheets>"#,
+        r#"<sheet name="Calc" sheetId="1" r:id="rId1"/>"#,
+        r#"<sheet name="Lookup" sheetId="2" r:id="rId2"/>"#,
+        r#"<sheet name="Volatile" sheetId="3" state="hidden" r:id="rId3"/>"#,
+        r#"</sheets>"#,
+        r#"<definedNames>"#,
+        r#"<definedName name="Rate">Calc!$A$1</definedName>"#,
+        r#"<definedName name="LocalRate" localSheetId="1">Lookup!$A$1</definedName>"#,
+        r#"</definedNames>"#,
+        r#"<calcPr iterate="1" iterateCount="100" iterateDelta="0.001"/>"#,
+        r#"</workbook>"#,
+    );
+    let calc = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">"#,
+        r#"<sheetData>"#,
+        r#"<row r="1">"#,
+        r#"<c r="A1"><v>1</v></c>"#,
+        r#"<c r="B1"><f>0.1+0.2</f></c>"#,
+        r#"<c r="C1"><f>A1+1</f></c>"#,
+        r#"<c r="D1"><f>A1+A2</f><v>99</v></c>"#,
+        r#"<c r="E1"><f t="shared" si="0" ref="E1:E3">A1*2</f></c>"#,
+        r#"<c r="G1"><f>SEQUENCE(3)</f></c>"#,
+        r#"<c r="H1"><f>SUM(A1:A3)</f></c>"#,
+        r#"<c r="I1"><f>H1*2</f></c>"#,
+        r#"<c r="J1"><f>Lookup!A1+1</f></c>"#,
+        r#"<c r="K1"><f>(K1+10)/2</f></c>"#,
+        // A defined name the workbook states, read as the reference it stands for.
+        r#"<c r="L1"><f>Rate*2</f></c>"#,
+        r#"</row>"#,
+        r#"<row r="2">"#,
+        r#"<c r="A2"><v>2</v></c>"#,
+        r#"<c r="B2"><f>1/0</f></c>"#,
+        r#"<c r="C2"><f>CONVERT(1,2,3)</f></c>"#,
+        r#"<c r="D2"><f>""</f></c>"#,
+        r#"<c r="E2"><f t="shared" si="0"/></c>"#,
+        r#"</row>"#,
+        r#"<row r="3">"#,
+        r#"<c r="A3"><f>SUM(A1:A2)</f></c>"#,
+        r#"<c r="B3"><f>"a"&amp;"b"</f></c>"#,
+        r#"<c r="C3"><f>NOSUCHFUNC(1)</f></c>"#,
+        r#"<c r="E3"><f t="shared" si="0"/></c>"#,
+        r#"</row>"#,
+        r#"<row r="4">"#,
+        r#"<c r="B4"><f>IF(A1=1,"yes","no")</f></c>"#,
+        r#"<c r="C4" s="1"><f>DATE(2024,2,29)</f></c>"#,
+        r#"</row>"#,
+        r#"<row r="5">"#,
+        r#"<c r="B5"><f>VLOOKUP(41,Lookup!A1:B1,2,FALSE)</f></c>"#,
+        r#"<c r="C5"><f>TEXT(C4,"yyyy-mm-dd")</f></c>"#,
+        r#"</row>"#,
+        // A number in the decade General shows as a whole fifteen-digit value, stated and computed:
+        // a display that trims a whole number's zeros prints `1` for the first and `1` for the second.
+        r#"<row r="6">"#,
+        r#"<c r="A6"><v>100000000000000</v></c>"#,
+        r#"<c r="B6"><f>A6*1</f></c>"#,
+        r#"</row>"#,
+        // An argument's own error is the answer: a key the lookup does not hold answers #N/A, and
+        // ROUND over it must state #N/A rather than #VALUE!.
+        r#"<row r="7">"#,
+        r#"<c r="A7"><f>ROUND(VLOOKUP(99,Lookup!A1:B1,2,FALSE),2)</f></c>"#,
+        r#"</row>"#,
+        // Excel stores the functions it added after the format's first edition behind `_xlfn.`
+        // prefixes, and the implicit-intersection `@` and the spill `#` as calls of their own: a
+        // workbook Excel wrote spells them this way, so these are the spellings a reading meets.
+        r#"<row r="8">"#,
+        r#"<c r="A8"><f>_xlfn._xlws.FILTER(Calc!A1:A3,Calc!A1:A3&gt;1)</f></c>"#,
+        r#"<c r="B8"><f>_xlfn.SINGLE(Calc!A1)</f></c>"#,
+        r#"<c r="C8"><f>SUM(_xlfn.ANCHORARRAY(G1))</f></c>"#,
+        r#"<c r="D8"><f>_xlfn.TEXTJOIN("-",TRUE,Calc!A1:A3)</f></c>"#,
+        r#"</row>"#,
+        r#"</sheetData>"#,
+        r#"</worksheet>"#,
+    );
+    let lookup = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">"#,
+        r#"<sheetData><row r="1"><c r="A1"><v>41</v></c><c r="B1"><v>42</v></c></row></sheetData>"#,
+        r#"</worksheet>"#,
+    );
+    let volatile = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">"#,
+        r#"<sheetData><row r="1"><c r="A1"><f>TODAY()</f></c></row></sheetData>"#,
+        r#"</worksheet>"#,
+    );
+    let workbook_rels = xlsx_rels(&[
+        ("rId1", "worksheet", "worksheets/sheet1.xml"),
+        ("rId2", "worksheet", "worksheets/sheet2.xml"),
+        ("rId3", "worksheet", "worksheets/sheet3.xml"),
+        ("rId4", "styles", "styles.xml"),
+    ]);
+    let content_types = xlsx_content_types(&[
+        ("/xl/worksheets/sheet1.xml", XLSX_WORKSHEET_TYPE),
+        ("/xl/worksheets/sheet2.xml", XLSX_WORKSHEET_TYPE),
+        ("/xl/worksheets/sheet3.xml", XLSX_WORKSHEET_TYPE),
+        ("/xl/styles.xml", XLSX_STYLES_TYPE),
+    ]);
+    xlsx_package_around(
+        workbook,
+        &workbook_rels,
+        &content_types,
+        &[
+            ("xl/worksheets/sheet1.xml", calc.as_bytes()),
+            ("xl/worksheets/sheet2.xml", lookup.as_bytes()),
+            ("xl/worksheets/sheet3.xml", volatile.as_bytes()),
+            ("xl/styles.xml", XLSX_FORMULA_STYLES.as_bytes()),
+        ],
+    )
+}
+
+/// A workbook counting its dates from 1904, so a date's serial and the year, month and day read
+/// back from it are the 1904 system's.
+#[must_use]
+pub fn xlsx_formulas_dates() -> Vec<u8> {
+    let workbook = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+        r#"<workbookPr date1904="1"/>"#,
+        r#"<sheets><sheet name="Dates" sheetId="1" r:id="rId1"/></sheets>"#,
+        r#"</workbook>"#,
+    );
+    let sheet = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">"#,
+        r#"<sheetData><row r="1">"#,
+        r#"<c r="A1" s="1"><f>DATE(2024,1,1)</f></c>"#,
+        r#"<c r="B1"><f>YEAR(A1)&amp;"-"&amp;MONTH(A1)&amp;"-"&amp;DAY(A1)</f></c>"#,
+        r#"<c r="C1" s="1"><f>DATE(1904,1,1)</f></c>"#,
+        r#"</row></sheetData></worksheet>"#,
+    );
+    let workbook_rels = xlsx_rels(&[
+        ("rId1", "worksheet", "worksheets/sheet1.xml"),
+        ("rId2", "styles", "styles.xml"),
+    ]);
+    let content_types = xlsx_content_types(&[
+        ("/xl/worksheets/sheet1.xml", XLSX_WORKSHEET_TYPE),
+        ("/xl/styles.xml", XLSX_STYLES_TYPE),
+    ]);
+    xlsx_package_around(
+        workbook,
+        &workbook_rels,
+        &content_types,
+        &[
+            ("xl/worksheets/sheet1.xml", sheet.as_bytes()),
+            ("xl/styles.xml", XLSX_FORMULA_STYLES.as_bytes()),
+        ],
+    )
+}
+
+/// A macro-enabled workbook: an unknown function is a macro function, a function the format
+/// defines but the engine lacks is named as that function, and a formula on an XLM macro sheet is
+/// named as one.
+#[must_use]
+pub fn xlsx_formulas_macro() -> Vec<u8> {
+    let workbook = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+        r#"<sheets>"#,
+        r#"<sheet name="Calc" sheetId="1" r:id="rId1"/>"#,
+        r#"<sheet name="Macro" sheetId="2" r:id="rId2"/>"#,
+        r#"</sheets></workbook>"#,
+    );
+    let calc = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">"#,
+        r#"<sheetData><row r="1">"#,
+        r#"<c r="A1"><f>MyUDF(1)</f></c>"#,
+        r#"<c r="A2"><f>CONVERT(1,2,3)</f></c>"#,
+        r#"</row></sheetData></worksheet>"#,
+    );
+    let macrosheet = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">"#,
+        r#"<sheetData><row r="1"><c r="A1"><f>1+1</f></c></row></sheetData>"#,
+        r#"</worksheet>"#,
+    );
+    let workbook_rels = xlsx_rels(&[
+        ("rId1", "worksheet", "worksheets/sheet1.xml"),
+        ("rId2", "xlMacrosheet", "macrosheets/sheet1.xml"),
+        ("rId3", "styles", "styles.xml"),
+    ]);
+    let content_types = xlsx_content_types(&[
+        ("/xl/worksheets/sheet1.xml", XLSX_WORKSHEET_TYPE),
+        (
+            "/xl/macrosheets/sheet1.xml",
+            "application/vnd.ms-excel.macrosheet+xml",
+        ),
+        ("/xl/styles.xml", XLSX_STYLES_TYPE),
+        ("/xl/vbaProject.bin", "application/vnd.ms-office.vbaProject"),
+    ])
+    .replace(
+        XLSX_MAIN_TYPE,
+        "application/vnd.ms-excel.sheet.macroEnabled.main+xml",
+    );
+    xlsx_package_around(
+        workbook,
+        &workbook_rels,
+        &content_types,
+        &[
+            ("xl/worksheets/sheet1.xml", calc.as_bytes()),
+            ("xl/macrosheets/sheet1.xml", macrosheet.as_bytes()),
+            ("xl/styles.xml", XLSX_FORMULA_STYLES.as_bytes()),
+            ("xl/vbaProject.bin", &[0x00, 0x01, 0x02, 0x03, 0xff]),
+        ],
+    )
+}
+
+/// A workbook whose formula reads another workbook: the package states the external link and its
+/// relationship, and the formula names the other book's sheet.
+#[must_use]
+pub fn xlsx_formulas_external() -> Vec<u8> {
+    let workbook = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+        r#"<sheets><sheet name="Calc" sheetId="1" r:id="rId1"/></sheets></workbook>"#,
+    );
+    let sheet = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">"#,
+        r#"<sheetData><row r="1"><c r="A1"><f>[Book1.xlsx]Sheet1!A1</f></c></row></sheetData>"#,
+        r#"</worksheet>"#,
+    );
+    let external = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<externalLink xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+        r#"<externalBook r:id="rId1"><sheetNames><sheetName val="Sheet1"/></sheetNames></externalBook>"#,
+        r#"</externalLink>"#,
+    );
+    let external_rels = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
+        r#"<Relationship Id="rId1" "#,
+        r#"Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/externalLinkPath" "#,
+        r#"Target="Book1.xlsx" TargetMode="External"/>"#,
+        r#"</Relationships>"#,
+    );
+    let workbook_rels = xlsx_rels(&[
+        ("rId1", "worksheet", "worksheets/sheet1.xml"),
+        ("rId2", "externalLink", "externalLinks/externalLink1.xml"),
+        ("rId3", "styles", "styles.xml"),
+    ]);
+    let content_types = xlsx_content_types(&[
+        ("/xl/worksheets/sheet1.xml", XLSX_WORKSHEET_TYPE),
+        (
+            "/xl/externalLinks/externalLink1.xml",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.externalLink+xml",
+        ),
+        ("/xl/styles.xml", XLSX_STYLES_TYPE),
+    ]);
+    xlsx_package_around(
+        workbook,
+        &workbook_rels,
+        &content_types,
+        &[
+            ("xl/worksheets/sheet1.xml", sheet.as_bytes()),
+            ("xl/externalLinks/externalLink1.xml", external.as_bytes()),
+            (
+                "xl/externalLinks/_rels/externalLink1.xml.rels",
+                external_rels.as_bytes(),
+            ),
+            ("xl/styles.xml", XLSX_FORMULA_STYLES.as_bytes()),
+        ],
+    )
+}
+
+/// A workbook whose visible sheet reads a hidden one, and whose second formula is a circular
+/// reference in a workbook that does not iterate.
+#[must_use]
+pub fn xlsx_formulas_hidden() -> Vec<u8> {
+    let workbook = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+        r#"<sheets>"#,
+        r#"<sheet name="Visible" sheetId="1" r:id="rId1"/>"#,
+        r#"<sheet name="Lookup" sheetId="2" state="hidden" r:id="rId2"/>"#,
+        r#"</sheets></workbook>"#,
+    );
+    let visible = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">"#,
+        r#"<sheetData><row r="1">"#,
+        r#"<c r="A1"><f>Lookup!A1+1</f></c>"#,
+        r#"<c r="B1"><f>B1+1</f></c>"#,
+        r#"</row></sheetData></worksheet>"#,
+    );
+    let lookup = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">"#,
+        r#"<sheetData><row r="1"><c r="A1"><v>41</v></c></row></sheetData>"#,
+        r#"</worksheet>"#,
+    );
+    let workbook_rels = xlsx_rels(&[
+        ("rId1", "worksheet", "worksheets/sheet1.xml"),
+        ("rId2", "worksheet", "worksheets/sheet2.xml"),
+        ("rId3", "styles", "styles.xml"),
+    ]);
+    let content_types = xlsx_content_types(&[
+        ("/xl/worksheets/sheet1.xml", XLSX_WORKSHEET_TYPE),
+        ("/xl/worksheets/sheet2.xml", XLSX_WORKSHEET_TYPE),
+        ("/xl/styles.xml", XLSX_STYLES_TYPE),
+    ]);
+    xlsx_package_around(
+        workbook,
+        &workbook_rels,
+        &content_types,
+        &[
+            ("xl/worksheets/sheet1.xml", visible.as_bytes()),
+            ("xl/worksheets/sheet2.xml", lookup.as_bytes()),
+            ("xl/styles.xml", XLSX_FORMULA_STYLES.as_bytes()),
+        ],
+    )
+}
+
+/// The formula a workbook states to nest past the parser's own depth bound: a chain of brackets
+/// around `1`, which is what a generated formula of that shape looks like. The reading states the
+/// whole of it, so a test can assert the line it prints rather than a prefix of it.
+fn nested_formula() -> String {
+    format!("{}1{}", "(".repeat(65), ")".repeat(65))
+}
+
+/// A workbook of a what-if data table, a legacy array formula, a spill with and without room, every
+/// error a formula can compute, the reasons a formula is uncomputed, and — on the hidden sheet, so
+/// no page shows a value that moves — the clock and a random function.
+#[must_use]
+pub fn xlsx_formulas_tables() -> Vec<u8> {
+    let workbook = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+        r#"<sheets>"#,
+        r#"<sheet name="Table" sheetId="1" r:id="rId1"/>"#,
+        r#"<sheet name="Array" sheetId="2" r:id="rId2"/>"#,
+        r#"<sheet name="Spill" sheetId="3" r:id="rId3"/>"#,
+        r#"<sheet name="Errors" sheetId="4" r:id="rId4"/>"#,
+        r#"<sheet name="Volatile" sheetId="5" state="hidden" r:id="rId5"/>"#,
+        r#"<sheet name="Records" sheetId="6" r:id="rId7"/>"#,
+        r#"</sheets>"#,
+        r#"<calcPr iterate="1" iterateCount="10" iterateDelta="0.001"/>"#,
+        r#"</workbook>"#,
+    );
+    let table = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">"#,
+        r#"<sheetData>"#,
+        r#"<row r="1"><c r="A1"><v>1</v></c><c r="B1"><f>A1*10</f></c></row>"#,
+        r#"<row r="2"><c r="A2"><v>2</v></c>"#,
+        r#"<c r="B2"><f t="dataTable" ref="B2:B4" dt2D="0" dtr="0" r1="A1"/><v>20</v></c></row>"#,
+        r#"<row r="3"><c r="A3"><v>3</v></c>"#,
+        r#"<c r="B3"><f t="dataTable" ref="B2:B4" dt2D="0" dtr="0" r1="A1"/><v>30</v></c></row>"#,
+        r#"<row r="4"><c r="A4"><v>4</v></c>"#,
+        r#"<c r="B4"><f t="dataTable" ref="B2:B4" dt2D="0" dtr="0" r1="A1"/><v>40</v></c></row>"#,
+        r#"</sheetData></worksheet>"#,
+    );
+    // A table's own sheet, kept apart from the what-if one: a structured reference and a what-if
+    // data table are two different things the format calls a table, and a sheet that states both
+    // is a shape neither writer produces.
+    let records = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+        r#"<sheetData>"#,
+        r#"<row r="1"><c r="A1" t="str"><v>Alpha</v></c><c r="B1" t="str"><v>Value</v></c>"#,
+        r#"<c r="D1"><f>SUM(Table1)</f></c></row>"#,
+        r#"<row r="2"><c r="A2"><v>1</v></c><c r="B2"><v>10</v></c>"#,
+        r#"<c r="D2"><f>ROWS(Table1)</f></c></row>"#,
+        r#"<row r="3"><c r="A3"><v>2</v></c><c r="B3"><v>20</v></c>"#,
+        r#"<c r="D3"><f>SUM(Table1[#Data])</f></c></row>"#,
+        r#"<row r="4"><c r="A4"><v>3</v></c><c r="B4"><v>30</v></c>"#,
+        r#"<c r="D4"><f>COUNT(Table1[#Data])</f></c></row>"#,
+        // A structured reference with no column names the whole data body, and `[#All]` the header
+        // row too — which `SUM` ignores, since a header is text.
+        r#"<row r="5"><c r="D5"><f>SUM(Table1[Value])</f></c></row>"#,
+        r#"<row r="6"><c r="D6"><f>SUM(Table1[#All])</f></c></row>"#,
+        r#"</sheetData>"#,
+        r#"<tableParts count="1"><tablePart r:id="rId1"/></tableParts>"#,
+        r#"</worksheet>"#,
+    );
+    let array = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">"#,
+        r#"<sheetData>"#,
+        r#"<row r="1"><c r="A1"><v>1</v></c>"#,
+        r#"<c r="B1"><f t="array" ref="B1:B3">A1:A3*2</f><v>2</v></c></row>"#,
+        r#"<row r="2"><c r="A2"><v>2</v></c></row>"#,
+        r#"<row r="3"><c r="A3"><v>3</v></c></row>"#,
+        r#"</sheetData></worksheet>"#,
+    );
+    let spill = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">"#,
+        r#"<sheetData>"#,
+        r#"<row r="1"><c r="A1"><f>SEQUENCE(3)</f></c><c r="C1"><f>SEQUENCE(3)</f></c>"#,
+        // A cell that reads the blocked anchor, a total over one and the spill operator over one
+        // all answer `#SPILL!`, because the anchor they read could not be placed.
+        r#"<c r="D1"><f>C1</f></c><c r="F1"><f>SUM(C1)</f></c><c r="G1"><f>C1#</f></c>"#,
+        // An array wider than the sheet has columns: Excel answers `#SPILL!`, because the result
+        // cannot be placed, and a page must draw that rather than cells past column XFD.
+        r#"<c r="E1"><f>SEQUENCE(1,20000)</f></c></row>"#,
+        r#"<row r="2"><c r="C2"><v>99</v></c></row>"#,
+        r#"</sheetData></worksheet>"#,
+    );
+    // A formula nested past the parser's own bound: the reason is the depth bound, not a syntax
+    // error, and a chain of brackets is what a generated formula of that shape looks like.
+    let nested = nested_formula();
+    let errors = format!(
+        concat!(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+            r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">"#,
+            r#"<sheetData>"#,
+            r#"<row r="1"><c r="A1"><f>1/0</f></c><c r="B1"><f>CONVERT(1,2,3)</f><v>7</v></c></row>"#,
+            r#"<row r="2"><c r="A2"><f>NA()</f></c></row>"#,
+            r#"<row r="3"><c r="A3"><f>"a"+1</f></c></row>"#,
+            r#"<row r="4"><c r="A4"><f>#REF!</f></c></row>"#,
+            r#"<row r="5"><c r="A5"><f>SQRT(-1)</f></c></row>"#,
+            r#"<row r="6"><c r="A6"><f>NOSUCH()</f></c></row>"#,
+            r#"<row r="7"><c r="A7" t="e"><f>FIELD()</f><v>#FIELD!</v></c></row>"#,
+            r#"<row r="8"><c r="A8" t="e"><f>1+1</f><v>#CALC!</v></c></row>"#,
+            r#"<row r="9"><c r="A9"><f>1+</f></c></row>"#,
+            r#"<row r="10"><c r="A10"><f>NOSUCHTABLE[Column]</f></c></row>"#,
+            r#"<row r="11"><c r="A11"><f>SEQUENCE(2000000)</f></c></row>"#,
+            r#"<row r="12"><c r="A12"><f>A12+1</f></c></row>"#,
+            r#"<row r="13"><c r="A13"><f>{nested}</f></c></row>"#,
+            r#"</sheetData></worksheet>"#,
+        ),
+        nested = nested,
+    );
+    let volatile = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">"#,
+        r#"<sheetData><row r="1">"#,
+        r#"<c r="A1"><f>TODAY()</f><v>45000</v></c>"#,
+        r#"<c r="B1"><f>RAND()</f></c>"#,
+        r#"</row></sheetData></worksheet>"#,
+    );
+    let workbook_rels = xlsx_rels(&[
+        ("rId1", "worksheet", "worksheets/sheet1.xml"),
+        ("rId2", "worksheet", "worksheets/sheet2.xml"),
+        ("rId3", "worksheet", "worksheets/sheet3.xml"),
+        ("rId4", "worksheet", "worksheets/sheet4.xml"),
+        ("rId5", "worksheet", "worksheets/sheet5.xml"),
+        ("rId6", "styles", "styles.xml"),
+        ("rId7", "worksheet", "worksheets/sheet6.xml"),
+    ]);
+    let content_types = xlsx_content_types(&[
+        ("/xl/worksheets/sheet1.xml", XLSX_WORKSHEET_TYPE),
+        ("/xl/worksheets/sheet2.xml", XLSX_WORKSHEET_TYPE),
+        ("/xl/worksheets/sheet3.xml", XLSX_WORKSHEET_TYPE),
+        ("/xl/worksheets/sheet4.xml", XLSX_WORKSHEET_TYPE),
+        ("/xl/worksheets/sheet5.xml", XLSX_WORKSHEET_TYPE),
+        ("/xl/worksheets/sheet6.xml", XLSX_WORKSHEET_TYPE),
+        ("/xl/styles.xml", XLSX_STYLES_TYPE),
+        (
+            "/xl/tables/table1.xml",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml",
+        ),
+    ]);
+    // The table the `Records` sheet's structured references name: headers in row 1 and three data
+    // rows, which is what `Table1`, `Table1[Value]` and `Table1[#Data]` all resolve against.
+    let table_part = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<table xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
+        r#"id="1" name="Table1" displayName="Table1" ref="A1:B4">"#,
+        r#"<autoFilter ref="A1:B4"/>"#,
+        r#"<tableColumns count="2">"#,
+        r#"<tableColumn id="1" name="Alpha"/><tableColumn id="2" name="Value"/>"#,
+        r#"</tableColumns></table>"#,
+    );
+    let table_rels = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
+        r#"<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/table" Target="../tables/table1.xml"/>"#,
+        r#"</Relationships>"#,
+    );
+    xlsx_package_around(
+        workbook,
+        &workbook_rels,
+        &content_types,
+        &[
+            ("xl/worksheets/sheet1.xml", table.as_bytes()),
+            ("xl/worksheets/sheet2.xml", array.as_bytes()),
+            ("xl/worksheets/sheet3.xml", spill.as_bytes()),
+            ("xl/worksheets/sheet4.xml", errors.as_bytes()),
+            ("xl/worksheets/sheet5.xml", volatile.as_bytes()),
+            ("xl/worksheets/sheet6.xml", records.as_bytes()),
+            ("xl/worksheets/_rels/sheet6.xml.rels", table_rels.as_bytes()),
+            ("xl/tables/table1.xml", table_part.as_bytes()),
+            ("xl/styles.xml", XLSX_FORMULA_STYLES.as_bytes()),
+        ],
+    )
+}
+
+/// A workbook whose visible sheet reads the clock and a random source, generated here because no
+/// operation writes a volatile function.
+///
+/// Two sheets. `Values`, the visible one, holds what does not move: a number, a formula over it, and
+/// a stale cached value the reference must recompute — `F1` states `D1+1` with 99 cached, so a
+/// record that holds 3 for it shows the profile's recalculation was in force. `Volatile`, hidden,
+/// holds the five volatile functions — `RAND`, `NOW`, `TODAY`, `RANDBETWEEN` and `RANDARRAY`: a
+/// hidden sheet is exported to `xlsx` and printed by no page, so
+/// the values are recorded while no page shows them, and a page whose text changed every run would
+/// otherwise make the record unreproducible. The corpus document names those cells, which is
+/// what makes the record hold a marker for each instead of the value one run happened to compute.
+#[must_use]
+pub fn xlsx_formulas_volatile() -> Vec<u8> {
+    const DECLARATION: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>";
+    const MAIN: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+    const RELATIONSHIPS: &str =
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+    let content_types = format!(
+        concat!(
+            r#"{DECLARATION}"#,
+            r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">"#,
+            r#"<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>"#,
+            r#"<Default Extension="xml" ContentType="application/xml"/>"#,
+            r#"<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>"#,
+            r#"<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>"#,
+            r#"<Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>"#,
+            r#"<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>"#,
+            r#"</Types>"#,
+        ),
+        DECLARATION = DECLARATION,
+    );
+    let package_relationships = format!(
+        concat!(
+            r#"{DECLARATION}"#,
+            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
+            r#"<Relationship Id="rId1" Type="{RELATIONSHIPS}/officeDocument" Target="xl/workbook.xml"/>"#,
+            r#"</Relationships>"#,
+        ),
+        DECLARATION = DECLARATION,
+        RELATIONSHIPS = RELATIONSHIPS,
+    );
+    let workbook = format!(
+        concat!(
+            r#"{DECLARATION}"#,
+            r#"<workbook xmlns="{MAIN}" xmlns:r="{RELATIONSHIPS}">"#,
+            r#"<sheets>"#,
+            r#"<sheet name="Values" sheetId="1" r:id="rId1"/>"#,
+            r#"<sheet name="Volatile" sheetId="2" state="hidden" r:id="rId2"/>"#,
+            r#"</sheets></workbook>"#,
+        ),
+        DECLARATION = DECLARATION,
+        MAIN = MAIN,
+        RELATIONSHIPS = RELATIONSHIPS,
+    );
+    let workbook_relationships = format!(
+        concat!(
+            r#"{DECLARATION}"#,
+            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
+            r#"<Relationship Id="rId1" Type="{RELATIONSHIPS}/worksheet" Target="worksheets/sheet1.xml"/>"#,
+            r#"<Relationship Id="rId2" Type="{RELATIONSHIPS}/worksheet" Target="worksheets/sheet2.xml"/>"#,
+            r#"<Relationship Id="rId3" Type="{RELATIONSHIPS}/styles" Target="styles.xml"/>"#,
+            r#"</Relationships>"#,
+        ),
+        DECLARATION = DECLARATION,
+        RELATIONSHIPS = RELATIONSHIPS,
+    );
+    let values = format!(
+        concat!(
+            r#"{DECLARATION}"#,
+            r#"<worksheet xmlns="{MAIN}"><sheetData><row r="1">"#,
+            r#"<c r="D1"><v>2</v></c>"#,
+            r#"<c r="E1"><f>D1*3</f></c>"#,
+            r#"<c r="F1"><f>D1+1</f><v>99</v></c>"#,
+            r#"</row></sheetData></worksheet>"#,
+        ),
+        DECLARATION = DECLARATION,
+        MAIN = MAIN,
+    );
+    let volatile = format!(
+        concat!(
+            r#"{DECLARATION}"#,
+            r#"<worksheet xmlns="{MAIN}"><sheetData><row r="1">"#,
+            r#"<c r="A1"><f>RAND()</f></c>"#,
+            r#"<c r="B1"><f>NOW()</f></c>"#,
+            r#"<c r="C1"><f>TODAY()</f></c>"#,
+            r#"<c r="D1"><f>RANDBETWEEN(1,10)</f></c>"#,
+            r#"<c r="E1"><f>RANDARRAY(2)</f></c>"#,
+            r#"</row></sheetData></worksheet>"#,
+        ),
+        DECLARATION = DECLARATION,
+        MAIN = MAIN,
+    );
+    let styles = format!(
+        concat!(
+            r#"{DECLARATION}"#,
+            r#"<styleSheet xmlns="{MAIN}">"#,
+            r#"<fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>"#,
+            r#"<fills count="1"><fill><patternFill patternType="none"/></fill></fills>"#,
+            r#"<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>"#,
+            r#"<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>"#,
+            r#"<cellXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/></cellXfs>"#,
+            r#"</styleSheet>"#,
+        ),
+        DECLARATION = DECLARATION,
+        MAIN = MAIN,
+    );
+    let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let options = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated);
+    for (name, bytes) in [
+        ("[Content_Types].xml", content_types.as_bytes()),
+        ("_rels/.rels", package_relationships.as_bytes()),
+        ("xl/workbook.xml", workbook.as_bytes()),
+        (
+            "xl/_rels/workbook.xml.rels",
+            workbook_relationships.as_bytes(),
+        ),
+        ("xl/worksheets/sheet1.xml", values.as_bytes()),
+        ("xl/worksheets/sheet2.xml", volatile.as_bytes()),
+        ("xl/styles.xml", styles.as_bytes()),
+    ] {
+        writer
+            .start_file(name, options)
+            .expect("a part name is one a ZIP writer accepts");
+        writer
+            .write_all(bytes)
+            .expect("a part's bytes fit the archive being built");
+    }
+    writer
+        .finish()
+        .expect("a ZIP writer closes the archive it built")
+        .into_inner()
+}
+
+/// The cell metadata part the array workbooks carry: one record, of the dynamic-array type, which is
+/// the mark that makes an array formula a dynamic one rather than a legacy one.
+const XLSX_DERIVED_METADATA: &str = concat!(
+    r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+    r#"<metadata xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
+    r#"xmlns:xlrd="http://schemas.microsoft.com/office/spreadsheetml/2017/dynamicarray">"#,
+    r#"<metadataTypes count="1"><metadataType name="XLDAPR" minSupportedVersion="120000" copy="1" pasteAll="1" pasteValues="1" merge="1" splitFirst="1" rowColShift="1" clearFormats="1" clearComments="1" assign="1" coerce="1" cellMeta="1"/></metadataTypes>"#,
+    r#"<futureMetadata name="XLDAPR" count="1"><bk><extLst>"#,
+    r#"<ext uri="{bdbb8cdc-fa1e-496e-a857-3c3f30c029c3}"><xlrd:dynamicArrayProperties fDynamic="1" fCollapsed="0"/></ext>"#,
+    r#"</extLst></bk></futureMetadata>"#,
+    r#"<cellMetadata count="1"><bk><rc t="1" v="0"/></bk></cellMetadata>"#,
+    r#"</metadata>"#,
+);
+
+/// The styles part [`xlsx_formulas_derived`] carries: the default format and one the reader
+/// declines, a text placeholder a numeric value has no display under.
+const XLSX_DERIVED_STYLES: &str = concat!(
+    r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+    r#"<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">"#,
+    r#"<numFmts count="1"><numFmt numFmtId="164" formatCode="0.00 @"/></numFmts>"#,
+    r#"<fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts>"#,
+    r#"<fills count="1"><fill><patternFill patternType="none"/></fill></fills>"#,
+    r#"<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>"#,
+    r#"<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>"#,
+    r#"<cellXfs count="2">"#,
+    r#"<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>"#,
+    r#"<xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>"#,
+    r#"</cellXfs></styleSheet>"#,
+);
+
+/// A workbook whose values are the ones the engine derives rather than the ones the file states.
+///
+/// `B1` is a legacy array formula entered over `B1:B3` — the shape Excel writes: the anchor states
+/// the formula and its rectangle, and the cells of the rectangle state only a value, stale here —
+/// they say 40 and 60 where the array computes 4 and 6. A formula that reads a cell of the array
+/// reads the computed value, so `C1` is `SUM(B1:B3)` = 12 and each cell's line names the value the
+/// file states beside it.
+///
+/// `D1` is a computed number in a cell whose number format this reader declines — a text
+/// placeholder — so its line carries the computed-stored mark rather than a display the file never
+/// stated.
+///
+/// `E1` is a formula whose stored text is the empty string: the file does state a value, and the
+/// line names the nothing it states rather than claiming the cell is computed.
+///
+/// `G1` and `H1` are dynamic arrays — the cell metadata record marks the kind — whose `ref` covers
+/// more cells than the result fills: `G1` spills two cells into a five-cell declaration, and `H1`
+/// computes one cell under a three-cell one, so both lines name the range the file declares.
+///
+/// `I1`, `K1`, `L1`, `M1`, `N1`, `O1` and `Q1` are legacy array formulas whose answer fills the
+/// whole rectangle they were entered over: a multi-cell result, and a number, a one-cell array, a
+/// text and an error that each repeat across it. `O1`'s result is shorter than its rectangle, so the
+/// surplus cell carries `#N/A` — which `P1` reads — and `Q1`'s is a two-by-two block that fills its
+/// rectangle element by element.
+///
+/// `J1` is a dynamic array whose `ref` is narrower than its result, and `S1` a dynamic array whose
+/// formula answers an error: it fills nothing, so its declaration stands and the cell below it keeps
+/// the value the file states, marked as the file's. `T1`'s result is larger than its rectangle, so
+/// it is truncated to it.
+#[must_use]
+pub fn xlsx_formulas_derived() -> Vec<u8> {
+    let workbook = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+        r#"<sheets><sheet name="Array" sheetId="1" r:id="rId1"/></sheets></workbook>"#,
+    );
+    let sheet = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">"#,
+        r#"<sheetData>"#,
+        r#"<row r="1">"#,
+        r#"<c r="A1"><v>1</v></c>"#,
+        r#"<c r="B1"><f t="array" ref="B1:B3">A1:A3*2</f><v>2</v></c>"#,
+        r#"<c r="C1"><f>SUM(B1:B3)</f></c>"#,
+        r#"<c r="D1" s="1"><f>SUM(A1:A3)</f></c>"#,
+        r#"<c r="E1" t="str"><f>B1&amp;"x"</f><v></v></c>"#,
+        // A dynamic array whose `ref` is wider than the result it computes: the range the engine
+        // fills is the result's own, the file's own declaration is named beside it, and a cell the
+        // declaration covers beyond the result keeps the value the file states.
+        r#"<c r="G1" cm="1"><f t="array" ref="G1:G5">{1;2}</f></c>"#,
+        // A single-cell dynamic array whose `ref` is wider than the one cell it fills.
+        r#"<c r="H1" cm="1"><f t="array" ref="H1:H3">SUM(A1:A3)</f></c>"#,
+        // A legacy array formula entered over two cells: the anchor states the rectangle, the cell
+        // below states the value it last held, and the engine fills both.
+        r#"<c r="I1"><f t="array" ref="I1:I2">A1:A2*2+1</f></c>"#,
+        // A dynamic array whose `ref` is narrower than the result it computes: the engine fills the
+        // cells its result reaches, and the file's narrower claim is named beside them.
+        r#"<c r="J1" cm="1"><f t="array" ref="J1">SEQUENCE(3)</f></c>"#,
+        // A legacy array formula whose one answer repeats across the rectangle it was entered over:
+        // a number, a one-cell array, a text and an error, each in every cell of its own range.
+        r#"<c r="K1"><f t="array" ref="K1:K2">SUM(A1:A3)</f></c>"#,
+        r#"<c r="L1"><f t="array" ref="L1:L2">{6}</f></c>"#,
+        r#"<c r="M1"><f t="array" ref="M1:M2">A1&amp;"x"</f></c>"#,
+        r#"<c r="N1"><f t="array" ref="N1:N2">1/0</f></c>"#,
+        // A legacy array whose result is shorter than the rectangle it was entered over: the
+        // surplus cell carries `#N/A`, which `P1` reads.
+        r#"<c r="O1"><f t="array" ref="O1:O3">{7;8}</f></c>"#,
+        r#"<c r="P1"><f>O3+1</f></c>"#,
+        // A legacy array whose result is larger than the rectangle it was entered over: it is
+        // truncated to the rectangle, so the second element fills the cell below, whose stale value
+        // the reading names beside it.
+        r#"<c r="T1"><f t="array" ref="T1:T2">{1;2;3}</f></c>"#,
+        // A legacy array entered over a block: each cell of the rectangle holds its own element.
+        r#"<c r="Q1"><f t="array" ref="Q1:R2">{1,2;3,4}</f></c>"#,
+        // A dynamic array whose formula answers an error fills nothing: the declaration stands, and
+        // the cell below it keeps the value the file states.
+        r#"<c r="S1" cm="1"><f t="array" ref="S1:S2">FILTER(A1:A3,A1:A3&gt;9)</f></c>"#,
+        r#"</row>"#,
+        r#"<row r="2"><c r="A2"><v>2</v></c><c r="B2"><v>40</v></c>"#,
+        r#"<c r="I2"><v>0</v></c>"#,
+        r#"<c r="K2"><v>0</v></c>"#,
+        r#"<c r="L2"><v>0</v></c>"#,
+        r#"<c r="M2" t="str"><v></v></c>"#,
+        r#"<c r="N2"><v>0</v></c>"#,
+        r#"<c r="O2"><v>0</v></c>"#,
+        r#"<c r="Q2"><v>0</v></c>"#,
+        r#"<c r="R2"><v>0</v></c>"#,
+        r#"<c r="S2"><v>0</v></c>"#,
+        r#"<c r="T2"><v>0</v></c></row>"#,
+        r#"<row r="3"><c r="A3"><v>3</v></c><c r="B3"><v>60</v></c><c r="G3"><v>77</v></c>"#,
+        r#"<c r="O3"><v>0</v></c></row>"#,
+        r#"</sheetData></worksheet>"#,
+    );
+    let workbook_rels = xlsx_rels(&[
+        ("rId1", "worksheet", "worksheets/sheet1.xml"),
+        ("rId2", "styles", "styles.xml"),
+        ("rId3", "sheetMetadata", "metadata.xml"),
+    ]);
+    let content_types = xlsx_content_types(&[
+        ("/xl/worksheets/sheet1.xml", XLSX_WORKSHEET_TYPE),
+        ("/xl/styles.xml", XLSX_STYLES_TYPE),
+        ("/xl/metadata.xml", XLSX_METADATA_TYPE),
+    ]);
+    xlsx_package_around(
+        workbook,
+        &workbook_rels,
+        &content_types,
+        &[
+            ("xl/worksheets/sheet1.xml", sheet.as_bytes()),
+            ("xl/styles.xml", XLSX_DERIVED_STYLES.as_bytes()),
+            ("xl/metadata.xml", XLSX_DERIVED_METADATA.as_bytes()),
+        ],
+    )
+}
+
+/// A one-sheet workbook whose only formula anchors a dynamic array that answers an error: the array
+/// fills nothing, so its declaration stands and the cell below keeps the value the file states —
+/// what a page draws where the engine has no value of its own.
+#[must_use]
+pub fn xlsx_errored_dynamic_array() -> Vec<u8> {
+    let workbook = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+        r#"<sheets><sheet name="Data" sheetId="1" r:id="rId1"/></sheets></workbook>"#,
+    );
+    let sheet = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>"#,
+        r#"<row r="1"><c r="A1" cm="1"><f t="array" ref="A1:A2">FILTER(B1:B3,B1:B3&gt;9)</f></c></row>"#,
+        r#"<row r="2"><c r="A2"><v>0</v></c></row>"#,
+        r#"</sheetData></worksheet>"#,
+    );
+    let workbook_rels = xlsx_rels(&[
+        ("rId1", "worksheet", "worksheets/sheet1.xml"),
+        ("rId2", "sheetMetadata", "metadata.xml"),
+    ]);
+    let content_types = xlsx_content_types(&[
+        ("/xl/worksheets/sheet1.xml", XLSX_WORKSHEET_TYPE),
+        ("/xl/metadata.xml", XLSX_METADATA_TYPE),
+    ]);
+    xlsx_package_around(
+        workbook,
+        &workbook_rels,
+        &content_types,
+        &[
+            ("xl/worksheets/sheet1.xml", sheet.as_bytes()),
+            ("xl/metadata.xml", XLSX_DERIVED_METADATA.as_bytes()),
+        ],
+    )
+}
+
+/// A one-sheet workbook whose array formula states its rectangle on a cell inside it: the anchor is
+/// the rectangle's bottom-right, so each cell of it holds a different element and a formula reading
+/// the rectangle sums the same elements the page draws.
+#[must_use]
+pub fn xlsx_array_anchored_inside_its_rectangle() -> Vec<u8> {
+    let workbook = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+        r#"<sheets><sheet name="Data" sheetId="1" r:id="rId1"/></sheets></workbook>"#,
+    );
+    let sheet = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>"#,
+        r#"<row r="1"><c r="A1"><v>0</v></c><c r="B1"><v>0</v></c><c r="D1"><f>SUM(A1:B2)</f></c></row>"#,
+        r#"<row r="2"><c r="A2"><v>0</v></c><c r="B2"><f t="array" ref="A1:B2">{1,2;3,4}</f></c></row>"#,
+        r#"</sheetData></worksheet>"#,
+    );
+    let workbook_rels = xlsx_rels(&[("rId1", "worksheet", "worksheets/sheet1.xml")]);
+    let content_types = xlsx_content_types(&[("/xl/worksheets/sheet1.xml", XLSX_WORKSHEET_TYPE)]);
+    xlsx_package_around(
+        workbook,
+        &workbook_rels,
+        &content_types,
+        &[("xl/worksheets/sheet1.xml", sheet.as_bytes())],
+    )
+}
+
+/// One formula per function family — arithmetic, trigonometry, statistics, text, dates, logic,
+/// information, lookup, finance, engineering and the database family — and the two decimal-rounding
+/// cases, each on a row of its own, with the values the formulas read on a second sheet.
+///
+/// Column A names the family in plain text and column B holds the formula. The rows past the
+/// families hold the arguments a caller may write an array in — a criteria array, a rank, an index,
+/// a lookup value, a stack of choices and a reference that answers one number per row it covers —
+/// each of which answers one value per element. Every formula is one the engine computes: none reads
+/// a moment, a macro, another workbook or a function outside the manifest.
+#[must_use]
+pub fn xlsx_formulas_families() -> Vec<u8> {
+    let workbook = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+        r#"<sheets>"#,
+        r#"<sheet name="Families" sheetId="1" r:id="rId1"/>"#,
+        r#"<sheet name="Data" sheetId="2" r:id="rId2"/>"#,
+        r#"</sheets>"#,
+        r#"</workbook>"#,
+    );
+    let families = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">"#,
+        r#"<sheetData>"#,
+        r#"<row r="1"><c r="A1" t="str"><v>Family</v></c><c r="B1" t="str"><v>Formula</v></c>"#,
+        r#"<c r="C1" t="str"><v>More</v></c><c r="D1" t="str"><v>Array</v></c>"#,
+        // An anchor whose spill the formulas below read: a reference to it is the cell it stands on.
+        r#"<c r="H1"><f>SEQUENCE(3)</f></c></row>"#,
+        // Column D holds the arrays — a window of the data, its first rows' addresses and a branch
+        // that is a range — each spilling into the cells beside or below it.
+        r#"<row r="2"><c r="A2" t="str"><v>Maths</v></c><c r="B2"><f>POWER(2,10)</f></c>"#,
+        r#"<c r="C2"><f>COUNT(Data!C1:C3)</f></c>"#,
+        r#"<c r="D2"><f t="array" ref="D2:D3">_xlfn.TAKE(Data!A1:A4,2)</f></c></row>"#,
+        r#"<row r="3"><c r="A3" t="str"><v>Trigonometry</v></c><c r="B3"><f>SIN(PI()/2)</f></c>"#,
+        r#"<c r="C3"><f>COUNTBLANK(Data!C1:C3)</f></c></row>"#,
+        r#"<row r="4"><c r="A4" t="str"><v>Statistics</v></c>"#,
+        r#"<c r="B4"><f>_xlfn.STDEV.P(Data!A1:A4)</f></c>"#,
+        r#"<c r="C4"><f>SUM(IF(Data!A1:A4&gt;2,Data!A1:A4,0))</f></c></row>"#,
+        // A text format the reading states as the text it builds, not as a number.
+        r#"<row r="5"><c r="A5" t="str"><v>Text</v></c>"#,
+        r##"<c r="B5"><f>TEXT(1234.5,"#,##0.00")</f></c>"##,
+        r#"<c r="C5"><f>SUM(IFERROR(Data!C1:C3,1))</f></c>"#,
+        r#"<c r="D5"><f t="array" ref="D5:D6">_xlfn.DROP(Data!A1:A4,2)</f></c></row>"#,
+        // The cell's own date format, so the serial the formula answers shows as the day it names.
+        r#"<row r="6"><c r="A6" t="str"><v>Dates</v></c>"#,
+        r#"<c r="B6" s="1"><f>EDATE(DATE(2024,1,31),1)</f></c>"#,
+        r#"<c r="C6"><f>CELL("row",Data!A3)</f></c></row>"#,
+        r#"<row r="7"><c r="A7" t="str"><v>Logic</v></c>"#,
+        r#"<c r="B7"><f>IF(Data!A1&gt;2,"big","small")</f></c>"#,
+        r#"<c r="C7"><f>INFO("numfile")</f></c></row>"#,
+        r#"<row r="8"><c r="A8" t="str"><v>Information</v></c>"#,
+        r#"<c r="B8"><f>ISNUMBER(Data!A1)</f></c>"#,
+        r#"<c r="C8"><f>ERROR.TYPE(Data!C2)</f></c>"#,
+        r#"<c r="D8"><f t="array" ref="D8:D9">ADDRESS({1;2},1)</f></c></row>"#,
+        r#"<row r="9"><c r="A9" t="str"><v>Lookup</v></c>"#,
+        r#"<c r="B9"><f>VLOOKUP(2,Data!A1:B4,2,FALSE)</f></c>"#,
+        r#"<c r="C9"><f>SUM({1,"2",3})</f></c></row>"#,
+        r#"<row r="10"><c r="A10" t="str"><v>Financial</v></c>"#,
+        r#"<c r="B10"><f>PMT(0.05/12,60,-10000)</f></c>"#,
+        r#"<c r="C10"><f>GCD(12,18,24)</f></c></row>"#,
+        r#"<row r="11"><c r="A11" t="str"><v>Engineering</v></c>"#,
+        r#"<c r="B11"><f>DEC2HEX(255)</f></c>"#,
+        r#"<c r="C11"><f>LCM(4,6)</f></c>"#,
+        r#"<c r="D11"><f t="array" ref="D11:D14">IF(Data!A1&gt;0,Data!A1:A4,0)</f></c></row>"#,
+        r#"<row r="12"><c r="A12" t="str"><v>Database</v></c>"#,
+        r#"<c r="B12"><f>DSUM(Data!D1:E4,"Amount",Data!G1:G2)</f></c>"#,
+        r#"<c r="C12"><f>ROUND(5,-2)</f></c></row>"#,
+        // The two cases whose answer depends on how a decimal is held: a value scaled by ten and
+        // rounded, and a value rounded to a multiple of ten's power.
+        r#"<row r="13"><c r="A13" t="str"><v>Rounding</v></c><c r="B13"><f>ROUND(1.005,2)</f></c>"#,
+        r#"<c r="C13"><f>ROUND(123,-16)</f></c></row>"#,
+        // The file's own name is the caller's environment, which the engine does not read.
+        r#"<row r="14"><c r="A14" t="str"><v>Rounding (multiple)</v></c>"#,
+        r#"<c r="B14"><f>MROUND(1.005,0.01)</f></c>"#,
+        r#"<c r="C14"><f>CELL("width")</f></c></row>"#,
+        // The arguments a caller may write an array in: a criteria array, a rank, an index, a
+        // lookup value and a stack of choices each answer one value per element.
+        r#"<row r="15"><c r="A15" t="str"><v>Array criteria</v></c>"#,
+        r#"<c r="B15"><f>SUM(COUNTIF(Data!A1:A4,{"&gt;1","&gt;2"}))</f></c>"#,
+        r#"<c r="C15"><f>SUM(AVERAGEIF(Data!A1:A4,{"&gt;1","&gt;2"}))</f></c></row>"#,
+        r#"<row r="16"><c r="A16" t="str"><v>Array rank</v></c>"#,
+        r#"<c r="B16"><f>SUM(LARGE(Data!A1:A4,{1,2}))</f></c>"#,
+        r#"<c r="C16"><f>SUM(QUARTILE(Data!A1:A4,{1,3}))</f></c></row>"#,
+        r#"<row r="17"><c r="A17" t="str"><v>Array index</v></c>"#,
+        r#"<c r="B17"><f>SUM(INDEX(Data!A1:A4,{1,2}))</f></c>"#,
+        r#"<c r="C17"><f>SUM(MATCH({1,2},Data!A1:A4,0))</f></c></row>"#,
+        r#"<row r="18"><c r="A18" t="str"><v>Array lookup</v></c>"#,
+        r#"<c r="B18"><f>SUM(VLOOKUP({1,2},Data!A1:B4,2,FALSE))</f></c>"#,
+        r#"<c r="C18"><f>SUM(_xlfn.XLOOKUP({1,2},Data!A1:A4,Data!B1:B4))</f></c></row>"#,
+        // A reference answers one number per row it covers, and a dynamic one names the same rows.
+        r#"<row r="19"><c r="A19" t="str"><v>Row of a range</v></c>"#,
+        r#"<c r="B19"><f>SUM(ROW(Data!A1:A4))</f></c>"#,
+        r#"<c r="C19"><f>SUM(COLUMN(Data!A1:C1))</f></c></row>"#,
+        r#"<row r="20"><c r="A20" t="str"><v>Stacked choice</v></c>"#,
+        r#"<c r="B20"><f>SUM(CHOOSE({1;2},Data!A1:A4,Data!B1:B4))</f></c>"#,
+        r#"<c r="C20"><f>ROW(INDIRECT("Data!A3"))</f></c></row>"#,
+        // An index that names a whole row or column answers that block: the rows stacked down, the
+        // columns across, and a lookup's row or column as wide as the array it names.
+        r#"<row r="21"><c r="A21" t="str"><v>Array rows</v></c>"#,
+        r#"<c r="B21"><f>SUM(INDEX(Data!A1:B4,{1;2}))</f></c>"#,
+        r#"<c r="C21"><f>SUM(INDEX(Data!A1:B4,0,{1,2}))</f></c></row>"#,
+        r#"<row r="22"><c r="A22" t="str"><v>Array columns of a lookup</v></c>"#,
+        r#"<c r="B22"><f>SUM(VLOOKUP(2,Data!A1:B4,{1,2},FALSE))</f></c>"#,
+        r#"<c r="C22"><f>SUM(HLOOKUP(10,Data!A1:B4,{1,2},FALSE))</f></c></row>"#,
+        r#"<row r="23"><c r="A23" t="str"><v>Array return</v></c>"#,
+        r#"<c r="B23"><f>SUM(_xlfn.XLOOKUP(2,Data!A1:A4,Data!A1:B4))</f></c>"#,
+        r#"<c r="C23"><f>SUM(_xlfn.XLOOKUP({1,2},Data!A1:A4,Data!A1:B4))</f></c></row>"#,
+        // A name a `LET` binds takes what it is given: a range binding is the range, and a binding
+        // of an array answers the array rather than its corner.
+        r#"<row r="24"><c r="A24" t="str"><v>Let binding</v></c>"#,
+        r#"<c r="B24"><f>LET(r,Data!A1:A4,SUM(r))</f></c>"#,
+        r#"<c r="C24"><f>LET(r,Data!A1:A4,AVERAGE(r))</f></c></row>"#,
+        r#"<row r="25"><c r="A25" t="str"><v>Let array</v></c>"#,
+        r#"<c r="B25"><f>SUM(LET(x,Data!A1:A4,x))</f></c>"#,
+        r#"<c r="C25"><f>LET(x,Data!A1:A4,SUM(x*2))</f></c>"#,
+        r#"<c r="D25"><f t="array" ref="D25:D27">LET(x,Data!A1:A3,x)</f></c></row>"#,
+        // An approximate match is the next larger value for a mode of one and the next smaller for
+        // minus one, for the lookup and for the position alike.
+        r#"<row r="26"><c r="A26" t="str"><v>Approximate lookup</v></c>"#,
+        r#"<c r="B26"><f>_xlfn.XLOOKUP(2.5,Data!A1:A4,Data!B1:B4,,1)</f></c>"#,
+        r#"<c r="C26"><f>_xlfn.XLOOKUP(2.5,Data!A1:A4,Data!B1:B4,,-1)</f></c></row>"#,
+        r#"<row r="27"><c r="A27" t="str"><v>Approximate match</v></c>"#,
+        r#"<c r="B27"><f>_xlfn.XMATCH(2.5,Data!A1:A4,1)</f></c>"#,
+        r#"<c r="C27"><f>_xlfn.XMATCH(2.5,Data!A1:A4,-1)</f></c></row>"#,
+        // A reference to a spill's anchor is the cell, not the array it spills.
+        r#"<row r="28"><c r="A28" t="str"><v>Spill anchor</v></c>"#,
+        r#"<c r="B28"><f>SUM(H1)</f></c><c r="C28"><f>H1+1</f></c></row>"#,
+        // Ranges that do not line up are refused rather than read past, and a sort index is a
+        // position rather than an order.
+        r#"<row r="29"><c r="A29" t="str"><v>Ranges that do not line up</v></c>"#,
+        r#"<c r="B29"><f>SUMIFS(Data!B1:B4,Data!A1:A3,"&gt;1")</f></c>"#,
+        r#"<c r="C29"><f>SORT(Data!A1:A4,-1)</f></c></row>"#,
+        // A negative multiple rounds by its own rule: `CEILING` away from zero and `FLOOR` toward
+        // it.
+        r#"<row r="30"><c r="A30" t="str"><v>Negative multiple</v></c>"#,
+        r#"<c r="B30"><f>CEILING(-2.5,-1)</f></c><c r="C30"><f>CEILING(-2.1,-1)</f></c>"#,
+        r#"<c r="D30"><f>FLOOR(-2.5,-1)</f></c></row>"#,
+        r#"</sheetData></worksheet>"#,
+    );
+    // The values the formulas read: a column for the statistics and the lookup, and a database with
+    // its criteria range beside it, whose `Amount` field holds two values the criteria keeps and one
+    // it does not.
+    let data = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">"#,
+        r#"<sheetData>"#,
+        r#"<row r="1"><c r="A1"><v>1</v></c><c r="B1"><v>10</v></c><c r="C1"><v>1</v></c>"#,
+        r#"<c r="D1" t="str"><v>Item</v></c><c r="E1" t="str"><v>Amount</v></c>"#,
+        r#"<c r="G1" t="str"><v>Amount</v></c></row>"#,
+        // `C` is a column an error sits in, which counting skips and a total refuses.
+        r#"<row r="2"><c r="A2"><v>2</v></c><c r="B2"><v>20</v></c>"#,
+        r#"<c r="C2" t="e"><v>#DIV/0!</v></c>"#,
+        r#"<c r="D2" t="str"><v>alpha</v></c><c r="E2"><v>10</v></c>"#,
+        r#"<c r="G2" t="str"><v>&gt;20</v></c></row>"#,
+        r#"<row r="3"><c r="A3"><v>3</v></c><c r="B3"><v>30</v></c><c r="C3"><v>3</v></c>"#,
+        r#"<c r="D3" t="str"><v>beta</v></c><c r="E3"><v>25</v></c></row>"#,
+        r#"<row r="4"><c r="A4"><v>4</v></c><c r="B4"><v>40</v></c>"#,
+        r#"<c r="D4" t="str"><v>gamma</v></c><c r="E4"><v>30</v></c></row>"#,
+        r#"</sheetData></worksheet>"#,
+    );
+    let workbook_rels = xlsx_rels(&[
+        ("rId1", "worksheet", "worksheets/sheet1.xml"),
+        ("rId2", "worksheet", "worksheets/sheet2.xml"),
+        ("rId3", "styles", "styles.xml"),
+    ]);
+    let content_types = xlsx_content_types(&[
+        ("/xl/worksheets/sheet1.xml", XLSX_WORKSHEET_TYPE),
+        ("/xl/worksheets/sheet2.xml", XLSX_WORKSHEET_TYPE),
+        ("/xl/styles.xml", XLSX_STYLES_TYPE),
+    ]);
+    xlsx_package_around(
+        workbook,
+        &workbook_rels,
+        &content_types,
+        &[
+            ("xl/worksheets/sheet1.xml", families.as_bytes()),
+            ("xl/worksheets/sheet2.xml", data.as_bytes()),
+            ("xl/styles.xml", XLSX_FORMULA_STYLES.as_bytes()),
+        ],
+    )
+}
+
+/// The legacy array formulas: `IF`, `ROUND`, `ABS` and `IFERROR` over the values in `A1:A3` as a
+/// block, and the single-cell array formulas that read one — `SUM` and `MAX` over an `IF`, `SUM`
+/// over an array constant and over a comparison, and `LOOKUP` over a vector.
+///
+/// Every formula is one Excel saves as a CSE formula, so its `<f>` states `t="array"` and the range
+/// it covers: a block's anchor states the formula and the cells below it are the plain cells Excel
+/// leaves behind, which is the shape a reader has to read as the array's own result.
+#[must_use]
+pub fn xlsx_formulas_arrays() -> Vec<u8> {
+    let workbook = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+        r#"<sheets><sheet name="Arrays" sheetId="1" r:id="rId1"/></sheets></workbook>"#,
+    );
+    let arrays = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">"#,
+        r#"<sheetData>"#,
+        // The three values every formula reads, and the block Excel enters once and fills down.
+        r#"<row r="1"><c r="A1"><v>1</v></c>"#,
+        r#"<c r="C1"><f t="array" ref="C1:C3">IF(A1:A3&gt;1,A1:A3,0)</f></c></row>"#,
+        r#"<row r="2"><c r="A2"><v>2</v></c><c r="C2"/></row>"#,
+        r#"<row r="3"><c r="A3"><v>3</v></c><c r="C3"/></row>"#,
+        r#"<row r="4"><c r="C4"><f t="array" ref="C4">SUM(IF(A1:A3&gt;1,1,0))</f></c></row>"#,
+        r#"<row r="5"><c r="C5"><f t="array" ref="C5">MAX(IF(A1:A3&gt;1,A1:A3))</f></c></row>"#,
+        r#"<row r="6"><c r="C6"><f t="array" ref="C6:C8">ROUND(A1:A3/3,2)</f></c></row>"#,
+        r#"<row r="7"><c r="C7"/></row>"#,
+        r#"<row r="8"><c r="C8"/></row>"#,
+        r#"<row r="9"><c r="C9"><f t="array" ref="C9:C11">ABS(A1:A3-2)</f></c></row>"#,
+        r#"<row r="10"><c r="C10"/></row>"#,
+        r#"<row r="11"><c r="C11"/></row>"#,
+        r#"<row r="12"><c r="C12"><f t="array" ref="C12:C14">IFERROR(A1:A3/0,1)</f></c></row>"#,
+        r#"<row r="13"><c r="C13"/></row>"#,
+        r#"<row r="14"><c r="C14"/></row>"#,
+        r#"<row r="15"><c r="C15"><f t="array" ref="C15">SUM({TRUE,FALSE,TRUE})</f></c></row>"#,
+        r#"<row r="16"><c r="C16"><f t="array" ref="C16">SUM(A1:A3&gt;1)</f></c></row>"#,
+        r#"<row r="17"><c r="C17"><f t="array" ref="C17">LOOKUP(2,{1,2,3},{10,20,30})</f></c></row>"#,
+        r#"<row r="18"><c r="C18"><f t="array" ref="C18">LOOKUP(2,{1,2,3})</f></c></row>"#,
+        r#"</sheetData></worksheet>"#,
+    );
+    let workbook_rels = xlsx_rels(&[
+        ("rId1", "worksheet", "worksheets/sheet1.xml"),
+        ("rId2", "styles", "styles.xml"),
+    ]);
+    let content_types = xlsx_content_types(&[
+        ("/xl/worksheets/sheet1.xml", XLSX_WORKSHEET_TYPE),
+        ("/xl/styles.xml", XLSX_STYLES_TYPE),
+    ]);
+    xlsx_package_around(
+        workbook,
+        &workbook_rels,
+        &content_types,
+        &[
+            ("xl/worksheets/sheet1.xml", arrays.as_bytes()),
+            ("xl/styles.xml", XLSX_FORMULA_STYLES.as_bytes()),
+        ],
+    )
+}
+
+/// A workbook whose visible sheet holds the clock and a random source: `TODAY` in a date format and
+/// `RAND` beside it, with no value the file states for either.
+///
+/// The instant and the seed are the caller's, so the same bytes answer the same values; the reading
+/// that states no instant shows the clock's cell as uncomputed and the renderer draws nothing for
+/// it, while a stated one draws the date the moment names.
+#[must_use]
+pub fn xlsx_volatile_clock() -> Vec<u8> {
+    let workbook = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+        r#"<sheets><sheet name="Clock" sheetId="1" r:id="rId1"/></sheets></workbook>"#,
+    );
+    let sheet = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">"#,
+        r#"<sheetData><row r="1">"#,
+        r#"<c r="A1" s="1"><f>TODAY()</f></c>"#,
+        r#"<c r="B1"><f>RAND()</f></c>"#,
+        r#"</row></sheetData></worksheet>"#,
+    );
+    let workbook_rels = xlsx_rels(&[
+        ("rId1", "worksheet", "worksheets/sheet1.xml"),
+        ("rId2", "styles", "styles.xml"),
+    ]);
+    let content_types = xlsx_content_types(&[
+        ("/xl/worksheets/sheet1.xml", XLSX_WORKSHEET_TYPE),
+        ("/xl/styles.xml", XLSX_STYLES_TYPE),
+    ]);
+    xlsx_package_around(
+        workbook,
+        &workbook_rels,
+        &content_types,
+        &[
+            ("xl/worksheets/sheet1.xml", sheet.as_bytes()),
+            ("xl/styles.xml", XLSX_FORMULA_STYLES.as_bytes()),
+        ],
+    )
+}
+
+/// The manifest's witness workbook: one row block per function the engine implements, on a sheet
+/// named `Witnesses`, reading a `Data` sheet that holds every input a witness may use.
+///
+/// A block is five rows. Its first row states the function's name in `A`, its ordinary call in
+/// `B`, one call per shape kind in `C`..`F`, and the array call in `G` as an array formula whose
+/// `ref` covers the shape the call answers — so a call that answers an array fills the rows below
+/// it and the next witness starts below that.
+///
+/// [`formulas`](super::formulas) is the table and states what each region of `Data` holds; this
+/// builder only lays it out.
+#[must_use]
+pub fn xlsx_formulas_witnesses() -> Vec<u8> {
+    let workbook = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+        r#"<sheets>"#,
+        r#"<sheet name="Witnesses" sheetId="1" r:id="rId1"/>"#,
+        r#"<sheet name="Data" sheetId="2" r:id="rId2"/>"#,
+        r#"</sheets>"#,
+        r#"</workbook>"#,
+    );
+    let mut witnesses = String::from(concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">"#,
+        r#"<sheetData>"#,
+        r#"<row r="1"><c r="A1" t="str"><v>Function</v></c><c r="B1" t="str"><v>Call</v></c>"#,
+        r#"<c r="C1" t="str"><v>Range</v></c><c r="D1" t="str"><v>Error</v></c>"#,
+        r#"<c r="E1" t="str"><v>Omitted</v></c><c r="F1" t="str"><v>Text</v></c>"#,
+        r#"<c r="G1" t="str"><v>Array</v></c></row>"#,
+    ));
+    for (index, witness) in super::formulas::witnesses().iter().enumerate() {
+        let first = super::formulas::block_row(index);
+        let _ = write!(
+            witnesses,
+            r#"<row r="{first}"><c r="A{first}" t="str"><v>{}</v></c>"#,
+            witness.function
+        );
+        let _ = write!(
+            witnesses,
+            r#"<c r="B{first}"><f>{}</f></c>"#,
+            escape(&crate::writing::xlsx::stored_formula(witness.call))
+        );
+        for shape in witness.shapes {
+            // The column is the shape's kind, so the sheet states what each call is for.
+            let column = crate::support::column_letters(shape.kind.column());
+            let _ = write!(
+                witnesses,
+                r#"<c r="{column}{first}"><f>{}</f></c>"#,
+                escape(&crate::writing::xlsx::stored_formula(shape.call))
+            );
+        }
+        if let Some(array) = &witness.array {
+            let last = first + array.rows.saturating_sub(1);
+            let start = crate::support::column_letters(super::formulas::ARRAY_COLUMN);
+            let end_column = crate::support::column_letters(
+                super::formulas::ARRAY_COLUMN + usize::try_from(array.cols).unwrap_or(1) - 1,
+            );
+            let _ = write!(
+                witnesses,
+                r#"<c r="{start}{first}"><f t="array" ref="{start}{first}:{end_column}{last}">{}</f></c>"#,
+                escape(&crate::writing::xlsx::stored_formula(array.call))
+            );
+        }
+        witnesses.push_str("</row>");
+    }
+    witnesses.push_str("</sheetData></worksheet>");
+    // The inputs every witness reads, one region per kind of value: numbers in `A`, `B` and `D`,
+    // text in `C`, `H` and `K`, date serials in `E`, logicals in `F`, errors in `G`, a lookup table
+    // in `I`..`J`, a horizontal one in `I6`..`L7`, a database and its criteria in `L`..`P`, a sorted
+    // vector and its result in `R`..`S`, one formula cell in `T1` for the two functions that read a
+    // cell's own text, and a blocked spill anchor in `U1` with the value `7` in `U2` in its way.
+    let data = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">"#,
+        r#"<sheetData>"#,
+        r#"<row r="1"><c r="A1"><v>1</v></c><c r="B1"><v>10</v></c>"#,
+        r#"<c r="C1" t="str"><v>alpha</v></c><c r="D1"><v>0.1</v></c><c r="E1"><v>45292</v></c>"#,
+        r#"<c r="F1" t="b"><v>1</v></c><c r="G1" t="e"><v>#DIV/0!</v></c>"#,
+        r#"<c r="H1" t="str"><v>2</v></c><c r="I1"><v>1</v></c><c r="J1" t="str"><v>one</v></c>"#,
+        r#"<c r="K1" t="str"><v>  padded  </v></c>"#,
+        r#"<c r="L1" t="str"><v>Item</v></c><c r="M1" t="str"><v>Amount</v></c>"#,
+        r#"<c r="N1" t="str"><v>Qty</v></c><c r="P1" t="str"><v>Amount</v></c>"#,
+        r#"<c r="R1"><v>1</v></c><c r="S1"><v>10</v></c>"#,
+        r#"<c r="T1"><f>SUM(Data!A1:A2)</f></c><c r="U1"><f>{1;2}</f></c></row>"#,
+        r#"<row r="2"><c r="A2"><v>2</v></c><c r="B2"><v>20</v></c>"#,
+        r#"<c r="C2" t="str"><v>Beta</v></c><c r="D2"><v>0.5</v></c><c r="E2"><v>45293</v></c>"#,
+        r#"<c r="F2" t="b"><v>0</v></c><c r="G2" t="e"><v>#N/A</v></c>"#,
+        r#"<c r="I2"><v>2</v></c><c r="J2" t="str"><v>two</v></c>"#,
+        r#"<c r="K2" t="str"><v>Hello,World</v></c>"#,
+        r#"<c r="L2" t="str"><v>alpha</v></c><c r="M2"><v>10</v></c><c r="N2"><v>1</v></c>"#,
+        r#"<c r="P2" t="str"><v>&gt;20</v></c><c r="R2"><v>2</v></c><c r="S2"><v>20</v></c><c r="U2"><v>7</v></c></row>"#,
+        r#"<row r="3"><c r="A3"><v>3</v></c><c r="B3"><v>30</v></c>"#,
+        r#"<c r="C3" t="str"><v>gamma</v></c><c r="D3"><v>0.25</v></c><c r="E3"><v>45294</v></c>"#,
+        r#"<c r="G3" t="e"><v>#VALUE!</v></c><c r="H3" t="str"><v>x</v></c>"#,
+        r#"<c r="I3"><v>3</v></c><c r="J3" t="str"><v>three</v></c>"#,
+        r#"<c r="K3" t="str"><v>abc</v></c>"#,
+        r#"<c r="L3" t="str"><v>beta</v></c><c r="M3"><v>25</v></c><c r="N3"><v>2</v></c>"#,
+        r#"<c r="R3"><v>3</v></c><c r="S3"><v>30</v></c></row>"#,
+        r#"<row r="4"><c r="A4"><v>4</v></c><c r="B4"><v>40</v></c>"#,
+        r#"<c r="C4" t="str"><v>delta</v></c><c r="D4"><v>1.5</v></c><c r="E4"><v>45300</v></c>"#,
+        r#"<c r="I4"><v>4</v></c><c r="J4" t="str"><v>four</v></c>"#,
+        r#"<c r="L4" t="str"><v>gamma</v></c><c r="M4"><v>30</v></c><c r="N4"><v>3</v></c></row>"#,
+        r#"<row r="6"><c r="I6"><v>1</v></c><c r="J6"><v>2</v></c><c r="K6"><v>3</v></c>"#,
+        r#"<c r="L6"><v>4</v></c></row>"#,
+        r#"<row r="7"><c r="I7" t="str"><v>one</v></c><c r="J7" t="str"><v>two</v></c>"#,
+        r#"<c r="K7" t="str"><v>three</v></c><c r="L7" t="str"><v>four</v></c></row>"#,
+        r#"</sheetData></worksheet>"#,
+    );
+    let workbook_rels = xlsx_rels(&[
+        ("rId1", "worksheet", "worksheets/sheet1.xml"),
+        ("rId2", "worksheet", "worksheets/sheet2.xml"),
+        ("rId3", "styles", "styles.xml"),
+    ]);
+    let content_types = xlsx_content_types(&[
+        ("/xl/worksheets/sheet1.xml", XLSX_WORKSHEET_TYPE),
+        ("/xl/worksheets/sheet2.xml", XLSX_WORKSHEET_TYPE),
+        ("/xl/styles.xml", XLSX_STYLES_TYPE),
+    ]);
+    xlsx_package_around(
+        workbook,
+        &workbook_rels,
+        &content_types,
+        &[
+            ("xl/worksheets/sheet1.xml", witnesses.as_bytes()),
+            ("xl/worksheets/sheet2.xml", data.as_bytes()),
+            ("xl/styles.xml", XLSX_FORMULA_STYLES.as_bytes()),
+        ],
+    )
+}
+
+/// A workbook whose two formulas pass the engine's own bounds for a formula's text and for the
+/// arguments one call states, so each answers its own reason rather than the syntax sentence.
+#[must_use]
+pub fn xlsx_formulas_bounds() -> Vec<u8> {
+    let workbook = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+        r#"<sheets><sheet name="Bounds" sheetId="1" r:id="rId1"/></sheets></workbook>"#,
+    );
+    let text = crate::vocabulary::vocabulary()
+        .engine
+        .formula_text_chars_max
+        .saturating_add(1);
+    let arguments = crate::vocabulary::vocabulary()
+        .engine
+        .formula_arguments_max
+        .saturating_add(1);
+    // One formula longer than a cell's formula may be, and one call stating one argument too many.
+    let long = "1+".repeat(text / 2) + "1";
+    let many = format!(
+        "SUM({})",
+        std::iter::repeat_n("1", arguments)
+            .collect::<Vec<_>>()
+            .join(",")
+    );
+    let sheet = format!(
+        concat!(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+            r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">"#,
+            r#"<sheetData><row r="1"><c r="A1"><f>{long}</f></c><c r="B1"><f>{many}</f></c>"#,
+            r#"</row></sheetData></worksheet>"#,
+        ),
+        long = long,
+        many = many,
+    );
+    let workbook_rels = xlsx_rels(&[
+        ("rId1", "worksheet", "worksheets/sheet1.xml"),
+        ("rId2", "styles", "styles.xml"),
+    ]);
+    let content_types = xlsx_content_types(&[
+        ("/xl/worksheets/sheet1.xml", XLSX_WORKSHEET_TYPE),
+        ("/xl/styles.xml", XLSX_STYLES_TYPE),
+    ]);
+    xlsx_package_around(
+        workbook,
+        &workbook_rels,
+        &content_types,
+        &[
+            ("xl/worksheets/sheet1.xml", sheet.as_bytes()),
+            ("xl/styles.xml", XLSX_FORMULA_STYLES.as_bytes()),
+        ],
+    )
+}
+
+/// A workbook whose values, sheet names, defined names and table names spell the format's own
+/// escape: `D_x0061_ta` is the sheet `Data`, `_x0031_` is the number one, a defined name and a
+/// table's name and column are spelled the same way, and a cell states a stale cache.
+///
+/// The engine reads every one of them as the characters they spell — the page, the reading and the
+/// computation agree — which is what a file written by a program that escapes a character XML cannot
+/// hold states, and what a caller's formula spelling the escape reads back as.
+#[must_use]
+pub fn xlsx_escapes() -> Vec<u8> {
+    let workbook = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+        r#"<sheets>"#,
+        r#"<sheet name="D_x0061_ta" sheetId="1" r:id="rId1"/>"#,
+        r#"<sheet name="T_x0061_bles" sheetId="2" r:id="rId2"/>"#,
+        r#"</sheets>"#,
+        r#"<definedNames>"#,
+        r#"<definedName name="R_x0061_te">D_x0061_ta!$A$1</definedName>"#,
+        r#"</definedNames>"#,
+        r#"</workbook>"#,
+    );
+    // The sheet `Data`: a number, a text holding a character XML cannot carry, a formula reading the
+    // defined name with a stale cache beside it, a formula reading the text, and a text that spells
+    // the escape itself.
+    let data = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">"#,
+        r#"<sheetData><row r="1">"#,
+        r#"<c r="A1"><v>_x0031_</v></c>"#,
+        r#"<c r="B1" t="str"><v>a_x0001_b</v></c>"#,
+        r#"<c r="C1"><f>R_x0061_te*2</f><v>_x0033_</v></c>"#,
+        r#"<c r="D1" t="str"><f>B1&amp;"!"</f></c>"#,
+        r#"<c r="E1" t="str"><v>_x005F_x0001_</v></c>"#,
+        r#"</row></sheetData></worksheet>"#,
+    );
+    // The sheet `Tables`: a table whose name and column spell the escape, and a structured reference
+    // that names both.
+    let tables = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+        r#"<sheetData>"#,
+        r#"<row r="1"><c r="A1" t="str"><v>N_x0061_me</v></c><c r="B1" t="str"><v>Value</v></c>"#,
+        r#"<c r="C1"><f>SUM(T_x0061_ble[N_x0061_me])</f></c></row>"#,
+        r#"<row r="2"><c r="A2"><v>1</v></c><c r="B2"><v>10</v></c></row>"#,
+        r#"<row r="3"><c r="A3"><v>2</v></c><c r="B3"><v>20</v></c></row>"#,
+        r#"</sheetData>"#,
+        r#"<tableParts count="1"><tablePart r:id="rId1"/></tableParts>"#,
+        r#"</worksheet>"#,
+    );
+    let table = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<table xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
+        r#"id="1" name="T_x0061_ble" displayName="T_x0061_ble" ref="A1:B3">"#,
+        r#"<autoFilter ref="A1:B3"/>"#,
+        r#"<tableColumns count="2">"#,
+        r#"<tableColumn id="1" name="N_x0061_me"/><tableColumn id="2" name="Value"/>"#,
+        r#"</tableColumns></table>"#,
+    );
+    let table_rels = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
+        r#"<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/table" Target="../tables/table1.xml"/>"#,
+        r#"</Relationships>"#,
+    );
+    let workbook_rels = xlsx_rels(&[
+        ("rId1", "worksheet", "worksheets/sheet1.xml"),
+        ("rId2", "worksheet", "worksheets/sheet2.xml"),
+        ("rId3", "styles", "styles.xml"),
+    ]);
+    let content_types = xlsx_content_types(&[
+        ("/xl/worksheets/sheet1.xml", XLSX_WORKSHEET_TYPE),
+        ("/xl/worksheets/sheet2.xml", XLSX_WORKSHEET_TYPE),
+        ("/xl/styles.xml", XLSX_STYLES_TYPE),
+        (
+            "/xl/tables/table1.xml",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml",
+        ),
+    ]);
+    xlsx_package_around(
+        workbook,
+        &workbook_rels,
+        &content_types,
+        &[
+            ("xl/worksheets/sheet1.xml", data.as_bytes()),
+            ("xl/worksheets/sheet2.xml", tables.as_bytes()),
+            ("xl/worksheets/_rels/sheet2.xml.rels", table_rels.as_bytes()),
+            ("xl/tables/table1.xml", table.as_bytes()),
+            ("xl/styles.xml", XLSX_FORMULA_STYLES.as_bytes()),
+        ],
     )
 }
 
@@ -13933,6 +15370,27 @@ pub fn xlsx_fill_number() -> Vec<u8> {
     )
 }
 
+/// A workbook whose sheet holds a formula cell beside two placeholders: `B1` is `{count}`, a
+/// whole-cell number the fill writes as a real number cell, and `C1` is `B1*2`, whose cached value
+/// the fill's refresh computes from the number it just wrote.
+#[must_use]
+pub fn xlsx_fill_formula() -> Vec<u8> {
+    let sheet = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">"#,
+        r#"<sheetData>"#,
+        r#"<row r="1">"#,
+        r#"<c r="A1" t="inlineStr"><is><t>{name}</t></is></c>"#,
+        r#"<c r="B1" t="inlineStr"><is><t>{count}</t></is></c>"#,
+        r#"<c r="C1"><f>B1*2</f></c>"#,
+        r#"</row>"#,
+        r#"<row r="2"><c r="A2" t="inlineStr"><is><t>{city}</t></is></c></row>"#,
+        r#"</sheetData></worksheet>"#,
+    );
+    let content_types = xlsx_content_types(&[("/xl/worksheets/sheet1.xml", XLSX_WORKSHEET_TYPE)]);
+    xlsx_fill_package("xl/worksheets/sheet1.xml", sheet, &content_types, &[])
+}
+
 /// A macro-enabled workbook: its main part is declared as the macro-enabled type and it carries a
 /// macro project beside a package signature.
 #[must_use]
@@ -14872,5 +16330,337 @@ mod tests {
             stream.decompressed_content().expect("a zlib stream"),
             payload
         );
+    }
+}
+
+#[cfg(test)]
+mod formula_tests {
+    use super::*;
+    use crate::reading::Reading;
+
+    /// The note a reading states when a random function derived its seed from the document.
+    const SEED_DERIVED: &str =
+        "the random functions used a seed derived from the shape of the document's formulas";
+
+    /// One formula workbook's name, its bytes, the lines its reading must print and the notes it
+    /// must state.
+    type FormulaCase = (&'static str, Vec<u8>, Vec<String>, &'static [&'static str]);
+
+    /// The lines a reading must print, owned because one of them states a generated formula rather
+    /// than a typed one.
+    fn printed(lines: &[&str]) -> Vec<String> {
+        lines.iter().map(|line| (*line).to_owned()).collect()
+    }
+
+    /// The reading of one generated workbook: its text and its notes.
+    fn reading_of(name: &str, bytes: &[u8]) -> (String, Vec<String>) {
+        let dir = tempfile::TempDir::new().expect("a temporary directory");
+        let path = dir.path().join(name);
+        std::fs::write(&path, bytes).expect("write the workbook");
+        match crate::reading::read(&path, name, dir.path()) {
+            Reading::Text { text, notes, .. } => (text, notes),
+            other => panic!("{name} must read as text, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_formula_documents_print_their_computed_cells() {
+        let cases: &[FormulaCase] = &[
+            (
+                "formulas.xlsx",
+                xlsx_formulas(),
+                printed(&[
+                    "A3: 3 (=SUM(A1:A2)) (computed)",
+                    "B1: 0.3 (=0.1+0.2) (computed)",
+                    "B2: #DIV/0! (=1/0) (computed)",
+                    "A1: =TODAY() (not computed: a volatile function with no instant stated)",
+                    "C2: =CONVERT(1,2,3) (not computed: CONVERT is not implemented)",
+                    "C3: #NAME? (=NOSUCHFUNC(1)) (computed)",
+                    "C4: 02-29-24 (=DATE(2024,2,29)) (computed)",
+                    "C5: 2024-02-29 (=TEXT(C4,\"yyyy-mm-dd\")) (computed)",
+                    "D1: 3 (=A1+A2) (the file states 99)",
+                    "D2: =\"\" (computed: nothing)",
+                    "E1: 2 (=A1*2) (computed)",
+                    "E2: 4 (=A2*2) (computed)",
+                    "E3: 6 (=A3*2) (computed)",
+                    "G1: 1 (=SEQUENCE(3)) (computed) (spills G1:G3)",
+                    "H1: 6 (=SUM(A1:A3)) (computed)",
+                    "I1: 12 (=H1*2) (computed)",
+                    "J1: 42 (=Lookup!A1+1) (computed)",
+                    "K1: 9.9993896484375 (=(K1+10)/2) (computed)",
+                    "L1: 2 (=Rate*2) (computed)",
+                    "B5: 42 (=VLOOKUP(41,Lookup!A1:B1,2,FALSE)) (computed)",
+                    "A8: 2 (=_xlfn._xlws.FILTER(Calc!A1:A3,Calc!A1:A3>1)) (computed) (spills A8:A9)",
+                    "B8: 1 (=_xlfn.SINGLE(Calc!A1)) (computed)",
+                    "C8: 6 (=SUM(_xlfn.ANCHORARRAY(G1))) (computed)",
+                    "D8: 1-2-3 (=_xlfn.TEXTJOIN(\"-\",TRUE,Calc!A1:A3)) (computed)",
+                    "Sheet \"Lookup\":",
+                    "A1: 41",
+                    "Rate: Calc!$A$1",
+                    "LocalRate (sheet \"Lookup\"): Lookup!$A$1",
+                ]),
+                &[],
+            ),
+            (
+                "formulas-dates.xlsx",
+                xlsx_formulas_dates(),
+                printed(&[
+                    "A1: 01-01-24 (=DATE(2024,1,1)) (computed)",
+                    "B1: 2024-1-1 (=YEAR(A1)&\"-\"&MONTH(A1)&\"-\"&DAY(A1)) (computed)",
+                    "C1: 01-01-04 (=DATE(1904,1,1)) (computed)",
+                ]),
+                &[],
+            ),
+            (
+                "formulas-macro.xlsx",
+                xlsx_formulas_macro(),
+                printed(&[
+                    "A1: =MyUDF(1) (not computed: a macro function)",
+                    "A2: =CONVERT(1,2,3) (not computed: CONVERT is not implemented)",
+                    "Sheet \"Macro\":",
+                    "A1: =1+1 (not computed: an XLM macro sheet)",
+                ]),
+                &[],
+            ),
+            (
+                "formulas-external.xlsx",
+                xlsx_formulas_external(),
+                printed(&[
+                    "A1: =[Book1.xlsx]Sheet1!A1 (not computed: a reference to another workbook)",
+                ]),
+                &[],
+            ),
+            (
+                "formulas-hidden.xlsx",
+                xlsx_formulas_hidden(),
+                printed(&[
+                    "A1: 42 (=Lookup!A1+1) (computed)",
+                    "B1: =B1+1 (not computed: a circular reference and the workbook does not iterate)",
+                    "Sheet \"Lookup\" (hidden):",
+                    "A1: 41",
+                ]),
+                &[],
+            ),
+            (
+                "formulas-tables.xlsx",
+                xlsx_formulas_tables(),
+                {
+                    let mut lines = printed(&[
+                        "B2: 20 (data table)",
+                        "B3: 30",
+                        "B4: 40",
+                        "Sheet \"Records\":",
+                        "D1: 66 (=SUM(Table1)) (computed)",
+                        "D2: 3 (=ROWS(Table1)) (computed)",
+                        "D3: 66 (=SUM(Table1[#Data])) (computed)",
+                        "D4: 6 (=COUNT(Table1[#Data])) (computed)",
+                        "D5: 60 (=SUM(Table1[Value])) (computed)",
+                        "D6: 66 (=SUM(Table1[#All])) (computed)",
+                        "B1: 2 (=A1:A3*2) (spills B1:B3)",
+                        "A1: 1 (=SEQUENCE(3)) (computed) (spills A1:A3)",
+                        "C1: #SPILL! (=SEQUENCE(3)) (computed)",
+                        "D1: #SPILL! (=C1) (computed)",
+                        "F1: #SPILL! (=SUM(C1)) (computed)",
+                        "G1: #SPILL! (=C1#) (computed)",
+                        // An array wider than the sheet: Excel answers #SPILL! rather than placing a
+                        // cell past column XFD.
+                        "E1: #SPILL! (=SEQUENCE(1,20000)) (computed)",
+                        "A1: #DIV/0! (=1/0) (computed)",
+                        "A1: 45000 (=TODAY()) (the file's stored value) (not computed: a volatile function with no instant stated)",
+                        // The random value is derived from the shape of the workbook's formulas, so this
+                        // asserts the line's shape; the gate's baseline pins the value.
+                        "(=RAND()) (computed)",
+                        "A7: #NAME? (=FIELD()) (the file states #FIELD!)",
+                        "A8: 2 (=1+1) (the file states #CALC!)",
+                        "A9: =1+ (not computed: the formula is not one the engine can read)",
+                        "A10: =NOSUCHTABLE[Column] (not computed: a structured reference the engine cannot resolve)",
+                        "A11: =SEQUENCE(2000000) (not computed: the array is larger than the engine's bound)",
+                        // The workbook states ten passes and a change too small to reach, so the last
+                        // pass's value is the answer, as it is Excel's.
+                        "A12: 10 (=A12+1) (computed)",
+                    ]);
+                    // The depth-bound case is a generated formula, so its line is built rather than
+                    // typed: the assertion states the whole formula and the reason it is uncomputed.
+                    lines.push(format!(
+                        "A13: ={} (not computed: the formula is nested past the engine's depth bound)",
+                        nested_formula()
+                    ));
+                    lines
+                },
+                &[SEED_DERIVED],
+            ),
+            (
+                "formulas-families.xlsx",
+                xlsx_formulas_families(),
+                printed(&[
+                    "B2: 1024 (=POWER(2,10)) (computed)",
+                    // A window of the data, its first rows' addresses, and a branch that is a range.
+                    "D2: 1 (=_xlfn.TAKE(Data!A1:A4,2)) (computed) (spills D2:D3)",
+                    "D5: 3 (=_xlfn.DROP(Data!A1:A4,2)) (computed) (spills D5:D6)",
+                    "D8: $A$1 (=ADDRESS({1;2},1)) (computed) (spills D8:D9)",
+                    "D11: 1 (=IF(Data!A1>0,Data!A1:A4,0)) (computed) (spills D11:D14)",
+                    // Counting skips an error where a total refuses it, and a conditional total
+                    // reads a range branch rather than intersecting it.
+                    "C2: 2 (=COUNT(Data!C1:C3)) (computed)",
+                    "C3: 0 (=COUNTBLANK(Data!C1:C3)) (computed)",
+                    "C4: 7 (=SUM(IF(Data!A1:A4>2,Data!A1:A4,0))) (computed)",
+                    "C5: 5 (=SUM(IFERROR(Data!C1:C3,1))) (computed)",
+                    // What the engine can know about a cell, a workbook and an error, and the two
+                    // aggregates that take the whole of what they are given.
+                    "C6: 3 (=CELL(\"row\",Data!A3)) (computed)",
+                    "C8: 2 (=ERROR.TYPE(Data!C2)) (computed)",
+                    "C9: 4 (=SUM({1,\"2\",3})) (computed)",
+                    "C10: 6 (=GCD(12,18,24)) (computed)",
+                    "C11: 12 (=LCM(4,6)) (computed)",
+                    // A place above the value leaves nothing to keep.
+                    "C12: 0 (=ROUND(5,-2)) (computed)",
+                    "C13: 0 (=ROUND(123,-16)) (computed)",
+                    "C14: =CELL(\"width\") (not computed: the answer is the caller's environment — a file name, a directory or a column width — which the engine does not read)",
+                    // An argument a caller may write an array in answers one value per element: a
+                    // criteria array, a rank, an index, a lookup value, a stack of choices, and a
+                    // reference that answers one number per row it covers.
+                    "B15: 5 (=SUM(COUNTIF(Data!A1:A4,{\">1\",\">2\"}))) (computed)",
+                    "B16: 7 (=SUM(LARGE(Data!A1:A4,{1,2}))) (computed)",
+                    "B17: 3 (=SUM(INDEX(Data!A1:A4,{1,2}))) (computed)",
+                    "B18: 30 (=SUM(VLOOKUP({1,2},Data!A1:B4,2,FALSE))) (computed)",
+                    "B19: 10 (=SUM(ROW(Data!A1:A4))) (computed)",
+                    "C19: 6 (=SUM(COLUMN(Data!A1:C1))) (computed)",
+                    "B20: 110 (=SUM(CHOOSE({1;2},Data!A1:A4,Data!B1:B4))) (computed)",
+                    "C20: 3 (=ROW(INDIRECT(\"Data!A3\"))) (computed)",
+                    // A row or column named by an array index answers the whole block it names.
+                    "B21: 33 (=SUM(INDEX(Data!A1:B4,{1;2}))) (computed)",
+                    "C21: 110 (=SUM(INDEX(Data!A1:B4,0,{1,2}))) (computed)",
+                    "B22: 22 (=SUM(VLOOKUP(2,Data!A1:B4,{1,2},FALSE))) (computed)",
+                    "C22: 30 (=SUM(HLOOKUP(10,Data!A1:B4,{1,2},FALSE))) (computed)",
+                    "B23: 22 (=SUM(_xlfn.XLOOKUP(2,Data!A1:A4,Data!A1:B4))) (computed)",
+                    "C23: 33 (=SUM(_xlfn.XLOOKUP({1,2},Data!A1:A4,Data!A1:B4))) (computed)",
+                    // A name a `LET` binds takes what it is given, and a reference to a spill's
+                    // anchor is the cell rather than the array it spills.
+                    "D25: 1 (=LET(x,Data!A1:A3,x)) (computed) (spills D25:D27)",
+                    "H1: 1 (=SEQUENCE(3)) (computed) (spills H1:H3)",
+                    "B24: 10 (=LET(r,Data!A1:A4,SUM(r))) (computed)",
+                    "C24: 2.5 (=LET(r,Data!A1:A4,AVERAGE(r))) (computed)",
+                    "B25: 10 (=SUM(LET(x,Data!A1:A4,x))) (computed)",
+                    "C25: 20 (=LET(x,Data!A1:A4,SUM(x*2))) (computed)",
+                    "B28: 1 (=SUM(H1)) (computed)",
+                    "C28: 2 (=H1+1) (computed)",
+                    // An approximate match is the next larger value for a mode of one and the next
+                    // smaller for minus one.
+                    "B26: 30 (=_xlfn.XLOOKUP(2.5,Data!A1:A4,Data!B1:B4,,1)) (computed)",
+                    "C26: 20 (=_xlfn.XLOOKUP(2.5,Data!A1:A4,Data!B1:B4,,-1)) (computed)",
+                    "B27: 3 (=_xlfn.XMATCH(2.5,Data!A1:A4,1)) (computed)",
+                    "C27: 2 (=_xlfn.XMATCH(2.5,Data!A1:A4,-1)) (computed)",
+                    // Ranges that do not line up are refused, and a sort index is a position.
+                    "B29: #VALUE! (=SUMIFS(Data!B1:B4,Data!A1:A3,\">1\")) (computed)",
+                    "C29: #VALUE! (=SORT(Data!A1:A4,-1)) (computed)",
+                    // A negative multiple rounds by its own rule: `CEILING` away from zero and
+                    // `FLOOR` toward it.
+                    "B30: -3 (=CEILING(-2.5,-1)) (computed)",
+                    "C30: -3 (=CEILING(-2.1,-1)) (computed)",
+                    "D30: -2 (=FLOOR(-2.5,-1)) (computed)",
+                ]),
+                &[],
+            ),
+            (
+                "formulas-witnesses.xlsx",
+                xlsx_formulas_witnesses(),
+                printed(&["A2: ABS"]),
+                &[],
+            ),
+            (
+                "formulas-bounds.xlsx",
+                xlsx_formulas_bounds(),
+                printed(&[
+                    "(not computed: the formula's text is longer than the engine's bound)",
+                    "(not computed: a call states more arguments than the engine's bound)",
+                ]),
+                &[],
+            ),
+            (
+                "escapes.xlsx",
+                xlsx_escapes(),
+                printed(&[
+                    "Sheet \"Data\":",
+                    // The number, the text and the stale cache all read as the characters the file
+                    // spells: `_x0031_` is one, `a_x0001_b` holds U+0001, and the formula over the
+                    // defined name `R_x0061_te` computes 2 where the file states 3.
+                    "A1: 1",
+                    "B1: a\u{1}b",
+                    "C1: 2 (=Rate*2) (the file states 3)",
+                    "D1: a\u{1}b! (=B1&\"!\") (the file states nothing)",
+                    // A text that spells the escape is the text it spells.
+                    "E1: _x0001_",
+                    "Sheet \"Tables\":",
+                    "A1: Name",
+                    "C1: 3 (=SUM(Table[Name])) (computed)",
+                    "Rate: Data!$A$1",
+                ]),
+                &[],
+            ),
+            (
+                "formulas-derived.xlsx",
+                xlsx_formulas_derived(),
+                printed(&[
+                    // A legacy array formula entered over a rectangle: the anchor states the
+                    // formula and its range, the cells below state only the values they last held,
+                    // and the engine fills the whole rectangle.
+                    "B1: 2 (=A1:A3*2) (spills B1:B3)",
+                    "C1: 12 (=SUM(B1:B3)) (computed)",
+                    "D1: 6 (=SUM(A1:A3)) (computed number, format not shown) (computed)",
+                    "E1: 2x (=B1&\"x\") (the file states nothing)",
+                    "B2: 4 (the file states 40)",
+                    "B3: 6 (the file states 60)",
+                    // A dynamic array's own range, the file's wider declaration beside it, and the
+                    // cell beyond the result as the file states it.
+                    "G1: 1 (={1;2}) (computed) (spills G1:G2) (the file declares G1:G5)",
+                    "G3: 77",
+                    // A single-cell dynamic array declares three cells and fills one: no range is
+                    // spilled, and the file's claim is named.
+                    "H1: 6 (=SUM(A1:A3)) (computed) (the file declares H1:H3)",
+                    "I1: 3 (=A1:A2*2+1) (computed) (spills I1:I2)",
+                    "I2: 5 (the file states 0)",
+                    // A dynamic array fills the cells its result reaches, and the file's narrower
+                    // claim is named beside the range filled.
+                    "J1: 1 (=SEQUENCE(3)) (computed) (spills J1:J3) (the file declares J1)",
+                    // A legacy array formula's one answer repeats across its whole rectangle.
+                    "K1: 6 (=SUM(A1:A3)) (computed) (spills K1:K2)",
+                    "K2: 6 (the file states 0)",
+                    "L1: 6 (={6}) (computed) (spills L1:L2)",
+                    "L2: 6 (the file states 0)",
+                    "M1: 1x (=A1&\"x\") (computed) (spills M1:M2)",
+                    "M2: 1x (the file states nothing)",
+                    "N1: #DIV/0! (=1/0) (computed) (spills N1:N2)",
+                    "N2: #DIV/0! (the file states 0)",
+                    // A result shorter than the rectangle it was entered over leaves `#N/A` in the
+                    // surplus, and a formula reading that cell answers the error.
+                    "O1: 7 (={7;8}) (computed) (spills O1:O3)",
+                    "O2: 8 (the file states 0)",
+                    "O3: #N/A (the file states 0)",
+                    "P1: #N/A (=O3+1) (computed)",
+                    // A block entered over a two-by-two rectangle: each cell holds its own element.
+                    "Q1: 1 (={1,2;3,4}) (computed) (spills Q1:R2)",
+                    "Q2: 3 (the file states 0)",
+                    "R2: 4 (the file states 0)",
+                    // An array that answers an error fills nothing: its declaration stands, and the
+                    // cell below it keeps the value the file states, marked as the file's.
+                    "S1: #CALC! (=FILTER(A1:A3,A1:A3>9)) (computed) (the file declares S1:S2)",
+                    "S2: 0 (the file's stored value)",
+                ]),
+                &[],
+            ),
+        ];
+        for (name, bytes, expected, expected_notes) in cases {
+            let (text, notes) = reading_of(name, bytes);
+            for line in expected {
+                assert!(
+                    text.contains(line.as_str()),
+                    "{name} must print {line:?}; its reading is:\n{text}\nnotes: {notes:?}"
+                );
+            }
+            assert_eq!(
+                notes, *expected_notes,
+                "{name} states these notes and no others; its reading is:\n{text}"
+            );
+        }
     }
 }

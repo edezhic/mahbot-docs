@@ -1,0 +1,126 @@
+{
+  "id": "xlsx/formulas-volatile",
+  "format": "xlsx",
+  "direct": true,
+  "chain": [],
+  "source": {
+    "digest": "sha256-5bc1ce57a11fc7f17a9c11f6f5d2547aa36541e233a78f2123bb6c820a0f1f02",
+    "metadata_excluded": [
+      "the two dcterms dates in docProps/core.xml, which the writer stamps with the time it wrote the file"
+    ]
+  },
+  "produced": {
+    "filter": "calc_pdf_Export",
+    "metadata_excluded": [
+      "the document dates and the trailer's identifier, which the reference stamps with the time it ran",
+      "the document checksum the reference writes into the trailer, which covers those stamps",
+      "the whole XMP packet, which carries the reference's own dates and document identifiers and is replaced by a placeholder rather than read",
+      "the six-letter tag the reference puts in front of every font subset's name",
+      "the reference's own encoding of a face — the subset it splits the face into, the program, the widths and the character map of that subset — which the reference chooses differently from one run to the next; what a page drew in is recorded by the face's name and the face file's digest instead"
+    ],
+    "digest": "sha256-e4d79f603d8ebb3810f3ee227faab0b40d3109f32f226bd888f21e8943f2c777"
+  },
+  "pages": {
+    "blank": [],
+    "pages": [
+      {
+        "page": 1,
+        "width_pt": 612.0,
+        "height_pt": 792.0,
+        "faces": [
+          "LiberationSans"
+        ],
+        "lines": [
+          {
+            "text": "2 6 3",
+            "x_pt": 236.041,
+            "y_pt": 80.532,
+            "size_pt": 10.006
+          }
+        ],
+        "pictures": []
+      }
+    ]
+  },
+  "cells": {
+    "recalculation": "always",
+    "sheets": [
+      {
+        "name": "Values",
+        "cells": [
+          {
+            "cell": "D1",
+            "value": {
+              "number": 2.0
+            }
+          },
+          {
+            "cell": "E1",
+            "value": {
+              "number": 6.0
+            }
+          },
+          {
+            "cell": "F1",
+            "value": {
+              "number": 3.0
+            }
+          }
+        ]
+      },
+      {
+        "name": "Volatile",
+        "cells": [
+          {
+            "cell": "A1",
+            "value": "volatile"
+          },
+          {
+            "cell": "B1",
+            "value": "volatile"
+          },
+          {
+            "cell": "C1",
+            "value": "volatile"
+          },
+          {
+            "cell": "D1",
+            "value": "volatile"
+          },
+          {
+            "cell": "E1",
+            "value": "volatile"
+          }
+        ]
+      }
+    ]
+  },
+  "faces": {
+    "named": [
+      {
+        "face": "Calibri",
+        "source": "the workbook's font table",
+        "metric_substitute": "Carlito"
+      }
+    ],
+    "default": null,
+    "used": [
+      "LiberationSans"
+    ],
+    "metric_compatible": [],
+    "not_metric_compatible": [
+      {
+        "face": "Liberation Sans",
+        "reason": "the reference fell back to it: it is no declared metric-compatible substitute for a face the document asks for"
+      }
+    ],
+    "without_metric_substitute": []
+  },
+  "engine_computed": [],
+  "not_shown": [
+    "the layout of this workbook's pages: it states no column widths, row heights or margins, so each side lays its cells out on its own defaults and breaks the pages where its own metrics do; what this document is recorded for is the cell comparison, which reads every value it states",
+    "a formula's own text: the export shows the value the reference computed from it",
+    "a volatile cell's value: the record holds the marker that says it moves, never the value one run happened to compute",
+    "a hidden sheet: the export states it and prints no page for it, so its cells are recorded and drawn nowhere"
+  ]
+}

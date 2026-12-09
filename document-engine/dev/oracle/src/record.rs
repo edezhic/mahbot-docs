@@ -7,7 +7,8 @@
 //!   fonts.conf                        the font configuration the reference was given, byte for byte
 //!   README.md                         what the record is, what it is not, and how to read it
 //!   documents/<family>/<name>/
-//!     document.json                   the canonical description of the document's pages
+//!     document.json                   the canonical description of the document's pages, and for a
+//!                                     workbook the reference's per-cell values
 //!     produced.pdf                    the document the reference produced, kept as produced
 //! ```
 //!
@@ -33,7 +34,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 /// The shape version of the record, so a change to it is deliberate rather than silent.
-pub const SCHEMA: u32 = 9;
+pub const SCHEMA: u32 = 10;
 
 /// Everything the record states once for the whole corpus.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -100,6 +101,10 @@ pub struct Invocation {
     pub arguments: Vec<String>,
     /// The export filter each family was converted with.
     pub filters: BTreeMap<String, String>,
+    /// What the profile told the reference about a workbook it opens: `always`, `never` or `prompt`.
+    /// The record's per-cell values are the ones this mode computes, so a run whose profile states
+    /// another mode refuses rather than judging the engine against values nothing recomputed.
+    pub recalculation: String,
 }
 
 /// The paper a document that states no page setup is printed on. The locale pins it, so what pinned
@@ -190,7 +195,13 @@ pub struct DocumentRecord {
     pub id: String,
     /// Its family.
     pub format: String,
-    /// The operations that produced it, with the two placeholders the corpus declares.
+    /// Whether the document is the writer's product or a builder's own bytes. A direct document is
+    /// synthesised by a corpus builder rather than produced by an operation, so its provenance is
+    /// never mistaken for the writer's.
+    #[serde(default)]
+    pub direct: bool,
+    /// The operations that produced it, with the two placeholders the corpus declares. Empty for a
+    /// direct document, which no operation produced.
     pub chain: Vec<StepRecord>,
     /// The engine's own output this was produced from.
     pub source: Source,
@@ -198,6 +209,10 @@ pub struct DocumentRecord {
     pub produced: Produced,
     /// Its pages.
     pub pages: Pages,
+    /// The reference's own per-cell values, for a workbook. Absent for every other family, which
+    /// states no cell.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cells: Option<CellTable>,
     /// The faces it names and the faces its pages drew a glyph in.
     pub faces: FaceReport,
     /// The numbers the document prints from the engine's layout pass rather than from the
@@ -205,6 +220,60 @@ pub struct DocumentRecord {
     pub engine_computed: Vec<String>,
     /// What the reference's export does not show.
     pub not_shown: Vec<String>,
+}
+
+/// The values the outside reference computed for a workbook's cells, sheet by sheet.
+///
+/// A formula's value is not a page: the export draws what the formula computed, so a page comparison
+/// sees a formatted display and cannot say whether the cell's own answer is right. This table is the
+/// reference's answer for every cell it states, read from a second export of the same document, and
+/// the comparison judges the engine's own computation against it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CellTable {
+    /// The recalculation setting the values were read under. It repeats the identity's own setting,
+    /// so an entry cannot be read as values computed under another mode.
+    pub recalculation: String,
+    /// The workbook's sheets, in the order the workbook states them.
+    pub sheets: Vec<SheetCells>,
+}
+
+/// One sheet's cells, as the reference's export states them.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SheetCells {
+    /// The sheet's name as the workbook states it.
+    pub name: String,
+    /// Every cell the sheet states, in address order. A cell the sheet does not state is not here:
+    /// an absent cell and an empty one are different statements.
+    pub cells: Vec<CellRecord>,
+}
+
+/// One cell the reference's export states.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CellRecord {
+    /// The cell's address, as a workbook spells it: `B5`.
+    pub cell: String,
+    /// The value the reference computed or stated for it.
+    pub value: CellValue,
+}
+
+/// One cell's value, as the reference's export states it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CellValue {
+    /// A number, as the export writes it.
+    Number(f64),
+    /// Text, shared or inline.
+    Text(String),
+    /// A boolean.
+    Bool(bool),
+    /// An error's literal, as the export writes it.
+    Error(String),
+    /// A cell the export states with no value.
+    Empty,
+    /// A cell whose formula reads the clock or a random source. The reference answers another value
+    /// on every run, so the record states this marker rather than a value and the comparison skips
+    /// the cell; a two-run check therefore compares markers, not values.
+    Volatile,
 }
 
 /// One step of a document's chain.
@@ -401,6 +470,9 @@ impl DocumentRecord {
         if self.format != current.format {
             out.push(format!("the format is now {}", current.format));
         }
+        if self.direct != current.direct {
+            out.push("its provenance is now another one".to_string());
+        }
         if self.chain != current.chain {
             out.push("the request chain the corpus declares has changed".to_string());
         }
@@ -447,6 +519,9 @@ impl DocumentRecord {
         }
         if self.not_shown != current.not_shown {
             out.push("what the reference does not show has changed".to_string());
+        }
+        if self.cells != current.cells {
+            out.push("the reference's per-cell values have changed".to_string());
         }
         out
     }
@@ -618,6 +693,12 @@ impl Identity {
             out.push(format!(
                 "the line band is {} points and the record states {}",
                 current.line_band_pt, self.line_band_pt
+            ));
+        }
+        if self.invocation.recalculation != current.invocation.recalculation {
+            out.push(format!(
+                "the reference recalculates a workbook {} and the record states {}",
+                current.invocation.recalculation, self.invocation.recalculation
             ));
         }
         if self.invocation != current.invocation {

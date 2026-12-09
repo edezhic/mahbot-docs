@@ -1,0 +1,371 @@
+{
+  "id": "xlsx/formulas",
+  "format": "xlsx",
+  "direct": true,
+  "chain": [],
+  "source": {
+    "digest": "sha256-4e054e7d057619f022e14b2a0b3e98a98a5815285f49ab975e82017d997d30b6",
+    "metadata_excluded": [
+      "the two dcterms dates in docProps/core.xml, which the writer stamps with the time it wrote the file"
+    ]
+  },
+  "produced": {
+    "filter": "calc_pdf_Export",
+    "metadata_excluded": [
+      "the document dates and the trailer's identifier, which the reference stamps with the time it ran",
+      "the document checksum the reference writes into the trailer, which covers those stamps",
+      "the whole XMP packet, which carries the reference's own dates and document identifiers and is replaced by a placeholder rather than read",
+      "the six-letter tag the reference puts in front of every font subset's name",
+      "the reference's own encoding of a face — the subset it splits the face into, the program, the widths and the character map of that subset — which the reference chooses differently from one run to the next; what a page drew in is recorded by the face's name and the face file's digest instead"
+    ],
+    "digest": "sha256-7a3701bca9481a9722d55b713133d07af15a47aeeb6551b6805a5586b9e53e15"
+  },
+  "pages": {
+    "blank": [],
+    "pages": [
+      {
+        "page": 1,
+        "width_pt": 612.0,
+        "height_pt": 792.0,
+        "faces": [
+          "Carlito"
+        ],
+        "lines": [
+          {
+            "text": "1 0.3 2 3 2 #NAME? 6 12 42",
+            "x_pt": 94.422,
+            "y_pt": 80.816,
+            "size_pt": 10.998
+          },
+          {
+            "text": "2 #DIV/0! Err:502 4",
+            "x_pt": 94.422,
+            "y_pt": 94.592,
+            "size_pt": 10.998
+          },
+          {
+            "text": "3 ab #NAME? 6",
+            "x_pt": 94.422,
+            "y_pt": 108.369,
+            "size_pt": 10.998
+          },
+          {
+            "text": "yes ###",
+            "x_pt": 102.019,
+            "y_pt": 122.145,
+            "size_pt": 10.998
+          },
+          {
+            "text": "42 2024-02-29",
+            "x_pt": 136.063,
+            "y_pt": 135.921,
+            "size_pt": 10.998
+          },
+          {
+            "text": "1E+14 1E+14",
+            "x_pt": 72.425,
+            "y_pt": 149.698,
+            "size_pt": 10.998
+          },
+          {
+            "text": "#N/A",
+            "x_pt": 76.819,
+            "y_pt": 163.474,
+            "size_pt": 10.998
+          },
+          {
+            "text": "2 #NAME? #NAME? 1-2-3",
+            "x_pt": 94.422,
+            "y_pt": 177.25,
+            "size_pt": 10.998
+          }
+        ],
+        "pictures": []
+      },
+      {
+        "page": 2,
+        "width_pt": 612.0,
+        "height_pt": 792.0,
+        "faces": [
+          "Carlito"
+        ],
+        "lines": [
+          {
+            "text": "9.99939 2",
+            "x_pt": 63.78,
+            "y_pt": 80.816,
+            "size_pt": 10.998
+          }
+        ],
+        "pictures": []
+      },
+      {
+        "page": 3,
+        "width_pt": 612.0,
+        "height_pt": 792.0,
+        "faces": [
+          "Carlito"
+        ],
+        "lines": [
+          {
+            "text": "41 42",
+            "x_pt": 88.866,
+            "y_pt": 80.816,
+            "size_pt": 10.998
+          }
+        ],
+        "pictures": []
+      }
+    ]
+  },
+  "cells": {
+    "recalculation": "always",
+    "sheets": [
+      {
+        "name": "Calc",
+        "cells": [
+          {
+            "cell": "A1",
+            "value": {
+              "number": 1.0
+            }
+          },
+          {
+            "cell": "B1",
+            "value": {
+              "number": 0.3
+            }
+          },
+          {
+            "cell": "C1",
+            "value": {
+              "number": 2.0
+            }
+          },
+          {
+            "cell": "D1",
+            "value": {
+              "number": 3.0
+            }
+          },
+          {
+            "cell": "E1",
+            "value": {
+              "number": 2.0
+            }
+          },
+          {
+            "cell": "G1",
+            "value": {
+              "error": "#NAME?"
+            }
+          },
+          {
+            "cell": "H1",
+            "value": {
+              "number": 6.0
+            }
+          },
+          {
+            "cell": "I1",
+            "value": {
+              "number": 12.0
+            }
+          },
+          {
+            "cell": "J1",
+            "value": {
+              "number": 42.0
+            }
+          },
+          {
+            "cell": "K1",
+            "value": {
+              "number": 9.9993896484375
+            }
+          },
+          {
+            "cell": "L1",
+            "value": {
+              "number": 2.0
+            }
+          },
+          {
+            "cell": "A2",
+            "value": {
+              "number": 2.0
+            }
+          },
+          {
+            "cell": "B2",
+            "value": {
+              "error": "#DIV/0!"
+            }
+          },
+          {
+            "cell": "C2",
+            "value": {
+              "error": "#VALUE!"
+            }
+          },
+          {
+            "cell": "D2",
+            "value": {
+              "text": ""
+            }
+          },
+          {
+            "cell": "E2",
+            "value": {
+              "number": 4.0
+            }
+          },
+          {
+            "cell": "A3",
+            "value": {
+              "number": 3.0
+            }
+          },
+          {
+            "cell": "B3",
+            "value": {
+              "text": "ab"
+            }
+          },
+          {
+            "cell": "C3",
+            "value": {
+              "error": "#NAME?"
+            }
+          },
+          {
+            "cell": "E3",
+            "value": {
+              "number": 6.0
+            }
+          },
+          {
+            "cell": "B4",
+            "value": {
+              "text": "yes"
+            }
+          },
+          {
+            "cell": "C4",
+            "value": {
+              "number": 45351.0
+            }
+          },
+          {
+            "cell": "B5",
+            "value": {
+              "number": 42.0
+            }
+          },
+          {
+            "cell": "C5",
+            "value": {
+              "text": "2024-02-29"
+            }
+          },
+          {
+            "cell": "A6",
+            "value": {
+              "number": 100000000000000.0
+            }
+          },
+          {
+            "cell": "B6",
+            "value": {
+              "number": 100000000000000.0
+            }
+          },
+          {
+            "cell": "A7",
+            "value": {
+              "error": "#N/A"
+            }
+          },
+          {
+            "cell": "A8",
+            "value": {
+              "number": 2.0
+            }
+          },
+          {
+            "cell": "B8",
+            "value": {
+              "error": "#NAME?"
+            }
+          },
+          {
+            "cell": "C8",
+            "value": {
+              "error": "#NAME?"
+            }
+          },
+          {
+            "cell": "D8",
+            "value": {
+              "text": "1-2-3"
+            }
+          }
+        ]
+      },
+      {
+        "name": "Lookup",
+        "cells": [
+          {
+            "cell": "A1",
+            "value": {
+              "number": 41.0
+            }
+          },
+          {
+            "cell": "B1",
+            "value": {
+              "number": 42.0
+            }
+          }
+        ]
+      },
+      {
+        "name": "Volatile",
+        "cells": [
+          {
+            "cell": "A1",
+            "value": "volatile"
+          }
+        ]
+      }
+    ]
+  },
+  "faces": {
+    "named": [
+      {
+        "face": "Calibri",
+        "source": "the workbook's font table",
+        "metric_substitute": "Carlito"
+      }
+    ],
+    "default": null,
+    "used": [
+      "Carlito"
+    ],
+    "metric_compatible": [
+      {
+        "face": "Carlito",
+        "substitutes": "Calibri"
+      }
+    ],
+    "not_metric_compatible": [],
+    "without_metric_substitute": []
+  },
+  "engine_computed": [],
+  "not_shown": [
+    "the layout of this workbook's pages: it states no column widths, row heights or margins, so each side lays its cells out on its own defaults and breaks the pages where its own metrics do; what this document is recorded for is the cell comparison, which reads every value it states",
+    "a formula's own text: the export shows the value the reference computed from it",
+    "a cell that holds no value: the export states it with none, and the page draws nothing",
+    "an error's cause: the export draws the error's literal only"
+  ]
+}
