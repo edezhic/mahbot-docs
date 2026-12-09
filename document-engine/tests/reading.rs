@@ -873,3 +873,42 @@ fn a_picture_larger_than_sixty_four_megabytes_is_returned_whole() {
         other => panic!("the large picture still reads, got {other:?}"),
     }
 }
+
+#[test]
+fn an_equation_is_read_wherever_the_document_puts_it() {
+    // A header, a footnote and a table cell carry an equation of their own: the reading prints what
+    // each says, in the mark that tells an agent an equation is there.
+    let dir = scratch();
+    let story = document_in(dir.path(), documents::DOCX_MATH_STORY);
+    let Reading::Text { text, .. } = read(&story, "math-story.docx", dir.path()) else {
+        panic!("the document reads");
+    };
+    assert!(
+        text.contains(r"[equation: \sqrt{h}]"),
+        "the header's radical: {text:?}"
+    );
+    assert!(
+        text.contains(r"[equation: \frac{a}{b}]"),
+        "the footnote's fraction: {text:?}"
+    );
+
+    let deck = document_in(dir.path(), documents::PPTX_MATH);
+    let Reading::Text { text, .. } = read(&deck, "math.pptx", dir.path()) else {
+        panic!("the deck reads");
+    };
+    assert!(
+        text.contains(r"[equation: \frac{t}{2}]"),
+        "the table cell's fraction: {text:?}"
+    );
+    assert!(
+        text.contains("The value [equation: x+1]"),
+        "an inline equation stands where it sits, a space from the word before it: {text:?}"
+    );
+    // A choice that prints something is the branch the page draws: the later choice beside it and
+    // the fallback under both are not page text.
+    assert!(text.contains("first branch"), "{text:?}");
+    assert!(
+        !text.contains("second branch") && !text.contains("spare branch"),
+        "the branch the page never draws is not read: {text:?}"
+    );
+}

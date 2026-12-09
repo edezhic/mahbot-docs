@@ -656,7 +656,7 @@ impl<'a> Placing<'a> {
         let mut seen: BTreeSet<usize> = BTreeSet::new();
         let mut asked = 0;
         for name in names {
-            let (candidates, scans) = self.faces.named_candidates(name, bold, italic);
+            let (candidates, scans) = self.faces.named_candidates(name, bold, italic, false);
             asked += scans;
             for index in candidates {
                 if seen.insert(index) {
@@ -907,6 +907,10 @@ pub(crate) struct Named {
     pub east_asian: Option<String>,
     /// The run's complex-script face.
     pub complex: Option<String>,
+    /// Whether these names are the engine's own choice rather than the document's. The face the crate
+    /// carries under the name is then the one drawn, so a picture the engine draws for itself — an
+    /// equation's symbols — is the same whatever the machine installed under that name.
+    pub carried: bool,
 }
 
 /// One run of text to draw.
@@ -932,13 +936,15 @@ pub(crate) struct Run<'a> {
 }
 
 /// The name a run states for `slot`: its own, else the run's Latin name, which is what a run that
-/// states no East Asian or complex-script face draws those characters with.
-fn named_for(named: &Named, slot: Slot) -> Option<&str> {
-    match slot {
+/// states no East Asian or complex-script face draws those characters with — and whether that name is
+/// the engine's own choice rather than the document's.
+fn named_for(named: &Named, slot: Slot) -> Option<(&str, bool)> {
+    let name = match slot {
         Slot::Latin => named.latin.as_deref(),
         Slot::EastAsian => named.east_asian.as_deref().or(named.latin.as_deref()),
         Slot::Complex => named.complex.as_deref().or(named.latin.as_deref()),
-    }
+    };
+    name.map(|name| (name, named.carried))
 }
 
 /// The face a slot draws in when the run states none: the layout's own defaults, read from their one
@@ -1026,14 +1032,18 @@ fn push(events: &mut Vec<Event>, event: Event) {
 }
 
 impl Faces {
-    /// The faces a run naming `name` tries first, in the order the choice tries them: the document's own
-    /// copies of the family, then the family the set holds or the substitute a suite draws it with —
-    /// and how many scans of the set's entries finding them cost, which is what a page charges.
+    /// The faces a run naming `name` tries first, in the order the choice tries them: the document's
+    /// own copies of the family, then — for a name the engine chose for itself — the copy the crate
+    /// carries rather than whatever the machine installed under that name, or, for a name the
+    /// document states, the family the set holds or the substitute a suite draws it with. It also
+    /// answers how many scans of the set's entries that cost, which is what a page charges; a name
+    /// the engine chose for itself is resolved for the renderer, and no page is charged for it.
     pub(crate) fn named_candidates(
         &self,
         name: &str,
         bold: bool,
         italic: bool,
+        carried: bool,
     ) -> (Vec<usize>, usize) {
         let key = name.to_lowercase();
         let mut order: Vec<usize> = Vec::new();
@@ -1045,15 +1055,22 @@ impl Faces {
         document.sort_by_key(|index| style_rank(&self.entries[*index], bold, italic));
         order.extend(document);
 
-        // 2. the named family, or the substitute an office suite draws it with.
-        let mut held = self.held(&key);
-        scans += self.entries.len();
-        if held.is_empty()
-            && let Some(substitute) = carried::substitute(name)
-        {
-            held = self.held(&substitute.to_lowercase());
+        // 2. the named family, or the substitute an office suite draws it with. A name the engine
+        // chose for itself is drawn in the copy the crate carries, so the picture does not depend on
+        // what the machine installed under that name, and needs no substitute.
+        let mut held = if carried {
+            self.matching(&key, Source::Carried)
+        } else {
+            let held = self.held(&key);
             scans += self.entries.len();
-        }
+            match carried::substitute(name) {
+                Some(substitute) if held.is_empty() => {
+                    scans += self.entries.len();
+                    self.held(&substitute.to_lowercase())
+                }
+                _ => held,
+            }
+        };
         held.sort_by_key(|index| style_rank(&self.entries[*index], bold, italic));
         order.extend(held);
         (order, scans)
@@ -1068,15 +1085,15 @@ impl Faces {
     /// the crate's, each in the order the set holds their sources and each ranked.
     fn candidates(
         &self,
-        named: Option<&str>,
+        named: Option<(&str, bool)>,
         slot: Slot,
         script: &'static str,
         bold: bool,
         italic: bool,
         rankings: &mut BTreeMap<&'static str, Vec<usize>>,
     ) -> (Vec<usize>, usize) {
-        let name = named.unwrap_or_else(|| default_family(slot));
-        let (mut order, _) = self.named_candidates(name, bold, italic);
+        let (name, carried) = named.unwrap_or_else(|| (default_family(slot), false));
+        let (mut order, _) = self.named_candidates(name, bold, italic, carried);
         // How many of the candidates are faces the run names: everything above the ranked pools. A
         // run that names no family names none of them, so the default family it is drawn in is not
         // counted as one of its own.
@@ -1231,7 +1248,7 @@ impl Faces {
     ) -> (Option<usize>, Vec<char>) {
         let slot = unicode::slot(characters[unit.range.start]);
         let named = named_for(run.named, slot);
-        let name = named.unwrap_or_else(|| default_family(slot));
+        let name = named.map_or_else(|| default_family(slot), |(name, _)| name);
         let (order, _) = self.candidates(named, slot, unit.script, run.bold, run.italic, rankings);
         let total = unit.range.len();
         let mut best: Option<(usize, usize)> = None;
@@ -1252,7 +1269,14 @@ impl Faces {
             return (None, characters[unit.range.clone()].to_vec());
         };
         let entry = &self.entries[index];
-        self.say(run, named, name, entry, unit.script, events);
+        self.say(
+            run,
+            named.map(|(name, _)| name),
+            name,
+            entry,
+            unit.script,
+            events,
+        );
         let missing = Self::missing(entry, characters, unit, events);
         (Some(index), missing)
     }

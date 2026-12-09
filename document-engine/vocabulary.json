@@ -505,6 +505,9 @@
     "page_order_chars_max": 65536,
     "page_rules_max": 3000,
     "page_order_bands_max": 64,
+    "math_depth_max": 64,
+    "math_elements_max": 1000,
+    "math_chars_max": 4000,
     "formula_depth_max": 256,
     "formula_nesting_max": 64,
     "formula_text_chars_max": 8192,
@@ -1063,6 +1066,18 @@
     },
     "docx_link": {
       "text": "(link: {address})",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "equation": {
+      "text": "[equation: {equation}]",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "equation_cut": {
+      "text": "[equation: {equation}\u2026]",
       "printed_by": [
         "reading"
       ]
@@ -3645,6 +3660,12 @@
         "writing"
       ]
     },
+    "edit_docx_find_equation": {
+      "text": "the text {find} is not in the document's body: it is an equation's own text, which the reading prints as the equation it states and an edit does not address",
+      "printed_by": [
+        "writing"
+      ]
+    },
     "edit_docx_find_indent": {
       "text": "the text {find} is not in the document's body: the fragment's leading whitespace is either the indentation the reader prints under a block or whitespace the file's text does not hold — search for {trimmed}",
       "printed_by": [
@@ -3983,6 +4004,12 @@
     },
     "edit_pptx_find_absent": {
       "text": "the text {find} is not {where}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_pptx_find_equation": {
+      "text": "the text {find} is not {where}: it is an equation's own text, which the reading prints as the equation it states and an edit does not address",
       "printed_by": [
         "writing"
       ]
@@ -4748,6 +4775,12 @@
         "rendering"
       ]
     },
+    "render_math_unlaid": {
+      "text": "an equation is nested past the depth the engine walks, so part of it was not laid out",
+      "printed_by": [
+        "rendering"
+      ]
+    },
     "render_unshown_equation": {
       "text": "{count} equation{s} not drawn",
       "printed_by": [
@@ -5138,6 +5171,16 @@
       "reading"
     ],
     "docx_field_instruction_chars_max": [
+      "reading"
+    ],
+    "math_depth_max": [
+      "reading",
+      "rendering"
+    ],
+    "math_elements_max": [
+      "reading"
+    ],
+    "math_chars_max": [
       "reading"
     ],
     "link_target_chars_max": [

@@ -22,12 +22,13 @@ use crate::reading::{
     ensure_out_dir, write_picture,
 };
 use crate::support::{
-    attr, counted, mark, one_line, part_directory, rel_id, rels_part_for, resolve_part, scan_names,
+    append_entity, attr, counted, mark, one_line, part_directory, rel_id, rels_part_for,
+    resolve_part, scan_names,
 };
 use crate::unshown::{Unshown, UnshownKind};
 use crate::vocabulary::ppt_marks;
 use quick_xml::Reader;
-use quick_xml::events::{BytesRef, BytesStart, Event};
+use quick_xml::events::{BytesStart, Event};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::io::{Cursor, Read, Seek};
@@ -680,6 +681,140 @@ impl TextRuns {
     }
 }
 
+/// Consume one equation subtree and print what it says into the paragraph being read, so the walk
+/// never sees its runs' characters glued together. `true` when the event opened an equation. Every
+/// walk that reads a slide's paragraphs — the body and a table's cells — reads its equations here.
+fn slide_equation(reader: &mut Reader<&[u8]>, event: &Event<'_>, runs: &mut TextRuns) -> bool {
+    let Event::Start(start) = event else {
+        return false;
+    };
+    if start.local_name().as_ref() != b"m" {
+        return false;
+    }
+    let engine = &crate::vocabulary::vocabulary().engine;
+    if let Some(parsed) = crate::math::read(
+        reader,
+        crate::math::Element::of_start(start),
+        engine.math_depth_max,
+        engine.math_elements_max,
+    ) {
+        // A display paragraph states each of its equations on a line of its own; an inline one stands
+        // where it sits, its mark already separated from the word before it.
+        let printed = crate::math::printed(
+            &parsed.element,
+            parsed.cut,
+            engine.math_chars_max,
+            &runs.paragraph,
+        );
+        let display = printed.display;
+        for (at, line) in printed.lines.into_iter().enumerate() {
+            if display && (at > 0 || !runs.paragraph.is_empty()) {
+                runs.paragraph.push('\n');
+            }
+            runs.paragraph.push_str(&line);
+        }
+    }
+    true
+}
+
+/// Consume the subtree whose start tag was just read, through its matching end, answering how many
+/// tables it held: the model walks the part on its own, so a table the walk skips is still one the
+/// model counts. A part that ends inside the subtree answers the tables it read, as every other walk
+/// ends where the bytes do.
+fn skip_subtree(reader: &mut Reader<&[u8]>, buffer: &mut Vec<u8>) -> usize {
+    let mut depth = 1_usize;
+    let mut tables = 0_usize;
+    loop {
+        match reader.read_event_into(buffer) {
+            Ok(Event::Start(event)) => {
+                depth += 1;
+                if event.local_name().as_ref() == b"tbl" {
+                    tables += 1;
+                }
+            }
+            Ok(Event::Empty(event)) => {
+                if event.local_name().as_ref() == b"tbl" {
+                    tables += 1;
+                }
+            }
+            Ok(Event::End(_)) => {
+                depth -= 1;
+                if depth == 0 {
+                    return tables;
+                }
+            }
+            Ok(Event::Eof) | Err(_) => return tables,
+            _ => {}
+        }
+        buffer.clear();
+    }
+}
+
+/// How much a slide walk has printed: the runs of the paragraph it is in, the lines it has written
+/// and its title's lines. A choice that ends with all three unchanged printed nothing.
+type Printed = (usize, usize, usize);
+
+/// The `mc:AlternateContent` blocks a slide walk has open.
+///
+/// The first choice of a block is the branch a reader that understands it draws, so a later choice
+/// and the fallback beside a choice that printed something are walked over rather than read: the
+/// text of a branch the page never draws is not page text.
+#[derive(Default)]
+struct Branches {
+    /// One entry per open block: whether one of its choices has been taken, which stands however
+    /// that choice ends, and whether the choice taken printed nothing, so the fallback beside it is
+    /// the branch the page draws.
+    blocks: Vec<(bool, bool)>,
+    /// One entry per open choice: what the walk had printed when it began.
+    started: Vec<Printed>,
+}
+
+impl Branches {
+    /// Note the start of the element called `name`, answering whether its subtree is walked over.
+    fn start(&mut self, name: &[u8], printed: Printed) -> bool {
+        match name {
+            b"AlternateContent" => {
+                self.blocks.push((false, false));
+                false
+            }
+            b"Choice" if self.blocks.last().is_some_and(|(taken, _)| *taken) => true,
+            b"Choice" => {
+                if let Some((taken, _)) = self.blocks.last_mut() {
+                    *taken = true;
+                }
+                self.started.push(printed);
+                false
+            }
+            // A fallback beside a choice that printed something is walked over: the choice is the
+            // branch the page draws. A fallback beside a choice that printed nothing, and one
+            // standing with no choice before it at all, is that branch itself.
+            b"Fallback" => self
+                .blocks
+                .last()
+                .is_some_and(|(taken, quiet)| *taken && !*quiet),
+            _ => false,
+        }
+    }
+
+    /// Note the end of the element called `name`: a choice that printed nothing has the fallback
+    /// beside it read, and a block that ends closes its own entry.
+    fn end(&mut self, name: &[u8], printed: Printed) {
+        match name {
+            b"Choice" => {
+                if let Some(started) = self.started.pop()
+                    && let Some((_, quiet)) = self.blocks.last_mut()
+                {
+                    *quiet = printed == started;
+                }
+            }
+            b"AlternateContent" => {
+                self.blocks.pop();
+            }
+            _ => {}
+        }
+    }
+}
+
 /// A part's `<a:t>` text, in document order: a newline at `<a:br/>` and each `<a:p>`
 /// end, nothing from an `<a:fld>`. Text of a `<p:sp>` whose `<p:ph>` declares the title
 /// goes to [`SlideText::title`]; everything else to [`SlideText::lines`], except a table's
@@ -712,10 +847,27 @@ fn slide_text(
     let mut table_number = 0_usize;
     let mut table_index = 0_usize;
     let mut lost: Vec<(usize, usize)> = Vec::new();
+    let mut branches = Branches::default();
     loop {
         let Ok(event) = reader.read_event_into(&mut buffer) else {
             return None;
         };
+        let printed = (runs.paragraph.len(), lines.len(), title.len());
+        match &event {
+            // A later choice, and a fallback beside a choice that printed something, are walked
+            // over: their tables are still tables of the part, so the walk keeps counting them.
+            Event::Start(start) if branches.start(start.local_name().as_ref(), printed) => {
+                table_index += skip_subtree(&mut reader, &mut buffer);
+                continue;
+            }
+            Event::End(end) => branches.end(end.local_name().as_ref(), printed),
+            _ => {}
+        }
+        // An equation is content of its own, printed as what it says rather than as its runs'
+        // characters glued together; its subtree is consumed whole, so the walk never sees it.
+        if slide_equation(&mut reader, &event, &mut runs) {
+            continue;
+        }
         // Note the runs first, so a paragraph accumulates whichever event is
         // the one that ends it.
         let ended = runs.note(&event);
@@ -726,12 +878,7 @@ fn slide_text(
                 b"tbl" => {
                     tables_open += 1;
                     table_number += 1;
-                    if let Some(table) = tables.get(table_index) {
-                        lines.extend(table_lines(table_number, table));
-                        if table.stated_columns > table.columns {
-                            lost.push((table_number, table.stated_columns - table.columns));
-                        }
-                    }
+                    slide_table(&tables, table_index, table_number, &mut lines, &mut lost);
                     table_index += 1;
                 }
                 _ => {}
@@ -740,12 +887,7 @@ fn slide_text(
                 b"ph" => mark_title(&mut shapes, &event, &is_title),
                 b"tbl" => {
                     table_number += 1;
-                    if let Some(table) = tables.get(table_index) {
-                        lines.extend(table_lines(table_number, table));
-                        if table.stated_columns > table.columns {
-                            lost.push((table_number, table.stated_columns - table.columns));
-                        }
-                    }
+                    slide_table(&tables, table_index, table_number, &mut lines, &mut lost);
                     table_index += 1;
                 }
                 _ => {}
@@ -812,10 +954,27 @@ fn table_lost_notes(number: usize, lost: &[(usize, usize)]) -> Vec<String> {
         .collect()
 }
 
-/// The lines one table prints: its summary, then one line per grid row, each cell's paragraphs
-/// joined on the cell's one line. Every row states every column, so an absorbed cell keeps its place
-/// as an empty one; a merge's origin prints its text and the merge's own range. The Word arm's rows
-/// keep an empty cell's place the same way, trimming only whitespace.
+/// Print the table at `index`, numbered `number`, and name the columns it states past the reader's
+/// bound.
+fn slide_table(
+    tables: &[pptx_table::Table],
+    index: usize,
+    number: usize,
+    lines: &mut Vec<String>,
+    lost: &mut Vec<(usize, usize)>,
+) {
+    if let Some(table) = tables.get(index) {
+        lines.extend(table_lines(number, table));
+        if table.stated_columns > table.columns {
+            lost.push((number, table.stated_columns - table.columns));
+        }
+    }
+}
+
+/// The lines one table prints: its summary, then one line per grid row, each cell's paragraphs joined
+/// on the cell's one line. Every row states every column, so an absorbed cell keeps its place as an
+/// empty one; a merge's origin prints its text and the merge's own range. The Word arm's rows keep an
+/// empty cell's place the same way, trimming only whitespace.
 fn table_lines(number: usize, table: &pptx_table::Table) -> Vec<String> {
     let rows = counted(table.rows, mark("table_row_noun"));
     let columns = counted(table.columns, mark("table_column_noun"));
@@ -1594,20 +1753,6 @@ impl<'a> Part<'a> {
     /// real thing. An entry the package left empty ([`blank`]) declares nothing instead.
     fn unreadable(&self) -> bool {
         self.cut() || (!self.kind && !blank(self.bytes))
-    }
-}
-
-/// Resolve one XML entity reference (`&amp;`, `&#x41;`) in run text. An
-/// unresolvable reference is dropped rather than aborting the whole body.
-fn append_entity(text: &mut String, reference: &BytesRef<'_>) {
-    if let Ok(name) = reference.decode()
-        && let Some(resolved) = quick_xml::escape::resolve_predefined_entity(&name)
-    {
-        text.push_str(resolved);
-        return;
-    }
-    if let Ok(Some(character)) = reference.resolve_char_ref() {
-        text.push(character);
     }
 }
 
@@ -2830,5 +2975,39 @@ mod tests {
             panic!("expected Text outcome for a well-formed docx");
         };
         assert_eq!(images, vec![dir.path().join("a_b.png")]);
+    }
+
+    /// The fallback of an alternate content block is the page's text only when the choice beside it
+    /// prints nothing this reader renders.
+    #[test]
+    fn a_deck_reads_the_fallback_of_a_choice_it_cannot_render() {
+        let unrendered = br#"<p:sld><p:cSld><p:spTree><p:sp><p:txBody><a:p><mc:AlternateContent><mc:Choice Requires="a14"><a14:ink/></mc:Choice><mc:Fallback><a:r><a:t>drawn by an older reader</a:t></a:r></mc:Fallback></mc:AlternateContent></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>"#;
+        let text = slide_text(unrendered, |_, _| false).expect("a slide");
+        assert!(
+            text.lines.iter().any(|line| line.contains("older reader")),
+            "the fallback is read: {:?}",
+            text.lines
+        );
+        let rendered = br#"<p:sld><p:cSld><p:spTree><p:sp><p:txBody><a:p><mc:AlternateContent><mc:Choice Requires="a14"><a:r><a:t>newer markup</a:t></a:r></mc:Choice><mc:Fallback><a:r><a:t>older markup</a:t></a:r></mc:Fallback></mc:AlternateContent></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>"#;
+        let text = slide_text(rendered, |_, _| false).expect("a slide");
+        assert!(
+            text.lines.iter().any(|line| line.contains("newer markup")),
+            "the choice is read: {:?}",
+            text.lines
+        );
+        assert!(
+            !text.lines.iter().any(|line| line.contains("older markup")),
+            "the fallback is not drawn beside it: {:?}",
+            text.lines
+        );
+        // A fallback with no choice before it in its block is the only branch there is: a page that
+        // draws it is a page the reading delivers, however abnormal the markup.
+        let alone = br"<p:sld><p:cSld><p:spTree><p:sp><p:txBody><a:p><mc:AlternateContent><mc:Fallback><a:r><a:t>no choice at all</a:t></a:r></mc:Fallback></mc:AlternateContent></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>";
+        let text = slide_text(alone, |_, _| false).expect("a slide");
+        assert!(
+            text.lines.iter().any(|line| line.contains("no choice")),
+            "a fallback standing alone is read: {:?}",
+            text.lines
+        );
     }
 }

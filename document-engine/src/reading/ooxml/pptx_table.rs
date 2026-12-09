@@ -111,6 +111,9 @@ pub(crate) fn tables(xml: &[u8]) -> Vec<Table> {
             break;
         };
         let after = usize::try_from(reader.buffer_position()).unwrap_or(usize::MAX);
+        if super::slide_equation(&mut reader, &event, &mut runs) {
+            continue;
+        }
         let ended = runs.note(&event);
         match event {
             Event::Start(event) => match event.local_name().as_ref() {
@@ -420,6 +423,23 @@ mod tests {
         assert_eq!(found.lines, vec!["C2".to_owned()]);
         assert!(table.cell(0, 2).is_none(), "the first row states two cells");
         assert!(table.cell(2, 0).is_none(), "the table states two rows");
+    }
+
+    #[test]
+    fn an_equation_in_a_cell_prints_what_it_says() {
+        // A cell's equation is read by the same walk as a body's: the mark says what it states, and
+        // the runs' characters are never glued together as they are in the part.
+        let xml = slide(
+            "<a:gridCol/>",
+            "<a:tr><a:tc><a:txBody><a:bodyPr/><a:p><a14:m><m:oMath><m:f>\
+             <m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den>\
+             </m:f></m:oMath></a14:m></a:p></a:txBody></a:tc></a:tr>",
+        );
+        let tables = tables(xml.as_bytes());
+        let expected = crate::vocabulary::vocabulary()
+            .marks
+            .format("equation", &[("equation", "\\frac{a}{b}")]);
+        assert_eq!(tables[0].cells[0].lines, vec![expected]);
     }
 
     #[test]

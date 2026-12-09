@@ -148,6 +148,7 @@ mod contained;
 mod deck;
 mod detect;
 mod formula;
+mod math;
 mod number;
 mod numfmt;
 pub mod operation;

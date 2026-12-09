@@ -48,7 +48,8 @@ pub(crate) enum UnshownKind {
     /// A page a reading could not deliver as an image; the text, where there was any, is delivered
     /// without it.
     Page,
-    /// An equation a renderer does not draw.
+    /// An equation a renderer drew nothing of. An equation it can lay out is drawn, and a construct
+    /// it cannot reach is named as a note rather than counted here.
     Equation,
     /// A shape whose kind a renderer does not draw.
     Shape,

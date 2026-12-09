@@ -499,6 +499,15 @@ pub struct EngineBounds {
     /// lines, so this is what bounds the sweep's work on a page of many aligned wide gaps; a page
     /// past it establishes no layout and keeps the order its content stream states.
     pub page_order_bands_max: usize,
+    /// The deepest an equation's markup is walked: a construct nested past it is not read, so the
+    /// walk cannot exhaust the stack.
+    pub math_depth_max: usize,
+    /// The most elements one equation's markup may hold. The reading builds its tree under this
+    /// bound and cuts it short past it; the renderer lays out a tree the package parse already
+    /// holds, so there it is the depth bound that bounds the walk.
+    pub math_elements_max: usize,
+    /// The most characters one equation's linear form prints, the form's own marks included.
+    pub math_chars_max: usize,
     /// The deepest formula nesting an evaluation descends: a cell's formula may call a function
     /// whose argument is another cell's formula, and a workbook can make that chain as long as it
     /// likes; the expression inside one cell's formula is counted from that formula's own start.

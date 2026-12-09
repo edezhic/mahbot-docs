@@ -12,7 +12,9 @@ use document_engine::reading::{self, Reading};
 use document_engine::render::{Rendered, RenderedPage, render};
 use document_engine::test_support::font::Builder;
 use document_engine::test_support::marks::sentence;
-use document_engine::test_support::{Faces, build, coverage, documents};
+use document_engine::test_support::{
+    Faces, build, coverage, documents, equation_forms, equation_words,
+};
 use document_engine::vocabulary::{Producer, vocabulary};
 
 /// The set every test draws with: the faces the crate carries, so a test's picture is the same on
@@ -1271,7 +1273,7 @@ fn render_parts(
 /// its contract. The list is kept by hand, so the test below also checks the other direction — every
 /// line a corpus render puts in its notes is one of these — and a new mark of this kind therefore
 /// cannot slip in unlisted.
-const NOTES: [&str; 25] = [
+const NOTES: [&str; 26] = [
     "formula_not_computed",
     "formula_seed_derived",
     "render_anchor_unresolved",
@@ -1289,6 +1291,7 @@ const NOTES: [&str; 25] = [
     "render_formula_cached",
     "render_justified",
     "render_line_face",
+    "render_math_unlaid",
     "render_margins_refused",
     "render_page_size_ignored",
     "render_paper_unknown",
@@ -1539,6 +1542,404 @@ const PAGE_KINDS: [&str; 8] = [
     "render_unshown_rendered_page",
 ];
 
+// ── equations ────────────────────────────────────────────────────────────────────────────────
+
+/// The pages one corpus document renders to.
+fn rendered(directory: &tempfile::TempDir, name: &str) -> Vec<RenderedPage> {
+    let document =
+        documents::document(name).unwrap_or_else(|| panic!("`{name}` is not a corpus document"));
+    let path = write(directory.path(), name, &(document.build)());
+    match render(&path, name, faces()) {
+        Rendered::Pages { pages, .. } => pages,
+        Rendered::Refused(failure) => panic!("{name} was refused: {}", failure.reason),
+    }
+}
+
+/// Every line of every page, as one list.
+fn lines_of(pages: &[RenderedPage]) -> Vec<&document_engine::render::PlacedLine> {
+    pages.iter().flat_map(|page| page.lines.iter()).collect()
+}
+
+/// No construct of a corpus equation is left unlaid: every document whose content is an equation is
+/// laid out whole, so the page never states that a construct of it was past the depth the engine
+/// walks.
+///
+/// What each equation's words are, and that the page draws them, is `every_word_a_document_holds_is_drawn_or_named`'s
+/// check over the whole corpus; the geometry of each construct is proved where the layout is
+/// (`render::math`). What these documents add here is that the markup reaches the page without a
+/// construct being cut off on the way.
+#[test]
+fn a_corpus_equation_is_laid_out_whole() {
+    let directory = scratch();
+    for name in [
+        "math-fraction.docx",
+        "math-sum.docx",
+        "math-matrix.docx",
+        "math-scripts.docx",
+        "math-accents.docx",
+        "math-constructs.docx",
+        "math-display.docx",
+        "math-radical.docx",
+    ] {
+        let pages = rendered(&directory, name);
+        assert!(!pages.is_empty(), "{name} draws a page");
+        let (_, notes, _) = render_parts(&directory, name);
+        let unlaid = vocabulary().marks.get("render_math_unlaid");
+        assert!(
+            !notes.iter().any(|note| note.contains(unlaid)),
+            "{name}: nothing in the equation is past the depth the engine walks: {notes:?}"
+        );
+    }
+}
+
+#[test]
+fn a_radical_is_drawn_over_what_it_covers() {
+    let directory = scratch();
+    let radical = rendered(&directory, "math-radical.docx");
+    let plain = rendered(&directory, "math-fraction.docx");
+    let radicand = radical[0]
+        .lines
+        .iter()
+        .find(|line| line.text.contains("x+1"))
+        .expect("the radicand is drawn");
+    // The same page's plain text starts at the column's edge: the radicand starts a check mark to
+    // the right of it, so the sign is drawn and the radicand sits over what it covers.
+    let text = plain[0]
+        .lines
+        .iter()
+        .find(|line| line.text.contains("Value"))
+        .expect("the plain text is drawn");
+    assert!(
+        radicand.x_pt > text.x_pt + 2.0,
+        "the check mark stands before the radicand: {radicand:?} against {text:?}"
+    );
+    // A degree the markup states is drawn above the check mark and before what it covers, where the
+    // form states it: `\sqrt[3]{y}`.
+    let lines = lines_of(&radical);
+    let degree = lines
+        .iter()
+        .find(|line| line.text.trim() == "3")
+        .expect("the degree is drawn");
+    let covered = lines
+        .iter()
+        .find(|line| line.text.trim() == "y")
+        .expect("the radicand under the degree is drawn");
+    assert!(
+        degree.y_pt < covered.y_pt,
+        "the degree stands above what the radical covers: {degree:?} against {covered:?}"
+    );
+    assert!(
+        degree.x_pt < covered.x_pt,
+        "the degree stands before the radicand, over the check mark: {degree:?} against {covered:?}"
+    );
+}
+
+#[test]
+fn a_deck_display_equation_stands_on_its_own_line_where_its_markup_puts_it() {
+    let directory = scratch();
+    let pages = rendered(&directory, "math.pptx");
+    let lines = &pages[0].lines;
+    let text = lines
+        .iter()
+        .find(|line| line.text.contains("Before"))
+        .expect("the paragraph's text is drawn");
+    assert!(
+        !text.text.contains('q'),
+        "the display equation does not stand on the text's line: {text:?}"
+    );
+    let line = |character: char| {
+        lines
+            .iter()
+            .find(|line| line.text.trim() == character.to_string())
+            .unwrap_or_else(|| panic!("the equation over `{character}` is drawn"))
+    };
+    let (first, second, right) = (line('q'), line('r'), line('w'));
+    assert!(
+        first.y_pt > text.y_pt,
+        "the display equation stands below the text's line"
+    );
+    assert!(
+        second.y_pt > first.y_pt,
+        "each equation of a display paragraph stands on its own line: {first:?} against {second:?}"
+    );
+    assert!(
+        right.x_pt > first.x_pt + 50.0,
+        "the equation the markup justifies right stands at the column's right edge: {right:?} \
+         against {first:?}"
+    );
+}
+
+#[test]
+fn a_deck_keeps_the_space_around_an_equation_between_text() {
+    let directory = scratch();
+    let pages = rendered(&directory, "math.pptx");
+    let lines = lines_of(&pages);
+    assert!(
+        lines.iter().any(|line| line.text.contains("j and k")),
+        "the space before the text and the one before the second equation are drawn: {lines:?}"
+    );
+}
+
+#[test]
+fn a_deck_counts_an_equation_that_draws_nothing_and_gives_it_no_line() {
+    // A phantom is drawn as the space it takes and as nothing else: the deck counts the equation as
+    // one it did not draw, exactly as the Word arm counts it, and gives it no line.
+    let directory = scratch();
+    let pages = rendered(&directory, "math.pptx");
+    let named = vocabulary()
+        .marks
+        .format("render_unshown_equation", &[("count", "1"), ("s", "")]);
+    assert!(
+        pages.iter().any(|page| page.unshown.contains(&named)),
+        "the deck says an equation was not drawn: {:?}",
+        pages.iter().map(|page| &page.unshown).collect::<Vec<_>>()
+    );
+    assert!(
+        !lines_of(&pages)
+            .iter()
+            .any(|line| line.text.contains("hidden")),
+        "the equation that draws nothing draws no line: {:?}",
+        lines_of(&pages)
+    );
+}
+
+#[test]
+fn a_deck_draws_a_choice_it_cannot_render_once_by_its_fallback() {
+    let directory = scratch();
+    let pages = rendered(&directory, "math.pptx");
+    let drawn: Vec<&str> = lines_of(&pages)
+        .iter()
+        .map(|line| line.text.as_str())
+        .filter(|line| line.contains("choice") || line.contains("fallback"))
+        .collect();
+    assert_eq!(
+        drawn,
+        ["plain fallback"],
+        "the fallback is drawn once, and neither the choice this arm cannot render nor the later one"
+    );
+}
+
+#[test]
+fn a_deck_moves_an_equation_that_does_not_fit_to_the_next_line() {
+    let directory = scratch();
+    let pages = rendered(&directory, "math.pptx");
+    let lines = lines_of(&pages);
+    let text = lines
+        .iter()
+        .find(|line| line.text.contains("already carrying words"))
+        .expect("the words before the equation are drawn");
+    let equation = lines
+        .iter()
+        .find(|line| line.text.contains("cannot stand beside them"))
+        .expect("the equation after the words is drawn");
+    assert!(
+        !text.text.contains("cannot stand beside them"),
+        "the equation does not stand beside the words: {text:?}"
+    );
+    assert!(
+        equation.y_pt > text.y_pt,
+        "the equation that cannot fit beside the words moves to a line of its own: {equation:?} \
+         against {text:?}"
+    );
+    assert!(
+        pages
+            .iter()
+            .flat_map(|page| &page.unshown)
+            .all(|line| !line.contains("past the page's edge")),
+        "the line it moved to holds it: {:?}",
+        pages.iter().map(|page| &page.unshown).collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn a_display_equation_starts_at_the_line_it_stands_on() {
+    let directory = scratch();
+    // The same fraction, once inline in the page's first line and once as a display paragraph at
+    // the top of the page: the display equation must stand where the first line does, not one empty
+    // line below it.
+    let display = rendered(&directory, "math-display.docx");
+    let inline = rendered(&directory, "math-fraction.docx");
+    let display_denominator = display[0]
+        .lines
+        .iter()
+        .find(|line| line.text.trim() == "b")
+        .expect("the display fraction's denominator");
+    let inline_denominator = inline[0]
+        .lines
+        .iter()
+        .find(|line| line.text.trim() == "2")
+        .expect("the inline fraction's denominator");
+    assert!(
+        (display_denominator.y_pt - inline_denominator.y_pt).abs() < 1.0,
+        "the display equation starts where the first line does: {display_denominator:?} against \
+         {inline_denominator:?}"
+    );
+}
+
+#[test]
+fn an_equation_draws_the_same_picture_twice() {
+    let directory = scratch();
+    for name in [
+        "math-fraction.docx",
+        "math-sum.docx",
+        "math-radical.docx",
+        "math-matrix.docx",
+        "math-constructs.docx",
+        "math-display.docx",
+        "math-accents.docx",
+        "math-scripts.docx",
+        "math-deep.docx",
+        "math-long.docx",
+        "math-story.docx",
+        "math-style.docx",
+        "math.pptx",
+    ] {
+        let first = rendered(&directory, name);
+        let second = rendered(&directory, name);
+        assert_eq!(first.len(), second.len(), "{name}");
+        for (one, other) in first.iter().zip(&second) {
+            assert_eq!(one.lines, other.lines, "{name}");
+            let (Some(one), Some(other)) = (&one.picture, &other.picture) else {
+                panic!("{name} draws a picture");
+            };
+            assert_eq!(one.rgba, other.rgba, "{name}");
+        }
+    }
+}
+
+#[test]
+fn an_equation_is_drawn_wherever_the_document_puts_it() {
+    // A header, a footnote and a table cell are carriers of their own: the same construct the body
+    // holds is drawn where the document states it, not only in the body.
+    let directory = scratch();
+    let story = rendered(&directory, "math-story.docx");
+    let lines = lines_of(&story);
+    let line = |wanted: &str| {
+        lines
+            .iter()
+            .find(|line| line.text.trim() == wanted)
+            .unwrap_or_else(|| panic!("`{wanted}` is drawn: {lines:?}"))
+    };
+    // The header's radical is drawn beside the header's own text, and the footnote's fraction with
+    // its numerator over its denominator.
+    assert!(
+        lines.iter().any(|line| line.text.contains("Head h")),
+        "the header's radicand is drawn beside its text: {lines:?}"
+    );
+    assert!(
+        line("a").y_pt < line("b").y_pt,
+        "the footnote's numerator stands over its denominator"
+    );
+    // The table's fraction, in the cell the deck puts it in.
+    let table = rendered(&directory, "math.pptx");
+    let lines = lines_of(&table);
+    let numerator = lines
+        .iter()
+        .find(|line| line.text.trim() == "t")
+        .expect("the table cell's numerator is drawn");
+    let denominator = lines
+        .iter()
+        .find(|line| line.text.trim() == "2")
+        .expect("the table cell's denominator is drawn");
+    assert!(
+        numerator.y_pt < denominator.y_pt,
+        "the cell's fraction is stacked: {numerator:?} against {denominator:?}"
+    );
+}
+
+#[test]
+fn a_deck_draws_the_first_choice_and_neither_of_the_others() {
+    let directory = scratch();
+    let pages = rendered(&directory, "math.pptx");
+    let drawn: Vec<&str> = lines_of(&pages)
+        .iter()
+        .map(|line| line.text.as_str())
+        .filter(|line| line.contains("branch"))
+        .collect();
+    assert_eq!(
+        drawn,
+        ["first branch"],
+        "a choice that printed something is the branch drawn, and neither a later choice nor its \
+         fallback is"
+    );
+}
+
+#[test]
+fn a_styled_equation_run_reaches_the_page_as_its_markup_states() {
+    // The math italic tells a variable from a word, and a run states its own style: a plain run, an
+    // italic one, one that states no italic, and one at the size and the weight it states. What
+    // reaches the page is what the markup gives the run, not only what the paragraph states. Every
+    // property branch is pinned where the layout is (`render::math`'s
+    // `a_run_is_drawn_in_the_style_its_markup_states`); what this adds is that the markup reaches
+    // the page.
+    let directory = scratch();
+    let pages = rendered(&directory, "math-style.docx");
+    let lines = lines_of(&pages);
+    let line = |wanted: &str| {
+        lines
+            .iter()
+            .find(|line| line.text.trim() == wanted)
+            .unwrap_or_else(|| panic!("`{wanted}` is drawn: {lines:?}"))
+    };
+    for word in ["plain", "leaning", "roman"] {
+        assert!(
+            (line(word).size_pt - 10.0).abs() < 1e-9,
+            "`{word}` is drawn at the paragraph's size: {:?}",
+            line(word)
+        );
+    }
+    // `w:sz` counts half-points: forty of them are twenty points, and a line states the largest size
+    // it holds.
+    assert!(
+        (line("big").size_pt - 20.0).abs() < 1e-9,
+        "the size the run states reaches the page: {:?}",
+        line("big")
+    );
+}
+
+#[test]
+fn a_part_that_nests_past_the_bound_is_drawn_down_to_it_and_named() {
+    // A part nesting past the bound is one the reference's own parser cannot open, and it is still a
+    // part whose shallow content a page can show: what stands above the bound is drawn, and the
+    // document names the part and the bound rather than answering a file it could not read.
+    let directory = scratch();
+    let pages = rendered(&directory, "deep-part.docx");
+    let drawn: Vec<&str> = lines_of(&pages)
+        .iter()
+        .map(|line| line.text.as_str())
+        .collect();
+    assert!(
+        drawn.iter().any(|line| line.contains("shallow")),
+        "the text above the bound is drawn: {drawn:?}"
+    );
+    let (reports, _, _) = render_parts(&directory, "deep-part.docx");
+    let bound = vocabulary().limits.xml_element_depth_max;
+    let named = vocabulary().marks.format(
+        "render_part_too_deep",
+        &[("name", "word/document.xml"), ("max", &bound.to_string())],
+    );
+    assert!(
+        reports.contains(&named),
+        "the part and the bound it reached are named: {reports:?}"
+    );
+}
+
+#[test]
+fn a_construct_the_layout_cannot_reach_is_named_and_the_rest_is_drawn() {
+    let directory = scratch();
+    let pages = rendered(&directory, "math-deep.docx");
+    let notes = render_parts(&directory, "math-deep.docx").1;
+    let unlaid = vocabulary().marks.get("render_math_unlaid");
+    assert!(
+        notes.iter().any(|note| note.contains(unlaid)),
+        "the page names the construct it could not reach: {notes:?}"
+    );
+    assert!(
+        pages.iter().any(|page| !page.lines.is_empty()),
+        "what the equation can draw is drawn"
+    );
+}
+
 /// Every word a document's reading gives as page text is drawn on a page or named in the report.
 ///
 /// The words are the reading's own: the reading is the engine's statement of what a document holds,
@@ -1667,17 +2068,17 @@ fn every_word_a_document_holds_is_drawn_or_named() {
             .chain(reported.iter().cloned())
             .collect();
         // A word may be broken between two lines — a Chinese sentence has no spaces in it, so a
-        // line breaks inside a word — and the page then draws it as the two pieces of one run. The
-        // page's own text is read as that run, so a word that is split is still a word the page
-        // holds, while a word the page dropped is in neither the tokens nor the text.
-        let text_of_pages: String = pages
+        // line breaks inside a word — and the page then draws it as the two pieces of one run: the
+        // line's last characters and the next line's first ones spell it. A word the page dropped
+        // is in neither the tokens nor any such pair of halves, and one character cannot be broken.
+        let lines: Vec<&str> = pages
             .iter()
             .flat_map(|page| page.lines.iter())
             .map(|line| line.text.as_str())
             .collect();
         let missing: Vec<&String> = held
             .iter()
-            .filter(|word| !drawn.contains(*word) && !text_of_pages.contains(word.as_str()))
+            .filter(|word| !drawn.contains(*word) && !drawn_across(word, &lines))
             .collect();
         assert!(
             missing.is_empty(),
@@ -1697,6 +2098,35 @@ fn every_word_a_document_holds_is_drawn_or_named() {
             "the rule covers every Office family ({families:?})"
         );
     }
+}
+
+/// Whether the page spells `word` across line breaks: the break falls inside the word, so a line
+/// ends with its first characters, the lines between are wholly inside it, and the last begins with
+/// the rest. A word of one character cannot be broken, so it is only ever the token a line draws.
+fn drawn_across(word: &str, lines: &[&str]) -> bool {
+    let letters: Vec<char> = word.chars().collect();
+    for (index, line) in lines.iter().enumerate() {
+        for split in 1..letters.len() {
+            let head: String = letters[..split].iter().collect();
+            if !line.ends_with(&head) {
+                continue;
+            }
+            let mut rest: String = letters[split..].iter().collect();
+            for next in &lines[index + 1..] {
+                if let Some(tail) = rest.strip_prefix(*next) {
+                    rest = tail.to_string();
+                    if rest.is_empty() {
+                        return true;
+                    }
+                } else if next.starts_with(&rest) {
+                    return true;
+                } else {
+                    break;
+                }
+            }
+        }
+    }
+    false
 }
 
 /// A document's extension, or `None` for a name that states none.
@@ -1754,14 +2184,40 @@ fn content_words(text: &str, reported: &std::collections::BTreeSet<String>) -> V
         let header = lines
             .get(index)
             .is_some_and(|next| indentation(next) > depth && !next.trim().is_empty());
+        // A display equation stands on a line of its own and is shaped like a label, but it states
+        // page text: its mark is removed with its span, and the words it carries are read from the
+        // raw text below.
         if header || label(trimmed) {
             excused.extend(tokens(trimmed));
             continue;
         }
         words.extend(line_words(trimmed, &hidden));
     }
+    // An equation's mark and the form's own command names are syntax, not page text: the words the
+    // equation carries are page text wherever the mark sits — a line of its own or inside a
+    // paragraph — so they are read from the raw text, which still holds the mark.
+    for line in text.lines() {
+        words.extend(line_words(&equation_carried(line), &hidden));
+    }
     words.retain(|word| !excused.contains(word));
     words
+}
+
+/// The words the equations of `line` carry, as the page draws them: the mark's own text and the form's
+/// escape are read from the module that writes them, so this check cannot derive either a second time.
+///
+/// A form the reading cut short is not read: it states the beginning of what the equation says and
+/// the page draws the rest, so the words it states are not words the reading failed to deliver.
+fn equation_carried(line: &str) -> String {
+    let mut out = String::new();
+    for (form, cut) in equation_forms(line) {
+        if cut {
+            continue;
+        }
+        out.push_str(&equation_words(form));
+        out.push(' ');
+    }
+    out
 }
 
 /// Whether a label names a construct the render's report itself names: every word of the label but
@@ -1889,12 +2345,26 @@ fn cleaned(text: &str) -> String {
     }
     let mut out = String::with_capacity(text.len());
     let mut depth = 0_usize;
+    // Inside a span the linear form's escape protects the character after it, so a form holding a
+    // bracket does not close the span it is printed in.
+    let mut escaped = false;
     for character in text.chars() {
-        match character {
-            '[' => depth += 1,
-            ']' => depth = depth.saturating_sub(1),
-            _ if depth == 0 => out.push(character),
-            _ => {}
+        if depth > 0 {
+            if escaped {
+                escaped = false;
+            } else if character == '\\' {
+                escaped = true;
+            } else if character == '[' {
+                depth += 1;
+            } else if character == ']' {
+                depth -= 1;
+            }
+            continue;
+        }
+        if character == '[' {
+            depth += 1;
+        } else {
+            out.push(character);
         }
     }
     out

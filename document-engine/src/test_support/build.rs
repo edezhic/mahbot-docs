@@ -16308,6 +16308,344 @@ pub fn docx_line_face() -> Vec<u8> {
     ))
 }
 
+// ── equations ────────────────────────────────────────────────────────────────────────────────
+
+/// A Word package whose body states an equation: the same body a fill case builds, with the math
+/// namespace the equation's markup is written in.
+fn docx_math_body(body: &str) -> Vec<u8> {
+    let namespaces = format!(
+        r#"{DOCX_NAMESPACES} xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math""#
+    );
+    docx_package_around(
+        body,
+        &namespaces,
+        &docx_rels(&[]),
+        &docx_content_types(&[], &[]),
+        &[],
+    )
+}
+
+/// A Word document whose paragraph holds a fraction beside its text: the numerator, the bar and the
+/// denominator are drawn where the markup states them.
+#[must_use]
+pub fn docx_math_fraction() -> Vec<u8> {
+    docx_math_body(concat!(
+        r#"<w:p><w:r><w:t>Value </w:t></w:r>"#,
+        r#"<m:oMath><m:f><m:num><m:r><m:t>a+b</m:t></m:r></m:num>"#,
+        r#"<m:den><m:r><m:t>2</m:t></m:r></m:den></m:f></m:oMath>"#,
+        r#"<w:r><w:t> is</w:t></w:r></w:p>"#,
+    ))
+}
+
+/// A Word document whose paragraph holds a sum with its limits: the operator grows and its subscript
+/// and superscript stand under and over it.
+#[must_use]
+pub fn docx_math_sum() -> Vec<u8> {
+    docx_math_body(concat!(
+        r#"<w:p><m:oMath><m:nary><m:naryPr><m:chr m:val="∑"/><m:limLoc m:val="undOvr"/></m:naryPr>"#,
+        r#"<m:sub><m:r><m:t>i=1</m:t></m:r></m:sub><m:sup><m:r><m:t>n</m:t></m:r></m:sup>"#,
+        r#"<m:e><m:r><m:t>i</m:t></m:r></m:e></m:nary></m:oMath></w:p>"#,
+    ))
+}
+
+/// A Word document whose paragraphs hold a square root and a cube root: the check mark and the
+/// vinculum cover what the radical states, and a degree the markup states is drawn over the check
+/// mark.
+#[must_use]
+pub fn docx_math_radical() -> Vec<u8> {
+    docx_math_body(concat!(
+        r#"<w:p><m:oMath><m:rad><m:radPr><m:degHide m:val="1"/></m:radPr><m:deg/>"#,
+        r#"<m:e><m:r><m:t>x+1</m:t></m:r></m:e></m:rad></m:oMath></w:p>"#,
+        // A radical with a degree: the linear form states it as `\sqrt[3]{y}`, and the degree is
+        // drawn above the check mark, over what the radical covers.
+        r#"<w:p><m:oMath><m:rad><m:radPr><m:degHide m:val="0"/></m:radPr>"#,
+        r#"<m:deg><m:r><m:t>3</m:t></m:r></m:deg><m:e><m:r><m:t>y</m:t></m:r></m:e></m:rad>"#,
+        r#"</m:oMath></w:p>"#,
+    ))
+}
+
+/// A Word document whose paragraph holds a bracketed matrix: its rows and columns are placed as the
+/// markup states, and the delimiters grow to the rows.
+#[must_use]
+pub fn docx_math_matrix() -> Vec<u8> {
+    docx_math_body(concat!(
+        r#"<w:p><m:oMath><m:d><m:dPr><m:begChr m:val="["/><m:endChr m:val="]"/></m:dPr><m:e><m:m>"#,
+        r#"<m:mr><m:e><m:r><m:t>1</m:t></m:r></m:e><m:e><m:r><m:t>0</m:t></m:r></m:e></m:mr>"#,
+        r#"<m:mr><m:e><m:r><m:t>0</m:t></m:r></m:e><m:e><m:r><m:t>1</m:t></m:r></m:e></m:mr>"#,
+        r#"</m:m></m:e></m:d></m:oMath></w:p>"#,
+    ))
+}
+
+/// A Word document whose paragraph holds a base with both scripts: the superscript rises and the
+/// subscript drops.
+#[must_use]
+pub fn docx_math_scripts() -> Vec<u8> {
+    docx_math_body(concat!(
+        r#"<w:p><m:oMath><m:sSubSup><m:e><m:r><m:t>x</m:t></m:r></m:e>"#,
+        r#"<m:sub><m:r><m:t>i</m:t></m:r></m:sub><m:sup><m:r><m:t>2</m:t></m:r></m:sup>"#,
+        r#"</m:sSubSup></m:oMath></w:p>"#,
+    ))
+}
+
+/// A Word document whose paragraph holds an accented base and a barred one.
+#[must_use]
+pub fn docx_math_accents() -> Vec<u8> {
+    docx_math_body(&format!(
+        concat!(
+            r#"<w:p><m:oMath><m:acc><m:accPr><m:chr m:val="{}"/></m:accPr>"#,
+            r#"<m:e><m:r><m:t>x</m:t></m:r></m:e></m:acc>"#,
+            r#"<m:bar><m:barPr><m:pos m:val="top"/></m:barPr>"#,
+            r#"<m:e><m:r><m:t>y</m:t></m:r></m:e></m:bar></m:oMath></w:p>"#,
+        ),
+        '\u{302}',
+    ))
+}
+
+/// A Word document whose paragraph is a display equation stating two equations, centred: each stands
+/// on a line of its own.
+#[must_use]
+pub fn docx_math_display() -> Vec<u8> {
+    docx_math_body(concat!(
+        r#"<w:p><m:oMathPara><m:oMathParaPr><m:jc m:val="center"/></m:oMathParaPr>"#,
+        r#"<m:oMath><m:f><m:num><m:r><m:t>a</m:t></m:r></m:num>"#,
+        r#"<m:den><m:r><m:t>b</m:t></m:r></m:den></m:f></m:oMath>"#,
+        r#"<m:oMath><m:rad><m:radPr><m:degHide m:val="1"/></m:radPr><m:deg/>"#,
+        r#"<m:e><m:r><m:t>x</m:t></m:r></m:e></m:rad></m:oMath>"#,
+        r#"</m:oMathPara></w:p>"#,
+    ))
+}
+
+/// A Word document whose paragraph holds the constructs a technical page carries beside fractions and
+/// radicals: an equation array, a function, a lower and an upper limit, a group character, a box, a
+/// bordered box, a phantom and pre-scripts.
+#[must_use]
+pub fn docx_math_constructs() -> Vec<u8> {
+    docx_math_body(concat!(
+        r#"<w:p><m:oMath>"#,
+        r#"<m:eqArr><m:e><m:r><m:t>a</m:t></m:r></m:e><m:e><m:r><m:t>b</m:t></m:r></m:e></m:eqArr>"#,
+        r#"<m:func><m:fName><m:r><m:t>sin</m:t></m:r></m:fName><m:e><m:r><m:t>x</m:t></m:r></m:e></m:func>"#,
+        r#"<m:limLow><m:e><m:r><m:t>lim</m:t></m:r></m:e><m:lim><m:r><m:t>0</m:t></m:r></m:lim></m:limLow>"#,
+        r#"<m:limUpp><m:e><m:r><m:t>lim</m:t></m:r></m:e><m:lim><m:r><m:t>1</m:t></m:r></m:lim></m:limUpp>"#,
+        r#"<m:groupChr><m:groupChrPr><m:chr m:val="⏟"/><m:pos m:val="bot"/></m:groupChrPr>"#,
+        r#"<m:e><m:r><m:t>z</m:t></m:r></m:e></m:groupChr>"#,
+        r#"<m:box><m:e><m:r><m:t>p</m:t></m:r></m:e></m:box>"#,
+        r#"<m:borderBox><m:e><m:r><m:t>q</m:t></m:r></m:e></m:borderBox>"#,
+        r#"<m:phant><m:e><m:r><m:t>r</m:t></m:r></m:e></m:phant>"#,
+        r#"<m:sPre><m:sub><m:r><m:t>s</m:t></m:r></m:sub><m:sup><m:r><m:t>t</m:t></m:r></m:sup>"#,
+        r#"<m:e><m:r><m:t>u</m:t></m:r></m:e></m:sPre>"#,
+        // A radical with a degree: the linear form states it as `\sqrt[3]{d}`, which the reading's
+        // own brackets must not end.
+        r#"<m:rad><m:radPr><m:degHide m:val="0"/></m:radPr>"#,
+        r#"<m:deg><m:r><m:t>3</m:t></m:r></m:deg><m:e><m:r><m:t>d</m:t></m:r></m:e></m:rad>"#,
+        r#"</m:oMath></w:p>"#,
+    ))
+}
+
+/// A Word document whose equation is nested past the bound the layout walks: what it can draw is
+/// drawn, and the page names the construct it could not reach.
+#[must_use]
+pub fn docx_math_deep() -> Vec<u8> {
+    let mut math = String::from(r#"<m:r><m:t>x</m:t></m:r>"#);
+    for _ in 0..40 {
+        math = format!(r#"<m:f><m:num>{math}</m:num><m:den><m:r><m:t>1</m:t></m:r></m:den></m:f>"#);
+    }
+    docx_math_body(&format!(r#"<w:p><m:oMath>{math}</m:oMath></w:p>"#))
+}
+
+/// A Word document whose equation holds more characters than the reading's linear form prints: the
+/// reading states the equation and says it was cut short.
+#[must_use]
+pub fn docx_math_long() -> Vec<u8> {
+    let text = "a".repeat(4100);
+    docx_math_body(&format!(
+        r#"<w:p><m:oMath><m:r><m:t>{text}</m:t></m:r></m:oMath></w:p>"#
+    ))
+}
+
+/// A Word document whose equation runs state the style the markup gives them: a plain run, an italic
+/// one, one that states no italic, and one at a larger size and bold.
+#[must_use]
+pub fn docx_math_style() -> Vec<u8> {
+    docx_math_body(concat!(
+        r#"<w:p><m:oMath><m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>plain</m:t></m:r></m:oMath></w:p>"#,
+        r#"<w:p><m:oMath><m:r><m:rPr><m:sty m:val="i"/></m:rPr><m:t>leaning</m:t></m:r></m:oMath></w:p>"#,
+        r#"<w:p><m:oMath><m:r><m:rPr><m:nor/></m:rPr><m:t>roman</m:t></m:r></m:oMath></w:p>"#,
+        r#"<w:p><m:oMath><m:r><m:rPr/><w:rPr><w:sz w:val="40"/><w:b/></w:rPr><m:t>big</m:t></m:r></m:oMath></w:p>"#,
+    ))
+}
+
+/// A Word document whose body part nests past the bound a part may hold: what stands above the bound
+/// is drawn, and the document names the part rather than answering a file it could not read.
+#[must_use]
+pub fn docx_deep_part() -> Vec<u8> {
+    let bound = crate::vocabulary::vocabulary().limits.xml_element_depth_max;
+    let mut body = String::from("<w:p><w:r><w:t>shallow</w:t></w:r></w:p>");
+    for _ in 0..bound {
+        body.push_str("<w:p>");
+    }
+    body.push_str("<w:r><w:t>deep</w:t></w:r>");
+    for _ in 0..bound {
+        body.push_str("</w:p>");
+    }
+    docx_fill_body(&body)
+}
+
+/// A Word document whose equations stand where the body does not: one in the header and one in a
+/// footnote. The same construct the body carries is read and drawn wherever the document puts it.
+#[must_use]
+pub fn docx_math_story() -> Vec<u8> {
+    let math_namespace = r#"xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math""#;
+    let header = format!(
+        concat!(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+            r#"<w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" {}>"#,
+            r#"<w:p><w:r><w:t>Head </w:t></w:r><m:oMath><m:rad><m:radPr><m:degHide m:val="1"/>"#,
+            r#"</m:radPr><m:deg/><m:e><m:r><m:t>h</m:t></m:r></m:e></m:rad></m:oMath></w:p>"#,
+            r#"</w:hdr>"#,
+        ),
+        math_namespace,
+    );
+    let footnotes = format!(
+        concat!(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+            r#"<w:footnotes xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" {}>"#,
+            r#"<w:footnote w:id="1"><w:p><w:r><w:t>Note </w:t></w:r><m:oMath><m:f>"#,
+            r#"<m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den>"#,
+            r#"</m:f></m:oMath></w:p></w:footnote></w:footnotes>"#,
+        ),
+        math_namespace,
+    );
+    let body = concat!(
+        r#"<w:p><w:r><w:t>Body</w:t></w:r>"#,
+        r#"<w:r><w:rPr><w:rStyle w:val="FootnoteReference"/></w:rPr>"#,
+        r#"<w:footnoteReference w:id="1"/></w:r></w:p>"#,
+        r#"<w:sectPr><w:headerReference w:type="default" r:id="rId3"/></w:sectPr>"#,
+    );
+    docx_package_around(
+        body,
+        &format!("{DOCX_NAMESPACES} {math_namespace}"),
+        &docx_rels(&[
+            ("rId3", "header", "header1.xml"),
+            ("rId5", "footnotes", "footnotes.xml"),
+        ]),
+        &docx_content_types(
+            &[],
+            &[
+                ("/word/header1.xml", DOCX_HEADER_TYPE),
+                ("/word/footnotes.xml", DOCX_FOOTNOTES_TYPE),
+            ],
+        ),
+        &[
+            ("word/header1.xml", header.as_bytes()),
+            ("word/footnotes.xml", footnotes.as_bytes()),
+        ],
+    )
+}
+
+/// A deck of two slides whose equations a page draws and a reading states.
+///
+/// The first slide's body holds an equation and the fallback a producer wrote for an older reader —
+/// the newer branch is read and drawn, and the fallback's text is not page text — an inline equation
+/// between words, a display paragraph of two equations, and one the deck justifies to the right:
+/// each equation stands on a line of its own, where its own markup puts it. The second slide holds
+/// the choices a page chooses between (a choice this arm cannot render is drawn by its fallback
+/// once, and a choice that prints something draws neither a later choice nor its fallback), two
+/// equations on one line with text between them, an equation too wide for the room the words before
+/// it leave, and one whose layout draws nothing at all. A table beside that body holds a fraction in
+/// its one cell: an equation is drawn and read there too.
+#[must_use]
+pub fn pptx_math() -> Vec<u8> {
+    let table = pptx_table_frame(
+        3,
+        "Table",
+        1,
+        &format!(
+            concat!(
+                r#"<a:tr h="{}"><a:tc><a:txBody><a:bodyPr/><a:p><a14:m><m:oMath><m:f>"#,
+                r#"<m:num><m:r><m:t>t</m:t></m:r></m:num><m:den><m:r><m:t>2</m:t></m:r></m:den>"#,
+                r#"</m:f></m:oMath></a14:m></a:p></a:txBody></a:tc></a:tr>"#,
+            ),
+            PPTX_ROW_HEIGHT,
+        ),
+    )
+    // The table stands below the slide's top edge and to its right: a fraction in a cell reaches
+    // above the line it is drawn on, so a frame at the page's own corner would put it off the page.
+    .replace(
+        r#"<a:off x="0" y="0"/>"#,
+        r#"<a:off x="4000000" y="200000"/>"#,
+    );
+    // The body's equations: one that a producer wraps for a reader without math, an inline one
+    // between words, a display paragraph of two with its own justification, and one justified right.
+    let equations = format!(
+        concat!(
+            r#"<a:p><mc:AlternateContent><mc:Choice Requires="a14"><a14:m>"#,
+            r#"<m:oMathPara><m:oMath><m:f><m:num><m:r><m:t>a</m:t></m:r></m:num>"#,
+            r#"<m:den><m:r><m:t>b</m:t></m:r></m:den></m:f></m:oMath></m:oMathPara>"#,
+            r#"</a14:m></mc:Choice><mc:Fallback><a:r><a:t>fallback</a:t></a:r></mc:Fallback>"#,
+            r#"</mc:AlternateContent></a:p>"#,
+            r#"<a:p><a:r><a:t>The value </a:t></a:r><a14:m><m:oMath>"#,
+            r#"<m:r><m:t>x+1</m:t></m:r></m:oMath></a14:m></a:p>"#,
+            r#"<a:p><a:r><a:t>Before </a:t></a:r><a14:m><m:oMathPara>"#,
+            r#"<m:oMathParaPr><m:jc m:val="left"/></m:oMathParaPr>{}{}"#,
+            r#"</m:oMathPara></a14:m></a:p>"#,
+            r#"<a:p><a14:m><m:oMathPara><m:oMathParaPr><m:jc m:val="right"/></m:oMathParaPr>"#,
+            r#"{}</m:oMathPara></a14:m></a:p>"#,
+        ),
+        pptx_radical('q'),
+        pptx_radical('r'),
+        pptx_radical('w'),
+    );
+    // The rest: the branches a page chooses between, an equation too wide for the line it stands on,
+    // and one whose layout draws nothing at all.
+    let carriers = concat!(
+        r#"<a:p><mc:AlternateContent><mc:Choice Requires="a14"><a14:unknown/></mc:Choice>"#,
+        r#"<mc:Choice Requires="p14"><a:r><a:t>later choice</a:t></a:r></mc:Choice>"#,
+        r#"<mc:Fallback><a:r><a:t>plain fallback</a:t></a:r></mc:Fallback></mc:AlternateContent></a:p>"#,
+        r#"<a:p><mc:AlternateContent><mc:Choice Requires="a14"><a:r><a:t>first branch</a:t></a:r></mc:Choice>"#,
+        r#"<mc:Choice Requires="p14"><a:r><a:t>second branch</a:t></a:r></mc:Choice>"#,
+        r#"<mc:Fallback><a:r><a:t>spare branch</a:t></a:r></mc:Fallback></mc:AlternateContent></a:p>"#,
+        r#"<a:p><a14:m><m:oMath><m:r><m:t>j</m:t></m:r></m:oMath></a14:m><a:r><a:t> and </a:t></a:r>"#,
+        r#"<a14:m><m:oMath><m:r><m:t>k</m:t></m:r></m:oMath></a14:m></a:p>"#,
+        // An equation wider than the room the words before it leave, and narrower than the column:
+        // it moves to a line of its own and fits there.
+        r#"<a:p><a:r><a:t>A line already carrying words </a:t></a:r><a14:m><m:oMath><m:r>"#,
+        r#"<m:t>an equation that cannot stand beside them</m:t></m:r></m:oMath></a14:m></a:p>"#,
+        // A phantom is drawn as the space it takes and as nothing else: the deck counts the equation
+        // as one it did not draw and gives it no line.
+        r#"<a:p><a14:m><m:oMath><m:phant><m:e><m:r><m:t>hidden</m:t></m:r></m:e></m:phant></m:oMath></a14:m></a:p>"#,
+    );
+    let slide = |body: &str, table: &str| {
+        format!(
+            "{DECLARATION}<p:sld {PPTX_NAMESPACES} \
+             xmlns:a14=\"http://schemas.microsoft.com/office/drawing/2010/main\" \
+             xmlns:m=\"http://schemas.openxmlformats.org/officeDocument/2006/math\" \
+             xmlns:mc=\"http://schemas.openxmlformats.org/markup-compatibility/2006\">\
+             <p:cSld><p:spTree>{PPTX_EMPTY_TREE}\
+             <p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"Body\"/><p:cNvSpPr/><p:nvPr>\
+             <p:ph type=\"body\" idx=\"1\"/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/>\
+             <a:lstStyle/>{body}</p:txBody></p:sp>{table}</p:spTree></p:cSld>\
+             <p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>"
+        )
+    };
+    pptx_deck(
+        &[
+            PptxSlide::new(slide(&equations, "")),
+            PptxSlide::new(slide(carriers, &table)),
+        ],
+        "",
+        "",
+        &[],
+    )
+}
+
+/// One equation of a slide's display paragraph: a square root over the letter `character`.
+fn pptx_radical(character: char) -> String {
+    format!(
+        "<m:oMath><m:rad><m:radPr><m:degHide m:val=\"1\"/></m:radPr><m:deg/>\
+         <m:e><m:r><m:t>{character}</m:t></m:r></m:e></m:rad></m:oMath>"
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::deflate_fixed;

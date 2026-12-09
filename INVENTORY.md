@@ -122,7 +122,7 @@ compile them and the crate's isolated copy leaves them out; they are never binar
 never reaches them, and their dependencies are dev-dependencies.
 
 The **gate** judges the engine against what was recorded last time. It runs a corpus generated in
-code — 910 writer cases and 114 readings — in a child process of its own per entry, several in flight
+code — 910 writer cases and 118 readings — in a child process of its own per entry, several in flight
 at once, the product-reader replay beside it being the one pass that runs in process; it compares
 each transcript with `dev/baseline/baseline.json` by a declared canonical model per format, and
 checks each case's declared effect. A test that observes what supervision does to one case walks
@@ -136,7 +136,7 @@ compiled there, and the gate command's crate run and one test replay the recorde
 them, so the engine is still held to reading as the product does, apart from the differences
 `dev/baseline/declared-readings.json` declares — each with its document, the
 fields it lies in and its reason — and a declaration the readings no longer bear out fails the run
-as stale. Thirty-one readings are declared: one whose page tree states a page inline beside a reference,
+as stale. Thirty-five readings are declared: one whose page tree states a page inline beside a reference,
 one whose page states two columns row by row and draws a line twice in the same place — the engine
 reads it column by column and delivers the duplicate once, where the product reader follows the
 content stream — the same page in a document that states its own order in a structure tree, which
@@ -146,7 +146,11 @@ product reader delivers its columns interleaved, four whose page pictures are ra
 the engine's own face set while the product reader draws them with its library's resolver, nine
 decks whose reading states the deck's layouts and each slide's own layout — and, for three of
 them, each slide's table as a table block — where the product reader prints the slides' text alone,
-and thirteen workbooks — twelve whose formula cells the product reader quotes rather than evaluates,
+four whose equations the product reader treats as text, gluing a numerator to its denominator and
+never saying an equation is there, where the engine prints the equation's own linear form in a mark —
+its fractions, scripts, radicals, limits, matrices and delimiters as the markup states them — and cuts
+one past the reader's character bound, and thirteen workbooks — twelve whose formula cells the
+product reader quotes rather than evaluates,
 where the engine computes each value, prints a shared follower's translated expression, marks a
 value the file does not state as computed, names a value the file states differently, prints a
 spilled range's values and names a data table, one that differs for two causes at once, its
@@ -189,7 +193,8 @@ one parser for the containers a document and a platform state, one shaper, one b
 ordering, one line breaker and one set of faces (`src/font/`). It depends on nothing in this
 workspace but itself: the gate and the oracle are its own development-only targets. A deck's own
 facts — its layouts, the master behind each and a placeholder's family — have one home in
-`src/deck.rs`, read by the reading, the rendering and the writing half alike.
+`src/deck.rs`, read by the reading, the rendering and the writing half alike, and an equation's own
+markup has one home in `src/math.rs`, read by the reading's linear form and the renderer's layout.
 
 The reading half has landed: whole-file content-first detection, every family the product reads
 (PDF, Word, Excel, PowerPoint and the legacy binary formats), the pictures, notes and unshown report,
@@ -207,7 +212,11 @@ carries, and only then is the character named undrawable — so a run is placed 
 are drawn put it, and a machine's faces decide a character the crate's own cannot draw: the same
 document draws the same picture only under the same set of faces. A bullet or a mark is drawn as the
 shape it names, and a character no face in the set can draw is named through the answer's
-unsupported-character channel — a page of the engine's own output shows no placeholder box.
+unsupported-character channel — a page of the engine's own output shows no placeholder box. An
+equation is laid out as its markup says rather than as its runs read: its fractions, scripts,
+radicals, limits, matrices and delimiters are the engine's own geometry, its characters are drawn in
+the math face the crate carries beside the text face, and a construct the layout cannot reach is
+named on the page rather than left as an unexplained gap.
 
 A workbook's formulas are computed by the engine itself: `src/formula/` parses and evaluates the
 formula text a package states, reads the workbook's sheets (hidden ones included), its defined
@@ -429,15 +438,20 @@ too.
 
 The carried faces, and what they are for. `assets/NotoSans-Regular.ttf` is the writer's own face and
 draws Latin, Greek and Cyrillic; `assets/fonts/` holds one Noto Sans program each for Arabic, Hebrew,
-Armenian, Georgian, Devanagari, Thai and Ethiopic, and DejaVu Sans, which carries the symbols, the
-arrows and the check marks and a broad Latin, Greek and Cyrillic repertoire of its own. Each is
-embedded at build time and each ships with the licence that covers it (`NotoSans-LICENSE.txt` for the
-eight Noto programs, each stating its own copyright record, and `DejaVu-LICENSE.txt` for DejaVu's
-Bitstream Vera and Arev notices). The set is a floor, not a ceiling: it exists so that a machine with
-no fonts draws the scripts a document most often needs, and a face the machine installs outranks it
-for a character the machine's face can draw. What it does not carry is CJK, whose program alone is ten
-to sixteen megabytes — the package's size budget does not afford it — so those scripts come from the
-machine, and a script neither carried nor installed is named in the answer rather than drawn as boxes.
+Armenian, Georgian, Devanagari, Thai and Ethiopic, DejaVu Sans, which carries the symbols, the
+arrows and the check marks and a broad Latin, Greek and Cyrillic repertoire of its own, and Noto Sans
+Math, which draws an equation's symbols. The math face ranks after every family the preferences name,
+so it draws only a character no other face can — a math alphanumeric in prose, say; an equation's run
+states it by name, and the name is the engine's own rather than a document's, so the copy the crate
+carries is the one drawn whatever the machine installed under that name. Each is embedded
+at build time and each ships with the licence that covers it (`NotoSans-LICENSE.txt` for the eight
+Noto programs and `NotoSansMath-LICENSE.txt` for the math face, each stating its own copyright
+record, and `DejaVu-LICENSE.txt` for DejaVu's Bitstream Vera and Arev notices). The set is a floor,
+not a ceiling: it exists so that a machine with no fonts draws the scripts a document most often
+needs, and a face the machine installs outranks it for a character the machine's face can draw.
+What it does not carry is CJK, whose program alone is ten to sixteen megabytes — the package's size
+budget does not afford it — so those scripts come from the machine, and a script neither carried nor
+installed is named in the answer rather than drawn as boxes.
 The line-break prohibitions the breaker applies are data of their own, in `assets/linebreak/`, and the
 build identity digests them beside the programs because both are bytes the crate reads. A font program
 is an asset and not a sample document, and the `.gitattributes` rules that pin the captured-part

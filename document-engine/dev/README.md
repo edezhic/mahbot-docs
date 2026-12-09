@@ -1,7 +1,7 @@
 # The gate
 
 The instrument that judges the document engine against **what was recorded last time**. It runs a
-corpus generated in code — 910 writer cases and 114 readings — through the engine's own writer and
+corpus generated in code — 910 writer cases and 118 readings — through the engine's own writer and
 reader, compares each transcript with `dev/baseline/baseline.json` by a declared canonical model per
 format, and checks each case's declared effect.
 
@@ -92,7 +92,7 @@ reported as not compared, with a stated reason, on a machine whose faces differ.
 a gate.
 
 The harness needs no external runtime: it drives the crate's own writer and reader, and the
-product's reader sources compiled in. A pass — 910 cases and 114 readings — is bounded by the run
+product's reader sources compiled in. A pass — 910 cases and 118 readings — is bounded by the run
 budget below, a backstop rather than a target; a crate run makes two passes, the engine's own and the
 product-reader replay's, each with its own budget. The suite walks the whole corpus with the crate's
 engine twice — the gate test's run, which the tests that read its report share, and the determinism
@@ -787,7 +787,7 @@ loss stays named instead of being recorded away.
 The policy applies to the product-reader replay alone. The crate's own reading against the record and
 the no-op control compare with no declarations at all: a control that can be forgiven forgives
 nothing. `dev/declared.rs` holds the shape the file must have, the matching rule and the replay; the
-readings that agree with the product stay byte-identical, and thirty-one do not. Each declaration states
+readings that agree with the product stay byte-identical, and thirty-five do not. Each declaration states
 its document and the fields it lies in in `dev/baseline/declared-readings.json`; a reason several
 documents share is stated once under `reasons` and named by a declaration's `reason_key`, so a
 correction is one edit rather than one per document. This list names what each one is:
@@ -837,7 +837,13 @@ correction is one edit rather than one per document. This list names what each o
 - `rich.xlsx` — a workbook that differs for two causes at once: its two formula cells are evaluated
   by the engine and only quoted by the product reader, and its date cell is shown in the built-in
   number format it states where the product reader prints the serial. It names `["reading"]["text"]`
-  alone.
+  alone;
+- `math-fraction.docx`, `math-long.docx`, `math-story.docx` and `math.pptx` — documents whose equations
+  the product reader treats as text, gluing a numerator to its denominator (`a+b2`) and never saying an
+  equation is there, where the engine prints the equation's own linear form in a mark — its fractions,
+  scripts, radicals, limits, matrices and delimiters as the markup states them — and cuts one past the
+  reader's character bound. One states its equations in a header and in a footnote, and one in a table
+  cell. Each names `["reading"]["text"]` alone.
 
 ## The canonical model
 

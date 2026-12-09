@@ -13,7 +13,11 @@ pub const LAYOUT_NOTICES: &[&str] = &["LICENSE", "README.md"];
 /// The licence that sits beside the font programs the character data is drawn with, under
 /// `assets/fonts` and `assets`: a notice rather than data a shaper reads, so it stays out of the
 /// identity however the face beside it is spelled.
-pub const FONT_NOTICES: &[&str] = &["NotoSans-LICENSE.txt", "DejaVu-LICENSE.txt"];
+pub const FONT_NOTICES: &[&str] = &[
+    "NotoSans-LICENSE.txt",
+    "NotoSansMath-LICENSE.txt",
+    "DejaVu-LICENSE.txt",
+];
 
 /// Every font program the crate carries, by its path under the asset directory, with the licence
 /// notice beside it. A program added without an entry here ships unlicensed, which
@@ -34,5 +38,6 @@ pub const FONT_PROGRAMS: &[(&str, &str)] = &[
     ("fonts/NotoSansEthiopic-Regular.ttf", "NotoSans-LICENSE.txt"),
     ("fonts/NotoSansGeorgian-Regular.ttf", "NotoSans-LICENSE.txt"),
     ("fonts/NotoSansHebrew-Regular.ttf", "NotoSans-LICENSE.txt"),
+    ("fonts/NotoSansMath-Regular.ttf", "NotoSansMath-LICENSE.txt"),
     ("fonts/NotoSansThai-Regular.ttf", "NotoSans-LICENSE.txt"),
 ];

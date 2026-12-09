@@ -4,12 +4,13 @@
 //! attributes, its children and the text it holds. The workbook arm streams its own parts instead —
 //! a worksheet may hold a million rows, and a tree of them is a tree nobody needs — so it shares this
 //! module's character-reference resolution and nothing else. The tree is built iteratively, so
-//! reading a part cannot exhaust the stack, and it is refused past
+//! reading a part cannot exhaust the stack; a part that nests past
 //! [`xml_element_depth_max`](crate::vocabulary::Limits::xml_element_depth_max) — the same bound the
-//! reading applies to a package — and past
-//! [`part_elements_max`](crate::vocabulary::RenderBounds::part_elements_max), because a node is far
-//! larger than the element that states it and a part of empty elements would otherwise allocate its
-//! way past what the package bound already allowed.
+//! reading applies to a package — is read down to the bound and the subtrees below it are left out,
+//! and a part that holds more elements than
+//! [`part_elements_max`](crate::vocabulary::RenderBounds::part_elements_max) is refused, because a
+//! node is far larger than the element that states it and a part of empty elements would otherwise
+//! allocate its way past what the package bound already allowed.
 
 use quick_xml::Reader;
 use quick_xml::events::Event;
@@ -48,6 +49,13 @@ impl Node {
         found.map(|(_, value)| value.as_str())
     }
 
+    /// Every attribute, as the part spells it and as it states it.
+    pub(crate) fn attributes(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.attributes
+            .iter()
+            .map(|(name, value)| (name.as_str(), value.as_str()))
+    }
+
     /// The first child of this name.
     pub(crate) fn child(&self, name: &str) -> Option<&Node> {
         self.children.iter().find(|child| child.name == name)
@@ -80,6 +88,25 @@ impl Node {
         }
         None
     }
+
+    /// This element's own name, with its namespace prefix removed: `m:oMath` is `oMath`.
+    pub(crate) fn local_name(&self) -> &str {
+        local(&self.name)
+    }
+
+    /// The first element below this one whose own name is `name`, whatever prefix it is written
+    /// with.
+    pub(crate) fn find_local(&self, name: &str) -> Option<&Node> {
+        for child in &self.children {
+            if child.local_name() == name {
+                return Some(child);
+            }
+            if let Some(found) = child.find_local(name) {
+                return Some(found);
+            }
+        }
+        None
+    }
 }
 
 impl crate::writing::docx::layout::read::Geometry for Node {
@@ -97,27 +124,26 @@ fn local(name: &str) -> &str {
     name.rsplit(':').next().unwrap_or(name)
 }
 
-/// Why a part was not read: its bytes are not readable XML, it nests past the depth bound, or it
-/// holds more elements than the element bound — three different answers, so the arm that asked can
-/// name the one it got.
+/// Why a part was not read: its bytes are not readable XML, or it holds more elements than the
+/// element bound — two different answers, so the arm that asked can name the one it got.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TreeError {
     /// The bytes are not XML this reader can follow.
     Unreadable,
-    /// The part nests past [`xml_element_depth_max`](crate::vocabulary::Limits::xml_element_depth_max).
-    TooDeep,
     /// The part holds more elements than
     /// [`part_elements_max`](crate::vocabulary::RenderBounds::part_elements_max).
     TooMany,
 }
 
-/// Read a part into its element tree.
+/// Read a part into its element tree, and whether the tree was clipped: a part that nests past the
+/// depth bound is read down to it and the subtrees below it are left out, because a part the
+/// reference's own parser cannot open is still a part whose shallow content a page can show — and the
+/// arm names the bound rather than passing the document off as one it cannot read.
 ///
 /// # Errors
 ///
-/// Its bytes are not readable XML, it nests past the vocabulary's depth bound, or it holds more
-/// elements than the element bound.
-pub(crate) fn tree(bytes: &[u8]) -> Result<Node, TreeError> {
+/// Its bytes are not readable XML, or it holds more elements than the element bound.
+pub(crate) fn tree(bytes: &[u8]) -> Result<(Node, bool), TreeError> {
     tree_within(
         bytes,
         vocabulary().limits.xml_element_depth_max,
@@ -127,7 +153,7 @@ pub(crate) fn tree(bytes: &[u8]) -> Result<Node, TreeError> {
 
 /// [`tree`] with its two bounds stated by the caller, so a test proves them without allocating what
 /// they exist to prevent.
-fn tree_within(bytes: &[u8], max: usize, elements_max: usize) -> Result<Node, TreeError> {
+fn tree_within(bytes: &[u8], max: usize, elements_max: usize) -> Result<(Node, bool), TreeError> {
     let mut reader = Reader::from_reader(bytes);
     reader.config_mut().trim_text(false);
     let mut buffer = Vec::new();
@@ -136,30 +162,42 @@ fn tree_within(bytes: &[u8], max: usize, elements_max: usize) -> Result<Node, Tr
     // that states it: the count is bounded so a part of empty elements cannot allocate its way past
     // what the package bound already allowed.
     let mut elements = 0_usize;
+    // How deep the reader is inside a subtree left out for nesting past the bound: its elements are
+    // walked over rather than built, so what they would have cost is never allocated.
+    let mut skipped = 0_usize;
+    let mut clipped = false;
     loop {
         match reader.read_event_into(&mut buffer) {
             Ok(Event::Start(start)) => {
-                if stack.len() >= max {
-                    return Err(TreeError::TooDeep);
+                if skipped > 0 {
+                    skipped += 1;
+                } else if stack.len() >= max {
+                    clipped = true;
+                    skipped = 1;
+                } else {
+                    elements += 1;
+                    if elements > elements_max {
+                        return Err(TreeError::TooMany);
+                    }
+                    stack.push(element(start.name().as_ref(), start.attributes().flatten()));
                 }
-                elements += 1;
-                if elements > elements_max {
-                    return Err(TreeError::TooMany);
-                }
-                stack.push(element(start.name().as_ref(), start.attributes().flatten()));
             }
             Ok(Event::Empty(start)) => {
-                elements += 1;
-                if elements > elements_max {
-                    return Err(TreeError::TooMany);
-                }
-                let node = element(start.name().as_ref(), start.attributes().flatten());
-                if let Some(parent) = stack.last_mut() {
-                    parent.children.push(node);
+                if skipped == 0 {
+                    elements += 1;
+                    if elements > elements_max {
+                        return Err(TreeError::TooMany);
+                    }
+                    let node = element(start.name().as_ref(), start.attributes().flatten());
+                    if let Some(parent) = stack.last_mut() {
+                        parent.children.push(node);
+                    }
                 }
             }
             Ok(Event::End(_)) => {
-                if stack.len() > 1 {
+                if skipped > 0 {
+                    skipped -= 1;
+                } else if stack.len() > 1 {
                     let node = stack.pop().expect("a node to close");
                     if let Some(parent) = stack.last_mut() {
                         parent.children.push(node);
@@ -167,17 +205,22 @@ fn tree_within(bytes: &[u8], max: usize, elements_max: usize) -> Result<Node, Tr
                 }
             }
             Ok(Event::Text(text)) => {
-                if let Some(node) = stack.last_mut() {
+                if skipped == 0
+                    && let Some(node) = stack.last_mut()
+                {
                     node.text.push_str(&text.xml_content().unwrap_or_default());
                 }
             }
             Ok(Event::CData(text)) => {
-                if let Some(node) = stack.last_mut() {
+                if skipped == 0
+                    && let Some(node) = stack.last_mut()
+                {
                     node.text.push_str(&String::from_utf8_lossy(&text));
                 }
             }
             Ok(Event::GeneralRef(reference)) => {
-                if let Some(node) = stack.last_mut()
+                if skipped == 0
+                    && let Some(node) = stack.last_mut()
                     && let Some(character) = entity(&reference)
                 {
                     node.text.push(character);
@@ -190,7 +233,7 @@ fn tree_within(bytes: &[u8], max: usize, elements_max: usize) -> Result<Node, Tr
         buffer.clear();
     }
     let mut root = stack.pop().unwrap_or_default();
-    Ok(root.children.pop().unwrap_or(root))
+    Ok((root.children.pop().unwrap_or(root), clipped))
 }
 
 /// The character a general reference stands for: a character reference, or one of the five
@@ -231,28 +274,33 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_part_nested_past_the_bound_is_refused() {
+    fn a_part_nested_past_the_bound_is_clipped_and_says_so() {
         let bound = vocabulary().limits.xml_element_depth_max;
-        let mut deep = String::new();
-        for _ in 0..=bound {
+        let mut deep = String::from("<a>");
+        for _ in 0..bound {
             deep.push_str("<a>");
         }
+        deep.push_str("<b>deep</b>");
         for _ in 0..=bound {
             deep.push_str("</a>");
         }
-        assert_eq!(
-            tree(deep.as_bytes()).err(),
-            Some(TreeError::TooDeep),
-            "the bound is applied, and named as the bound"
+        let (node, clipped) = tree(deep.as_bytes()).expect("a part");
+        assert!(clipped, "the bound is applied, and the clip is stated");
+        assert!(
+            node.find("b").is_none(),
+            "what stands below the bound is left out"
         );
         let mut shallow = String::new();
-        for _ in 0..bound - 1 {
+        for _ in 0..bound - 2 {
             shallow.push_str("<a>");
         }
-        for _ in 0..bound - 1 {
+        shallow.push_str("<b>deep</b>");
+        for _ in 0..bound - 2 {
             shallow.push_str("</a>");
         }
-        assert!(tree(shallow.as_bytes()).is_ok(), "just inside it reads");
+        let (node, clipped) = tree(shallow.as_bytes()).expect("a part");
+        assert!(!clipped, "just inside it reads whole");
+        assert!(node.find("b").is_some(), "and everything below it is kept");
     }
 
     #[test]
@@ -260,7 +308,7 @@ mod tests {
         // One rule for both readers: a Word or PowerPoint part names an attribute by its qualified
         // name, and a name that states no prefix matches the attribute's own name — the way the
         // workbook reader names the same attribute.
-        let node = tree(br#"<c r="A1" t="s"/>"#).expect("a part");
+        let (node, _) = tree(br#"<c r="A1" t="s"/>"#).expect("a part");
         assert_eq!(node.attribute("r"), Some("A1"));
         assert_eq!(node.attribute("t"), Some("s"));
         assert_eq!(
@@ -268,7 +316,7 @@ mod tests {
             None,
             "a prefixed name matches as written"
         );
-        let node = tree(br#"<w:val w:val="x"/>"#).expect("a part");
+        let (node, _) = tree(br#"<w:val w:val="x"/>"#).expect("a part");
         assert_eq!(node.attribute("w:val"), Some("x"));
         assert_eq!(node.attribute("val"), Some("x"));
     }

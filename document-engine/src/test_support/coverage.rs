@@ -50,6 +50,16 @@ pub struct Unreached {
 /// Every reading mark, with the document that witnesses it.
 pub const WITNESSES: &[Witness] = &[
     Witness {
+        mark: "equation",
+        document: "math-fraction.docx",
+        witness: r"[equation: \frac{a+b}{2}]",
+    },
+    Witness {
+        mark: "equation_cut",
+        document: "math-long.docx",
+        witness: "[equation: aaaa",
+    },
+    Witness {
         mark: "block_annotations",
         document: "every-annotation.pdf",
         witness: "Annotations:",
@@ -2804,6 +2814,10 @@ pub const WRITING_WITNESSES: &[WritingWitness] = &[
 
 pub const WRITING_UNREACHED: &[Unreached] = &[
     Unreached {
+        reason: "the writer's corpus states no equation, so no case aims a find at one; the shared math reader's own test builds the markup an equation's text is written in and checks that the text is recognised",
+        marks: &["edit_docx_find_equation", "edit_pptx_find_equation"],
+    },
+    Unreached {
         reason: "a produced file would have to draw text in a face whose `OS/2` licence forbids embedding it, permits only preview or printing, forbids a subset, or permits only a bitmap; the corpus embeds no face of its own and this machine's faces are installable, and the writer's own test builds each licence with a synthetic face",
         marks: &[
             "write_face_bitmap_only",
@@ -3123,6 +3137,21 @@ pub const WRITING_UNREACHED: &[Unreached] = &[
 /// drift into a list of test names.
 pub const RENDER_WITNESSES: &[Witness] = &[
     Witness {
+        mark: "render_math_unlaid",
+        document: "math-deep.docx",
+        witness: "an equation is nested past the depth the engine walks",
+    },
+    Witness {
+        mark: "render_unshown_equation",
+        document: "math.pptx",
+        witness: "1 equation not drawn",
+    },
+    Witness {
+        mark: "render_part_too_deep",
+        document: "deep-part.docx",
+        witness: "the part word/document.xml nests past the 128 levels a part may hold",
+    },
+    Witness {
         mark: "render_unreadable",
         document: "truncated.pdf",
         witness: "the file could not be read",
@@ -3424,10 +3453,6 @@ pub const UNRENDERED: &[Unproducible] = &[
         marks: &["render_package_too_large", "render_part_too_large"],
     },
     Unproducible {
-        reason: "a part would have to nest past the depth bound; the Word arm's own test nests a body that deep, and no corpus document does",
-        marks: &["render_part_too_deep"],
-    },
-    Unproducible {
         reason: "a part would have to hold more elements than the element bound; the tree's own unit test states that many empty elements, and no corpus document comes near",
         marks: &["render_part_too_many"],
     },
@@ -3478,10 +3503,6 @@ pub const UNRENDERED: &[Unproducible] = &[
     Unproducible {
         reason: "a workbook would have to state more merged ranges than the probe budget covers before any cell is drawn; no generated document comes near it, and one that did would cost the budget's whole 16 million range tests",
         marks: &["render_merges_truncated"],
-    },
-    Unproducible {
-        reason: "the engine's writer emits no equation, so no generated document carries one",
-        marks: &["render_unshown_equation"],
     },
     Unproducible {
         reason: "the presentation arm's own test states a picture crop; no reading deck does",

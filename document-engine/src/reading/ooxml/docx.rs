@@ -9,7 +9,9 @@
 //! Every label and mark this walk prints is listed once in the engine's vocabulary
 //! (`docx_marks`), the list the document kit refuses a `find` carrying one by, and
 //! `every_docx_mark_the_reader_writes_is_in_the_shared_list` checks this reader's own
-//! output against it. A chart's field labels (`Title:`, `Text:`, `Label:`) and the bare
+//! output against it. An equation's mark is the exception: the product reader has no
+//! equation to print, so the shared list cannot state it, and it lives in `marks` with the
+//! sentences the engine states for itself. A chart's field labels (`Title:`, `Text:`, `Label:`) and the bare
 //! `Chart:` of a part naming no kind are deliberately not refusal patterns: they are
 //! ordinary words a document's own text can carry.
 //!
@@ -547,6 +549,58 @@ impl Word {
         }
     }
 
+    /// Read one equation subtree and print what it says: an inline `m:oMath` where it stands, and a
+    /// display `m:oMathPara` on a line of its own. An equation whose own text was cut at the
+    /// character bound prints the mark that says so.
+    fn equation(&mut self, reader: &mut Xml<'_>, elem: &Elem, empty: bool) -> Result<(), Fault> {
+        // The walker keeps only local names, so the tree states no prefix: what the reading prints
+        // does not depend on the one the part spells an element with.
+        let start = crate::math::Element::with(
+            String::new(),
+            String::from_utf8_lossy(&elem.name).into_owned(),
+            elem.attrs
+                .iter()
+                .map(|(name, value)| (String::from_utf8_lossy(name).into_owned(), value.clone()))
+                .collect(),
+        );
+        let engine = &crate::vocabulary::vocabulary().engine;
+        let parsed = if empty {
+            crate::math::Parsed::whole(start)
+        } else {
+            crate::math::read(
+                reader,
+                start,
+                engine.math_depth_max,
+                engine.math_elements_max,
+            )
+            .ok_or(Fault)?
+        };
+        let printed = crate::math::printed(
+            &parsed.element,
+            parsed.cut,
+            engine.math_chars_max,
+            self.tail(),
+        );
+        let display = printed.display;
+        for line in printed.lines {
+            if display {
+                self.block(&line, Vec::new());
+            } else {
+                self.push_text(&line);
+            }
+        }
+        Ok(())
+    }
+
+    /// The text the paragraph being read holds so far, which decides whether an equation's mark needs
+    /// a space before it.
+    fn tail(&self) -> &str {
+        match self.fields.last() {
+            Some(field) if field.pending => &field.held,
+            _ => self.buffers.last().map_or("", |sink| sink.text.as_str()),
+        }
+    }
+
     fn body_element(
         &mut self,
         reader: &mut Xml<'_>,
@@ -606,6 +660,10 @@ impl Word {
             }
             b"txbxContent" => self.text_box(reader, level, empty),
             b"hyperlink" => self.hyperlink(reader, level, elem, empty),
+            // An equation is read as what it says rather than as its text runs glued together: the
+            // subtree is read into the shared equation tree and printed in the linear form
+            // `crate::math` states, marked so an agent can tell an equation from prose.
+            b"oMath" | b"oMathPara" => self.equation(reader, elem, empty),
             b"chart" => {
                 self.chart(elem);
                 self.ignored(reader, level, empty)
@@ -2471,6 +2529,31 @@ mod tests {
             DocOutcome::Text { text, .. } => text,
             _ => panic!("expected a Text outcome for a well-formed docx"),
         }
+    }
+
+    #[test]
+    fn docx_reads_an_equation_as_what_it_says() {
+        // The equation's own markup states a numerator over a denominator; the reading prints that,
+        // rather than the glued `a+b2` the runs' characters would spell.
+        let body = concat!(
+            r#"<w:p><w:r><w:t>Value </w:t></w:r>"#,
+            r#"<m:oMath><m:f><m:num><m:r><m:t>a+b</m:t></m:r></m:num>"#,
+            r#"<m:den><m:r><m:t>2</m:t></m:r></m:den></m:f></m:oMath>"#,
+            r#"<w:r><w:t> is</w:t></w:r></w:p>"#,
+        );
+        assert_eq!(
+            text_of(&package(body, &[])),
+            r"Value [equation: \frac{a+b}{2}] is"
+        );
+    }
+
+    #[test]
+    fn docx_prints_a_display_equation_on_its_own_line() {
+        let body = concat!(
+            r#"<w:p><m:oMathPara><m:oMath><m:r><m:t>a</m:t></m:r></m:oMath>"#,
+            r#"<m:oMath><m:r><m:t>b</m:t></m:r></m:oMath></m:oMathPara></w:p>"#,
+        );
+        assert_eq!(text_of(&package(body, &[])), "[equation: a]\n[equation: b]");
     }
 
     #[test]

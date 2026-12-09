@@ -2,12 +2,12 @@
 //! the same renderer the reading uses.
 //!
 //! The pages are built in memory and never written: one PDF holds every page, each page's content
-//! draws its rules, pictures and text in the document's own order, and the file's bytes go straight
-//! to the PDF renderer. Text is drawn as the shaper placed it: every face a page's runs drew in is
-//! subset to the glyphs that page names and embedded under its own name, and a run is emitted as the
-//! glyphs of its segments — one `Tm` per glyph whose position differs from the running pen and one
-//! `Tj` of the glyphs that continue it — so a shaped run is never measured a second time and a
-//! joined or reordered run is drawn exactly as its face placed it.
+//! draws its rules, paths, pictures and text in the document's own order, and the file's bytes go
+//! straight to the PDF renderer. Text is drawn as the shaper placed it: every face a page's runs
+//! drew in is subset to the glyphs that page names and embedded under its own name, and a run is
+//! emitted as the glyphs of its segments — one `Tm` per glyph whose position differs from the
+//! running pen and one `Tj` of the glyphs that continue it — so a shaped run is never measured a
+//! second time and a joined or reordered run is drawn exactly as its face placed it.
 //!
 //! A face's glyphs are embedded as the program its outlines call for: a `glyf` face's as an sfnt
 //! under `/FontFile2`, a CFF face's as a bare CFF program under `/FontFile3`.
@@ -26,6 +26,7 @@ use crate::writing::pdf::{
 };
 
 use super::finish::{Drawn, PagePicture, Unsupported};
+use super::page::{Path, PathSegment};
 use super::{Image, Item, Page, Rule, Text};
 
 /// How thick a bold run's stroke is, as a fraction of its size: a face that states no bold member is
@@ -175,6 +176,7 @@ fn build(pages: &mut [Page], pictures_for: usize, faces: &Faces) -> Result<Vec<u
             match item {
                 Item::Text(text) => draw_text(&mut content, &fonts, page, text),
                 Item::Rule(rule) => draw_rule(&mut content, page, rule),
+                Item::Path(path) => draw_path(&mut content, page, path),
                 Item::Image(image) => {
                     let key = images.get(drawn).and_then(Option::as_ref);
                     drawn += 1;
@@ -491,6 +493,41 @@ fn draw_image(content: &mut String, page: &Page, image: &Image, key: &str) {
         draw::number(height),
         key,
     );
+}
+
+/// Draw one stroked path: the geometry an equation's radicals, growing delimiters and group characters
+/// are drawn as.
+fn draw_path(content: &mut String, page: &Page, path: &Path) {
+    let [red, green, blue] = path.colour;
+    let at = |x: f64, y: f64| {
+        format!(
+            "{} {}",
+            draw::number(path.x_pt + x),
+            draw::number(page.height_pt - path.y_pt - y)
+        )
+    };
+    let _ = write!(
+        content,
+        "q {} {} {} RG {} w 1 J 1 j ",
+        draw::number(red),
+        draw::number(green),
+        draw::number(blue),
+        draw::number(path.width_pt),
+    );
+    for segment in &path.segments {
+        match *segment {
+            PathSegment::Move(x, y) => {
+                let _ = write!(content, "{} m ", at(x, y));
+            }
+            PathSegment::Line(x, y) => {
+                let _ = write!(content, "{} l ", at(x, y));
+            }
+            PathSegment::Curve(x1, y1, x2, y2, x, y) => {
+                let _ = write!(content, "{} {} {} c ", at(x1, y1), at(x2, y2), at(x, y));
+            }
+        }
+    }
+    let _ = writeln!(content, "S Q");
 }
 
 /// Draw one filled rectangle.

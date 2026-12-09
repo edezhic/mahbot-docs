@@ -200,6 +200,10 @@ const SENTENCES: &[(&str, &str)] = &[
     ),
     ("edit_docx_find_empty", "find must not be empty"),
     (
+        "edit_docx_find_equation",
+        "the text {find} is not in the document's body: it is an equation's own text, which the reading prints as the equation it states and an edit does not address",
+    ),
+    (
         "edit_docx_find_indent",
         "the text {find} is not in the document's body: the fragment's leading whitespace is either the indentation the reader prints under a block or whitespace the file's text does not hold — search for {trimmed}",
     ),
@@ -549,6 +553,10 @@ const SENTENCES: &[(&str, &str)] = &[
     (
         "edit_pptx_find_break",
         "the text {find} is not {where}: {reason}",
+    ),
+    (
+        "edit_pptx_find_equation",
+        "the text {find} is not {where}: it is an equation's own text, which the reading prints as the equation it states and an edit does not address",
     ),
     (
         "edit_pptx_find_diagram",

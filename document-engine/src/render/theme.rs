@@ -148,6 +148,7 @@ impl Theme {
             latin: self.minor.latin.clone(),
             east_asian: self.minor.east_asian.clone(),
             complex: self.minor.complex.clone(),
+            ..Named::default()
         }
     }
 }

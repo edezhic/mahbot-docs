@@ -32,8 +32,9 @@ pub(crate) struct Component {
 
 /// One `hmtx` entry, and one 32-bit word.
 const WORD: usize = 4;
-/// A composite glyph's header, before its first component record.
-const COMPOSITE_HEADER: usize = 10;
+/// A glyph record's header: its contour count and the box it states for the glyph, which a composite
+/// states beside the component records that follow.
+const HEADER: usize = 10;
 /// `ARG_1_AND_2_ARE_WORDS`: the component's arguments are two `i16`s rather than two `i8`s.
 const ARGUMENTS_ARE_WORDS: u16 = 0x0001;
 /// `WE_HAVE_A_SCALE`: one `F2Dot14` scale follows the arguments.
@@ -104,10 +105,28 @@ pub(super) fn is_composite(data: &[u8]) -> bool {
     i16_at(data, 0).is_some_and(|contours| contours < 0)
 }
 
+/// The box a glyph's record states — `xMin`, `yMin`, `xMax`, `yMax` — or `None` for a glyph the face
+/// states no record for. The format states the box of the outline's control points: it contains the
+/// glyph, and may be looser than the ink the glyph draws. A face whose box is narrower than its own
+/// outline is malformed, and the face the crate carries states such a box for a few glyphs, so this
+/// answers the reach a face states rather than the ink it draws. A composite states its box beside
+/// its components, so the components are never followed to answer it.
+pub(super) fn bounds(data: &[u8]) -> Option<[i16; 4]> {
+    if data.len() < HEADER {
+        return None;
+    }
+    Some([
+        i16_at(data, 2)?,
+        i16_at(data, 4)?,
+        i16_at(data, 6)?,
+        i16_at(data, 8)?,
+    ])
+}
+
 /// The component records a composite glyph names, in the order it names them.
 pub(super) fn components(data: &[u8]) -> Vec<Component> {
     let mut components = Vec::new();
-    let mut at = COMPOSITE_HEADER;
+    let mut at = HEADER;
     while let (Some(flags), Some(glyph)) = (u16_at(data, at), u16_at(data, at.saturating_add(2))) {
         components.push(Component {
             glyph,

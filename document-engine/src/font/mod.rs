@@ -87,6 +87,7 @@ pub(crate) mod pdf;
 use std::sync::{Arc, LazyLock, OnceLock};
 
 use crate::vocabulary::{FONT, vocabulary};
+pub(crate) use carried::MATH_FAMILY;
 use cff::Cff;
 use cmap::Mapping;
 pub(crate) use glyf::Component;
@@ -676,6 +677,18 @@ impl Face {
             &self.locations,
             glyph,
         )
+    }
+
+    /// The box a glyph's record states in font units — `xMin`, `yMin`, `xMax`, `yMax` — or `None`
+    /// when the face states none: a `CFF ` charstring is a program with no header, and a glyph with
+    /// no outline has no record. The box contains the glyph but is not guaranteed tight to it, so a
+    /// layout that places something against a glyph's reach treats it as the reach a face states.
+    #[must_use]
+    pub(crate) fn glyph_box(&self, glyph: u16) -> Option<[i16; 4]> {
+        if self.cff.is_some() {
+            return None;
+        }
+        glyf::bounds(self.glyph_data(glyph))
     }
 
     /// Whether a glyph is made of other glyphs rather than of contours. A CFF glyph never is: its

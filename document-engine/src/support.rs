@@ -171,6 +171,20 @@ pub(crate) fn numbered_parts(names: &[impl AsRef<str>], base: &str) -> Vec<(u64,
         .collect()
 }
 
+/// Resolve one XML entity reference (`&amp;`, `&#x41;`) into `text`. An unresolvable reference is
+/// dropped rather than aborting the walk that met it.
+pub(crate) fn append_entity(text: &mut String, reference: &quick_xml::events::BytesRef<'_>) {
+    if let Ok(name) = reference.decode()
+        && let Some(resolved) = quick_xml::escape::resolve_predefined_entity(&name)
+    {
+        text.push_str(resolved);
+        return;
+    }
+    if let Ok(Some(character)) = reference.resolve_char_ref() {
+        text.push(character);
+    }
+}
+
 /// The value of an attribute, unescaped, by the name the part's own vocabulary gives it: a name
 /// written as the part writes it matches as written, and a name that states no prefix matches the
 /// attribute's own name with its namespace prefix ignored. One rule for every reader of a part — the

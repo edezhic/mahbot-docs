@@ -40,11 +40,16 @@ pub(super) fn named_docx_mark(text: &str) -> Option<String> {
     longest.map(str::to_string)
 }
 
-/// A peripheral part that holds the fragment, as the phrase a refusal calls it and whether only a
-/// tracked revision of the part's own holds it.
-pub(super) struct PeripheralHold {
-    pub(super) phrase: String,
-    pub(super) revised: bool,
+/// A peripheral part that holds the fragment — as its own text, as a tracked revision of that text, or
+/// only as an equation's own text, which the reading prints as the equation it states and no edit
+/// addresses.
+enum PeripheralHold {
+    /// The part's own text, and the phrase a refusal calls the part.
+    Text(String),
+    /// A tracked revision of the part's own text, and the phrase a refusal calls the part.
+    Revised(String),
+    /// Only an equation's own text, which no edit addresses.
+    Equation,
 }
 
 /// The peripheral parts that hold `needle`, each as the phrase a refusal calls the part.
@@ -53,13 +58,14 @@ pub(super) struct PeripheralHold {
 ///
 /// Reading a part takes the call past its work budget, or a part holds more paragraphs open at once
 /// than the engine walks.
-pub(super) fn docx_peripheral_holds(
+fn docx_peripheral_holds(
     editor: &mut Editor,
     needle: &str,
 ) -> Result<Vec<PeripheralHold>, Failure> {
     let mut found = Vec::new();
     for part in docx_peripheral_parts() {
         let mut revised = false;
+        let mut equation = false;
         let mut holds = false;
         for at in document_parts(editor, &part.rel, part.part.as_deref())? {
             let Some(part_text) = editor.read(&at)? else {
@@ -81,21 +87,68 @@ pub(super) fn docx_peripheral_holds(
                 .any(|line| line.contains(needle))
             {
                 revised = true;
+            } else if crate::math::part_states(part_text.as_bytes(), needle) {
+                equation = true;
             }
         }
         if holds {
-            found.push(PeripheralHold {
-                phrase: part.phrase.clone(),
-                revised: false,
-            });
+            found.push(PeripheralHold::Text(part.phrase.clone()));
         } else if revised {
-            found.push(PeripheralHold {
-                phrase: part.phrase.clone(),
-                revised: true,
-            });
+            found.push(PeripheralHold::Revised(part.phrase.clone()));
+        } else if equation {
+            found.push(PeripheralHold::Equation);
         }
     }
     Ok(found)
+}
+
+/// The refusal a part outside the body states for `needle`, or `None` when no such part holds it:
+/// the part's own text, a tracked revision of the part's, or an equation's own text, which the
+/// reading prints as the equation it states and no edit addresses.
+///
+/// # Errors
+///
+/// Reading a part takes the call past its work budget, or a part holds more paragraphs open at once
+/// than the engine walks.
+fn peripheral_refusal(
+    editor: &mut Editor,
+    needle: &str,
+    found: &str,
+    edited: &str,
+) -> Result<Option<String>, Failure> {
+    let marks = &vocabulary().marks;
+    let mut held = Vec::new();
+    let mut revised = Vec::new();
+    let mut equation = false;
+    for hold in docx_peripheral_holds(editor, needle)? {
+        match hold {
+            PeripheralHold::Text(phrase) => held.push(phrase),
+            PeripheralHold::Revised(phrase) => revised.push(phrase),
+            PeripheralHold::Equation => equation = true,
+        }
+    }
+    if !held.is_empty() {
+        return Ok(Some(marks.format(
+            "edit_docx_find_peripheral",
+            &[
+                ("find", found),
+                ("parts", &xml::listed(&held, "and")),
+                ("edited", edited),
+            ],
+        )));
+    }
+    if !revised.is_empty() {
+        return Ok(Some(marks.format(
+            "edit_docx_find_peripheral_revised",
+            &[("find", found), ("parts", &xml::listed(&revised, "and"))],
+        )));
+    }
+    if equation {
+        return Ok(Some(
+            marks.format("edit_docx_find_equation", &[("find", found)]),
+        ));
+    }
+    Ok(None)
 }
 
 /// The refusal every Word op that searched and found nothing states.
@@ -144,28 +197,8 @@ pub(super) fn docx_find_refusal(
         ));
     }
     if !trimmed.is_empty() {
-        let peripheral = docx_peripheral_holds(editor, &trimmed)?;
-        let held: Vec<String> = peripheral
-            .iter()
-            .filter(|hold| !hold.revised)
-            .map(|hold| hold.phrase.clone())
-            .collect();
-        if !held.is_empty() {
-            return Ok(marks.format(
-                "edit_docx_find_peripheral",
-                &[
-                    ("find", &found),
-                    ("parts", &xml::listed(&held, "and")),
-                    ("edited", edited),
-                ],
-            ));
-        }
-        if !peripheral.is_empty() {
-            let parts: Vec<String> = peripheral.iter().map(|hold| hold.phrase.clone()).collect();
-            return Ok(marks.format(
-                "edit_docx_find_peripheral_revised",
-                &[("find", &found), ("parts", &xml::listed(&parts, "and"))],
-            ));
+        if let Some(refusal) = peripheral_refusal(editor, &trimmed, &found, edited)? {
+            return Ok(refusal);
         }
         if super::contents::docx_contents_holds(xml_text, &trimmed) {
             return Ok(marks.format(
@@ -188,6 +221,9 @@ pub(super) fn docx_find_refusal(
             "edit_docx_find_label",
             &[("find", &found), ("mark", &quoted(&mark))],
         ));
+    }
+    if crate::math::part_states(xml_text.as_bytes(), &trimmed) {
+        return Ok(marks.format("edit_docx_find_equation", &[("find", &found)]));
     }
     if find
         .chars()

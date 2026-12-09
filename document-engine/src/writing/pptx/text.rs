@@ -444,6 +444,14 @@ fn part_miss_reason(marks: &Marks, miss: &Miss, xml_text: &str, find: &str) -> O
             ],
         ));
     }
+    // An equation's own text is not addressed text: the reading prints it as the equation it states,
+    // and an edit rewrites runs, not markup.
+    if crate::math::part_states(xml_text.as_bytes(), &needle) {
+        return Some(marks.format(
+            "edit_pptx_find_equation",
+            &[("find", &quoted(find)), ("where", &miss.where_)],
+        ));
+    }
     if let Some(label) = named_slide_label(&needle, &miss.slide)
         && !lines.contains(&label)
     {

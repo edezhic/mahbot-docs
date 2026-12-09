@@ -5,8 +5,11 @@
 //!
 //! [`CARRIED`] states one face per script group a document is most likely to need: Noto Sans for
 //! Latin, Greek and Cyrillic — the face the writer's own PDFs embed — one Noto face each for Arabic,
-//! Hebrew, Armenian, Georgian, Devanagari, Thai and Ethiopic, and DejaVu Sans for the symbols, the
-//! arrows and check marks and a broad Latin, Greek and Cyrillic repertoire. Each program is embedded
+//! Hebrew, Armenian, Georgian, Devanagari, Thai and Ethiopic, DejaVu Sans for the symbols, the
+//! arrows and check marks and a broad Latin, Greek and Cyrillic repertoire, and Noto Sans Math for
+//! an equation's own symbols. The math face ranks after every family the preferences name, so it
+//! draws only a character no other face can — a math alphanumeric in prose, say — and an equation's
+//! run states it by name ([`MATH_FAMILY`]) so its symbols are drawn in it. Each program is embedded
 //! at build time and its licence sits beside it, so the crate's build identity covers the programs
 //! and not the notices.
 //!
@@ -41,11 +44,21 @@ use std::sync::{Arc, LazyLock};
 
 use super::system::FontFile;
 
+/// The family an equation's own text is drawn in: the math face the crate carries beside the text
+/// face, which states the symbols a technical page is mostly made of. A run states it by name, so an
+/// equation is drawn in it; it draws only a character no other face can — a math alphanumeric in
+/// prose, say — and never displaces the text face for prose.
+pub(crate) const MATH_FAMILY: &str = "Noto Sans Math";
+
 /// The faces the crate carries: the family each states, and the program embedded at build time.
 pub(super) const CARRIED: &[(&str, &[u8])] = &[
     (
         "Noto Sans",
         include_bytes!("../../assets/NotoSans-Regular.ttf"),
+    ),
+    (
+        MATH_FAMILY,
+        include_bytes!("../../assets/fonts/NotoSansMath-Regular.ttf"),
     ),
     (
         "Noto Sans Arabic",

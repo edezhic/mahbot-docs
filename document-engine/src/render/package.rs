@@ -128,24 +128,36 @@ impl<'a> Package<'a> {
     }
 
     /// One part read as its element tree, or `None` when the package holds no such part, its bytes
-    /// are not readable XML, or it reaches one of its own bounds. An auxiliary part that does not
-    /// read is treated as absent: the body is what decides whether the package is a document at all.
+    /// are not readable XML, or it holds more elements than the element bound. An auxiliary part that
+    /// does not read is treated as absent: the body is what decides whether the package is a document
+    /// at all. A part that nests past the depth bound is read down to it, and the bound is noted so
+    /// the arm names the content it left out.
     pub(crate) fn tree(&self, name: &str) -> Option<Node> {
         let bytes = self.part(name)?;
         match tree(bytes) {
-            Ok(node) => Some(node),
+            Ok((node, clipped)) => {
+                if clipped {
+                    self.reach(name, super::PartBound::Depth);
+                }
+                Some(node)
+            }
             Err(error) => {
                 let bound = match error {
-                    TreeError::TooDeep => super::PartBound::Depth,
                     TreeError::TooMany => super::PartBound::Elements,
                     TreeError::Unreadable => return None,
                 };
-                let mut refused = self.refused.borrow_mut();
-                if refused.is_none() {
-                    *refused = Some((name.to_string(), bound));
-                }
+                self.reach(name, bound);
                 None
             }
+        }
+    }
+
+    /// Note that `name` reached `bound`, unless an earlier part already did: one line names the first
+    /// part a render could not read whole, not the last.
+    fn reach(&self, name: &str, bound: super::PartBound) {
+        let mut refused = self.refused.borrow_mut();
+        if refused.is_none() {
+            *refused = Some((name.to_string(), bound));
         }
     }
 

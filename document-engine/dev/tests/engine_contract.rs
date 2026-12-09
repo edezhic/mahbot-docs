@@ -44,9 +44,9 @@ fn the_vocabulary_is_the_references_own_statement_of_the_same_data() {
         contract::reference_reading(),
         "every reading bound must be the product reader's"
     );
-    // Three caps whose only independent source was the producing kit's text are frozen, and the
-    // other twenty-two are still read from the product reader's own sources; `reference_limits`
-    // substitutes the frozen three, so one comparison covers the struct and a failure prints it.
+    // Three caps whose only independent source was the producing kit's text are frozen, and the rest
+    // are still read from the product reader's own sources; `reference_limits` substitutes the frozen
+    // three, so one comparison covers the struct and a failure prints it.
     assert_eq!(
         vocabulary.limits,
         contract::reference_limits(),

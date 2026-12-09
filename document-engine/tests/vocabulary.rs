@@ -1097,32 +1097,40 @@ const EXEMPTIONS: &[Exemption] = &[
     Exemption {
         file: "src/font/glyf.rs",
         value: 4.0,
-        count: 4,
+        count: 6,
         quantity: "",
-        reason: "the four bytes of a 32-bit word, the four-byte step between component records, and \
-         the four bytes two word-sized arguments take",
+        reason: "the four bytes of a 32-bit word, the four-byte step between component records, the \
+         four bytes two word-sized arguments take, and the four `i16`s a glyph's stated box holds",
+    },
+    Exemption {
+        file: "src/font/glyf.rs",
+        value: 6.0,
+        count: 1,
+        quantity: "",
+        reason: "the byte a glyph's stated box reaches its `xMax` at",
     },
     Exemption {
         file: "src/font/glyf.rs",
         value: 8.0,
-        count: 1,
+        count: 2,
         quantity: "",
-        reason: "the eight bytes four `F2Dot14` scales take",
+        reason: "the eight bytes four `F2Dot14` scales take, and the byte a glyph's stated box reaches \
+         its `yMax` at",
     },
     Exemption {
         file: "src/font/glyf.rs",
         value: 10.0,
         count: 1,
         quantity: "",
-        reason: "a composite glyph's ten-byte header",
+        reason: "a glyph record's ten-byte header, which a composite states before its components",
     },
     Exemption {
         file: "src/font/mod.rs",
         value: 4.0,
-        count: 9,
+        count: 10,
         quantity: "",
-        reason: "the four fields of a font bounding box, the four bytes of a table tag (five reads of \
-         one), and the byte `hhea`'s ascent and `maxp`'s glyph count sit at",
+        reason: "the four fields of a font bounding box or of a glyph's stated box, the four bytes of a \
+         table tag (five reads of one), and the byte `hhea`'s ascent and `maxp`'s glyph count sit at",
     },
     Exemption {
         file: "src/font/mod.rs",

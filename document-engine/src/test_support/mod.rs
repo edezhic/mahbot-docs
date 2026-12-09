@@ -30,6 +30,7 @@ pub mod legacy_formats;
 pub mod marks;
 
 pub use crate::font::set::{Embedded, Faces};
+pub use crate::math::{forms as equation_forms, words as equation_words};
 pub use crate::writing::docx::layout::disposition::{Disposition, Row};
 pub use crate::writing::docx::layout::{Estimate, Layout, Summary};
 pub use docx_fixture::{arabic_case_heading, arabic_case_text, tall_cell_text};

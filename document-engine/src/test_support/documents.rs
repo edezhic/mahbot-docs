@@ -2116,6 +2116,79 @@ pub const DOCX_ITALIC: Document = Document {
     build: build::docx_italic,
 };
 
+/// A Word document whose paragraph holds a fraction: its numerator, bar and denominator are drawn as
+/// the markup states them.
+pub const DOCX_MATH_FRACTION: Document = Document {
+    name: "math-fraction.docx",
+    build: build::docx_math_fraction,
+};
+/// A Word document whose paragraph holds a sum with its limits.
+pub const DOCX_MATH_SUM: Document = Document {
+    name: "math-sum.docx",
+    build: build::docx_math_sum,
+};
+/// A Word document whose paragraph holds a square root.
+pub const DOCX_MATH_RADICAL: Document = Document {
+    name: "math-radical.docx",
+    build: build::docx_math_radical,
+};
+/// A Word document whose paragraph holds a bracketed matrix.
+pub const DOCX_MATH_MATRIX: Document = Document {
+    name: "math-matrix.docx",
+    build: build::docx_math_matrix,
+};
+/// A Word document whose paragraph holds a base with both scripts.
+pub const DOCX_MATH_SCRIPTS: Document = Document {
+    name: "math-scripts.docx",
+    build: build::docx_math_scripts,
+};
+/// A Word document whose paragraph holds an accented base and a barred one.
+pub const DOCX_MATH_ACCENTS: Document = Document {
+    name: "math-accents.docx",
+    build: build::docx_math_accents,
+};
+/// A Word document whose paragraph is a display equation of two equations.
+pub const DOCX_MATH_DISPLAY: Document = Document {
+    name: "math-display.docx",
+    build: build::docx_math_display,
+};
+/// A Word document whose paragraph holds the other constructs a technical page carries.
+pub const DOCX_MATH_CONSTRUCTS: Document = Document {
+    name: "math-constructs.docx",
+    build: build::docx_math_constructs,
+};
+/// A Word document whose equation is nested past the layout's bound: what can be drawn is drawn and
+/// the rest is named.
+pub const DOCX_MATH_DEEP: Document = Document {
+    name: "math-deep.docx",
+    build: build::docx_math_deep,
+};
+/// A Word document whose equation is longer than the reading's linear form prints.
+pub const DOCX_MATH_LONG: Document = Document {
+    name: "math-long.docx",
+    build: build::docx_math_long,
+};
+/// A Word document whose equations stand in a header and in a footnote.
+pub const DOCX_MATH_STORY: Document = Document {
+    name: "math-story.docx",
+    build: build::docx_math_story,
+};
+/// A Word document whose equation runs state a plain, an italic, a roman and a large bold style.
+pub const DOCX_MATH_STYLE: Document = Document {
+    name: "math-style.docx",
+    build: build::docx_math_style,
+};
+/// A Word document whose body part nests past the bound a part may hold.
+pub const DOCX_DEEP_PART: Document = Document {
+    name: "deep-part.docx",
+    build: build::docx_deep_part,
+};
+/// A slide whose body holds an equation and the fallback an older reader would draw.
+pub const PPTX_MATH: Document = Document {
+    name: "math.pptx",
+    build: build::pptx_math,
+};
+
 /// A Word document whose combining mark is a glyph the embedded face maps and cannot draw.
 pub const DOCX_NO_OUTLINE: Document = Document {
     name: "no-outline.docx",
@@ -2163,6 +2236,20 @@ pub fn render_documents() -> Vec<Document> {
         DOCX_CFF_FACE,
         DOCX_ITALIC,
         DOCX_NO_OUTLINE,
+        DOCX_MATH_FRACTION,
+        DOCX_MATH_SUM,
+        DOCX_MATH_RADICAL,
+        DOCX_MATH_MATRIX,
+        DOCX_MATH_SCRIPTS,
+        DOCX_MATH_ACCENTS,
+        DOCX_MATH_DISPLAY,
+        DOCX_MATH_CONSTRUCTS,
+        DOCX_MATH_DEEP,
+        DOCX_MATH_LONG,
+        DOCX_MATH_STORY,
+        DOCX_MATH_STYLE,
+        DOCX_DEEP_PART,
+        PPTX_MATH,
         XLSX_ABSURD_MARGINS,
         MEDIA_XLSX,
         WIDE_XLSX,
@@ -2281,6 +2368,10 @@ pub fn reader_documents() -> Vec<Document> {
         LEGACY_PPT_CUT,
         LEGACY_PPT_CORRUPT,
         LEGACY_PPT_NOTES,
+        DOCX_MATH_FRACTION,
+        DOCX_MATH_LONG,
+        DOCX_MATH_STORY,
+        PPTX_MATH,
     ]);
     documents.extend(mutations());
     documents

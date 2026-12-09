@@ -37,6 +37,14 @@
 //! face a page draws text in is embedded as a subset of exactly the glyphs that page names, by the
 //! path its own outlines take: a TrueType program or a CFF one.
 //!
+//! An equation is drawn as what its markup says rather than as the order its runs read: its
+//! fraction bars, its radical's vinculum, its growing delimiters and its limits are the engine's own
+//! geometry, and its characters are drawn in the math face the crate carries beside the text face,
+//! which an equation's run states by name. The layout is `math`'s rule, stated in its module doc; a
+//! construct the layout cannot reach is named on the page, and an equation that is partly drawn is
+//! not counted as one nothing drew. A deck's equations are the same content and are laid out by the
+//! same module.
+//!
 //! What a page cannot draw is stated in the same report as a reading's: a kind and its count. What
 //! has no kind — a run that lands outside the page, a run a group's scale collapsed to nothing, the
 //! tabs past the tabs a paragraph may hold — is stated in one sentence per page. A page also states
@@ -84,6 +92,7 @@ mod docx;
 mod draw;
 mod finish;
 mod frame;
+mod math;
 mod package;
 mod page;
 mod pdf;
@@ -285,20 +294,22 @@ pub(crate) fn refusal(key: &str) -> Failure {
     Failure::usage(crate::vocabulary::vocabulary().marks.get(key))
 }
 
-/// The bound a part was refused for reaching.
+/// The bound a part reached: one that nests past the depth bound is read down to it and the rest of
+/// it is left out, and one that holds more elements than the element bound is refused whole.
 #[derive(Clone, Copy)]
 pub(crate) enum PartBound {
     /// It nests deeper than
-    /// [`xml_element_depth_max`](crate::vocabulary::Limits::xml_element_depth_max).
+    /// [`xml_element_depth_max`](crate::vocabulary::Limits::xml_element_depth_max), so the content
+    /// below the bound is left out.
     Depth,
     /// It holds more elements than
-    /// [`part_elements_max`](crate::vocabulary::RenderBounds::part_elements_max).
+    /// [`part_elements_max`](crate::vocabulary::RenderBounds::part_elements_max), so it is refused.
     Elements,
 }
 
 impl PartBound {
-    /// The line a part refused for reaching this bound states: the part and the bound it reached,
-    /// never that the file could not be read.
+    /// The line a part that reached this bound states: the part and the bound it reached, never that
+    /// the file could not be read.
     pub(crate) fn line(self, part: &str) -> String {
         let vocabulary = crate::vocabulary::vocabulary();
         let (mark, max) = match self {

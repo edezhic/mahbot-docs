@@ -11,9 +11,10 @@
 //! the vocabulary's default page and named, and a presentation stating no size drawn on the default
 //! page in silence; a slide's own background solid fill as a page-sized rule; a shape's text
 //! body — its paragraphs, runs, sizes, weights, italics, colours, faces, alignment, margins, bullets
-//! and vertical anchor, wrapped at the shape's own inner width; a picture at its frame, embedded from
-//! the media part its `r:embed` names; a table's grid, rows, cells, text, margins and stated borders;
-//! and a group's children under the group's own scale and offset.
+//! and vertical anchor, wrapped at the shape's own inner width; an equation's own construct, laid
+//! out as its markup states it; a picture at its frame, embedded from the media part its `r:embed`
+//! names; a table's grid, rows, cells, text, margins and stated borders; and a group's children
+//! under the group's own scale and offset.
 //!
 //! A run is measured and drawn in the faces the set holds, which is the caller's set plus the faces
 //! the deck embeds, and the theme a slide's own master names — the deck's own `ppt/theme/theme1.xml`
@@ -1214,6 +1215,7 @@ impl Declared {
                 latin: face(Some(node), "a:latin"),
                 east_asian: face(Some(node), "a:ea"),
                 complex: face(Some(node), "a:cs"),
+                ..Named::default()
             },
             ..Self::default()
         }
@@ -1580,6 +1582,7 @@ impl Style {
             latin: face(properties, "a:latin"),
             east_asian: face(properties, "a:ea"),
             complex: face(properties, "a:cs"),
+            ..Named::default()
         };
         fill(&mut named, &fallback.named);
         Self {
@@ -1631,6 +1634,7 @@ impl Style {
             latin: resolve(theme, self.named.latin.as_deref()),
             east_asian: resolve(theme, self.named.east_asian.as_deref()),
             complex: resolve(theme, self.named.complex.as_deref()),
+            ..Named::default()
         };
         // The theme's script entry fills a slot the run left to the theme: a run that names a family
         // of its own keeps it, and one that names a theme reference takes the script's own face. The
@@ -1722,6 +1726,12 @@ struct Run {
     style: Style,
 }
 
+/// One thing a paragraph holds: a run of text, or an equation as its markup states it.
+enum Content {
+    Text(Run),
+    Math(crate::math::Element),
+}
+
 /// How a paragraph's lines are aligned across its column.
 #[derive(Clone, Copy, PartialEq)]
 enum Align {
@@ -1730,6 +1740,17 @@ enum Align {
     Right,
     /// Justified: drawn flush left, because the word spacing a justification adds is not modelled.
     Justify,
+}
+
+/// Where a display paragraph puts its equations: the justification its own markup states.
+impl From<crate::math::Justification> for Align {
+    fn from(justification: crate::math::Justification) -> Self {
+        match justification {
+            crate::math::Justification::Left => Self::Left,
+            crate::math::Justification::Centre => Self::Centre,
+            crate::math::Justification::Right => Self::Right,
+        }
+    }
 }
 
 /// The marker a paragraph draws before its first line.
@@ -1743,7 +1764,8 @@ enum Bullet {
 
 /// One paragraph of a text body.
 struct Paragraph {
-    runs: Vec<Run>,
+    /// What the paragraph holds, in order: its runs of text and its equations.
+    contents: Vec<Content>,
     align: Align,
     /// The left edge of its column from the body's left edge, in points.
     margin: f64,
@@ -1774,7 +1796,15 @@ impl Paragraph {
                 Direction::Ltr
             };
         }
-        let characters: Vec<char> = self.runs.iter().flat_map(|run| run.text.chars()).collect();
+        let characters: Vec<char> = self
+            .contents
+            .iter()
+            .filter_map(|content| match content {
+                Content::Text(run) => Some(run.text.chars()),
+                Content::Math(_) => None,
+            })
+            .flatten()
+            .collect();
         order::base(&characters, None)
     }
 
@@ -1782,7 +1812,10 @@ impl Paragraph {
     /// marker, because that is what the faithful `<a:p/>` is: the layout states the bullet, and the
     /// paragraph states that there is nothing for it to stand before.
     fn written(&self) -> bool {
-        self.runs.iter().any(|run| !run.text.is_empty())
+        self.contents.iter().any(|content| match content {
+            Content::Text(run) => !run.text.is_empty(),
+            Content::Math(_) => true,
+        })
     }
 }
 
@@ -1828,6 +1861,53 @@ fn body(node: &Node, inherited: &Inherited<'_>, colours: &Colours) -> Body {
     }
 }
 
+/// What one child of a paragraph holds: a run of text, an equation, or the branch of an
+/// `mc:AlternateContent` this arm reads. The newer markup is preferred, so an equation and the
+/// picture a producer wrote for an older reader are never drawn twice; the fallback is read only
+/// when the choice states nothing this arm renders.
+fn content(node: &Node, stated: &Declared, colours: &Colours) -> Vec<Content> {
+    match node.local_name() {
+        "r" => vec![Content::Text(Run {
+            text: node
+                .child("a:t")
+                .map_or_else(String::new, |text| text.text.clone()),
+            style: Style::of(node.child("a:rPr"), stated, colours),
+        })],
+        // An equation is wrapped in the 2010 markup's own element, whose local name is the math
+        // matrix's: the `m:oMath` it holds is what is laid out. An element that states no construct
+        // and no character is drawn as nothing, as the Word arm draws it.
+        "m" => node
+            .find_local("oMathPara")
+            .or_else(|| node.find_local("oMath"))
+            .map(super::math::element)
+            .filter(|element| !element.states_nothing())
+            .map_or_else(Vec::new, |element| vec![Content::Math(element)]),
+        "AlternateContent" => {
+            let branch = |name: &str| {
+                node.children
+                    .iter()
+                    .find(|child| child.local_name() == name)
+                    .map_or_else(Vec::new, |branch| {
+                        branch
+                            .children
+                            .iter()
+                            .flat_map(|child| content(child, stated, colours))
+                            .collect()
+                    })
+            };
+            // The choice is what this arm understands; the fallback is what a reader that does not
+            // would draw, and is read only when the choice states nothing this arm renders.
+            let choice = branch("Choice");
+            if choice.is_empty() {
+                branch("Fallback")
+            } else {
+                choice
+            }
+        }
+        _ => Vec::new(),
+    }
+}
+
 /// One paragraph of a text body: its runs, its alignment, its margins and its marker, with what the
 /// paragraph states itself standing over what the deck states for its outline level.
 fn paragraph(node: &Node, own: &Levels, inherited: &Inherited<'_>, colours: &Colours) -> Paragraph {
@@ -1854,17 +1934,13 @@ fn paragraph(node: &Node, own: &Levels, inherited: &Inherited<'_>, colours: &Col
         Some(Marker::Number(start)) => Some(Bullet::Number(start)),
         _ => None,
     };
-    let runs: Vec<Run> = node
-        .children_named("a:r")
-        .map(|run| Run {
-            text: run
-                .child("a:t")
-                .map_or_else(String::new, |text| text.text.clone()),
-            style: Style::of(run.child("a:rPr"), &stated, colours),
-        })
+    let contents: Vec<Content> = node
+        .children
+        .iter()
+        .flat_map(|child| content(child, &stated, colours))
         .collect();
     Paragraph {
-        runs,
+        contents,
         align: stated.align.unwrap_or(Align::Left),
         margin: stated.margin.unwrap_or(0.0),
         indent: stated.indent.unwrap_or(0.0),
@@ -1955,6 +2031,12 @@ struct Segment {
 /// One line of a paragraph: the stretches of text on it, left to right.
 struct Line {
     segments: Vec<Segment>,
+    /// Where a line of its own is placed, when the paragraph's alignment is not what places it: a
+    /// display equation states its own justification.
+    align: Option<Align>,
+    /// How much of the line's height stands above what it holds: the gap a display equation keeps
+    /// between itself and the equation before it.
+    space_before: f64,
     /// How far the line reaches from the paragraph's column, in points.
     width: f64,
     /// The largest size on it, in points.
@@ -1963,22 +2045,50 @@ struct Line {
     height: f64,
     /// The tallest run's descent, in points, at its stated size.
     descent: f64,
+    /// The line height and descent of the paragraph's own mark, in points: what a line no run stands
+    /// on — a display equation of its own — is measured by, as the Word arm measures an empty line.
+    mark: (f64, f64),
     /// The family of the face that set [`Line::height`], when the tallest run named a face the set
     /// holds and that face did not set it.
     unnamed: Option<String>,
+    /// The equations standing on it, each at its own left edge.
+    maths: Vec<(f64, super::math::MathBox)>,
+    /// The tallest equation's reach above the baseline, and below it, in points.
+    math_ascent: f64,
+    math_descent: f64,
 }
 
 impl Line {
     /// A line drawn at `size` with nothing on it yet.
-    fn new(size: f64) -> Self {
+    fn new(size: f64, mark: (f64, f64)) -> Self {
         Self {
             segments: Vec::new(),
+            align: None,
+            space_before: 0.0,
             width: 0.0,
             size,
             height: 0.0,
             descent: 0.0,
+            mark,
             unnamed: None,
+            maths: Vec::new(),
+            math_ascent: 0.0,
+            math_descent: 0.0,
         }
+    }
+
+    /// Place one equation at `x`: it stands on the line's baseline, and its own reach sets the
+    /// line's height where it is taller than the text beside it.
+    fn math(&mut self, x: f64, boxed: super::math::MathBox) {
+        self.math_ascent = self.math_ascent.max(boxed.ascent);
+        self.math_descent = self.math_descent.max(boxed.descent);
+        self.width = self.width.max(x + boxed.width);
+        self.maths.push((x, boxed));
+    }
+
+    /// Whether nothing stands on the line yet: no text and no equation.
+    fn empty(&self) -> bool {
+        self.segments.is_empty() && self.maths.is_empty()
     }
 
     /// Add one stretch of text starting at `x`, joining it to the stretch before it when that one
@@ -2030,7 +2140,349 @@ impl Line {
     }
 }
 
-/// A paragraph's lines after wrapping at `width` points: one line per break, and one at least.
+/// What an equation of `paragraph` is drawn in: the paragraph's size, weight and colour, in the math
+/// italic that tells a variable from a word.
+fn math_style(paragraph: &Paragraph) -> super::math::Style {
+    super::math::Style::of(
+        paragraph.style.size,
+        paragraph.style.colour,
+        paragraph.style.bold,
+    )
+}
+
+/// Close the line being filled and start the next one, which is measured by the same paragraph mark.
+fn next_line(lines: &mut Vec<Line>, line: &mut Line, size: f64) {
+    let mark = line.mark;
+    lines.push(std::mem::replace(line, Line::new(size, mark)));
+}
+
+/// Place one inline equation on the line being wrapped: it is one unbreakable thing, so it goes where
+/// it fits and moves to the next line whole. `space` is the width of the space that stands before it,
+/// and `None` when the text states none.
+fn wrap_math(
+    boxed: super::math::MathBox,
+    paragraph: &Paragraph,
+    width: f64,
+    space: Option<f64>,
+    lines: &mut Vec<Line>,
+    line: &mut Line,
+) {
+    // Whether a space stands before it: none at the start of a line, and none once the equation has
+    // been moved to a line of its own.
+    let mut spaced = !line.empty();
+    let gap = if spaced { space.unwrap_or(0.0) } else { 0.0 };
+    if spaced && line.width + gap + boxed.width > width + page::FIT {
+        next_line(lines, line, paragraph.style.size);
+        spaced = false;
+    }
+    let at = line.width + if spaced { gap } else { 0.0 };
+    line.math(at, boxed);
+}
+
+/// Lay one display paragraph out: each equation it states stands on a line of its own, placed where
+/// its own justification says rather than where the paragraph's does, with the markup's gap above
+/// each one that does not stand at the top of the body. An equation that draws nothing takes no line
+/// and is counted in `undrawn`, and one that states nothing is no equation at all: both are decided
+/// by [`super::math::drawn`], as the Word arm reads them.
+fn wrap_display(
+    element: &crate::math::Element,
+    paragraph: &Paragraph,
+    faces: &Faces,
+    at_top: bool,
+    lines: &mut Vec<Line>,
+    line: &mut Line,
+    undrawn: &mut usize,
+) {
+    let align = Align::from(element.justification());
+    let mark = line.mark;
+    let mut first = at_top;
+    let (boxes, nothing) = super::math::drawn(element, math_style(paragraph), faces);
+    *undrawn += nothing;
+    for boxed in boxes {
+        if !line.empty() {
+            next_line(lines, line, paragraph.style.size);
+        }
+        let mut display = Line::new(paragraph.style.size, mark);
+        display.align = Some(align);
+        display.space_before = if first {
+            0.0
+        } else {
+            super::math::DISPLAY_GAP * paragraph.style.size
+        };
+        first = false;
+        display.math(0.0, boxed);
+        lines.push(display);
+    }
+}
+
+/// One paragraph being wrapped: the width it wraps at, and what it has laid down so far.
+struct Wrapping<'a> {
+    paragraph: &'a Paragraph,
+    width: f64,
+    faces: &'a Faces,
+    theme: &'a Theme,
+    direction: Direction,
+    /// Whether it is the body's first paragraph, whose first display equation stands at the body's
+    /// top and keeps no gap above itself.
+    first_paragraph: bool,
+    /// The lines laid down so far, and the line being filled.
+    lines: Vec<Line>,
+    line: Line,
+    /// Whether the text before the next word stated a space the line has not drawn yet.
+    space: bool,
+    /// Whether the last thing the paragraph stated was a display equation: it is the paragraph's own
+    /// last line, and no empty line stands after it.
+    display_last: bool,
+    /// The width of the space a text run states before an equation, measured the first time one
+    /// follows text.
+    space_width: Option<f64>,
+    /// The scripts whose words this engine could not find the boundaries of, in the order met.
+    unsegmented: Vec<&'static str>,
+    /// How many of the paragraph's equations drew nothing at all: the one kind a page counts as an
+    /// equation it did not draw.
+    undrawn: usize,
+}
+
+impl<'a> Wrapping<'a> {
+    /// A paragraph wrapped at `width`, with nothing laid down yet.
+    fn new(
+        paragraph: &'a Paragraph,
+        width: f64,
+        faces: &'a Faces,
+        theme: &'a Theme,
+        direction: Direction,
+        first_paragraph: bool,
+    ) -> Self {
+        let (metrics, _) = faces.metrics_face(
+            &paragraph.style.named(theme, ""),
+            "",
+            paragraph.style.bold,
+            paragraph.style.italic,
+            paragraph.style.size,
+        );
+        Self {
+            paragraph,
+            width,
+            faces,
+            theme,
+            direction,
+            first_paragraph,
+            lines: Vec::new(),
+            line: Line::new(
+                paragraph.style.size,
+                (metrics.line_height_pt, metrics.descent_pt),
+            ),
+            space: false,
+            display_last: false,
+            space_width: None,
+            unsegmented: Vec::new(),
+            undrawn: 0,
+        }
+    }
+
+    /// Place one of the paragraph's contents: an equation of its own, an inline equation, or a run
+    /// of text.
+    fn content(&mut self, content: &Content) {
+        let run = match content {
+            Content::Text(run) => run,
+            Content::Math(element) => {
+                if crate::math::display(element) {
+                    // The first equation of the body's first paragraph stands at the body's top and
+                    // keeps no gap above itself; every other display equation does.
+                    let at_top = self.first_paragraph && self.lines.is_empty() && self.line.empty();
+                    wrap_display(
+                        element,
+                        self.paragraph,
+                        self.faces,
+                        at_top,
+                        &mut self.lines,
+                        &mut self.line,
+                        &mut self.undrawn,
+                    );
+                    self.display_last = true;
+                    self.space = false;
+                    return;
+                }
+                // An equation that states nothing is no equation and one that draws no piece is the
+                // one kind a page counts as undrawn: `drawn` decides both, and the one that draws
+                // nothing takes no line and no space. An inline equation is one box, taken as the
+                // Word arm takes it.
+                let (boxes, undrawn) =
+                    super::math::drawn(element, math_style(self.paragraph), self.faces);
+                self.undrawn += undrawn;
+                let Some(one) = boxes.into_iter().next() else {
+                    return;
+                };
+                let gap = if self.space {
+                    if self.space_width.is_none() {
+                        self.space_width = Some(self.paragraph.style.measure(
+                            self.faces,
+                            self.theme,
+                            " ",
+                            self.direction,
+                            1.0,
+                        ));
+                    }
+                    self.space_width
+                } else {
+                    None
+                };
+                wrap_math(
+                    one,
+                    self.paragraph,
+                    self.width,
+                    gap,
+                    &mut self.lines,
+                    &mut self.line,
+                );
+                self.display_last = false;
+                self.space = false;
+                return;
+            }
+        };
+        self.display_last = false;
+        self.text(run);
+    }
+
+    /// Place one run of text: its words, the spaces between them, and its breaks.
+    fn text(&mut self, run: &Run) {
+        for token in tokens(&run.text) {
+            match token {
+                Token::Break => {
+                    self.next_line();
+                    self.space = false;
+                }
+                Token::Space => self.space = true,
+                Token::Word(word) => self.word(run, word),
+            }
+        }
+    }
+
+    /// Place one word of `run`, broken where [`wrap`] states when the line cannot hold it.
+    fn word(&mut self, run: &Run, word: &str) {
+        let mut rest = word;
+        let mut spaced = self.space && !self.line.empty();
+        loop {
+            let mut text = String::new();
+            if spaced {
+                text.push(' ');
+            }
+            text.push_str(rest);
+            let advance = run
+                .style
+                .measure(self.faces, self.theme, &text, self.direction, 1.0);
+            if self.line.width + advance <= self.width + page::FIT {
+                let at = self.line.width;
+                self.line.push(
+                    at,
+                    text,
+                    run.style.clone(),
+                    self.faces,
+                    self.theme,
+                    self.direction,
+                );
+                self.space = false;
+                break;
+            }
+            let characters: Vec<char> = rest.chars().collect();
+            // A deck states no compatibility mode, so the ideograph breaks are on: a deck's Chinese
+            // text is wrapped between its characters rather than run off the shape.
+            let fits = crate::font::r#break::opportunities(&characters, true)
+                .into_iter()
+                .rev()
+                .find(|at| {
+                    let prefix: String = characters[..*at].iter().collect();
+                    let mut text = String::new();
+                    if spaced {
+                        text.push(' ');
+                    }
+                    text.push_str(&prefix);
+                    self.line.width
+                        + run
+                            .style
+                            .measure(self.faces, self.theme, &text, self.direction, 1.0)
+                        <= self.width + page::FIT
+                });
+            if let Some(broken) = fits.filter(|at| *at > 0) {
+                let prefix: String = characters[..broken].iter().collect();
+                let mut text = String::new();
+                if spaced {
+                    text.push(' ');
+                }
+                text.push_str(&prefix);
+                let at = self.line.width;
+                self.line.push(
+                    at,
+                    text,
+                    run.style.clone(),
+                    self.faces,
+                    self.theme,
+                    self.direction,
+                );
+                self.next_line();
+                let offset: usize = characters[..broken]
+                    .iter()
+                    .map(|character| character.len_utf8())
+                    .sum();
+                rest = &rest[offset..];
+                spaced = false;
+                continue;
+            }
+            if !self.line.empty() {
+                self.next_line();
+                spaced = false;
+                continue;
+            }
+            if let Some(script) = crate::font::r#break::unsegmented(&characters)
+                && !self.unsegmented.contains(&script)
+            {
+                self.unsegmented.push(script);
+            }
+            let at = self.line.width;
+            self.line.push(
+                at,
+                text,
+                run.style.clone(),
+                self.faces,
+                self.theme,
+                self.direction,
+            );
+            self.space = false;
+            break;
+        }
+    }
+    fn next_line(&mut self) {
+        next_line(&mut self.lines, &mut self.line, self.paragraph.style.size);
+    }
+
+    /// The paragraph's lines, the scripts whose words it could not segment, and how many of its
+    /// equations drew nothing.
+    ///
+    /// A paragraph that ends with a display equation takes no line after it, and one whose equations
+    /// all drew nothing takes no line at all — the Word arm's answer, so a paragraph that states
+    /// nothing the page draws takes no space in either family.
+    fn finish(mut self) -> Wrapped {
+        if !self.line.empty() || !self.display_last {
+            self.lines.push(self.line);
+        }
+        Wrapped {
+            lines: self.lines,
+            unsegmented: self.unsegmented,
+            undrawn: self.undrawn,
+        }
+    }
+}
+
+/// One paragraph wrapped: the lines it draws, the scripts whose words this engine could not find the
+/// boundaries of, and how many of its equations drew nothing at all.
+struct Wrapped {
+    lines: Vec<Line>,
+    unsegmented: Vec<&'static str>,
+    undrawn: usize,
+}
+
+/// A paragraph's lines after wrapping at `width` points: one line per break, and one at least — but
+/// none for a paragraph whose display equations all drew nothing, which states nothing the page draws.
 ///
 /// A word that does not fit on the line it stands on is broken at the last of its own opportunities
 /// that fits — after a zero-width space, after a dash, and between Chinese and Japanese characters —
@@ -2043,107 +2495,33 @@ fn wrap(
     faces: &Faces,
     theme: &Theme,
     direction: Direction,
-) -> (Vec<Line>, Vec<&'static str>) {
-    let mut lines = Vec::new();
-    let mut line = Line::new(paragraph.style.size);
-    let mut space = false;
-    // The scripts whose words this engine could not find the boundaries of, in the order met.
-    let mut unsegmented: Vec<&'static str> = Vec::new();
-    for run in &paragraph.runs {
-        for token in tokens(&run.text) {
-            match token {
-                Token::Break => {
-                    lines.push(std::mem::replace(
-                        &mut line,
-                        Line::new(paragraph.style.size),
-                    ));
-                    space = false;
-                }
-                Token::Space => space = true,
-                Token::Word(word) => {
-                    let mut rest = word;
-                    let mut spaced = space && !line.segments.is_empty();
-                    loop {
-                        let mut text = String::new();
-                        if spaced {
-                            text.push(' ');
-                        }
-                        text.push_str(rest);
-                        let advance = run.style.measure(faces, theme, &text, direction, 1.0);
-                        if line.width + advance <= width + page::FIT {
-                            let at = line.width;
-                            line.push(at, text, run.style.clone(), faces, theme, direction);
-                            space = false;
-                            break;
-                        }
-                        let characters: Vec<char> = rest.chars().collect();
-                        // A deck states no compatibility mode, so the ideograph breaks are on: a
-                        // deck's Chinese text is wrapped between its characters rather than run off
-                        // the shape.
-                        let fits = crate::font::r#break::opportunities(&characters, true)
-                            .into_iter()
-                            .rev()
-                            .find(|at| {
-                                let prefix: String = characters[..*at].iter().collect();
-                                let mut text = String::new();
-                                if spaced {
-                                    text.push(' ');
-                                }
-                                text.push_str(&prefix);
-                                line.width + run.style.measure(faces, theme, &text, direction, 1.0)
-                                    <= width + page::FIT
-                            });
-                        if let Some(broken) = fits.filter(|at| *at > 0) {
-                            let prefix: String = characters[..broken].iter().collect();
-                            let mut text = String::new();
-                            if spaced {
-                                text.push(' ');
-                            }
-                            text.push_str(&prefix);
-                            let at = line.width;
-                            line.push(at, text, run.style.clone(), faces, theme, direction);
-                            lines.push(std::mem::replace(
-                                &mut line,
-                                Line::new(paragraph.style.size),
-                            ));
-                            let offset: usize = characters[..broken]
-                                .iter()
-                                .map(|character| character.len_utf8())
-                                .sum();
-                            rest = &rest[offset..];
-                            spaced = false;
-                            continue;
-                        }
-                        if !line.segments.is_empty() {
-                            lines.push(std::mem::replace(
-                                &mut line,
-                                Line::new(paragraph.style.size),
-                            ));
-                            spaced = false;
-                            continue;
-                        }
-                        if let Some(script) = crate::font::r#break::unsegmented(&characters)
-                            && !unsegmented.contains(&script)
-                        {
-                            unsegmented.push(script);
-                        }
-                        let at = line.width;
-                        line.push(at, text, run.style.clone(), faces, theme, direction);
-                        space = false;
-                        break;
-                    }
-                }
-            }
-        }
+    first_paragraph: bool,
+) -> Wrapped {
+    let mut wrapping = Wrapping::new(paragraph, width, faces, theme, direction, first_paragraph);
+    for content in &paragraph.contents {
+        wrapping.content(content);
     }
-    lines.push(line);
-    (lines, unsegmented)
+    wrapping.finish()
 }
 
-/// How tall a line is: its size times the format's default leading, and never less than the face's
-/// own line height, so a face whose metrics are taller keeps its descender inside the line.
-fn height_of(line: &Line, scale: f64) -> f64 {
-    (line.size * scale * LINE_HEIGHT).max(line.height * scale)
+/// How far a line reaches above its baseline and below it, in points: as far above as its text or its
+/// tallest equation does, as far below as the deeper of the two, with the line's own height kept as
+/// the floor both are measured from, and the gap a display equation keeps above itself added to the
+/// top.
+///
+/// A line no run stands on — a display equation of its own — is measured by the paragraph's mark, as
+/// the Word arm measures an empty line, so an equation sits where the same paragraph would sit.
+fn extent_of(line: &Line, scale: f64) -> (f64, f64) {
+    let (height, descent) = match line.height {
+        0.0 => line.mark,
+        height => ((line.size * LINE_HEIGHT).max(height), line.descent),
+    };
+    let (ascent, descent) = super::math::reach(
+        height * scale,
+        ((height - descent) * scale, descent * scale),
+        (line.math_ascent * scale, line.math_descent * scale),
+    );
+    (ascent + line.space_before * scale, descent)
 }
 
 /// Note the face each line stands on, when it is not one its run names: the page is taller than the
@@ -2181,10 +2559,11 @@ fn draw_body(
     let laid: Vec<(&Paragraph, Direction, Vec<Line>)> = body
         .paragraphs
         .iter()
-        .map(|paragraph| {
+        .enumerate()
+        .map(|(at, paragraph)| {
             let direction = paragraph.direction();
-            let (lines, unsegmented) = wrap(paragraph, width, faces, theme, direction);
-            for script in unsegmented {
+            let wrapped = wrap(paragraph, width, faces, theme, direction, at == 0);
+            for script in wrapped.unsegmented {
                 // Stated once per page: the page broke the words where the document allows and says
                 // it could not find their boundaries.
                 page.state(
@@ -2193,83 +2572,36 @@ fn draw_body(
                         .format("render_script_unsegmented", &[("script", script)]),
                 );
             }
-            (paragraph, direction, lines)
+            // An equation that drew nothing at all is the one kind counted as undrawn, as the Word
+            // arm counts one.
+            page.add_unshown(UnshownKind::Equation, wrapped.undrawn);
+            (paragraph, direction, wrapped.lines)
         })
         .collect();
     let total: f64 = laid
         .iter()
         .flat_map(|(_, _, lines)| lines.iter())
-        .map(|line| height_of(line, scale))
+        .map(|line| {
+            let (ascent, descent) = extent_of(line, scale);
+            ascent + descent
+        })
         .sum();
-    let mut y = match body.anchor {
-        Anchor::Top => top,
-        Anchor::Middle => top + (down - total) / 2.0,
-        Anchor::Bottom => top + down - total,
+    let mut drawing = Drawing {
+        page: &mut *page,
+        faces,
+        theme,
+        scale,
+        left,
+        across,
+        y: match body.anchor {
+            Anchor::Top => top,
+            Anchor::Middle => top + (down - total) / 2.0,
+            Anchor::Bottom => top + down - total,
+        },
+        counted: 0,
     };
-    let mut counted = 0;
     for (paragraph, direction, lines) in laid {
-        note_line_faces(page, &lines);
-        for (index, line) in lines.iter().enumerate() {
-            let height = height_of(line, scale);
-            let baseline = y + height - line.descent * scale;
-            let shift = match paragraph.align {
-                Align::Left | Align::Justify => 0.0,
-                Align::Centre => (across - line.width) / 2.0,
-                Align::Right => across - line.width,
-            };
-            // A right-to-left paragraph reads from the column's right edge, so every run's place is
-            // mirrored across the column.
-            let right_to_left = direction == Direction::Rtl;
-            // A right-to-left paragraph reads from its column's right edge, so every run's place is
-            // mirrored across that column — the body's own width less the paragraph's margin.
-            let column = (across - paragraph.margin).max(0.0);
-            for segment in &line.segments {
-                let x = if right_to_left {
-                    column - segment.end
-                } else {
-                    segment.x
-                };
-                draw_text(
-                    page,
-                    faces,
-                    theme,
-                    left + (paragraph.margin + shift + x) * scale,
-                    baseline,
-                    &segment.text,
-                    &segment.style,
-                    scale,
-                    direction,
-                );
-            }
-            // An empty paragraph keeps its line height and draws no marker, as `<a:p/>` draws none.
-            if index == 0
-                && let Some(marker) = paragraph.bullet.as_ref().filter(|_| paragraph.written())
-            {
-                let text = match marker {
-                    Bullet::Char(character) => character.clone(),
-                    Bullet::Number(start) => format!("{}.", start + counted),
-                };
-                let style = paragraph
-                    .runs
-                    .first()
-                    .map_or_else(|| paragraph.style.clone(), |run| run.style.clone());
-                draw_text(
-                    page,
-                    faces,
-                    theme,
-                    left + shift + (paragraph.margin + paragraph.indent) * scale,
-                    baseline,
-                    &text,
-                    &style,
-                    scale,
-                    direction,
-                );
-            }
-            y += height;
-        }
-        if matches!(paragraph.bullet, Some(Bullet::Number(_))) {
-            counted += 1;
-        }
+        drawing.paragraph(paragraph, direction, &lines);
     }
     if separate {
         for item in &mut page.items[first..] {
@@ -2281,16 +2613,156 @@ fn draw_body(
     }
 }
 
+/// One text body being drawn: the column its lines stand in, and the line it has reached.
+struct Drawing<'a> {
+    page: &'a mut Page,
+    faces: &'a Faces,
+    theme: &'a Theme,
+    /// The scale the body's text is drawn at.
+    scale: f64,
+    /// The left edge of the body's column, and how far across it reaches.
+    left: f64,
+    across: f64,
+    /// The top of the next line, from the body's top edge.
+    y: f64,
+    /// How many numbered paragraphs the body has drawn before the one being drawn.
+    counted: u32,
+}
+
+impl Drawing<'_> {
+    /// Draw one paragraph's lines from the body's next line down, stating the faces they were set
+    /// in.
+    fn paragraph(&mut self, paragraph: &Paragraph, direction: Direction, lines: &[Line]) {
+        note_line_faces(self.page, lines);
+        for (index, line) in lines.iter().enumerate() {
+            let (ascent, descent) = extent_of(line, self.scale);
+            self.place(paragraph, direction, line, index, ascent);
+            self.y += ascent + descent;
+        }
+        if matches!(paragraph.bullet, Some(Bullet::Number(_))) {
+            self.counted += 1;
+        }
+    }
+
+    /// Place one line of `paragraph`: its runs, its equations and, on its first line, its marker.
+    fn place(
+        &mut self,
+        paragraph: &Paragraph,
+        direction: Direction,
+        line: &Line,
+        index: usize,
+        ascent: f64,
+    ) {
+        let baseline = self.y + ascent;
+        let shift = match line.align.unwrap_or(paragraph.align) {
+            Align::Left | Align::Justify => 0.0,
+            Align::Centre => (self.across - line.width) / 2.0,
+            Align::Right => self.across - line.width,
+        };
+        // A right-to-left paragraph reads from its column's right edge — the body's own width less
+        // the paragraph's margin — so every run's place is mirrored across that column.
+        let right_to_left = direction == Direction::Rtl;
+        let column = (self.across - paragraph.margin).max(0.0);
+        for segment in &line.segments {
+            let x = if right_to_left {
+                column - segment.end
+            } else {
+                segment.x
+            };
+            draw_text(
+                self.page,
+                self.faces,
+                self.theme,
+                self.left + (paragraph.margin + shift + x) * self.scale,
+                baseline,
+                &segment.text,
+                &segment.style,
+                self.scale,
+                direction,
+            );
+        }
+        for (x, math) in &line.maths {
+            let x = if right_to_left {
+                column - x - math.width
+            } else {
+                *x
+            };
+            math.place(
+                self.page,
+                self.faces,
+                self.left + (paragraph.margin + shift + x) * self.scale,
+                baseline,
+                self.scale,
+            );
+        }
+        // An empty paragraph keeps its line height and draws no marker, as `<a:p/>` draws none.
+        if index == 0
+            && let Some(marker) = paragraph.bullet.as_ref().filter(|_| paragraph.written())
+        {
+            draw_marker(
+                self.page,
+                self.faces,
+                self.theme,
+                paragraph,
+                marker,
+                self.counted,
+                self.left + shift + (paragraph.margin + paragraph.indent) * self.scale,
+                baseline,
+                self.scale,
+                direction,
+            );
+        }
+    }
+}
+
+/// Draw a paragraph's marker — its bullet or its number — before its first line.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one marker: the page it is drawn on, the paragraph it belongs to and the place it stands"
+)]
+fn draw_marker(
+    page: &mut Page,
+    faces: &Faces,
+    theme: &Theme,
+    paragraph: &Paragraph,
+    marker: &Bullet,
+    counted: u32,
+    x: f64,
+    baseline: f64,
+    scale: f64,
+    direction: Direction,
+) {
+    let text = match marker {
+        Bullet::Char(character) => character.clone(),
+        Bullet::Number(start) => format!("{}.", start + counted),
+    };
+    let style = paragraph
+        .contents
+        .iter()
+        .find_map(|content| match content {
+            Content::Text(run) => Some(run.style.clone()),
+            Content::Math(_) => None,
+        })
+        .unwrap_or_else(|| paragraph.style.clone());
+    draw_text(
+        page, faces, theme, x, baseline, &text, &style, scale, direction,
+    );
+}
+
 /// How tall a body's text takes in a box `width` points across.
 fn body_height(body: &Body, width: f64, scale: f64, faces: &Faces, theme: &Theme) -> f64 {
     let width = if body.wrap { width } else { f64::INFINITY };
     body.paragraphs
         .iter()
-        .flat_map(|paragraph| {
+        .enumerate()
+        .flat_map(|(at, paragraph)| {
             let direction = paragraph.direction();
-            wrap(paragraph, width, faces, theme, direction).0
+            wrap(paragraph, width, faces, theme, direction, at == 0).lines
         })
-        .map(|line| height_of(&line, scale))
+        .map(|line| {
+            let (ascent, descent) = extent_of(&line, scale);
+            ascent + descent
+        })
         .sum()
 }
 
@@ -2492,10 +2964,12 @@ fn shape(
 fn has_text(body: &Body) -> bool {
     body.paragraphs.iter().any(|paragraph| {
         paragraph.bullet.is_some()
-            || paragraph.runs.iter().any(|run| {
-                run.text
+            || paragraph.contents.iter().any(|content| match content {
+                Content::Text(run) => run
+                    .text
                     .chars()
-                    .any(|character| !matches!(character, '\n' | '\r' | ' ' | '\t'))
+                    .any(|character| !matches!(character, '\n' | '\r' | ' ' | '\t')),
+                Content::Math(_) => true,
             })
     })
 }
@@ -3233,6 +3707,146 @@ mod tests {
         bytes.extend_from_slice(b"IEND");
         bytes.extend_from_slice(&[0, 0, 0, 0]);
         bytes
+    }
+
+    #[test]
+    fn a_display_equation_stands_on_the_line_its_paragraph_measures() {
+        // A display equation of its own is measured by the paragraph's mark, as a line of the same
+        // paragraph's text is: the two baselines agree, so the equation stands where the text would
+        // and not a fraction of a line lower.
+        let equation = concat!(
+            "<a:bodyPr/><a:p><a14:m xmlns:a14=\"http://schemas.microsoft.com/office/drawing/2010/main\" ",
+            "xmlns:m=\"http://schemas.openxmlformats.org/officeDocument/2006/math\"><m:oMathPara>",
+            "<m:oMath><m:r><m:t>x</m:t></m:r></m:oMath></m:oMathPara></a14:m></a:p>",
+        );
+        let text = format!("<a:bodyPr/><a:p>{}</a:p>", run("x", 1_800));
+        let baseline = |body: &str| {
+            let shapes = text_box((0, 0, 6_096_000, 914_400), body);
+            let laid =
+                laid_out(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders");
+            let lines = lines_of(&laid.pages[0].items);
+            assert_eq!(lines.len(), 1, "{lines:?}");
+            lines[0].y_pt
+        };
+        let (equation, text) = (baseline(equation), baseline(&text));
+        assert!(
+            (equation - text).abs() < 0.01,
+            "the equation stands on the text's baseline: {equation} against {text}"
+        );
+    }
+
+    #[test]
+    fn an_equation_that_draws_nothing_is_counted_and_takes_no_line() {
+        // An equation whose layout draws no piece — a phantom is drawn as the space it takes and as
+        // nothing else — is the one kind a page counts as undrawn, exactly as the Word arm counts it:
+        // it takes no line of its own, and the page says an equation was not drawn.
+        let body = concat!(
+            "<a:bodyPr/><a:p><a14:m xmlns:a14=\"http://schemas.microsoft.com/office/drawing/2010/main\" ",
+            "xmlns:m=\"http://schemas.openxmlformats.org/officeDocument/2006/math\"><m:oMath>",
+            "<m:phant><m:e><m:r><m:t>x</m:t></m:r></m:e></m:phant></m:oMath></a14:m></a:p>",
+        );
+        let shapes = text_box((0, 0, 6_096_000, 914_400), body);
+        let laid = laid_out(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert!(
+            lines_of(&page.items).is_empty(),
+            "the equation draws no line: {:?}",
+            lines_of(&page.items)
+        );
+        let named = vocabulary()
+            .marks
+            .format("render_unshown_equation", &[("count", "1"), ("s", "")]);
+        assert!(
+            page.unshown.drawn().contains(&named),
+            "the page says an equation was not drawn: {:?}",
+            page.unshown.drawn()
+        );
+    }
+
+    #[test]
+    fn a_display_paragraph_counts_the_equation_that_draws_nothing_and_draws_the_rest() {
+        // A display paragraph holding an equation that draws nothing beside one that draws: the page
+        // is the one it would draw without it, and the count says an equation was not drawn — the
+        // same answer the Word arm gives for the same markup.
+        let deck_of = |phantom: bool| {
+            let first = if phantom {
+                "<m:oMath><m:phant><m:e><m:r><m:t>x</m:t></m:r></m:e></m:phant></m:oMath>"
+            } else {
+                ""
+            };
+            let body = format!(
+                concat!(
+                    "<a:bodyPr/><a:p><a14:m xmlns:a14=\"http://schemas.microsoft.com/office/drawing/2010/main\" ",
+                    "xmlns:m=\"http://schemas.openxmlformats.org/officeDocument/2006/math\">",
+                    "<m:oMathPara>{}<m:oMath><m:r><m:t>a</m:t></m:r></m:oMath></m:oMathPara></a14:m></a:p>",
+                ),
+                first,
+            );
+            let shapes = text_box((0, 0, 6_096_000, 914_400), &body);
+            laid_out(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders")
+        };
+        let with = deck_of(true);
+        let without = deck_of(false);
+        assert_eq!(
+            lines_of(&with.pages[0].items),
+            lines_of(&without.pages[0].items),
+            "the equation that draws nothing takes no line"
+        );
+        let named = vocabulary()
+            .marks
+            .format("render_unshown_equation", &[("count", "1"), ("s", "")]);
+        assert!(
+            with.pages[0].unshown.drawn().contains(&named),
+            "the page says an equation was not drawn: {:?}",
+            with.pages[0].unshown.drawn()
+        );
+        assert!(
+            without.pages[0].unshown.drawn().is_empty(),
+            "a display paragraph whose equations all draw names nothing: {:?}",
+            without.pages[0].unshown.drawn()
+        );
+    }
+
+    #[test]
+    fn a_display_paragraph_that_draws_nothing_takes_no_line() {
+        // A display paragraph whose equations all draw nothing states nothing the page draws: the
+        // text after it stands where it would without it — the Word arm's answer for the same markup
+        // — while the page still counts the equation it did not draw.
+        let deck_of = |phantom: bool| {
+            let first = if phantom {
+                concat!(
+                    "<a:p><a14:m xmlns:a14=\"http://schemas.microsoft.com/office/drawing/2010/main\" ",
+                    "xmlns:m=\"http://schemas.openxmlformats.org/officeDocument/2006/math\">",
+                    "<m:oMathPara><m:oMath><m:phant><m:e><m:r><m:t>x</m:t></m:r></m:e></m:phant>",
+                    "</m:oMath></m:oMathPara></a14:m></a:p>",
+                )
+            } else {
+                ""
+            };
+            let body = format!("<a:bodyPr/>{first}<a:p>{}</a:p>", run("After it", 1_800));
+            let shapes = text_box((0, 0, 6_096_000, 914_400), &body);
+            laid_out(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders")
+        };
+        let with = deck_of(true);
+        let without = deck_of(false);
+        assert_eq!(
+            lines_of(&with.pages[0].items),
+            lines_of(&without.pages[0].items),
+            "the paragraph that draws nothing takes no line"
+        );
+        let named = vocabulary()
+            .marks
+            .format("render_unshown_equation", &[("count", "1"), ("s", "")]);
+        assert!(
+            with.pages[0].unshown.drawn().contains(&named),
+            "the page says an equation was not drawn: {:?}",
+            with.pages[0].unshown.drawn()
+        );
+        assert!(
+            without.pages[0].unshown.drawn().is_empty(),
+            "a paragraph that draws nothing and counts nothing names nothing: {:?}",
+            without.pages[0].unshown.drawn()
+        );
     }
 
     #[test]
@@ -4546,7 +5160,7 @@ mod tests {
         let package = crate::render::package::Package::new(&parts);
         let read = Theme::read(&package, THEME_PART);
         let style = |properties: &str| {
-            let properties =
+            let (properties, _) =
                 crate::render::xml::tree(properties.as_bytes()).expect("run properties");
             let fallback = Declared {
                 size: Some(18.0),

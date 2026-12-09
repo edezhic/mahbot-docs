@@ -122,6 +122,9 @@ pub(crate) struct Page {
     pub(crate) faces: Vec<String>,
     /// What the runs on this page said about the faces they were drawn in, deduplicated.
     pub(crate) events: Vec<Event>,
+    /// The items each equation placed, with the baseline it stands on: a page count that widens its
+    /// line moves everything the equation drew with the text beside it.
+    equations: Vec<(std::ops::Range<usize>, f64)>,
 }
 
 /// One thing drawn on a page.
@@ -132,6 +135,30 @@ pub(crate) enum Item {
     Rule(Rule),
     /// A picture, at its own box.
     Image(Image),
+    /// A stroked path: the geometry an equation's radicals, growing delimiters and group characters
+    /// are drawn as.
+    Path(Path),
+}
+
+/// One stroked path, in points from the page's top-left corner.
+#[derive(Clone)]
+pub(crate) struct Path {
+    pub(crate) x_pt: f64,
+    pub(crate) y_pt: f64,
+    /// The width the stroke is drawn at, in points.
+    pub(crate) width_pt: f64,
+    pub(crate) colour: Colour,
+    /// The path's own segments, from its origin.
+    pub(crate) segments: Vec<PathSegment>,
+}
+
+/// One step of a stroked path, in points from the path's origin.
+#[derive(Clone, Copy)]
+pub(crate) enum PathSegment {
+    Move(f64, f64),
+    Line(f64, f64),
+    /// A cubic Bézier: its two control points and its end.
+    Curve(f64, f64, f64, f64, f64, f64),
 }
 
 /// One run of text, in points.
@@ -139,7 +166,7 @@ pub(crate) enum Item {
     clippy::struct_field_names,
     reason = "a text run's own characters are its text"
 )]
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 #[expect(
     clippy::struct_excessive_bools,
     reason = "a run states four independent settings, and each is the document's own bit"
@@ -164,8 +191,10 @@ pub(crate) struct Text {
     /// which is what tells [`Page::push`] to shape it; a run moved from the box a header, a footer
     /// or a footnote was laid out in carries the width it was measured at there.
     pub(crate) width_pt: Option<f64>,
-    /// Whether the document states a space before it: two runs the document separates are two words
-    /// however narrow the gap between them, which a spreadsheet's adjacent cells always are.
+    /// Whether the page states a space before it: two runs the document separates are two words
+    /// however narrow the gap between them, which a spreadsheet's adjacent cells always are — and a
+    /// mark set over or under its base stands beside the base in the line's text rather than glued to
+    /// it, so the word the base states stays a word.
     pub(crate) spaced: bool,
     /// The faces the document states for this run, by slot: its Latin face, its East Asian face and
     /// its complex-script face, with the theme's own names resolved where it names a theme
@@ -208,6 +237,16 @@ impl Text {
     }
 }
 
+/// Move one thing sideways by `dx`: a run keeps its baseline, a rule or a path keeps its top.
+fn moved(item: &mut Item, dx: f64) {
+    match item {
+        Item::Text(text) => text.x_pt += dx,
+        Item::Rule(rule) => rule.x_pt += dx,
+        Item::Image(image) => image.x_pt += dx,
+        Item::Path(path) => path.x_pt += dx,
+    }
+}
+
 /// What one run's answer says the page must note: the faces it drew in, and the events it states
 /// that the page has not recorded yet.
 fn noted(drawn: Option<&Drawn>, recorded: &[Event]) -> (Vec<usize>, Vec<Event>) {
@@ -245,7 +284,7 @@ fn shape(faces: &Faces, text: &mut Text) {
 }
 
 /// A filled rectangle, in points from the page's top-left corner.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct Rule {
     pub(crate) x_pt: f64,
     pub(crate) y_pt: f64,
@@ -347,7 +386,14 @@ impl Page {
             drawn: 0,
             faces: Vec::new(),
             events: Vec::new(),
+            equations: Vec::new(),
         }
+    }
+
+    /// Note that the items from `first` to the page's end are one equation's, standing on
+    /// `baseline`: they move with the line when a page count widens it.
+    pub(crate) fn equation(&mut self, first: usize, baseline: f64) {
+        self.equations.push((first..self.items.len(), baseline));
     }
 
     /// Draw one thing — a rule, a picture, a run of text — answering whether the page took it, and
@@ -435,6 +481,9 @@ impl Page {
 
     /// Move the field at `at` and the runs after it on the same line by `grew`, in the direction the
     /// line is drawn in: a left-to-right line grows to the right and a right-to-left one to the left.
+    /// An equation standing on the line moves with it: every item the equation placed is part of the
+    /// line, at whatever baseline — a fraction's bar, a radical, a superscript — and so does the
+    /// field's own left edge on a right-to-left line.
     fn shift_line(&mut self, at: usize, baseline_pt: f64, direction: Direction, grew: f64) {
         if grew == 0.0 {
             return;
@@ -444,16 +493,25 @@ impl Page {
         } else {
             grew
         };
+        let equations: Vec<std::ops::Range<usize>> = self
+            .equations
+            .iter()
+            .filter(|(_, baseline)| (baseline - baseline_pt).abs() <= FIT)
+            .map(|(range, _)| range.clone())
+            .collect();
         if direction == Direction::Rtl
-            && let Some(Item::Text(text)) = self.items.get_mut(at)
+            && let Some(item) = self.items.get_mut(at)
         {
-            text.x_pt += step;
+            moved(item, step);
         }
-        for item in self.items.iter_mut().skip(at + 1) {
-            if let Item::Text(text) = item
-                && (text.baseline_pt - baseline_pt).abs() <= FIT
-            {
-                text.x_pt += step;
+        for (index, item) in self.items.iter_mut().enumerate().skip(at + 1) {
+            let on_line = equations.iter().any(|range| range.contains(&index))
+                || match item {
+                    Item::Text(text) => (text.baseline_pt - baseline_pt).abs() <= FIT,
+                    _ => false,
+                };
+            if on_line {
+                moved(item, step);
             }
         }
     }
@@ -852,5 +910,55 @@ mod tests {
                 "{direction:?}: the run after the count moved by {moved}, not {expected}"
             );
         }
+    }
+
+    #[test]
+    fn a_count_filled_in_moves_the_equation_standing_beside_it() {
+        // An equation is one thing drawn in several items, and only some of them stand on the line's
+        // baseline: a fraction's bar and its denominator do not, and neither does a superscript. Every
+        // item the equation placed moves with the text beside it, so a count that widens the line
+        // moves the whole equation rather than tearing it apart.
+        let faces = Faces::carried();
+        let mut page = Page::new(600.0, 800.0);
+        page.push_text(faces, run("", None, Direction::Ltr));
+        let Item::Text(field) = &page.items[0] else {
+            panic!("the page holds the count");
+        };
+        let baseline = field.baseline_pt;
+        let first = page.items.len();
+        page.push(Item::Rule(Rule {
+            x_pt: 10.0,
+            y_pt: 20.0,
+            width_pt: 5.0,
+            height_pt: 0.5,
+            colour: BLACK,
+        }));
+        // A script, raised above the line's baseline: an item the equation placed that no baseline of
+        // its own would find.
+        let mut script = run("2", None, Direction::Ltr);
+        script.baseline_pt = baseline - 4.0;
+        page.push_text(faces, script);
+        page.equation(first, baseline);
+        page.restate(faces, 0, "12".to_string());
+        let Item::Text(count) = &page.items[0] else {
+            panic!("the page holds the count");
+        };
+        let grew = count.width_pt.expect("the count is shaped");
+        let Item::Rule(rule) = &page.items[1] else {
+            panic!("the page holds the rule");
+        };
+        assert!(
+            (rule.x_pt - (10.0 + grew)).abs() < 1e-9,
+            "the rule moved by the count's width: {} against {grew}",
+            rule.x_pt - 10.0
+        );
+        let Item::Text(script) = &page.items[2] else {
+            panic!("the page holds the script");
+        };
+        assert!(
+            (script.x_pt - grew).abs() < 1e-9,
+            "the script moved by the count's width: {} against {grew}",
+            script.x_pt
+        );
     }
 }

@@ -19,8 +19,10 @@
 //! section states — with their `PAGE` and `NUMPAGES` fields filled in, the footnotes at the bottom of
 //! the page their reference starts on, and pictures at their stated size, inline or anchored where
 //! the document places them, the content of an inline content control, a text box's own blocks drawn
-//! in the box its shape states, and the branch an `mc:AlternateContent` selects — one branch, never
-//! both, so the text a producer wrote twice is drawn once. A page whose kind the document states draws
+//! in the box its shape states, an equation's own construct — its fractions, scripts, radicals,
+//! limits, matrices and delimiters, laid out as its markup states them — and the branch an
+//! `mc:AlternateContent` selects — one branch, never both, so the text a producer wrote twice is
+//! drawn once. A page whose kind the document states draws
 //! the part the section references for that kind rather than the body's, so a stated first page with
 //! no first-page header draws none. A frame it cannot draw is named on its page, and a part
 //! of the package no page draws in the document's report; [`crate::render`] states which loss belongs
@@ -89,7 +91,7 @@ use super::frame::{Holds, Media, Stated};
 use super::package::Package;
 use super::page::{self, ROTATION_UNITS};
 use super::theme::{self, Theme};
-use super::xml::{Node, TreeError, tree};
+use super::xml::Node;
 use super::{Item, Laid, Page, Rule, Text, parsed};
 
 /// Lay a docx document out as its pages.
@@ -103,29 +105,21 @@ use super::{Item, Laid, Page, Rule, Text, parsed};
 /// The package holds no readable `word/document.xml`. That is the caller's to fix and is refused with
 /// the vocabulary's own sentence; a page past the size bound is refused by the finishing pass every
 /// family shares.
-#[expect(
-    clippy::too_many_lines,
-    reason = "one document's whole layout: the faces it embeds, the theme its runs resolve through, \
-              the body's blocks and the report of what was not drawn"
-)]
 pub(crate) fn render(
     parts: &[(String, Vec<u8>)],
     faces: &Faces,
     _formula: &crate::FormulaInput,
 ) -> Result<Laid, Failure> {
     let package = Package::new(parts);
-    let document = match package.part("word/document.xml").map(tree) {
-        Some(Ok(document)) => document,
-        Some(Err(TreeError::TooDeep)) => {
-            return Err(super::PartBound::Depth.failure("word/document.xml"));
-        }
-        Some(Err(TreeError::TooMany)) => {
-            return Err(super::PartBound::Elements.failure("word/document.xml"));
-        }
-        // Absent and unreadable are the same answer: the package holds no body this arm can read.
-        None | Some(Err(TreeError::Unreadable)) => {
-            return Err(super::refusal("render_unreadable"));
-        }
+    // The body part read as its tree. One that holds more elements than the bound is named as that
+    // bound rather than as a file that could not be read; one the package does not hold, or whose
+    // bytes are not XML, is unreadable. A body that nests past the depth bound is read down to it,
+    // and the block that names a part a render could not read whole states the bound.
+    let Some(document) = package.tree("word/document.xml") else {
+        return Err(match package.refused() {
+            Some((part, bound)) => bound.failure(&part),
+            None => super::refusal("render_unreadable"),
+        });
     };
     // A body part that reads but states no body holds no block to draw: the document is empty, not
     // unreadable, so it answers the sentence a document with no page answers.
@@ -150,6 +144,7 @@ pub(crate) fn render(
     let context = Context {
         rels: &body_rels,
         package: &package,
+        faces,
         note: None,
     };
     let blocks = read_blocks(
@@ -164,21 +159,21 @@ pub(crate) fn render(
     let (footer, footer_first, footer_even) = section_parts(&body_rels, last, "w:footerReference");
     let furniture = Furniture {
         body: (
-            read_part(&package, &styles, header),
-            read_part(&package, &styles, footer),
+            read_part(&package, &styles, faces, header),
+            read_part(&package, &styles, faces, footer),
         ),
         first: (
-            read_part(&package, &styles, header_first),
-            read_part(&package, &styles, footer_first),
+            read_part(&package, &styles, faces, header_first),
+            read_part(&package, &styles, faces, footer_first),
         ),
         even: (
-            read_part(&package, &styles, header_even),
-            read_part(&package, &styles, footer_even),
+            read_part(&package, &styles, faces, header_even),
+            read_part(&package, &styles, faces, footer_even),
         ),
         title_pg: title_pg(last),
         even_and_odd: even_and_odd(&package),
     };
-    let footnotes = read_footnotes(&package, &styles);
+    let footnotes = read_footnotes(&package, &styles, faces);
 
     let mut layout = Layout::new(&styles, &package, section, faces, ideographs);
     layout.open();
@@ -416,7 +411,12 @@ fn even_and_odd(package: &Package<'_>) -> bool {
 }
 
 /// The blocks of one part — a header or a footer — or none when the package does not hold it.
-fn read_part(package: &Package<'_>, styles: &Styles, name: Option<String>) -> Vec<Block> {
+fn read_part(
+    package: &Package<'_>,
+    styles: &Styles,
+    faces: &Faces,
+    name: Option<String>,
+) -> Vec<Block> {
     let Some(name) = name else {
         return Vec::new();
     };
@@ -427,6 +427,7 @@ fn read_part(package: &Package<'_>, styles: &Styles, name: Option<String>) -> Ve
     let context = Context {
         rels: &rels,
         package,
+        faces,
         note: None,
     };
     read_blocks(
@@ -441,7 +442,11 @@ fn read_part(package: &Package<'_>, styles: &Styles, name: Option<String>) -> Ve
 
 /// The footnotes a package states, by the number a reference names them with, in id order. The two
 /// separator notes a document carries are not notes.
-fn read_footnotes(package: &Package<'_>, styles: &Styles) -> Vec<(usize, Vec<Block>)> {
+fn read_footnotes(
+    package: &Package<'_>,
+    styles: &Styles,
+    faces: &Faces,
+) -> Vec<(usize, Vec<Block>)> {
     let Some(root) = package.tree("word/footnotes.xml") else {
         return Vec::new();
     };
@@ -460,6 +465,7 @@ fn read_footnotes(package: &Package<'_>, styles: &Styles) -> Vec<(usize, Vec<Blo
         let context = Context {
             rels: &rels,
             package,
+            faces,
             note: Some(id),
         };
         let blocks = read_blocks(
@@ -498,6 +504,9 @@ struct Context<'a> {
     rels: &'a BTreeMap<String, String>,
     /// The package, so a drawing can ask whether it holds the part the drawing names.
     package: &'a Package<'a>,
+    /// The faces the document draws with, so an equation is laid out against the glyphs it is drawn
+    /// with while its paragraph is read.
+    faces: &'a Faces,
     /// The note being read, when the part is a footnote: its own number is the mark its text opens
     /// with.
     note: Option<usize>,
@@ -930,6 +939,7 @@ fn read_run_style(properties: &Node, theme: &Theme) -> RunStyle {
                 .or_else(|| face(fonts, "w:hAnsi", "w:hAnsiTheme", theme)),
             east_asian: face(fonts, "w:eastAsia", "w:eastAsiaTheme", theme),
             complex: face(fonts, "w:cs", "w:cstheme", theme),
+            ..Named::default()
         },
         kerning: properties
             .child("w:kern")
@@ -1277,6 +1287,15 @@ enum Piece {
     Mark(usize, Look),
     /// A field: the page it stands on, the document's page count, or the result the document caches.
     Field(Field, Look),
+    /// An equation laid out where it stands, inline in the paragraph, or where the drawing that
+    /// holds it states when that drawing is anchored.
+    Math(super::math::MathBox, Option<Anchor>),
+    /// A display equation: its boxes, each on a line of its own, with its own justification, and how
+    /// many of the paragraph's equations drew no piece at all.
+    MathPara(Vec<super::math::MathBox>, usize, Alignment, Option<Anchor>),
+    /// An inline equation whose layout drew no piece: counted as an equation the page did not draw,
+    /// and given no line.
+    UndrawnEquation,
 }
 
 /// A field the renderer knows.
@@ -1368,6 +1387,17 @@ enum Alignment {
     /// justified line's spaces are inside the runs the document states, and a page picture that
     /// stretched them would be a second layout of text the document already laid out.
     Justified,
+}
+
+/// The justification a display equation states, centred when it states none.
+impl From<crate::math::Justification> for Alignment {
+    fn from(justification: crate::math::Justification) -> Self {
+        match justification {
+            crate::math::Justification::Left => Self::Left,
+            crate::math::Justification::Centre => Self::Center,
+            crate::math::Justification::Right => Self::Right,
+        }
+    }
 }
 
 /// A tab stop: where it stands from the column's left edge, and how the text after a tab lines up
@@ -1506,8 +1536,8 @@ fn read_blocks(
             }
             // The newer markup and the older beside it: one branch is read, never both.
             "mc:AlternateContent" => {
-                if let Some(branch) = alternate(child) {
-                    blocks.extend(read_blocks(
+                alternate(child, &mut blocks, |branch, drawn: &mut Vec<Block>| {
+                    drawn.extend(read_blocks(
                         branch,
                         styles,
                         counters,
@@ -1515,7 +1545,7 @@ fn read_blocks(
                         default_style,
                         context,
                     ));
-                }
+                });
             }
             // The text a document marks as inserted or moved here is page text, and so is anything
             // a producer wrapped in a container this arm does not know.
@@ -1623,9 +1653,16 @@ fn read_inline(
         // counted as a drawing of its own; when the document names no frame, or names one whose part
         // the census does not count, the preview is a part like any other.
         "w:drawing" | "w:pict" | "w:object" => {
-            paragraph.items.extend(drawing_of(node, styles, context));
+            paragraph
+                .items
+                .extend(drawing_of(node, styles, look, context));
         }
-        "m:oMath" | "m:oMathPara" => paragraph.items.push(Piece::Unshown(UnshownKind::Equation)),
+        "m:oMath" => paragraph
+            .items
+            .extend(math_piece(node, look, context, false, None)),
+        "m:oMathPara" => paragraph
+            .items
+            .extend(math_piece(node, look, context, true, None)),
         // An inline content control holds content of its own — text, a picture, a field — and is
         // read rather than dropped: a control the document wraps around a run does not change what
         // the page draws.
@@ -1638,13 +1675,11 @@ fn read_inline(
         }
         // The newer markup and the older beside it: the branch this arm reads is drawn once, so the
         // text a producer wrote twice is not drawn twice.
-        "mc:AlternateContent" => {
-            if let Some(branch) = alternate(node) {
-                for child in &branch.children {
-                    read_inline(child, styles, look, paragraph, fields, context);
-                }
+        "mc:AlternateContent" => alternate(node, paragraph, |branch, paragraph| {
+            for child in &branch.children {
+                read_inline(child, styles, look, paragraph, fields, context);
             }
-        }
+        }),
         // The text a document marks as inserted or moved here is part of the page; a deletion and a
         // move's source are not, and are not read.
         "w:hyperlink" | "w:smartTag" | "w:ins" | "w:moveTo" | "w:fldSimple" => {
@@ -1657,11 +1692,41 @@ fn read_inline(
 }
 
 /// The branch of an `mc:AlternateContent` this arm reads: the first `mc:Choice` — the markup a
-/// newer producer writes — or the `mc:Fallback` beside it. One branch is read, never both, so the
-/// content a document states twice is drawn once.
-fn alternate(node: &Node) -> Option<&Node> {
-    node.child("mc:Choice")
-        .or_else(|| node.child("mc:Fallback"))
+/// newer producer writes — and, when that branch drew nothing, the `mc:Fallback` beside it. One
+/// branch is drawn, never both, so the content a document states twice is drawn once, and a choice
+/// this arm cannot render falls back to the markup an older reader would draw.
+fn alternate<'a, A: Drawn>(node: &'a Node, into: &mut A, mut read: impl FnMut(&'a Node, &mut A)) {
+    let Some(choice) = node.child("mc:Choice") else {
+        if let Some(fallback) = node.child("mc:Fallback") {
+            read(fallback, into);
+        }
+        return;
+    };
+    let before = into.drawn();
+    read(choice, into);
+    if into.drawn() == before
+        && let Some(fallback) = node.child("mc:Fallback")
+    {
+        read(fallback, into);
+    }
+}
+
+/// How much a walk has drawn into what it draws into, so an `mc:Choice` that drew nothing can be
+/// told from one that drew something.
+trait Drawn {
+    fn drawn(&self) -> usize;
+}
+
+impl Drawn for Vec<Block> {
+    fn drawn(&self) -> usize {
+        self.len()
+    }
+}
+
+impl Drawn for Paragraph {
+    fn drawn(&self) -> usize {
+        self.items.len()
+    }
 }
 
 /// Read one run's pieces.
@@ -1676,11 +1741,11 @@ fn read_run(
     let look = scripted_look(styles, base, node);
     for child in &node.children {
         if child.name == "mc:AlternateContent" {
-            if let Some(branch) = alternate(child) {
+            alternate(child, paragraph, |branch, paragraph| {
                 for inner in &branch.children {
                     read_run_child(inner, styles, &look, paragraph, fields, context);
                 }
-            }
+            });
             continue;
         }
         read_run_child(child, styles, &look, paragraph, fields, context);
@@ -1762,7 +1827,9 @@ fn read_run_child(
             }
         }
         "w:drawing" | "w:pict" | "w:object" => {
-            paragraph.items.extend(drawing_of(child, styles, context));
+            paragraph
+                .items
+                .extend(drawing_of(child, styles, look, context));
         }
         // A simple field states its instruction as an attribute and its cached result as the runs
         // it holds, so its result is page text — the reading prints it beside the instruction.
@@ -1775,9 +1842,12 @@ fn read_run_child(
                 }
             }
         }
-        "m:oMath" | "m:oMathPara" => {
-            paragraph.items.push(Piece::Unshown(UnshownKind::Equation));
-        }
+        "m:oMath" => paragraph
+            .items
+            .extend(math_piece(child, look, context, false, None)),
+        "m:oMathPara" => paragraph
+            .items
+            .extend(math_piece(child, look, context, true, None)),
         _ => {}
     }
 }
@@ -1813,14 +1883,45 @@ struct TextBox {
     anchor: Option<Anchor>,
 }
 
+/// One equation as the paragraph draws it: laid out against the faces the set holds, inline or as a
+/// display paragraph with its own justification, and placed where the drawing that holds it states
+/// when that drawing is anchored.
+fn math_piece(
+    node: &Node,
+    look: &Look,
+    context: &Context<'_>,
+    display: bool,
+    anchor: Option<Anchor>,
+) -> Option<Piece> {
+    let element = super::math::element(node);
+    let style = super::math::Style::of(look.font.size(), look.colour, look.font.bold);
+    // An equation that states nothing is no equation, and one that draws no piece is the one kind a
+    // page counts as an equation it did not draw: both are decided where the layout is, so a page
+    // counts them the same way whichever family states them.
+    let (boxes, undrawn) = super::math::drawn(&element, style, context.faces);
+    if display {
+        if boxes.is_empty() && undrawn == 0 {
+            return None;
+        }
+        return Some(Piece::MathPara(
+            boxes,
+            undrawn,
+            Alignment::from(element.justification()),
+            anchor,
+        ));
+    }
+    match boxes.into_iter().next() {
+        Some(one) => Some(Piece::Math(one, anchor)),
+        None if undrawn > 0 => Some(Piece::UndrawnEquation),
+        None => None,
+    }
+}
+
 /// What a drawing draws: the text box it holds, the picture it embeds at its own size, or the kind of
 /// thing it is that this arm does not draw — and nothing at all for what the document's report counts
 /// from the package. Two pieces for the one frame that holds two things: a video or an audio link,
 /// named, beside the still picture the same frame carries.
-fn drawing_of(node: &Node, styles: &Styles, context: &Context<'_>) -> Vec<Piece> {
-    if node.holds("m:oMath") || node.holds("m:oMathPara") {
-        return vec![Piece::Unshown(UnshownKind::Equation)];
-    }
+fn drawing_of(node: &Node, styles: &Styles, look: &Look, context: &Context<'_>) -> Vec<Piece> {
     // A shape's own style states its box in points, and where an absolutely positioned one stands:
     // the older markup a `w:pict` carries places its shape this way rather than through `wp:extent`
     // and `wp:anchor`.
@@ -1848,6 +1949,20 @@ fn drawing_of(node: &Node, styles: &Styles, context: &Context<'_>) -> Vec<Piece>
             ),
             anchor: node.find("wp:anchor").and_then(anchor_of).or(vml_anchor),
         })];
+    }
+    // An equation a drawing holds is the content the drawing draws: its markup states the construct,
+    // so it is laid out rather than counted as a drawing this arm does not draw. A frame that states
+    // where it stands places the equation there, as it places a picture.
+    let anchor = node.find("wp:anchor").and_then(anchor_of).or(vml_anchor);
+    if let Some(math) = node.find("m:oMathPara") {
+        return math_piece(math, look, context, true, anchor)
+            .into_iter()
+            .collect();
+    }
+    if let Some(math) = node.find("m:oMath") {
+        return math_piece(math, look, context, false, anchor)
+            .into_iter()
+            .collect();
     }
     let embed = node
         .find("a:blip")
@@ -2174,6 +2289,14 @@ enum Atom<'a> {
     Footnote(usize, &'a Look),
     Mark(usize, &'a Look),
     Field(&'a Field, &'a Look),
+    Math(&'a super::math::MathBox, Option<&'a Anchor>),
+    MathPara(
+        &'a [super::math::MathBox],
+        usize,
+        Alignment,
+        Option<&'a Anchor>,
+    ),
+    UndrawnEquation,
 }
 
 /// The pieces of a paragraph as the atoms a line is filled from.
@@ -2206,6 +2329,11 @@ fn atoms_of(items: &[Piece]) -> Vec<Atom<'_>> {
             Piece::Footnote(id, look) => atoms.push(Atom::Footnote(*id, look)),
             Piece::Mark(id, look) => atoms.push(Atom::Mark(*id, look)),
             Piece::Field(field, look) => atoms.push(Atom::Field(field, look)),
+            Piece::Math(math, anchor) => atoms.push(Atom::Math(math, anchor.as_ref())),
+            Piece::MathPara(boxes, undrawn, align, anchor) => {
+                atoms.push(Atom::MathPara(boxes, *undrawn, *align, anchor.as_ref()));
+            }
+            Piece::UndrawnEquation => atoms.push(Atom::UndrawnEquation),
         }
     }
     atoms
@@ -2238,6 +2366,11 @@ struct Line<'a> {
     pictures: Vec<(f64, &'a Drawing)>,
     /// The tallest picture on it, in points.
     tallest: f64,
+    /// The equations standing on it, each at its own left edge.
+    maths: Vec<(f64, &'a super::math::MathBox)>,
+    /// The tallest equation's reach above the baseline, and below it, in points.
+    math_ascent: f64,
+    math_descent: f64,
     /// The largest run's look, whose face the line's height and baseline are measured at.
     look: Look,
     /// The largest run's size, in points.
@@ -2260,6 +2393,9 @@ impl<'a> Line<'a> {
             counts: Vec::new(),
             pictures: Vec::new(),
             tallest: 0.0,
+            maths: Vec::new(),
+            math_ascent: 0.0,
+            math_descent: 0.0,
             look: mark.clone(),
             size: mark.font.size(),
             end: start,
@@ -2293,7 +2429,7 @@ impl<'a> Line<'a> {
 
     /// Whether nothing stands on the line yet.
     fn empty(&self) -> bool {
-        self.segments.is_empty() && self.pictures.is_empty()
+        self.segments.is_empty() && self.pictures.is_empty() && self.maths.is_empty()
     }
 
     /// Place one run of text at `x`.
@@ -2317,6 +2453,15 @@ impl<'a> Line<'a> {
         self.grow(look, "");
         self.end = self.end.max(x);
         self.counts.push((x, look.clone(), spaced));
+    }
+
+    /// Place one equation at `x`: it stands on the line's baseline, and its own reach sets the
+    /// line's height where it is taller than the text beside it.
+    fn math(&mut self, x: f64, math: &'a super::math::MathBox) {
+        self.math_ascent = self.math_ascent.max(math.ascent);
+        self.math_descent = self.math_descent.max(math.descent);
+        self.end = self.end.max(x + math.width);
+        self.maths.push((x, math));
     }
 
     /// Place one picture at `x`.
@@ -2575,7 +2720,11 @@ impl<'a> Layout<'a> {
 
     /// The height of the line being built, so a box that states no anchor starts below it.
     fn line_height(line: &Line<'_>) -> f64 {
-        line.metrics().0.line_height_pt.max(line.tallest)
+        line.metrics()
+            .0
+            .line_height_pt
+            .max(line.tallest)
+            .max(line.math_ascent + line.math_descent)
     }
 
     /// Where an anchored drawing stands on the page, or `None` when its anchor names something this
@@ -2634,6 +2783,47 @@ impl<'a> Layout<'a> {
         Some((x, y))
     }
 
+    /// Draw equations where the anchored drawing that holds them states: the box the anchor resolves
+    /// to holds them, the first at its top and each later one a display gap below. `false` when the
+    /// anchor names something this flow cannot measure it from, which the caller draws inline.
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "an equation's own boxes are bounded by the elements one part may hold, far below 2^53"
+    )]
+    fn anchored_math(
+        &mut self,
+        anchor: &Anchor,
+        boxes: &[super::math::MathBox],
+        line: &Line<'_>,
+        paragraph_top: f64,
+    ) -> bool {
+        let gap = super::math::DISPLAY_GAP * line.size;
+        let width = boxes.iter().map(|boxed| boxed.width).fold(0.0, f64::max);
+        let height = boxes
+            .iter()
+            .map(|boxed| boxed.ascent + boxed.descent)
+            .sum::<f64>()
+            + gap * boxes.len().saturating_sub(1) as f64;
+        let Some((x_pt, y_pt)) = self.anchored(anchor, line, paragraph_top, width, height) else {
+            self.page.note(
+                vocabulary()
+                    .marks
+                    .get("render_anchor_unresolved")
+                    .to_string(),
+            );
+            return false;
+        };
+        let mut top = y_pt;
+        for (at, boxed) in boxes.iter().enumerate() {
+            if at > 0 {
+                top += gap;
+            }
+            boxed.place(&mut self.page, self.faces, x_pt, top + boxed.ascent, 1.0);
+            top += boxed.ascent + boxed.descent;
+        }
+        true
+    }
+
     /// Lay every block out, in order. A paragraph that ends a section starts the next page, unless
     /// it is the body's last block: the section the document ends with is the one its pages are
     /// drawn on, not one more page of its own.
@@ -2674,9 +2864,10 @@ impl<'a> Layout<'a> {
         let mut x = left + format.first_line;
         let mut line = Line::new(self.y, left, &paragraph.mark, self.faces, direction);
         let mut pending: Option<f64> = None;
-        // Whether the paragraph's last atom was a page break with nothing after it: such a
-        // paragraph puts nothing on the page it breaks to, so it must not leave an empty line there.
-        let mut ended_on_break = false;
+        // Whether the paragraph's last atom has already drawn what it stands for, so its end draws
+        // no line of its own: a display equation draws lines of its own, and a page break with
+        // nothing after it puts nothing on the page it breaks to.
+        let mut closed = false;
         let atoms = atoms_of(&paragraph.items);
         let measure = self.measure(&atoms, direction);
         let mut tabs = 0_usize;
@@ -2689,7 +2880,7 @@ impl<'a> Layout<'a> {
                     pending = Some(line.measure(look, " "));
                 }
                 Atom::Word(text, look) => {
-                    ended_on_break = false;
+                    closed = false;
                     let space = pending.take().unwrap_or(0.0);
                     x = self.place_word(
                         &mut line,
@@ -2704,7 +2895,7 @@ impl<'a> Layout<'a> {
                     );
                 }
                 Atom::Tab(look) => {
-                    ended_on_break = false;
+                    closed = false;
                     pending = None;
                     // A paragraph holds the stated number of tabs: a right-aligned tab measures
                     // what follows it, and a paragraph of tabs is work no document asks for. The
@@ -2721,7 +2912,7 @@ impl<'a> Layout<'a> {
                     }
                 }
                 Atom::Picture(drawing) => {
-                    ended_on_break = false;
+                    closed = false;
                     if let Some(anchor) = &drawing.anchor {
                         if let Some((x_pt, y_pt)) = self.anchored(
                             anchor,
@@ -2766,13 +2957,75 @@ impl<'a> Layout<'a> {
                     line.picture(x, drawing);
                     x += drawing.width;
                 }
+                Atom::Math(math, anchor) => {
+                    closed = false;
+                    if let Some(anchor) = anchor
+                        && self.anchored_math(
+                            anchor,
+                            std::slice::from_ref(math),
+                            &line,
+                            paragraph_top,
+                        )
+                    {
+                        continue;
+                    }
+                    let space = pending.take().unwrap_or(0.0);
+                    if !line.empty() && x + space + math.width > right + page::FIT {
+                        self.flush(&mut line, format, &paragraph.mark, left, right);
+                        x = left;
+                    } else {
+                        x += space;
+                    }
+                    line.math(x, math);
+                    x += math.width;
+                }
+                Atom::MathPara(boxes, undrawn, align, anchor) => {
+                    pending = None;
+                    // The equations of the paragraph that drew no piece at all are the ones the page
+                    // did not draw; they take no line.
+                    self.page.add_unshown(UnshownKind::Equation, *undrawn);
+                    if let Some(anchor) = anchor
+                        && self.anchored_math(anchor, boxes, &line, paragraph_top)
+                    {
+                        closed = true;
+                        continue;
+                    }
+                    if !line.empty() {
+                        self.flush(&mut line, format, &paragraph.mark, left, right);
+                    }
+                    // The flush has placed the text the equation follows, so the body's top is now
+                    // behind it: an equation standing after text keeps the gap above itself, exactly
+                    // as the deck's own wrap states it.
+                    let at_top = self.at_top;
+                    // A display equation stands on lines of its own, justified as its own markup
+                    // states rather than as the paragraph does.
+                    let mut display = format.clone();
+                    display.alignment = Alignment::Left;
+                    let gap = super::math::DISPLAY_GAP * paragraph.mark.font.size();
+                    for (at, math) in boxes.iter().enumerate() {
+                        if !at_top || at > 0 {
+                            self.y += gap;
+                            line.top = self.y;
+                        }
+                        let x = match align {
+                            Alignment::Right => (right - math.width).max(left),
+                            Alignment::Center => left + (right - left - math.width).max(0.0) / 2.0,
+                            _ => left,
+                        };
+                        line.math(x, math);
+                        self.flush(&mut line, &display, &paragraph.mark, left, right);
+                    }
+                    // Every equation has drawn its own line: the paragraph's end draws none.
+                    closed = true;
+                    x = left;
+                }
                 Atom::Box(text_box) => {
-                    ended_on_break = false;
+                    closed = false;
                     pending = None;
                     self.text_box(text_box, &line, paragraph_top);
                 }
                 Atom::Mark(id, look) => {
-                    ended_on_break = false;
+                    closed = false;
                     let space = pending.take().unwrap_or(0.0);
                     let text = id.to_string();
                     let advance = space + line.measure(look, &text);
@@ -2787,13 +3040,16 @@ impl<'a> Layout<'a> {
                     x += advance - space;
                 }
                 Atom::Unshown(kind) => {
-                    ended_on_break = false;
+                    closed = false;
                     pending = None;
                     line.grow(&paragraph.mark, "");
                     self.page.add_unshown(*kind, 1);
                 }
+                // An equation that drew nothing is counted and given no line, as the deck gives it
+                // none: there is nothing on the page to make a line of.
+                Atom::UndrawnEquation => self.page.add_unshown(UnshownKind::Equation, 1),
                 Atom::Footnote(id, look) => {
-                    ended_on_break = false;
+                    closed = false;
                     let space = pending.take().unwrap_or(0.0);
                     let text = id.to_string();
                     let advance = space + line.measure(look, &text);
@@ -2813,7 +3069,7 @@ impl<'a> Layout<'a> {
                     }
                 }
                 Atom::Field(field, look) => {
-                    ended_on_break = false;
+                    closed = false;
                     let space = pending.take().unwrap_or(0.0);
                     let text = self.field_text(field);
                     let advance = space + line.measure(look, &text);
@@ -2837,14 +3093,14 @@ impl<'a> Layout<'a> {
                     x += advance - space;
                 }
                 Atom::LineBreak => {
-                    ended_on_break = false;
+                    closed = false;
                     pending = None;
                     self.flush(&mut line, format, &paragraph.mark, left, right);
                     x = left;
                 }
                 Atom::PageBreak => {
                     pending = None;
-                    ended_on_break = true;
+                    closed = true;
                     // Only what stands before the break is drawn on the page it breaks from: an
                     // empty line is the paragraph's own mark, and that mark lands after the break.
                     if !line.empty() {
@@ -2857,7 +3113,7 @@ impl<'a> Layout<'a> {
                 }
             }
         }
-        if !line.empty() || !ended_on_break {
+        if !line.empty() || !closed {
             self.flush(&mut line, format, &paragraph.mark, left, right);
         }
         if !self.at_top {
@@ -2908,15 +3164,20 @@ impl<'a> Layout<'a> {
             Atom::Word(text, look) => look.measure(self.faces, text, direction),
             Atom::Space(look) => look.measure(self.faces, " ", direction),
             Atom::Picture(drawing) => drawing.width,
+            Atom::Math(math, _) => math.width,
             Atom::Footnote(id, look) | Atom::Mark(id, look) => {
                 look.measure(self.faces, &id.to_string(), direction)
             }
             Atom::Field(field, look) => {
                 look.measure(self.faces, &self.field_text(field), direction)
             }
-            Atom::Tab(_) | Atom::LineBreak | Atom::PageBreak | Atom::Unshown(_) | Atom::Box(_) => {
-                0.0
-            }
+            Atom::MathPara(_, _, _, _)
+            | Atom::Tab(_)
+            | Atom::LineBreak
+            | Atom::PageBreak
+            | Atom::Unshown(_)
+            | Atom::UndrawnEquation
+            | Atom::Box(_) => 0.0,
         }
     }
 
@@ -3143,7 +3404,16 @@ impl<'a> Layout<'a> {
         left: f64,
         right: f64,
     ) {
-        let height = line_height(line, format);
+        let (metrics, unnamed) = line.metrics();
+        // The line reaches as far above its baseline as its text or its tallest equation does, and
+        // as far below as the deeper of the two: a tall equation never rises above the line's top, and
+        // a deep descent never sinks the text below its bottom.
+        let (ascent, descent) = super::math::reach(
+            line_height(line, format),
+            (metrics.ascent_pt, metrics.descent_pt),
+            (line.math_ascent, line.math_descent),
+        );
+        let height = ascent + descent;
         if self.paginates && !self.at_top && self.y + height > self.bottom {
             self.turn();
             line.top = self.y;
@@ -3159,7 +3429,6 @@ impl<'a> Layout<'a> {
             self.page
                 .note(vocabulary().marks.get("render_justified").to_string());
         }
-        let (metrics, unnamed) = line.metrics();
         // A line whose height comes from a face the run does not name says so: the page is taller
         // than the document's own face would make it, and the face that set it is named rather than
         // left as an unexplained gap. Stated once per page, however many lines stand on it.
@@ -3169,7 +3438,7 @@ impl<'a> Layout<'a> {
                 &[("face", &crate::support::one_line(face))],
             ));
         }
-        let baseline = line.top + height - metrics.descent_pt;
+        let baseline = line.top + ascent;
         // A right-to-left paragraph reads from the column's right edge: every run's place is
         // mirrored across the column, and each run's own characters are ordered by the face that
         // shaped them.
@@ -3212,6 +3481,14 @@ impl<'a> Layout<'a> {
                     descent_pt: 0.0,
                 },
             );
+        }
+        for (x, math) in std::mem::take(&mut line.maths) {
+            let x = if right_to_left {
+                left + right - (x + math.width)
+            } else {
+                x
+            };
+            math.place(&mut self.page, self.faces, x + shift, baseline, 1.0);
         }
         for (x, drawing) in std::mem::take(&mut line.pictures) {
             match drawing
@@ -3513,6 +3790,7 @@ fn line_height(line: &Line<'_>, format: &ParagraphFormat) -> f64 {
         None => natural,
     };
     rule.max(line.tallest)
+        .max(line.math_ascent + line.math_descent)
 }
 
 /// One thing drawn, moved down the page by `shift`.
@@ -3525,6 +3803,10 @@ fn moved(item: Item, shift: f64) -> Item {
         Item::Rule(mut rule) => {
             rule.y_pt += shift;
             Item::Rule(rule)
+        }
+        Item::Path(mut path) => {
+            path.y_pt += shift;
+            Item::Path(path)
         }
         Item::Image(mut image) => {
             image.y_pt += shift;
@@ -3637,6 +3919,117 @@ mod tests {
         r#"<w:bottom w:w="0"/><w:right w:w="108"/></w:tblCellMar></w:tblPr>"#,
         r"</w:style></w:styles>",
     );
+
+    #[test]
+    fn a_display_equation_leaves_no_empty_line_after_it() {
+        // A display paragraph draws its equation on a line of its own; the paragraph after it starts
+        // on the next line, one line below the equation rather than two.
+        let laid = laid_out(
+            &alone(concat!(
+                r"<w:p><m:oMathPara><m:oMath><m:r><m:t>a</m:t></m:r></m:oMath></m:oMathPara></w:p>",
+                r"<w:p><w:r><w:t>after</w:t></w:r></w:p>",
+            )),
+            Faces::carried(),
+        )
+        .expect("it renders");
+        let lines = lines_of(&laid.pages[0].items);
+        let equation = lines
+            .iter()
+            .find(|line| line.text.trim() == "a")
+            .expect("the equation");
+        let after = lines
+            .iter()
+            .find(|line| line.text.trim() == "after")
+            .expect("the word");
+        let line_height = Faces::carried()
+            .metrics(&Named::default(), "after", false, false, 10.0)
+            .line_height_pt;
+        let gap = after.y_pt - equation.y_pt;
+        assert!(
+            gap >= 0.9 * line_height && gap < 1.5 * line_height,
+            "the word follows one line below the equation: {gap} pt against a line of \
+             {line_height} pt"
+        );
+    }
+
+    #[test]
+    fn a_display_equation_after_text_keeps_the_gap_above_itself() {
+        // A display equation stands at the body's top only when the body's first paragraph states it
+        // first: one the paragraph states after its own text keeps the gap the markup puts between an
+        // equation and what stands above it, exactly as a deck's own wrap keeps it.
+        let laid = laid_out(
+            &alone(concat!(
+                r"<w:p><w:r><w:t>before</w:t></w:r>",
+                r"<m:oMathPara><m:oMath><m:r><m:t>a</m:t></m:r></m:oMath></m:oMathPara></w:p>",
+            )),
+            Faces::carried(),
+        )
+        .expect("it renders");
+        let lines = lines_of(&laid.pages[0].items);
+        let text = lines
+            .iter()
+            .find(|line| line.text.trim() == "before")
+            .expect("the text");
+        let equation = lines
+            .iter()
+            .find(|line| line.text.trim() == "a")
+            .expect("the equation");
+        let line_height = Faces::carried()
+            .metrics(&Named::default(), "before", false, false, 10.0)
+            .line_height_pt;
+        let gap = crate::render::math::DISPLAY_GAP * 10.0;
+        let below = equation.y_pt - text.y_pt;
+        assert!(
+            below >= line_height + 0.9 * gap,
+            "the equation stands a line and the display gap below the text: {below} pt against a \
+             line of {line_height} pt and a gap of {gap} pt"
+        );
+    }
+
+    #[test]
+    fn an_equation_that_draws_nothing_is_counted_and_one_that_states_nothing_is_not() {
+        // A phantom is drawn as the space it takes and as nothing else, so an equation holding only
+        // one is the one kind a page counts as undrawn. An equation that states nothing at all — an
+        // empty `m:oMath`, inline or inside a display paragraph — is no equation: nothing is drawn
+        // for it and nothing is named, exactly as an inline one that states nothing is drawn as
+        // nothing. Neither takes a line, so a display paragraph holding one beside a real equation
+        // draws the page it would draw without it.
+        let phantom = concat!(
+            r"<m:oMath><m:phant><m:e><m:r><m:t>x</m:t></m:r></m:e></m:phant></m:oMath>",
+            r"<m:oMath><m:r><m:t>a</m:t></m:r></m:oMath>",
+        );
+        let laid = laid_out(
+            &alone(&format!(
+                concat!(
+                    r"<w:p><m:oMathPara>{phantom}</m:oMathPara></w:p>",
+                    r"<w:p><m:oMathPara><m:oMath/><m:oMath><m:r><m:t>b</m:t></m:r></m:oMath></m:oMathPara></w:p>",
+                ),
+                phantom = phantom,
+            )),
+            Faces::carried(),
+        )
+        .expect("it renders");
+        let alone_laid = laid_out(
+            &alone(concat!(
+                r"<w:p><m:oMathPara><m:oMath><m:r><m:t>a</m:t></m:r></m:oMath></m:oMathPara></w:p>",
+                r"<w:p><m:oMathPara><m:oMath><m:r><m:t>b</m:t></m:r></m:oMath></m:oMathPara></w:p>",
+            )),
+            Faces::carried(),
+        )
+        .expect("it renders");
+        let page = &laid.pages[0];
+        assert_eq!(
+            page.unshown.count(UnshownKind::Equation),
+            1,
+            "the equation that draws nothing is counted, and the one that states nothing is not: {:?}",
+            page.unshown.drawn()
+        );
+        assert_eq!(
+            lines_of(&page.items),
+            lines_of(&alone_laid.pages[0].items),
+            "the equations that draw nothing take no line"
+        );
+    }
 
     #[test]
     fn a_paragraph_is_one_line_at_the_page_s_own_margin() {
@@ -4201,6 +4594,39 @@ mod tests {
             laid.pages[0].stated.is_empty(),
             "{:?}",
             laid.pages[0].stated
+        );
+    }
+
+    #[test]
+    fn an_anchored_equation_is_drawn_at_its_anchor() {
+        // An equation a floating drawing holds is drawn where the anchor puts it, not inline in the
+        // paragraph the drawing stands in: the frame's own position is what the page states.
+        let drawing = concat!(
+            r#"<w:drawing><wp:anchor><wp:simplePos x="0" y="0"/>"#,
+            r#"<wp:positionH relativeFrom="page"><wp:posOffset>3600000</wp:posOffset></wp:positionH>"#,
+            r#"<wp:positionV relativeFrom="page"><wp:posOffset>720000</wp:posOffset></wp:positionV>"#,
+            r#"<wp:extent cx="914400" cy="457200"/><a:graphic><a:graphicData"#,
+            r#" uri="http://schemas.openxmlformats.org/officeDocument/2006/math">"#,
+            r#"<m:oMathPara><m:oMath><m:r><m:t>x</m:t></m:r></m:oMath></m:oMathPara>"#,
+            r#"</a:graphicData></a:graphic></wp:anchor></w:drawing>"#,
+        );
+        let blocks =
+            format!(r"<w:p><w:r><w:t>Before</w:t></w:r></w:p><w:p><w:r>{drawing}</w:r></w:p>");
+        let laid = laid_out(&alone(&blocks), Faces::carried()).expect("it renders");
+        let lines = lines_of(&laid.pages[0].items);
+        let equation = lines
+            .iter()
+            .find(|line| line.text.trim() == "x")
+            .expect("the equation is drawn");
+        assert!(
+            (equation.x_pt - 283.46).abs() < 0.01,
+            "the equation stands where the anchor puts it: {}",
+            equation.x_pt
+        );
+        assert!(
+            equation.y_pt > 56.69 && equation.y_pt < 56.69 + 20.0,
+            "its baseline is inside the box the anchor states: {}",
+            equation.y_pt
         );
     }
 
@@ -4888,31 +5314,41 @@ mod tests {
     }
 
     #[test]
-    fn a_body_nested_past_the_bound_names_the_bound() {
+    fn a_body_nested_past_the_bound_is_read_down_to_it_and_named() {
+        // The reference's own parser cannot open a part this deep, so the render reads it down to the
+        // bound rather than answering a document it could read as one it could not: the text above the
+        // bound is drawn and the bound is named.
         let bound = vocabulary().limits.xml_element_depth_max;
-        let mut deep = String::from("<w:document><w:body>");
+        let mut deep = String::from("<w:document><w:body><w:p><w:r><w:t>shallow</w:t></w:r></w:p>");
         for _ in 0..bound {
             deep.push_str("<w:p>");
         }
-        deep.push_str("<w:r><w:t>x</w:t></w:r>");
+        deep.push_str("<w:r><w:t>deep</w:t></w:r>");
         for _ in 0..bound {
             deep.push_str("</w:p>");
         }
         deep.push_str("</w:body></w:document>");
         let parts = package(&[("word/document.xml", deep.as_bytes())]);
-        let Err(failure) = laid_out(&parts, Faces::carried()) else {
-            panic!("the body is refused");
-        };
-        assert_eq!(failure.class, "usage");
+        let laid = laid_out(&parts, Faces::carried()).expect("the body is read");
+        let drawn: String = laid
+            .pages
+            .iter()
+            .flat_map(|page| lines_of(&page.items))
+            .map(|line| line.text)
+            .collect();
         assert!(
-            failure.reason.contains("nests past the"),
-            "the bound is named: {}",
-            failure.reason
+            drawn.contains("shallow"),
+            "the text above the bound is drawn"
         );
+        assert!(!drawn.contains("deep"), "the text below it is left out");
+        let named = laid
+            .unshown
+            .iter()
+            .find(|line| line.contains("nests past the"))
+            .expect("the bound is named");
         assert!(
-            failure.reason.contains(&bound.to_string()),
-            "the bound's own value is stated: {}",
-            failure.reason
+            named.contains(&bound.to_string()),
+            "the bound's own value is stated: {named}"
         );
     }
 

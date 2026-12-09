@@ -17,10 +17,10 @@ use document_engine::operation::{Destination, Request, accepted_pairs, execute};
 use document_engine::reading::{Kind, Reading, detect, read};
 use document_engine::test_support::Document;
 use document_engine::test_support::documents::{
-    BASIC_DOCX, BASIC_PDF, BASIC_PPTX, BASIC_XLSX, FORM_PDF, MERGE_A_PDF, MERGE_B_PDF,
-    PICTURE_JPEG, PICTURE_PDF, TEMPLATE_DOCX, TEMPLATE_PPTX, TEMPLATE_XLSX,
+    BASIC_DOCX, BASIC_PDF, BASIC_PPTX, BASIC_XLSX, DOCX_MATH_STORY, FORM_PDF, MERGE_A_PDF,
+    MERGE_B_PDF, PICTURE_JPEG, PICTURE_PDF, TEMPLATE_DOCX, TEMPLATE_PPTX, TEMPLATE_XLSX,
 };
-use document_engine::vocabulary::Family;
+use document_engine::vocabulary::{Family, vocabulary};
 use serde_json::{Map, Value, json};
 use std::path::{Path, PathBuf};
 
@@ -248,5 +248,45 @@ fn every_accepted_pair_produces_a_file_that_reads_back() {
             .path()
             .join(format!("{operation}-{}", family.as_str()));
         drive(operation, family, &case);
+    }
+}
+
+#[test]
+fn a_find_aimed_at_an_equation_s_own_text_outside_the_body_is_refused_as_one() {
+    // An equation's own text is not text an edit addresses, wherever the equation stands: the
+    // reading prints it as the equation it states, so a find of its characters names the equation
+    // rather than reporting the text absent. A header's radical and a footnote's fraction are the
+    // two carriers outside the body, and neither part's own text holds the character found.
+    let directory = scratch();
+    let inputs = directory.path().join("in");
+    let output = directory.path().join("out");
+    std::fs::create_dir_all(&inputs).expect("the input directory");
+    std::fs::create_dir_all(&output).expect("the output directory");
+    let input = fixture(&inputs, DOCX_MATH_STORY);
+    for find in ["h", "b"] {
+        let request = Request {
+            operation: "docx_edit".to_string(),
+            values: json!({
+                "input": input,
+                "edits": [{ "op": "replace_text", "find": find, "replace": "x" }],
+            })
+            .as_object()
+            .cloned()
+            .expect("a request object"),
+            destination: Destination {
+                directory: output.clone(),
+                base_name: format!("produced-{find}"),
+            },
+        };
+        let failure = execute(&request).failure.expect("the find is refused");
+        assert!(failure.is_usage(), "{find}: {failure:?}");
+        let quoted = serde_json::to_string(find).expect("a quoted find");
+        assert_eq!(
+            failure.reason,
+            vocabulary()
+                .marks
+                .format("edit_docx_find_equation", &[("find", &quoted)]),
+            "`{find}` is refused as the equation's own text"
+        );
     }
 }

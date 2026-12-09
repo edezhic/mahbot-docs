@@ -21,6 +21,7 @@ fn the_carried_set_holds_the_faces_the_crate_ships() {
         faces.names(),
         [
             "Noto Sans",
+            "Noto Sans Math",
             "Noto Sans Arabic",
             "Noto Sans Hebrew",
             "Noto Sans Armenian",
