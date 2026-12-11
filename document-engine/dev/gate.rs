@@ -35,6 +35,12 @@
 // as children, which resolve beside it. The reader is wider than the one entry point the harness
 // drives — the tool layer reaches several helpers it does not — so its unused surface is silenced
 // there rather than pruned from a file this crate does not own.
+//
+// The copies are frozen on the `zip` 8 and `quick-xml` 0.39 interfaces they were captured with, while
+// the engine's own code moves with the product's newer releases. These bindings give the whole gate
+// the copies' versions under the names their sources spell.
+extern crate quick_xml_product as quick_xml;
+extern crate zip_product as zip;
 #[path = "reference_sources/mod.rs"]
 mod reference_sources;
 pub(crate) use reference_sources::{document, legacy, ooxml, pdf_marks, reader_output};

@@ -14,7 +14,9 @@
 //!   panic and never a truncated answer — except that the iteration bound is the workbook's own
 //!   count of passes, clamped to the engine's, and the last pass's answer stands; a defined name
 //!   past the name-length bound is dropped so a reference to it is `#NAME?`; a result past the
-//!   text-output bound is `#VALUE!`; and nesting and depth share the depth reason.
+//!   text-output bound is `#VALUE!`; and nesting and depth share the depth reason. The depth bound
+//!   is the deepest recursion that fits a default thread stack in an optimised build: an
+//!   unoptimised one needs a wider stack for the same depth, which the module's own tests supply.
 //! - **Uncomputed is per cell.** [`CellComputed`] carries the file's cached value (`stated`), the
 //!   computed value (`value`) and, when the engine could not compute one, the [`Uncomputed`]
 //!   reason. A cell the engine cannot compute still shows the file's value to a reader; the
@@ -149,7 +151,11 @@ impl<R: std::io::Read + std::io::Seek> Package for ZipPackage<'_, R> {
     }
 
     fn names(&mut self) -> Vec<String> {
-        self.0.file_names().map(str::to_string).collect()
+        self.0
+            .file_names()
+            .filter_map(Result::ok)
+            .map(std::borrow::Cow::into_owned)
+            .collect()
     }
 }
 

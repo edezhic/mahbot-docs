@@ -133,7 +133,7 @@ pub(crate) fn slot(character: char) -> Slot {
             | Script::Myanmar
             | Script::Khmer
             | Script::Mongolian
-            | Script::Ethiopian
+            | Script::Ethiopic
             | Script::Armenian
             | Script::Georgian
     ) {

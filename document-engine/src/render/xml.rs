@@ -12,7 +12,9 @@
 //! node is far larger than the element that states it and a part of empty elements would otherwise
 //! allocate its way past what the package bound already allowed. A part the package cut short answers
 //! the elements it reached, and the arm names the cut with the part ([`crate::support::xml_cut_short`]
-//! states why a reader answers a cut part that way and a writer refuses it).
+//! states why a reader answers a cut part that way and a writer refuses it); a part holding a chunk
+//! that is not valid UTF-8 answers what it states around the hole, which the arm names with the part
+//! too ([`crate::support::next_event`]).
 //!
 //! A name is stored in the spelling [`crate::names`] answers for it — that module states the rule
 //! once — so a part that spells a namespace with another prefix, or with the default declaration,
@@ -109,8 +111,9 @@ pub(crate) enum TreeError {
 }
 
 /// What a part's tree left out, so the arm that asked can name it: a part that nests past the depth
-/// bound is read down to it, and a part cut short answers the elements it reached. Neither is a part
-/// this reader could not follow, so neither decides whether the package is a document at all.
+/// bound is read down to it, a part cut short answers the elements it reached, and one holding a
+/// chunk that is not valid UTF-8 answers what it states around the hole. None is a part this reader
+/// could not follow, so none decides whether the package is a document at all.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Clipped {
     /// The part nests past
@@ -119,13 +122,17 @@ pub(crate) struct Clipped {
     pub(crate) depth: bool,
     /// The part stops before the end of its bytes, so the content after that point is left out.
     pub(crate) cut: bool,
+    /// A chunk of the part is not valid UTF-8, so the content it stated is left out and the content
+    /// around it is read.
+    pub(crate) lost_chunk: bool,
 }
 
 /// Read a part into its element tree, and what the tree left out: a part that nests past the depth
 /// bound is read down to it and the subtrees below it are left out, because a part the reference's own
 /// parser cannot open is still a part whose shallow content a page can show — and the arm names the
 /// bound rather than passing the document off as one it cannot read. A part the package cut short
-/// answers the elements it does carry, and the arm names the cut with the part.
+/// answers the elements it does carry, and the arm names the cut with the part; one holding a chunk
+/// that is not valid UTF-8 answers the elements around it, and the arm names the hole with the part.
 ///
 /// # Errors
 ///
@@ -157,8 +164,8 @@ fn tree_within(bytes: &[u8], elements_max: usize) -> Result<(Node, Clipped), Tre
     let mut skipped = 0_usize;
     let mut clipped = Clipped::default();
     loop {
-        match reader.read_event_into(&mut buffer) {
-            Ok(Event::Start(start)) => {
+        match crate::support::next_event(&mut reader, &mut buffer) {
+            Ok(Some(Event::Start(start))) => {
                 if skipped > 0 {
                     skipped += 1;
                 } else {
@@ -184,7 +191,7 @@ fn tree_within(bytes: &[u8], elements_max: usize) -> Result<(Node, Clipped), Tre
                     }
                 }
             }
-            Ok(Event::Empty(start)) => {
+            Ok(Some(Event::Empty(start))) => {
                 if skipped == 0 {
                     match scopes.open(&start) {
                         Ok(()) => {
@@ -208,7 +215,7 @@ fn tree_within(bytes: &[u8], elements_max: usize) -> Result<(Node, Clipped), Tre
                     }
                 }
             }
-            Ok(Event::End(_)) => {
+            Ok(Some(Event::End(_))) => {
                 if skipped > 0 {
                     skipped -= 1;
                     if skipped == 0 {
@@ -224,21 +231,21 @@ fn tree_within(bytes: &[u8], elements_max: usize) -> Result<(Node, Clipped), Tre
                     }
                 }
             }
-            Ok(Event::Text(text)) => {
+            Ok(Some(Event::Text(text))) => {
                 if skipped == 0
                     && let Some(node) = stack.last_mut()
                 {
-                    node.text.push_str(&text.xml_content().unwrap_or_default());
+                    node.text.push_str(&text.xml11_content());
                 }
             }
-            Ok(Event::CData(text)) => {
+            Ok(Some(Event::CData(text))) => {
                 if skipped == 0
                     && let Some(node) = stack.last_mut()
                 {
-                    node.text.push_str(&String::from_utf8_lossy(&text));
+                    node.text.push_str(text.as_ref());
                 }
             }
-            Ok(Event::GeneralRef(reference)) => {
+            Ok(Some(Event::GeneralRef(reference))) => {
                 if skipped == 0
                     && let Some(node) = stack.last_mut()
                     && let Some(character) = entity(&reference)
@@ -246,8 +253,9 @@ fn tree_within(bytes: &[u8], elements_max: usize) -> Result<(Node, Clipped), Tre
                     node.text.push(character);
                 }
             }
-            Ok(Event::Eof) => break,
-            Ok(_) => {}
+            Ok(Some(Event::Eof)) => break,
+            Ok(Some(_)) => {}
+            Ok(None) => clipped.lost_chunk = true,
             // A part cut short — inside a tag, or at an element boundary — answers the elements it
             // does carry, as the reading of the same bytes does; only a fault that is no cut is a
             // part this reader cannot follow.
@@ -288,8 +296,7 @@ pub(crate) fn entity(reference: &quick_xml::events::BytesRef<'_>) -> Option<char
     if let Ok(Some(character)) = reference.resolve_char_ref() {
         return Some(character);
     }
-    let name = reference.decode().ok()?;
-    let resolved = quick_xml::escape::resolve_predefined_entity(&name)?;
+    let resolved = quick_xml::escape::resolve_predefined_entity(reference.as_ref())?;
     resolved.chars().next()
 }
 
@@ -311,9 +318,7 @@ fn element(scopes: &Scopes, start: &BytesStart<'_>) -> Node {
         }
         node.attributes.push((
             scopes.attribute(key),
-            attribute
-                .unescape_value()
-                .map_or_else(|_| String::new(), std::borrow::Cow::into_owned),
+            crate::support::value(&attribute).unwrap_or_default(),
         ));
     }
     node

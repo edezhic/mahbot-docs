@@ -446,12 +446,12 @@ fn tree(bytes: &[u8]) -> Result<Node, Failure> {
             }
             Ok(Event::Text(text)) => {
                 if let Some(node) = stack.last_mut() {
-                    node.text.push_str(&String::from_utf8_lossy(&text));
+                    node.text.push_str(text.as_ref());
                 }
             }
             Ok(Event::CData(text)) => {
                 if let Some(node) = stack.last_mut() {
-                    node.text.push_str(&String::from_utf8_lossy(&text));
+                    node.text.push_str(text.as_ref());
                 }
             }
             Ok(Event::Eof) => break,
@@ -480,10 +480,8 @@ fn element(scopes: &crate::names::Scopes, start: &quick_xml::events::BytesStart<
         if crate::names::is_declaration(key) {
             continue;
         }
-        node.attributes.push((
-            scopes.attribute(key),
-            String::from_utf8_lossy(&attribute.value).to_string(),
-        ));
+        node.attributes
+            .push((scopes.attribute(key), attribute.value.to_string()));
     }
     node
 }

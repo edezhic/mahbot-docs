@@ -77,11 +77,11 @@
 //! machines whose faces differ differs where such a character is drawn, and the answer names the
 //! characters no face drew.
 //!
-//! This documentation calls the behaviour the crate was built to match **the reference**; the
-//! workspace's `INVENTORY.md` defines the word. For this crate it is the product's own readers for
-//! the reading half and the retired JavaScript document kit's writer for the producing half. Neither
-//! is a dependency. The kit has retired, so its behaviour survives as this crate's port of it and as
-//! the gate's record; where the two disagree, the crate says so and says why.
+//! This documentation calls the behaviour the crate was built to match **the reference**: the
+//! product's own readers for the reading half and the retired JavaScript document kit's writer for
+//! the producing half. Neither is a dependency. The kit has retired, so its behaviour survives as
+//! this crate's port of it and as the development gate's record; where the two disagree, the crate
+//! says so and says why.
 //!
 //! Three of the writer's own limits are stated rather than implied. A created PDF has no page bound:
 //! the retired kit's `create` had none, and the shared cap bounds the pages a *request* may name, not

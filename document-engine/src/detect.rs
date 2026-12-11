@@ -166,7 +166,12 @@ fn zip_family(bytes: &[u8]) -> RealFamily {
     let Ok(archive) = zip::ZipArchive::new(Cursor::new(bytes)) else {
         return RealFamily::Other;
     };
-    let has = |part: &str| archive.file_names().any(|name| name == part);
+    let has = |part: &str| {
+        archive
+            .file_names()
+            .filter_map(Result::ok)
+            .any(|name| name == part)
+    };
     if has(crate::reading::ooxml::DOCX_BODY_PART) {
         RealFamily::Docx
     } else if has(crate::reading::ooxml::WORKBOOK_PART) {

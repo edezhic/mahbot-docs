@@ -45,8 +45,8 @@ use crate::numfmt;
 use crate::reading::output::{column_letters, note, sheet_header, text_block, text_lines};
 use crate::reading::{DocOutcome, SkippedImages, ensure_out_dir};
 use crate::support::{
-    attr, column_index, fault_text, mark, one_line, part_directory, printed_x_string, rel_id,
-    rels_part_for, unescaped_x_string, xml_cut_short,
+    attr, column_index, fault_text, mark, next_event, one_line, part_directory, printed_x_string,
+    rel_id, rels_part_for, unescaped_x_string, xml_cut_short,
 };
 use crate::unshown::{Unshown, UnshownKind};
 use crate::{formula, number};
@@ -140,12 +140,15 @@ pub(crate) fn convert_xlsx(
     } else if workbook.sheets.is_empty() {
         notes.push(mark("xlsx_note_no_sheets").to_owned());
     }
+    if workbook.lost_chunk {
+        notes.push(crate::support::part_lost_chunk_note(WORKBOOK_PART));
+    }
     // The formulas are computed once, over the package this reader already holds: a cell's line
     // shows the value the engine computed beside the formula, and the file's own value where the
     // two differ.
     let computed = formula::compute(&mut formula::ZipPackage(&mut archive), formula);
     notes.extend(computed.notes());
-    let persons = read_persons(&mut archive, &rels);
+    let persons = read_persons(&mut archive, &rels, &mut notes);
     let styles = read_styles(&mut archive, &rels, &mut notes);
     let mut unshown = Unshown::default();
     let mut skipped = SkippedImages::default();
@@ -274,9 +277,7 @@ fn sheet_blocks<R: Read + Seek>(
             Some(Ok(None)) => notes.push(crate::support::part_cut_note(&part)),
             Some(Ok(Some(read))) => {
                 crate::support::note_depth(notes, &scopes, &part);
-                if read.cut {
-                    notes.push(crate::support::part_cut_note(&part));
-                }
+                crate::support::note_ending(notes, &part, read.cut, read.lost_chunk);
                 lost += read.lost_strings;
                 sheet_losses(&name, &read, notes);
                 let mut lines = read.lines;
@@ -383,6 +384,9 @@ struct Workbook {
     /// Whether the part was cut short — at an element boundary or inside a tag — so
     /// the sheets and names it would have listed after that point were not read.
     cut: bool,
+    /// Whether a chunk of the part is not valid UTF-8 and was skipped, so what it stated
+    /// around that point is delivered without it.
+    lost_chunk: bool,
 }
 
 /// One `<sheet>` entry of the workbook.
@@ -418,11 +422,13 @@ enum PartFault {
 /// [`PartFault::Malformed`] when its bytes are not readable XML. Every `<sheet>` element is
 /// kept, even one this reader cannot fully place: a sheet that vanished here would lose its cells
 /// and shift the position every later sheet's scoped defined name is matched by.
+#[expect(clippy::too_many_lines)] // one arm per workbook element, in a single streaming pass
 fn workbook(xml: &[u8], scopes: &mut Scopes) -> Result<Workbook, PartFault> {
     let mut reader = Reader::from_reader(xml);
     let mut buffer = Vec::new();
     let mut read_workbook = false;
     let mut stopped = false;
+    let mut lost_chunk = false;
     let mut sheets = Vec::new();
     let mut date1904: Option<String> = None;
     let mut names = Vec::new();
@@ -431,15 +437,19 @@ fn workbook(xml: &[u8], scopes: &mut Scopes) -> Result<Workbook, PartFault> {
     // The walk ends where the part does, so the sheets and names read before a cut are delivered;
     // whether it counts as cut is what the walk's own end says.
     loop {
-        let event = match reader.read_event_into(&mut buffer) {
-            Ok(event) => event,
+        let event = match next_event(&mut reader, &mut buffer) {
+            Ok(Some(event)) => event,
+            Ok(None) => {
+                lost_chunk = true;
+                continue;
+            }
+            // A part cut inside a tag is a cut, not a malformed part: the sheets and names read
+            // before it stand, exactly as they do for a part that ends at an element boundary.
+            Err(error) if xml_cut_short(&error) => {
+                stopped = true;
+                break;
+            }
             Err(error) => {
-                // A part cut inside a tag is a cut, not a malformed part: the sheets and names read
-                // before it stand, exactly as they do for a part that ends at an element boundary.
-                if xml_cut_short(&error) {
-                    stopped = true;
-                    break;
-                }
                 return Err(PartFault::Malformed(fault_text(&error)));
             }
         };
@@ -448,8 +458,8 @@ fn workbook(xml: &[u8], scopes: &mut Scopes) -> Result<Workbook, PartFault> {
         let closes = match scopes.note(&event) {
             Ok(closes) => closes,
             // A part nested past the bound is read down to it and named by the caller; a
-            // declaration that cannot be decoded leaves no name below it resolvable, so the walk
-            // stops there.
+            // declaration that cannot be unescaped leaves no name below it resolvable, so the
+            // walk stops there.
             Err(fault) => match crate::support::scope_fault(&fault) {
                 Some(reason) => return Err(PartFault::Malformed(reason)),
                 None => matches!(&event, Event::Empty(_)),
@@ -460,14 +470,14 @@ fn workbook(xml: &[u8], scopes: &mut Scopes) -> Result<Workbook, PartFault> {
                 scopes.namespace(event.name().as_ref()),
                 event.local_name().as_ref(),
             ) {
-                (Some("spreadsheetml"), b"workbook") => read_workbook = true,
-                (Some("spreadsheetml"), b"sheet") => sheets.push(sheet_entry(scopes, &event)),
+                (Some("spreadsheetml"), "workbook") => read_workbook = true,
+                (Some("spreadsheetml"), "sheet") => sheets.push(sheet_entry(scopes, &event)),
                 // The first `workbookPr` that declares a date system is the one
                 // the workbook's dates are written in.
-                (Some("spreadsheetml"), b"workbookPr") if date1904.is_none() => {
+                (Some("spreadsheetml"), "workbookPr") if date1904.is_none() => {
                     date1904 = attr(scopes, &event, "date1904");
                 }
-                (Some("spreadsheetml"), b"definedName") => {
+                (Some("spreadsheetml"), "definedName") => {
                     text.clear();
                     current = defined_name(scopes, &event);
                 }
@@ -477,12 +487,12 @@ fn workbook(xml: &[u8], scopes: &mut Scopes) -> Result<Workbook, PartFault> {
                 scopes.namespace(event.name().as_ref()),
                 event.local_name().as_ref(),
             ) {
-                (Some("spreadsheetml"), b"workbook") => read_workbook = true,
-                (Some("spreadsheetml"), b"sheet") => sheets.push(sheet_entry(scopes, &event)),
-                (Some("spreadsheetml"), b"workbookPr") if date1904.is_none() => {
+                (Some("spreadsheetml"), "workbook") => read_workbook = true,
+                (Some("spreadsheetml"), "sheet") => sheets.push(sheet_entry(scopes, &event)),
+                (Some("spreadsheetml"), "workbookPr") if date1904.is_none() => {
                     date1904 = attr(scopes, &event, "date1904");
                 }
-                (Some("spreadsheetml"), b"definedName") => {
+                (Some("spreadsheetml"), "definedName") => {
                     if let Some(name) = defined_name(scopes, &event) {
                         names.push(name);
                     }
@@ -492,14 +502,10 @@ fn workbook(xml: &[u8], scopes: &mut Scopes) -> Result<Workbook, PartFault> {
             // A defined name's text is the character data of its own element (a
             // plain string or a CDATA section), entity references resolved.
             Event::Text(event) if current.is_some() => {
-                if let Ok(chunk) = event.xml10_content() {
-                    text.push_str(&chunk);
-                }
+                text.push_str(&event.xml10_content());
             }
             Event::CData(event) if current.is_some() => {
-                if let Ok(chunk) = event.xml10_content() {
-                    text.push_str(&chunk);
-                }
+                text.push_str(&event.xml10_content());
             }
             Event::GeneralRef(event) if current.is_some() => {
                 append_entity(&mut text, &event);
@@ -508,7 +514,7 @@ fn workbook(xml: &[u8], scopes: &mut Scopes) -> Result<Workbook, PartFault> {
             // ones before it; the part's cut is said by the caller.
             Event::End(event) => {
                 if scopes.namespace(event.name().as_ref()) == Some("spreadsheetml")
-                    && event.local_name().as_ref() == b"definedName"
+                    && event.local_name().as_ref() == "definedName"
                     && let Some(mut name) = current.take()
                 {
                     name.text = printed_x_string(text.trim());
@@ -526,7 +532,7 @@ fn workbook(xml: &[u8], scopes: &mut Scopes) -> Result<Workbook, PartFault> {
     // A part carrying no workbook element is read like one the package does not carry — every sheet
     // comes from the element that never opened, so a cut before it has nothing to deliver either; a
     // part cut short after it still yields the sheets and names it got to, with `cut` saying so.
-    let cut = crate::support::cut_short(stopped, scopes);
+    let cut = crate::support::cut_short(stopped, scopes, lost_chunk);
     if !read_workbook {
         return Err(PartFault::NotThePart);
     }
@@ -535,6 +541,7 @@ fn workbook(xml: &[u8], scopes: &mut Scopes) -> Result<Workbook, PartFault> {
         date1904: date1904.as_deref().is_some_and(is_true),
         defined_names: names,
         cut,
+        lost_chunk,
     })
 }
 
@@ -611,24 +618,28 @@ fn defined_name_lines(names: &[DefinedName], sheets: &[SheetEntry]) -> Vec<Strin
 /// the cell, drawn above it rather than being part of its text — left out. An element is recognised
 /// by the namespace the part binds and its local name, so a foreign `<si>` occupies no index.
 ///
+/// The answer's second value says whether a chunk of the part was not valid UTF-8 and was skipped:
+/// the strings around it are still read, and the caller names the hole with the part.
+///
 /// # Errors
 ///
 /// The part is not readable XML, with the fault the reader found.
-fn shared_strings(xml: &[u8], scopes: &mut Scopes) -> Result<Vec<String>, String> {
+fn shared_strings(xml: &[u8], scopes: &mut Scopes) -> Result<(Vec<String>, bool), String> {
     let mut reader = Reader::from_reader(xml);
     let mut buffer = Vec::new();
     let mut strings = Vec::new();
     let mut current = String::new();
     let mut phonetic = 0usize;
     let mut in_text = false;
+    let mut lost_chunk = false;
     loop {
-        match reader.read_event_into(&mut buffer) {
-            Ok(event) => {
+        match next_event(&mut reader, &mut buffer) {
+            Ok(Some(event)) => {
                 let closes = match scopes.note(&event) {
                     Ok(closes) => closes,
                     // A part nested past the bound is read down to it and named by the caller; a
-                    // declaration that cannot be decoded leaves no name below it resolvable, so the
-                    // walk stops there.
+                    // declaration that cannot be unescaped leaves no name below it resolvable, so
+                    // the walk stops there.
                     Err(fault) => match crate::support::scope_fault(&fault) {
                         Some(reason) => return Err(reason),
                         None => matches!(&event, Event::Empty(_)),
@@ -640,16 +651,14 @@ fn shared_strings(xml: &[u8], scopes: &mut Scopes) -> Result<Vec<String>, String
                             scopes.namespace(event.name().as_ref()),
                             event.local_name().as_ref(),
                         ) {
-                            (Some("spreadsheetml"), b"si") => current.clear(),
-                            (Some("spreadsheetml"), b"rPh") => phonetic += 1,
-                            (Some("spreadsheetml"), b"t") => in_text = true,
+                            (Some("spreadsheetml"), "si") => current.clear(),
+                            (Some("spreadsheetml"), "rPh") => phonetic += 1,
+                            (Some("spreadsheetml"), "t") => in_text = true,
                             _ => {}
                         }
                     }
                     Event::Text(event) if in_text && phonetic == 0 => {
-                        if let Ok(chunk) = event.xml10_content() {
-                            current.push_str(&chunk);
-                        }
+                        current.push_str(&event.xml10_content());
                     }
                     Event::GeneralRef(event) if in_text && phonetic == 0 => {
                         append_entity(&mut current, &event);
@@ -659,11 +668,11 @@ fn shared_strings(xml: &[u8], scopes: &mut Scopes) -> Result<Vec<String>, String
                             scopes.namespace(event.name().as_ref()),
                             event.local_name().as_ref(),
                         ) {
-                            (Some("spreadsheetml"), b"t") => in_text = false,
-                            (Some("spreadsheetml"), b"rPh") => {
+                            (Some("spreadsheetml"), "t") => in_text = false,
+                            (Some("spreadsheetml"), "rPh") => {
                                 phonetic = phonetic.saturating_sub(1);
                             }
-                            (Some("spreadsheetml"), b"si") => {
+                            (Some("spreadsheetml"), "si") => {
                                 strings.push(std::mem::take(&mut current));
                             }
                             _ => {}
@@ -673,7 +682,7 @@ fn shared_strings(xml: &[u8], scopes: &mut Scopes) -> Result<Vec<String>, String
                     // its index rather than shift every later one.
                     Event::Empty(event)
                         if scopes.namespace(event.name().as_ref()) == Some("spreadsheetml")
-                            && event.local_name().as_ref() == b"si" =>
+                            && event.local_name().as_ref() == "si" =>
                     {
                         strings.push(std::mem::take(&mut current));
                     }
@@ -684,23 +693,21 @@ fn shared_strings(xml: &[u8], scopes: &mut Scopes) -> Result<Vec<String>, String
                     scopes.close();
                 }
             }
-            Err(error) => {
-                // A part cut inside a tag is a cut, not a malformed part: the strings read before
-                // it stand, and the cells that reach past it are counted as lost.
-                if xml_cut_short(&error) {
-                    break;
-                }
-                return Err(fault_text(&error));
-            }
+            Ok(None) => lost_chunk = true,
+            // A part cut inside a tag is a cut, not a malformed part: the strings read before
+            // it stand, and the cells that reach past it are counted as lost.
+            Err(error) if xml_cut_short(&error) => break,
+            Err(error) => return Err(fault_text(&error)),
         }
         buffer.clear();
     }
-    Ok(strings)
+    Ok((strings, lost_chunk))
 }
 
 /// The workbook's shared-string table: the strings it states, with a part cut short delivering the
 /// ones it reached and named with the part, and one that is not readable XML named with the fault the
-/// reader found. A missing table keeps the loss its cells already state.
+/// reader found. A chunk that is not valid UTF-8 is named with the part beside the strings around it.
+/// A missing table keeps the loss its cells already state.
 fn read_shared_strings<R: Read + Seek>(
     archive: &mut ZipArchive<R>,
     part: &str,
@@ -711,10 +718,8 @@ fn read_shared_strings<R: Read + Seek>(
     };
     let mut scopes = Scopes::new();
     match shared_strings(&xml, &mut scopes) {
-        Ok(strings) => {
-            if scopes.still_open() {
-                notes.push(crate::support::part_cut_note(part));
-            }
+        Ok((strings, lost_chunk)) => {
+            crate::support::note_ending(notes, part, scopes.still_open(), lost_chunk);
             crate::support::note_depth(notes, &scopes, part);
             strings
         }
@@ -744,13 +749,17 @@ struct Styles {
 /// [`PartFault::NotThePart`] when it carries anything but a stylesheet element — an error page parses
 /// as XML just as happily — or declares a format but no cell format to name it from, because a
 /// workbook whose formats were not read is not one to pass its cells off as unformatted. A part cut
-/// short answers the formats it reached, and its caller names the cut with the part.
+/// short answers the formats it reached, and its caller names the cut with the part; so does one
+/// holding a chunk that is not valid UTF-8, whose formats around it are read.
 #[expect(clippy::too_many_lines)] // one arm per stylesheet element, in a single streaming pass
-fn styles(xml: &[u8], scopes: &mut Scopes) -> Result<Styles, PartFault> {
+fn styles(xml: &[u8], scopes: &mut Scopes) -> Result<(Styles, bool), PartFault> {
     let mut part = Part::new(xml);
     let mut reader = Reader::from_reader(xml);
     let mut buffer = Vec::new();
     let mut num_fmts = HashMap::new();
+    // Whether a chunk of the part is not valid UTF-8 and was skipped: the formats around it are
+    // read, and the caller names the hole with the part.
+    let mut lost_chunk = false;
     // The base styles a cell format may inherit from, and the cell formats as the three things
     // each declares: its own `numFmtId`, the base style it names, whether it applies it.
     let mut base_xfs: Vec<Option<u32>> = Vec::new();
@@ -760,22 +769,22 @@ fn styles(xml: &[u8], scopes: &mut Scopes) -> Result<Styles, PartFault> {
     let mut declares_formats = false;
     let (mut in_cell_xfs, mut in_base_xfs) = (false, false);
     loop {
-        let event = match reader.read_event_into(&mut buffer) {
-            Ok(event) => event,
+        let event = match next_event(&mut reader, &mut buffer) {
+            Ok(Some(event)) => event,
+            Ok(None) => {
+                lost_chunk = true;
+                continue;
+            }
             // A part cut inside a tag is a cut: the formats it reached are delivered, as they are
             // for a part that ends at an element boundary.
-            Err(error) => {
-                if xml_cut_short(&error) {
-                    break;
-                }
-                return Err(PartFault::Malformed(fault_text(&error)));
-            }
+            Err(error) if xml_cut_short(&error) => break,
+            Err(error) => return Err(PartFault::Malformed(fault_text(&error))),
         };
         let closes = match scopes.note(&event) {
             Ok(closes) => closes,
             // A part nested past the bound is read down to it and named by the caller; a
-            // declaration that cannot be decoded leaves no name below it resolvable, so the walk
-            // stops there.
+            // declaration that cannot be unescaped leaves no name below it resolvable, so the
+            // walk stops there.
             Err(fault) => match crate::support::scope_fault(&fault) {
                 Some(reason) => return Err(PartFault::Malformed(reason)),
                 None => matches!(&event, Event::Empty(_)),
@@ -787,20 +796,20 @@ fn styles(xml: &[u8], scopes: &mut Scopes) -> Result<Styles, PartFault> {
                     scopes.namespace(event.name().as_ref()),
                     event.local_name().as_ref(),
                 ) {
-                    (Some("spreadsheetml"), b"styleSheet") => part.kind_seen(),
-                    (Some("spreadsheetml"), b"cellXfs") => {
+                    (Some("spreadsheetml"), "styleSheet") => part.kind_seen(),
+                    (Some("spreadsheetml"), "cellXfs") => {
                         in_cell_xfs = true;
                         declares_formats = true;
                     }
-                    (Some("spreadsheetml"), b"cellStyleXfs") => {
+                    (Some("spreadsheetml"), "cellStyleXfs") => {
                         in_base_xfs = true;
                         declares_formats = true;
                     }
-                    (Some("spreadsheetml"), b"numFmt") => {
+                    (Some("spreadsheetml"), "numFmt") => {
                         declares_formats = true;
                         add_num_fmt(scopes, &event, &mut num_fmts);
                     }
-                    (Some("spreadsheetml"), b"xf") if in_cell_xfs || in_base_xfs => {
+                    (Some("spreadsheetml"), "xf") if in_cell_xfs || in_base_xfs => {
                         collect_xf(scopes, &event, in_cell_xfs, &mut cell_xfs, &mut base_xfs);
                     }
                     _ => {}
@@ -811,15 +820,15 @@ fn styles(xml: &[u8], scopes: &mut Scopes) -> Result<Styles, PartFault> {
                     scopes.namespace(event.name().as_ref()),
                     event.local_name().as_ref(),
                 ) {
-                    (Some("spreadsheetml"), b"styleSheet") => part.kind_seen(),
-                    (Some("spreadsheetml"), b"cellXfs" | b"cellStyleXfs") => {
+                    (Some("spreadsheetml"), "styleSheet") => part.kind_seen(),
+                    (Some("spreadsheetml"), "cellXfs" | "cellStyleXfs") => {
                         declares_formats = true;
                     }
-                    (Some("spreadsheetml"), b"numFmt") => {
+                    (Some("spreadsheetml"), "numFmt") => {
                         declares_formats = true;
                         add_num_fmt(scopes, &event, &mut num_fmts);
                     }
-                    (Some("spreadsheetml"), b"xf") if in_cell_xfs || in_base_xfs => {
+                    (Some("spreadsheetml"), "xf") if in_cell_xfs || in_base_xfs => {
                         collect_xf(scopes, &event, in_cell_xfs, &mut cell_xfs, &mut base_xfs);
                     }
                     _ => {}
@@ -830,8 +839,8 @@ fn styles(xml: &[u8], scopes: &mut Scopes) -> Result<Styles, PartFault> {
                     scopes.namespace(event.name().as_ref()),
                     event.local_name().as_ref(),
                 ) {
-                    (Some("spreadsheetml"), b"cellXfs") => in_cell_xfs = false,
-                    (Some("spreadsheetml"), b"cellStyleXfs") => in_base_xfs = false,
+                    (Some("spreadsheetml"), "cellXfs") => in_cell_xfs = false,
+                    (Some("spreadsheetml"), "cellStyleXfs") => in_base_xfs = false,
                     _ => {}
                 }
             }
@@ -874,11 +883,14 @@ fn styles(xml: &[u8], scopes: &mut Scopes) -> Result<Styles, PartFault> {
             (own, _) => own,
         })
         .collect();
-    Ok(Styles {
-        num_fmts,
-        cell_xfs,
-        lost: false,
-    })
+    Ok((
+        Styles {
+            num_fmts,
+            cell_xfs,
+            lost: false,
+        },
+        lost_chunk,
+    ))
 }
 
 /// Record an `xf`: a cell format (`numFmtId`, the base style it inherits from and
@@ -959,7 +971,8 @@ fn styles_part(rels: &[Relationship]) -> String {
 ///
 /// A part that is present but not readable XML is named with its own name and the fault the reader
 /// found, rather than passed off as a workbook declaring no format; a missing part keeps the
-/// formats-lost note.
+/// formats-lost note, and a chunk that is not valid UTF-8 is named with the part beside the formats
+/// around it.
 fn read_styles<R: Read + Seek>(
     archive: &mut ZipArchive<R>,
     rels: &[Relationship],
@@ -979,11 +992,9 @@ fn read_styles<R: Read + Seek>(
         ..Styles::default()
     };
     match read {
-        Some(Ok(styles)) => {
+        Some(Ok((styles, lost_chunk))) => {
             // A part cut short delivers the formats it reached; the loss is named with the part.
-            if scopes.still_open() {
-                notes.push(crate::support::part_cut_note(&part));
-            }
+            crate::support::note_ending(notes, &part, scopes.still_open(), lost_chunk);
             crate::support::note_depth(notes, &scopes, &part);
             styles
         }
@@ -1019,10 +1030,9 @@ fn sheet_relationships<R: Read + Seek>(
         Ok(Declared {
             entries: Some(rels),
             cut,
+            lost_chunk,
         }) => {
-            if cut {
-                notes.push(crate::support::part_cut_note(&rels_part));
-            }
+            crate::support::note_ending(notes, &rels_part, cut, lost_chunk);
             rels
         }
         Ok(Declared { entries: None, .. }) => {
@@ -1079,11 +1089,9 @@ fn sheet_charts<R: Read + Seek>(
         };
         let drawing_rels =
             relationships_noted(archive, &rels_part_for(&drawing), notes).or_default();
-        let (named, cut) =
+        let (named, lines) =
             chart::chart_parts(&xml, &drawing_rels, part_directory(&drawing), &drawing);
-        if let Some(line) = cut {
-            notes.push(line);
-        }
+        notes.extend(lines);
         for chart in named {
             if !charts.contains(&chart) {
                 charts.push(chart);
@@ -1095,20 +1103,26 @@ fn sheet_charts<R: Read + Seek>(
 
 /// The workbook's person names, from the part its `/person` relationship names: a `personId`
 /// the part does not hold — absent, unreadable, or no relationship list at all — leaves that
-/// thread's author unresolved, which its sheet says.
+/// thread's author unresolved, which its sheet says. A part holding a chunk that is not valid UTF-8
+/// is read around it, and the part is named with the hole.
 fn read_persons<R: Read + Seek>(
     archive: &mut ZipArchive<R>,
     rels: &[Relationship],
+    notes: &mut Vec<String>,
 ) -> HashMap<String, String> {
     let Some(part) = related_part(rels, "/person", "xl/") else {
         return HashMap::new();
     };
-    read_zip_entry(archive, &part)
-        .bytes()
-        .and_then(|xml| scan_names(&xml, &[b"person"], person_entry))
-        .unwrap_or_default()
-        .into_iter()
-        .collect()
+    let Some(xml) = read_zip_entry(archive, &part).bytes() else {
+        return HashMap::new();
+    };
+    let Some((persons, lost_chunk)) = scan_names(&xml, &["person"], person_entry) else {
+        return HashMap::new();
+    };
+    if lost_chunk {
+        notes.push(crate::support::part_lost_chunk_note(&part));
+    }
+    persons.into_iter().collect()
 }
 
 /// One `<person id displayName/>` entry, or `None` when either attribute is absent. The display name
@@ -1184,16 +1198,26 @@ impl Comment {
     }
 }
 
-/// What a comments part's walk answered: the entries it reached, and whether its bytes stopped
-/// before the part did — a cut part delivers what it states, and the caller names the cut with it.
+/// What a comments part's walk answered: the entries it reached, whether its bytes stopped before
+/// the part did — a cut part delivers what it states, and the caller names the cut with it — and
+/// whether a chunk of it is not valid UTF-8, which the caller names with the part too.
 struct Comments {
     entries: Vec<Comment>,
     cut: bool,
+    lost_chunk: bool,
 }
 
 /// The comments in a legacy `xl/comments<N>.xml` part: its `commentList` entries, each with the
 /// name its `authorId` indexes into the part's `authors`. The text is the nested character data
 /// of `<text>`, so a plain string, a `<t>` run and a rich `<r>` all read the same.
+///
+/// A chunk that is not valid UTF-8 costs the entries it holds and no others: the walk goes on past
+/// it, and the answer says the part was holed.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one walk of a comments part, whose state is the authors, the entry and the text open \
+              and the part's own scopes"
+)]
 fn legacy_comments(xml: &[u8]) -> Option<Comments> {
     let mut part = Part::new(xml);
     let mut reader = Reader::from_reader(xml);
@@ -1205,50 +1229,54 @@ fn legacy_comments(xml: &[u8]) -> Option<Comments> {
     let mut text = String::new();
     let mut in_text = false;
     let mut comments = Vec::new();
+    let mut lost_chunk = false;
     // This walk matches its entries by local name alone (the module doc's exception), so its
     // attributes are the unprefixed ones the format writes; a fresh scope resolves a bare name
     // to exactly those. The scope stack still follows every element, so it answers whether the
     // part stopped short.
     let mut scopes = Scopes::new();
     loop {
-        let Ok(event) = reader.read_event_into(&mut buffer) else {
-            return None;
+        let event = match next_event(&mut reader, &mut buffer) {
+            Ok(Some(event)) => event,
+            Ok(None) => {
+                lost_chunk = true;
+                continue;
+            }
+            Err(_) => return None,
         };
         let Ok(closes) = scopes.note(&event) else {
             return None;
         };
         match event {
             Event::Start(event) => match event.local_name().as_ref() {
-                b"comments" => part.kind_seen(),
-                b"author" => {
+                "comments" => part.kind_seen(),
+                "author" => {
                     in_author = true;
                     author_text.clear();
                 }
-                b"comment" => {
+                "comment" => {
                     current = Some((
                         attr(&scopes, &event, "ref").unwrap_or_default(),
                         attr(&scopes, &event, "authorId"),
                     ));
                     text.clear();
                 }
-                b"text" if current.is_some() => in_text = true,
+                "text" if current.is_some() => in_text = true,
                 _ => {}
             },
-            Event::Empty(event) if event.local_name().as_ref() == b"comments" => {
+            Event::Empty(event) if event.local_name().as_ref() == "comments" => {
                 part.kind_seen();
             }
-            Event::Empty(event) if event.local_name().as_ref() == b"author" => {
+            Event::Empty(event) if event.local_name().as_ref() == "author" => {
                 // An empty author still occupies its index, so the entries after
                 // it keep their `authorId`.
                 authors.push(String::new());
             }
             Event::Text(event) => {
                 if in_author {
-                    if let Ok(chunk) = event.xml10_content() {
-                        author_text.push_str(&chunk);
-                    }
-                } else if in_text && let Ok(chunk) = event.xml10_content() {
-                    text.push_str(&chunk);
+                    author_text.push_str(&event.xml10_content());
+                } else if in_text {
+                    text.push_str(&event.xml10_content());
                 }
             }
             Event::GeneralRef(event) => {
@@ -1259,14 +1287,14 @@ fn legacy_comments(xml: &[u8]) -> Option<Comments> {
                 }
             }
             Event::End(event) => match event.local_name().as_ref() {
-                b"author" => {
+                "author" => {
                     in_author = false;
                     // Kept as the part states it: [`Comment::new`] undoes the escape and folds the
                     // name to the one line the comment's line carries.
                     authors.push(std::mem::take(&mut author_text));
                 }
-                b"text" => in_text = false,
-                b"comment" => {
+                "text" => in_text = false,
+                "comment" => {
                     if let Some((reference, author_id)) = current.take() {
                         // An `authorId` the authors list does not hold names an
                         // author that is in the file but not in this answer.
@@ -1301,12 +1329,15 @@ fn legacy_comments(xml: &[u8]) -> Option<Comments> {
     }
     Some(Comments {
         entries: comments,
-        cut: scopes.still_open(),
+        cut: crate::support::cut_short(false, &scopes, lost_chunk),
+        lost_chunk,
     })
 }
 
 /// The comments in a modern `xl/threadedComments/threadedComment<N>.xml` part, each with the
 /// name its `personId` maps to — [`Author::Lost`] when the person names do not hold it.
+///
+/// A chunk that is not valid UTF-8 costs the entries it holds and no others, as in the legacy walk.
 fn threaded_comments(xml: &[u8], persons: &HashMap<String, String>) -> Option<Comments> {
     let mut part = Part::new(xml);
     let mut reader = Reader::from_reader(xml);
@@ -1315,20 +1346,26 @@ fn threaded_comments(xml: &[u8], persons: &HashMap<String, String>) -> Option<Co
     let mut text = String::new();
     let mut in_text = false;
     let mut comments = Vec::new();
+    let mut lost_chunk = false;
     // As in the legacy walk: entries by local name alone, attributes the unprefixed ones, with
     // the scope stack still following every element so it answers whether the part stopped short.
     let mut scopes = Scopes::new();
     loop {
-        let Ok(event) = reader.read_event_into(&mut buffer) else {
-            return None;
+        let event = match next_event(&mut reader, &mut buffer) {
+            Ok(Some(event)) => event,
+            Ok(None) => {
+                lost_chunk = true;
+                continue;
+            }
+            Err(_) => return None,
         };
         let Ok(closes) = scopes.note(&event) else {
             return None;
         };
         match event {
             Event::Start(event) => match event.local_name().as_ref() {
-                b"ThreadedComments" => part.kind_seen(),
-                b"threadedComment" => {
+                "ThreadedComments" => part.kind_seen(),
+                "threadedComment" => {
                     let author = match attr(&scopes, &event, "personId") {
                         Some(id) => persons
                             .get(&id)
@@ -1339,21 +1376,19 @@ fn threaded_comments(xml: &[u8], persons: &HashMap<String, String>) -> Option<Co
                     current = Some((attr(&scopes, &event, "ref").unwrap_or_default(), author));
                     text.clear();
                 }
-                b"text" if current.is_some() => in_text = true,
+                "text" if current.is_some() => in_text = true,
                 _ => {}
             },
-            Event::Empty(event) if event.local_name().as_ref() == b"ThreadedComments" => {
+            Event::Empty(event) if event.local_name().as_ref() == "ThreadedComments" => {
                 part.kind_seen();
             }
             Event::Text(event) if in_text => {
-                if let Ok(chunk) = event.xml10_content() {
-                    text.push_str(&chunk);
-                }
+                text.push_str(&event.xml10_content());
             }
             Event::GeneralRef(event) if in_text => append_entity(&mut text, &event),
             Event::End(event) => match event.local_name().as_ref() {
-                b"text" => in_text = false,
-                b"threadedComment" => {
+                "text" => in_text = false,
+                "threadedComment" => {
                     if let Some((reference, author)) = current.take()
                         && let Some(comment) = Comment::new(reference, author, &text)
                     {
@@ -1377,12 +1412,14 @@ fn threaded_comments(xml: &[u8], persons: &HashMap<String, String>) -> Option<Co
     }
     Some(Comments {
         entries: comments,
-        cut: scopes.still_open(),
+        cut: crate::support::cut_short(false, &scopes, lost_chunk),
+        lost_chunk,
     })
 }
 
 /// The sheet's cell comments: its threaded comments and its legacy ones, a thread replacing
-/// the legacy stub of its own discussion. Each unreadable part gets a note of its own.
+/// the legacy stub of its own discussion. Each unreadable part gets a note of its own, and one cut
+/// short or holding a chunk that is not valid UTF-8 is named with its own name.
 fn cell_comments<R: Read + Seek>(
     archive: &mut ZipArchive<R>,
     rels: &[Relationship],
@@ -1399,10 +1436,12 @@ fn cell_comments<R: Read + Seek>(
             .bytes()
             .and_then(|xml| legacy_comments(&xml))
         {
-            Some(Comments { entries, cut }) => {
-                if cut {
-                    notes.push(crate::support::part_cut_note(&part));
-                }
+            Some(Comments {
+                entries,
+                cut,
+                lost_chunk,
+            }) => {
+                crate::support::note_ending(notes, &part, cut, lost_chunk);
                 for comment in entries {
                     by_cell
                         .entry(comment.reference.clone())
@@ -1419,10 +1458,12 @@ fn cell_comments<R: Read + Seek>(
             .bytes()
             .and_then(|xml| threaded_comments(&xml, persons))
         {
-            Some(Comments { entries, cut }) => {
-                if cut {
-                    notes.push(crate::support::part_cut_note(&part));
-                }
+            Some(Comments {
+                entries,
+                cut,
+                lost_chunk,
+            }) => {
+                crate::support::note_ending(notes, &part, cut, lost_chunk);
                 let mut threaded: BTreeMap<String, Vec<Comment>> = BTreeMap::new();
                 for comment in entries {
                     threaded
@@ -1568,6 +1609,9 @@ struct SheetRead {
     /// The part stops before its own end: what it states is delivered, and the caller
     /// names the cut with the part.
     cut: bool,
+    /// A chunk of the part is not valid UTF-8 and was skipped: what it states around it is
+    /// delivered, and the caller names the hole with the part.
+    lost_chunk: bool,
 }
 
 /// The lines of one worksheet: hidden-geometry annotations first, then one line per valued
@@ -1588,6 +1632,7 @@ fn sheet_rows(
     let mut reader = Reader::from_reader(xml);
     let mut buffer = Vec::new();
     let mut stopped = false;
+    let mut lost_chunk = false;
     let mut cells: Vec<CellLine> = Vec::new();
     let mut lost = 0usize;
     let mut row_number = 0u32;
@@ -1610,25 +1655,27 @@ fn sheet_rows(
     let (mut lost_links, mut lost_merges, mut lost_columns, mut partial_columns) =
         (0usize, 0usize, 0usize, 0usize);
     loop {
-        let event = match reader.read_event_into(&mut buffer) {
-            Ok(event) => event,
+        let event = match next_event(&mut reader, &mut buffer) {
+            Ok(Some(event)) => event,
+            Ok(None) => {
+                lost_chunk = true;
+                continue;
+            }
             // A part cut inside a tag is a cut: the rows it reached are delivered, as they are for
             // a part that ends at an element boundary.
-            Err(error) => {
-                if xml_cut_short(&error) {
-                    stopped = true;
-                    break;
-                }
-                return Err(PartFault::Malformed(fault_text(&error)));
+            Err(error) if xml_cut_short(&error) => {
+                stopped = true;
+                break;
             }
+            Err(error) => return Err(PartFault::Malformed(fault_text(&error))),
         };
         // The scopes open before the name is resolved: an element's own declarations apply to its
         // own name as well as to everything below it, which is what `Scopes::note` does.
         let closes = match scopes.note(&event) {
             Ok(closes) => closes,
             // A part nested past the bound is read down to it and named by the caller; a
-            // declaration that cannot be decoded leaves no name below it resolvable, so the walk
-            // stops there.
+            // declaration that cannot be unescaped leaves no name below it resolvable, so the
+            // walk stops there.
             Err(fault) => match crate::support::scope_fault(&fault) {
                 Some(reason) => return Err(PartFault::Malformed(reason)),
                 None => matches!(&event, Event::Empty(_)),
@@ -1641,11 +1688,11 @@ fn sheet_rows(
             ) {
                 (
                     Some("spreadsheetml"),
-                    b"worksheet" | b"chartsheet" | b"dialogsheet" | b"macrosheet",
+                    "worksheet" | "chartsheet" | "dialogsheet" | "macrosheet",
                 ) => {
                     part.kind_seen();
                 }
-                (Some("spreadsheetml"), b"row") => {
+                (Some("spreadsheetml"), "row") => {
                     row_number = next_row_number(scopes, &event, row_number);
                     row_style = row_default_style(scopes, &event);
                     next_column = 0;
@@ -1656,8 +1703,8 @@ fn sheet_rows(
                         hidden_rows.insert(row_number);
                     }
                 }
-                (Some("spreadsheetml"), b"cols") => in_cols = true,
-                (Some("spreadsheetml"), b"col") if in_cols => {
+                (Some("spreadsheetml"), "cols") => in_cols = true,
+                (Some("spreadsheetml"), "col") if in_cols => {
                     collect_columns(
                         scopes,
                         &event,
@@ -1666,17 +1713,17 @@ fn sheet_rows(
                         &mut partial_columns,
                     );
                 }
-                (Some("spreadsheetml"), b"mergeCells") => in_merges = true,
-                (Some("spreadsheetml"), b"mergeCell") if in_merges => {
+                (Some("spreadsheetml"), "mergeCells") => in_merges = true,
+                (Some("spreadsheetml"), "mergeCell") if in_merges => {
                     collect_merge(scopes, &event, &mut merges, &mut lost_merges);
                 }
                 // `<hyperlinks>` follows `<sheetData>`: collected here, applied after render.
-                (Some("spreadsheetml"), b"hyperlinks") => in_hyperlinks = true,
-                (Some("spreadsheetml"), b"hyperlink") if in_hyperlinks => {
+                (Some("spreadsheetml"), "hyperlinks") => in_hyperlinks = true,
+                (Some("spreadsheetml"), "hyperlink") if in_hyperlinks => {
                     collect_link(scopes, &event, link_targets, &mut links, &mut lost_links);
                 }
                 // `<cols>` precedes `<sheetData>`: the ranges are settled when a cell asks.
-                (Some("spreadsheetml"), b"c") => {
+                (Some("spreadsheetml"), "c") => {
                     let columns = columns.get_or_insert_with(|| {
                         settled_columns = Some(column_ranges.len());
                         resolve_columns(&column_ranges)
@@ -1690,10 +1737,10 @@ fn sheet_rows(
                         &mut next_column,
                     ));
                 }
-                (Some("spreadsheetml"), b"v") => in_value = true,
-                (Some("spreadsheetml"), b"t") => in_text = true,
-                (Some("spreadsheetml"), b"rPh") => phonetic += 1,
-                (Some("spreadsheetml"), b"f") => {
+                (Some("spreadsheetml"), "v") => in_value = true,
+                (Some("spreadsheetml"), "t") => in_text = true,
+                (Some("spreadsheetml"), "rPh") => phonetic += 1,
+                (Some("spreadsheetml"), "f") => {
                     in_formula = true;
                     if let Some(cell) = &mut cell {
                         cell.start_formula(scopes, &event);
@@ -1707,12 +1754,12 @@ fn sheet_rows(
             ) {
                 (
                     Some("spreadsheetml"),
-                    b"worksheet" | b"chartsheet" | b"dialogsheet" | b"macrosheet",
+                    "worksheet" | "chartsheet" | "dialogsheet" | "macrosheet",
                 ) => {
                     part.kind_seen();
                 }
                 // A row with no cells still hides, so it counts like any other.
-                (Some("spreadsheetml"), b"row") => {
+                (Some("spreadsheetml"), "row") => {
                     row_number = next_row_number(scopes, &event, row_number);
                     row_style = row_default_style(scopes, &event);
                     if attr(scopes, &event, "hidden")
@@ -1722,7 +1769,7 @@ fn sheet_rows(
                         hidden_rows.insert(row_number);
                     }
                 }
-                (Some("spreadsheetml"), b"col") if in_cols => {
+                (Some("spreadsheetml"), "col") if in_cols => {
                     collect_columns(
                         scopes,
                         &event,
@@ -1731,18 +1778,18 @@ fn sheet_rows(
                         &mut partial_columns,
                     );
                 }
-                (Some("spreadsheetml"), b"mergeCell") if in_merges => {
+                (Some("spreadsheetml"), "mergeCell") if in_merges => {
                     collect_merge(scopes, &event, &mut merges, &mut lost_merges);
                 }
-                (Some("spreadsheetml"), b"hyperlink") if in_hyperlinks => {
+                (Some("spreadsheetml"), "hyperlink") if in_hyperlinks => {
                     collect_link(scopes, &event, link_targets, &mut links, &mut lost_links);
                 }
                 // A valueless cell still occupies its column, so the counter
                 // advances even though there is nothing to emit for it.
-                (Some("spreadsheetml"), b"c") => {
+                (Some("spreadsheetml"), "c") => {
                     let _ = cell_reference(scopes, &event, row_number, &mut next_column);
                 }
-                (Some("spreadsheetml"), b"f") => {
+                (Some("spreadsheetml"), "f") => {
                     if let Some(cell) = &mut cell {
                         cell.resolve_shared_formula(scopes, &event, &shared_formulas);
                     }
@@ -1750,9 +1797,8 @@ fn sheet_rows(
                 _ => {}
             },
             Event::Text(event) => {
-                if let Some(cell) = &mut cell
-                    && let Ok(chunk) = event.xml10_content()
-                {
+                if let Some(cell) = &mut cell {
+                    let chunk = event.xml10_content();
                     if in_formula {
                         cell.formula.push_str(&chunk);
                     } else if (in_value || in_text) && phonetic == 0 {
@@ -1774,19 +1820,19 @@ fn sheet_rows(
                     scopes.namespace(event.name().as_ref()),
                     event.local_name().as_ref(),
                 ) {
-                    (Some("spreadsheetml"), b"cols") => in_cols = false,
-                    (Some("spreadsheetml"), b"mergeCells") => in_merges = false,
-                    (Some("spreadsheetml"), b"hyperlinks") => in_hyperlinks = false,
-                    (Some("spreadsheetml"), b"v") => in_value = false,
-                    (Some("spreadsheetml"), b"t") => in_text = false,
-                    (Some("spreadsheetml"), b"rPh") => phonetic = phonetic.saturating_sub(1),
-                    (Some("spreadsheetml"), b"f") => {
+                    (Some("spreadsheetml"), "cols") => in_cols = false,
+                    (Some("spreadsheetml"), "mergeCells") => in_merges = false,
+                    (Some("spreadsheetml"), "hyperlinks") => in_hyperlinks = false,
+                    (Some("spreadsheetml"), "v") => in_value = false,
+                    (Some("spreadsheetml"), "t") => in_text = false,
+                    (Some("spreadsheetml"), "rPh") => phonetic = phonetic.saturating_sub(1),
+                    (Some("spreadsheetml"), "f") => {
                         in_formula = false;
                         if let Some(cell) = &mut cell {
                             cell.end_formula(&mut shared_formulas);
                         }
                     }
-                    (Some("spreadsheetml"), b"c") => {
+                    (Some("spreadsheetml"), "c") => {
                         if let Some(mut cell) = cell.take() {
                             let line = cell.line(book, computed);
                             if cell.shared_lost {
@@ -1812,7 +1858,7 @@ fn sheet_rows(
     // part cut short states the rows it reached, and the caller names the cut with the part. One cut
     // before its `<worksheet>` element states no row at all: it answers `None`, so the caller names
     // the cut rather than a sheet that held nothing.
-    let cut = crate::support::cut_short(stopped, scopes);
+    let cut = crate::support::cut_short(stopped, scopes, lost_chunk);
     if !part.is_the_part() {
         return if cut {
             Ok(None)
@@ -1837,6 +1883,7 @@ fn sheet_rows(
         partial_columns,
         dropped_marks,
         cut,
+        lost_chunk,
     }))
 }
 
@@ -2961,11 +3008,12 @@ mod tests {
     /// so it must not join the string a `t="s"` cell shows.
     #[test]
     fn xlsx_leaves_a_phonetic_run_out_of_the_string() {
-        let strings = shared_strings(
+        let (strings, lost_chunk) = shared_strings(
             br#"<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><si><t>&#26481;&#20140;</t><rPh sb="0" eb="2"><t>&#12392;&#12358;&#12365;&#12359;&#12358;</t></rPh></si><si><rPh><t>kana</t></rPh><t>plain</t></si></sst>"#,
             &mut Scopes::new(),
         )
         .expect("a readable part");
+        assert!(!lost_chunk);
         assert_eq!(strings, ["東京", "plain"]);
     }
 
@@ -4981,6 +5029,60 @@ two</t></is></c><c r="C1" t="inlineStr"><is><t>cr&#13;&#10;lf</t></is></c><c r="
         assert_eq!(
             notes,
             ["the random functions used a seed derived from the shape of the document's formulas"]
+        );
+    }
+
+    /// A comments part holding one chunk that is not valid UTF-8 costs the comment it sits in and no
+    /// other: the walk goes on past the hole, and the answer says the part was holed rather than cut.
+    #[test]
+    fn xlsx_reads_a_comments_part_around_a_chunk_that_is_not_valid_utf8() {
+        let comments = legacy_comments(
+            b"<comments><authors><author>Ann</author></authors><commentList>\
+              <comment ref=\"A1\" authorId=\"0\"><text><t>Kept</t></text></comment>\
+              <comment ref=\"A2\" authorId=\"0\"><text><t>bad \xff</t></text></comment>\
+              <comment ref=\"A3\" authorId=\"0\"><text><t>words</t></text></comment>\
+              </commentList></comments>",
+        )
+        .expect("a comments part");
+        assert!(comments.lost_chunk, "the part names its hole");
+        assert!(!comments.cut, "a hole is not a cut");
+        let shown: Vec<(&str, &str)> = comments
+            .entries
+            .iter()
+            .map(|comment| (comment.reference.as_str(), comment.text.as_str()))
+            .collect();
+        assert_eq!(
+            shown,
+            [("A1", "Kept"), ("A3", "words")],
+            "the comments around the hole"
+        );
+    }
+
+    /// A person list holding one chunk that is not valid UTF-8 still resolves the names around it,
+    /// and the part is named with the hole rather than every author of the workbook left unresolved
+    /// in silence.
+    #[test]
+    fn xlsx_reads_a_person_list_around_a_chunk_that_is_not_valid_utf8() {
+        let bytes = zip_fixture(&[(
+            "xl/persons/person.xml",
+            b"<personList><person id=\"1\" displayName=\"Ann\"/><person id=\"2\" displayName=\"bad \xff\"/></personList>"
+                as &[u8],
+        )]);
+        let mut archive = ZipArchive::new(std::io::Cursor::new(bytes)).expect("a package");
+        let rels = [Relationship {
+            id: "rId1".to_owned(),
+            kind: "http://schemas.openxmlformats.org/officeDocument/2017/10/relationships/person"
+                .to_owned(),
+            target: "persons/person.xml".to_owned(),
+        }];
+        let mut notes = Vec::new();
+        let persons = read_persons(&mut archive, &rels, &mut notes);
+        assert_eq!(persons.get("1").map(String::as_str), Some("Ann"));
+        assert!(
+            notes.contains(&crate::support::part_lost_chunk_note(
+                "xl/persons/person.xml"
+            )),
+            "the part names its hole: {notes:?}"
         );
     }
 }

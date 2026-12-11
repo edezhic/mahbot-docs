@@ -571,6 +571,14 @@ impl Editor {
         self.source.clone()
     }
 
+    /// A part's bytes without charging the walk over them: what [`Editor::peek`] reads, for the one
+    /// caller that scans a part as the package holds it rather than as text.
+    #[must_use]
+    pub(crate) fn peek_bytes(&self, part: &str) -> Option<&[u8]> {
+        let (_, bytes) = self.parts.iter().find(|(name, _)| name == part)?;
+        Some(bytes)
+    }
+
     /// A part's text without charging the walk over it. The reference's presentation arms read the
     /// slide, notes and presentation parts off the archive this way — their work is not charged — so
     /// the budget is short of the work they do, exactly as the reference's is. A part an edit
@@ -578,8 +586,8 @@ impl Editor {
     /// addressing helper looks at.
     #[must_use]
     pub(crate) fn peek(&self, part: &str) -> Option<String> {
-        let (_, bytes) = self.parts.iter().find(|(name, _)| name == part)?;
-        Some(String::from_utf8_lossy(bytes).into_owned())
+        self.peek_bytes(part)
+            .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
     }
 
     /// Refuse a package that states no `[Content_Types].xml`, which is the only part that can

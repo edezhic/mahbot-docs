@@ -1922,6 +1922,13 @@
         "rendering"
       ]
     },
+    "part_lost_chunk": {
+      "text": "the part {name} holds a chunk that is not valid UTF-8, so what it states around it is delivered without it",
+      "printed_by": [
+        "reading",
+        "rendering"
+      ]
+    },
     "reason_could_not_be_parsed": {
       "text": "could not be parsed",
       "printed_by": [

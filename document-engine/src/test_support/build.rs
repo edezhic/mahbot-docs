@@ -688,10 +688,10 @@ fn docx_package_around(
     docx_package_of(&document, rels, content_types, parts)
 }
 
-/// A Word package around the exact `word/document.xml` text, for the documents whose own markup is
-/// not a body this builder can wrap.
+/// A Word package around the exact `word/document.xml` bytes, for the documents whose own markup is
+/// not a body this builder can wrap — including one whose bytes are not valid UTF-8.
 fn docx_package_of(
-    document: &str,
+    document: impl AsRef<[u8]>,
     rels: &str,
     content_types: &str,
     parts: &[(&str, &[u8])],
@@ -708,7 +708,7 @@ fn docx_package_of(
             content_types.as_bytes().to_vec(),
         ),
         ("_rels/.rels".to_owned(), root_rels.as_bytes().to_vec()),
-        ("word/document.xml".to_owned(), document.as_bytes().to_vec()),
+        ("word/document.xml".to_owned(), document.as_ref().to_vec()),
         (
             "word/_rels/document.xml.rels".to_owned(),
             rels.as_bytes().to_vec(),
@@ -2048,7 +2048,7 @@ fn xlsx_without_part(missing: &str) -> Vec<u8> {
     let mut parts: Vec<(String, Vec<u8>)> = Vec::new();
     for index in 0..archive.len() {
         let mut entry = archive.by_index(index).expect("a part");
-        let name = entry.name().to_string();
+        let name = entry.name().expect("a part's name").into_owned();
         if name == missing {
             continue;
         }
@@ -13182,6 +13182,51 @@ pub fn pptx_malformed_slide() -> Vec<u8> {
     pptx_package_of(Some(&types), parts)
 }
 
+/// A deck whose one slide part holds, inside a `<a:t>` of its own, one byte that is not valid UTF-8
+/// between two readable words: a text chunk runs to the next tag, so the byte stands in a run of its
+/// own with the words in theirs, and the reading delivers the words around the hole and names the
+/// hole with the part.
+#[must_use]
+pub fn pptx_undecodable_run() -> Vec<u8> {
+    let presentation = pptx_presentation_of(r#"<p:sldId id="256" r:id="rId3"/>"#, None, PPTX_SIZES);
+    let presentation_rels = pptx_presentation_rels_of(&["slides/slide1.xml"], false);
+    let types = pptx_deck_types(
+        PPTX_PRESENTATION_TYPE,
+        PPTX_SLIDE_TYPE,
+        &["ppt/slides/slide1.xml"],
+        true,
+        false,
+        &[],
+    );
+    let mut parts = pptx_shell_parts(true);
+    parts.push(("ppt/presentation.xml".to_owned(), presentation.into_bytes()));
+    parts.push((
+        "ppt/_rels/presentation.xml.rels".to_owned(),
+        presentation_rels.into_bytes(),
+    ));
+    let mut slide = format!(
+        "{DECLARATION}<p:sld {PPTX_NAMESPACES}><p:cSld><p:spTree>{PPTX_EMPTY_TREE}\
+         <p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"Body\"/><p:cNvSpPr><a:spLocks noGrp=\"1\"/></p:cNvSpPr>\
+         <p:nvPr><p:ph type=\"body\" idx=\"1\"/></p:nvPr></p:nvSpPr><p:spPr/>\
+         <p:txBody><a:bodyPr/><a:lstStyle/><a:p>\
+         <a:r><a:rPr lang=\"en-US\"/><a:t xml:space=\"preserve\">Kept </a:t></a:r>\
+         <a:r><a:rPr lang=\"en-US\"/><a:t>"
+    )
+    .into_bytes();
+    slide.push(0xFF);
+    slide.extend_from_slice(
+        b"</a:t></a:r><a:r><a:rPr lang=\"en-US\"/><a:t xml:space=\"preserve\"> words</a:t></a:r>\
+          </a:p></p:txBody></p:sp></p:spTree></p:cSld>\
+          <p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>",
+    );
+    parts.push(("ppt/slides/slide1.xml".to_owned(), slide));
+    parts.push((
+        pptx_rels_part("ppt/slides/slide1.xml"),
+        pptx_slide_rels_with(false, "").into_bytes(),
+    ));
+    pptx_package_of(Some(&types), parts)
+}
+
 /// A one-page PDF whose only page has no area: the text is too short to keep, and the page cannot
 /// be rendered, so it is reported as one the reading could not deliver.
 #[must_use]
@@ -13941,7 +13986,10 @@ fn map_parts(archive_bytes: Vec<u8>, mut map: impl FnMut(&str, Vec<u8>) -> Vec<u
         let mut entry = archive
             .by_index(index)
             .expect("an entry the archive states");
-        let name = entry.name().to_owned();
+        let name = entry
+            .name()
+            .expect("an entry the archive names")
+            .into_owned();
         let mut bytes = Vec::new();
         entry
             .read_to_end(&mut bytes)
@@ -14176,13 +14224,35 @@ pub fn docx_malformed_part() -> Vec<u8> {
     )
 }
 
-/// A package whose body part declares a namespace with a value the reader cannot decode: an entity
-/// reference XML does not define, which leaves the part's scope unknown, so no name below it can be
-/// resolved and the part is named rather than read as one holding nothing.
+/// A package whose body part declares a namespace with a value the reader cannot unescape: an
+/// entity reference XML does not define, which leaves the part's scope unknown, so no name below it
+/// can be resolved and the part is named rather than read as one holding nothing.
 #[must_use]
 pub fn docx_undeclared_entity_in_declaration() -> Vec<u8> {
     let document = format!(
         "{DECLARATION}<w:document xmlns:w=\"{PREFIX_WORD_NS}\" xmlns:x=\"&undefined;\"><w:body><w:p><w:r><w:t>Unresolved</w:t></w:r></w:p></w:body></w:document>"
+    );
+    docx_package_of(
+        &document,
+        &docx_rels(&[]),
+        &docx_content_types(&[], &[]),
+        &[],
+    )
+}
+
+/// A package whose body part holds one byte that is not valid UTF-8 between two readable words: the
+/// reader consumes a text chunk before it decodes it, so the walk skips the chunk the byte is in and
+/// goes on with what the part states around it. The byte stands in a `<w:t>` of its own, because a
+/// text chunk runs to the next tag: one sharing an element with a word would cost that word too.
+#[must_use]
+pub fn docx_undecodable_run() -> Vec<u8> {
+    let mut document = format!(
+        "{DECLARATION}<w:document xmlns:w=\"{PREFIX_WORD_NS}\"><w:body><w:p><w:r><w:t xml:space=\"preserve\">Kept </w:t><w:t>"
+    )
+    .into_bytes();
+    document.push(0xFF);
+    document.extend_from_slice(
+        b"</w:t><w:t xml:space=\"preserve\"> words</w:t></w:r></w:p></w:body></w:document>",
     );
     docx_package_of(
         &document,
@@ -15511,7 +15581,7 @@ pub fn docx_fill_two_main_sections() -> Vec<u8> {
         format!("{DECLARATION}<w:document {DOCX_NAMESPACES}><w:body>{body}</w:body></w:document>")
     };
     docx_package_of(
-        &part("continuous", "Body A"),
+        part("continuous", "Body A"),
         &docx_rels(&[]),
         &docx_content_types(&[], &[("/word/document2.xml", DOCX_MAIN_TYPE)]),
         &[("word/document2.xml", part("nextPage", "Body B").as_bytes())],

@@ -263,8 +263,15 @@ pub(crate) fn render(
         }
     }
     // An auxiliary part refused for reaching one of its bounds is named, not passed off as absent —
-    // each one, as the reading half names each.
-    laid.unshown.extend(package.refused_lines());
+    // each one, as the reading half names each. A slide the loop above named where it stood is
+    // already stated, so it is not named a second time here.
+    let named: BTreeSet<String> = laid.unshown.iter().cloned().collect();
+    laid.unshown.extend(
+        package
+            .refused_lines()
+            .into_iter()
+            .filter(|line| !named.contains(line)),
+    );
     // The media, diagram, chart and embedded-object parts the package holds and no page draws are
     // counted from the parts themselves, as a reading of the same package counts them; an object's
     // preview image is the object, not a drawing of its own, where the census counts the object's
@@ -577,7 +584,7 @@ impl Placeholder {
 fn layout_masters(package: &Package<'_>) -> (BTreeMap<String, String>, Vec<String>) {
     let mut source = PackageSource {
         package,
-        texts: BTreeMap::new(),
+        parts: BTreeMap::new(),
         reported: Vec::new(),
     };
     let listing = crate::deck::layouts(&mut source)
@@ -587,22 +594,23 @@ fn layout_masters(package: &Package<'_>) -> (BTreeMap<String, String>, Vec<Strin
     (listing, source.reported)
 }
 
-/// The renderer's view of a package for [`crate::deck::layouts`]: the part's text, borrowed from the
-/// package's own bytes where they are valid UTF-8 and kept for the traversal's later lookups.
+/// The renderer's view of a package for [`crate::deck::layouts`]: the part's bytes, borrowed from the
+/// package and kept for the traversal's later lookups.
 struct PackageSource<'a, 'b> {
     package: &'a Package<'b>,
-    texts: BTreeMap<String, std::borrow::Cow<'a, str>>,
+    parts: BTreeMap<String, &'b [u8]>,
     /// The lines naming the parts the traversal could not read whole.
     reported: Vec<String>,
 }
 
 impl crate::deck::Parts for PackageSource<'_, '_> {
-    fn part(&mut self, name: &str) -> Option<std::borrow::Cow<'_, str>> {
-        if !self.texts.contains_key(name) {
-            let text = String::from_utf8_lossy(self.package.part(name)?);
-            self.texts.insert(name.to_string(), text);
+    fn part(&mut self, name: &str) -> Option<std::borrow::Cow<'_, [u8]>> {
+        if let Some(bytes) = self.parts.get(name) {
+            return Some(std::borrow::Cow::Borrowed(bytes));
         }
-        self.texts.get(name).cloned()
+        let bytes = self.package.part(name)?;
+        self.parts.insert(name.to_string(), bytes);
+        Some(std::borrow::Cow::Borrowed(bytes))
     }
 
     fn holds(&mut self, name: &str) -> bool {

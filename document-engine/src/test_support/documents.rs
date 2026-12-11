@@ -2113,16 +2113,29 @@ pub const DOCX_BODY_UNCLOSED: Document = Document {
     build: build::docx_body_unclosed,
 };
 
-/// A package whose body part declares a namespace it cannot decode.
+/// A package whose body part declares a namespace it cannot resolve.
 pub const DOCX_UNDECODABLE_DECLARATION: Document = Document {
     name: "undecodable-declaration.docx",
     build: build::docx_undeclared_entity_in_declaration,
+};
+
+/// A package whose body part holds one byte that is not valid UTF-8 between two readable words: the
+/// reading delivers what the part states around the hole and names the hole with the part.
+pub const DOCX_UNDECODABLE_RUN: Document = Document {
+    name: "undecodable-run.docx",
+    build: build::docx_undecodable_run,
 };
 
 /// A deck whose one slide part is present but not well-formed XML.
 pub const PPTX_MALFORMED_SLIDE: Document = Document {
     name: "malformed-slide.pptx",
     build: build::pptx_malformed_slide,
+};
+/// A deck whose one slide part holds one byte that is not valid UTF-8 between two readable words:
+/// the reading delivers what the part states around the hole and names the hole with the part.
+pub const PPTX_UNDECODABLE_RUN: Document = Document {
+    name: "undecodable-run.pptx",
+    build: build::pptx_undecodable_run,
 };
 
 /// A workbook whose one worksheet part is present but not well-formed XML.
@@ -2471,7 +2484,9 @@ pub fn render_documents() -> Vec<Document> {
         DOCX_MALFORMED_PART,
         DOCX_BODY_UNCLOSED,
         DOCX_UNDECODABLE_DECLARATION,
+        DOCX_UNDECODABLE_RUN,
         PPTX_MALFORMED_SLIDE,
+        PPTX_UNDECODABLE_RUN,
         XLSX_MALFORMED_SHEET,
         XLSX_MALFORMED_WORKBOOK,
         DOCX_NO_NAMESPACE,

@@ -17,10 +17,11 @@
 //! The writing half opens a package through [`read_named`], which spells every XML part's names the
 //! vocabulary's conventional way ([`crate::names::canonicalise`]). The editors find the tags they
 //! name by that spelling, so a document that binds another prefix to the same namespace is edited
-//! rather than searched blind, and a part already spelled conventionally keeps its own bytes. A part
-//! the rewrite cannot spell without changing what a name means is refused with its name and the
-//! reason, and the parts an operation walks are checked for well-formed XML, so a malformed body is
-//! named rather than edited blind.
+//! rather than searched blind, and a part already spelled conventionally keeps its own bytes. An
+//! entry whose name is not valid UTF-8 is the archive's own fault, so the package is refused as
+//! unreadable rather than part by part. A part the rewrite cannot spell without changing what a
+//! name means is refused with its name and the reason, and the parts an operation walks are checked
+//! for well-formed XML, so a malformed body is named rather than edited blind.
 
 use std::collections::HashSet;
 use std::io::{Cursor, Read, Write};
@@ -55,7 +56,10 @@ pub(crate) fn read_package(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>, Strin
         if entry.is_dir() {
             continue;
         }
-        let name = entry.name().to_string();
+        let name = entry
+            .name()
+            .map_err(|error| error.to_string())?
+            .into_owned();
         let mut content = Vec::new();
         entry
             .read_to_end(&mut content)
@@ -116,7 +120,10 @@ pub(crate) fn read_package_within(
         if entry.is_dir() {
             continue;
         }
-        let name = entry.name().to_string();
+        let name = entry
+            .name()
+            .map_err(|_| PackageError::Unreadable)?
+            .into_owned();
         let mut content = Vec::new();
         match entry_max {
             Some(max) if entry.size() > max => {
@@ -239,10 +246,10 @@ pub(super) struct Opened {
 /// be read. The wrong-family refusal stays with the caller: an edit and a fill word it differently.
 ///
 /// The parts the operation walks are checked for well-formed XML here, so an operation on a body
-/// that is not well-formed — or that states a namespace declaration which cannot be decoded, which
-/// the reading and the page view refuse too — refuses with the part and the fault rather than
-/// succeeding with an unreadable output or failing to find the text it was asked to change. A part
-/// the rewrite cannot spell the engine's way is refused with its name and the reason.
+/// that is not well-formed — or that states a namespace declaration which cannot be unescaped,
+/// which the reading and the page view refuse too — refuses with the part and the fault rather
+/// than succeeding with an unreadable output or failing to find the text it was asked to change. A
+/// part the rewrite cannot spell the engine's way is refused with its name and the reason.
 pub(super) fn read_named(path: &Path, family: Family) -> Result<Opened, Failure> {
     let marks = &vocabulary().marks;
     let name = crate::support::file_name_or_path(&path.to_string_lossy()).to_string();

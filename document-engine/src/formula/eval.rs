@@ -4874,20 +4874,20 @@ mod tests {
         assert_eq!(value(4), Some(Value::Bool(false)));
     }
 
-    /// Run `work` on a thread with the 2 MiB stack the harness gives the engine, so a recursion
-    /// that outruns it ends the process rather than answering.
-    fn on_harness_stack<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
+    /// Run `work` on the wider stack an unoptimised build needs for the depth bound (see the module
+    /// doc), so a recursion that outruns the bound ends the process rather than answering.
+    fn on_wide_stack<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
         std::thread::Builder::new()
-            .stack_size(2 * 1024 * 1024)
+            .stack_size(16 * 1024 * 1024)
             .spawn(work)
             .expect("a thread")
             .join()
             .expect("the formula answers rather than ending the process")
     }
 
-    /// The cell at the top-left of a workbook of one formula, computed on the harness's stack.
-    fn answer_on_harness_stack(text: String) -> Option<crate::formula::CellComputed> {
-        on_harness_stack(move || {
+    /// The cell at the top-left of a workbook of one formula, computed on that thread.
+    fn answer_on_wide_stack(text: String) -> Option<crate::formula::CellComputed> {
+        on_wide_stack(move || {
             let book = book(vec![sheet("Sheet1", &[((1, 1), formula(&text))])]);
             computed(&book).sheets[0].cell(1, 1).cloned()
         })
@@ -4895,7 +4895,7 @@ mod tests {
 
     #[test]
     fn thousands_of_signs_answer_a_reason_rather_than_overflowing_the_stack() {
-        let cell = answer_on_harness_stack(format!("{}1", "-".repeat(8_000)));
+        let cell = answer_on_wide_stack(format!("{}1", "-".repeat(8_000)));
         assert_eq!(
             cell.and_then(|cell| cell.uncomputed),
             Some(Uncomputed::Depth)
@@ -4935,7 +4935,7 @@ mod tests {
         // Ten thousand brackets are past the formula's text bound, which is the reason a formula
         // this long answers before any parse descends.
         let text = format!("{}1{}", "(".repeat(10_000), ")".repeat(10_000));
-        let cell = answer_on_harness_stack(text);
+        let cell = answer_on_wide_stack(text);
         assert_eq!(
             cell.and_then(|cell| cell.uncomputed),
             Some(Uncomputed::Text)
@@ -4945,7 +4945,7 @@ mod tests {
     #[test]
     fn a_four_thousand_term_chain_is_walked_rather_than_descended() {
         let text = vec!["1"; 4_000].join("+");
-        let cell = answer_on_harness_stack(text);
+        let cell = answer_on_wide_stack(text);
         let cell = cell.expect("the chain is answered");
         assert_eq!(cell.uncomputed, None);
         assert_eq!(cell.value, Some(Value::Number(4_000.0)));
@@ -4954,7 +4954,7 @@ mod tests {
     #[test]
     fn a_two_thousand_term_chain_still_evaluates() {
         let text = vec!["1"; 2_000].join("+");
-        let cell = answer_on_harness_stack(text).expect("the chain is answered");
+        let cell = answer_on_wide_stack(text).expect("the chain is answered");
         assert_eq!(cell.uncomputed, None);
         assert_eq!(cell.value, Some(Value::Number(2_000.0)));
     }

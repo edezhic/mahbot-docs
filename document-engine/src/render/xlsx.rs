@@ -95,8 +95,8 @@ use crate::names::Scopes;
 use crate::operation::Failure;
 use crate::reading::ooxml::{SHARED_STRINGS_PART, WORKBOOK_PART, is_true};
 use crate::support::{
-    attr, column_index, fault_text, folded_lines, mark, rel_id, sentence_value, unescaped_x_string,
-    xml_cut_short,
+    attr, column_index, fault_text, folded_lines, mark, next_event, rel_id, sentence_value,
+    unescaped_x_string, xml_cut_short,
 };
 use crate::unshown::UnshownKind;
 use crate::vocabulary::vocabulary;
@@ -188,8 +188,8 @@ const STYLES_PART: &str = "xl/styles.xml";
 /// The folder a worksheet's part stands in, for a package that states no relationships.
 const SHEET_DIR: &str = "xl/worksheets";
 
-/// The name of a `<row>` element, as the bytes a part writes it with.
-const ROW: &[u8] = b"row";
+/// The name of a `<row>` element, as the part writes it.
+const ROW: &str = "row";
 
 /// The character data a reference stands for, appended to `text`.
 fn append_entity(text: &mut String, reference: &BytesRef<'_>) {
@@ -230,15 +230,19 @@ fn book(package: &Package<'_>) -> Option<Book> {
     let mut buffer = Vec::new();
     let mut scopes = Scopes::new();
     loop {
-        let event = match reader.read_event_into(&mut buffer) {
-            Ok(event) => event,
+        let event = match next_event(&mut reader, &mut buffer) {
+            Ok(Some(event)) => event,
+            Ok(None) => {
+                package.reach(WORKBOOK_PART, super::PartBound::LostChunk);
+                continue;
+            }
+            // A part cut inside a tag is a cut, not a malformed part: the sheets read before it
+            // stand, and the cut is named with the part.
+            Err(error) if xml_cut_short(&error) => {
+                package.reach(WORKBOOK_PART, super::PartBound::CutShort);
+                break;
+            }
             Err(error) => {
-                // A part cut inside a tag is a cut, not a malformed part: the sheets read before it
-                // stand, and the cut is named with the part.
-                if xml_cut_short(&error) {
-                    package.reach(WORKBOOK_PART, super::PartBound::CutShort);
-                    break;
-                }
                 package.malformed(WORKBOOK_PART, fault_text(&error));
                 return None;
             }
@@ -256,8 +260,8 @@ fn book(package: &Package<'_>) -> Option<Book> {
             && stated(&scopes, event.name().as_ref(), "spreadsheetml")
         {
             match event.local_name().as_ref() {
-                b"workbook" => seen = true,
-                b"sheet" => {
+                "workbook" => seen = true,
+                "sheet" => {
                     if let Some(name) = attr(&scopes, event, "name") {
                         // The whole list is kept rather than the first `pages_max`: the truncation
                         // mark counts the sheets the render did not draw — naming the first few —
@@ -269,12 +273,12 @@ fn book(package: &Package<'_>) -> Option<Book> {
                         });
                     }
                 }
-                b"workbookPr" => {
+                "workbookPr" => {
                     book.date1904 = attr(&scopes, event, "date1904")
                         .as_deref()
                         .is_some_and(is_true);
                 }
-                b"definedName" => {
+                "definedName" => {
                     book.titles |= attr(&scopes, event, "name").is_some_and(|name| {
                         unescaped_x_string(&name).eq_ignore_ascii_case("_xlnm.Print_Titles")
                     });
@@ -298,7 +302,7 @@ fn book(package: &Package<'_>) -> Option<Book> {
 
 /// Whether an element is in the namespace the engine calls `namespace`, by the rule
 /// [`crate::names`] states.
-fn stated(scopes: &Scopes, name: &[u8], namespace: &str) -> bool {
+fn stated(scopes: &Scopes, name: &str, namespace: &str) -> bool {
     scopes.namespace(name) == Some(namespace)
 }
 
@@ -324,44 +328,45 @@ fn sheet_part(
 /// cut short after its `<sst>` element is a cut rather than a malformed part: the walk ends there,
 /// answers the strings it read and says it stopped, so the caller names the cut with the part. One
 /// cut before that element states no string and answers whole: it is drawn as a part holding no
-/// table, which is what it states.
-fn shared_strings(xml: &[u8]) -> Result<(Vec<String>, bool), super::PartBound> {
+/// table, which is what it states. The answer's second and third values are the losses the part's
+/// own walk met — a cut, and a chunk that is not valid UTF-8 — for the caller to record against the
+/// part.
+fn shared_strings(xml: &[u8]) -> Result<(Vec<String>, bool, bool), super::PartBound> {
     let mut strings = Vec::new();
     let mut current = String::new();
     let mut phonetic = 0usize;
     let mut in_text = false;
+    let mut lost_chunk = false;
     let mut reader = Reader::from_reader(xml);
     let mut buffer = Vec::new();
     let mut scopes = Scopes::new();
     loop {
-        match reader.read_event_into(&mut buffer) {
-            Ok(Event::Start(event)) => {
+        match next_event(&mut reader, &mut buffer) {
+            Ok(Some(Event::Start(event))) => {
                 if let Err(fault) = scopes.open(&event) {
                     return Err(super::PartBound::of(&fault));
                 }
                 if stated(&scopes, event.name().as_ref(), "spreadsheetml") {
                     match event.local_name().as_ref() {
-                        b"si" => current.clear(),
-                        b"rPh" => phonetic += 1,
-                        b"t" => in_text = true,
+                        "si" => current.clear(),
+                        "rPh" => phonetic += 1,
+                        "t" => in_text = true,
                         _ => {}
                     }
                 }
             }
-            Ok(Event::Text(event)) if in_text && phonetic == 0 => {
-                if let Ok(chunk) = event.xml10_content() {
-                    current.push_str(&chunk);
-                }
+            Ok(Some(Event::Text(event))) if in_text && phonetic == 0 => {
+                current.push_str(&event.xml10_content());
             }
-            Ok(Event::GeneralRef(event)) if in_text && phonetic == 0 => {
+            Ok(Some(Event::GeneralRef(event))) if in_text && phonetic == 0 => {
                 append_entity(&mut current, &event);
             }
-            Ok(Event::End(event)) => {
+            Ok(Some(Event::End(event))) => {
                 if stated(&scopes, event.name().as_ref(), "spreadsheetml") {
                     match event.local_name().as_ref() {
-                        b"t" => in_text = false,
-                        b"rPh" => phonetic = phonetic.saturating_sub(1),
-                        b"si" => strings.push(std::mem::take(&mut current)),
+                        "t" => in_text = false,
+                        "rPh" => phonetic = phonetic.saturating_sub(1),
+                        "si" => strings.push(std::mem::take(&mut current)),
                         _ => {}
                     }
                 }
@@ -369,29 +374,26 @@ fn shared_strings(xml: &[u8]) -> Result<(Vec<String>, bool), super::PartBound> {
             }
             // A self-closed `<si/>` is still a string: it must hold its index rather than shift
             // every later one.
-            Ok(Event::Empty(event)) => {
+            Ok(Some(Event::Empty(event))) => {
                 if let Err(fault) = scopes.open(&event) {
                     return Err(super::PartBound::of(&fault));
                 }
                 if stated(&scopes, event.name().as_ref(), "spreadsheetml")
-                    && event.local_name().as_ref() == b"si"
+                    && event.local_name().as_ref() == "si"
                 {
                     strings.push(std::mem::take(&mut current));
                 }
                 scopes.close();
             }
-            Ok(Event::Eof) => break,
-            Err(error) => {
-                if xml_cut_short(&error) {
-                    break;
-                }
-                return Err(super::PartBound::Malformed(fault_text(&error)));
-            }
-            Ok(_) => {}
+            Ok(Some(Event::Eof)) => break,
+            Ok(Some(_)) => {}
+            Ok(None) => lost_chunk = true,
+            Err(error) if xml_cut_short(&error) => break,
+            Err(error) => return Err(super::PartBound::Malformed(fault_text(&error))),
         }
         buffer.clear();
     }
-    Ok((strings, scopes.still_open()))
+    Ok((strings, scopes.still_open(), lost_chunk))
 }
 
 // ── the styles ────────────────────────────────────────────────────────────────────────────────
@@ -514,8 +516,9 @@ impl StyleWalk {
     /// part cut short after its `<styleSheet>` element is a cut: the walk ends there, answers the
     /// formats it read and says it stopped, so the caller names the cut with the part. One cut before
     /// that element states no format and answers whole: the page is drawn with the defaults, as for a
-    /// part stating no format.
-    fn read(xml: &[u8]) -> Result<(Styles, bool), super::PartBound> {
+    /// part stating no format. The answer's second and third values are the losses the walk met — a
+    /// cut, and a chunk that is not valid UTF-8 — for the caller to record against the part.
+    fn read(xml: &[u8]) -> Result<(Styles, bool, bool), super::PartBound> {
         let mut walk = Self {
             styles: Styles::default(),
             block: None,
@@ -529,37 +532,35 @@ impl StyleWalk {
         };
         let mut reader = Reader::from_reader(xml);
         let mut buffer = Vec::new();
+        let mut lost_chunk = false;
         loop {
-            match reader.read_event_into(&mut buffer) {
-                Ok(Event::Start(event)) => {
+            match next_event(&mut reader, &mut buffer) {
+                Ok(Some(Event::Start(event))) => {
                     if let Err(fault) = walk.scopes.open(&event) {
                         return Err(super::PartBound::of(&fault));
                     }
                     walk.start(&event, false);
                 }
-                Ok(Event::Empty(event)) => {
+                Ok(Some(Event::Empty(event))) => {
                     if let Err(fault) = walk.scopes.open(&event) {
                         return Err(super::PartBound::of(&fault));
                     }
                     walk.start(&event, true);
                     walk.scopes.close();
                 }
-                Ok(Event::End(event)) => {
+                Ok(Some(Event::End(event))) => {
                     walk.end(&event);
                     walk.scopes.close();
                 }
-                Ok(Event::Eof) => break,
-                Err(error) => {
-                    if xml_cut_short(&error) {
-                        break;
-                    }
-                    return Err(super::PartBound::Malformed(fault_text(&error)));
-                }
-                Ok(_) => {}
+                Ok(Some(Event::Eof)) => break,
+                Ok(Some(_)) => {}
+                Ok(None) => lost_chunk = true,
+                Err(error) if xml_cut_short(&error) => break,
+                Err(error) => return Err(super::PartBound::Malformed(fault_text(&error))),
             }
             buffer.clear();
         }
-        Ok((walk.styles, walk.scopes.still_open()))
+        Ok((walk.styles, walk.scopes.still_open(), lost_chunk))
     }
 
     /// One element opening. `empty` says whether it closes at once.
@@ -568,10 +569,10 @@ impl StyleWalk {
             return;
         }
         match event.local_name().as_ref() {
-            b"fonts" => self.block = Some(Block::Fonts),
-            b"borders" => self.block = Some(Block::Borders),
-            b"cellXfs" => self.block = Some(Block::Formats),
-            b"numFmt" => {
+            "fonts" => self.block = Some(Block::Fonts),
+            "borders" => self.block = Some(Block::Borders),
+            "cellXfs" => self.block = Some(Block::Formats),
+            "numFmt" => {
                 if let (Some(id), Some(code)) = (
                     attr(&self.scopes, event, "numFmtId")
                         .and_then(|id| id.trim().parse::<u32>().ok()),
@@ -582,13 +583,13 @@ impl StyleWalk {
                         .insert(id, unescaped_x_string(&code).into_owned());
                 }
             }
-            b"font" if self.block == Some(Block::Fonts) => {
+            "font" if self.block == Some(Block::Fonts) => {
                 self.face = Face::default();
                 if empty {
                     self.styles.faces.push(self.face.clone());
                 }
             }
-            b"sz" if self.block == Some(Block::Fonts) => {
+            "sz" if self.block == Some(Block::Fonts) => {
                 // A stated size is held to the largest page the vocabulary allows, as a stated row
                 // height and column width are, so no size reaches the content stream that a page
                 // cannot hold.
@@ -596,40 +597,40 @@ impl StyleWalk {
                     self.face.size_pt = size.clamp(0.0, vocabulary().render.page_pt_max);
                 }
             }
-            b"name" if self.block == Some(Block::Fonts) => {
+            "name" if self.block == Some(Block::Fonts) => {
                 if let Some(name) = attr(&self.scopes, event, "val") {
                     self.face.name = unescaped_x_string(&name).into_owned();
                 }
             }
-            b"b" if self.block == Some(Block::Fonts) => {
+            "b" if self.block == Some(Block::Fonts) => {
                 self.face.bold = attr(&self.scopes, event, "val")
                     .as_deref()
                     .is_none_or(is_true);
             }
-            b"i" if self.block == Some(Block::Fonts) => {
+            "i" if self.block == Some(Block::Fonts) => {
                 self.face.italic = attr(&self.scopes, event, "val")
                     .as_deref()
                     .is_none_or(is_true);
             }
-            b"color" if self.block == Some(Block::Fonts) => {
+            "color" if self.block == Some(Block::Fonts) => {
                 if let Some(colour) = colour(attr(&self.scopes, event, "rgb").as_deref()) {
                     self.face.colour = colour;
                 }
             }
-            b"border" if self.block == Some(Block::Borders) => {
+            "border" if self.block == Some(Block::Borders) => {
                 self.border = Border::default();
                 if empty {
                     self.styles.borders.push(self.border);
                 }
             }
-            b"left" if self.block == Some(Block::Borders) => self.open_side(event, Side::Left),
-            b"right" if self.block == Some(Block::Borders) => self.open_side(event, Side::Right),
-            b"top" if self.block == Some(Block::Borders) => self.open_side(event, Side::Top),
-            b"bottom" if self.block == Some(Block::Borders) => self.open_side(event, Side::Bottom),
-            b"color" if self.block == Some(Block::Borders) => {
+            "left" if self.block == Some(Block::Borders) => self.open_side(event, Side::Left),
+            "right" if self.block == Some(Block::Borders) => self.open_side(event, Side::Right),
+            "top" if self.block == Some(Block::Borders) => self.open_side(event, Side::Top),
+            "bottom" if self.block == Some(Block::Borders) => self.open_side(event, Side::Bottom),
+            "color" if self.block == Some(Block::Borders) => {
                 self.colour = colour(attr(&self.scopes, event, "rgb").as_deref());
             }
-            b"xf" if self.block == Some(Block::Formats) => {
+            "xf" if self.block == Some(Block::Formats) => {
                 self.format = Format {
                     num_fmt: number_attr(&self.scopes, event, "numFmtId"),
                     font: usize::try_from(number_attr(&self.scopes, event, "fontId"))
@@ -643,7 +644,7 @@ impl StyleWalk {
                     self.styles.formats.push(self.format);
                 }
             }
-            b"alignment" if self.block == Some(Block::Formats) => {
+            "alignment" if self.block == Some(Block::Formats) => {
                 self.format.horizontal = attr(&self.scopes, event, "horizontal")
                     .as_deref()
                     .and_then(alignment);
@@ -673,14 +674,14 @@ impl StyleWalk {
             return;
         }
         match event.local_name().as_ref() {
-            b"fonts" | b"borders" | b"cellXfs" => self.block = None,
-            b"font" if self.block == Some(Block::Fonts) => {
+            "fonts" | "borders" | "cellXfs" => self.block = None,
+            "font" if self.block == Some(Block::Fonts) => {
                 self.styles.faces.push(self.face.clone());
             }
-            b"border" if self.block == Some(Block::Borders) => {
+            "border" if self.block == Some(Block::Borders) => {
                 self.styles.borders.push(self.border);
             }
-            b"left" | b"right" | b"top" | b"bottom" => {
+            "left" | "right" | "top" | "bottom" => {
                 if let Some(side) = self.side.take()
                     && self.side_stated
                 {
@@ -689,7 +690,7 @@ impl StyleWalk {
                 self.side_stated = false;
                 self.colour = None;
             }
-            b"xf" if self.block == Some(Block::Formats) => {
+            "xf" if self.block == Some(Block::Formats) => {
                 self.styles.formats.push(self.format);
             }
             _ => {}
@@ -1058,8 +1059,8 @@ fn worksheet(
     let mut buffer = Vec::new();
     let mut scopes = Scopes::new();
     loop {
-        match reader.read_event_into(&mut buffer) {
-            Ok(Event::Start(event)) => {
+        match next_event(&mut reader, &mut buffer) {
+            Ok(Some(Event::Start(event))) => {
                 if let Err(fault) = scopes.open(&event) {
                     package.faulted(target, &fault);
                     break;
@@ -1077,15 +1078,15 @@ fn worksheet(
                         data = true;
                         rows.insert(row, span);
                     }
-                    b"worksheet" => seen = true,
-                    b"sheetData" => data = true,
-                    b"cols" if !data => in_columns = true,
-                    b"col" if in_columns && !data => {
+                    "worksheet" => seen = true,
+                    "sheetData" => data = true,
+                    "cols" if !data => in_columns = true,
+                    "col" if in_columns && !data => {
                         if let Some(span) = column_span(&scopes, &event) {
                             columns.push(span);
                         }
                     }
-                    b"c" => {
+                    "c" => {
                         let column = attr(&scopes, &event, "r")
                             .as_deref()
                             .and_then(column_index)
@@ -1102,31 +1103,31 @@ fn worksheet(
                             formula: false,
                         });
                     }
-                    b"v" => in_value = true,
-                    b"f" => {
+                    "v" => in_value = true,
+                    "f" => {
                         if let Some(cell) = cell.as_mut() {
                             cell.formula = true;
                         }
                     }
-                    b"is" => in_inline = true,
-                    b"t" if in_inline => in_text = true,
-                    b"rPh" if in_inline => phonetic += 1,
-                    b"mergeCells" => in_merges = true,
-                    b"mergeCell" if in_merges => {
+                    "is" => in_inline = true,
+                    "t" if in_inline => in_text = true,
+                    "rPh" if in_inline => phonetic += 1,
+                    "mergeCells" => in_merges = true,
+                    "mergeCell" if in_merges => {
                         if let Some(range) =
                             attr(&scopes, &event, "ref").as_deref().and_then(merge_of)
                         {
                             merges.push(range);
                         }
                     }
-                    b"rowBreaks" => in_rows_break = true,
-                    b"colBreaks" => in_columns_break = true,
-                    b"brk" if in_rows_break => row_breaks.extend(break_of(&scopes, &event)),
-                    b"brk" if in_columns_break => col_breaks.extend(break_of(&scopes, &event)),
+                    "rowBreaks" => in_rows_break = true,
+                    "colBreaks" => in_columns_break = true,
+                    "brk" if in_rows_break => row_breaks.extend(break_of(&scopes, &event)),
+                    "brk" if in_columns_break => col_breaks.extend(break_of(&scopes, &event)),
                     _ => {}
                 }
             }
-            Ok(Event::Empty(event)) => {
+            Ok(Some(Event::Empty(event))) => {
                 if let Err(fault) = scopes.open(&event) {
                     package.faulted(target, &fault);
                     break;
@@ -1139,44 +1140,43 @@ fn worksheet(
                             row = number;
                             rows.insert(row, span);
                         }
-                        b"worksheet" => seen = true,
-                        b"f" => {
+                        "worksheet" => seen = true,
+                        "f" => {
                             if let Some(cell) = cell.as_mut() {
                                 cell.formula = true;
                             }
                         }
-                        b"col" if in_columns && !data => {
+                        "col" if in_columns && !data => {
                             if let Some(span) = column_span(&scopes, &event) {
                                 columns.push(span);
                             }
                         }
-                        b"mergeCell" if in_merges => {
+                        "mergeCell" if in_merges => {
                             if let Some(range) =
                                 attr(&scopes, &event, "ref").as_deref().and_then(merge_of)
                             {
                                 merges.push(range);
                             }
                         }
-                        b"brk" if in_rows_break => row_breaks.extend(break_of(&scopes, &event)),
-                        b"brk" if in_columns_break => col_breaks.extend(break_of(&scopes, &event)),
+                        "brk" if in_rows_break => row_breaks.extend(break_of(&scopes, &event)),
+                        "brk" if in_columns_break => col_breaks.extend(break_of(&scopes, &event)),
                         _ => {}
                     }
                 }
                 scopes.close();
             }
-            Ok(Event::Text(event)) => {
-                if let Ok(chunk) = event.xml10_content() {
-                    if in_value && let Some(cell) = cell.as_mut() {
-                        cell.value.push_str(&chunk);
-                    } else if in_text
-                        && phonetic == 0
-                        && let Some(cell) = cell.as_mut()
-                    {
-                        cell.inline.push_str(&chunk);
-                    }
+            Ok(Some(Event::Text(event))) => {
+                let chunk = event.xml10_content();
+                if in_value && let Some(cell) = cell.as_mut() {
+                    cell.value.push_str(&chunk);
+                } else if in_text
+                    && phonetic == 0
+                    && let Some(cell) = cell.as_mut()
+                {
+                    cell.inline.push_str(&chunk);
                 }
             }
-            Ok(Event::GeneralRef(event)) => {
+            Ok(Some(Event::GeneralRef(event))) => {
                 if let Some(cell) = cell.as_mut() {
                     if in_value {
                         append_entity(&mut cell.value, &event);
@@ -1185,22 +1185,22 @@ fn worksheet(
                     }
                 }
             }
-            Ok(Event::End(event)) => {
+            Ok(Some(Event::End(event))) => {
                 if !stated(&scopes, event.name().as_ref(), "spreadsheetml") {
                     scopes.close();
                     buffer.clear();
                     continue;
                 }
                 match event.local_name().as_ref() {
-                    b"cols" => in_columns = false,
-                    b"mergeCells" => in_merges = false,
-                    b"rowBreaks" => in_rows_break = false,
-                    b"colBreaks" => in_columns_break = false,
-                    b"v" => in_value = false,
-                    b"is" => in_inline = false,
-                    b"t" => in_text = false,
-                    b"rPh" => phonetic = phonetic.saturating_sub(1),
-                    b"c" => {
+                    "cols" => in_columns = false,
+                    "mergeCells" => in_merges = false,
+                    "rowBreaks" => in_rows_break = false,
+                    "colBreaks" => in_columns_break = false,
+                    "v" => in_value = false,
+                    "is" => in_inline = false,
+                    "t" => in_text = false,
+                    "rPh" => phonetic = phonetic.saturating_sub(1),
+                    "c" => {
                         if let Some(pending) = cell.take() {
                             // What the model holds for this cell, when it holds a formula or a spilled
                             // array there: the value the engine computed, the value the file stores, or
@@ -1261,25 +1261,26 @@ fn worksheet(
                 }
                 scopes.close();
             }
-            Ok(Event::Eof) => {
+            Ok(Some(Event::Eof)) => {
                 if scopes.still_open() {
                     package.reach(target, super::PartBound::CutShort);
                 }
                 break;
             }
+            Ok(Some(_)) => {}
+            Ok(None) => package.reach(target, super::PartBound::LostChunk),
+            // A part cut inside a tag is a cut, not a malformed part: the rows read before it
+            // stand, and the cut is named with the part.
+            Err(error) if xml_cut_short(&error) => {
+                package.reach(target, super::PartBound::CutShort);
+                break;
+            }
             Err(error) => {
-                // A part cut inside a tag is a cut, not a malformed part: the rows read before it
-                // stand, and the cut is named with the part.
-                if xml_cut_short(&error) {
-                    package.reach(target, super::PartBound::CutShort);
-                    break;
-                }
                 // The part is present but not readable XML: the fault the reader found is recorded,
                 // so the report names the part instead of the walk stopping in silence.
                 package.malformed(target, fault_text(&error));
                 break;
             }
-            Ok(_) => {}
         }
         buffer.clear();
     }
@@ -1607,7 +1608,7 @@ impl Settings {
             return;
         }
         match event.local_name().as_ref() {
-            b"pageSetup" => {
+            "pageSetup" => {
                 if let Some(code) = attr(scopes, event, "paperSize")
                     .and_then(|value| value.trim().parse::<u32>().ok())
                 {
@@ -1630,7 +1631,7 @@ impl Settings {
                     .and_then(|value| value.trim().parse().ok())
                     .filter(|height| *height > 0);
             }
-            b"pageMargins" => {
+            "pageMargins" => {
                 self.margins = Margins {
                     left: inches(scopes, event, "left"),
                     right: inches(scopes, event, "right"),
@@ -1638,12 +1639,12 @@ impl Settings {
                     bottom: inches(scopes, event, "bottom"),
                 };
             }
-            b"printOptions" => {
+            "printOptions" => {
                 self.gridlines = attr(scopes, event, "gridLines")
                     .as_deref()
                     .is_some_and(is_true);
             }
-            b"sheetFormatPr" => {
+            "sheetFormatPr" => {
                 // The height is stated in points; the width in the characters a `<col>` range's own
                 // width is stated in, so it is read through that same conversion.
                 if let Some(height) =
@@ -2034,6 +2035,9 @@ fn sheet_frames(package: &Package<'_>, target: &str) -> Vec<Frame> {
 /// counts the object's part, so one rule answers for all three families. A sheet stating no id names
 /// no frame, and the render does not guess one: the object is counted from its part, and a preview
 /// written as a picture is a part like any other.
+///
+/// A chunk of the sheet that is not valid UTF-8 costs the objects it stands in and no other, and the
+/// part is named with the hole — the census reads every sheet, including one no page draws.
 fn object_frames(package: &Package<'_>, target: &str) -> BTreeMap<u32, String> {
     let relationships = package.relationships(target);
     let mut objects = BTreeMap::new();
@@ -2041,36 +2045,41 @@ fn object_frames(package: &Package<'_>, target: &str) -> BTreeMap<u32, String> {
         let mut reader = Reader::from_reader(xml);
         let mut buffer = Vec::new();
         let mut scopes = Scopes::new();
+        let mut lost_chunk = false;
         loop {
-            match reader.read_event_into(&mut buffer) {
-                Ok(Event::Start(event)) => {
+            match next_event(&mut reader, &mut buffer) {
+                Ok(Some(Event::Start(event))) => {
                     if let Err(fault) = scopes.open(&event) {
                         package.faulted(target, &fault);
                         break;
                     }
                     if stated(&scopes, event.name().as_ref(), "spreadsheetml")
-                        && event.local_name().as_ref() == b"oleObject"
+                        && event.local_name().as_ref() == "oleObject"
                     {
                         object_frame(&scopes, &event, &relationships, &mut objects);
                     }
                 }
-                Ok(Event::Empty(event)) => {
+                Ok(Some(Event::Empty(event))) => {
                     if let Err(fault) = scopes.open(&event) {
                         package.faulted(target, &fault);
                         break;
                     }
                     if stated(&scopes, event.name().as_ref(), "spreadsheetml")
-                        && event.local_name().as_ref() == b"oleObject"
+                        && event.local_name().as_ref() == "oleObject"
                     {
                         object_frame(&scopes, &event, &relationships, &mut objects);
                     }
                     scopes.close();
                 }
-                Ok(Event::End(_)) => scopes.close(),
-                Ok(Event::Eof) | Err(_) => break,
-                Ok(_) => {}
+                Ok(Some(Event::End(_))) => scopes.close(),
+                Ok(Some(Event::Eof)) | Err(_) => break,
+                Ok(None) => lost_chunk = true,
+                Ok(Some(_)) => {}
             }
             buffer.clear();
+        }
+        if lost_chunk {
+            package.reach(target, super::PartBound::LostChunk);
         }
     }
     objects
@@ -2211,11 +2220,13 @@ enum AnchorField {
     Height,
 }
 
-/// Every anchor a drawing part states, and the fault that stopped the walk when it stopped on one:
-/// a part cut inside a tag is a cut rather than a malformed part, so it answers the anchors it read
-/// and no fault, exactly as a part that ends at an element boundary does.
+/// Every anchor a drawing part states, and the loss its walk met: a part cut inside a tag is a cut
+/// rather than a malformed part, so it answers the anchors it read and no fault, exactly as a part
+/// that ends at an element boundary does, and a part holding a chunk that is not valid UTF-8 answers
+/// the anchors around the hole and names the hole.
 fn anchors(xml: &[u8]) -> (Vec<Anchor>, Option<super::PartBound>) {
     let mut anchors = Vec::new();
+    let mut bound: Option<super::PartBound> = None;
     let mut anchor: Option<Anchor> = None;
     let mut field: Option<AnchorField> = None;
     let mut in_from = false;
@@ -2224,8 +2235,8 @@ fn anchors(xml: &[u8]) -> (Vec<Anchor>, Option<super::PartBound>) {
     let mut buffer = Vec::new();
     let mut scopes = Scopes::new();
     loop {
-        match reader.read_event_into(&mut buffer) {
-            Ok(Event::Start(event)) => {
+        match next_event(&mut reader, &mut buffer) {
+            Ok(Some(Event::Start(event))) => {
                 if let Err(fault) = scopes.open(&event) {
                     return (anchors, Some(super::PartBound::of(&fault)));
                 }
@@ -2238,7 +2249,7 @@ fn anchors(xml: &[u8]) -> (Vec<Anchor>, Option<super::PartBound>) {
                     &mut in_to,
                 );
             }
-            Ok(Event::Empty(event)) => {
+            Ok(Some(Event::Empty(event))) => {
                 if let Err(fault) = scopes.open(&event) {
                     return (anchors, Some(super::PartBound::of(&fault)));
                 }
@@ -2252,28 +2263,24 @@ fn anchors(xml: &[u8]) -> (Vec<Anchor>, Option<super::PartBound>) {
                 );
                 scopes.close();
             }
-            Ok(Event::Text(event)) => {
+            Ok(Some(Event::Text(event))) => {
                 if let (Some(anchor), Some(field)) = (anchor.as_mut(), field) {
-                    let value: i64 = event
-                        .xml10_content()
-                        .ok()
-                        .and_then(|chunk| chunk.trim().parse().ok())
-                        .unwrap_or_default();
+                    let value: i64 = event.xml10_content().trim().parse().unwrap_or_default();
                     anchor.set(field, value, in_from, in_to);
                 }
             }
-            Ok(Event::End(event)) => {
+            Ok(Some(Event::End(event))) => {
                 let namespace = scopes.namespace(event.name().as_ref());
                 if namespace.is_some() {
                     let in_ns = |expected: &str| namespace == Some(expected);
                     match event.local_name().as_ref() {
-                        b"from" if in_ns("xdr") => in_from = false,
-                        b"to" if in_ns("xdr") => in_to = false,
-                        b"col" | b"colOff" | b"rowOff" | b"cx" | b"cy" if in_ns("xdr") => {
+                        "from" if in_ns("xdr") => in_from = false,
+                        "to" if in_ns("xdr") => in_to = false,
+                        "col" | "colOff" | "rowOff" | "cx" | "cy" if in_ns("xdr") => {
                             field = None;
                         }
                         name if name == ROW && in_ns("xdr") => field = None,
-                        b"twoCellAnchor" | b"oneCellAnchor" | b"absoluteAnchor" if in_ns("xdr") => {
+                        "twoCellAnchor" | "oneCellAnchor" | "absoluteAnchor" if in_ns("xdr") => {
                             if let Some(anchor) = anchor.take() {
                                 anchors.push(anchor);
                             }
@@ -2283,7 +2290,9 @@ fn anchors(xml: &[u8]) -> (Vec<Anchor>, Option<super::PartBound>) {
                 }
                 scopes.close();
             }
-            Ok(Event::Eof) => break,
+            Ok(Some(Event::Eof)) => break,
+            Ok(Some(_)) => {}
+            Ok(None) => bound = bound.or(Some(super::PartBound::LostChunk)),
             Err(error) if xml_cut_short(&error) => break,
             Err(error) => {
                 return (
@@ -2291,11 +2300,10 @@ fn anchors(xml: &[u8]) -> (Vec<Anchor>, Option<super::PartBound>) {
                     Some(super::PartBound::Malformed(fault_text(&error))),
                 );
             }
-            Ok(_) => {}
         }
         buffer.clear();
     }
-    (anchors, None)
+    (anchors, bound)
 }
 
 /// Note one anchor element, read in the namespace `scopes` states for it, by the rule
@@ -2314,18 +2322,18 @@ fn anchor_element(
     // The element is in the namespace `expected` means.
     let in_ns = |expected: &str| namespace == expected;
     match event.local_name().as_ref() {
-        b"twoCellAnchor" | b"oneCellAnchor" | b"absoluteAnchor" if in_ns("xdr") => {
+        "twoCellAnchor" | "oneCellAnchor" | "absoluteAnchor" if in_ns("xdr") => {
             *anchor = Some(Anchor::default());
         }
-        b"from" if in_ns("xdr") => *in_from = true,
-        b"to" if in_ns("xdr") => *in_to = true,
-        b"col" if in_ns("xdr") => *field = Some(AnchorField::Column),
-        b"colOff" if in_ns("xdr") => *field = Some(AnchorField::ColumnOff),
+        "from" if in_ns("xdr") => *in_from = true,
+        "to" if in_ns("xdr") => *in_to = true,
+        "col" if in_ns("xdr") => *field = Some(AnchorField::Column),
+        "colOff" if in_ns("xdr") => *field = Some(AnchorField::ColumnOff),
         name if name == ROW && in_ns("xdr") => *field = Some(AnchorField::Row),
-        b"rowOff" if in_ns("xdr") => *field = Some(AnchorField::RowOff),
-        b"cx" if in_ns("xdr") => *field = Some(AnchorField::Width),
-        b"cy" if in_ns("xdr") => *field = Some(AnchorField::Height),
-        b"cNvPr" if in_ns("xdr") => {
+        "rowOff" if in_ns("xdr") => *field = Some(AnchorField::RowOff),
+        "cx" if in_ns("xdr") => *field = Some(AnchorField::Width),
+        "cy" if in_ns("xdr") => *field = Some(AnchorField::Height),
+        "cNvPr" if in_ns("xdr") => {
             // The anchor's first shape id is the one a worksheet's `<oleObject>` names.
             if let Some(anchor) = anchor.as_mut()
                 && anchor.shape_id.is_none()
@@ -2334,33 +2342,33 @@ fn anchor_element(
                 anchor.shape_id = id.trim().parse().ok();
             }
         }
-        b"xfrm" if in_ns("a") => {
+        "xfrm" if in_ns("a") => {
             if let (Some(anchor), Some(value)) = (anchor.as_mut(), attr(scopes, event, "rot"))
                 && let Some(value) = parsed(&value)
             {
                 anchor.rotation_deg = value / ROTATION_UNITS;
             }
         }
-        b"blip" if in_ns("a") => {
+        "blip" if in_ns("a") => {
             if let (Some(anchor), Some(embed)) = (anchor.as_mut(), attr(scopes, event, "r:embed")) {
                 anchor.embed = Some(embed);
             }
         }
-        b"chart" if in_ns("c") => {
+        "chart" if in_ns("c") => {
             if let Some(anchor) = anchor.as_mut()
                 && let Some(id) = rel_id(scopes, event)
             {
                 anchor.chart = Some(id);
             }
         }
-        b"relIds" if in_ns("dgm") => {
+        "relIds" if in_ns("dgm") => {
             if let Some(anchor) = anchor.as_mut()
                 && let Some(id) = attr(scopes, event, "r:dm")
             {
                 anchor.diagram = Some(id);
             }
         }
-        b"videoFile" | b"audioFile" if in_ns("a") => {
+        "videoFile" | "audioFile" if in_ns("a") => {
             if let Some(anchor) = anchor.as_mut() {
                 anchor.links = true;
                 if let Some(id) = attr(scopes, event, "r:link") {
@@ -2368,7 +2376,7 @@ fn anchor_element(
                 }
             }
         }
-        b"graphicData" if in_ns("a") => {
+        "graphicData" if in_ns("a") => {
             if let Some(anchor) = anchor.as_mut() {
                 anchor.uri = attr(scopes, event, "uri");
             }
@@ -2445,10 +2453,8 @@ pub(crate) fn render(
     // the loss is the part's, not the sheet's.
     let styles = match package.part(STYLES_PART) {
         Some(xml) => match StyleWalk::read(xml) {
-            Ok((styles, cut)) => {
-                if cut {
-                    package.reach(STYLES_PART, super::PartBound::CutShort);
-                }
+            Ok((styles, cut, lost_chunk)) => {
+                crate::support::note_ending(&mut laid.unshown, STYLES_PART, cut, lost_chunk);
                 styles
             }
             Err(bound) => {
@@ -2460,10 +2466,13 @@ pub(crate) fn render(
     };
     let shared = match package.part(SHARED_STRINGS_PART) {
         Some(xml) => match shared_strings(xml) {
-            Ok((strings, cut)) => {
-                if cut {
-                    package.reach(SHARED_STRINGS_PART, super::PartBound::CutShort);
-                }
+            Ok((strings, cut, lost_chunk)) => {
+                crate::support::note_ending(
+                    &mut laid.unshown,
+                    SHARED_STRINGS_PART,
+                    cut,
+                    lost_chunk,
+                );
                 strings
             }
             Err(bound) => {
@@ -3607,8 +3616,9 @@ mod tests {
         let table = format!(
             r#"<sst xmlns="{MAIN_NS}"><si><t>&#26481;&#20140;</t><rPh sb="0" eb="2"><t>&#12392;&#12358;&#12365;&#12359;&#12358;</t></rPh></si></sst>"#
         );
-        let (strings, cut) = shared_strings(table.as_bytes()).expect("a readable table");
-        assert!(!cut);
+        let (strings, cut, lost_chunk) =
+            shared_strings(table.as_bytes()).expect("a readable table");
+        assert!(!cut && !lost_chunk);
         assert_eq!(strings, ["東京"]);
         let data = sheet(
             r#"<row r="1"><c r="A1" t="inlineStr"><is><t>&#26481;&#20140;</t><rPh sb="0" eb="2"><t>&#12392;&#12358;&#12365;&#12359;&#12358;</t></rPh></is></c></row>"#,

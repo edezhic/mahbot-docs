@@ -1379,7 +1379,7 @@ pub const UNPRODUCIBLE: &[Unproducible] = &[
         marks: &["reason_could_not_be_read"],
     },
     Unproducible {
-        reason: "office_oxide 0.1.13 routes a 0xA5DC wIdent to its Word 6/95 reader before the Word 97 FIB parser that refuses it, so DocError::UnsupportedVersion is never constructed for a .doc and the reason cannot be printed.",
+        reason: "office_oxide 0.1.17 routes a 0xA5DC wIdent to its Word 6/95 reader before the Word 97 FIB parser that refuses it, so DocError::UnsupportedVersion is never constructed for a .doc and the reason cannot be printed.",
         marks: &["reason_old_office_version"],
     },
     Unproducible {
@@ -1397,6 +1397,10 @@ pub const UNPRODUCIBLE: &[Unproducible] = &[
     Unproducible {
         reason: "a part nested past the depth bound is read down to it and named; the rendering half's own fixture (`deep-part.docx`) states one, and a recorded reading cannot, because the product reader walks a body with its own recursion and a document deep enough to reach the bound is one it overflows on — which no declaration forgives.",
         marks: &["part_too_deep"],
+    },
+    Unproducible {
+        reason: "the reading prints it for a part one of whose chunks is not valid UTF-8. `undecodable-run.docx` states one and is the rendering ledger's witness for the sentence; `undecodable-run.pptx` states one too, and `tests/reading.rs` witnesses both families. No reading of either is recorded: the sentence is this engine's own, so a replayed product reading would not state it and a recorded reading would be a declared divergence.",
+        marks: &["part_lost_chunk"],
     },
     Unproducible {
         reason: "the reading prints it for a workbook whose own relationship list is present and is no relationship list at all, so every part is read by its conventional name. `broken-parts.xlsx` states a list that stops inside a tag instead, which the reading now names with the part, and a package holding an error page where its list belongs would be one no produced workbook states.",
@@ -3158,6 +3162,11 @@ pub const RENDER_WITNESSES: &[Witness] = &[
         mark: "part_cut",
         document: "cut-relationships.xlsx",
         witness: "the part xl/_rels/workbook.xml.rels is cut short, so what it states after that point is not read",
+    },
+    Witness {
+        mark: "part_lost_chunk",
+        document: "undecodable-run.docx",
+        witness: "the part word/document.xml holds a chunk that is not valid UTF-8, so what it states around it is delivered without it",
     },
     Witness {
         mark: "render_unreadable",

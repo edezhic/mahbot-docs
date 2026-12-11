@@ -10,7 +10,7 @@
 //! baseline, and a difference is a note a person reads.
 
 use crate::codecs;
-use crate::notices::{FONT_NOTICES, LAYOUT_NOTICES, NOTICES};
+use crate::notices::notices;
 use sha2::{Digest as _, Sha256};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -76,7 +76,7 @@ pub fn crate_identity() -> &'static Identity {
                 // A licence notice is not a part a deck holds, so it is not a byte the writer
                 // produces; the layout's notices and its probes are documentation the layout never
                 // reads.
-                if notices_exclude(&name) || name.starts_with("probes/") {
+                if notices(prefix).contains(&name.as_str()) || name.starts_with("probes/") {
                     continue;
                 }
                 let bytes = read(path);
@@ -172,11 +172,6 @@ const READER_SOURCES: &[&str] = &[
     "dev/host/util/media_target.rs",
     "dev/reference/reader.rs",
 ];
-
-/// Whether a file beside the captured parts is a notice rather than a part.
-fn notices_exclude(name: &str) -> bool {
-    NOTICES.contains(&name) || LAYOUT_NOTICES.contains(&name) || FONT_NOTICES.contains(&name)
-}
 
 /// A file's bytes, or a panic naming it: a source the identity cannot read is a defect, not a
 /// smaller identity.

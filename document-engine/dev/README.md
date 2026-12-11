@@ -63,6 +63,10 @@ of the same check — `tests/standalone.rs::the_crate_stands_alone` resolves eve
 every `include!` path and fails on one that lands outside the crate or names the product tree — so a
 packaging change that breaks the copy is named in the ordinary run as well.
 
+The published archive is built with `cargo package -p document-engine`; it leaves `dev/` out, and
+the extracted copy is tested with `cargo test --features test-support`, which is what enables the
+corpus builders now that packaging drops the self dev-dependency.
+
 The hidden modes — `cli`, `child`, `helper_child`, `record_baseline` — are `#[ignore]`d tests of
 that one binary, so `--exact` is not optional: a bare `--ignored` (or `--include-ignored`) reaches
 every one of them in turn, and each exits the process, which aborts the test binary before it prints

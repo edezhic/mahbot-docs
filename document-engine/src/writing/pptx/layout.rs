@@ -103,7 +103,7 @@ pub(super) struct Chosen<'a> {
 }
 
 /// The writer's package as the shared layout traversal reads it. Each part is peeked, the way the
-/// reference's presentation arms read the parts they address, and its text kept, so the layout and
+/// reference's presentation arms read the parts they address, and its bytes kept, so the layout and
 /// master parts the traversal names are read once. The bytes read are charged to the call's
 /// edit-work budget by [`Layouts::of`], and the traversal stops reading once they would exceed it, so
 /// a crafted deck with a huge master or theme is bounded where it matters.
@@ -111,7 +111,10 @@ struct Source<'a> {
     editor: &'a Editor,
     units: usize,
     over: bool,
-    texts: HashMap<String, Option<String>>,
+    /// Each part the traversal read, as the package holds it: the traversal scans a part's bytes, so
+    /// a hole in one is seen rather than replaced, and [`Layouts::of`] reads the facts it needs as
+    /// text.
+    parts: HashMap<String, Option<Vec<u8>>>,
 }
 
 impl<'a> Source<'a> {
@@ -120,29 +123,31 @@ impl<'a> Source<'a> {
             editor,
             units: 0,
             over: false,
-            texts: HashMap::new(),
+            parts: HashMap::new(),
         }
     }
 }
 
 impl deck::Parts for Source<'_> {
-    fn part(&mut self, name: &str) -> Option<Cow<'_, str>> {
+    fn part(&mut self, name: &str) -> Option<Cow<'_, [u8]>> {
         if self.over {
             return None;
         }
-        if !self.texts.contains_key(name) {
-            let text = self.editor.peek(name);
-            if let Some(text) = &text {
-                self.units = self.units.saturating_add(code_units(text));
+        if !self.parts.contains_key(name) {
+            let bytes = self.editor.peek_bytes(name).map(<[u8]>::to_vec);
+            if let Some(bytes) = &bytes {
+                self.units = self
+                    .units
+                    .saturating_add(code_units(&String::from_utf8_lossy(bytes)));
                 self.over = self
                     .editor
                     .work()
                     .saturating_add(u64::try_from(self.units).unwrap_or(u64::MAX))
                     > vocabulary().limits.edit_work_max_code_units;
             }
-            self.texts.insert(name.to_string(), text);
+            self.parts.insert(name.to_string(), bytes);
         }
-        self.texts
+        self.parts
             .get(name)
             .and_then(Option::as_deref)
             .map(Cow::Borrowed)
@@ -186,16 +191,18 @@ impl Layouts {
         let mut source = Source::new(editor);
         let listed = deck::layouts(&mut source);
         // A layout's master is resolved by asking whether the package holds it, so the traversal
-        // reads no master's text; read each one here, through the same charged source, so the facts
+        // reads no master's bytes; read each one here, through the same charged source, so the facts
         // below are read once per master part.
         for part in listed.iter().filter_map(|item| item.master.as_deref()) {
             let _ = source.part(part);
         }
-        let Source { units, texts, .. } = source;
+        let Source { units, parts, .. } = source;
         editor.charge(units)?;
         // Every part the traversal listed is one it read, and the budget was charged above, so each
-        // listed part's text is here. A state that contradicts that is a defect in the engine, not in
-        // the request: answering one keeps a crafted deck a refusal rather than a shifted layout.
+        // listed part's bytes are here. A state that contradicts that is a defect in the engine, not
+        // in the request: answering one keeps a crafted deck a refusal rather than a shifted layout.
+        // The facts below are read as text, which is the conversion this half makes where it needs
+        // one: the traversal scans the package's bytes, and the tree reader takes a part's text.
         let mut masters: HashMap<String, Master> = HashMap::new();
         for item in &listed {
             let Some(part) = &item.master else {
@@ -204,20 +211,21 @@ impl Layouts {
             if masters.contains_key(part) {
                 continue;
             }
-            let Some(text) = texts.get(part).and_then(Option::as_deref) else {
+            let Some(bytes) = parts.get(part).and_then(Option::as_deref) else {
                 return Err(Failure::engine());
             };
-            masters.insert(part.clone(), Master::of(text));
+            masters.insert(part.clone(), Master::of(&String::from_utf8_lossy(bytes)));
         }
         let mut entries: Vec<Layout> = Vec::with_capacity(listed.len());
         for item in listed {
-            let Some(layout_xml) = texts.get(&item.part).and_then(Option::as_deref) else {
+            let Some(bytes) = parts.get(&item.part).and_then(Option::as_deref) else {
                 return Err(Failure::engine());
             };
+            let layout_xml = String::from_utf8_lossy(bytes);
             let facts = item.master.as_ref().and_then(|part| masters.get(part));
             let master = facts.map_or(&[][..], |facts| facts.placeholders.as_slice());
             let master_title_style = facts.is_some_and(|facts| facts.title_styled);
-            let mut placeholders: Vec<Placeholder> = placeholders(layout_xml)
+            let mut placeholders: Vec<Placeholder> = placeholders(&layout_xml)
                 .into_iter()
                 .map(|placeholder| placeholder.inheriting(master, master_title_style))
                 .collect();

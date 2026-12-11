@@ -21,16 +21,16 @@
 //!
 //! The module reads XML bytes alone: it resolves no relationships, does not know which part it was
 //! given, and does not depend on the writing half. A name is recognised by the namespace the part
-//! binds and its local name together ([`crate::names`]), so a foreign `a:tc` is not a cell. A part
-//! that is not valid UTF-8 is read as the bytes it states, losing only the chunks that cannot be
-//! decoded rather than the whole part.
+//! binds and its local name together ([`crate::names`]), so a foreign `a:tc` is not a cell. A chunk
+//! that is not valid UTF-8 costs itself alone ([`crate::support::next_event`]), so the tables around
+//! it are still read.
 
 use quick_xml::Reader;
 use quick_xml::events::Event;
 
 use super::TextRuns;
 use crate::names::Scopes;
-use crate::support::attr;
+use crate::support::{attr, next_event};
 
 /// Where one cell's `a:txBody` sits in the part: `start` is the `<` of its start tag, `end` is one
 /// past its close tag, and `close_at` is the `<` of `</a:txBody>` — the place a paragraph added at
@@ -114,18 +114,22 @@ pub(crate) fn tables(xml: &[u8]) -> Vec<Table> {
     let mut runs = TextRuns::default();
     let mut scopes = Scopes::new();
     loop {
-        let before = usize::try_from(reader.buffer_position()).unwrap_or(usize::MAX);
-        let Ok(event) = reader.read_event_into(&mut buffer) else {
-            break;
+        let before = consumed(xml, &reader);
+        let event = match next_event(&mut reader, &mut buffer) {
+            Ok(Some(event)) => event,
+            // A hole is skipped and the scan goes on past it: the slide walk names the part for the
+            // same bytes, so the table walk needs no note of its own.
+            Ok(None) => continue,
+            Err(_) => break,
         };
-        let after = usize::try_from(reader.buffer_position()).unwrap_or(usize::MAX);
+        let after = consumed(xml, &reader);
         // The scopes open before the name is resolved: a table's own declarations apply to its own
         // name as well as to everything below it, which is what `Scopes::note` does. A part whose
         // scope cannot be resolved stops the walk here; the slide walk that owns the part names it.
         let Ok(closes) = scopes.note(&event) else {
             break;
         };
-        if super::slide_equation(&mut reader, &event, &mut runs, &scopes) {
+        if super::slide_equation(&mut reader, &event, &mut runs, &scopes).is_some() {
             scopes.close();
             continue;
         }
@@ -135,21 +139,21 @@ pub(crate) fn tables(xml: &[u8]) -> Vec<Table> {
                 scopes.namespace(event.name().as_ref()),
                 event.local_name().as_ref(),
             ) {
-                (Some("a"), b"tbl") => {
+                (Some("a"), "tbl") => {
                     out.push(None);
                     open.push((out.len() - 1, Open::default()));
                 }
-                (Some("a"), b"tr") => {
+                (Some("a"), "tr") => {
                     if let Some((_, open)) = open.last_mut() {
                         open.rows.push(Vec::new());
                     }
                 }
-                (Some("a"), b"tc") => {
+                (Some("a"), "tc") => {
                     if let Some(owner) = push_cell(&mut open, &scopes, &event) {
                         cells.push(owner);
                     }
                 }
-                (Some("a"), b"txBody") => {
+                (Some("a"), "txBody") => {
                     bodies.push((cells.last().copied(), tag_start(xml, before, after)));
                 }
                 _ => {}
@@ -158,18 +162,18 @@ pub(crate) fn tables(xml: &[u8]) -> Vec<Table> {
                 scopes.namespace(event.name().as_ref()),
                 event.local_name().as_ref(),
             ) {
-                (Some("a"), b"tbl") => out.push(Some(Table {
+                (Some("a"), "tbl") => out.push(Some(Table {
                     cells: Vec::new(),
                     rows: 0,
                     columns: 0,
                     stated_columns: 0,
                 })),
-                (Some("a"), b"tr") => {
+                (Some("a"), "tr") => {
                     if let Some((_, open)) = open.last_mut() {
                         open.rows.push(Vec::new());
                     }
                 }
-                (Some("a"), b"tc") => {
+                (Some("a"), "tc") => {
                     push_cell(&mut open, &scopes, &event);
                 }
                 _ => {}
@@ -178,15 +182,15 @@ pub(crate) fn tables(xml: &[u8]) -> Vec<Table> {
                 scopes.namespace(event.name().as_ref()),
                 event.local_name().as_ref(),
             ) {
-                (Some("a"), b"tbl") => {
+                (Some("a"), "tbl") => {
                     if let Some((index, open)) = open.pop() {
                         out[index] = Some(open.finish(columns_max));
                     }
                 }
-                (Some("a"), b"tc") => {
+                (Some("a"), "tc") => {
                     cells.pop();
                 }
-                (Some("a"), b"txBody") => {
+                (Some("a"), "txBody") => {
                     if let Some((owner, start)) = bodies.pop()
                         && let Some(cell) = owner.and_then(|owner| cell_mut(&mut open, owner))
                     {
@@ -258,6 +262,12 @@ fn count(scopes: &Scopes, event: &quick_xml::events::BytesStart<'_>, name: &str)
 }
 
 /// The byte offset of the `<` that opens the event spanning `[before, after)`.
+/// How many bytes of `xml` the reader has consumed. A reader resumed past a hole counts its own
+/// offsets from where it resumed, so a position in the part is taken from the part's own length.
+fn consumed(xml: &[u8], reader: &Reader<&[u8]>) -> usize {
+    xml.len().saturating_sub(reader.get_ref().len())
+}
+
 fn tag_start(xml: &[u8], before: usize, after: usize) -> usize {
     let end = after.min(xml.len());
     let start = before.min(end);

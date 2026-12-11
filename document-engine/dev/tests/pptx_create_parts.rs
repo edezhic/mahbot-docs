@@ -10,7 +10,6 @@
 //! directory cannot drift apart without one of them failing. The licence notice beside the parts is
 //! not a part a deck holds and is excluded, exactly as `crate::notices` states.
 
-use crate::notices::NOTICES;
 use crate::pptx_capture::{assets, captured_on_disk};
 use std::collections::BTreeSet;
 
@@ -109,16 +108,4 @@ fn the_shipped_parts_are_the_frozen_bytes() {
         on_disk, captured,
         "the crate's captured table is not the set the asset directory ships"
     );
-
-    // A licence notice sits beside the parts and is not one: it is shipped, but excluded.
-    for notice in NOTICES {
-        assert!(
-            assets().join(notice).exists(),
-            "the licence notice `{notice}` is missing"
-        );
-        assert!(
-            !on_disk.contains(*notice),
-            "a licence notice is not a part a deck holds: `{notice}`"
-        );
-    }
 }

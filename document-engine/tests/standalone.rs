@@ -4,13 +4,12 @@
 //! [`assert_stands_alone`] to this tree — every path the manifest names and every `include!` path
 //! the sources spell must land inside the crate, and no source may name a product source — the check
 //! a packaging change breaks. The isolated build is the slow half and runs on demand, because
-//! compiling and testing the whole crate in a copy costs far more than the rest of the suite: it is
-//! `#[ignore]`d, and `dev/README.md` states the command and when it must be run.
+//! compiling and testing the whole crate in a copy costs far more than the rest of the suite.
 //!
 //! The isolated build copies the crate — its manifest, `src/`, `tests/` (without this file),
 //! `assets/` and `vocabulary.json` — into a fresh directory under the system temp directory, runs
-//! `cargo test --offline --quiet` there with a target directory inside the copy, and asserts both
-//! that the build passes and that the copy reaches nothing outside itself.
+//! `cargo test --offline --quiet --features test-support` there with a target directory inside the
+//! copy, and asserts both that the build passes and that the copy reaches nothing outside itself.
 //!
 //! "Reaches nothing outside itself" is one statement, [`common::reaching_outside`], applied to the
 //! copy's manifest and to the paths its sources include. A manifest path is resolved, not matched
@@ -39,9 +38,9 @@
 //!
 //! The copy lies outside the tree, so the root's declarations do not reach it: a synthetic
 //! `[workspace.package]` states the tree's declared minimum (which cargo hands this crate as
-//! `CARGO_PKG_RUST_VERSION`), the root's own `[profile]` tables are copied with it so the nested
-//! build runs at the same optimisation as the ordinary one, and the nested build runs with the same
-//! `cargo` — and so the same toolchain — as this suite.
+//! `CARGO_PKG_RUST_VERSION`), the root's own `[profile]` tables are copied with it when the crate
+//! still sits in a workspace — so the nested build runs at the same optimisation as the ordinary
+//! one — and the nested build runs with the same `cargo`, and so the same toolchain, as this suite.
 
 mod common;
 
@@ -106,6 +105,18 @@ fn without_development_only(manifest: &str) -> String {
     kept
 }
 
+/// The manifest text without the one target whose file the copy leaves out. A packaged manifest
+/// names every test target explicitly, so the entry would name a path the copy does not hold.
+fn without_standalone_target(manifest: &str) -> String {
+    let mut table: toml::Table = toml::from_str(manifest).expect("the manifest is TOML");
+    if let Some(toml::Value::Array(tests)) = table.get_mut("test") {
+        tests.retain(|test| {
+            test.get("path").and_then(toml::Value::as_str) != Some("tests/standalone.rs")
+        });
+    }
+    toml::to_string(&table).expect("the manifest serialises")
+}
+
 /// Every path the copied manifest names that a build uses, with the key that names it; the sites it
 /// reads are the module doc's list. The manifest is read as TOML, so how a path is quoted and which
 /// table states it do not matter, and the walk is by key name: a `path` in a table cargo ignores is
@@ -168,23 +179,15 @@ fn collect_paths(table: &toml::Table, at: &str, base: &Path, named: &mut Vec<com
     }
 }
 
-/// The stand-alone claim, applied to `root` and the manifest its build uses: the manifest names the
-/// crate's own directory as a dependency, every path the manifest names and every `include!` path
-/// the sources spell lands inside `root` and exists, and no source or test names the product's
-/// sources. `exempt` is the one file allowed one reference of its own: the isolated build runs
-/// `cargo` in the copy, and the crate's tests may not spawn a process. Only that `Command` is
-/// dropped; any other finding in the file still fails. The ordinary run applies the check to this
-/// tree and the isolated build applies it to the copy, so the two halves are the same check rather
-/// than two transcriptions.
+/// The stand-alone claim, applied to `root` and the manifest its build uses: every path the
+/// manifest names and every `include!` path the sources spell lands inside `root` and exists, and
+/// no source or test names the product's sources. `exempt` is the one file allowed one reference of
+/// its own: the isolated build runs `cargo` in the copy, and the crate's tests may not spawn a
+/// process. Only that `Command` is dropped; any other finding in the file still fails. The ordinary
+/// run applies the check to this tree and the isolated build applies it to the copy, so the two
+/// halves are the same check rather than two transcriptions.
 fn assert_stands_alone(root: &Path, manifest: &str, exempt: Option<&Path>) {
     let mut named = manifest_paths(manifest, root);
-    assert!(
-        named
-            .iter()
-            .any(|named| named.key == "dev-dependencies.document-engine.path"
-                && named.written == "."),
-        "the manifest names the crate's own directory as a dependency: {named:?}"
-    );
     let mut found = Vec::new();
     for (directory, scan) in [
         ("src", common::Scan::Source),
@@ -352,7 +355,7 @@ fn the_manifest_check_resolves_where_a_path_lands() {
 #[test]
 #[ignore = "builds and tests an isolated copy of the crate; run it before a change to producing, \
             reading, packaging, module layout, dependencies or embedded assets is finished: \
-            cargo test -p document-engine --test standalone -- --ignored --exact \
+            cargo test --test standalone -- --ignored --exact \
             the_crate_builds_and_tests_with_no_product_sources_present"]
 fn the_crate_builds_and_tests_with_no_product_sources_present() {
     let stamp = std::time::SystemTime::now()
@@ -371,28 +374,41 @@ fn the_crate_builds_and_tests_with_no_product_sources_present() {
     let mut manifest = std::fs::read_to_string(source.join("Cargo.toml")).expect("the manifest");
     // The copy holds no `dev/` tree, so the development-only target block would name a target
     // whose path is missing; the ordinary targets and dependencies stay exactly as they are.
-    manifest = without_development_only(&manifest);
-    manifest.push_str(&format!(
-        "\n[workspace]\nresolver = \"2\"\n\n[workspace.package]\nrust-version = \"{version}\"\n"
+    manifest = without_standalone_target(&without_development_only(&manifest));
+    let mut header = String::from("\n[workspace]\n");
+    // A packaged manifest states its own resolver, and cargo refuses one in both tables.
+    let stated: toml::Table = toml::from_str(&manifest).expect("the manifest is TOML");
+    if stated
+        .get("package")
+        .and_then(|package| package.get("resolver"))
+        .is_none()
+    {
+        header.push_str("resolver = \"2\"\n");
+    }
+    header.push_str(&format!(
+        "\n[workspace.package]\nrust-version = \"{version}\"\n"
     ));
+    manifest.push_str(&header);
     // The workspace's profiles travel with the copy: without them the nested build would run
-    // unoptimised, and the on-demand command would cost what the ordinary run used to.
-    let workspace = source.parent().expect("the crate is a workspace member");
-    let workspace_table: toml::Table = toml::from_str(
-        &std::fs::read_to_string(workspace.join("Cargo.toml")).expect("the workspace manifest"),
-    )
-    .expect("the workspace manifest is TOML");
-    let profiles: toml::Table = workspace_table
-        .into_iter()
-        .filter(|(key, _)| key.starts_with("profile"))
-        .collect();
-    assert!(
-        !profiles.is_empty(),
-        "the workspace states the profile the copy's build must share"
-    );
-    manifest.push_str(
-        &toml::to_string(&toml::Value::Table(profiles)).expect("the profile tables serialise"),
-    );
+    // unoptimised, and the on-demand command would cost what the ordinary run used to. A crate
+    // taken out of its workspace has none, and its copy builds with the defaults.
+    let workspace = source.parent().map(|parent| parent.join("Cargo.toml"));
+    if let Some(workspace) = workspace.filter(|manifest| manifest.is_file()) {
+        let workspace_table: toml::Table =
+            toml::from_str(&std::fs::read_to_string(&workspace).expect("the workspace manifest"))
+                .expect("the workspace manifest is TOML");
+        let profiles: toml::Table = workspace_table
+            .into_iter()
+            .filter(|(key, _)| key.starts_with("profile"))
+            .collect();
+        assert!(
+            !profiles.is_empty(),
+            "the workspace states the profile the copy's build must share"
+        );
+        manifest.push_str(
+            &toml::to_string(&toml::Value::Table(profiles)).expect("the profile tables serialise"),
+        );
+    }
     std::fs::write(root.join("Cargo.toml"), &manifest).expect("the copied manifest");
     std::fs::copy(source.join("vocabulary.json"), root.join("vocabulary.json"))
         .expect("the vocabulary");
@@ -414,7 +430,15 @@ fn the_crate_builds_and_tests_with_no_product_sources_present() {
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let output = std::process::Command::new(cargo)
         .current_dir(&root)
-        .args(["test", "--offline", "--quiet", "--", "--test-threads=4"])
+        .args([
+            "test",
+            "--offline",
+            "--quiet",
+            "--features",
+            "test-support",
+            "--",
+            "--test-threads=4",
+        ])
         .env("CARGO_TARGET_DIR", root.join("target"))
         .env_remove("RUSTFLAGS")
         .env_remove("RUSTDOCFLAGS")
@@ -422,13 +446,12 @@ fn the_crate_builds_and_tests_with_no_product_sources_present() {
         .expect("run cargo in the isolated copy");
     assert!(
         output.status.success(),
-        "the isolated crate did not build and test cleanly. Re-run `cargo test -p document-engine \
-         --test standalone -- --ignored --exact \
-         the_crate_builds_and_tests_with_no_product_sources_present`, or run `cargo test \
-         --offline` in a copy of document-engine (Cargo.toml with a `[workspace.package]` stating \
-         the declared minimum and the workspace's `[profile]` tables, src/, tests/ without \
-         tests/standalone.rs, assets/ and vocabulary.json) by hand.\nstatus: \
-         {}\nstdout:\n{}\nstderr:\n{}",
+        "the isolated crate did not build and test cleanly. Re-run the check with `--nocapture` \
+         to see why, or build the copy by hand — a copy of `document-engine` (Cargo.toml with a \
+         `[workspace.package]` stating the declared minimum and, from the workspace, its \
+         `[profile]` tables; src/, tests/ without tests/standalone.rs, assets/ and \
+         vocabulary.json) with `cargo test --offline --features test-support`.\nstatus: {}\nstdout:\n{}\n\
+         stderr:\n{}",
         output.status,
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr),

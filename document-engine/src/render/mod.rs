@@ -296,9 +296,10 @@ pub(crate) fn refusal(key: &str) -> Failure {
 
 /// What a part's reader reached: one that nests past the depth bound is read down to it and the rest
 /// of it is left out, one that holds more elements than the element bound is refused whole, one whose
-/// bytes are not readable XML is named with the fault the reader found, and one cut short states what
-/// it reached and is named with the part.
-#[derive(Clone, Debug)]
+/// bytes are not readable XML is named with the fault the reader found, one cut short states what it
+/// reached and is named with the part, and one holding a chunk that is not valid UTF-8 states what
+/// stands around the hole and is named with the part too.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum PartBound {
     /// It nests deeper than
     /// [`xml_element_depth_max`](crate::vocabulary::Limits::xml_element_depth_max), so the content
@@ -312,11 +313,14 @@ pub(crate) enum PartBound {
     /// It stops before the end of its bytes: what it states is read, and what it would have stated
     /// after that point is the loss.
     CutShort,
+    /// A chunk of it is not valid UTF-8: what it states around the hole is read, and the chunk is
+    /// the loss.
+    LostChunk,
 }
 
 impl PartBound {
     /// The bound a walk that stopped on `fault` reached: a part nested past the depth bound, or one
-    /// whose declaration cannot be decoded, with the fault the reader found.
+    /// whose declaration cannot be unescaped, with the fault the reader found.
     pub(crate) fn of(fault: &crate::names::Fault) -> Self {
         match fault.malformed() {
             Some(reason) => Self::Malformed(reason.to_owned()),
@@ -342,6 +346,7 @@ impl PartBound {
             }
             Self::Malformed(reason) => crate::support::part_malformed_note(part, reason),
             Self::CutShort => crate::support::part_cut_note(part),
+            Self::LostChunk => crate::support::part_lost_chunk_note(part),
         }
     }
 

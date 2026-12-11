@@ -1,15 +1,17 @@
-// The licence notices that sit beside the crate's captured parts, and the one home of their names:
-// the identity reads them, and the harness's comparison reads them, so the identity's exclusion and
-// the archive comparison cannot disagree about which files are notices.
-/// The notices by their path relative to the asset directory. A notice is not a part a deck holds,
-/// so it is skipped wherever the directory is compared with an archive and left out of the
-/// identity.
-pub const NOTICES: &[&str] = &["pptxgenjs-LICENSE.txt"];
+// The licence notices that sit beside the crate's captured parts and derived data, by the asset
+// directory they belong to: the identity reads them, and the harness's comparisons read them, so
+// the identity's exclusion and the archive comparison cannot disagree about which files are
+// notices.
 
+/// The notice beside the captured decks.
+pub const PPTX_NOTICES: &[&str] = &["pptxgenjs-LICENSE.txt"];
+/// The notice beside the captured Word parts.
+pub const DOCX_NOTICES: &[&str] = &["NOTICE"];
+/// The notice beside the line-break prohibitions, which are composed in this project.
+pub const LINEBREAK_NOTICES: &[&str] = &["NOTICE"];
 /// The notices and documentation that sit beside the layout's derived data, which are not data the
 /// crate's layout reads and so are not bytes the comparison's identity covers.
 pub const LAYOUT_NOTICES: &[&str] = &["LICENSE", "README.md"];
-
 /// The licence that sits beside the font programs the character data is drawn with, under
 /// `assets/fonts` and `assets`: a notice rather than data a shaper reads, so it stays out of the
 /// identity however the face beside it is spelled.
@@ -18,6 +20,19 @@ pub const FONT_NOTICES: &[&str] = &[
     "NotoSansMath-LICENSE.txt",
     "DejaVu-LICENSE.txt",
 ];
+
+/// The notices beside the files of one asset directory, by the directory's path under `assets`.
+#[must_use]
+pub fn notices(directory: &str) -> &'static [&'static str] {
+    match directory {
+        "pptx-create" => PPTX_NOTICES,
+        "docx-create" => DOCX_NOTICES,
+        "docx-layout" => LAYOUT_NOTICES,
+        "linebreak" => LINEBREAK_NOTICES,
+        "fonts" => FONT_NOTICES,
+        _ => &[],
+    }
+}
 
 /// Every font program the crate carries, by its path under the asset directory, with the licence
 /// notice beside it. A program added without an entry here ships unlicensed, which

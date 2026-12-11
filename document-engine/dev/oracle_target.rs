@@ -23,6 +23,12 @@
 // treated as `mod.rs` files, so this module's children are found beside `oracle/src/lib.rs` exactly
 // as they were. `crate::` inside them is this test binary, not the oracle, so every path in them
 // names the oracle's module — `crate::oracle::compare` where it once said `crate::compare`.
+//
+// The oracle's package was frozen on the `zip` 8 and `quick-xml` 0.39 interfaces it was captured
+// with; the engine's own code moves with the product's newer releases. These bindings give the
+// oracle the frozen versions under the names its sources spell.
+extern crate quick_xml_product as quick_xml;
+extern crate zip_product as zip;
 #[path = "oracle/src/lib.rs"]
 mod oracle;
 

@@ -11,7 +11,8 @@
 //! files on disk in both directions: a shipped file with no entry fails, and an entry with no file
 //! fails. The crate's `CAPTURED` table names the invariant parts, and every one of them must be
 //! among the shipped files; the remaining files are the fragments and whole parts the module's own
-//! constants name, and they are shipped too. There is no licence notice in this directory.
+//! constants name, and they are shipped too. The `NOTICE` beside these parts states their licence and
+//! is not one of them.
 
 use crate::docx_capture::{assets, captured_on_disk};
 use std::collections::BTreeSet;

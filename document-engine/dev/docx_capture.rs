@@ -84,7 +84,11 @@ fn collect(directory: &Path, prefix: &mut Vec<String>, out: &mut BTreeMap<String
             collect(&entry.path(), prefix, out);
         } else {
             let relative = prefix.join("/");
-            if let Ok(bytes) = std::fs::read(entry.path()) {
+            // A licence notice is not a part the crate writes, so it is not one the frozen table
+            // pins or a produced package holds.
+            if !crate::notices::DOCX_NOTICES.contains(&relative.as_str())
+                && let Ok(bytes) = std::fs::read(entry.path())
+            {
                 out.insert(relative, bytes);
             }
         }

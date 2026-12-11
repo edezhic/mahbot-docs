@@ -1126,6 +1126,48 @@ fn a_declaration_the_reader_cannot_decode_is_refused_with_its_part_and_fault() {
 }
 
 #[test]
+fn a_chunk_that_is_not_valid_utf8_costs_only_itself() {
+    // The reader consumes a text chunk before it decodes it, so the walk resumes past the hole: the
+    // words on both sides are delivered, and the part names the chunk it lost.
+    let dir = scratch();
+    let document = documents::DOCX_UNDECODABLE_RUN;
+    let path = document_in(dir.path(), document);
+    let Reading::Text { text, notes, .. } = read(&path, document.name, dir.path()) else {
+        panic!("a body holding one undecodable chunk is still read");
+    };
+    assert!(text.contains("Kept"), "the word before the hole: {text:?}");
+    assert!(text.contains("words"), "the word after it: {text:?}");
+    let lost = vocabulary()
+        .marks
+        .format("part_lost_chunk", &[("name", "word/document.xml")]);
+    assert!(
+        notes.contains(&lost),
+        "the hole is named with the part: {notes:?}"
+    );
+}
+
+#[test]
+fn a_slide_holding_one_undecodable_chunk_costs_only_that_chunk() {
+    // The same recovery on a deck's slide part: the words around the hole are delivered and the
+    // slide part names the chunk, so one bad byte does not cost the slide its text.
+    let dir = scratch();
+    let document = documents::PPTX_UNDECODABLE_RUN;
+    let path = document_in(dir.path(), document);
+    let Reading::Text { text, notes, .. } = read(&path, document.name, dir.path()) else {
+        panic!("a slide holding one undecodable chunk is still read");
+    };
+    assert!(text.contains("Kept"), "the word before the hole: {text:?}");
+    assert!(text.contains("words"), "the word after it: {text:?}");
+    let lost = vocabulary()
+        .marks
+        .format("part_lost_chunk", &[("name", "ppt/slides/slide1.xml")]);
+    assert!(
+        notes.contains(&lost),
+        "the hole is named with the part: {notes:?}"
+    );
+}
+
+#[test]
 fn a_malformed_slide_is_named_with_its_part_and_fault() {
     assert_part_malformed(documents::PPTX_MALFORMED_SLIDE, "ppt/slides/slide1.xml");
 }

@@ -126,13 +126,16 @@ them, so they are not part of the data's identity.
 
 ## Licence
 
-`LICENSE` is the package's own licence, copied verbatim. It covers the parts captured in
-`../docx-create/` too: the same library writes them, and that directory was captured from the
-reference's output before the kit retired, so it carries no licence file of its own.
+`LICENSE` is the package's own licence, copied verbatim. The same library writes the parts captured
+in `../docx-create/`, which carry the same licence as their own `NOTICE` beside them.
 
-The package's licence does not settle the data's provenance. The package states that its Arabic and
-supplementary width tables were generated from the proprietary application's own PDFs, and that its
-layout is checked against that application's output, but it does not name the openly licensed fonts
-behind the core tables. Part of this data is therefore derived from another vendor's application and
-fonts, and the package's licence cannot convey rights its author did not hold. That question is
-unresolved, and it is the owner's decision.
+The package's licence does not settle the data's provenance. The core tables are the advance widths
+of the faces Word lays out with — Calibri, Cambria, Arial, Times New Roman, Courier New and the rest
+of the set — and the data states no source for them beyond that. Its own width rules name the open,
+metric-compatible faces that measure exactly as those faces — Carlito, Caladea, Liberation Sans,
+Liberation Serif and Liberation Mono, with Arimo, Tinos and Cousine as their aliases — which says
+what the numbers are equal to, not where they came from. The package does state that its Arabic and
+supplementary width tables were generated from the proprietary application's own PDFs, so those parts
+are derived from another vendor's application and fonts, and the package's licence cannot convey
+rights its author did not hold. That part of the data ships with its licence position unresolved:
+nothing in this package settles it, and this note does not claim otherwise.

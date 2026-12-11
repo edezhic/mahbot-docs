@@ -19,7 +19,9 @@
 //!
 //! - **No panics of its own.** A reader error, an element nested past
 //!   [`max_element_depth`] or a part that will not parse degrades: the body makes the
-//!   package [`DocOutcome::Unreadable`] and every other part is skipped and named.
+//!   package [`DocOutcome::Unreadable`] and every other part is skipped and named. A chunk
+//!   that is not valid UTF-8 is the exception, because it costs itself alone: the walk goes
+//!   on past it and the part names the hole ([`crate::support::next_event`]).
 //! - **Every name is the one [`crate::names`] resolves for it** ([`Elem`] asks that rule), so a
 //!   producer using another prefix — or the strict spelling, or the default declaration — still
 //!   parses, and each walk reads a name only in the namespace it reads that name in.
@@ -126,7 +128,7 @@ struct Elem {
     /// name in, so a foreign `w:p` is not a paragraph and neither is a drawingml `a:p`.
     namespace: Option<&'static str>,
     /// The element's local name.
-    name: Vec<u8>,
+    name: String,
     /// Each attribute's conventional name — its namespace's prefix and its local name, or the local
     /// name alone for an attribute in no namespace — and its value.
     attrs: Vec<(String, String)>,
@@ -138,7 +140,7 @@ impl Elem {
     fn of(event: &BytesStart<'_>, scopes: &Scopes) -> Self {
         Self {
             namespace: scopes.namespace(event.name().as_ref()),
-            name: event.local_name().as_ref().to_vec(),
+            name: event.local_name().as_ref().to_owned(),
             attrs: event
                 .attributes()
                 .with_checks(false)
@@ -146,10 +148,7 @@ impl Elem {
                 .map(|attribute| {
                     (
                         scopes.attribute(attribute.key.as_ref()),
-                        attribute
-                            .unescape_value()
-                            .map(std::borrow::Cow::into_owned)
-                            .unwrap_or_default(),
+                        crate::support::value(&attribute).unwrap_or_default(),
                     )
                 })
                 .collect(),
@@ -188,16 +187,11 @@ enum Ev {
 /// Read the next event, resolving text, entity references and errors into owned values. The scope
 /// stack follows every start, empty and end event, so an element's name is read in the namespace
 /// its own declarations and its ancestors state.
-fn next_event(
-    reader: &mut Xml<'_>,
-    buffer: &mut Vec<u8>,
-    scopes: &mut Scopes,
-    ending: &mut Ending,
-) -> Ev {
-    match reader.read_event_into(buffer) {
-        Ok(Event::Start(event)) => {
-            // A declaration the reader cannot decode leaves the scope unknown, so no name below it
-            // can be resolved: the part is named with the fault rather than read as one holding
+fn event(reader: &mut Xml<'_>, buffer: &mut Vec<u8>, scopes: &mut Scopes, walk: &mut Walk) -> Ev {
+    match crate::support::next_event(reader, buffer) {
+        Ok(Some(Event::Start(event))) => {
+            // A declaration the reader cannot unescape leaves the scope unknown, so no name below
+            // it can be resolved: the part is named with the fault rather than read as one holding
             // nothing. A part past the depth bound is answered by the walk's own bound, one level on.
             if let Err(fault) = scopes.open(&event)
                 && let Some(reason) = crate::support::scope_fault(&fault)
@@ -206,7 +200,7 @@ fn next_event(
             }
             Ev::Start(Elem::of(&event, scopes))
         }
-        Ok(Event::Empty(event)) => {
+        Ok(Some(Event::Empty(event))) => {
             let opened = scopes.open(&event);
             let elem = Elem::of(&event, scopes);
             scopes.close();
@@ -218,32 +212,31 @@ fn next_event(
                 },
             }
         }
-        Ok(Event::End(_)) => {
+        Ok(Some(Event::End(_))) => {
             scopes.close();
             Ev::End
         }
-        // A character that will not decode costs that text, not the part — the
-        // same bargain the run text made before this walker existed.
-        Ok(Event::Text(event)) => match event.xml10_content() {
-            Ok(text) => Ev::Text(text.into_owned()),
-            Err(_) => Ev::Skip,
-        },
-        Ok(Event::GeneralRef(reference)) => {
+        Ok(Some(Event::Text(event))) => Ev::Text(event.xml10_content().into_owned()),
+        Ok(Some(Event::GeneralRef(reference))) => {
             let mut text = String::new();
             append_entity(&mut text, &reference);
             Ev::Text(text)
         }
         // A part cut short — inside a tag, or at an element boundary — states what it reached:
         // the walk ends there, and the caller names the cut with the part.
-        Ok(Event::Eof) => {
+        Ok(Some(Event::Eof)) => {
             if scopes.still_open() {
-                *ending = Ending::Cut;
+                walk.ending = Ending::Cut;
             }
             Ev::Eof
         }
-        Ok(_) => Ev::Skip,
+        Ok(Some(_)) => Ev::Skip,
+        Ok(None) => {
+            walk.lost_chunk = true;
+            Ev::Skip
+        }
         Err(error) if crate::support::xml_cut_short(&error) => {
-            *ending = Ending::Cut;
+            walk.ending = Ending::Cut;
             Ev::Eof
         }
         Err(error) => Ev::Fault(crate::support::fault_text(&error)),
@@ -259,6 +252,16 @@ enum Ending {
     /// The bytes stop before the part's own end: what it states is delivered, and the caller names
     /// the cut with the part.
     Cut,
+}
+
+/// How the part being walked is ending, and what the walk lost on the way.
+#[derive(Clone, Copy, Default)]
+struct Walk {
+    /// How the bytes ended: whole, or before the part's own end.
+    ending: Ending,
+    /// Whether a chunk of the part was not valid UTF-8 and was skipped: what the part states around
+    /// it is delivered, and the caller names the hole with the part.
+    lost_chunk: bool,
 }
 
 /// Which dispatch table [`Word::content`] uses for a container's children.
@@ -346,9 +349,10 @@ struct Word {
     /// The fault the part's reader found, when it stopped on one: what a reading names a part it
     /// cannot parse by.
     fault: Option<String>,
-    /// How the part being walked ended: one cut short delivers what it states, and the caller names
-    /// the cut with the part.
-    ending: Ending,
+    /// How the part being walked is ending, and what it lost on the way: one cut short delivers what
+    /// it states, one holding a chunk that is not valid UTF-8 delivers what stands around it, and the
+    /// caller names either with the part.
+    walk: Walk,
     /// The namespace scopes of the part being walked, so an element is recognised by the namespace
     /// it is in and not only by its local name.
     scopes: Scopes,
@@ -412,7 +416,7 @@ impl Word {
             counting: true,
             revisions: Revisions::default(),
             fault: None,
-            ending: Ending::Whole,
+            walk: Walk::default(),
             scopes: Scopes::new(),
             notes,
         }
@@ -490,10 +494,7 @@ impl Word {
     fn body(&mut self, xml: &[u8]) -> Option<String> {
         let sink = self.read_part(xml, true).ok()?;
         self.note_depth(DOCX_BODY_PART);
-        if self.ending == Ending::Cut {
-            self.notes
-                .push(crate::support::part_cut_note(DOCX_BODY_PART));
-        }
+        self.note_ending(DOCX_BODY_PART);
         self.described.extend(sink.charts);
         Some(sink.text)
     }
@@ -520,7 +521,7 @@ impl Word {
         let mut buffer = Vec::new();
         let mut depth = 0usize;
         loop {
-            match next_event(reader, &mut buffer, &mut self.scopes, &mut self.ending) {
+            match event(reader, &mut buffer, &mut self.scopes, &mut self.walk) {
                 Ev::Start(_) => depth += 1,
                 Ev::End if depth == 0 => return Ok(()),
                 Ev::End => depth -= 1,
@@ -534,6 +535,16 @@ impl Word {
     /// Note the part as one nested past the bound, when the walk just ended read it down to it.
     fn note_depth(&mut self, part: &str) {
         crate::support::note_depth(&mut self.notes, &self.scopes, part);
+    }
+
+    /// Name what the walk of `part` lost at its end, as [`crate::support::note_ending`] states it.
+    fn note_ending(&mut self, part: &str) {
+        crate::support::note_ending(
+            &mut self.notes,
+            part,
+            self.walk.ending == Ending::Cut,
+            self.walk.lost_chunk,
+        );
     }
 
     /// Enter the story part `part`: its directory and relationship lookup are set together,
@@ -568,7 +579,7 @@ impl Word {
         self.text_boxes = 0;
         self.scopes = Scopes::new();
         self.fault = None;
-        self.ending = Ending::Whole;
+        self.walk = Walk::default();
     }
 
     /// Read a container's children until the element's matching `End`.
@@ -580,7 +591,7 @@ impl Word {
         }
         let mut buffer = Vec::new();
         loop {
-            match next_event(reader, &mut buffer, &mut self.scopes, &mut self.ending) {
+            match event(reader, &mut buffer, &mut self.scopes, &mut self.walk) {
                 Ev::Start(elem) => {
                     self.record(&elem);
                     self.element(reader, level + 1, ctx, &elem, false)?;
@@ -692,7 +703,7 @@ impl Word {
     fn run_text(&mut self, reader: &mut Xml<'_>, level: usize) -> Result<(), Fault> {
         let mut buffer = Vec::new();
         loop {
-            match next_event(reader, &mut buffer, &mut self.scopes, &mut self.ending) {
+            match event(reader, &mut buffer, &mut self.scopes, &mut self.walk) {
                 Ev::Text(text) => self.push_text(&text),
                 Ev::Start(elem) => {
                     self.record(&elem);
@@ -715,7 +726,7 @@ impl Word {
         // does not depend on the one the part spells an element with.
         let start = crate::math::Element::with(
             String::new(),
-            String::from_utf8_lossy(&elem.name).into_owned(),
+            elem.name.clone(),
             elem.attrs
                 .iter()
                 .map(|(name, value)| (name.clone(), value.clone()))
@@ -735,6 +746,9 @@ impl Word {
             // The equation's own reader consumed its subtree, the closing tag included, so the
             // scope frame the walk opened for the equation is closed here.
             self.scopes.close();
+            // The equation's reader walks its bytes itself, so a hole it went on past is the part's
+            // own loss: it is named with the part, as every other hole the walk meets is.
+            self.walk.lost_chunk |= parsed.lost_chunk;
             parsed
         };
         let printed = crate::math::printed(
@@ -775,69 +789,69 @@ impl Word {
         // `a:t`, `a:tbl`) is a plain container, exactly as the page view reads it, so the reading
         // and the page never disagree about a name. A foreign container's children are still
         // walked, so a real `w:t` inside it reads.
-        match (elem.namespace, elem.name.as_slice()) {
-            (Some("w"), b"p") => self.paragraph(reader, level, empty),
-            (Some("w"), b"t" | b"delText") => {
+        match (elem.namespace, elem.name.as_str()) {
+            (Some("w"), "p") => self.paragraph(reader, level, empty),
+            (Some("w"), "t" | "delText") => {
                 if empty {
                     Ok(())
                 } else {
                     self.run_text(reader, level)
                 }
             }
-            (Some("w"), b"tab" | b"br" | b"cr" | b"noBreakHyphen" | b"softHyphen" | b"sym") => {
+            (Some("w"), "tab" | "br" | "cr" | "noBreakHyphen" | "softHyphen" | "sym") => {
                 self.leaf_text(elem);
                 self.ignored(reader, level, empty)
             }
-            (Some("w"), b"tbl") => self.table(reader, level, empty),
-            (Some("w"), b"tr") if !self.tables.is_empty() => self.row(reader, level, empty),
-            (Some("w"), b"tc") if !self.tables.is_empty() => self.cell(reader, level, empty),
-            (Some("w"), b"pPr") => self.props(reader, level, Ctx::ParagraphProps, empty),
-            (Some("w"), b"rPr") => self.run_props(reader, level, empty),
-            (Some("w"), b"tblPr") => self.props(reader, level, Ctx::TableProps, empty),
-            (Some("w"), b"tblGrid") => self.table_grid(reader, level, empty),
+            (Some("w"), "tbl") => self.table(reader, level, empty),
+            (Some("w"), "tr") if !self.tables.is_empty() => self.row(reader, level, empty),
+            (Some("w"), "tc") if !self.tables.is_empty() => self.cell(reader, level, empty),
+            (Some("w"), "pPr") => self.props(reader, level, Ctx::ParagraphProps, empty),
+            (Some("w"), "rPr") => self.run_props(reader, level, empty),
+            (Some("w"), "tblPr") => self.props(reader, level, Ctx::TableProps, empty),
+            (Some("w"), "tblGrid") => self.table_grid(reader, level, empty),
             // The row's own properties, and the table-property exceptions Word writes beside
             // `w:trPr` rather than inside it: the row reports both.
-            (Some("w"), b"trPr" | b"tblPrEx") => self.props(reader, level, Ctx::RowProps, empty),
-            (Some("w"), b"tcPr") => self.props(reader, level, Ctx::CellProps, empty),
-            (Some("w"), b"sectPr") => self.props(reader, level, Ctx::SectionProps, empty),
-            (Some("w"), b"ins" | b"del" | b"moveTo" | b"moveFrom") => {
+            (Some("w"), "trPr" | "tblPrEx") => self.props(reader, level, Ctx::RowProps, empty),
+            (Some("w"), "tcPr") => self.props(reader, level, Ctx::CellProps, empty),
+            (Some("w"), "sectPr") => self.props(reader, level, Ctx::SectionProps, empty),
+            (Some("w"), "ins" | "del" | "moveTo" | "moveFrom") => {
                 self.revision(reader, level, elem, empty)
             }
-            (Some("w"), b"footnoteReference") => {
+            (Some("w"), "footnoteReference") => {
                 self.note_reference(elem, NoteKind::Footnote);
                 self.ignored(reader, level, empty)
             }
-            (Some("w"), b"endnoteReference") => {
+            (Some("w"), "endnoteReference") => {
                 self.note_reference(elem, NoteKind::Endnote);
                 self.ignored(reader, level, empty)
             }
-            (Some("w"), b"commentRangeStart" | b"commentRangeEnd" | b"commentReference") => {
+            (Some("w"), "commentRangeStart" | "commentRangeEnd" | "commentReference") => {
                 self.comment_marker(elem);
                 self.ignored(reader, level, empty)
             }
-            (Some("w"), b"fldSimple") => self.simple_field(reader, level, elem, empty),
-            (Some("w"), b"fldChar") => {
+            (Some("w"), "fldSimple") => self.simple_field(reader, level, elem, empty),
+            (Some("w"), "fldChar") => {
                 self.field_char(elem);
                 self.ignored(reader, level, empty)
             }
-            (Some("w"), b"instrText") => self.instr_text(reader, level, empty),
+            (Some("w"), "instrText") => self.instr_text(reader, level, empty),
             // `w:delInstrText` is part of a deleted field instruction and `w:numberingChange`
             // names a list change: neither is text, and the `w:sdt` placeholder properties hold
             // no content either.
-            (Some("w"), b"delInstrText" | b"numberingChange" | b"sdtPr" | b"sdtEndPr") => {
+            (Some("w"), "delInstrText" | "numberingChange" | "sdtPr" | "sdtEndPr") => {
                 self.ignored(reader, level, empty)
             }
-            (Some("w"), b"txbxContent") => self.text_box(reader, level, empty),
-            (Some("w"), b"hyperlink") => self.hyperlink(reader, level, elem, empty),
+            (Some("w"), "txbxContent") => self.text_box(reader, level, empty),
+            (Some("w"), "hyperlink") => self.hyperlink(reader, level, elem, empty),
             // An equation is read as what it says rather than as its text runs glued together: the
             // subtree is read into the shared equation tree and printed in the linear form
             // `crate::math` states, marked so an agent can tell an equation from prose.
-            (Some("m"), b"oMath" | b"oMathPara") => self.equation(reader, elem, empty),
-            (Some("c" | "cx"), b"chart") => {
+            (Some("m"), "oMath" | "oMathPara") => self.equation(reader, elem, empty),
+            (Some("c" | "cx"), "chart") => {
                 self.chart(elem);
                 self.ignored(reader, level, empty)
             }
-            (Some("mc"), b"AlternateContent") => self.alternate_content(reader, level, empty),
+            (Some("mc"), "AlternateContent") => self.alternate_content(reader, level, empty),
             // Everything else is a plain container (`w:document`, `w:body`, `w:r`, `w:smartTag`,
             // `w:sdt`, `w:drawing`, `w:pict`, the bookmarks, …): its children are body content.
             _ => self.flow(reader, level, empty),
@@ -847,10 +861,10 @@ impl Word {
     /// The text a leaf run element contributes: `w:softHyphen` and `w:sym` are formatting marks
     /// with nothing readable, a tab is a tab, and a line break is a line end.
     fn leaf_text(&mut self, elem: &Elem) {
-        match elem.name.as_slice() {
-            b"tab" => self.push_str("\t"),
-            b"br" | b"cr" => self.end_line(),
-            b"noBreakHyphen" => self.push_str("-"),
+        match elem.name.as_str() {
+            "tab" => self.push_str("\t"),
+            "br" | "cr" => self.end_line(),
+            "noBreakHyphen" => self.push_str("-"),
             _ => {}
         }
     }
@@ -955,8 +969,8 @@ impl Word {
         if !elem.in_namespace("w") {
             return self.ignored(reader, level, empty);
         }
-        match elem.name.as_slice() {
-            b"pStyle" => {
+        match elem.name.as_str() {
+            "pStyle" => {
                 if let Some(para) = self.paras.last_mut() {
                     para.style = elem
                         .attr("w:val")
@@ -965,13 +979,13 @@ impl Word {
                         .map(str::to_owned);
                 }
             }
-            b"outlineLvl" => {
+            "outlineLvl" => {
                 if let Some(para) = self.paras.last_mut() {
                     para.outline = outline_level(elem);
                 }
             }
-            b"rPr" => return self.props(reader, level, Ctx::MarkProps, empty),
-            b"sectPr" => return self.props(reader, level, Ctx::SectionProps, empty),
+            "rPr" => return self.props(reader, level, Ctx::MarkProps, empty),
+            "sectPr" => return self.props(reader, level, Ctx::SectionProps, empty),
             _ => {}
         }
         self.ignored(reader, level, empty)
@@ -989,11 +1003,11 @@ impl Word {
         if !elem.in_namespace("w") {
             return self.ignored(reader, level, empty);
         }
-        match elem.name.as_slice() {
-            b"ins" => self.para_mark(mark("docx_para_mark_ins")),
-            b"del" => self.para_mark(mark("docx_para_mark_del")),
-            b"moveTo" => self.para_mark(mark("docx_para_mark_moved_here")),
-            b"moveFrom" => self.para_mark(mark("docx_para_mark_moved_away")),
+        match elem.name.as_str() {
+            "ins" => self.para_mark(mark("docx_para_mark_ins")),
+            "del" => self.para_mark(mark("docx_para_mark_del")),
+            "moveTo" => self.para_mark(mark("docx_para_mark_moved_here")),
+            "moveFrom" => self.para_mark(mark("docx_para_mark_moved_away")),
             _ => {}
         }
         self.ignored(reader, level, empty)
@@ -1021,10 +1035,10 @@ impl Word {
         if !elem.in_namespace("w") {
             return self.ignored(reader, level, empty);
         }
-        match elem.name.as_slice() {
-            b"ins" | b"moveTo" => self.row_mark(Mark::Inserted),
-            b"del" | b"moveFrom" => self.row_mark(Mark::Deleted),
-            b"gridBefore" => {
+        match elem.name.as_str() {
+            "ins" | "moveTo" => self.row_mark(Mark::Inserted),
+            "del" | "moveFrom" => self.row_mark(Mark::Deleted),
+            "gridBefore" => {
                 if let Some(table) = self.tables.last_mut() {
                     table.column = table
                         .column
@@ -1034,7 +1048,7 @@ impl Word {
             }
             // Neither schema gives a row's mark properties (`w:rPr` is a child of `w:pPr` alone),
             // so a stray producer's `w:rPr` here is read and dropped whole.
-            b"rPr" => return self.discarded(reader, level, empty),
+            "rPr" => return self.discarded(reader, level, empty),
             _ => {}
         }
         self.ignored(reader, level, empty)
@@ -1051,13 +1065,13 @@ impl Word {
             return self.ignored(reader, level, empty);
         }
         let restart = elem.attr("w:val") == Some("restart");
-        match elem.name.as_slice() {
-            b"gridSpan" => {
+        match elem.name.as_str() {
+            "gridSpan" => {
                 if let Some(cell) = self.cells.last_mut() {
                     cell.span = numeric_attr(elem, max_table_columns()).max(1);
                 }
             }
-            b"vMerge" => {
+            "vMerge" => {
                 if let Some(cell) = self.cells.last_mut() {
                     cell.merge = if restart {
                         Merge::Restart
@@ -1066,7 +1080,7 @@ impl Word {
                     };
                 }
             }
-            b"hMerge" => {
+            "hMerge" => {
                 if let Some(cell) = self.cells.last_mut() {
                     cell.hmerge = if restart {
                         Merge::Restart
@@ -1075,9 +1089,9 @@ impl Word {
                     };
                 }
             }
-            b"cellIns" => self.cell_mark(Mark::Inserted),
-            b"cellDel" => self.cell_mark(Mark::Deleted),
-            b"cellMerge" => self.cell_mark(Mark::MergeRevised),
+            "cellIns" => self.cell_mark(Mark::Inserted),
+            "cellDel" => self.cell_mark(Mark::Deleted),
+            "cellMerge" => self.cell_mark(Mark::MergeRevised),
             _ => {}
         }
         self.ignored(reader, level, empty)
@@ -1095,9 +1109,9 @@ impl Word {
         if !elem.in_namespace("w") {
             return self.ignored(reader, level, empty);
         }
-        match elem.name.as_slice() {
-            b"headerReference" => self.reference_part(elem, true),
-            b"footerReference" => self.reference_part(elem, false),
+        match elem.name.as_str() {
+            "headerReference" => self.reference_part(elem, true),
+            "footerReference" => self.reference_part(elem, false),
             _ => {}
         }
         self.ignored(reader, level, empty)
@@ -1105,7 +1119,7 @@ impl Word {
 
     /// The marker a property change raises on the thing whose formatting changed. A copy the walk
     /// is not rendering raises none.
-    fn change_marker(&mut self, ctx: Ctx, name: &[u8]) {
+    fn change_marker(&mut self, ctx: Ctx, name: &str) {
         if !self.counting {
             return;
         }
@@ -1120,7 +1134,7 @@ impl Word {
             Ctx::CellProps => self.cell_mark(Mark::FormatRevised),
             // The one property change a table holds outside `w:tblPr`: a `w:tblGridChange`
             // written beside its `w:tblGrid` is still that table's.
-            _ if name == b"tblGridChange" => self.table_mark(),
+            _ if name == "tblGridChange" => self.table_mark(),
             _ => {}
         }
     }
@@ -1223,7 +1237,7 @@ impl Word {
         let mut buffer = Vec::new();
         let mut columns = 0;
         loop {
-            match next_event(reader, &mut buffer, &mut self.scopes, &mut self.ending) {
+            match event(reader, &mut buffer, &mut self.scopes, &mut self.walk) {
                 Ev::Start(elem) => {
                     self.record(&elem);
                     if self.grid_child(&elem) {
@@ -1255,9 +1269,9 @@ impl Word {
         if !elem.in_namespace("w") {
             return false;
         }
-        match elem.name.as_slice() {
-            b"gridCol" => true,
-            b"tblGridChange" => {
+        match elem.name.as_str() {
+            "gridCol" => true,
+            "tblGridChange" => {
                 self.table_mark();
                 false
             }
@@ -1343,10 +1357,10 @@ impl Word {
         if empty {
             return Ok(());
         }
-        let (open, close) = match elem.name.as_slice() {
-            b"ins" => (mark("docx_ins_open"), mark("docx_ins_close")),
-            b"del" => (mark("docx_del_open"), mark("docx_del_close")),
-            b"moveTo" => (mark("docx_moved_here_open"), mark("docx_moved_here_close")),
+        let (open, close) = match elem.name.as_str() {
+            "ins" => (mark("docx_ins_open"), mark("docx_ins_close")),
+            "del" => (mark("docx_del_open"), mark("docx_del_close")),
+            "moveTo" => (mark("docx_moved_here_open"), mark("docx_moved_here_close")),
             _ => (mark("docx_moved_away_open"), mark("docx_moved_away_close")),
         };
         let before = self.buffers.last().map_or(0, |sink| sink.text.len());
@@ -1376,12 +1390,12 @@ impl Word {
         let Some(id) = elem.attr("w:id") else {
             return;
         };
-        let suffix = match elem.name.as_slice() {
-            b"commentRangeStart" => {
+        let suffix = match elem.name.as_str() {
+            "commentRangeStart" => {
                 self.comment_ranges.insert(id.to_owned());
                 " starts"
             }
-            b"commentRangeEnd" => " ends",
+            "commentRangeEnd" => " ends",
             _ if self.comment_ranges.contains(id) => return,
             _ => "",
         };
@@ -1464,7 +1478,7 @@ impl Word {
         let mut buffer = Vec::new();
         let mut text = String::new();
         loop {
-            match next_event(reader, &mut buffer, &mut self.scopes, &mut self.ending) {
+            match event(reader, &mut buffer, &mut self.scopes, &mut self.walk) {
                 Ev::Text(piece) => text.push_str(&piece),
                 Ev::Start(_) => self.ignored(reader, level + 1, false)?,
                 Ev::End | Ev::Eof => break,
@@ -1522,12 +1536,12 @@ impl Word {
         // rendered anything.
         let base = self.revisions.mark();
         loop {
-            match next_event(reader, &mut buffer, &mut self.scopes, &mut self.ending) {
+            match event(reader, &mut buffer, &mut self.scopes, &mut self.walk) {
                 // Every choice and fallback is consumed at the depth a child of
                 // this element has. A later one carries the text of one that had
                 // none, and the fallback speaks only when no choice rendered
                 // anything: Word writes the same content in each copy.
-                Ev::Start(elem) if elem.in_namespace("mc") && elem.name == b"Choice" => {
+                Ev::Start(elem) if elem.in_namespace("mc") && elem.name == "Choice" => {
                     if renders_nothing(choice.as_ref()) {
                         self.revisions.rollback(base);
                         choice = Some(self.render_block(reader, level + 1)?);
@@ -1535,7 +1549,7 @@ impl Word {
                         self.discarded(reader, level + 1, false)?;
                     }
                 }
-                Ev::Start(elem) if elem.in_namespace("mc") && elem.name == b"Fallback" => {
+                Ev::Start(elem) if elem.in_namespace("mc") && elem.name == "Fallback" => {
                     if renders_nothing(fallback.as_ref()) && renders_nothing(choice.as_ref()) {
                         self.revisions.rollback(base);
                         fallback = Some(self.render_block(reader, level + 1)?);
@@ -1646,9 +1660,7 @@ impl Word {
             let mark = self.revisions.mark();
             if let Ok(sink) = self.read_part(&xml, false) {
                 self.note_depth(&entry.part);
-                if self.ending == Ending::Cut {
-                    self.notes.push(crate::support::part_cut_note(&entry.part));
-                }
+                self.note_ending(&entry.part);
                 if sink.text.trim().is_empty() {
                     self.revisions.rollback(mark);
                 } else {
@@ -1727,9 +1739,7 @@ impl Word {
             self.notes.push(part_malformed_note(&part, &reason));
         } else {
             self.note_depth(&part);
-            if self.ending == Ending::Cut {
-                self.notes.push(crate::support::part_cut_note(&part));
-            }
+            self.note_ending(&part);
         }
     }
 
@@ -1745,7 +1755,7 @@ impl Word {
         }
         let mut buffer = Vec::new();
         loop {
-            match next_event(reader, &mut buffer, &mut self.scopes, &mut self.ending) {
+            match event(reader, &mut buffer, &mut self.scopes, &mut self.walk) {
                 Ev::Start(elem) if elem.in_namespace("w") && elem.name == kind.element() => {
                     self.definition(reader, level + 1, kind, &elem, false)?;
                 }
@@ -2069,11 +2079,11 @@ enum NoteKind {
 }
 
 impl NoteKind {
-    fn element(self) -> &'static [u8] {
+    fn element(self) -> &'static str {
         match self {
-            Self::Footnote => b"footnote",
-            Self::Endnote => b"endnote",
-            Self::Comment => b"comment",
+            Self::Footnote => "footnote",
+            Self::Endnote => "endnote",
+            Self::Comment => "comment",
         }
     }
 
@@ -2189,12 +2199,16 @@ fn keeps_definition(kind: NoteKind, id: &str, type_attr: Option<&str>) -> bool {
 }
 
 /// The ids a notes part defines, with the entries the walk skips left out.
+///
+/// A hole in the part is named by the walk that reads its definitions, which reads the same bytes:
+/// this scan has no part to name ([`scan_names_in`]).
 fn definition_ids(xml: &[u8], kind: NoteKind) -> Vec<String> {
     scan_names_in(xml, &["w"], kind.element(), |scopes, event| {
         let id = attr(scopes, event, "w:id")?;
         let type_attr = attr(scopes, event, "w:type");
         keeps_definition(kind, &id, type_attr.as_deref()).then_some(id)
     })
+    .map(|(ids, _)| ids)
     .unwrap_or_default()
 }
 
@@ -2276,10 +2290,13 @@ impl Styles {
         );
         match read_zip_entry(archive, &part) {
             ZipEntry::Bytes(xml) => match Self::parse(&xml) {
-                Ok((styles, cut)) => {
-                    if cut {
-                        notes.push(crate::support::part_cut_note(&part));
-                    }
+                Ok((styles, walk)) => {
+                    crate::support::note_ending(
+                        notes,
+                        &part,
+                        walk.ending == Ending::Cut,
+                        walk.lost_chunk,
+                    );
                     styles
                 }
                 Err(fault) => {
@@ -2298,22 +2315,29 @@ impl Styles {
     ///
     /// The part is not readable XML, with the fault the reader found, or it nests past the depth
     /// bound: either way the walk stops and the caller names the part. A part cut short answers the
-    /// styles it reached and says so, so the caller can name the cut with the part.
-    fn parse(xml: &[u8]) -> Result<(Self, bool), crate::names::Fault> {
+    /// styles it reached and says so, so the caller can name the cut with the part; so does one
+    /// holding a chunk that is not valid UTF-8, whose styles around it are read.
+    fn parse(xml: &[u8]) -> Result<(Self, Walk), crate::names::Fault> {
         let mut styles = Self::default();
         let mut scan = StyleScan::default();
         let mut reader = Reader::from_reader(xml);
         let mut buffer = Vec::new();
         let mut scopes = Scopes::new();
+        let mut walk = Walk::default();
         loop {
-            let event = match reader.read_event_into(&mut buffer) {
-                Ok(event) => event,
+            let event = match crate::support::next_event(&mut reader, &mut buffer) {
+                Ok(Some(event)) => event,
+                Ok(None) => {
+                    walk.lost_chunk = true;
+                    continue;
+                }
                 // A part cut inside a tag is a cut: the styles it reached are delivered, as they are
                 // for a part that ends at an element boundary.
+                Err(error) if crate::support::xml_cut_short(&error) => {
+                    walk.ending = Ending::Cut;
+                    return Ok((styles, walk));
+                }
                 Err(error) => {
-                    if crate::support::xml_cut_short(&error) {
-                        return Ok((styles, true));
-                    }
                     return Err(crate::names::Fault::Malformed(crate::support::fault_text(
                         &error,
                     )));
@@ -2331,7 +2355,10 @@ impl Styles {
             }
             buffer.clear();
         }
-        Ok((styles, scopes.still_open()))
+        if scopes.still_open() {
+            walk.ending = Ending::Cut;
+        }
+        Ok((styles, walk))
     }
 
     /// The heading level `style` names: what the style itself states — the
@@ -2379,11 +2406,11 @@ impl StyleScan {
                 scopes.namespace(event.name().as_ref()),
                 event.local_name().as_ref(),
             ) {
-                (Some("w"), b"pPr") => {
+                (Some("w"), "pPr") => {
                     self.paragraph_props = false;
                     None
                 }
-                (Some("w"), b"style") => self.current.take(),
+                (Some("w"), "style") => self.current.take(),
                 _ => None,
             },
             _ => None,
@@ -2397,8 +2424,8 @@ impl StyleScan {
         if !elem.in_namespace("w") {
             return None;
         }
-        match elem.name.as_slice() {
-            b"style" => {
+        match elem.name.as_str() {
+            "style" => {
                 // A style whose type is present and is not a paragraph style is
                 // not one a paragraph can name.
                 let paragraph = elem
@@ -2413,19 +2440,19 @@ impl StyleScan {
                     return self.current.take();
                 }
             }
-            b"pPr" if !empty => self.paragraph_props = self.current.is_some(),
+            "pPr" if !empty => self.paragraph_props = self.current.is_some(),
             // The two statements only count inside the style's own properties.
-            b"outlineLvl" if self.paragraph_props => {
+            "outlineLvl" if self.paragraph_props => {
                 if let Some((_, style)) = self.current.as_mut() {
                     style.outline = outline_level(elem);
                 }
             }
-            b"name" => {
+            "name" => {
                 if let Some((_, style)) = self.current.as_mut() {
                     style.name = style_value(elem);
                 }
             }
-            b"basedOn" => {
+            "basedOn" => {
                 if let Some((_, style)) = self.current.as_mut() {
                     style.based_on = style_value(elem);
                 }
@@ -2581,17 +2608,17 @@ struct RevisionsMark {
 /// one rather than matched by their `Change` suffix, which also catches
 /// `w:numberingChange` — a list-numbering change, which this reader leaves
 /// alone like the rest of list numbering.
-fn is_property_change(name: &[u8]) -> bool {
+fn is_property_change(name: &str) -> bool {
     matches!(
         name,
-        b"rPrChange"
-            | b"pPrChange"
-            | b"tblPrChange"
-            | b"tblPrExChange"
-            | b"tblGridChange"
-            | b"trPrChange"
-            | b"tcPrChange"
-            | b"sectPrChange"
+        "rPrChange"
+            | "pPrChange"
+            | "tblPrChange"
+            | "tblPrExChange"
+            | "tblGridChange"
+            | "trPrChange"
+            | "tcPrChange"
+            | "sectPrChange"
     )
 }
 
@@ -2601,13 +2628,13 @@ impl Revisions {
         if !elem.in_namespace("w") {
             return;
         }
-        match elem.name.as_slice() {
-            b"ins" | b"cellIns" => self.tallies.insertions += 1,
-            b"del" | b"cellDel" => self.tallies.deletions += 1,
-            b"moveTo" => self.tallies.moved_here += 1,
-            b"moveFrom" => self.tallies.moved_away += 1,
-            b"moveFromRangeStart" => self.tallies.move_ranges += 1,
-            b"cellMerge" => self.tallies.formatting += 1,
+        match elem.name.as_str() {
+            "ins" | "cellIns" => self.tallies.insertions += 1,
+            "del" | "cellDel" => self.tallies.deletions += 1,
+            "moveTo" => self.tallies.moved_here += 1,
+            "moveFrom" => self.tallies.moved_away += 1,
+            "moveFromRangeStart" => self.tallies.move_ranges += 1,
+            "cellMerge" => self.tallies.formatting += 1,
             name if is_property_change(name) => self.tallies.formatting += 1,
             _ => return,
         }

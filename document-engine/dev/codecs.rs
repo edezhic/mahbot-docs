@@ -71,7 +71,7 @@ pub const CODECS: &[&str] = &[
     // on — `smallvec`, `yoke`, `zerovec`, `tinystr` and the rest — carry no mapping or encoding of
     // their own, so a bump there cannot decide a compared byte and is not recorded.
     // `cargo tree -p url --offline` resolves the tree from the local cargo cache: url 2.5.8 →
-    // idna 1.1.0 → idna_adapter 1.2.2 → icu_normalizer 2.2.0 / icu_properties 2.2.0, and
+    // idna 1.1.0 → idna_adapter 1.2.2 → icu_normalizer 2.4.0 / icu_properties 2.4.0, and
     // icu_provider 2.4.0 → zerotrie 0.2.5.
     "url",
     "idna",

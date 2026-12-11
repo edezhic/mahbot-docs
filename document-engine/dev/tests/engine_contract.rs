@@ -608,10 +608,41 @@ fn the_crate_identity_covers_the_captured_parts() {
             "the crate's identity does not cover the captured part `{name}`"
         );
     }
-    for notice in crate::notices::NOTICES {
+    for notice in crate::notices::PPTX_NOTICES
+        .iter()
+        .chain(crate::notices::DOCX_NOTICES)
+    {
         assert!(
             !identity.components.keys().any(|key| key.ends_with(notice)),
             "a licence notice is not a part a deck holds: `{notice}`"
         );
+    }
+}
+
+/// Every notice the harness knows of is a file the crate ships beside the data it covers, so a
+/// rename cannot drop a licence silently.
+#[test]
+fn every_asset_notice_is_present() {
+    use crate::notices::notices;
+
+    let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets");
+    for directory in [
+        "pptx-create",
+        "docx-create",
+        "linebreak",
+        "docx-layout",
+        "fonts",
+    ] {
+        let named = notices(directory);
+        assert!(
+            !named.is_empty(),
+            "`{directory}` states the notices it ships"
+        );
+        for notice in named {
+            assert!(
+                assets.join(directory).join(notice).exists(),
+                "the notice `{directory}/{notice}` is missing"
+            );
+        }
     }
 }

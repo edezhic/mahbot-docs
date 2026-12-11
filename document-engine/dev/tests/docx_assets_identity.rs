@@ -6,7 +6,7 @@
 //! records. The licence notices and the layout's probes are documentation: the writer produces
 //! neither, so neither may move the identity.
 use crate::engine::Reader as _;
-use crate::notices::{LAYOUT_NOTICES, NOTICES};
+use crate::notices::{DOCX_NOTICES, LAYOUT_NOTICES, notices};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -41,7 +41,7 @@ fn the_crate_identity_covers_the_docx_assets() {
                 .expect("a file under the asset directory")
                 .to_string_lossy()
                 .replace('\\', "/");
-            if NOTICES.contains(&name.as_str()) || LAYOUT_NOTICES.contains(&name.as_str()) {
+            if notices(directory).contains(&name.as_str()) {
                 continue;
             }
             // The probes are documentation, not data the layout reads.
@@ -69,7 +69,7 @@ fn the_crate_identity_covers_the_docx_assets() {
 #[test]
 fn the_crate_identity_leaves_the_notices_and_probes_out() {
     let identity = crate::reference::CrateReader.identity();
-    for notice in NOTICES.iter().chain(LAYOUT_NOTICES) {
+    for notice in DOCX_NOTICES.iter().chain(LAYOUT_NOTICES) {
         assert!(
             !identity
                 .components

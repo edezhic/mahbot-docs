@@ -33,7 +33,7 @@ use std::sync::LazyLock;
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
 
-use crate::support::append_entity;
+use crate::support::{append_entity, next_event};
 use crate::vocabulary::vocabulary;
 
 /// The property containers a construct may state: how it is drawn, never what it says.
@@ -207,7 +207,8 @@ impl Element {
 
     /// The element with every name and attribute prefix removed, and the prefix kept beside it.
     pub(crate) fn of_start(event: &BytesStart<'_>) -> Self {
-        let (prefix, name) = split(event.name().as_ref());
+        let qualified = event.name();
+        let (prefix, name) = split(qualified.as_ref());
         let attributes = event
             .attributes()
             .with_checks(false)
@@ -215,15 +216,12 @@ impl Element {
             .map(|attribute| {
                 let (_, name) = split(attribute.key.as_ref());
                 (
-                    name,
-                    attribute
-                        .unescape_value()
-                        .map(std::borrow::Cow::into_owned)
-                        .unwrap_or_default(),
+                    name.to_owned(),
+                    crate::support::value(&attribute).unwrap_or_default(),
                 )
             })
             .collect();
-        Self::with(prefix, name, attributes)
+        Self::with(prefix.to_owned(), name.to_owned(), attributes)
     }
 }
 
@@ -244,17 +242,13 @@ pub(crate) fn on(property: Option<&Element>) -> bool {
         .is_some_and(|property| !matches!(property.attribute("val"), Some("0" | "false" | "off")))
 }
 
-/// An element's qualified name as its prefix and its local name.
-pub(crate) fn split(qualified: &[u8]) -> (String, String) {
-    let at = qualified.iter().position(|byte| *byte == b':');
-    let (prefix, name) = match at {
-        Some(at) => (&qualified[..at], &qualified[at + 1..]),
-        None => (&[][..], qualified),
-    };
-    (
-        String::from_utf8_lossy(prefix).into_owned(),
-        String::from_utf8_lossy(name).into_owned(),
-    )
+/// An element's qualified name as its prefix and its local name; the prefix is empty when the
+/// name states none.
+pub(crate) fn split(qualified: &str) -> (&str, &str) {
+    match qualified.split_once(':') {
+        Some((prefix, name)) => (prefix, name),
+        None => ("", qualified),
+    }
 }
 
 /// One equation subtree as it was read, and whether a bound stopped it short.
@@ -263,6 +257,9 @@ pub(crate) struct Parsed {
     /// Whether the tree was cut at its depth or element bound: what the tree holds is what the
     /// caller reads, and the rest was not read.
     pub(crate) cut: bool,
+    /// Whether a chunk of the part is not valid UTF-8 and was left out: what the tree holds is what
+    /// stands around the hole, and the caller names the part with it.
+    pub(crate) lost_chunk: bool,
 }
 
 impl Parsed {
@@ -271,6 +268,7 @@ impl Parsed {
         Self {
             element,
             cut: false,
+            lost_chunk: false,
         }
     }
 }
@@ -280,7 +278,9 @@ impl Parsed {
 /// `None` when the part cannot be read at all. A part cut short inside the equation is not that: the
 /// walk ends where the bytes do, as it does everywhere else, and the tree answers what it read. A
 /// bound that is reached stops the tree growing but not the walk: the subtree is consumed so the
-/// caller's own reader is left after it, and [`Parsed::cut`] says the equation was cut short.
+/// caller's own reader is left after it, and [`Parsed::cut`] says the equation was cut short. A
+/// chunk that is not valid UTF-8 is skipped and the walk goes on past it, as everywhere else: the
+/// form it held is not the whole equation, and [`Parsed::lost_chunk`] says so.
 pub(crate) fn read(
     reader: &mut Reader<&[u8]>,
     start: Element,
@@ -292,10 +292,11 @@ pub(crate) fn read(
     let mut depth = 0_usize;
     let mut elements = 1_usize;
     let mut cut = false;
+    let mut lost_chunk = false;
     let mut buffer = Vec::new();
     loop {
-        match reader.read_event_into(&mut buffer) {
-            Ok(Event::Start(event)) => {
+        match next_event(reader, &mut buffer) {
+            Ok(Some(Event::Start(event))) => {
                 depth += 1;
                 if depth <= depth_max && elements < elements_max {
                     elements += 1;
@@ -304,7 +305,7 @@ pub(crate) fn read(
                     cut = true;
                 }
             }
-            Ok(Event::Empty(event)) => {
+            Ok(Some(Event::Empty(event))) => {
                 if depth < depth_max && elements < elements_max {
                     elements += 1;
                     push_child(&mut root, &mut stack, Element::of_start(&event));
@@ -312,9 +313,13 @@ pub(crate) fn read(
                     cut = true;
                 }
             }
-            Ok(Event::End(_)) => {
+            Ok(Some(Event::End(_))) => {
                 if depth == 0 {
-                    return Some(Parsed { element: root, cut });
+                    return Some(Parsed {
+                        element: root,
+                        cut,
+                        lost_chunk,
+                    });
                 }
                 depth -= 1;
                 if stack.len() > depth
@@ -323,15 +328,14 @@ pub(crate) fn read(
                     push_child(&mut root, &mut stack, done);
                 }
             }
-            Ok(Event::Text(event)) => {
+            Ok(Some(Event::Text(event))) => {
                 if stack.len() == depth
                     && let Some(open) = stack.last_mut()
-                    && let Ok(text) = event.xml10_content()
                 {
-                    open.text.push_str(&text);
+                    open.text.push_str(&event.xml10_content());
                 }
             }
-            Ok(Event::GeneralRef(reference)) => {
+            Ok(Some(Event::GeneralRef(reference))) => {
                 if stack.len() == depth
                     && let Some(open) = stack.last_mut()
                 {
@@ -341,17 +345,19 @@ pub(crate) fn read(
             // A part that ends inside the equation is cut short, as it is anywhere else: the
             // constructs still open are closed where the bytes stop, so the equation says what it
             // read, and the caller is told the rest was not there.
-            Ok(Event::Eof) => {
+            Ok(Some(Event::Eof)) => {
                 while let Some(done) = stack.pop() {
                     push_child(&mut root, &mut stack, done);
                 }
                 return Some(Parsed {
                     element: root,
                     cut: true,
+                    lost_chunk,
                 });
             }
+            Ok(None) => lost_chunk = true,
+            Ok(Some(_)) => {}
             Err(_) => return None,
-            Ok(_) => {}
         }
         buffer.clear();
     }
@@ -464,7 +470,8 @@ pub(crate) struct Printed {
 /// This is what tells an edit that its find names an equation's own text — which the reading prints
 /// as the equation it states and an edit does not address — rather than text the part does not hold.
 /// The part is parsed again here, equation by equation, because a find that missed the text the walk
-/// reads is asked this only after that miss.
+/// reads is asked this only after that miss. A chunk that is not valid UTF-8 costs the equations it
+/// stands in and no other, so the walk goes on past it.
 pub(crate) fn part_states(xml: &[u8], find: &str) -> bool {
     if find.trim().is_empty() {
         return false;
@@ -473,9 +480,9 @@ pub(crate) fn part_states(xml: &[u8], find: &str) -> bool {
     let mut reader = Reader::from_reader(xml);
     let mut buffer = Vec::new();
     loop {
-        match reader.read_event_into(&mut buffer) {
-            Ok(Event::Start(event))
-                if matches!(event.local_name().as_ref(), b"oMath" | b"oMathPara") =>
+        match next_event(&mut reader, &mut buffer) {
+            Ok(Some(Event::Start(event)))
+                if matches!(event.local_name().as_ref(), "oMath" | "oMathPara") =>
             {
                 if let Some(parsed) = read(
                     &mut reader,
@@ -487,8 +494,8 @@ pub(crate) fn part_states(xml: &[u8], find: &str) -> bool {
                     return true;
                 }
             }
-            Ok(Event::Eof) | Err(_) => return false,
-            _ => {}
+            Ok(Some(Event::Eof)) | Err(_) => return false,
+            Ok(Some(_) | None) => {}
         }
         buffer.clear();
     }
@@ -708,6 +715,7 @@ pub fn forms(line: &str) -> Vec<(&str, bool)> {
 /// Whether `form` ends with the cut mark's tail as the mark states it: a document's own tail is
 /// escaped, so an odd number of backslashes before it protects it and an even number leaves it as the
 /// reading's.
+#[cfg(any(test, feature = "test-support"))]
 fn cut_short(form: &str, tail: &str) -> bool {
     if tail.is_empty() {
         return false;
@@ -1052,6 +1060,34 @@ mod tests {
         let fraction = parsed("<m:oMath><m:f><m:num><m:r><m:t>b</m:t></m:r></m:num>");
         assert!(fraction.cut, "the part ended inside the fraction");
         assert_eq!(linear(&fraction.element, LIMIT).0, "\\frac{b}{}");
+    }
+
+    #[test]
+    fn an_equation_holding_a_hole_answers_the_runs_around_it() {
+        // A chunk that is not valid UTF-8 costs the run it sits in and no other, and it is a hole
+        // rather than a cut: the caller names the part, not an equation that was shortened.
+        let markup =
+            b"<m:oMath><m:r><m:t>Kept</m:t></m:r><m:r><m:t>bad \xff</m:t></m:r><m:r><m:t>words</m:t></m:r></m:oMath>";
+        let mut reader = Reader::from_reader(&markup[..]);
+        reader.config_mut().trim_text(false);
+        let start = loop {
+            match reader.read_event().expect("an element") {
+                Event::Start(event) => break Element::of_start(&event),
+                Event::Eof => panic!("no element"),
+                _ => {}
+            }
+        };
+        let parsed = read(
+            &mut reader,
+            start,
+            crate::vocabulary::vocabulary().engine.math_depth_max,
+            crate::vocabulary::vocabulary().engine.math_elements_max,
+        )
+        .expect("a subtree");
+        assert!(parsed.lost_chunk, "the equation names its hole");
+        assert!(!parsed.cut, "a hole is not a cut");
+        let (linear, _) = linear(&parsed.element, LIMIT);
+        assert_eq!(linear, "Keptwords", "the runs around the hole");
     }
 
     #[test]

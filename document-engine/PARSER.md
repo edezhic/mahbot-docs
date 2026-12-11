@@ -1,12 +1,11 @@
 # The retired kit's parser, tolerance by tolerance
 
 Throughout this document **the reference** means the parser the retired document kit read PDFs with:
-**pdf-lib 1.17.1**, the JavaScript PDF library. (`../INVENTORY.md` defines the word for the folder;
-this document narrows it to that parser.) The kit has retired, so the library is no longer in this
-workspace; what it did is still this document's subject, because the engine's writing half ports its
-parser and its tolerance is the specification the port is held to. Every "the probe", "the probe's
-rows" and `parity/scripts/probe-pdf-bounds.mjs` below names an instrument that retired with the kit:
-the observations stand as recorded measurements, and none of them can be re-derived here.
+**pdf-lib 1.17.1**, the JavaScript PDF library. The kit has retired, so the library is no longer in
+this workspace; what it did is still this document's subject, because the engine's writing half
+ports its parser and its tolerance is the specification the port is held to. Every "the probe", "the
+probe's rows" and `parity/scripts/probe-pdf-bounds.mjs` below names an instrument that retired with
+the kit: the observations stand as recorded measurements, and none of them can be re-derived here.
 
 The two-sided comparison of damaged shapes retired with the kit too: `parity/tests/pdf_damaged_shapes.rs`
 drove each shape through both writers and compared what each side wrote, which the gate's canonical

@@ -65,18 +65,18 @@ pub(crate) const TITLE_PLACE: (f64, f64, f64, f64) = {
 /// The content area a placeholder takes when no part frames it, as fractions of the page.
 pub(crate) const CONTENT_PLACE: (f64, f64, f64, f64) = (0.1, 0.25, 0.8, 0.6);
 
-/// A package a deck's layout list is read from: the text of a part by name, and every name it
+/// A package a deck's layout list is read from: the bytes of a part by name, and every name it
 /// holds. Each half adapts its own package to this, so the traversal below is the one home of the
 /// deck's master and layout order.
 ///
-/// [`part`](Parts::part) answers a part's text as the package holds it, so a reading that reads one
-/// part at a time holds one part's text at a time: it lists a deck of any size without keeping the
-/// parts it read.
+/// [`part`](Parts::part) answers a part's bytes as the package holds them, so the traversal scans
+/// what the part states: a chunk that is not valid UTF-8 is a hole it names with the part rather than
+/// a character it reads, and a reading that reads one part at a time holds one part at a time.
 pub(crate) trait Parts {
-    /// The text of the part `name`, when the package holds it. Borrowed where the package already
-    /// holds the text, so a caller reads a part without copying it, and a reading that reads one
-    /// part at a time holds one part's text at a time.
-    fn part(&mut self, name: &str) -> Option<Cow<'_, str>>;
+    /// The bytes of the part `name`, when the package holds it. Borrowed where the package already
+    /// holds them, so a caller reads a part without copying it, and a reading that reads one part at
+    /// a time holds one part at a time.
+    fn part(&mut self, name: &str) -> Option<Cow<'_, [u8]>>;
     /// Whether the package holds a part by that name, without reading it.
     fn holds(&mut self, name: &str) -> bool;
     /// Every part name the package holds.
@@ -147,7 +147,7 @@ pub(crate) fn layouts(parts: &mut impl Parts) -> Vec<Listed> {
     // listed once, so the first master that names it decides which master stands behind it. The set
     // keeps that lookup constant, so a deck listing many layouts costs what it lists.
     let mut seen: HashSet<String> = HashSet::new();
-    let presentation = ids(parts, PRESENTATION, b"sldMasterId");
+    let presentation = ids(parts, PRESENTATION, "sldMasterId");
     if !presentation.is_empty() {
         let presentation_targets = relationships(parts, &rels_part_for(PRESENTATION));
         for master_id in presentation {
@@ -155,7 +155,7 @@ pub(crate) fn layouts(parts: &mut impl Parts) -> Vec<Listed> {
                 continue;
             };
             let master = resolve_part(PPT_BASE, target);
-            let layout_ids = ids(parts, &master, b"sldLayoutId");
+            let layout_ids = ids(parts, &master, "sldLayoutId");
             let master_targets = relationships(parts, &rels_part_for(&master));
             for layout_id in layout_ids {
                 let Some(target) = master_targets.get(&layout_id) else {
@@ -205,13 +205,13 @@ fn scanned<T>(
     parts: &mut impl Parts,
     part: &str,
     namespaces: &[&str],
-    local: &[u8],
+    local: &str,
     collect: impl FnMut(&Scopes, &BytesStart<'_>) -> Option<T>,
 ) -> Option<Vec<T>> {
-    let text = parts.part(part)?;
-    match crate::support::scan_names_in_checked(text.as_bytes(), part, namespaces, local, collect) {
-        Ok((found, line)) => {
-            if let Some(line) = line {
+    let bytes = parts.part(part)?;
+    match crate::support::scan_names_in_checked(&bytes, part, namespaces, local, collect) {
+        Ok((found, lines)) => {
+            for line in lines {
                 parts.unreadable(line);
             }
             Some(found)
@@ -231,7 +231,7 @@ fn layout_master(parts: &mut impl Parts, layout: &str) -> Option<String> {
         parts,
         &rels,
         &["package-relationships"],
-        b"Relationship",
+        "Relationship",
         |scopes, event| {
             let kind = attr(scopes, event, "Type")?;
             kind.ends_with("/slideMaster")
@@ -285,7 +285,7 @@ impl Family<'_> {
 /// Every relationship id a `p:` element of `element`'s local name states, in the order the part
 /// lists them: the deck's own master and layout lists are the presentation namespace's, whatever
 /// prefix a part spells it with.
-fn ids(parts: &mut impl Parts, part: &str, element: &[u8]) -> Vec<String> {
+fn ids(parts: &mut impl Parts, part: &str, element: &str) -> Vec<String> {
     scanned(parts, part, &["p"], element, rel_id).unwrap_or_default()
 }
 
@@ -296,7 +296,7 @@ fn relationships(parts: &mut impl Parts, rels: &str) -> HashMap<String, String> 
         parts,
         rels,
         &["package-relationships"],
-        b"Relationship",
+        "Relationship",
         |scopes, event| Some((attr(scopes, event, "Id")?, attr(scopes, event, "Target")?)),
     )
     .unwrap_or_default()
@@ -307,7 +307,7 @@ fn relationships(parts: &mut impl Parts, rels: &str) -> HashMap<String, String> 
 /// The name `p:sldLayout/p:cSld/@name` gives a layout, or `None` when it states none or a blank one.
 /// A name a document states is flattened to one line, so it cannot forge a reading line of its own.
 fn layout_name(parts: &mut impl Parts, part: &str) -> Option<String> {
-    scanned(parts, part, &["p"], b"cSld", |scopes, event| {
+    scanned(parts, part, &["p"], "cSld", |scopes, event| {
         attr(scopes, event, "name")
     })?
     .into_iter()
@@ -349,8 +349,8 @@ mod tests {
     }
 
     impl Parts for Package {
-        fn part(&mut self, name: &str) -> Option<Cow<'_, str>> {
-            self.0.get(name).map(|text| Cow::Borrowed(text.as_str()))
+        fn part(&mut self, name: &str) -> Option<Cow<'_, [u8]>> {
+            self.0.get(name).map(|text| Cow::Borrowed(text.as_bytes()))
         }
 
         fn holds(&mut self, name: &str) -> bool {

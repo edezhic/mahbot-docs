@@ -135,7 +135,8 @@ impl<'a> Package<'a> {
     /// at all — and what stopped it is noted: a part that nests past the depth bound is read down to
     /// it, and the arm names the content it left out; a part that is not readable XML is noted with
     /// the fault the reader found, so the arm names the part and what is wrong with it; a part cut
-    /// short answers what it reached, and the cut is named with the part.
+    /// short answers what it reached, and the cut is named with the part; a part holding a chunk that
+    /// is not valid UTF-8 answers what it states around the hole, and the hole is named with the part.
     pub(crate) fn tree(&self, name: &str) -> Option<Node> {
         let bytes = self.part(name)?;
         match tree(bytes) {
@@ -145,6 +146,9 @@ impl<'a> Package<'a> {
                 }
                 if clipped.cut {
                     self.reach(name, super::PartBound::CutShort);
+                }
+                if clipped.lost_chunk {
+                    self.reach(name, super::PartBound::LostChunk);
                 }
                 Some(node)
             }
@@ -159,29 +163,39 @@ impl<'a> Package<'a> {
         }
     }
 
-    /// Note that `name` reached `bound`, once: a part reached twice is one line, and every part
-    /// reached is named rather than only the first.
+    /// Note that `name` reached `bound`, once: a part reached for the same bound twice is one line,
+    /// and a part that is both cut short and holed states both — they are different losses, as
+    /// [`crate::support::note_ending`] states them for a report.
     pub(super) fn reach(&self, name: &str, bound: super::PartBound) {
         let mut refused = self.refused.borrow_mut();
-        if !refused.iter().any(|(held, _)| held == name) {
+        if !refused
+            .iter()
+            .any(|(held, reached)| held == name && *reached == bound)
+        {
             refused.push((name.to_string(), bound));
         }
     }
 
     /// The first part this render refused for reaching one of its bounds, and which: the part whose
-    /// absence decides whether the package is a document at all. A part cut short is not one the
-    /// package could not open — its own content is read, and what it left out is named beside the
-    /// pages — so it never answers that question.
+    /// absence decides whether the package is a document at all. A part cut short, and one holding a
+    /// chunk that is not valid UTF-8, are not parts the package could not open — their own content is
+    /// read, and what they left out is named beside the pages — so neither answers that question.
     pub(crate) fn refused(&self) -> Option<(String, super::PartBound)> {
         self.refused
             .borrow()
             .iter()
-            .find(|(_, bound)| !matches!(bound, super::PartBound::CutShort))
+            .find(|(_, bound)| {
+                !matches!(
+                    bound,
+                    super::PartBound::CutShort | super::PartBound::LostChunk
+                )
+            })
             .cloned()
     }
 
-    /// The line naming every part this render refused, each part once: what an arm states in its
-    /// unshown report, so all three families name the same losses the same way.
+    /// The line naming every part this render refused, each part's bound once: what an arm states in
+    /// its unshown report, so all three families name the same losses the same way. A part that
+    /// reached two bounds states two lines, because they are two losses.
     pub(crate) fn refused_lines(&self) -> Vec<String> {
         self.refused
             .borrow()
@@ -205,8 +219,8 @@ impl<'a> Package<'a> {
     }
 
     /// Note that `name` reached the bound the scope fault its walk stopped on states: a part nested
-    /// past the depth bound is named as one too deep, and one whose declaration could not be decoded
-    /// as malformed.
+    /// past the depth bound is named as one too deep, and one whose declaration could not be
+    /// unescaped as malformed.
     pub(crate) fn faulted(&self, name: &str, fault: &crate::names::Fault) {
         self.reach(name, super::PartBound::of(fault));
     }
@@ -361,7 +375,14 @@ pub(crate) struct Objects<'a> {
 /// exactly as a drawn page is — but only for the objects a part states: a part that will not parse
 /// states none, so the frame its preview belongs to is no object the document names, and the preview
 /// is counted as the drawing or picture it is. A part the arm already holds as a tree is streamed a
-/// second time here rather than shared, because the census must reach parts the arm never reads.
+/// second time here rather than shared, because the census must reach parts the arm never reads. A
+/// part holding a chunk that is not valid UTF-8 is counted from what stands around the hole, and the
+/// part is named with the hole ([`super::PartBound::LostChunk`]) — once, however many walks read it.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one streamed pass over a part, whose state is the open owners, the depth and the \
+              part's own scopes"
+)]
 pub(crate) fn object_previews(
     package: &Package<'_>,
     root: &str,
@@ -428,7 +449,18 @@ pub(crate) fn object_previews(
         let mut depth = 0_usize;
         let mut scopes = Scopes::new();
         let mut open: Vec<(usize, Option<String>, Option<String>)> = Vec::new();
-        while let Ok(event) = reader.read_event_into(&mut buffer) {
+        let mut lost_chunk = false;
+        loop {
+            let event = match crate::support::next_event(&mut reader, &mut buffer) {
+                Ok(Some(event)) => event,
+                // A chunk that is not valid UTF-8 costs the object it stands in and no other: the
+                // census goes on past it, and the part is named with the hole.
+                Ok(None) => {
+                    lost_chunk = true;
+                    continue;
+                }
+                Err(_) => break,
+            };
             // The part's own declarations are in scope before a name is resolved, so a preview
             // attribute is read in the namespace the part binds it to. A part whose scope cannot be
             // resolved stops the census here, named rather than counted as one holding nothing.
@@ -473,6 +505,9 @@ pub(crate) fn object_previews(
                 scopes.close();
             }
             buffer.clear();
+        }
+        if lost_chunk {
+            package.reach(name, super::PartBound::LostChunk);
         }
     }
     previews

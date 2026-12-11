@@ -443,13 +443,11 @@ the port reads, its module list, the probe scripts its exclusions rest on, and i
 bytes are frozen expectations now: nothing re-derives them, so a change to either captured-part
 directory or to the layout data is a deliberate replacement. Their line endings differ part by
 part, so the root `.gitattributes` pins the two captured-part directories with rules scoped to
-those directories alone rather than a blanket setting. Two licences ship beside the data they
+those directories alone rather than a blanket setting. Notices ship beside the data they
 cover: `pptxgenjs-LICENSE.txt` for the deck's captured parts (the output of `pptxgenjs` 4.0.1,
-which ships under the MIT licence), and `docx-layout/LICENSE` for the `docx` 9.12.0 tables — and
-for the Word parts captured in `docx-create/`, which the same library writes. `docx-create/` holds
-no licence file of its own, and `docx-layout/README.md` is where the pointer to the licence that
-covers it lives. The `docx` tables' provenance and unresolved licence question are that README's
-too.
+which ships under the MIT licence), `docx-create/NOTICE` for the Word parts the same library writes,
+`docx-layout/LICENSE` for its 9.12.0 tables — whose provenance and unresolved licence question are
+`docx-layout/README.md`'s — and `linebreak/NOTICE` for the prohibitions composed in this project.
 
 The carried faces, and what they are for. `assets/NotoSans-Regular.ttf` is the writer's own face and
 draws Latin, Greek and Cyrillic; `assets/fonts/` holds one Noto Sans program each for Arabic, Hebrew,
@@ -472,14 +470,14 @@ build identity digests them beside the programs because both are bytes the crate
 is an asset and not a sample document, and the `.gitattributes` rules that pin the captured-part
 directories are scoped to them alone so these programs keep their own bytes.
 
-The width data's provenance, exactly as established: the pinned package says its Arabic and
-supplementary width tables were generated from the proprietary application's own PDFs, and that its
-layout is checked against that application's output. It does not say which openly licensed fonts the
-core tables came from, so part of the shipped data is derived from another vendor's application and
-fonts, and the package's licence cannot convey rights its author did not hold. The question is
-unresolved and is the owner's decision; it is not re-litigated here. Regenerating the widths from
-freely licensed fonts was considered and rejected, because it moves every measured width, page
-number and contents entry a created document shows.
+The width data's provenance, exactly as established: the pinned package's own width rules name the
+open, metric-compatible faces that measure exactly as the core tables' faces — Carlito, Caladea,
+Liberation Sans, Liberation Serif and Liberation Mono, with Arimo, Tinos and Cousine as their
+aliases — and the data states no source for the core tables themselves. The package states that its
+Arabic and supplementary width tables were generated from the proprietary application's own PDFs, so
+those parts are derived from another vendor's application and fonts, and the package's licence cannot
+convey rights its author did not hold. That part ships with its licence position unresolved, and
+`document-engine/assets/docx-layout/README.md` travels with the data and states the same.
 
 ## `document-engine/dev/oracle/` — the development oracle (new work, not copied from the product)
 

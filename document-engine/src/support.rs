@@ -174,9 +174,7 @@ pub(crate) fn numbered_parts(names: &[impl AsRef<str>], base: &str) -> Vec<(u64,
 /// Resolve one XML entity reference (`&amp;`, `&#x41;`) into `text`. An unresolvable reference is
 /// dropped rather than aborting the walk that met it.
 pub(crate) fn append_entity(text: &mut String, reference: &quick_xml::events::BytesRef<'_>) {
-    if let Ok(name) = reference.decode()
-        && let Some(resolved) = quick_xml::escape::resolve_predefined_entity(&name)
-    {
+    if let Some(resolved) = quick_xml::escape::resolve_predefined_entity(reference.as_ref()) {
         text.push_str(resolved);
         return;
     }
@@ -199,7 +197,15 @@ pub(crate) fn attr(
         .with_checks(false)
         .flatten()
         .find(|attribute| scopes.attribute_is(attribute.key.as_ref(), name))
-        .and_then(|attribute| attribute.unescape_value().ok())
+        .and_then(|attribute| value(&attribute))
+}
+
+/// An attribute's value with its entity references resolved and nothing else: the value the part
+/// states. `normalized_value` would also fold a tab, a carriage return and a line feed into spaces,
+/// which are characters the value carries, so the unescaping is done here rather than through it.
+pub(crate) fn value(attribute: &quick_xml::events::attributes::Attribute<'_>) -> Option<String> {
+    quick_xml::escape::unescape(attribute.value.as_ref())
+        .ok()
         .map(std::borrow::Cow::into_owned)
 }
 
@@ -211,35 +217,40 @@ pub(crate) fn rel_id(scopes: &crate::names::Scopes, event: &BytesStart<'_>) -> O
 }
 
 /// Every open or empty element whose local name is one of `names`, in one pass, with what `collect`
-/// makes of it. `None` when the part stops parsing before its end.
+/// makes of it, and whether a chunk of the part is not valid UTF-8: `None` when the part stops
+/// parsing before its end, and otherwise the values with the hole — which is left out, so the
+/// elements around it are answered, and the caller names its part with
+/// [`part_lost_chunk_note`].
 ///
 /// This scan does not decide by namespace: it is for a dedicated comment or author registry the page
 /// view never draws, where the local name alone is unambiguous (the exception `reading::ooxml`'s
 /// module doc states).
 pub(crate) fn scan_names<T>(
     xml: &[u8],
-    names: &[&[u8]],
+    names: &[&str],
     mut collect: impl FnMut(&BytesStart<'_>) -> Option<T>,
-) -> Option<Vec<T>> {
+) -> Option<(Vec<T>, bool)> {
     let mut reader = Reader::from_reader(xml);
     let mut buffer = Vec::new();
     let mut found = Vec::new();
+    let mut lost_chunk = false;
     loop {
-        match reader.read_event_into(&mut buffer) {
-            Ok(Event::Start(event) | Event::Empty(event))
+        match next_event(&mut reader, &mut buffer) {
+            Ok(Some(Event::Start(event) | Event::Empty(event)))
                 if names.contains(&event.local_name().as_ref()) =>
             {
                 if let Some(value) = collect(&event) {
                     found.push(value);
                 }
             }
-            Ok(Event::Eof) => break,
-            Ok(_) => {}
+            Ok(Some(Event::Eof)) => break,
+            Ok(None) => lost_chunk = true,
+            Ok(Some(_)) => {}
             Err(_) => return None,
         }
         buffer.clear();
     }
-    Some(found)
+    Some((found, lost_chunk))
 }
 
 /// Every open or empty element of `local` in `xml` in one of `namespaces`, in one pass, with what
@@ -248,44 +259,49 @@ pub(crate) fn scan_names<T>(
 /// never binds is not that element, whatever its local name. `namespaces` names the namespaces the
 /// element may be in, by the engine's own name for each ([`crate::names`]) — more than one where the
 /// vocabulary spells one thing two ways (a chart reference is `c` or `cx`). `None` when the part
-/// cannot be read at all; a part cut short answers what it reached and names nothing, so this is for
-/// a part whose own walk already names the cut — [`scan_names_in_checked`] for a scan that has a part
-/// to name.
+/// cannot be read at all; a part cut short answers what it reached and names nothing, and a chunk
+/// that is not valid UTF-8 is left out with the values around it still answered and the answer's
+/// flag saying so — both are for a part whose own walk already names the loss,
+/// [`scan_names_in_checked`] for a scan that has a part to name.
 pub(crate) fn scan_names_in<T>(
     xml: &[u8],
     namespaces: &[&str],
-    local: &[u8],
+    local: &str,
     collect: impl FnMut(&crate::names::Scopes, &BytesStart<'_>) -> Option<T>,
-) -> Option<Vec<T>> {
+) -> Option<(Vec<T>, bool)> {
     collect_in(xml, namespaces, local, collect)
         .ok()
-        .map(|(found, _)| found)
+        .map(|(found, _, lost_chunk)| (found, lost_chunk))
 }
 
-/// [`scan_names_in`], answering the sentence naming `part` when the part is not read whole: the line
-/// beside the values for a part cut short, which delivers what it states, and the line instead of
-/// them for one that cannot be read at all.
+/// [`scan_names_in`], answering the sentences naming `part` when the part is not read whole: the
+/// lines beside the values for a part cut short or holding a chunk that is not valid UTF-8, which
+/// delivers what it states, and the line instead of them for one that cannot be read at all.
 pub(crate) fn scan_names_in_checked<T>(
     xml: &[u8],
     part: &str,
     namespaces: &[&str],
-    local: &[u8],
+    local: &str,
     collect: impl FnMut(&crate::names::Scopes, &BytesStart<'_>) -> Option<T>,
-) -> Result<(Vec<T>, Option<String>), String> {
+) -> Result<(Vec<T>, Vec<String>), String> {
     match collect_in(xml, namespaces, local, collect) {
-        Ok((found, cut)) => Ok((found, cut.then(|| part_cut_note(part)))),
+        Ok((found, cut, lost_chunk)) => {
+            let mut lines = Vec::new();
+            note_ending(&mut lines, part, cut, lost_chunk);
+            Ok((found, lines))
+        }
         Err(fault) => Err(part_note(part, &fault)),
     }
 }
 
-/// The values [`scan_names_in`] collects, and whether the walk stopped short: the scan itself, which
+/// The values [`scan_names_in`] collects, and what the walk lost at its end: the scan itself, which
 /// says nothing about a part because it is not told which part it reads.
 fn collect_in<T>(
     xml: &[u8],
     namespaces: &[&str],
-    local: &[u8],
+    local: &str,
     mut collect: impl FnMut(&crate::names::Scopes, &BytesStart<'_>) -> Option<T>,
-) -> Result<(Vec<T>, bool), crate::names::Fault> {
+) -> Result<(Vec<T>, bool, bool), crate::names::Fault> {
     walk(xml, |scopes, event| {
         (scopes
             .namespace(event.name().as_ref())
@@ -297,20 +313,25 @@ fn collect_in<T>(
 }
 
 /// `xml` walked under the engine's namespace rules, with what `collect` makes of every start tag: the
-/// values it answers, and whether the walk is whole. The fault is the reader's own, for the caller to
-/// name its part with.
+/// values it answers, whether the walk is cut short, and whether a chunk of the part is not valid
+/// UTF-8 and was left out. The fault is the reader's own, for the caller to name its part with.
 fn walk<T>(
     xml: &[u8],
     mut collect: impl FnMut(&crate::names::Scopes, &BytesStart<'_>) -> Option<T>,
-) -> Result<(Vec<T>, bool), crate::names::Fault> {
+) -> Result<(Vec<T>, bool, bool), crate::names::Fault> {
     let mut reader = Reader::from_reader(xml);
     let mut buffer = Vec::new();
     let mut scopes = crate::names::Scopes::new();
     let mut found = Vec::new();
     let mut stopped = false;
+    let mut lost_chunk = false;
     loop {
-        let event = match reader.read_event_into(&mut buffer) {
-            Ok(event) => event,
+        let event = match next_event(&mut reader, &mut buffer) {
+            Ok(Some(event)) => event,
+            Ok(None) => {
+                lost_chunk = true;
+                continue;
+            }
             Err(error) if xml_cut_short(&error) => {
                 stopped = true;
                 break;
@@ -319,9 +340,9 @@ fn walk<T>(
                 return Err(crate::names::Fault::Malformed(fault_text(&error)));
             }
         };
-        // Either fault ends the scan: a declaration that cannot be decoded leaves no name below it
-        // resolvable, and a part nested past the bound is one whose names below it this scan does not
-        // read.
+        // Either fault ends the scan: a declaration that cannot be unescaped leaves no name below
+        // it resolvable, and a part nested past the bound is one whose names below it this scan
+        // does not read.
         let closes = scopes.note(&event)?;
         if let Event::Start(event) | Event::Empty(event) = &event
             && let Some(value) = collect(&scopes, event)
@@ -336,7 +357,7 @@ fn walk<T>(
         }
         buffer.clear();
     }
-    Ok((found, cut_short(stopped, &scopes)))
+    Ok((found, cut_short(stopped, &scopes, lost_chunk), lost_chunk))
 }
 
 /// The first `max` of `items`, and the rest: what a report prints whole, and what it counts instead.
@@ -415,7 +436,7 @@ pub(crate) fn fault_text(fault: impl std::fmt::Display) -> String {
 }
 
 /// The reason a walk that stopped on `fault` names its part with, when the part is malformed: a
-/// namespace declaration whose value cannot be decoded leaves every name below it unknown. `None`
+/// namespace declaration whose value cannot be unescaped leaves every name below it unknown. `None`
 /// for a part that is merely nested past the depth bound, which is named with [`too_deep_note`].
 pub(crate) fn scope_fault(fault: &crate::names::Fault) -> Option<String> {
     fault.malformed().map(str::to_owned)
@@ -451,6 +472,28 @@ pub(crate) fn part_cut_note(part: &str) -> String {
         .format("part_cut", &[("name", &sentence_value(part.to_owned()))])
 }
 
+/// The line naming `part` as one that holds a chunk which is not valid UTF-8: the chunk is left out
+/// and what the part states around it is delivered, so the sentence says which part lost what
+/// ([`next_event`] is what a walk goes on past it with).
+pub(crate) fn part_lost_chunk_note(part: &str) -> String {
+    crate::vocabulary::vocabulary().marks.format(
+        "part_lost_chunk",
+        &[("name", &sentence_value(part.to_owned()))],
+    )
+}
+
+/// Name what a walk of `part` lost at its end: the point it was cut at, and a chunk that is not
+/// valid UTF-8, each with the part. A part that is both states both lines — they are different
+/// losses — and a part that lost neither states nothing.
+pub(crate) fn note_ending(notes: &mut Vec<String>, part: &str, cut: bool, lost_chunk: bool) {
+    if cut {
+        notes.push(part_cut_note(part));
+    }
+    if lost_chunk {
+        notes.push(part_lost_chunk_note(part));
+    }
+}
+
 /// Note `part` as nested past the engine's depth bound when the walk's `scopes` say it is: the part
 /// was read down to the bound, and the note says what it left out.
 pub(crate) fn note_depth(notes: &mut Vec<String>, scopes: &crate::names::Scopes, part: &str) {
@@ -474,9 +517,9 @@ pub(crate) fn too_deep_note(part: &str) -> String {
 
 /// `part` read as well-formed and complete XML, or the fault its bytes state: every end tag is
 /// checked against the start it closes, every element must close before the bytes end, and every
-/// namespace declaration must decode — what tells a part an editor can rewrite from one it cannot,
-/// because a part that stops with an element still open would be written back unreadable, and one
-/// whose declaration is undecodable states no name the engine could read.
+/// namespace declaration can be unescaped — what tells a part an editor can rewrite from one it
+/// cannot, because a part that stops with an element still open would be written back unreadable,
+/// and one whose declaration cannot be unescaped states no name the engine could read.
 pub(crate) fn xml_well_formed(part: &[u8]) -> Result<(), String> {
     let mut reader = quick_xml::Reader::from_reader(part);
     let mut buffer = Vec::new();
@@ -485,13 +528,13 @@ pub(crate) fn xml_well_formed(part: &[u8]) -> Result<(), String> {
     loop {
         match reader.read_event_into(&mut buffer) {
             Ok(Event::Start(event)) => {
-                declarations_decode(&event)?;
+                declarations_unescape(&event)?;
                 if open == 0 {
-                    root = Some(String::from_utf8_lossy(event.name().as_ref()).into_owned());
+                    root = Some(event.name().as_ref().to_owned());
                 }
                 open += 1;
             }
-            Ok(Event::Empty(event)) => declarations_decode(&event)?,
+            Ok(Event::Empty(event)) => declarations_unescape(&event)?,
             Ok(Event::End(_)) => open = open.saturating_sub(1),
             // quick-xml reports a part cut at an element boundary as a document that simply ends,
             // so only the count of open elements can tell a half-written part from a finished one.
@@ -510,12 +553,13 @@ pub(crate) fn xml_well_formed(part: &[u8]) -> Result<(), String> {
     }
 }
 
-/// Every namespace declaration `tag` states decodes, or the fault the reader found: a declaration's
-/// value is a namespace, so a part whose declaration cannot be decoded states no name the engine
-/// could read — the reading and the page view refuse such a part, and the writing half must not edit
-/// it as if it were conventional. The decoding itself is [`crate::names::declaration`]'s, so this
-/// check and the walk that resolves names refuse a part for the same fault.
-fn declarations_decode(tag: &BytesStart<'_>) -> Result<(), String> {
+/// Every namespace declaration `tag` states can be unescaped, or the fault the reader found: a
+/// declaration's value is a namespace, so a part whose declaration cannot be unescaped states no
+/// name the engine could read — the reading and the page view refuse such a part, and the writing
+/// half must not edit it as if it were conventional. The unescaping itself is
+/// [`crate::names::declaration`]'s, so this check and the walk that resolves names refuse a part
+/// for the same fault.
+fn declarations_unescape(tag: &BytesStart<'_>) -> Result<(), String> {
     for attribute in tag.attributes().with_checks(false).flatten() {
         if crate::names::is_declaration(attribute.key.as_ref()) {
             crate::names::declaration(attribute.value.as_ref())?;
@@ -525,24 +569,31 @@ fn declarations_decode(tag: &BytesStart<'_>) -> Result<(), String> {
 }
 
 /// `part` read as the reading checks a part it does not read for content: well-formed XML, no deeper
-/// than a part may nest, every declaration decodable — the line naming it when it is neither, and
-/// `None` when it is whole. A part cut short is named with the cut rather than as one that is not
-/// readable XML, as the page view names the same bytes.
+/// than a part may nest, every declaration's value unescapable — the line naming it when it is
+/// neither, and `None` when it is whole. A part cut short is named with the cut rather than as one
+/// that is not readable XML, as the page view names the same bytes; one that is only holed is named
+/// with the hole. The cut wins a part that is both, because it is the larger loss: everything after
+/// the point it stops is unread, where the hole costs the one chunk it stands in.
 pub(crate) fn scan_part(name: &str, part: &[u8]) -> Option<String> {
     match walk::<()>(part, |_, _| None) {
-        Ok((_, true)) => Some(part_cut_note(name)),
-        Ok((_, false)) => None,
+        Ok((_, true, _)) => Some(part_cut_note(name)),
+        Ok((_, false, true)) => Some(part_lost_chunk_note(name)),
+        Ok((_, false, false)) => None,
         Err(fault) => Some(part_note(name, &fault)),
     }
 }
 
-/// Whether a part's walk stopped short: the reader failed inside a tag (`stopped`), or the part
+/// Whether a part's walk stopped short: the reader failed inside a construct (`stopped`), or the part
 /// ended with an element still open. A part cut before the element it is read for leaves nothing
 /// open, so a walk that asks its scopes alone misses that cut — and a part cut at an element
 /// boundary is [`Event::Eof`](quick_xml::events::Event::Eof), which only the scopes can tell from a
 /// part that ended where it meant to.
-pub(crate) fn cut_short(stopped: bool, scopes: &crate::names::Scopes) -> bool {
-    stopped || scopes.still_open()
+///
+/// A part that lost a chunk is the one exception: the hole may have taken a start or an end tag with
+/// it ([`resume`]), so an element left open there is not evidence of a cut and only the reader's own
+/// fault is.
+pub(crate) fn cut_short(stopped: bool, scopes: &crate::names::Scopes, lost_chunk: bool) -> bool {
+    stopped || (scopes.still_open() && !lost_chunk)
 }
 
 /// Whether an XML error means the part stopped short rather than being malformed: the reader
@@ -579,6 +630,56 @@ pub(crate) fn xml_cut_short(error: &quick_xml::Error) -> bool {
         }
         _ => false,
     }
+}
+
+/// The next event of a walk, or `None` when the construct the reader reached is not valid UTF-8: the
+/// construct — a run of text, or a whole tag — is left out, the walk goes on with the next byte, and
+/// the caller names the hole with the part ([`resume`] states what a walk can still trust after one).
+///
+/// # Errors
+///
+/// The fault the reader found: anything but a construct it cannot decode, which this answers `None`
+/// for.
+pub(crate) fn next_event<'b>(
+    reader: &mut Reader<&[u8]>,
+    buffer: &'b mut Vec<u8>,
+) -> Result<Option<Event<'b>>, quick_xml::Error> {
+    match reader.read_event_into(buffer) {
+        Ok(event) => Ok(Some(event)),
+        Err(error) if undecodable(&error) => {
+            resume(reader);
+            Ok(None)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// Whether an XML error means a chunk of the part is not valid UTF-8, rather than the part being
+/// unreadable: the reader decodes a construct after consuming its bytes, so a walk can go on past the
+/// hole ([`next_event`] is what it goes on with) and what the part states around it is still read.
+fn undecodable(error: &quick_xml::Error) -> bool {
+    matches!(error, quick_xml::Error::Encoding(_))
+}
+
+/// The reader a walk goes on with after a chunk that is not valid UTF-8 ([`undecodable`] is what
+/// asks before calling this): `reader` is replaced by one over the bytes the chunk left. The reader
+/// decodes what it has already consumed, so the hole costs the whole construct it sits in — a run of
+/// text up to the next markup, or an entire tag — and quick-xml ends its own walk on any error that
+/// is not a well-formedness one, so the reader it leaves answers nothing but end of file.
+///
+/// A hole that took a tag is missing from the walk: the declarations it carried never apply, and its
+/// end tag closes the frame of the element above it, so a walk's scopes are the part's own only up to
+/// the hole — which is why [`cut_short`] does not read an element left open at the end as a cut when
+/// the part lost a chunk. The resumed reader allows an end tag it opened nothing for, because it does
+/// not know the elements the part opened before the hole; a mismatched end tag is still reported once
+/// a start tag has been read since. Its offsets count from where it resumed, so a fault after a hole
+/// is positioned relative to the hole, and a caller that needs a position in the part takes it from
+/// the part's own length rather than from the reader's count.
+fn resume(reader: &mut Reader<&[u8]>) {
+    let mut resumed = Reader::from_reader(*reader.get_ref());
+    *resumed.config_mut() = reader.config().clone();
+    resumed.config_mut().allow_unmatched_ends = true;
+    *reader = resumed;
 }
 
 /// The characters a text stack takes a line break at: what [`folded_lines`] replaces for a report and
@@ -799,7 +900,7 @@ pub(crate) fn decode_html_entities(s: &str) -> String {
 pub(crate) mod test {
     use super::{
         escaped_x_string, escaped_x_string_attribute, fault_text, part_cut_note,
-        part_malformed_note, too_deep_note, unescaped_x_string,
+        part_lost_chunk_note, part_malformed_note, too_deep_note, unescaped_x_string,
     };
 
     /// A `width` × `height` RGB PNG whose samples vary with their position, so a test that needs
@@ -887,6 +988,7 @@ pub(crate) mod test {
         let part = "word/a\nb\u{1b}[31m.xml";
         for line in [
             part_cut_note(part),
+            part_lost_chunk_note(part),
             part_malformed_note(part, "a fault"),
             too_deep_note(part),
         ] {

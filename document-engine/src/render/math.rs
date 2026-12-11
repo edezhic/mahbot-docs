@@ -1329,14 +1329,14 @@ fn border(base: MathBox, style: Style) -> MathBox {
 
 /// One equation as a part's tree states it, with the prefix split off its name and attributes.
 pub(crate) fn element(node: &Node) -> Element {
-    let (prefix, name) = math::split(node.name.as_bytes());
+    let (prefix, name) = math::split(&node.name);
     let mut tree = Element::with(
-        prefix,
-        name,
+        prefix.to_owned(),
+        name.to_owned(),
         node.attributes()
             .map(|(key, value)| {
-                let (_, name) = math::split(key.as_bytes());
-                (name, value.to_owned())
+                let (_, name) = math::split(key);
+                (name.to_owned(), value.to_owned())
             })
             .collect(),
     );

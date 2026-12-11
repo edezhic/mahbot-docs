@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
-use crate::notices::NOTICES;
+use crate::notices::PPTX_NOTICES;
 
 /// The archive's own path for each of a deck's parts, and the part's bytes.
 pub type Parts = BTreeMap<String, Vec<u8>>;
@@ -62,7 +62,7 @@ pub fn captured_on_disk() -> BTreeSet<String> {
 }
 
 /// Collect `directory`'s files under the path `prefix` spells, recursively, skipping the licence
-/// notices. The path compared with [`NOTICES`] is the one relative to the asset directory, which is
+/// notices. The path compared with [`PPTX_NOTICES`] is the one relative to the asset directory, which is
 /// the spelling the crate's identity excludes.
 fn collect(directory: &Path, prefix: &mut Vec<String>, out: &mut BTreeSet<String>) {
     let entries = std::fs::read_dir(directory)
@@ -75,7 +75,7 @@ fn collect(directory: &Path, prefix: &mut Vec<String>, out: &mut BTreeSet<String
             collect(&entry.path(), prefix, out);
         } else {
             let relative = prefix.join("/");
-            if !NOTICES.contains(&relative.as_str()) {
+            if !PPTX_NOTICES.contains(&relative.as_str()) {
                 out.insert(relative);
             }
         }

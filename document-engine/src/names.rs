@@ -23,8 +23,8 @@
 //! namespace the engine knows either, so its names are content the engine does not recognise.
 //!
 //! A walk that keeps these scopes is bounded twice over, and names the bound it reached: the stack
-//! grows no deeper than [`max_depth`], and a declaration whose value cannot be decoded leaves the
-//! scope unknown, so both answer [`Fault`] rather than stopping silently.
+//! grows no deeper than [`max_depth`], and a declaration whose value cannot be unescaped leaves
+//! the scope unknown, so both answer [`Fault`] rather than stopping silently.
 
 use std::rc::Rc;
 
@@ -74,7 +74,7 @@ pub(crate) enum Fault {
     /// The part nests deeper than [`max_depth`].
     TooDeep,
     /// The part's bytes are not readable XML, with the fault the reader found: a namespace
-    /// declaration whose value cannot be decoded leaves every name below it unknown.
+    /// declaration whose value cannot be unescaped leaves every name below it unknown.
     Malformed(String),
 }
 
@@ -100,19 +100,18 @@ struct Frame {
 }
 
 /// Whether the attribute `name` states a namespace declaration — the only attribute whose value is a
-/// namespace, so the only one a part's walk must be able to decode.
-pub(crate) fn is_declaration(name: &[u8]) -> bool {
-    name == b"xmlns" || name.starts_with(b"xmlns:")
+/// namespace, so the only one a part's walk must be able to unescape.
+pub(crate) fn is_declaration(name: &str) -> bool {
+    name == "xmlns" || name.starts_with("xmlns:")
 }
 
-/// The namespace the declaration whose raw value is `value` states, decoded, or the fault it states
-/// in one line. The one place a declaration's value is decoded: a walk that resolves names through
-/// it, the check that reads a part for its shape and the rewrite that carries a declaration into its
-/// output must read the same bytes the same way, so a part is refused for the declaration it states
-/// and not for the reader that happened to read it — and a prefix the walkers resolve is one the
-/// rewrite renames.
-pub(crate) fn declaration(value: &[u8]) -> Result<String, String> {
-    let value = std::str::from_utf8(value).map_err(crate::support::fault_text)?;
+/// The namespace the declaration whose raw value is `value` states, unescaped, or the fault it
+/// states in one line. The one place a declaration's value is unescaped: a walk that resolves names
+/// through it, the check that reads a part for its shape and the rewrite that carries a declaration
+/// into its output must read the same value the same way, so a part is refused for the declaration
+/// it states and not for the reader that happened to read it — and a prefix the walkers resolve is
+/// one the rewrite renames.
+pub(crate) fn declaration(value: &str) -> Result<String, String> {
     quick_xml::escape::unescape(value)
         .map(std::borrow::Cow::into_owned)
         .map_err(crate::support::fault_text)
@@ -136,7 +135,8 @@ impl Scopes {
     /// # Errors
     ///
     /// As [`Self::open`] states them: [`Fault::Malformed`] for a declaration whose value cannot be
-    /// decoded, and [`Fault::TooDeep`] past [`max_depth`], which the root's one frame cannot reach.
+    /// unescaped, and [`Fault::TooDeep`] past [`max_depth`], which the root's one frame cannot
+    /// reach.
     pub(crate) fn of(start: &BytesStart<'_>) -> Result<Self, Fault> {
         let mut scopes = Self::new();
         scopes.open(start)?;
@@ -162,7 +162,7 @@ impl Scopes {
     ///
     /// [`Fault::TooDeep`] when the part nests past [`max_depth`], which leaves the scope as it
     /// stands rather than growing it: the walk may go on, and [`Self::too_deep`] says what it left
-    /// out. [`Fault::Malformed`] when a declaration's value cannot be decoded, which leaves the
+    /// out. [`Fault::Malformed`] when a declaration's value cannot be unescaped, which leaves the
     /// scope unknown — a caller that resolves names against it cannot then say what a name means, so
     /// the walk stops and names the part with the fault.
     pub(crate) fn open(&mut self, start: &BytesStart<'_>) -> Result<(), Fault> {
@@ -178,11 +178,11 @@ impl Scopes {
             let key = attribute.key.as_ref();
             if !is_declaration(key) {
                 // Only a declaration's value is a namespace: every other attribute is read by the
-                // walk itself, which reads a value it cannot decode as empty rather than as a part
-                // it cannot name.
+                // walk itself, which reads a value it cannot unescape as empty rather than as a
+                // part it cannot name.
                 continue;
             }
-            let declared = key.strip_prefix(b"xmlns:");
+            let declared = key.strip_prefix("xmlns:");
             let value = match declaration(attribute.value.as_ref()) {
                 Ok(value) => value,
                 Err(reason) => {
@@ -192,7 +192,7 @@ impl Scopes {
             };
             match declared {
                 Some(prefix) => {
-                    let prefix = String::from_utf8_lossy(prefix).into_owned();
+                    let prefix = prefix.to_owned();
                     self.declared.entry(prefix.clone()).or_default().push(value);
                     prefixes.push(prefix);
                 }
@@ -212,7 +212,7 @@ impl Scopes {
     /// # Errors
     ///
     /// The walk cannot go on: the part nests past [`max_depth`] or a declaration's value cannot be
-    /// decoded, as [`Self::open`] states them.
+    /// unescaped, as [`Self::open`] states them.
     pub(crate) fn note(&mut self, event: &quick_xml::events::Event<'_>) -> Result<bool, Fault> {
         if let quick_xml::events::Event::Start(start) | quick_xml::events::Event::Empty(start) =
             event
@@ -269,10 +269,10 @@ impl Scopes {
 
     /// The namespace URI the element `name` is in, from its prefix or the default declaration in
     /// scope, or `None` when it states none.
-    fn declared_namespace(&self, name: &[u8]) -> Option<&str> {
+    fn declared_namespace(&self, name: &str) -> Option<&str> {
         let (prefix, _) = split(name);
         match prefix {
-            Some(prefix) => self.uri(&String::from_utf8_lossy(prefix)),
+            Some(prefix) => self.uri(prefix),
             None => self.default(),
         }
     }
@@ -281,7 +281,7 @@ impl Scopes {
     /// or the engine does not recognise it. A walk reads a name only in the namespace it reads that
     /// name in, so the name is what a walk matches — not the prefix, which several namespaces the
     /// engine spells with the default declaration share.
-    pub(crate) fn namespace(&self, name: &[u8]) -> Option<&'static str> {
+    pub(crate) fn namespace(&self, name: &str) -> Option<&'static str> {
         name_of(self.declared_namespace(name)?)
     }
 
@@ -298,28 +298,22 @@ impl Scopes {
 
     /// An element's conventional name, or `None` when its namespace is one the vocabulary does not
     /// state.
-    fn known_element(&self, name: &[u8]) -> Option<String> {
+    fn known_element(&self, name: &str) -> Option<String> {
         let (_, local) = split(name);
-        canonical(
-            self.declared_namespace(name)?,
-            &String::from_utf8_lossy(local),
-        )
+        canonical(self.declared_namespace(name)?, local)
     }
 
     /// An attribute's conventional name, or `None` when it is in no namespace or one the vocabulary
     /// does not state. An attribute with no prefix is in no namespace, whatever the default states.
-    fn known_attribute(&self, name: &[u8]) -> Option<String> {
+    fn known_attribute(&self, name: &str) -> Option<String> {
         let (prefix, local) = split(name);
         let prefix = prefix?;
-        canonical(
-            self.uri(&String::from_utf8_lossy(prefix))?,
-            &String::from_utf8_lossy(local),
-        )
+        canonical(self.uri(prefix)?, local)
     }
 
     /// An element's name as a tree reader stores it: the conventional spelling when its namespace is
     /// one the vocabulary states, and [`Self::foreign`] otherwise.
-    pub(crate) fn element(&self, name: &[u8]) -> String {
+    pub(crate) fn element(&self, name: &str) -> String {
         self.known_element(name)
             .unwrap_or_else(|| Self::foreign(name, self.declared_namespace(name)))
     }
@@ -327,12 +321,12 @@ impl Scopes {
     /// An attribute's name as a tree reader stores it, by the same rule as [`Self::element`] — except
     /// for the one XML itself makes: an attribute written without a prefix is in no namespace
     /// whatever the default declaration states, and its local name is the only name it has.
-    pub(crate) fn attribute(&self, name: &[u8]) -> String {
+    pub(crate) fn attribute(&self, name: &str) -> String {
         if let Some(known) = self.known_attribute(name) {
             return known;
         }
         if split(name).0.is_none() {
-            return String::from_utf8_lossy(name).into_owned();
+            return name.to_owned();
         }
         Self::foreign(name, self.attribute_namespace(name))
     }
@@ -341,10 +335,10 @@ impl Scopes {
     /// local name in the namespace `wanted`'s prefix means. A `wanted` with no prefix names an
     /// attribute in no namespace, which is what XML gives an attribute written without one —
     /// whatever the default declaration in scope says.
-    pub(crate) fn attribute_is(&self, name: &[u8], wanted: &str) -> bool {
+    pub(crate) fn attribute_is(&self, name: &str, wanted: &str) -> bool {
         let (wanted_prefix, wanted_local) = match wanted.split_once(':') {
-            Some((prefix, local)) => (Some(prefix), local.as_bytes()),
-            None => (None, wanted.as_bytes()),
+            Some((prefix, local)) => (Some(prefix), local),
+            None => (None, wanted),
         };
         let (prefix, local) = split(name);
         if local != wanted_local {
@@ -352,9 +346,7 @@ impl Scopes {
         }
         match (prefix, wanted_prefix) {
             (None, None) => true,
-            (Some(prefix), Some(wanted)) => {
-                self.uri(&String::from_utf8_lossy(prefix)).and_then(name_of) == Some(wanted)
-            }
+            (Some(prefix), Some(wanted)) => self.uri(prefix).and_then(name_of) == Some(wanted),
             _ => false,
         }
     }
@@ -363,9 +355,9 @@ impl Scopes {
     /// and carries the local name `local`. An element with no prefix is in the default namespace in
     /// scope, so a part that spells the vocabulary with the default declaration answers the same as
     /// one that spells it with the conventional prefix.
-    pub(crate) fn element_is(&self, name: &[u8], namespace: &str, local: &str) -> bool {
+    pub(crate) fn element_is(&self, name: &str, namespace: &str, local: &str) -> bool {
         let (_, held) = split(name);
-        held == local.as_bytes() && self.namespace(name) == Some(namespace)
+        held == local && self.namespace(name) == Some(namespace)
     }
 
     /// A QName list — the space-separated prefixes `mc:Ignorable` names — with each prefix the
@@ -389,22 +381,21 @@ impl Scopes {
 
     /// An element's name as the writing half's rewrite carries it: the conventional spelling when the
     /// namespace is recognised, and exactly what the part states otherwise.
-    fn carried_element(&self, name: &[u8]) -> String {
-        self.known_element(name)
-            .unwrap_or_else(|| String::from_utf8_lossy(name).into_owned())
+    fn carried_element(&self, name: &str) -> String {
+        self.known_element(name).unwrap_or_else(|| name.to_owned())
     }
 
     /// An attribute's name as the writing half's rewrite carries it.
-    fn carried_attribute(&self, name: &[u8]) -> String {
+    fn carried_attribute(&self, name: &str) -> String {
         self.known_attribute(name)
-            .unwrap_or_else(|| String::from_utf8_lossy(name).into_owned())
+            .unwrap_or_else(|| name.to_owned())
     }
 
     /// The namespace URI an attribute `name` is in: the one its prefix means, or `None` — an
     /// attribute with no prefix is in no namespace, whatever the default declaration states.
-    fn attribute_namespace(&self, name: &[u8]) -> Option<&str> {
+    fn attribute_namespace(&self, name: &str) -> Option<&str> {
         let (prefix, _) = split(name);
-        self.uri(&String::from_utf8_lossy(prefix?))
+        self.uri(prefix?)
     }
 
     /// A name the vocabulary does not recognise, as a tree reader stores it: `{uri}local` when the
@@ -414,12 +405,12 @@ impl Scopes {
     /// declaration have conventional names that are their local names, so a bare name could be read
     /// as one of them; and the spelling is kept whole so two names the part distinguishes stay
     /// distinguished.
-    fn foreign(name: &[u8], namespace: Option<&str>) -> String {
+    fn foreign(name: &str, namespace: Option<&str>) -> String {
         let Some(uri) = namespace else {
-            return format!("{{}}{}", String::from_utf8_lossy(name));
+            return format!("{{}}{name}");
         };
         let (_, local) = split(name);
-        format!("{{{uri}}}{}", String::from_utf8_lossy(local))
+        format!("{{{uri}}}{local}")
     }
 }
 
@@ -431,8 +422,8 @@ pub(crate) const EDGE_START: [&str; 2] = ["w:start", "w:left"];
 pub(crate) const EDGE_END: [&str; 2] = ["w:end", "w:right"];
 
 /// A qualified name as its prefix and its local name.
-fn split(name: &[u8]) -> (Option<&[u8]>, &[u8]) {
-    match name.iter().position(|byte| *byte == b':') {
+fn split(name: &str) -> (Option<&str>, &str) {
+    match name.find(':') {
         Some(at) => (Some(&name[..at]), &name[at + 1..]),
         None => (None, name),
     }
@@ -487,11 +478,11 @@ pub(crate) fn root_uri(part: &str) -> Option<String> {
             Ok(quick_xml::events::Event::Start(start) | quick_xml::events::Event::Empty(start)) => {
                 let name = start.name();
                 // The root's own declarations are all this asks for; a part whose root nests past
-                // the bound or states a declaration it cannot decode has no dialect to answer.
+                // the bound or states a declaration it cannot unescape has no dialect to answer.
                 let scopes = Scopes::of(&start).ok()?;
                 let (prefix, _) = split(name.as_ref());
                 let uri = match prefix {
-                    Some(prefix) => scopes.uri(&String::from_utf8_lossy(prefix)),
+                    Some(prefix) => scopes.uri(prefix),
                     None => scopes.default(),
                 };
                 return uri.map(str::to_owned);
@@ -664,7 +655,7 @@ fn rewrite_tag(
             return Err(TagFault::Unreadable);
         };
         let name = name.trim_end();
-        let rewritten = scopes.carried_element(name.as_bytes());
+        let rewritten = scopes.carried_element(name);
         scopes.close();
         // An end tag with no start of its own is not well-formed XML: the part keeps its bytes,
         // and the check that reads a part an operation walks names the malformation.
@@ -694,8 +685,8 @@ fn rewrite_tag(
     // input said.
     let inherited_default = output_defaults.last().cloned().flatten();
     if scopes.open(&start).is_err() {
-        // A declaration this scan cannot decode leaves the scope unknown, so no name below it can be
-        // resolved: the part is not one this rewrite can follow.
+        // A declaration this scan cannot unescape leaves the scope unknown, so no name below it can
+        // be resolved: the part is not one this rewrite can follow.
         return Err(TagFault::Unreadable);
     }
     // The default declaration this tag will state once its declarations are rewritten — `Some(None)`
@@ -707,12 +698,12 @@ fn rewrite_tag(
     let mut changed = false;
     let mut out = String::with_capacity(raw.len());
     out.push('<');
-    let element = scopes.carried_element(tag.name.as_bytes());
+    let element = scopes.carried_element(tag.name);
     changed |= element != tag.name;
     out.push_str(&element);
     for attribute in &tag.attributes {
-        if !is_declaration(attribute.name.as_bytes()) {
-            let rewritten = scopes.carried_attribute(attribute.name.as_bytes());
+        if !is_declaration(attribute.name) {
+            let rewritten = scopes.carried_attribute(attribute.name);
             changed |= rewritten != attribute.name;
             out.push_str(attribute.gap);
             out.push_str(&rewritten);
@@ -732,11 +723,11 @@ fn rewrite_tag(
             continue;
         }
         let prefix = attribute.name.strip_prefix("xmlns:").unwrap_or("");
-        // Decoded by the one decoder every walker reads a declaration through, so a declaration
-        // written with a character reference is renamed like one written plainly: the walkers
-        // resolve the prefix it binds, and the output must bind it too.
+        // Unescaped the way every walker reads a declaration, so a declaration written with a
+        // character reference is renamed like one written plainly: the walkers resolve the prefix
+        // it binds, and the output must bind it too.
         let uri = match attribute.value {
-            Some((value, _)) => declaration(value.as_bytes()).map_err(|_| TagFault::Unreadable)?,
+            Some((value, _)) => declaration(value).map_err(|_| TagFault::Unreadable)?,
             None => String::new(),
         };
         let uri = uri.as_str();
@@ -834,7 +825,7 @@ fn rewrite_tag(
         Some(stated) => stated.clone(),
         None => inherited_default,
     };
-    let own = scopes.declared_namespace(tag.name.as_bytes());
+    let own = scopes.declared_namespace(tag.name);
     if !element.contains(':') && inner_default.as_deref() != own {
         let marks = &vocabulary().marks;
         let reason = match inner_default.as_deref() {
@@ -968,8 +959,8 @@ mod tests {
 
     #[test]
     fn a_declaration_written_with_a_character_reference_is_rewritten_like_one_written_plainly() {
-        // A walker decodes a declaration's value, so it resolves `d:` as the Word namespace and
-        // rewrites the names it binds. The rewrite must decode it too: carrying the declaration
+        // A walker unescapes a declaration's value, so it resolves `d:` as the Word namespace and
+        // rewrites the names it binds. The rewrite must unescape it too: carrying the declaration
         // unchanged while renaming the names would leave `w:` bound to nothing.
         let part = r#"<d:document xmlns:d="http&#58;//schemas.openxmlformats.org/wordprocessingml/2006/main"><d:body/></d:document>"#;
         let rewritten = rewritten(part);
@@ -1214,9 +1205,10 @@ mod tests {
     }
 
     #[test]
-    fn only_a_declaration_whose_value_cannot_be_decoded_is_a_fault() {
-        // Every other attribute is read by the walk itself, which reads a value it cannot decode as
-        // empty: naming the part malformed for one would refuse a document the reading still shows.
+    fn only_a_declaration_whose_value_cannot_be_unescaped_is_a_fault() {
+        // Every other attribute is read by the walk itself, which reads a value it cannot unescape
+        // as empty: naming the part malformed for one would refuse a document the reading still
+        // shows.
         let value = quick_xml::events::BytesStart::from_content(r#"w:p w:val="&undefined;""#, 3);
         assert_eq!(Scopes::new().open(&value), Ok(()));
         let declaration =

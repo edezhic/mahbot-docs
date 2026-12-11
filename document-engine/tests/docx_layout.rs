@@ -75,7 +75,7 @@ fn produced(path: &Path) -> BTreeMap<String, Vec<u8>> {
         }
         let mut bytes = Vec::new();
         entry.read_to_end(&mut bytes).expect("an entry's bytes");
-        parts.insert(entry.name().to_string(), bytes);
+        parts.insert(entry.name().expect("an entry's name").into_owned(), bytes);
     }
     parts
 }

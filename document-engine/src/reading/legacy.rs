@@ -456,8 +456,9 @@ fn encrypted() -> DocOutcome {
 }
 
 /// The verdict for an intact legacy file in a version the reader recognizes but cannot read — its
-/// own reason, so an old format is never called corrupt. No `office_oxide` 0.1.13 error carries
-/// it, so this guards the reader version that starts doing so.
+/// own reason, so an old format is never called corrupt. No `office_oxide` 0.1.17 error carries it
+/// through `from_reader`: a Word 6.0/95 `.doc` goes to its own reader before the Word 97 FIB is
+/// parsed. This guards the reader version that starts raising it.
 fn unsupported() -> DocOutcome {
     DocOutcome::Unreadable {
         reason: mark("reason_old_office_version").to_string(),
@@ -1479,7 +1480,7 @@ mod tests {
     fn unsupported_version_keeps_its_own_reason() {
         // The reader declares a "recognized but unreadable version" variant for
         // each of its formats and raises NEITHER through `from_reader` in
-        // `office_oxide` 0.1.13: a Word 6.0/95 `.doc` is handed to the crate's
+        // `office_oxide` 0.1.17: a Word 6.0/95 `.doc` is handed to the crate's
         // own Word 6 reader before the Word 97 FIB version check runs, and
         // `XlsError::UnsupportedVersion` is constructed nowhere in it. No
         // fixture can therefore drive these, so the mapping is asserted here

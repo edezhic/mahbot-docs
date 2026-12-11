@@ -1,0 +1,5 @@
+The line-break prohibitions in `kinsoku.json` are composed in this project from the conventions the
+file's `about` field names: the line-start and line-end prohibitions of JIS X 4051 and the Chinese
+禁则 conventions.
+
+They are distributed under this crate's licence, MIT OR Apache-2.0.

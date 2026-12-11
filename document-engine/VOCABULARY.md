@@ -18,7 +18,7 @@ Each copy carries its licence beside it (`NotoSans-LICENSE.txt` beside the text 
 | `rules` | The shared writer/reader rules — the one home of that data now that the producing kit has retired. It is kept as data, not restated as a typed graph: the code that reads a rule adds the view it needs. |
 | `reading` | The bounds and constants of the reading surface: the prefix a caller peeks, the input size a caller caps, the pictures a caller delivers and the text a caller spills, the page-text floor, the crop-box slack, the raster envelope (target, quality, scale ceiling) and the raster decode envelope applied to an embedded image. |
 | `reading_order` | The thresholds a PDF page's text order is reconstructed by: the duplicate-draw tolerance, the lines and words that make a column prose, the share of its measure it must fill, the narrowest gutter, the baseline band, the share of the text block that makes a line one of the whole block, the spacing that sets a page's own line apart from a column, the balance two columns must keep, and the length and aspect that make a drawn line a ruling line. They are not bounds, and the product reader states none of them. |
-| `limits` | The reader and producer caps: the ZIP entry, XML depth, Word table/style/field/link, Excel range-probe, chart, number-format, PDF mark/field/catalogue, edit-work and multi-file bounds. Every entry is the number its source stated, and twenty-two are still read from that source: the product's reader sources, the product's tool-layer constants, or the shared rules. **Three lost their only independent source when the producing kit retired** — `pdf_catalogue_max`, `pdf_catalogue_chars_max` and `edit_work_max_code_units` were read from the kit's own source text. Their values survive as data and nothing re-derives them; `dev/contract.rs` holds them as a frozen table and `dev/tests/engine_contract.rs` compares them against this file, so changing either side is a reviewed diff rather than an invisible move. |
+| `limits` | The reader and producer caps: the ZIP entry, XML depth, Word table/style/field/link, Excel range-probe, chart, number-format, PDF mark/field/catalogue, edit-work and multi-file bounds. Every entry is the number its source stated, and twenty-two are still read from that source: the product's reader sources, the product's tool-layer constants, or the shared rules. **Three lost their only independent source when the producing kit retired** — `pdf_catalogue_max`, `pdf_catalogue_chars_max` and `edit_work_max_code_units` were read from the kit's own source text. Their values survive as data and nothing re-derives them; the development tree holds them as a frozen table and its contract test compares them against this file, so changing either side is a reviewed diff rather than an invisible move. |
 | `engine` | The bounds the engine states for itself, where the reference states none: the paragraph-nesting cap that keeps a Word edit's cost bounded on a deeply nested body, the template-nesting cap that keeps a fill's section walk off the stack, the copies a fill's sections may add beyond the sample's own and the text those copies may add, the gaps of one name a fill names by their paths, the depth of the object graph the PDF body scan builds, the bytes one look at what comes next may inspect, the bytes one PDF stream chain it decodes may expand to, the most columns a table row may state as a length without holding cells, the most columns a PowerPoint table's grid is read over, the most characters one PDF page may hold for its reading order to be reconstructed, the most drawn lines one page may keep while deciding whether it is tabular, the most candidate gutters one page may measure, the longest fault one part's reader prints, the three an equation's walk is bounded by — its depth, the elements its tree may hold and the characters its linear form prints, none of which the product reader states — and the twelve a formula's evaluation is bounded by: its nesting, the formula text's length, the text one result may print, the arguments one call may state, the cells one array may cover, the cells a workbook's model may hold (every cell the file states, and every cell a computation adds that the file does not state — the cells of an array a formula keeps and of the rectangle it fills, and the body of a data table a file declares without stating its cells — each counted once when it is added, an array before the model stores it and a table's body before it is built, and an array's cells given back when the value that held them is replaced or dropped, so the counter's own peak is the model plus the one array being decided), the work one cell and one call may spend, the passes a circular reference's iteration may make, the passes the cells the file does not state may take to settle, the depth an evaluation may descend and the longest defined name a workbook may state. Nothing here is the reference's number, so nothing here is pinned by the contract test. |
 | `render` | The page renderer's bounds: the most pages one call may produce, the largest page a document may state, the most things one page may draw, the most names one report line lists, the bytes its page rasters and the pictures they embed may hold together, the bytes of picture parts it reads, the bytes a package it reads may expand to, the elements one part's tree may hold, the tab stops a paragraph may state and the tabs it may hold, how far apart two baselines still belong to one visual line, how wide a gap makes a space between two runs, the smallest box that counts as a picture, and the bounds a font file is opened and parsed under — how many files one discovery opens, how large one may be, the tables and glyphs a face may state, the faces a collection may hold, how deep a composite glyph's chain may be, how many files and bytes of them one process keeps parsed, and how many faces one page may draw in — and the three the shaper states for what a face's own layout tables may make of one unit: the glyphs it may expand to, how deep a context lookup's nested lookups may go, and how many lookup applications one unit may ask for in all. The picture's long side and scale ceiling stay in `reading`, where the raster envelope already lives, and name the renderer as a second enforcer; so does the largest side a picture a page embeds may claim, which the reading applies before it decodes an image and the renderer before it embeds one. Each bound's doc states the value and the reason it has that value; the three thresholds a line or a picture is grouped by are stated data rather than limits, and the restatement scan names them so. |
 | `page` | The one canvas the renderer draws a document that states none on, and the paper sizes a workbook's `pageSetup` names: the default width, height and margin, where a header and a footer stand from the page's own edges, the default column width and row height in twips, the `paperSize` codes that mean this page, and the other codes' sizes. It is stated data rather than a bound, so it is not classified in `enforced`; the rendering half is its only reader — a created PDF's page is the `create` section's — so one page size is stated once. |
@@ -104,13 +104,14 @@ changing what a name means is `edit_part_rewrite_unsafe`, which names the part a
 `part_malformed` is shared by all three halves, so an operation on a body that is not well-formed
 XML names the part and the fault exactly as the reading and the rendering do, and `part_cut` is
 shared by the two that read, which deliver what a cut part states and name the loss with the part
-(`xml_cut_short` in `src/support.rs` states why the writing half refuses such a part instead). Every
-other `edit_*`,
-`fill_*`, `note_*` and `surface_*` mark is a fixed
-sentence or interpolates the values its own placeholders name. A sentence an edit or a fill prints
-that a case cannot reach is recorded in `test_support/coverage.rs`'s writing ledger — one entry per
-reason, naming every mark that reason covers — exactly as a reading mark no generated document can
-carry is recorded there.
+(`xml_cut_short` in `src/support.rs` states why the writing half refuses such a part instead).
+`part_lost_chunk` is the same two halves' sentence for a part one of whose chunks is not valid
+UTF-8: the walk skips that chunk, resumes the reader past it and delivers what the part states around
+it (`undecodable` and `resume` in `src/support.rs` state why it can). Every other `edit_*`,
+`fill_*`, `note_*` and `surface_*` mark is a fixed sentence or interpolates the values its own
+placeholders name. A sentence an edit or a fill prints that a case cannot reach is recorded in
+`test_support/coverage.rs`'s writing ledger — one entry per reason, naming every mark that reason
+covers — exactly as a reading mark no generated document can carry is recorded there.
 
 A document cannot write into what the engine prints: a line break and a control character inside an
 attribute value are legal XML, and a sentence that carried one would span lines or drive the terminal
@@ -411,10 +412,10 @@ The thresholds that decide the order a page's text is delivered in are the `read
 by one — but each is read by the reading alone, which is what `enforced` says of it.
 
 They sit apart from `reading` because that section is the product reader's own statement of its
-numbers, compared with the product's sources by `dev/tests/engine_contract.rs`, and the product reader
-reconstructs no order at all: a threshold stated there would claim a number the product never states.
-They sit apart from `engine` because that section holds caps on the engine's cost, and these decide
-the delivered text.
+numbers, compared with the product's sources by the development tree's contract test, and the
+product reader reconstructs no order at all: a threshold stated there would claim a number the
+product never states. They sit apart from `engine` because that section holds caps on the engine's
+cost, and these decide the delivered text.
 
 | threshold | value | what it decides |
 |---|---|---|
@@ -438,9 +439,9 @@ mark.
 The two ledgers in `src/test_support/coverage.rs` are the corpus's own account of that: every mark
 a reading prints is witnessed by a recorded reading or recorded unproducible with its reason, and
 every mark only the writing half prints is witnessed by a recorded case's answer or recorded
-unreached with its reason. `dev/tests/coverage.rs` checks both against the recorded baseline, in
-both directions — a mark recorded as not produced must not be one a recorded answer prints — so a
-mark added without a witness is a failing test rather than an invisible gap.
+unreached with its reason. The development tree's coverage check compares both against the recorded
+baseline, in both directions — a mark recorded as not produced must not be one a recorded answer
+prints — so a mark added without a witness is a failing test rather than an invisible gap.
 
 ## What is deliberately not here
 
@@ -574,11 +575,10 @@ What it cannot see, and why that is recorded rather than fixed:
 the fast half, `the_crate_stands_alone`: every path the crate's own manifest names and every
 `include!` path its sources spell lands inside the crate, no source names the product or the
 development-only tree, and the files the build embeds are present. The isolated build is the slow
-half and runs on demand — `cargo test -p document-engine --test standalone -- --ignored --exact
-the_crate_builds_and_tests_with_no_product_sources_present` — because compiling and testing the
-whole crate in a copy costs far more than the rest of the suite; `dev/README.md` states when it must
-be run. It builds and runs the crate's own tests in a temporary copy that holds only the crate's
-files — no product sources, no development-only target, no workspace — so "the crate stands alone"
+half and runs on demand, because compiling and testing the whole crate in a copy costs far more than
+the rest of the suite. It builds and
+runs the crate's own tests in a temporary copy that holds only the crate's files — no product
+sources, no development-only target, no workspace — so "the crate stands alone"
 is a build, not a textual claim. The copy drops the delimited block of development-only targets from
 the manifest, because their sources are not copied: that is the one stated exception to "the crate
 builds and tests with nothing but its own files", and it is why a path stated there is out of the

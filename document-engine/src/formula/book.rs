@@ -43,7 +43,7 @@ fn is_true(value: &str) -> bool {
 
 use crate::names::Scopes;
 use crate::support::{
-    attr, part_directory, rel_id, rels_part_for, resolve_part, unescaped_x_string,
+    attr, next_event, part_directory, rel_id, rels_part_for, resolve_part, unescaped_x_string,
 };
 use crate::vocabulary::vocabulary;
 use quick_xml::Reader;
@@ -355,17 +355,17 @@ pub(crate) fn holds_formula(xml: &[u8]) -> bool {
     let mut reader = Reader::from_reader(xml);
     let mut buffer = Vec::new();
     let root = loop {
-        match reader.read_event_into(&mut buffer) {
-            Ok(Event::Start(root)) => break root,
+        match next_event(&mut reader, &mut buffer) {
+            Ok(Some(Event::Start(root))) => break root,
             // A root that closes where it stands has no child to hold a formula, and a part the
             // reader cannot follow states none either.
-            Ok(Event::Empty(_) | Event::Eof) | Err(_) => return false,
-            Ok(_) => {}
+            Ok(Some(Event::Empty(_) | Event::Eof)) | Err(_) => return false,
+            Ok(Some(_) | None) => {}
         }
         buffer.clear();
     };
-    // A root whose declarations cannot be decoded leaves no name below it resolvable, which is what
-    // a part stating no spreadsheetml namespace answers.
+    // A root whose declarations cannot be unescaped leaves no name below it resolvable, which is
+    // what a part stating no spreadsheetml namespace answers.
     let Ok(scopes) = Scopes::of(&root) else {
         return false;
     };
@@ -387,7 +387,8 @@ pub(crate) fn holds_formula(xml: &[u8]) -> bool {
             end += 1;
         }
         if xml.get(end).copied().is_some_and(ends_name)
-            && scopes.element_is(&xml[start..end], "spreadsheetml", "f")
+            && std::str::from_utf8(&xml[start..end])
+                .is_ok_and(|name| scopes.element_is(name, "spreadsheetml", "f"))
         {
             return true;
         }
@@ -411,7 +412,12 @@ fn workbook(xml: &[u8]) -> Workbook {
     let mut workbook = Workbook::default();
     let mut current: Option<DefinedName> = None;
     let mut text = String::new();
-    while let Ok(event) = reader.read_event_into(&mut buffer) {
+    loop {
+        let event = match next_event(&mut reader, &mut buffer) {
+            Ok(Some(event)) => event,
+            Ok(None) => continue,
+            Err(_) => break,
+        };
         // A part the scope cannot follow ends the walk here: the reading's own walk of the same
         // part names it, so the computation stops without saying it twice.
         let Ok(closes) = scopes.note(&event) else {
@@ -421,17 +427,17 @@ fn workbook(xml: &[u8]) -> Workbook {
             Event::Start(event) => {
                 if scopes.namespace(event.name().as_ref()) == Some("spreadsheetml") {
                     match event.local_name().as_ref() {
-                        b"sheet" => workbook.sheets.push(sheet_entry(&scopes, &event)),
-                        b"workbookPr" => {
+                        "sheet" => workbook.sheets.push(sheet_entry(&scopes, &event)),
+                        "workbookPr" => {
                             workbook.date1904 = attr(&scopes, &event, "date1904")
                                 .as_deref()
                                 .is_some_and(is_true);
                         }
-                        b"definedName" => {
+                        "definedName" => {
                             text.clear();
                             current = defined_name(&scopes, &event);
                         }
-                        b"calcPr" => workbook.iterate = Some(iteration(&scopes, &event)),
+                        "calcPr" => workbook.iterate = Some(iteration(&scopes, &event)),
                         _ => {}
                     }
                 }
@@ -439,36 +445,32 @@ fn workbook(xml: &[u8]) -> Workbook {
             Event::Empty(event) => {
                 if scopes.namespace(event.name().as_ref()) == Some("spreadsheetml") {
                     match event.local_name().as_ref() {
-                        b"sheet" => workbook.sheets.push(sheet_entry(&scopes, &event)),
-                        b"workbookPr" => {
+                        "sheet" => workbook.sheets.push(sheet_entry(&scopes, &event)),
+                        "workbookPr" => {
                             workbook.date1904 = attr(&scopes, &event, "date1904")
                                 .as_deref()
                                 .is_some_and(is_true);
                         }
-                        b"definedName" => {
+                        "definedName" => {
                             if let Some(name) = defined_name(&scopes, &event) {
                                 workbook.names.push(name);
                             }
                         }
-                        b"calcPr" => workbook.iterate = Some(iteration(&scopes, &event)),
+                        "calcPr" => workbook.iterate = Some(iteration(&scopes, &event)),
                         _ => {}
                     }
                 }
             }
             Event::Text(event) if current.is_some() => {
-                if let Ok(chunk) = event.xml10_content() {
-                    text.push_str(&chunk);
-                }
+                text.push_str(&event.xml10_content());
             }
             Event::CData(event) if current.is_some() => {
-                if let Ok(chunk) = event.xml10_content() {
-                    text.push_str(&chunk);
-                }
+                text.push_str(&event.xml10_content());
             }
             Event::GeneralRef(event) if current.is_some() => append_entity(&mut text, &event),
             Event::End(event) => {
                 if scopes.namespace(event.name().as_ref()) == Some("spreadsheetml")
-                    && event.local_name().as_ref() == b"definedName"
+                    && event.local_name().as_ref() == "definedName"
                     && let Some(mut name) = current.take()
                 {
                     name.text = unescaped_x_string(text.trim()).into_owned();
@@ -564,14 +566,19 @@ fn relationships(xml: &[u8]) -> Vec<Relationship> {
     let mut buffer = Vec::new();
     let mut scopes = Scopes::new();
     let mut entries = Vec::new();
-    while let Ok(event) = reader.read_event_into(&mut buffer) {
+    loop {
+        let event = match next_event(&mut reader, &mut buffer) {
+            Ok(Some(event)) => event,
+            Ok(None) => continue,
+            Err(_) => break,
+        };
         let Ok(closes) = scopes.note(&event) else {
             break;
         };
         match event {
             Event::Start(event) | Event::Empty(event)
                 if scopes.namespace(event.name().as_ref()) == Some("package-relationships")
-                    && event.local_name().as_ref() == b"Relationship" =>
+                    && event.local_name().as_ref() == "Relationship" =>
             {
                 if let (Some(id), Some(target)) =
                     (attr(&scopes, &event, "Id"), attr(&scopes, &event, "Target"))
@@ -610,7 +617,12 @@ fn shared_strings(xml: &[u8]) -> Vec<String> {
     let mut current: Option<String> = None;
     let mut phonetic = 0usize;
     let mut in_text = false;
-    while let Ok(event) = reader.read_event_into(&mut buffer) {
+    loop {
+        let event = match next_event(&mut reader, &mut buffer) {
+            Ok(Some(event)) => event,
+            Ok(None) => continue,
+            Err(_) => break,
+        };
         let Ok(closes) = scopes.note(&event) else {
             break;
         };
@@ -618,16 +630,16 @@ fn shared_strings(xml: &[u8]) -> Vec<String> {
             Event::Start(event) => {
                 if scopes.namespace(event.name().as_ref()) == Some("spreadsheetml") {
                     match event.local_name().as_ref() {
-                        b"si" => current = Some(String::new()),
-                        b"rPh" => phonetic += 1,
-                        b"t" => in_text = true,
+                        "si" => current = Some(String::new()),
+                        "rPh" => phonetic += 1,
+                        "t" => in_text = true,
                         _ => {}
                     }
                 }
             }
             Event::Empty(event) => {
                 if scopes.namespace(event.name().as_ref()) == Some("spreadsheetml")
-                    && event.local_name().as_ref() == b"si"
+                    && event.local_name().as_ref() == "si"
                 {
                     strings.push(String::new());
                 }
@@ -635,9 +647,9 @@ fn shared_strings(xml: &[u8]) -> Vec<String> {
             Event::End(event) => {
                 if scopes.namespace(event.name().as_ref()) == Some("spreadsheetml") {
                     match event.local_name().as_ref() {
-                        b"si" => strings.push(current.take().unwrap_or_default()),
-                        b"rPh" => phonetic = phonetic.saturating_sub(1),
-                        b"t" => in_text = false,
+                        "si" => strings.push(current.take().unwrap_or_default()),
+                        "rPh" => phonetic = phonetic.saturating_sub(1),
+                        "t" => in_text = false,
                         _ => {}
                     }
                 }
@@ -646,18 +658,16 @@ fn shared_strings(xml: &[u8]) -> Vec<String> {
                 if in_text
                     && phonetic == 0
                     && let Some(current) = &mut current
-                    && let Ok(chunk) = event.xml10_content()
                 {
-                    current.push_str(&chunk);
+                    current.push_str(&event.xml10_content());
                 }
             }
             Event::CData(event) => {
                 if in_text
                     && phonetic == 0
                     && let Some(current) = &mut current
-                    && let Ok(chunk) = event.xml10_content()
                 {
-                    current.push_str(&chunk);
+                    current.push_str(&event.xml10_content());
                 }
             }
             Event::GeneralRef(event) => {
@@ -739,7 +749,12 @@ fn cell_metadata(xml: &[u8]) -> Metadata {
     let mut metadata = Metadata::default();
     let mut section: Option<Section> = None;
     let mut entry = false;
-    while let Ok(event) = reader.read_event_into(&mut buffer) {
+    loop {
+        let event = match next_event(&mut reader, &mut buffer) {
+            Ok(Some(event)) => event,
+            Ok(None) => continue,
+            Err(_) => break,
+        };
         let Ok(closes) = scopes.note(&event) else {
             break;
         };
@@ -752,13 +767,13 @@ fn cell_metadata(xml: &[u8]) -> Metadata {
                 // registry, which the page view never draws, so the reading and the page cannot
                 // disagree about it.
                 let recognised = scopes.namespace(event.name().as_ref()) == Some("spreadsheetml")
-                    || event.local_name().as_ref() == b"dynamicArrayProperties";
+                    || event.local_name().as_ref() == "dynamicArrayProperties";
                 if recognised {
                     match event.local_name().as_ref() {
-                        b"metadataType" => metadata
+                        "metadataType" => metadata
                             .types
                             .push(attr(&scopes, &event, "name").unwrap_or_default()),
-                        b"futureMetadata" => {
+                        "futureMetadata" => {
                             let name = attr(&scopes, &event, "name").unwrap_or_default();
                             let kind = metadata
                                 .types
@@ -777,13 +792,13 @@ fn cell_metadata(xml: &[u8]) -> Metadata {
                                 kind.map(Section::Future)
                             };
                         }
-                        b"cellMetadata" => {
+                        "cellMetadata" => {
                             section = (!empty).then_some(Section::Cells);
                         }
                         // The value-metadata list is not the cell-metadata one: a record there names
                         // no cell, so none of it may stand where a `cm` looks.
-                        b"valueMetadata" => section = None,
-                        b"bk" => match section {
+                        "valueMetadata" => section = None,
+                        "bk" => match section {
                             Some(Section::Cells) => metadata.records.push(Vec::new()),
                             Some(Section::Future(kind)) => {
                                 if empty {
@@ -796,7 +811,7 @@ fn cell_metadata(xml: &[u8]) -> Metadata {
                             }
                             None => {}
                         },
-                        b"rc" => {
+                        "rc" => {
                             // `t` names the type one-based, as Office writes it; `v` names the entry
                             // of that type's future metadata zero-based.
                             let kind = attr(&scopes, &event, "t")
@@ -809,7 +824,7 @@ fn cell_metadata(xml: &[u8]) -> Metadata {
                                 record.push((kind.saturating_sub(1), future));
                             }
                         }
-                        b"dynamicArrayProperties" => {
+                        "dynamicArrayProperties" => {
                             if matches!(section, Some(Section::Future(_))) {
                                 entry = true;
                             }
@@ -821,7 +836,7 @@ fn cell_metadata(xml: &[u8]) -> Metadata {
             Event::End(event) => {
                 if scopes.namespace(event.name().as_ref()) == Some("spreadsheetml") {
                     match event.local_name().as_ref() {
-                        b"bk" => {
+                        "bk" => {
                             if let Some(Section::Future(kind)) = section
                                 && let Some(entries) = metadata.dynamic.get_mut(kind)
                             {
@@ -829,7 +844,7 @@ fn cell_metadata(xml: &[u8]) -> Metadata {
                                 entry = false;
                             }
                         }
-                        b"futureMetadata" | b"cellMetadata" => section = None,
+                        "futureMetadata" | "cellMetadata" => section = None,
                         _ => {}
                     }
                 }
@@ -871,7 +886,12 @@ fn read_sheet(
     let mut in_formula = false;
     let mut masters: HashMap<String, (u32, u32)> = HashMap::new();
     let mut too_large = false;
-    while let Ok(event) = reader.read_event_into(&mut buffer) {
+    loop {
+        let event = match next_event(&mut reader, &mut buffer) {
+            Ok(Some(event)) => event,
+            Ok(None) => continue,
+            Err(_) => break,
+        };
         let Ok(closes) = scopes.note(&event) else {
             break;
         };
@@ -879,23 +899,23 @@ fn read_sheet(
             Event::Start(event) => {
                 if scopes.namespace(event.name().as_ref()) == Some("spreadsheetml") {
                     match event.local_name().as_ref() {
-                        b"row" => {
+                        "row" => {
                             row = attr(&scopes, &event, "r")
                                 .and_then(|number| number.trim().parse().ok())
                                 .unwrap_or_else(|| row.saturating_add(1));
                             next_column = 0;
                         }
-                        b"c" => {
+                        "c" => {
                             state = Some(CellState::start(&scopes, &event, row, &mut next_column));
                         }
-                        b"v" => in_value = true,
-                        b"f" => {
+                        "v" => in_value = true,
+                        "f" => {
                             in_formula = true;
                             if let Some(state) = &mut state {
                                 state.start_formula(&scopes, &event);
                             }
                         }
-                        b"t" => in_text = true,
+                        "t" => in_text = true,
                         _ => {}
                     }
                 }
@@ -903,13 +923,13 @@ fn read_sheet(
             Event::Empty(event) => {
                 if scopes.namespace(event.name().as_ref()) == Some("spreadsheetml") {
                     match event.local_name().as_ref() {
-                        b"row" => {
+                        "row" => {
                             row = attr(&scopes, &event, "r")
                                 .and_then(|number| number.trim().parse().ok())
                                 .unwrap_or_else(|| row.saturating_add(1));
                             next_column = 0;
                         }
-                        b"c" => {
+                        "c" => {
                             let empty = CellState::start(&scopes, &event, row, &mut next_column);
                             if let Some((position, cell)) = empty.finish(shared, metadata) {
                                 sheet.cells.insert(position, cell);
@@ -920,7 +940,7 @@ fn read_sheet(
                                 }
                             }
                         }
-                        b"f" => {
+                        "f" => {
                             if let Some(state) = &mut state {
                                 state.start_formula(&scopes, &event);
                             }
@@ -930,17 +950,13 @@ fn read_sheet(
                 }
             }
             Event::Text(event) => {
-                if let Ok(chunk) = event.xml10_content()
-                    && let Some(state) = &mut state
-                {
-                    state.append(&chunk, in_formula, in_value || in_text);
+                if let Some(state) = &mut state {
+                    state.append(&event.xml10_content(), in_formula, in_value || in_text);
                 }
             }
             Event::CData(event) => {
-                if let Ok(chunk) = event.xml10_content()
-                    && let Some(state) = &mut state
-                {
-                    state.append(&chunk, in_formula, in_value || in_text);
+                if let Some(state) = &mut state {
+                    state.append(&event.xml10_content(), in_formula, in_value || in_text);
                 }
             }
             Event::GeneralRef(event) => {
@@ -955,10 +971,10 @@ fn read_sheet(
             Event::End(event) => {
                 if scopes.namespace(event.name().as_ref()) == Some("spreadsheetml") {
                     match event.local_name().as_ref() {
-                        b"v" => in_value = false,
-                        b"t" => in_text = false,
-                        b"f" => in_formula = false,
-                        b"c" => {
+                        "v" => in_value = false,
+                        "t" => in_text = false,
+                        "f" => in_formula = false,
+                        "c" => {
                             if let Some(state) = state.take() {
                                 // The cell that states the group's area is its master; a follower
                                 // states the group's index and nothing else.
@@ -1223,7 +1239,12 @@ fn table(xml: &[u8], index: usize) -> Option<Table> {
     let mut area = None;
     let mut totals = None;
     let mut columns = Vec::new();
-    while let Ok(event) = reader.read_event_into(&mut buffer) {
+    loop {
+        let event = match next_event(&mut reader, &mut buffer) {
+            Ok(Some(event)) => event,
+            Ok(None) => continue,
+            Err(_) => break,
+        };
         let Ok(closes) = scopes.note(&event) else {
             break;
         };
@@ -1232,7 +1253,7 @@ fn table(xml: &[u8], index: usize) -> Option<Table> {
                 if scopes.namespace(event.name().as_ref()) == Some("spreadsheetml") =>
             {
                 match event.local_name().as_ref() {
-                    b"table" => {
+                    "table" => {
                         name = attr(&scopes, &event, "displayName")
                             .or_else(|| attr(&scopes, &event, "name"))
                             .map(|name| unescaped_x_string(&name).into_owned());
@@ -1242,7 +1263,7 @@ fn table(xml: &[u8], index: usize) -> Option<Table> {
                         totals = attr(&scopes, &event, "totalsRowCount")
                             .and_then(|count| count.trim().parse::<u32>().ok());
                     }
-                    b"tableColumn" => {
+                    "tableColumn" => {
                         if let Some(column) = attr(&scopes, &event, "name") {
                             columns.push(unescaped_x_string(&column).into_owned());
                         }
@@ -1270,9 +1291,7 @@ fn table(xml: &[u8], index: usize) -> Option<Table> {
 /// Resolve one XML entity reference (`&amp;`, `&#x41;`) in text. An unresolvable reference is
 /// dropped rather than aborting the whole part.
 fn append_entity(text: &mut String, reference: &BytesRef<'_>) {
-    if let Ok(name) = reference.decode()
-        && let Some(resolved) = quick_xml::escape::resolve_predefined_entity(&name)
-    {
+    if let Some(resolved) = quick_xml::escape::resolve_predefined_entity(reference.as_ref()) {
         text.push_str(resolved);
         return;
     }
