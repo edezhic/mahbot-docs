@@ -14,11 +14,14 @@
 //!   file stored a number the engine computed — and a wrong one is never invented. The one
 //!   exception, stated rather than marked: a `t="d"` cell holds ISO text and is shown as the
 //!   workbook wrote it.
-//! - **A part the package left incomplete is never passed off as a whole one.** A cut
-//!   workbook part still yields the sheets and names it got to ([`xlsx_note_cut`]); a cut
-//!   sheet, styles or comments part is declined whole; a cut string table leaves its
-//!   unreached strings counted as lost; an unreadable relationship list falls back to the
-//!   parts' conventional names ([`xlsx_note_rels`]).
+//! - **A part the package left incomplete is never passed off as a whole one.** A part cut
+//!   short — the workbook, a sheet, the styles, the string table — delivers what it states; a
+//!   part cut before the element it is read for states nothing, and the workbook part is the
+//!   one declined whole, because every sheet comes from the element that never opened
+//!   ([`crate::support::xml_cut_short`] states the rule and which parts it covers). A string
+//!   table that does not hold the string a cell asks for counts that cell as lost; an
+//!   unreadable relationship list falls back to the parts' conventional names
+//!   ([`xlsx_note_rels`]).
 //! - **Structure is marked, never silently dropped**, by range rather than by cell. The merge
 //!   and link lists are swept down the sheet's rows ([`RowSweep`]), and the tests are bounded
 //!   by [`max_range_probes`], past which the rest of the marks are reported, not worked through.
@@ -33,16 +36,17 @@
 
 use super::chart;
 use super::{
-    Family, Part, Relationship, ZipEntry, append_entity, flatten, read_relationships,
-    read_zip_entry, relationship_targets, resolve_part, scan_names, unopened_parts, unreadable,
-    write_media_parts,
+    Declared, Family, Part, Relationship, Rels, ZipEntry, append_entity, flatten, malformed,
+    part_malformed_note, read_relationships, read_zip_entry, relationship_targets,
+    relationships_noted, resolve_part, scan_names, unopened_parts, unreadable, write_media_parts,
 };
+use crate::names::Scopes;
 use crate::numfmt;
 use crate::reading::output::{column_letters, note, sheet_header, text_block, text_lines};
 use crate::reading::{DocOutcome, SkippedImages, ensure_out_dir};
 use crate::support::{
-    attr, column_index, mark, one_line, part_directory, printed_x_string, rel_id, rels_part_for,
-    unescaped_x_string,
+    attr, column_index, fault_text, mark, one_line, part_directory, printed_x_string, rel_id,
+    rels_part_for, unescaped_x_string, xml_cut_short,
 };
 use crate::unshown::{Unshown, UnshownKind};
 use crate::{formula, number};
@@ -80,9 +84,9 @@ const CHART_SHEET_REL: &str = "/chartsheet";
 /// Extract sheet text and embedded images from an `.xlsx`/`.xlsm` package: every sheet in
 /// workbook order as `Sheet "<name>":` plus one indented line per valued cell, with hidden
 /// geometry, merged ranges and hyperlinks marked, comments and defined names following, and a
-/// sheet whose part is missing costing only itself and a note. A formula cell carries the value
-/// `formula` computed for it beside its formula text, and the value the file states where the two
-/// differ.
+/// sheet whose part is missing or not readable XML costing only itself and a note naming it. A
+/// formula cell carries the value `formula` computed for it beside its formula text, and the value
+/// the file states where the two differ.
 #[must_use]
 pub(crate) fn convert_xlsx(
     bytes: &[u8],
@@ -92,36 +96,47 @@ pub(crate) fn convert_xlsx(
     let Ok(mut archive) = ZipArchive::new(Cursor::new(bytes)) else {
         return unreadable(Family::Xlsx);
     };
+    let mut notes = Vec::new();
     // The workbook part is read in one walk: sheets, date system and defined names come out
     // of it, along with whether the part was cut short.
-    let Some(workbook) = read_zip_entry(&mut archive, WORKBOOK_PART)
-        .bytes()
-        .and_then(|xml| workbook(&xml))
-    else {
-        return unreadable(Family::Xlsx);
+    let mut scopes = Scopes::new();
+    let workbook = match read_zip_entry(&mut archive, WORKBOOK_PART).bytes() {
+        Some(xml) => match workbook(&xml, &mut scopes) {
+            Ok(workbook) => {
+                crate::support::note_depth(&mut notes, &scopes, WORKBOOK_PART);
+                workbook
+            }
+            // A workbook part that is present but not readable XML is refused with its own name
+            // and the fault the reader found; one that is absent or holds no workbook element is
+            // the file that could not be read.
+            Err(PartFault::Malformed(reason)) => return malformed(WORKBOOK_PART, &reason),
+            Err(PartFault::NotThePart) => return unreadable(Family::Xlsx),
+        },
+        None => return unreadable(Family::Xlsx),
     };
     // The relationships are read once: sheet parts, the shared-string table, styles and
-    // persons are named by kind, and each sheet then resolves its own comments. An unreadable
-    // list leaves every part at its conventional name, which `rels_lost` says once.
-    let workbook_rels = read_relationships(&mut archive, WORKBOOK_RELS_PART);
-    let rels_lost = workbook_rels.is_none();
-    let rels = workbook_rels.unwrap_or_default();
+    // persons are named by kind, and each sheet then resolves its own comments. A part that states
+    // no readable list — none at all, one that is no relationship list, or an entry that cannot be
+    // read back — leaves every part at its conventional name, which `rels_lost` says once; one whose
+    // walk stopped on a fault is named with the part and the fault, and no generic note is added
+    // beside it.
+    let workbook_rels = relationships_noted(&mut archive, WORKBOOK_RELS_PART, &mut notes);
+    let rels_lost = matches!(&workbook_rels, Rels::Absent);
+    let rels = workbook_rels.or_default();
+
     // Named by kind like the styles part, so a producer laying it out elsewhere is read.
     let shared_part = related_part(&rels, "/sharedStrings", "xl/")
         .unwrap_or_else(|| SHARED_STRINGS_PART.to_owned());
-    let shared = read_zip_entry(&mut archive, &shared_part)
-        .bytes()
-        .map(|xml| shared_strings(&xml));
-    let shared = shared.as_deref().unwrap_or_default();
+    let shared = read_shared_strings(&mut archive, &shared_part, &mut notes);
+    let shared = shared.as_slice();
 
     ensure_out_dir(out_dir);
 
-    let mut notes = Vec::new();
     if rels_lost {
         notes.push(mark("xlsx_note_rels").to_owned());
     }
     if workbook.cut {
-        notes.push(mark("xlsx_note_cut").to_owned());
+        notes.push(crate::support::part_cut_note(WORKBOOK_PART));
     } else if workbook.sheets.is_empty() {
         notes.push(mark("xlsx_note_no_sheets").to_owned());
     }
@@ -214,12 +229,10 @@ fn sheet_blocks<R: Read + Seek>(
         // The sheet's own relationships name its comments and hyperlink targets, the latter
         // resolving through the shared id -> target map.
         let sheet_rels = sheet_relationships(archive, &part, &name, notes);
-        let charts_here = sheet_charts(archive, &part, &sheet_rels);
+        let charts_here = sheet_charts(archive, &part, &sheet_rels, notes);
         let (mut chart_lines, chart_described) = chart::lines(charts, &charts_here);
-        // A chart sheet's chart belongs to the sheet, so the census leaves it out; the
-        // sheet's loss is said unless every chart it
-        // draws was described where it sits. The tab always says what it is, and
-        // its chart follows under that line.
+        // A chart sheet's tab always says what it is, and its chart follows under that line; the
+        // sheet's loss is said unless every chart it draws was described where it sits.
         if is_chart_sheet {
             let all_described =
                 !charts_here.is_empty() && chart_described.len() == charts_here.len();
@@ -230,30 +243,58 @@ fn sheet_blocks<R: Read + Seek>(
             chart_lines.insert(0, mark("xlsx_chart_sheet").to_owned());
         }
         let link_targets = relationship_targets(&sheet_rels);
-        // A sheet part the package does not carry is as much of a loss as one
-        // that will not parse, so both are said the same way — except for a chart
-        // sheet, whose tab is known without its part and had no cells to read.
-        let rows = read_zip_entry(archive, &part)
-            .bytes()
-            .and_then(|xml| sheet_rows(&xml, *book, &link_targets, computed.sheet(&entry.name)));
+        // A sheet part the package does not carry is a loss said the way a part that parses but
+        // is no sheet is; one that is present but not readable XML is named with its part and
+        // fault instead, and one cut short with the cut. A chart sheet's tab is known without its
+        // part and had no cells to read.
+        let mut scopes = Scopes::new();
+        let rows = read_zip_entry(archive, &part).bytes().map(|xml| {
+            sheet_rows(
+                &xml,
+                *book,
+                &link_targets,
+                computed.sheet(&entry.name),
+                &mut scopes,
+            )
+        });
+        // A chart the sheet's relationships name is described where its lines are printed: a chart
+        // sheet's tab carries them under it, and a sheet whose own rows are delivered carries them
+        // beside them. A chart a chart sheet draws is the sheet's and a described chart was
+        // delivered, so the census counts only the charts in neither list.
+        let rows_delivered = matches!(&rows, Some(Ok(Some(_))));
+        if is_chart_sheet || rows_delivered {
+            described.extend(chart_described);
+        }
+        if is_chart_sheet && !rows_delivered {
+            blocks.push(sheet_block(entry, &chart_lines));
+        }
         match rows {
-            Some(read) => {
+            // A part cut before its `<worksheet>` element states no cell: the cut is named with the
+            // part, as the page view names it, and no block says the sheet held nothing.
+            Some(Ok(None)) => notes.push(crate::support::part_cut_note(&part)),
+            Some(Ok(Some(read))) => {
+                crate::support::note_depth(notes, &scopes, &part);
+                if read.cut {
+                    notes.push(crate::support::part_cut_note(&part));
+                }
                 lost += read.lost_strings;
                 sheet_losses(&name, &read, notes);
                 let mut lines = read.lines;
                 let comments = cell_comments(archive, &sheet_rels, &name, persons, notes);
                 lines.extend(comment_lines(comments, &name, notes));
                 lines.extend(chart_lines);
-                // A chart is no longer a loss only where its content was printed:
-                // a sheet whose own block is not delivered marks nothing.
-                described.extend(chart_described);
                 blocks.push(sheet_block(entry, &lines));
             }
-            None if is_chart_sheet => {
-                described.extend(chart_described);
-                blocks.push(sheet_block(entry, &chart_lines));
+            Some(Err(PartFault::Malformed(reason))) => {
+                notes.push(part_malformed_note(&part, &reason));
             }
-            None => notes.push(note("note_xlsx_sheet_unreadable", &[("name", &name)])),
+            Some(Err(PartFault::NotThePart)) | None => {
+                // A chart sheet's tab is known without its own part, so only a sheet that is no
+                // chart sheet is named as one that could not be read.
+                if !is_chart_sheet {
+                    notes.push(note("note_xlsx_sheet_unreadable", &[("name", &name)]));
+                }
+            }
         }
     }
     (blocks, lost, chart_sheets, described)
@@ -362,47 +403,87 @@ impl SheetEntry {
     }
 }
 
-/// The workbook part, or `None` when it carries no workbook element (an empty entry, an error
-/// page, bytes that are no document). Every `<sheet>` element is kept, even one this reader
-/// cannot fully place: a sheet that vanished here would lose its cells and shift the position
-/// every later sheet's scoped defined name is matched by.
-fn workbook(xml: &[u8]) -> Option<Workbook> {
-    let mut part = Part::new(xml);
+/// Why a part a workbook's reader came for did not read: its bytes are not readable XML with the
+/// fault the reader found, or the part parses but is not the part it is read as — an error page a
+/// producer left in its place, an empty entry, bytes that are no document.
+enum PartFault {
+    /// The part's bytes are not readable XML, with the fault the reader found.
+    Malformed(String),
+    /// The part parses but carries no element of the kind the reader reads it for.
+    NotThePart,
+}
+
+/// The workbook part, or why it did not read: [`PartFault::NotThePart`] when it carries no workbook
+/// element (an empty entry, an error page, bytes that are no document) and
+/// [`PartFault::Malformed`] when its bytes are not readable XML. Every `<sheet>` element is
+/// kept, even one this reader cannot fully place: a sheet that vanished here would lose its cells
+/// and shift the position every later sheet's scoped defined name is matched by.
+fn workbook(xml: &[u8], scopes: &mut Scopes) -> Result<Workbook, PartFault> {
     let mut reader = Reader::from_reader(xml);
     let mut buffer = Vec::new();
     let mut read_workbook = false;
+    let mut stopped = false;
     let mut sheets = Vec::new();
     let mut date1904: Option<String> = None;
     let mut names = Vec::new();
     let mut current: Option<DefinedName> = None;
     let mut text = String::new();
-    // The walk ends where the part does, so the sheets and names read before a cut are
-    // delivered; whether it counts as cut ([`Part::cut`]) is what its open elements say.
-    while let Ok(event) = reader.read_event_into(&mut buffer) {
-        part.note(&event);
+    // The walk ends where the part does, so the sheets and names read before a cut are delivered;
+    // whether it counts as cut is what the walk's own end says.
+    loop {
+        let event = match reader.read_event_into(&mut buffer) {
+            Ok(event) => event,
+            Err(error) => {
+                // A part cut inside a tag is a cut, not a malformed part: the sheets and names read
+                // before it stand, exactly as they do for a part that ends at an element boundary.
+                if xml_cut_short(&error) {
+                    stopped = true;
+                    break;
+                }
+                return Err(PartFault::Malformed(fault_text(&error)));
+            }
+        };
+        // The scopes open before the name is resolved: an element's own declarations apply to its
+        // own name as well as to everything below it, which is what `Scopes::note` does.
+        let closes = match scopes.note(&event) {
+            Ok(closes) => closes,
+            // A part nested past the bound is read down to it and named by the caller; a
+            // declaration that cannot be decoded leaves no name below it resolvable, so the walk
+            // stops there.
+            Err(fault) => match crate::support::scope_fault(&fault) {
+                Some(reason) => return Err(PartFault::Malformed(reason)),
+                None => matches!(&event, Event::Empty(_)),
+            },
+        };
         match event {
-            Event::Start(event) => match event.local_name().as_ref() {
-                b"workbook" => read_workbook = true,
-                b"sheet" => sheets.push(sheet_entry(&event)),
+            Event::Start(event) => match (
+                scopes.namespace(event.name().as_ref()),
+                event.local_name().as_ref(),
+            ) {
+                (Some("spreadsheetml"), b"workbook") => read_workbook = true,
+                (Some("spreadsheetml"), b"sheet") => sheets.push(sheet_entry(scopes, &event)),
                 // The first `workbookPr` that declares a date system is the one
                 // the workbook's dates are written in.
-                b"workbookPr" if date1904.is_none() => {
-                    date1904 = attr(&event, b"date1904");
+                (Some("spreadsheetml"), b"workbookPr") if date1904.is_none() => {
+                    date1904 = attr(scopes, &event, "date1904");
                 }
-                b"definedName" => {
+                (Some("spreadsheetml"), b"definedName") => {
                     text.clear();
-                    current = defined_name(&event);
+                    current = defined_name(scopes, &event);
                 }
                 _ => {}
             },
-            Event::Empty(event) => match event.local_name().as_ref() {
-                b"workbook" => read_workbook = true,
-                b"sheet" => sheets.push(sheet_entry(&event)),
-                b"workbookPr" if date1904.is_none() => {
-                    date1904 = attr(&event, b"date1904");
+            Event::Empty(event) => match (
+                scopes.namespace(event.name().as_ref()),
+                event.local_name().as_ref(),
+            ) {
+                (Some("spreadsheetml"), b"workbook") => read_workbook = true,
+                (Some("spreadsheetml"), b"sheet") => sheets.push(sheet_entry(scopes, &event)),
+                (Some("spreadsheetml"), b"workbookPr") if date1904.is_none() => {
+                    date1904 = attr(scopes, &event, "date1904");
                 }
-                b"definedName" => {
-                    if let Some(name) = defined_name(&event) {
+                (Some("spreadsheetml"), b"definedName") => {
+                    if let Some(name) = defined_name(scopes, &event) {
                         names.push(name);
                     }
                 }
@@ -426,7 +507,8 @@ fn workbook(xml: &[u8]) -> Option<Workbook> {
             // A name whose element never closes is dropped rather than costing the
             // ones before it; the part's cut is said by the caller.
             Event::End(event) => {
-                if event.local_name().as_ref() == b"definedName"
+                if scopes.namespace(event.name().as_ref()) == Some("spreadsheetml")
+                    && event.local_name().as_ref() == b"definedName"
                     && let Some(mut name) = current.take()
                 {
                     name.text = printed_x_string(text.trim());
@@ -436,28 +518,34 @@ fn workbook(xml: &[u8]) -> Option<Workbook> {
             Event::Eof => break,
             _ => {}
         }
+        if closes {
+            scopes.close();
+        }
         buffer.clear();
     }
-    // A part carrying no workbook element is read like one the package does not carry; a part
-    // cut short still yields the sheets and names it got to, with `cut` saying so.
+    // A part carrying no workbook element is read like one the package does not carry — every sheet
+    // comes from the element that never opened, so a cut before it has nothing to deliver either; a
+    // part cut short after it still yields the sheets and names it got to, with `cut` saying so.
+    let cut = crate::support::cut_short(stopped, scopes);
     if !read_workbook {
-        return None;
+        return Err(PartFault::NotThePart);
     }
-    Some(Workbook {
+    Ok(Workbook {
         sheets,
         date1904: date1904.as_deref().is_some_and(is_true),
         defined_names: names,
-        cut: part.cut(),
+        cut,
     })
 }
 
 /// One `<sheet .../>` entry: the name it carries, the relationship id naming its
-/// part, and the state it marks.
-fn sheet_entry(event: &BytesStart<'_>) -> SheetEntry {
+/// part, and the state it marks. The name and state are unprefixed; the relationship id is
+/// `r:id`.
+fn sheet_entry(scopes: &Scopes, event: &BytesStart<'_>) -> SheetEntry {
     SheetEntry {
-        name: unescaped_x_string(&attr(event, b"name").unwrap_or_default()).into_owned(),
-        id: rel_id(event).unwrap_or_default(),
-        state: attr(event, b"state"),
+        name: unescaped_x_string(&attr(scopes, event, "name").unwrap_or_default()).into_owned(),
+        id: rel_id(scopes, event).unwrap_or_default(),
+        state: attr(scopes, event, "state"),
     }
 }
 
@@ -477,14 +565,14 @@ struct DefinedName {
 
 /// One `<definedName .../>` as a name, or `None` when it carries no `name` or is a service name
 /// Excel writes for itself (`_xlnm.…`: print areas, `_FilterDatabase`, …) and never shows.
-fn defined_name(event: &BytesStart<'_>) -> Option<DefinedName> {
-    let stated = attr(event, b"name")?;
+fn defined_name(scopes: &Scopes, event: &BytesStart<'_>) -> Option<DefinedName> {
+    let stated = attr(scopes, event, "name")?;
     let name = unescaped_x_string(&stated);
     if name.to_ascii_lowercase().starts_with("_xlnm.") {
         return None;
     }
     Some(DefinedName {
-        local_sheet: attr(event, b"localSheetId").and_then(|id| id.trim().parse().ok()),
+        local_sheet: attr(scopes, event, "localSheetId").and_then(|id| id.trim().parse().ok()),
         name: one_line(name.into_owned()),
         text: String::new(),
     })
@@ -520,8 +608,13 @@ fn defined_name_lines(names: &[DefinedName], sheets: &[SheetEntry]) -> Vec<Strin
 
 /// Read `xl/sharedStrings.xml` into the strings a `t="s"` cell indexes: each `<si>` is the
 /// concatenation of its `<t>` texts, rich-text runs included and a phonetic run — a reading of
-/// the cell, drawn above it rather than being part of its text — left out.
-fn shared_strings(xml: &[u8]) -> Vec<String> {
+/// the cell, drawn above it rather than being part of its text — left out. An element is recognised
+/// by the namespace the part binds and its local name, so a foreign `<si>` occupies no index.
+///
+/// # Errors
+///
+/// The part is not readable XML, with the fault the reader found.
+fn shared_strings(xml: &[u8], scopes: &mut Scopes) -> Result<Vec<String>, String> {
     let mut reader = Reader::from_reader(xml);
     let mut buffer = Vec::new();
     let mut strings = Vec::new();
@@ -530,37 +623,106 @@ fn shared_strings(xml: &[u8]) -> Vec<String> {
     let mut in_text = false;
     loop {
         match reader.read_event_into(&mut buffer) {
-            Ok(Event::Start(event)) => match event.local_name().as_ref() {
-                b"si" => current.clear(),
-                b"rPh" => phonetic += 1,
-                b"t" => in_text = true,
-                _ => {}
-            },
-            Ok(Event::Text(event)) if in_text && phonetic == 0 => {
-                if let Ok(chunk) = event.xml10_content() {
-                    current.push_str(&chunk);
+            Ok(event) => {
+                let closes = match scopes.note(&event) {
+                    Ok(closes) => closes,
+                    // A part nested past the bound is read down to it and named by the caller; a
+                    // declaration that cannot be decoded leaves no name below it resolvable, so the
+                    // walk stops there.
+                    Err(fault) => match crate::support::scope_fault(&fault) {
+                        Some(reason) => return Err(reason),
+                        None => matches!(&event, Event::Empty(_)),
+                    },
+                };
+                match event {
+                    Event::Start(event) => {
+                        match (
+                            scopes.namespace(event.name().as_ref()),
+                            event.local_name().as_ref(),
+                        ) {
+                            (Some("spreadsheetml"), b"si") => current.clear(),
+                            (Some("spreadsheetml"), b"rPh") => phonetic += 1,
+                            (Some("spreadsheetml"), b"t") => in_text = true,
+                            _ => {}
+                        }
+                    }
+                    Event::Text(event) if in_text && phonetic == 0 => {
+                        if let Ok(chunk) = event.xml10_content() {
+                            current.push_str(&chunk);
+                        }
+                    }
+                    Event::GeneralRef(event) if in_text && phonetic == 0 => {
+                        append_entity(&mut current, &event);
+                    }
+                    Event::End(event) => {
+                        match (
+                            scopes.namespace(event.name().as_ref()),
+                            event.local_name().as_ref(),
+                        ) {
+                            (Some("spreadsheetml"), b"t") => in_text = false,
+                            (Some("spreadsheetml"), b"rPh") => {
+                                phonetic = phonetic.saturating_sub(1);
+                            }
+                            (Some("spreadsheetml"), b"si") => {
+                                strings.push(std::mem::take(&mut current));
+                            }
+                            _ => {}
+                        }
+                    }
+                    // A self-closed `<si/>` is still a shared string, so it must occupy
+                    // its index rather than shift every later one.
+                    Event::Empty(event)
+                        if scopes.namespace(event.name().as_ref()) == Some("spreadsheetml")
+                            && event.local_name().as_ref() == b"si" =>
+                    {
+                        strings.push(std::mem::take(&mut current));
+                    }
+                    Event::Eof => break,
+                    _ => {}
+                }
+                if closes {
+                    scopes.close();
                 }
             }
-            Ok(Event::GeneralRef(event)) if in_text && phonetic == 0 => {
-                append_entity(&mut current, &event);
+            Err(error) => {
+                // A part cut inside a tag is a cut, not a malformed part: the strings read before
+                // it stand, and the cells that reach past it are counted as lost.
+                if xml_cut_short(&error) {
+                    break;
+                }
+                return Err(fault_text(&error));
             }
-            Ok(Event::End(event)) => match event.local_name().as_ref() {
-                b"t" => in_text = false,
-                b"rPh" => phonetic = phonetic.saturating_sub(1),
-                b"si" => strings.push(std::mem::take(&mut current)),
-                _ => {}
-            },
-            // A self-closed `<si/>` is still a shared string, so it must occupy
-            // its index rather than shift every later one.
-            Ok(Event::Empty(event)) if event.local_name().as_ref() == b"si" => {
-                strings.push(std::mem::take(&mut current));
-            }
-            Ok(Event::Eof) | Err(_) => break,
-            Ok(_) => {}
         }
         buffer.clear();
     }
-    strings
+    Ok(strings)
+}
+
+/// The workbook's shared-string table: the strings it states, with a part cut short delivering the
+/// ones it reached and named with the part, and one that is not readable XML named with the fault the
+/// reader found. A missing table keeps the loss its cells already state.
+fn read_shared_strings<R: Read + Seek>(
+    archive: &mut ZipArchive<R>,
+    part: &str,
+    notes: &mut Vec<String>,
+) -> Vec<String> {
+    let Some(xml) = read_zip_entry(archive, part).bytes() else {
+        return Vec::new();
+    };
+    let mut scopes = Scopes::new();
+    match shared_strings(&xml, &mut scopes) {
+        Ok(strings) => {
+            if scopes.still_open() {
+                notes.push(crate::support::part_cut_note(part));
+            }
+            crate::support::note_depth(notes, &scopes, part);
+            strings
+        }
+        Err(reason) => {
+            notes.push(part_malformed_note(part, &reason));
+            Vec::new()
+        }
+    }
 }
 
 /// The workbook's cell formats.
@@ -578,10 +740,13 @@ struct Styles {
     lost: bool,
 }
 
-/// Parse `xl/styles.xml`. `None` when it cannot be read as XML, is cut short, or carries
-/// anything but a stylesheet element — an error page parses as XML just as happily, and a
-/// workbook whose formats were not read is not one to pass its cells off as unformatted.
-fn styles(xml: &[u8]) -> Option<Styles> {
+/// Parse `xl/styles.xml`. [`PartFault::Malformed`] when it cannot be read as XML;
+/// [`PartFault::NotThePart`] when it carries anything but a stylesheet element — an error page parses
+/// as XML just as happily — or declares a format but no cell format to name it from, because a
+/// workbook whose formats were not read is not one to pass its cells off as unformatted. A part cut
+/// short answers the formats it reached, and its caller names the cut with the part.
+#[expect(clippy::too_many_lines)] // one arm per stylesheet element, in a single streaming pass
+fn styles(xml: &[u8], scopes: &mut Scopes) -> Result<Styles, PartFault> {
     let mut part = Part::new(xml);
     let mut reader = Reader::from_reader(xml);
     let mut buffer = Vec::new();
@@ -595,61 +760,98 @@ fn styles(xml: &[u8]) -> Option<Styles> {
     let mut declares_formats = false;
     let (mut in_cell_xfs, mut in_base_xfs) = (false, false);
     loop {
-        let Ok(event) = reader.read_event_into(&mut buffer) else {
-            return None;
+        let event = match reader.read_event_into(&mut buffer) {
+            Ok(event) => event,
+            // A part cut inside a tag is a cut: the formats it reached are delivered, as they are
+            // for a part that ends at an element boundary.
+            Err(error) => {
+                if xml_cut_short(&error) {
+                    break;
+                }
+                return Err(PartFault::Malformed(fault_text(&error)));
+            }
         };
-        part.note(&event);
+        let closes = match scopes.note(&event) {
+            Ok(closes) => closes,
+            // A part nested past the bound is read down to it and named by the caller; a
+            // declaration that cannot be decoded leaves no name below it resolvable, so the walk
+            // stops there.
+            Err(fault) => match crate::support::scope_fault(&fault) {
+                Some(reason) => return Err(PartFault::Malformed(reason)),
+                None => matches!(&event, Event::Empty(_)),
+            },
+        };
         match event {
-            Event::Start(event) => match event.local_name().as_ref() {
-                b"styleSheet" => part.kind_seen(),
-                b"cellXfs" => {
-                    in_cell_xfs = true;
-                    declares_formats = true;
+            Event::Start(event) => {
+                match (
+                    scopes.namespace(event.name().as_ref()),
+                    event.local_name().as_ref(),
+                ) {
+                    (Some("spreadsheetml"), b"styleSheet") => part.kind_seen(),
+                    (Some("spreadsheetml"), b"cellXfs") => {
+                        in_cell_xfs = true;
+                        declares_formats = true;
+                    }
+                    (Some("spreadsheetml"), b"cellStyleXfs") => {
+                        in_base_xfs = true;
+                        declares_formats = true;
+                    }
+                    (Some("spreadsheetml"), b"numFmt") => {
+                        declares_formats = true;
+                        add_num_fmt(scopes, &event, &mut num_fmts);
+                    }
+                    (Some("spreadsheetml"), b"xf") if in_cell_xfs || in_base_xfs => {
+                        collect_xf(scopes, &event, in_cell_xfs, &mut cell_xfs, &mut base_xfs);
+                    }
+                    _ => {}
                 }
-                b"cellStyleXfs" => {
-                    in_base_xfs = true;
-                    declares_formats = true;
+            }
+            Event::Empty(event) => {
+                match (
+                    scopes.namespace(event.name().as_ref()),
+                    event.local_name().as_ref(),
+                ) {
+                    (Some("spreadsheetml"), b"styleSheet") => part.kind_seen(),
+                    (Some("spreadsheetml"), b"cellXfs" | b"cellStyleXfs") => {
+                        declares_formats = true;
+                    }
+                    (Some("spreadsheetml"), b"numFmt") => {
+                        declares_formats = true;
+                        add_num_fmt(scopes, &event, &mut num_fmts);
+                    }
+                    (Some("spreadsheetml"), b"xf") if in_cell_xfs || in_base_xfs => {
+                        collect_xf(scopes, &event, in_cell_xfs, &mut cell_xfs, &mut base_xfs);
+                    }
+                    _ => {}
                 }
-                b"numFmt" => {
-                    declares_formats = true;
-                    add_num_fmt(&event, &mut num_fmts);
+            }
+            Event::End(event) => {
+                match (
+                    scopes.namespace(event.name().as_ref()),
+                    event.local_name().as_ref(),
+                ) {
+                    (Some("spreadsheetml"), b"cellXfs") => in_cell_xfs = false,
+                    (Some("spreadsheetml"), b"cellStyleXfs") => in_base_xfs = false,
+                    _ => {}
                 }
-                b"xf" if in_cell_xfs || in_base_xfs => {
-                    collect_xf(&event, in_cell_xfs, &mut cell_xfs, &mut base_xfs);
-                }
-                _ => {}
-            },
-            Event::Empty(event) => match event.local_name().as_ref() {
-                b"styleSheet" => part.kind_seen(),
-                b"cellXfs" | b"cellStyleXfs" => declares_formats = true,
-                b"numFmt" => {
-                    declares_formats = true;
-                    add_num_fmt(&event, &mut num_fmts);
-                }
-                b"xf" if in_cell_xfs || in_base_xfs => {
-                    collect_xf(&event, in_cell_xfs, &mut cell_xfs, &mut base_xfs);
-                }
-                _ => {}
-            },
-            Event::End(event) => match event.local_name().as_ref() {
-                b"cellXfs" => in_cell_xfs = false,
-                b"cellStyleXfs" => in_base_xfs = false,
-                _ => {}
-            },
+            }
             Event::Eof => break,
             _ => {}
+        }
+        if closes {
+            scopes.close();
         }
         buffer.clear();
     }
     // A cut styles part, or one carrying anything but a stylesheet element, would otherwise
     // leave every cell at the schema's default with nothing said.
-    if part.unreadable() {
-        return None;
+    if !part.is_the_part() {
+        return Err(PartFault::NotThePart);
     }
     // A stylesheet declaring a format but no cell format to name it from loses its formats
     // rather than reading as a workbook that declares no format for any cell.
     if cell_xfs.is_empty() && declares_formats {
-        return None;
+        return Err(PartFault::NotThePart);
     }
     // A cell format declaring no format of its own and not applying it shows the one its base
     // style holds. Resolving here keeps every cell lookup a plain index into `cell_xfs`.
@@ -672,7 +874,7 @@ fn styles(xml: &[u8]) -> Option<Styles> {
             (own, _) => own,
         })
         .collect();
-    Some(Styles {
+    Ok(Styles {
         num_fmts,
         cell_xfs,
         lost: false,
@@ -683,6 +885,7 @@ fn styles(xml: &[u8]) -> Option<Styles> {
 /// whether it applies the format it declares — only the three together decide what
 /// a cell shows) or, before `cellXfs`, a base style's own `numFmtId`.
 fn collect_xf(
+    scopes: &Scopes,
     event: &BytesStart<'_>,
     in_cell_xfs: bool,
     cell_xfs: &mut Vec<(Option<u32>, Base, bool)>,
@@ -690,21 +893,24 @@ fn collect_xf(
 ) {
     if in_cell_xfs {
         cell_xfs.push((
-            xf_num_fmt_id(event),
-            xf_base_id(event),
-            attr(event, b"applyNumberFormat")
+            xf_num_fmt_id(scopes, event),
+            xf_base_id(scopes, event),
+            attr(scopes, event, "applyNumberFormat")
                 .as_deref()
                 .is_some_and(is_true),
         ));
     } else {
-        base_xfs.push(xf_num_fmt_id(event));
+        base_xfs.push(xf_num_fmt_id(scopes, event));
     }
 }
 
 /// Record a `<numFmt numFmtId formatCode/>`; both attributes are required, so a
 /// malformed entry is skipped.
-fn add_num_fmt(event: &BytesStart<'_>, formats: &mut HashMap<u32, String>) {
-    let (Some(id), Some(code)) = (attr(event, b"numFmtId"), attr(event, b"formatCode")) else {
+fn add_num_fmt(scopes: &Scopes, event: &BytesStart<'_>, formats: &mut HashMap<u32, String>) {
+    let (Some(id), Some(code)) = (
+        attr(scopes, event, "numFmtId"),
+        attr(scopes, event, "formatCode"),
+    ) else {
         return;
     };
     if let Ok(id) = id.trim().parse() {
@@ -715,8 +921,8 @@ fn add_num_fmt(event: &BytesStart<'_>, formats: &mut HashMap<u32, String>) {
 /// The `numFmtId` an `xf` declares: `Some(0)`, the default format, when it
 /// declares none, and `None` when the attribute is there and does not parse — an
 /// entry whose own format this reader cannot read.
-fn xf_num_fmt_id(event: &BytesStart<'_>) -> Option<u32> {
-    match attr(event, b"numFmtId") {
+fn xf_num_fmt_id(scopes: &Scopes, event: &BytesStart<'_>) -> Option<u32> {
+    match attr(scopes, event, "numFmtId") {
         None => Some(0),
         Some(id) => id.trim().parse().ok(),
     }
@@ -733,8 +939,8 @@ enum Base {
 }
 
 /// The base style an `xf` names.
-fn xf_base_id(event: &BytesStart<'_>) -> Base {
-    match attr(event, b"xfId") {
+fn xf_base_id(scopes: &Scopes, event: &BytesStart<'_>) -> Base {
+    match attr(scopes, event, "xfId") {
         None => Base::None,
         Some(id) => id.trim().parse().map_or(Base::Unread, Base::Index),
     }
@@ -750,41 +956,84 @@ fn styles_part(rels: &[Relationship]) -> String {
 /// conventional one as a fallback): the schema default when the workbook carries no such part,
 /// plus a note when a part that was there to read yielded no table. Such a workbook declares no
 /// format for any cell — bar one naming a format the missing table would have held.
+///
+/// A part that is present but not readable XML is named with its own name and the fault the reader
+/// found, rather than passed off as a workbook declaring no format; a missing part keeps the
+/// formats-lost note.
 fn read_styles<R: Read + Seek>(
     archive: &mut ZipArchive<R>,
     rels: &[Relationship],
     notes: &mut Vec<String>,
 ) -> Styles {
     let declared = relationship_target(rels, "/styles").is_some();
-    let read = match read_zip_entry(archive, &styles_part(rels)) {
-        ZipEntry::Bytes(xml) => styles(&xml),
+    let part = styles_part(rels);
+    let mut scopes = Scopes::new();
+    let read = match read_zip_entry(archive, &part) {
+        ZipEntry::Bytes(xml) => Some(styles(&xml, &mut scopes)),
         ZipEntry::Missing if !declared => return Styles::default(),
         // A part the workbook says it carries and the package does not is as much a loss.
         ZipEntry::Missing | ZipEntry::Unreadable => None,
     };
-    let Some(styles) = read else {
-        notes.push(mark("xlsx_note_styles").to_owned());
-        return Styles {
-            lost: true,
-            ..Styles::default()
-        };
+    let lost = || Styles {
+        lost: true,
+        ..Styles::default()
     };
-    styles
+    match read {
+        Some(Ok(styles)) => {
+            // A part cut short delivers the formats it reached; the loss is named with the part.
+            if scopes.still_open() {
+                notes.push(crate::support::part_cut_note(&part));
+            }
+            crate::support::note_depth(notes, &scopes, &part);
+            styles
+        }
+        Some(Err(PartFault::Malformed(reason))) => {
+            notes.push(part_malformed_note(&part, &reason));
+            lost()
+        }
+        // A cut part that declares formats but reached no cell format is named with its cut: the
+        // part's own loss is what it states after the point it stops, not that it declares none.
+        Some(Err(PartFault::NotThePart)) | None if scopes.still_open() => {
+            notes.push(crate::support::part_cut_note(&part));
+            lost()
+        }
+        Some(Err(PartFault::NotThePart)) | None => {
+            notes.push(mark("xlsx_note_styles").to_owned());
+            lost()
+        }
+    }
 }
 
 /// A sheet's own relationships, and the note a part that is there and cannot be
-/// read is said in rather than passed off as a sheet with none.
+/// read is said in rather than passed off as a sheet with none. A part cut short
+/// delivers the relationships it reached — the entries before the cut are what the
+/// sheet's pictures and charts are named by — and the loss is named with the part.
 fn sheet_relationships<R: Read + Seek>(
     archive: &mut ZipArchive<R>,
     part: &str,
     name: &str,
     notes: &mut Vec<String>,
 ) -> Vec<Relationship> {
-    let Some(rels) = read_relationships(archive, &rels_part_for(part)) else {
-        notes.push(note("note_xlsx_sheet_rels_unreadable", &[("name", name)]));
-        return Vec::new();
-    };
-    rels
+    let rels_part = rels_part_for(part);
+    match read_relationships(archive, &rels_part) {
+        Ok(Declared {
+            entries: Some(rels),
+            cut,
+        }) => {
+            if cut {
+                notes.push(crate::support::part_cut_note(&rels_part));
+            }
+            rels
+        }
+        Ok(Declared { entries: None, .. }) => {
+            notes.push(note("note_xlsx_sheet_rels_unreadable", &[("name", name)]));
+            Vec::new()
+        }
+        Err(reason) => {
+            notes.push(reason);
+            Vec::new()
+        }
+    }
 }
 
 /// The first relationship of `rels` whose kind names `suffix`, as the raw
@@ -803,11 +1052,14 @@ fn related_part(rels: &[Relationship], suffix: &str, base: &str) -> Option<Strin
 
 /// The chart parts a sheet draws, in order: a chart sheet's own chart, named by its
 /// relationships or by the drawing it references (what Excel writes), and a worksheet's
-/// charts, named by its drawing — which may hold several.
+/// charts, named by its drawing — which may hold several. A drawing this reader cannot follow names
+/// no chart, and the census names the chart part it would have described; a drawing whose own
+/// relationships cannot be read is named in `notes` with the part and the fault.
 fn sheet_charts<R: Read + Seek>(
     archive: &mut ZipArchive<R>,
     part: &str,
     rels: &[Relationship],
+    notes: &mut Vec<String>,
 ) -> Vec<String> {
     let base = part_directory(part);
     let mut charts: Vec<String> = Vec::new();
@@ -826,8 +1078,13 @@ fn sheet_charts<R: Read + Seek>(
             continue;
         };
         let drawing_rels =
-            read_relationships(archive, &rels_part_for(&drawing)).unwrap_or_default();
-        for chart in chart::chart_parts(&xml, &drawing_rels, part_directory(&drawing)) {
+            relationships_noted(archive, &rels_part_for(&drawing), notes).or_default();
+        let (named, cut) =
+            chart::chart_parts(&xml, &drawing_rels, part_directory(&drawing), &drawing);
+        if let Some(line) = cut {
+            notes.push(line);
+        }
+        for chart in named {
             if !charts.contains(&chart) {
                 charts.push(chart);
             }
@@ -858,8 +1115,11 @@ fn read_persons<R: Read + Seek>(
 /// is kept as the part states it: [`Comment::new`] undoes the format's escape and folds it to the
 /// one line a comment's line carries.
 fn person_entry(event: &BytesStart<'_>) -> Option<(String, String)> {
-    let id = attr(event, b"id")?;
-    let name = attr(event, b"displayName")?;
+    // The scan matches the registry's entries by local name alone, so the attributes are the
+    // unprefixed ones the format writes; a fresh scope resolves a bare name to exactly those.
+    let scopes = Scopes::new();
+    let id = attr(&scopes, event, "id")?;
+    let name = attr(&scopes, event, "displayName")?;
     Some((id, name))
 }
 
@@ -924,10 +1184,17 @@ impl Comment {
     }
 }
 
+/// What a comments part's walk answered: the entries it reached, and whether its bytes stopped
+/// before the part did — a cut part delivers what it states, and the caller names the cut with it.
+struct Comments {
+    entries: Vec<Comment>,
+    cut: bool,
+}
+
 /// The comments in a legacy `xl/comments<N>.xml` part: its `commentList` entries, each with the
 /// name its `authorId` indexes into the part's `authors`. The text is the nested character data
 /// of `<text>`, so a plain string, a `<t>` run and a rich `<r>` all read the same.
-fn legacy_comments(xml: &[u8]) -> Option<Vec<Comment>> {
+fn legacy_comments(xml: &[u8]) -> Option<Comments> {
     let mut part = Part::new(xml);
     let mut reader = Reader::from_reader(xml);
     let mut buffer = Vec::new();
@@ -938,11 +1205,18 @@ fn legacy_comments(xml: &[u8]) -> Option<Vec<Comment>> {
     let mut text = String::new();
     let mut in_text = false;
     let mut comments = Vec::new();
+    // This walk matches its entries by local name alone (the module doc's exception), so its
+    // attributes are the unprefixed ones the format writes; a fresh scope resolves a bare name
+    // to exactly those. The scope stack still follows every element, so it answers whether the
+    // part stopped short.
+    let mut scopes = Scopes::new();
     loop {
         let Ok(event) = reader.read_event_into(&mut buffer) else {
             return None;
         };
-        part.note(&event);
+        let Ok(closes) = scopes.note(&event) else {
+            return None;
+        };
         match event {
             Event::Start(event) => match event.local_name().as_ref() {
                 b"comments" => part.kind_seen(),
@@ -952,8 +1226,8 @@ fn legacy_comments(xml: &[u8]) -> Option<Vec<Comment>> {
                 }
                 b"comment" => {
                     current = Some((
-                        attr(&event, b"ref").unwrap_or_default(),
-                        attr(&event, b"authorId"),
+                        attr(&scopes, &event, "ref").unwrap_or_default(),
+                        attr(&scopes, &event, "authorId"),
                     ));
                     text.clear();
                 }
@@ -1015,20 +1289,25 @@ fn legacy_comments(xml: &[u8]) -> Option<Vec<Comment>> {
             Event::Eof => break,
             _ => {}
         }
+        if closes {
+            scopes.close();
+        }
         buffer.clear();
     }
-    // A comments part read as the comments it got to would pass the rest off as
-    // comments the sheet never had, so a cut one is declined whole — as is a part
-    // that is no comments document — while an empty entry declares none.
-    if part.unreadable() {
+    // A part that is no comments document is declined whole — an error page parses as happily as
+    // the real thing — while an empty entry declares none; a cut one delivers what it reached.
+    if !part.is_the_part() {
         return None;
     }
-    Some(comments)
+    Some(Comments {
+        entries: comments,
+        cut: scopes.still_open(),
+    })
 }
 
 /// The comments in a modern `xl/threadedComments/threadedComment<N>.xml` part, each with the
 /// name its `personId` maps to — [`Author::Lost`] when the person names do not hold it.
-fn threaded_comments(xml: &[u8], persons: &HashMap<String, String>) -> Option<Vec<Comment>> {
+fn threaded_comments(xml: &[u8], persons: &HashMap<String, String>) -> Option<Comments> {
     let mut part = Part::new(xml);
     let mut reader = Reader::from_reader(xml);
     let mut buffer = Vec::new();
@@ -1036,23 +1315,28 @@ fn threaded_comments(xml: &[u8], persons: &HashMap<String, String>) -> Option<Ve
     let mut text = String::new();
     let mut in_text = false;
     let mut comments = Vec::new();
+    // As in the legacy walk: entries by local name alone, attributes the unprefixed ones, with
+    // the scope stack still following every element so it answers whether the part stopped short.
+    let mut scopes = Scopes::new();
     loop {
         let Ok(event) = reader.read_event_into(&mut buffer) else {
             return None;
         };
-        part.note(&event);
+        let Ok(closes) = scopes.note(&event) else {
+            return None;
+        };
         match event {
             Event::Start(event) => match event.local_name().as_ref() {
                 b"ThreadedComments" => part.kind_seen(),
                 b"threadedComment" => {
-                    let author = match attr(&event, b"personId") {
+                    let author = match attr(&scopes, &event, "personId") {
                         Some(id) => persons
                             .get(&id)
                             .cloned()
                             .map_or(Author::Lost, Author::Named),
                         None => Author::None,
                     };
-                    current = Some((attr(&event, b"ref").unwrap_or_default(), author));
+                    current = Some((attr(&scopes, &event, "ref").unwrap_or_default(), author));
                     text.clear();
                 }
                 b"text" if current.is_some() => in_text = true,
@@ -1081,14 +1365,20 @@ fn threaded_comments(xml: &[u8], persons: &HashMap<String, String>) -> Option<Ve
             Event::Eof => break,
             _ => {}
         }
+        if closes {
+            scopes.close();
+        }
         buffer.clear();
     }
-    // As for the legacy part: a discussion cut short would read as one holding the
-    // entries it got to, so it is declined whole rather than delivered by halves.
-    if part.unreadable() {
+    // As for the legacy part: a discussion that is no threaded-comment list is declined whole, and
+    // one cut short delivers the entries it reached.
+    if !part.is_the_part() {
         return None;
     }
-    Some(comments)
+    Some(Comments {
+        entries: comments,
+        cut: scopes.still_open(),
+    })
 }
 
 /// The sheet's cell comments: its threaded comments and its legacy ones, a thread replacing
@@ -1109,8 +1399,11 @@ fn cell_comments<R: Read + Seek>(
             .bytes()
             .and_then(|xml| legacy_comments(&xml))
         {
-            Some(part_comments) => {
-                for comment in part_comments {
+            Some(Comments { entries, cut }) => {
+                if cut {
+                    notes.push(crate::support::part_cut_note(&part));
+                }
+                for comment in entries {
                     by_cell
                         .entry(comment.reference.clone())
                         .or_default()
@@ -1126,9 +1419,12 @@ fn cell_comments<R: Read + Seek>(
             .bytes()
             .and_then(|xml| threaded_comments(&xml, persons))
         {
-            Some(part_comments) => {
+            Some(Comments { entries, cut }) => {
+                if cut {
+                    notes.push(crate::support::part_cut_note(&part));
+                }
                 let mut threaded: BTreeMap<String, Vec<Comment>> = BTreeMap::new();
-                for comment in part_comments {
+                for comment in entries {
                     threaded
                         .entry(comment.reference.clone())
                         .or_default()
@@ -1269,21 +1565,29 @@ struct SheetRead {
     /// The sheet declared more merged ranges and links than this reader could
     /// mark, so its later marks are missing — reported by the caller.
     dropped_marks: bool,
+    /// The part stops before its own end: what it states is delivered, and the caller
+    /// names the cut with the part.
+    cut: bool,
 }
 
 /// The lines of one worksheet: hidden-geometry annotations first, then one line per valued
-/// cell, then a line per hyperlink its cells do not show. `None` on any XML error — a sheet
-/// part that cannot be read as XML is reported like a missing one.
+/// cell, then a line per hyperlink its cells do not show. [`PartFault::Malformed`] on an XML error
+/// that is not a cut, with the fault the reader found; [`PartFault::NotThePart`] when the part is
+/// not a worksheet — an error page a producer left in its place. `Ok(None)` for a part cut before
+/// its `<worksheet>` element: it states no cell, so there is nothing to deliver, and the caller
+/// names the cut with the part.
 #[expect(clippy::too_many_lines)] // one arm per worksheet element, in a single streaming pass
 fn sheet_rows(
     xml: &[u8],
     book: Book<'_>,
     link_targets: &HashMap<String, String>,
     computed: Option<&formula::SheetComputed>,
-) -> Option<SheetRead> {
+    scopes: &mut Scopes,
+) -> Result<Option<SheetRead>, PartFault> {
     let mut part = Part::new(xml);
     let mut reader = Reader::from_reader(xml);
     let mut buffer = Vec::new();
+    let mut stopped = false;
     let mut cells: Vec<CellLine> = Vec::new();
     let mut lost = 0usize;
     let mut row_number = 0u32;
@@ -1306,46 +1610,79 @@ fn sheet_rows(
     let (mut lost_links, mut lost_merges, mut lost_columns, mut partial_columns) =
         (0usize, 0usize, 0usize, 0usize);
     loop {
-        let Ok(event) = reader.read_event_into(&mut buffer) else {
-            return None;
+        let event = match reader.read_event_into(&mut buffer) {
+            Ok(event) => event,
+            // A part cut inside a tag is a cut: the rows it reached are delivered, as they are for
+            // a part that ends at an element boundary.
+            Err(error) => {
+                if xml_cut_short(&error) {
+                    stopped = true;
+                    break;
+                }
+                return Err(PartFault::Malformed(fault_text(&error)));
+            }
         };
-        part.note(&event);
+        // The scopes open before the name is resolved: an element's own declarations apply to its
+        // own name as well as to everything below it, which is what `Scopes::note` does.
+        let closes = match scopes.note(&event) {
+            Ok(closes) => closes,
+            // A part nested past the bound is read down to it and named by the caller; a
+            // declaration that cannot be decoded leaves no name below it resolvable, so the walk
+            // stops there.
+            Err(fault) => match crate::support::scope_fault(&fault) {
+                Some(reason) => return Err(PartFault::Malformed(reason)),
+                None => matches!(&event, Event::Empty(_)),
+            },
+        };
         match event {
-            Event::Start(event) => match event.local_name().as_ref() {
-                b"worksheet" | b"chartsheet" | b"dialogsheet" | b"macrosheet" => part.kind_seen(),
-                b"row" => {
-                    row_number = next_row_number(&event, row_number);
-                    row_style = row_default_style(&event);
+            Event::Start(event) => match (
+                scopes.namespace(event.name().as_ref()),
+                event.local_name().as_ref(),
+            ) {
+                (
+                    Some("spreadsheetml"),
+                    b"worksheet" | b"chartsheet" | b"dialogsheet" | b"macrosheet",
+                ) => {
+                    part.kind_seen();
+                }
+                (Some("spreadsheetml"), b"row") => {
+                    row_number = next_row_number(scopes, &event, row_number);
+                    row_style = row_default_style(scopes, &event);
                     next_column = 0;
-                    if attr(&event, b"hidden").as_deref().is_some_and(is_true) {
+                    if attr(scopes, &event, "hidden")
+                        .as_deref()
+                        .is_some_and(is_true)
+                    {
                         hidden_rows.insert(row_number);
                     }
                 }
-                b"cols" => in_cols = true,
-                b"col" if in_cols => {
+                (Some("spreadsheetml"), b"cols") => in_cols = true,
+                (Some("spreadsheetml"), b"col") if in_cols => {
                     collect_columns(
+                        scopes,
                         &event,
                         &mut column_ranges,
                         &mut lost_columns,
                         &mut partial_columns,
                     );
                 }
-                b"mergeCells" => in_merges = true,
-                b"mergeCell" if in_merges => {
-                    collect_merge(&event, &mut merges, &mut lost_merges);
+                (Some("spreadsheetml"), b"mergeCells") => in_merges = true,
+                (Some("spreadsheetml"), b"mergeCell") if in_merges => {
+                    collect_merge(scopes, &event, &mut merges, &mut lost_merges);
                 }
                 // `<hyperlinks>` follows `<sheetData>`: collected here, applied after render.
-                b"hyperlinks" => in_hyperlinks = true,
-                b"hyperlink" if in_hyperlinks => {
-                    collect_link(&event, link_targets, &mut links, &mut lost_links);
+                (Some("spreadsheetml"), b"hyperlinks") => in_hyperlinks = true,
+                (Some("spreadsheetml"), b"hyperlink") if in_hyperlinks => {
+                    collect_link(scopes, &event, link_targets, &mut links, &mut lost_links);
                 }
                 // `<cols>` precedes `<sheetData>`: the ranges are settled when a cell asks.
-                b"c" => {
+                (Some("spreadsheetml"), b"c") => {
                     let columns = columns.get_or_insert_with(|| {
                         settled_columns = Some(column_ranges.len());
                         resolve_columns(&column_ranges)
                     });
                     cell = Some(Cell::start(
+                        scopes,
                         &event,
                         row_number,
                         row_style,
@@ -1353,49 +1690,61 @@ fn sheet_rows(
                         &mut next_column,
                     ));
                 }
-                b"v" => in_value = true,
-                b"t" => in_text = true,
-                b"rPh" => phonetic += 1,
-                b"f" => {
+                (Some("spreadsheetml"), b"v") => in_value = true,
+                (Some("spreadsheetml"), b"t") => in_text = true,
+                (Some("spreadsheetml"), b"rPh") => phonetic += 1,
+                (Some("spreadsheetml"), b"f") => {
                     in_formula = true;
                     if let Some(cell) = &mut cell {
-                        cell.start_formula(&event);
+                        cell.start_formula(scopes, &event);
                     }
                 }
                 _ => {}
             },
-            Event::Empty(event) => match event.local_name().as_ref() {
-                b"worksheet" | b"chartsheet" | b"dialogsheet" | b"macrosheet" => part.kind_seen(),
+            Event::Empty(event) => match (
+                scopes.namespace(event.name().as_ref()),
+                event.local_name().as_ref(),
+            ) {
+                (
+                    Some("spreadsheetml"),
+                    b"worksheet" | b"chartsheet" | b"dialogsheet" | b"macrosheet",
+                ) => {
+                    part.kind_seen();
+                }
                 // A row with no cells still hides, so it counts like any other.
-                b"row" => {
-                    row_number = next_row_number(&event, row_number);
-                    row_style = row_default_style(&event);
-                    if attr(&event, b"hidden").as_deref().is_some_and(is_true) {
+                (Some("spreadsheetml"), b"row") => {
+                    row_number = next_row_number(scopes, &event, row_number);
+                    row_style = row_default_style(scopes, &event);
+                    if attr(scopes, &event, "hidden")
+                        .as_deref()
+                        .is_some_and(is_true)
+                    {
                         hidden_rows.insert(row_number);
                     }
                 }
-                b"col" if in_cols => {
+                (Some("spreadsheetml"), b"col") if in_cols => {
                     collect_columns(
+                        scopes,
                         &event,
                         &mut column_ranges,
                         &mut lost_columns,
                         &mut partial_columns,
                     );
                 }
-                b"mergeCell" if in_merges => {
-                    collect_merge(&event, &mut merges, &mut lost_merges);
+                (Some("spreadsheetml"), b"mergeCell") if in_merges => {
+                    collect_merge(scopes, &event, &mut merges, &mut lost_merges);
                 }
-                b"hyperlink" if in_hyperlinks => {
-                    collect_link(&event, link_targets, &mut links, &mut lost_links);
+                (Some("spreadsheetml"), b"hyperlink") if in_hyperlinks => {
+                    collect_link(scopes, &event, link_targets, &mut links, &mut lost_links);
                 }
                 // A valueless cell still occupies its column, so the counter
                 // advances even though there is nothing to emit for it.
-                b"c" => {
-                    let _ = cell_reference(&event, row_number, &mut next_column);
+                (Some("spreadsheetml"), b"c") => {
+                    let _ = cell_reference(scopes, &event, row_number, &mut next_column);
                 }
-                b"f" => {
+                (Some("spreadsheetml"), b"f") => {
                     if let Some(cell) = &mut cell {
-                        cell.resolve_shared_formula(&event, &shared_formulas);
+                        cell.resolve_shared_formula(scopes, &event, &shared_formulas);
                     }
                 }
                 _ => {}
@@ -1420,41 +1769,56 @@ fn sheet_rows(
                     }
                 }
             }
-            Event::End(event) => match event.local_name().as_ref() {
-                b"cols" => in_cols = false,
-                b"mergeCells" => in_merges = false,
-                b"hyperlinks" => in_hyperlinks = false,
-                b"v" => in_value = false,
-                b"t" => in_text = false,
-                b"rPh" => phonetic = phonetic.saturating_sub(1),
-                b"f" => {
-                    in_formula = false;
-                    if let Some(cell) = &mut cell {
-                        cell.end_formula(&mut shared_formulas);
-                    }
-                }
-                b"c" => {
-                    if let Some(mut cell) = cell.take() {
-                        let line = cell.line(book, computed);
-                        if cell.shared_lost {
-                            lost += 1;
-                        }
-                        if let Some(line) = line {
-                            cells.push(line);
+            Event::End(event) => {
+                match (
+                    scopes.namespace(event.name().as_ref()),
+                    event.local_name().as_ref(),
+                ) {
+                    (Some("spreadsheetml"), b"cols") => in_cols = false,
+                    (Some("spreadsheetml"), b"mergeCells") => in_merges = false,
+                    (Some("spreadsheetml"), b"hyperlinks") => in_hyperlinks = false,
+                    (Some("spreadsheetml"), b"v") => in_value = false,
+                    (Some("spreadsheetml"), b"t") => in_text = false,
+                    (Some("spreadsheetml"), b"rPh") => phonetic = phonetic.saturating_sub(1),
+                    (Some("spreadsheetml"), b"f") => {
+                        in_formula = false;
+                        if let Some(cell) = &mut cell {
+                            cell.end_formula(&mut shared_formulas);
                         }
                     }
+                    (Some("spreadsheetml"), b"c") => {
+                        if let Some(mut cell) = cell.take() {
+                            let line = cell.line(book, computed);
+                            if cell.shared_lost {
+                                lost += 1;
+                            }
+                            if let Some(line) = line {
+                                cells.push(line);
+                            }
+                        }
+                    }
+                    _ => {}
                 }
-                _ => {}
-            },
+            }
             Event::Eof => break,
             _ => {}
         }
+        if closes {
+            scopes.close();
+        }
         buffer.clear();
     }
-    // A half-written sheet part would read as one whose data simply ends, passing its later rows
-    // off as rows the sheet never had: it is declined whole, as is a part that is no sheet.
-    if part.unreadable() {
-        return None;
+    // A part that is no sheet — an error page a producer left in its place — is declined whole; a
+    // part cut short states the rows it reached, and the caller names the cut with the part. One cut
+    // before its `<worksheet>` element states no row at all: it answers `None`, so the caller names
+    // the cut rather than a sheet that held nothing.
+    let cut = crate::support::cut_short(stopped, scopes);
+    if !part.is_the_part() {
+        return if cut {
+            Ok(None)
+        } else {
+            Err(PartFault::NotThePart)
+        };
     }
     let columns = columns.unwrap_or_else(|| resolve_columns(&column_ranges));
     // A `<col>` the sheet writes after its data reaches no cell of it: the columns
@@ -1463,7 +1827,7 @@ fn sheet_rows(
     let late_columns = settled_columns.map_or(0, |at| column_ranges.len() - at);
     let (rendered, dropped_marks) =
         render_lines(&cells, &hidden_rows, &columns.hidden, &merges, &links);
-    Some(SheetRead {
+    Ok(Some(SheetRead {
         lines: rendered,
         lost_strings: lost,
         lost_links,
@@ -1472,12 +1836,13 @@ fn sheet_rows(
         lost_columns,
         partial_columns,
         dropped_marks,
-    })
+        cut,
+    }))
 }
 
 /// The number of a `<row>`: its `r`, or one past `previous` when it has none.
-fn next_row_number(event: &BytesStart<'_>, previous: u32) -> u32 {
-    attr(event, b"r")
+fn next_row_number(scopes: &Scopes, event: &BytesStart<'_>, previous: u32) -> u32 {
+    attr(scopes, event, "r")
         .and_then(|row| row.trim().parse().ok())
         .unwrap_or(previous.saturating_add(1))
 }
@@ -1485,11 +1850,14 @@ fn next_row_number(event: &BytesStart<'_>, previous: u32) -> u32 {
 /// The style a row gives its own cells: `<row s customFormat="1"/>` styles every cell of the row
 /// declaring none, and wins over a covering `<col>` — a row marking it custom but naming no `s`
 /// takes the schema's entry 0, and one naming an unreadable `s` gives a format it cannot show.
-fn row_default_style(event: &BytesStart<'_>) -> Option<Style> {
-    if !attr(event, b"customFormat").as_deref().is_some_and(is_true) {
+fn row_default_style(scopes: &Scopes, event: &BytesStart<'_>) -> Option<Style> {
+    if !attr(scopes, event, "customFormat")
+        .as_deref()
+        .is_some_and(is_true)
+    {
         return None;
     }
-    Some(match attr(event, b"s") {
+    Some(match attr(scopes, event, "s") {
         None => Style::Index(0),
         Some(style) => style.trim().parse().map_or(Style::Unread, Style::Index),
     })
@@ -1534,25 +1902,28 @@ struct Columns {
 /// one whose `max` does not read still hides or styles the column it starts at — the two losses
 /// are counted apart. A `style` this reader cannot read marks those cells as stored.
 fn collect_columns(
+    scopes: &Scopes,
     event: &BytesStart<'_>,
     ranges: &mut Vec<ColumnRange>,
     lost: &mut usize,
     partial: &mut usize,
 ) {
-    let hidden = attr(event, b"hidden").as_deref().is_some_and(is_true);
-    let style =
-        attr(event, b"style").map(|value| value.trim().parse().map_or(Style::Unread, Style::Index));
+    let hidden = attr(scopes, event, "hidden")
+        .as_deref()
+        .is_some_and(is_true);
+    let style = attr(scopes, event, "style")
+        .map(|value| value.trim().parse().map_or(Style::Unread, Style::Index));
     if !hidden && style.is_none() {
         return;
     }
-    let Some(min) = attr(event, b"min")
+    let Some(min) = attr(scopes, event, "min")
         .and_then(|value| value.trim().parse::<u32>().ok())
         .filter(|min| (1..=crate::support::GRID_COLUMNS).contains(min))
     else {
         *lost += 1;
         return;
     };
-    let max = match attr(event, b"max") {
+    let max = match attr(scopes, event, "max") {
         None => min,
         Some(value) => {
             if let Ok(max) = value.trim().parse::<u32>() {
@@ -1618,8 +1989,13 @@ fn column_style(columns: &Columns, reference: &str) -> Option<Style> {
 /// Record a `<mergeCell ref="A1:C1"/>`. A merge is sheet structure, so one whose ref is missing
 /// or unparsable (an inverted `C3:A1` included) is counted as lost; a ref naming one cell
 /// covers nothing to mark and is no loss.
-fn collect_merge(event: &BytesStart<'_>, merges: &mut Vec<Merge>, lost: &mut usize) {
-    let Some(reference) = attr(event, b"ref") else {
+fn collect_merge(
+    scopes: &Scopes,
+    event: &BytesStart<'_>,
+    merges: &mut Vec<Merge>,
+    lost: &mut usize,
+) {
+    let Some(reference) = attr(scopes, event, "ref") else {
         *lost += 1;
         return;
     };
@@ -1636,12 +2012,13 @@ fn collect_merge(event: &BytesStart<'_>, merges: &mut Vec<Merge>, lost: &mut usi
 /// the sheet does not declare, or whose `ref` is missing or unparsable, is counted as lost
 /// rather than rendered pointing nowhere.
 fn collect_link(
+    scopes: &Scopes,
     event: &BytesStart<'_>,
     targets: &HashMap<String, String>,
     links: &mut Vec<Link>,
     lost: &mut usize,
 ) {
-    match Link::new(event, targets) {
+    match Link::new(scopes, event, targets) {
         Some(link) => links.push(link),
         None => *lost += 1,
     }
@@ -1651,8 +2028,13 @@ fn collect_link(
 /// which is left on the column after this cell either way. An unparsable `r` is kept as the
 /// workbook wrote it — a value is never dropped for its address, it just carries no merge or
 /// link mark — and made one line ([`one_line`]), since it heads the cell's own line.
-fn cell_reference(event: &BytesStart<'_>, row: u32, next_column: &mut u32) -> String {
-    let Some(reference) = attr(event, b"r") else {
+fn cell_reference(
+    scopes: &Scopes,
+    event: &BytesStart<'_>,
+    row: u32,
+    next_column: &mut u32,
+) -> String {
+    let Some(reference) = attr(scopes, event, "r") else {
         let reference = format!("{}{}", column_letters(*next_column as usize), row);
         *next_column = next_column.saturating_add(1);
         return reference;
@@ -1737,17 +2119,21 @@ struct Link {
 impl Link {
     /// The link, or `None` when no target is declared or its `ref` does not parse — the link is
     /// then lost rather than rendered pointing nowhere.
-    fn new(event: &BytesStart<'_>, targets: &HashMap<String, String>) -> Option<Self> {
-        let reference = attr(event, b"ref")?;
+    fn new(
+        scopes: &Scopes,
+        event: &BytesStart<'_>,
+        targets: &HashMap<String, String>,
+    ) -> Option<Self> {
+        let reference = attr(scopes, event, "ref")?;
         let rect = Rect::parse(&reference)?;
-        let target = match rel_id(event) {
+        let target = match rel_id(scopes, event) {
             Some(id) => one_line(targets.get(&id)?.clone()),
-            None => printed_x_string(&attr(event, b"location")?),
+            None => printed_x_string(&attr(scopes, event, "location")?),
         };
         Some(Self {
             rect,
             reference,
-            display: attr(event, b"display").map(|display| printed_x_string(&display)),
+            display: attr(scopes, event, "display").map(|display| printed_x_string(&display)),
             target,
         })
     }
@@ -2191,14 +2577,15 @@ impl Cell {
     /// Start a cell from its `<c>` element. A cell with no `s` shows the default style of its
     /// row, else its column's, else none — so its address is settled first.
     fn start(
+        scopes: &Scopes,
         event: &BytesStart<'_>,
         row: u32,
         row_style: Option<Style>,
         columns: &Columns,
         next_column: &mut u32,
     ) -> Self {
-        let reference = cell_reference(event, row, next_column);
-        let style = match attr(event, b"s") {
+        let reference = cell_reference(scopes, event, row, next_column);
+        let style = match attr(scopes, event, "s") {
             // A cell naming a style this reader cannot read is not one of an
             // unformatted cell: the value it has is shown under a mark rather
             // than passed off as the display, and the cell takes no row or column
@@ -2210,7 +2597,7 @@ impl Cell {
         };
         Self {
             reference,
-            kind: attr(event, b"t"),
+            kind: attr(scopes, event, "t"),
             style,
             ..Self::default()
         }
@@ -2218,10 +2605,10 @@ impl Cell {
 
     /// On `<f ...>`: the formula this cell holds, and whether it is a shared definition (whose
     /// text is kept for the references that follow) or one of those references.
-    fn start_formula(&mut self, event: &BytesStart<'_>) {
+    fn start_formula(&mut self, scopes: &Scopes, event: &BytesStart<'_>) {
         self.has_formula = true;
-        self.formula_si = attr(event, b"si");
-        self.formula_shared = attr(event, b"t").as_deref() == Some("shared");
+        self.formula_si = attr(scopes, event, "si");
+        self.formula_shared = attr(scopes, event, "t").as_deref() == Some("shared");
     }
 
     /// On `</f>`: a shared definition with text teaches the later references of
@@ -2243,10 +2630,15 @@ impl Cell {
     }
 
     /// A `<f .../>` shared reference: it carries no text of its own.
-    fn resolve_shared_formula(&mut self, event: &BytesStart<'_>, shared: &HashMap<String, String>) {
+    fn resolve_shared_formula(
+        &mut self,
+        scopes: &Scopes,
+        event: &BytesStart<'_>,
+        shared: &HashMap<String, String>,
+    ) {
         self.has_formula = true;
-        if attr(event, b"t").as_deref() == Some("shared")
-            && let Some(si) = attr(event, b"si")
+        if attr(scopes, event, "t").as_deref() == Some("shared")
+            && let Some(si) = attr(scopes, event, "si")
             && let Some(text) = shared.get(&si)
         {
             self.formula.clone_from(text);
@@ -2526,14 +2918,14 @@ mod tests {
     use crate::reading::ooxml::test_fixtures::{COLUMN_CHART, zip_fixture};
     use std::fmt::Write as _;
 
-    const WORKBOOK: &[u8] = br#"<workbook><sheets><sheet name="Data" sheetId="1" r:id="rId1"/><sheet name="More" sheetId="2" r:id="rId2"/></sheets></workbook>"#;
+    const WORKBOOK: &[u8] = br#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Data" sheetId="1" r:id="rId1"/><sheet name="More" sheetId="2" r:id="rId2"/></sheets></workbook>"#;
 
-    const WORKBOOK_RELS: &[u8] = br#"<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Target="/xl/worksheets/sheet2.xml"/></Relationships>"#;
+    const WORKBOOK_RELS: &[u8] = br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Target="/xl/worksheets/sheet2.xml"/></Relationships>"#;
     /// One plain string, one rich-text split across runs, and one written as numeric character
     /// references (every Cyrillic letter becomes `&#NNNN;`).
-    const SHARED_STRINGS: &[u8] = br"<sst><si><t>hello</t></si><si><r><t>rich</t></r><r><t> text</t></r></si><si><t>&#1046;&#1091;&#1082;</t></si></sst>";
+    const SHARED_STRINGS: &[u8] = br#"<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><si><t>hello</t></si><si><r><t>rich</t></r><r><t> text</t></r></si><si><t>&#1046;&#1091;&#1082;</t></si></sst>"#;
 
-    const SHEET_WITH_CELLS: &[u8] = br#"<worksheet><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1"><v>42</v></c></row><row r="2"><c r="A2"><f>SUM(B1:B2)</f></c><c r="B2" t="b"><v>1</v></c></row><row r="3"><c r="A3" t="inlineStr"><is><t>inline</t></is></c><c><v>7</v></c><c t="str"><f>B1&amp;1</f><v>jog</v></c></row><row r="4"><c r="A4" t="s"><v>1</v></c></row><row r="5"><c r="A5" t="s"><v>2</v></c><c r="B5" t="inlineStr"><is><t>&#1054;&#1090;&#1095;&#1105;&#1090;</t></is></c></row></sheetData></worksheet>"#;
+    const SHEET_WITH_CELLS: &[u8] = br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1"><v>42</v></c></row><row r="2"><c r="A2"><f>SUM(B1:B2)</f></c><c r="B2" t="b"><v>1</v></c></row><row r="3"><c r="A3" t="inlineStr"><is><t>inline</t></is></c><c><v>7</v></c><c t="str"><f>B1&amp;1</f><v>jog</v></c></row><row r="4"><c r="A4" t="s"><v>1</v></c></row><row r="5"><c r="A5" t="s"><v>2</v></c><c r="B5" t="inlineStr"><is><t>&#1054;&#1090;&#1095;&#1105;&#1090;</t></is></c></row></sheetData></worksheet>"#;
 
     #[test]
     fn xlsx_reads_cells_in_workbook_order() {
@@ -2544,7 +2936,7 @@ mod tests {
             ("xl/worksheets/sheet1.xml", SHEET_WITH_CELLS),
             (
                 "xl/worksheets/sheet2.xml",
-                b"<worksheet><sheetData/></worksheet>",
+                b"<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData/></worksheet>",
             ),
         ]);
         let dir = tempfile::tempdir().expect("tempdir");
@@ -2570,8 +2962,10 @@ mod tests {
     #[test]
     fn xlsx_leaves_a_phonetic_run_out_of_the_string() {
         let strings = shared_strings(
-            br#"<sst><si><t>&#26481;&#20140;</t><rPh sb="0" eb="2"><t>&#12392;&#12358;&#12365;&#12359;&#12358;</t></rPh></si><si><rPh><t>kana</t></rPh><t>plain</t></si></sst>"#,
-        );
+            br#"<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><si><t>&#26481;&#20140;</t><rPh sb="0" eb="2"><t>&#12392;&#12358;&#12365;&#12359;&#12358;</t></rPh></si><si><rPh><t>kana</t></rPh><t>plain</t></si></sst>"#,
+            &mut Scopes::new(),
+        )
+        .expect("a readable part");
         assert_eq!(strings, ["東京", "plain"]);
     }
 
@@ -2584,11 +2978,11 @@ mod tests {
             ("xl/_rels/workbook.xml.rels", WORKBOOK_RELS),
             (
                 "xl/worksheets/sheet1.xml",
-                br#"<worksheet><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>&#26481;&#20140;</t><rPh sb="0" eb="2"><t>&#12392;&#12358;&#12365;&#12359;&#12358;</t></rPh></is></c></row></sheetData></worksheet>"#,
+                br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>&#26481;&#20140;</t><rPh sb="0" eb="2"><t>&#12392;&#12358;&#12365;&#12359;&#12358;</t></rPh></is></c></row></sheetData></worksheet>"#,
             ),
             (
                 "xl/worksheets/sheet2.xml",
-                b"<worksheet><sheetData/></worksheet>",
+                b"<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData/></worksheet>",
             ),
         ]);
         let dir = tempfile::tempdir().expect("tempdir");
@@ -2613,11 +3007,11 @@ mod tests {
             ("xl/_rels/workbook.xml.rels", WORKBOOK_RELS),
             (
                 "xl/worksheets/sheet1.xml",
-                br#"<worksheet><sheetData><row r="1"><c r="A1" t="str"><f>1+1</f><v></v></c><c r="B1" t="str"><f>2+2</f><v>4</v></c><c r="C1"><f>3+3</f></c></row></sheetData></worksheet>"#,
+                br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetData><row r="1"><c r="A1" t="str"><f>1+1</f><v></v></c><c r="B1" t="str"><f>2+2</f><v>4</v></c><c r="C1"><f>3+3</f></c></row></sheetData></worksheet>"#,
             ),
             (
                 "xl/worksheets/sheet2.xml",
-                b"<worksheet><sheetData/></worksheet>",
+                b"<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData/></worksheet>",
             ),
         ]);
         let dir = tempfile::tempdir().expect("tempdir");
@@ -2641,11 +3035,11 @@ mod tests {
             ("xl/workbook.xml", WORKBOOK),
             (
                 "xl/worksheets/sheet1.xml",
-                br#"<worksheet><sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData></worksheet>"#,
+                br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData></worksheet>"#,
             ),
             (
                 "xl/worksheets/sheet2.xml",
-                br#"<worksheet><sheetData><row r="1"><c r="B1"><v>2</v></c></row></sheetData></worksheet>"#,
+                br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetData><row r="1"><c r="B1"><v>2</v></c></row></sheetData></worksheet>"#,
             ),
         ]);
         let dir = tempfile::tempdir().expect("tempdir");
@@ -2669,10 +3063,12 @@ mod tests {
     )]
     fn xlsx_reads_parts_the_package_left_missing_or_cut() {
         let data: &[u8] =
-            br#"<worksheet><sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData></worksheet>"#;
+            br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData></worksheet>"#;
         let more: &[u8] =
-            br#"<worksheet><sheetData><row r="1"><c r="A1"><v>2</v></c></row></sheetData></worksheet>"#;
-        let two_sheet_rels: &[u8] = br#"<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Target="worksheets/sheet2.xml"/></Relationships>"#;
+            br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetData><row r="1"><c r="A1"><v>2</v></c></row></sheetData></worksheet>"#;
+        let two_sheet_rels: &[u8] = br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Target="worksheets/sheet2.xml"/></Relationships>"#;
+        let workbook_cut = crate::support::part_cut_note(WORKBOOK_PART);
+        let styles_cut = crate::support::part_cut_note("xl/styles.xml");
         let cases = [
             (
                 "a sheet part the package does not carry",
@@ -2689,73 +3085,106 @@ mod tests {
                 vec![
                     (
                         "xl/workbook.xml",
-                        br#"<workbook><sheets><sheet name="Data" r:id="rId1"/></sheets></workbook>"#.as_slice(),
+                        br#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Data" r:id="rId1"/></sheets></workbook>"#.as_slice(),
                     ),
                     (
                         "xl/_rels/workbook.xml.rels",
-                        br#"<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>"#.as_slice(),
+                        br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>"#.as_slice(),
                     ),
                     (
                         "xl/worksheets/sheet1.xml",
-                        br#"<worksheet><sheetData><row r="1"><c r="A1"><v>1</v></c></row>"#.as_slice(),
+                        br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetData><row r="1"><c r="A1"><v>1</v></c></row>"#.as_slice(),
                     ),
                 ],
-                "",
-                &["sheet \"Data\" could not be read"][..],
+                // What the sheet states is delivered, and the cut is named with the part.
+                "Sheet \"Data\":\n  A1: 1",
+                &[
+                    "the part xl/worksheets/sheet1.xml is cut short, so what it states after that \
+                     point is not read",
+                ][..],
+            ),
+            (
+                "a styles part cut inside its last tag",
+                vec![
+                    (
+                        "xl/workbook.xml",
+                        br#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Data" r:id="rId1"/></sheets></workbook>"#.as_slice(),
+                    ),
+                    (
+                        "xl/_rels/workbook.xml.rels",
+                        br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>"#.as_slice(),
+                    ),
+                    (
+                        "xl/worksheets/sheet1.xml",
+                        br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" s="0"><v>2.5</v></c></row></sheetData></worksheet>"#.as_slice(),
+                    ),
+                    (
+                        "xl/styles.xml",
+                        br#"<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="1"><numFmt numFmtId="164" formatCode="0.00"/></numFmts><cellXfs count="1"><xf numFmtId="164"/></cellXfs><"#.as_slice(),
+                    ),
+                ],
+                // The format the part states is delivered, and the cut is named with the part.
+                "Sheet \"Data\":\n  A1: 2.50",
+                &[styles_cut.as_str()][..],
             ),
             (
                 "a workbook part cut right after the second sheet",
                 vec![
                     (
                         "xl/workbook.xml",
-                        br#"<workbook><sheets><sheet name="Data" r:id="rId1"/><sheet name="More" r:id="rId2"/>"#.as_slice(),
+                        br#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Data" r:id="rId1"/><sheet name="More" r:id="rId2"/>"#.as_slice(),
                     ),
                     ("xl/_rels/workbook.xml.rels", two_sheet_rels),
                     ("xl/worksheets/sheet1.xml", data),
                     ("xl/worksheets/sheet2.xml", more),
                 ],
                 "Sheet \"Data\":\n  A1: 1\n\nSheet \"More\":\n  A1: 2",
-                &[mark("xlsx_note_cut")][..],
+                &[workbook_cut.as_str()][..],
             ),
             (
                 "a workbook part cut inside the third sheet's tag",
                 vec![
                     (
                         "xl/workbook.xml",
-                        br#"<workbook><sheets><sheet name="Data" r:id="rId1"/><sheet name="More" r:id="rId2"/><sheet name="Th"#.as_slice(),
+                        br#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Data" r:id="rId1"/><sheet name="More" r:id="rId2"/><sheet name="Th"#.as_slice(),
                     ),
                     ("xl/_rels/workbook.xml.rels", two_sheet_rels),
                     ("xl/worksheets/sheet1.xml", data),
                     ("xl/worksheets/sheet2.xml", more),
                 ],
                 "Sheet \"Data\":\n  A1: 1\n\nSheet \"More\":\n  A1: 2",
-                &[mark("xlsx_note_cut")][..],
+                &[workbook_cut.as_str()][..],
             ),
             (
                 "workbook and sheet relationships parts cut at an element boundary",
                 vec![
                     (
                         "xl/workbook.xml",
-                        br#"<workbook><sheets><sheet name="Data" r:id="rId1"/></sheets></workbook>"#.as_slice(),
+                        br#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Data" r:id="rId1"/></sheets></workbook>"#.as_slice(),
                     ),
                     (
                         "xl/_rels/workbook.xml.rels",
-                        br#"<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml">"#.as_slice(),
+                        br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Target="worksheets/sheet1.xml">"#.as_slice(),
                     ),
                     ("xl/worksheets/sheet1.xml", data),
                     (
                         "xl/worksheets/_rels/sheet1.xml.rels",
-                        br#"<Relationships><Relationship Id="rId1""#.as_slice(),
+                        br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1""#.as_slice(),
                     ),
                     (
                         "xl/comments1.xml",
                         br#"<comments><authors><author>Ivan</author></authors><commentList><comment ref="A1" authorId="0"><text>note</text></comment></commentList></comments>"#.as_slice(),
                     ),
                 ],
+                // Both lists stop after the entry that names what they came for: the sheet is read
+                // and its comments part is looked for, and each cut is named with its own part
+                // rather than the list being thrown away.
                 "Sheet \"Data\":\n  A1: 1",
                 &[
-                    mark("xlsx_note_rels"),
-                    "sheet \"Data\": its relationships could not be read",
+                    "the part xl/_rels/workbook.xml.rels is cut short, so what it states after that \
+                     point is not read",
+                    "the part xl/worksheets/_rels/sheet1.xml.rels is cut short, so what it states \
+                     after that point is not read",
                 ],
             ),
         ];
@@ -2782,12 +3211,12 @@ mod tests {
         let error_page: &[u8] =
             b"<html><head><title>404</title></head><body>Not Found</body></html>";
         let workbook: &[u8] =
-            br#"<workbook><sheets><sheet name="Data" r:id="rId1"/></sheets></workbook>"#;
+            br#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Data" r:id="rId1"/></sheets></workbook>"#;
         let workbook_rels: &[u8] =
-            br#"<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>"#;
-        let comments_rels: &[u8] = br#"<Relationships><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments" Target="../comments1.xml"/></Relationships>"#;
+            br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>"#;
+        let comments_rels: &[u8] = br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments" Target="../comments1.xml"/></Relationships>"#;
         let sheet: &[u8] =
-            br#"<worksheet><sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData></worksheet>"#;
+            br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData></worksheet>"#;
         let cases = [
             (
                 "a workbook part that carries no workbook element",
@@ -2796,7 +3225,7 @@ mod tests {
             ),
             (
                 "a workbook element declaring no sheet",
-                vec![("xl/workbook.xml", b"<workbook/>".as_slice())],
+                vec![("xl/workbook.xml", b"<workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"/>".as_slice())],
                 Some(("", &[mark("xlsx_note_no_sheets")][..])),
             ),
             (
@@ -2867,15 +3296,15 @@ mod tests {
         let bytes = zip_fixture(&[
             (
                 "xl/workbook.xml",
-                br#"<workbook><sheets><sheet name="S" r:id="rId1"/></sheets></workbook>"#,
+                br#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="S" r:id="rId1"/></sheets></workbook>"#,
             ),
             (
                 "xl/_rels/workbook.xml.rels",
-                br#"<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>"#,
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>"#,
             ),
             (
                 "xl/worksheets/sheet1.xml",
-                br#"<worksheet><sheetData><row r="1"><c r="A1"><f t="shared" ref="A1:A2" si="0">B1*2</f><v>2</v></c></row><row r="2"><c r="A2"><f t="shared" si="0"/><v>4</v></c></row></sheetData></worksheet>"#,
+                br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetData><row r="1"><c r="A1"><f t="shared" ref="A1:A2" si="0">B1*2</f><v>2</v></c></row><row r="2"><c r="A2"><f t="shared" si="0"/><v>4</v></c></row></sheetData></worksheet>"#,
             ),
         ]);
         let dir = tempfile::tempdir().expect("tempdir");
@@ -2898,15 +3327,15 @@ mod tests {
         let bytes = zip_fixture(&[
             (
                 "xl/workbook.xml",
-                br#"<workbook><sheets><sheet name="S" r:id="rId1"/></sheets></workbook>"#,
+                br#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="S" r:id="rId1"/></sheets></workbook>"#,
             ),
             (
                 "xl/_rels/workbook.xml.rels",
-                br#"<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>"#,
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>"#,
             ),
             (
                 "xl/worksheets/sheet1.xml",
-                br#"<worksheet><sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData></worksheet>"#,
+                br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData></worksheet>"#,
             ),
             ("xl/media/pic.png", b"\x89PNG\r\n\x1a\nfake image bytes"),
             ("xl/media/diagram.emf", b"EMF bytes this stack cannot decode"),
@@ -2947,15 +3376,15 @@ mod tests {
                 zip_fixture(&[
                     (
                         "xl/workbook.xml",
-                        br#"<workbook><sheets><sheet name="Data" sheetId="1" r:id="rId1"/><sheet name="Chart1" sheetId="2" r:id="rId2"/><sheet name="Chart2" sheetId="3" r:id="rId3"/></sheets></workbook>"#,
+                        br#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Data" sheetId="1" r:id="rId1"/><sheet name="Chart1" sheetId="2" r:id="rId2"/><sheet name="Chart2" sheetId="3" r:id="rId3"/></sheets></workbook>"#,
                     ),
                     (
                         "xl/_rels/workbook.xml.rels",
-                        br#"<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chartsheet" Target="chartsheets/sheet1.xml"/><Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chartsheet" Target="chartsheets/sheet2.xml"/></Relationships>"#,
+                        br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chartsheet" Target="chartsheets/sheet1.xml"/><Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chartsheet" Target="chartsheets/sheet2.xml"/></Relationships>"#,
                     ),
                     (
                         "xl/worksheets/sheet1.xml",
-                        br#"<worksheet><sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData></worksheet>"#,
+                        br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData></worksheet>"#,
                     ),
                     (
                         "xl/chartsheets/sheet1.xml",
@@ -2963,15 +3392,15 @@ mod tests {
                     ),
                     (
                         "xl/chartsheets/_rels/sheet1.xml.rels",
-                        br#"<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing1.xml"/></Relationships>"#,
+                        br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing1.xml"/></Relationships>"#,
                     ),
                     (
                         "xl/drawings/drawing1.xml",
-                        br#"<xdr:wsDr xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><c:chart r:id="rId1"/></xdr:wsDr>"#,
+                        br#"<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><c:chart r:id="rId1"/></xdr:wsDr>"#,
                     ),
                     (
                         "xl/drawings/_rels/drawing1.xml.rels",
-                        br#"<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="../charts/chart1.xml"/></Relationships>"#,
+                        br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="../charts/chart1.xml"/></Relationships>"#,
                     ),
                     ("xl/charts/chart1.xml", b"<chart/>"),
                     (
@@ -2980,7 +3409,7 @@ mod tests {
                     ),
                     (
                         "xl/chartsheets/_rels/sheet2.xml.rels",
-                        br#"<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chartEx" Target="../charts/chartEx1.xml"/></Relationships>"#,
+                        br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chartEx" Target="../charts/chartEx1.xml"/></Relationships>"#,
                     ),
                     (
                         "xl/charts/chartEx1.xml",
@@ -3025,15 +3454,26 @@ mod tests {
     /// each filed as `xl/charts/<part>` in the order the drawing names them: the whole chain a
     /// sheet's charts are read through.
     fn charted_workbook(name: &str, chart_sheet: bool, charts: &[(&str, &[u8])]) -> Vec<u8> {
+        let content = if chart_sheet {
+            r#"<chartsheet xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><drawing r:id="rId1"/></chartsheet>"#
+        } else {
+            r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData><drawing r:id="rId1"/></worksheet>"#
+        };
+        charted_workbook_stating(name, chart_sheet, content.as_bytes(), charts)
+    }
+
+    /// [`charted_workbook`] with the sheet part's own bytes stated by the caller: a sheet part the
+    /// package states as something other than a readable sheet.
+    fn charted_workbook_stating(
+        name: &str,
+        chart_sheet: bool,
+        sheet: &[u8],
+        charts: &[(&str, &[u8])],
+    ) -> Vec<u8> {
         let (dir, kind) = if chart_sheet {
             ("chartsheets", "chartsheet")
         } else {
             ("worksheets", "worksheet")
-        };
-        let content = if chart_sheet {
-            r#"<chartsheet xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><drawing r:id="rId1"/></chartsheet>"#
-        } else {
-            r#"<worksheet><sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData><drawing r:id="rId1"/></worksheet>"#
         };
         let mut drawing = String::new();
         let mut drawing_rels = String::new();
@@ -3049,33 +3489,33 @@ mod tests {
             (
                 "xl/workbook.xml".to_owned(),
                 format!(
-                    r#"<workbook><sheets><sheet name="{name}" sheetId="1" r:id="rId1"/></sheets></workbook>"#
+                    r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="{name}" sheetId="1" r:id="rId1"/></sheets></workbook>"#
                 )
                 .into_bytes(),
             ),
             (
                 "xl/_rels/workbook.xml.rels".to_owned(),
                 format!(
-                    r#"<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/{kind}" Target="{dir}/sheet1.xml"/></Relationships>"#
+                    r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/{kind}" Target="{dir}/sheet1.xml"/></Relationships>"#
                 )
                 .into_bytes(),
             ),
-            (format!("xl/{dir}/sheet1.xml"), content.as_bytes().to_vec()),
+            (format!("xl/{dir}/sheet1.xml"), sheet.to_vec()),
             (
                 format!("xl/{dir}/_rels/sheet1.xml.rels"),
-                br#"<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing1.xml"/></Relationships>"#
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing1.xml"/></Relationships>"#
                     .to_vec(),
             ),
             (
                 "xl/drawings/drawing1.xml".to_owned(),
                 format!(
-                    r#"<xdr:wsDr xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">{drawing}</xdr:wsDr>"#
+                    r#"<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">{drawing}</xdr:wsDr>"#
                 )
                 .into_bytes(),
             ),
             (
                 "xl/drawings/_rels/drawing1.xml.rels".to_owned(),
-                format!("<Relationships>{drawing_rels}</Relationships>").into_bytes(),
+                format!("<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">{drawing_rels}</Relationships>").into_bytes(),
             ),
         ];
         parts.extend(
@@ -3088,6 +3528,37 @@ mod tests {
             .map(|(part, bytes)| (part.as_str(), bytes.as_slice()))
             .collect();
         zip_fixture(&entries)
+    }
+
+    #[test]
+    fn xlsx_reports_a_chart_a_sheet_whose_part_states_nothing_names() {
+        // The sheet part stops inside its root start tag, so the sheet states no cell and its chart
+        // is printed nowhere: the chart stays in the census and is reported as lost rather than
+        // vanishing from the answer.
+        let bytes = charted_workbook_stating(
+            "S",
+            false,
+            b"<worksheet",
+            &[("chart1.xml", COLUMN_CHART.as_bytes())],
+        );
+        let dir = tempfile::tempdir().expect("tempdir");
+        let DocOutcome::Text { unshown, .. } =
+            convert_xlsx(&bytes, dir.path(), &crate::FormulaInput::default())
+        else {
+            panic!("expected Text outcome for a well-formed xlsx");
+        };
+        assert_eq!(
+            unshown.count(UnshownKind::Chart),
+            1,
+            "{:?}",
+            unshown.lines()
+        );
+        let chart = crate::vocabulary::vocabulary().marks.get("unshown_chart");
+        assert!(
+            unshown.lines().iter().any(|line| line.contains(chart)),
+            "the chart is reported, not only counted: {:?}",
+            unshown.lines()
+        );
     }
 
     #[test]
@@ -3132,27 +3603,31 @@ mod tests {
                 vec![
                     (
                         "xl/workbook.xml",
-                        br#"<workbook><sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets></workbook>"#.as_slice(),
+                        br#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets></workbook>"#.as_slice(),
                     ),
-                    ("xl/sharedStrings.xml", br"<sst><si><t>First</t></si><si><t>Sec"),
+                    ("xl/sharedStrings.xml", br#"<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><si><t>First</t></si><si><t>Sec"#),
                     (
                         "xl/worksheets/sheet1.xml",
-                        br#"<worksheet><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c><c r="C1" t="s"><v>7</v></c></row></sheetData></worksheet>"#.as_slice(),
+                        br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c><c r="C1" t="s"><v>7</v></c></row></sheetData></worksheet>"#.as_slice(),
                     ),
                 ],
                 "Sheet \"Sheet1\":\n  A1: First",
-                &["2 cell(s) left out: the shared string table does not provide their text"][..],
+                &[
+                    "the part xl/sharedStrings.xml is cut short, so what it states after that point \
+                     is not read",
+                    "2 cell(s) left out: the shared string table does not provide their text",
+                ][..],
             ),
             (
                 "no table at all",
                 vec![
                     (
                         "xl/workbook.xml",
-                        br#"<workbook><sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets></workbook>"#.as_slice(),
+                        br#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets></workbook>"#.as_slice(),
                     ),
                     (
                         "xl/worksheets/sheet1.xml",
-                        br#"<worksheet><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c></row></sheetData></worksheet>"#.as_slice(),
+                        br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c></row></sheetData></worksheet>"#.as_slice(),
                     ),
                 ],
                 "Sheet \"Sheet1\": (no values)",
@@ -3163,16 +3638,16 @@ mod tests {
                 vec![
                     (
                         "xl/workbook.xml",
-                        br#"<workbook><sheets><sheet name="Data" r:id="rId1"/></sheets></workbook>"#.as_slice(),
+                        br#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Data" r:id="rId1"/></sheets></workbook>"#.as_slice(),
                     ),
                     (
                         "xl/_rels/workbook.xml.rels",
-                        br#"<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="sharedStrings2.xml"/></Relationships>"#.as_slice(),
+                        br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="sharedStrings2.xml"/></Relationships>"#.as_slice(),
                     ),
                     ("xl/sharedStrings2.xml", SHARED_STRINGS),
                     (
                         "xl/worksheets/sheet1.xml",
-                        br#"<worksheet><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>2</v></c></row></sheetData></worksheet>"#.as_slice(),
+                        br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>2</v></c></row></sheetData></worksheet>"#.as_slice(),
                     ),
                 ],
                 "Sheet \"Data\":\n  A1: hello\n  B1: Жук",
@@ -3201,19 +3676,19 @@ mod tests {
         let bytes = zip_fixture(&[
             (
                 "xl/workbook.xml",
-                br#"<workbook><sheets><sheet name="Data" r:id="rId1"/></sheets></workbook>"#,
+                br#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Data" r:id="rId1"/></sheets></workbook>"#,
             ),
             (
                 "xl/_rels/workbook.xml.rels",
-                br#"<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>"#,
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>"#,
             ),
             (
                 "xl/styles.xml",
-                br##"<styleSheet><numFmts><numFmt numFmtId="164" formatCode="#,##0.00&quot; &#8364;&quot;"/><numFmt numFmtId="165" formatCode="# ?/?"/><numFmt numFmtId="166" formatCode=";;;"/><numFmt numFmtId="167" formatCode="#,##0.00&quot; _x20AC_&quot;"/></numFmts><cellXfs count="7"><xf numFmtId="0"/><xf numFmtId="14"/><xf numFmtId="9"/><xf numFmtId="164"/><xf numFmtId="165"/><xf numFmtId="166"/><xf numFmtId="167"/></cellXfs></styleSheet>"##,
+                br##"<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts><numFmt numFmtId="164" formatCode="#,##0.00&quot; &#8364;&quot;"/><numFmt numFmtId="165" formatCode="# ?/?"/><numFmt numFmtId="166" formatCode=";;;"/><numFmt numFmtId="167" formatCode="#,##0.00&quot; _x20AC_&quot;"/></numFmts><cellXfs count="7"><xf numFmtId="0"/><xf numFmtId="14"/><xf numFmtId="9"/><xf numFmtId="164"/><xf numFmtId="165"/><xf numFmtId="166"/><xf numFmtId="167"/></cellXfs></styleSheet>"##,
             ),
             (
                 "xl/worksheets/sheet1.xml",
-                br#"<worksheet><sheetData><row r="1"><c r="A1" s="1"><v>46300</v></c><c r="B1" s="2"><v>0.25</v></c><c r="C1" s="3"><v>1234.5</v></c><c r="D1" s="4"><v>1.5</v></c><c r="E1" s="5"><v>5</v></c><c r="F1"><v>42</v></c><c r="G1" s="6"><v>1234.5</v></c><c r="H1"><v>_x0031_</v></c></row></sheetData></worksheet>"#,
+                br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetData><row r="1"><c r="A1" s="1"><v>46300</v></c><c r="B1" s="2"><v>0.25</v></c><c r="C1" s="3"><v>1234.5</v></c><c r="D1" s="4"><v>1.5</v></c><c r="E1" s="5"><v>5</v></c><c r="F1"><v>42</v></c><c r="G1" s="6"><v>1234.5</v></c><c r="H1"><v>_x0031_</v></c></row></sheetData></worksheet>"#,
             ),
         ]);
         let dir = tempfile::tempdir().expect("tempdir");
@@ -3234,19 +3709,19 @@ mod tests {
         let bytes = zip_fixture(&[
             (
                 "xl/workbook.xml",
-                br#"<workbook><workbookPr date1904="1"/><sheets><sheet name="Data" r:id="rId1"/></sheets></workbook>"#,
+                br#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><workbookPr date1904="1"/><sheets><sheet name="Data" r:id="rId1"/></sheets></workbook>"#,
             ),
             (
                 "xl/_rels/workbook.xml.rels",
-                br#"<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>"#,
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>"#,
             ),
             (
                 "xl/styles.xml",
-                br#"<styleSheet><cellXfs count="1"><xf numFmtId="14"/></cellXfs></styleSheet>"#,
+                br#"<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><cellXfs count="1"><xf numFmtId="14"/></cellXfs></styleSheet>"#,
             ),
             (
                 "xl/worksheets/sheet1.xml",
-                br#"<worksheet><sheetData><row r="1"><c r="A1" s="0"><v>0</v></c></row></sheetData></worksheet>"#,
+                br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetData><row r="1"><c r="A1" s="0"><v>0</v></c></row></sheetData></worksheet>"#,
             ),
         ]);
         let dir = tempfile::tempdir().expect("tempdir");
@@ -3266,13 +3741,13 @@ mod tests {
     /// none leaves the stored number.
     #[test]
     fn xlsx_inherits_a_cell_format_from_its_base_style_or_its_row_or_column() {
-        let base_styles: &[u8] = br#"<styleSheet><cellStyleXfs count="4"><xf numFmtId="0"/><xf numFmtId="14"/><xf numFmtId="9"/><xf numFmtId="bad"/></cellStyleXfs><cellXfs count="9"><xf numFmtId="0"/><xf numFmtId="0" xfId="1"/><xf numFmtId="0" xfId="2" applyNumberFormat="0"><alignment horizontal="center"/></xf><xf numFmtId="0" xfId="1" applyNumberFormat="1"/><xf numFmtId="0" xfId="3"/><xf numFmtId="0" xfId="9"/><xf numFmtId="14" xfId="bad"/><xf numFmtId="0" xfId="bad"/><xf numFmtId="0" xfId="bad" applyNumberFormat="1"/></cellXfs></styleSheet>"#;
-        let default_styles: &[u8] = br#"<styleSheet><cellXfs count="3"><xf numFmtId="0"/><xf numFmtId="14"/><xf numFmtId="9"/></cellXfs></styleSheet>"#;
+        let base_styles: &[u8] = br#"<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><cellStyleXfs count="4"><xf numFmtId="0"/><xf numFmtId="14"/><xf numFmtId="9"/><xf numFmtId="bad"/></cellStyleXfs><cellXfs count="9"><xf numFmtId="0"/><xf numFmtId="0" xfId="1"/><xf numFmtId="0" xfId="2" applyNumberFormat="0"><alignment horizontal="center"/></xf><xf numFmtId="0" xfId="1" applyNumberFormat="1"/><xf numFmtId="0" xfId="3"/><xf numFmtId="0" xfId="9"/><xf numFmtId="14" xfId="bad"/><xf numFmtId="0" xfId="bad"/><xf numFmtId="0" xfId="bad" applyNumberFormat="1"/></cellXfs></styleSheet>"#;
+        let default_styles: &[u8] = br#"<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><cellXfs count="3"><xf numFmtId="0"/><xf numFmtId="14"/><xf numFmtId="9"/></cellXfs></styleSheet>"#;
         let cases = [
             (
                 "a cell format inheriting from its base style",
                 base_styles,
-                br#"<worksheet><sheetData><row r="1"><c r="A1" s="0"><v>45000</v></c><c r="B1" s="1"><v>45000</v></c><c r="C1" s="2"><v>0.25</v></c><c r="D1" s="3"><v>45000</v></c><c r="E1" s="4"><v>45000</v></c><c r="F1" s="5"><v>45000</v></c><c r="G1" s="6"><v>45000</v></c><c r="H1" s="7"><v>45000</v></c><c r="I1" s="8"><v>45000</v></c></row></sheetData></worksheet>"#.as_slice(),
+                br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetData><row r="1"><c r="A1" s="0"><v>45000</v></c><c r="B1" s="1"><v>45000</v></c><c r="C1" s="2"><v>0.25</v></c><c r="D1" s="3"><v>45000</v></c><c r="E1" s="4"><v>45000</v></c><c r="F1" s="5"><v>45000</v></c><c r="G1" s="6"><v>45000</v></c><c r="H1" s="7"><v>45000</v></c><c r="I1" s="8"><v>45000</v></c></row></sheetData></worksheet>"#.as_slice(),
                 "Sheet \"Data\":\n  A1: 45000\n  B1: 03-15-23\n  C1: 25%\n  D1: 45000\n  \
                  E1: 45000 (stored number, format not shown)\n  \
                  F1: 45000 (stored number, format not shown)\n  G1: 03-15-23\n  \
@@ -3281,7 +3756,7 @@ mod tests {
             (
                 "a row's or column's default cell style",
                 default_styles,
-                br#"<worksheet><cols><col min="2" max="2" style="2"/><col min="4" max="4" style="1"/></cols><sheetData><row r="1" s="1" customFormat="1"><c r="A1"><v>45000</v></c><c r="B1"><v>45000</v></c><c r="C1" s="0"><v>45000</v></c></row><row r="2"><c r="A2"><v>45000</v></c><c><v>0.25</v></c><c r="D2"><v>45000</v></c></row><row r="3" s="1"><c r="A3"><v>45000</v></c></row><row r="4" customFormat="1"><c r="B4"><v>45000</v></c></row></sheetData></worksheet>"#.as_slice(),
+                br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><cols><col min="2" max="2" style="2"/><col min="4" max="4" style="1"/></cols><sheetData><row r="1" s="1" customFormat="1"><c r="A1"><v>45000</v></c><c r="B1"><v>45000</v></c><c r="C1" s="0"><v>45000</v></c></row><row r="2"><c r="A2"><v>45000</v></c><c><v>0.25</v></c><c r="D2"><v>45000</v></c></row><row r="3" s="1"><c r="A3"><v>45000</v></c></row><row r="4" customFormat="1"><c r="B4"><v>45000</v></c></row></sheetData></worksheet>"#.as_slice(),
                 "Sheet \"Data\":\n  A1: 03-15-23\n  B1: 03-15-23\n  C1: 45000\n  A2: 45000\n  B2: 25%\n  D2: 03-15-23\n  A3: 45000\n  B4: 45000",
             ),
         ];
@@ -3289,11 +3764,11 @@ mod tests {
             let bytes = zip_fixture(&[
                 (
                     "xl/workbook.xml",
-                    br#"<workbook><sheets><sheet name="Data" r:id="rId1"/></sheets></workbook>"#,
+                    br#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Data" r:id="rId1"/></sheets></workbook>"#,
                 ),
                 (
                     "xl/_rels/workbook.xml.rels",
-                    br#"<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>"#,
+                    br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>"#,
                 ),
                 ("xl/styles.xml", styles),
                 ("xl/worksheets/sheet1.xml", sheet),
@@ -3315,25 +3790,48 @@ mod tests {
     /// as its stored text.
     #[test]
     fn xlsx_reports_styles_it_cannot_read() {
-        for styles in [
-            Some(b"<styleSheet><cellXfs></styleSheet>".as_slice()),
-            Some(b"<html><head><title>404</title></head><body>Not Found</body></html>".as_slice()),
-            // Truncated at an element boundary, where the events simply end.
-            Some(b"<styleSheet><cellXfs>".as_slice()),
-            None,
+        // Each part with the note it raises: a part that is not readable XML is named with its
+        // part and fault, and one that is missing or is no stylesheet keeps the formats-lost note.
+        let styles_cut = crate::support::part_cut_note("xl/styles.xml");
+        let part_malformed = note(
+            "part_malformed",
+            &[
+                ("name", "xl/styles.xml"),
+                (
+                    "reason",
+                    "ill-formed document: expected `</cellXfs>`, but `</styleSheet>` was found",
+                ),
+            ],
+        );
+        for (styles, expected) in [
+            (
+                Some(b"<styleSheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><cellXfs></styleSheet>".as_slice()),
+                part_malformed.as_str(),
+            ),
+            (
+                Some(b"<html><head><title>404</title></head><body>Not Found</body></html>".as_slice()),
+                mark("xlsx_note_styles"),
+            ),
+            // Truncated at an element boundary, where the events simply end: the cut is named with
+            // the part rather than the formats being called unreadable.
+            (
+                Some(b"<styleSheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><cellXfs>".as_slice()),
+                styles_cut.as_str(),
+            ),
+            (None, mark("xlsx_note_styles")),
         ] {
             let mut parts: Vec<(&str, &[u8])> = vec![
                 (
                     "xl/workbook.xml",
-                    br#"<workbook><sheets><sheet name="Data" r:id="rId1"/></sheets></workbook>"#,
+                    br#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Data" r:id="rId1"/></sheets></workbook>"#,
                 ),
                 (
                     "xl/_rels/workbook.xml.rels",
-                    br#"<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>"#,
+                    br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>"#,
                 ),
                 (
                     "xl/worksheets/sheet1.xml",
-                    br#"<worksheet><sheetData><row r="1"><c r="A1" s="3"><v>1234.5</v></c></row></sheetData></worksheet>"#,
+                    br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetData><row r="1"><c r="A1" s="3"><v>1234.5</v></c></row></sheetData></worksheet>"#,
                 ),
             ];
             if let Some(styles) = styles {
@@ -3350,7 +3848,7 @@ mod tests {
                 text,
                 "Sheet \"Data\":\n  A1: 1234.5 (stored number, format not shown)"
             );
-            assert_eq!(notes, [mark("xlsx_note_styles")]);
+            assert_eq!(notes, [expected]);
         }
     }
 
@@ -3364,13 +3862,13 @@ mod tests {
     #[test]
     fn xlsx_reads_a_stylesheet_declaring_no_cell_format() {
         let workbook: &[u8] =
-            br#"<workbook><sheets><sheet name="Data" r:id="rId1"/></sheets></workbook>"#;
-        let styles_rels: &[u8] = br#"<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>"#;
-        let comments_rels: &[u8] = br#"<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments" Target="../comments1.xml"/></Relationships>"#;
+            br#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Data" r:id="rId1"/></sheets></workbook>"#;
+        let styles_rels: &[u8] = br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>"#;
+        let comments_rels: &[u8] = br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments" Target="../comments1.xml"/></Relationships>"#;
         let cells: &[u8] =
-            br#"<worksheet><sheetData><row r="1"><c r="A1"><v>1234.5</v></c><c r="B1" s="99999999999999999999"><v>1234.5</v></c><c r="C1" s="0"><v>46300</v></c><c r="D1" s="3"><v>46300</v></c></row></sheetData></worksheet>"#;
+            br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetData><row r="1"><c r="A1"><v>1234.5</v></c><c r="B1" s="99999999999999999999"><v>1234.5</v></c><c r="C1" s="0"><v>46300</v></c><c r="D1" s="3"><v>46300</v></c></row></sheetData></worksheet>"#;
         let inline: &[u8] =
-            br#"<worksheet><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>x</t></is></c></row></sheetData></worksheet>"#;
+            br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>x</t></is></c></row></sheetData></worksheet>"#;
         let stored: &str = "Sheet \"Data\":\n  A1: 1234.5 (stored number, format not shown)\n  \
              B1: 1234.5 (stored number, format not shown)\n  \
              C1: 46300 (stored number, format not shown)\n  \
@@ -3380,7 +3878,7 @@ mod tests {
         for (label, styles, rels, comments, sheet_rels, sheet, expected_text, expected_notes) in [
             (
                 "a stylesheet declaring nothing",
-                b"<styleSheet/>".as_slice(),
+                b"<styleSheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"/>".as_slice(),
                 styles_rels, b"".as_slice(), b"".as_slice(),
                 cells,
                 "Sheet \"Data\":\n  A1: 1234.5\n  \
@@ -3390,7 +3888,7 @@ mod tests {
             ),
             (
                 "a cell-format list holding no entry",
-                b"<styleSheet><cellXfs/></styleSheet>".as_slice(),
+                b"<styleSheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><cellXfs/></styleSheet>".as_slice(),
                 styles_rels, b"".as_slice(), b"".as_slice(),
                 cells,
                 stored,
@@ -3398,7 +3896,7 @@ mod tests {
             ),
             (
                 "a number format with no code",
-                br#"<styleSheet><numFmts><numFmt numFmtId="14"/></numFmts></styleSheet>"#.as_slice(),
+                br#"<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts><numFmt numFmtId="14"/></numFmts></styleSheet>"#.as_slice(),
                 styles_rels, b"".as_slice(), b"".as_slice(),
                 cells,
                 stored,
@@ -3406,7 +3904,7 @@ mod tests {
             ),
             (
                 "a number format whose code names no cell format",
-                br#"<styleSheet><numFmts><numFmt numFmtId="14" formatCode="yyyy-mm-dd"/></numFmts></styleSheet>"#.as_slice(),
+                br#"<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts><numFmt numFmtId="14" formatCode="yyyy-mm-dd"/></numFmts></styleSheet>"#.as_slice(),
                 styles_rels, b"".as_slice(), b"".as_slice(),
                 cells,
                 stored,
@@ -3470,19 +3968,19 @@ mod tests {
         let bytes = zip_fixture(&[
             (
                 "xl/workbook.xml",
-                br#"<workbook><sheets><sheet name="Data" r:id="rId1"/></sheets></workbook>"#,
+                br#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Data" r:id="rId1"/></sheets></workbook>"#,
             ),
             (
                 "xl/_rels/workbook.xml.rels",
-                br#"<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>"#,
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>"#,
             ),
             (
                 "xl/styles.xml",
-                br#"<styleSheet><cellStyleXfs count="1"><xf numFmtId="14"/></cellStyleXfs><cellXfs count="3"><xf numFmtId="0"/><xf numFmtId="14abc"/><xf numFmtId="0" xfId="bad"/></cellXfs></styleSheet>"#,
+                br#"<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><cellStyleXfs count="1"><xf numFmtId="14"/></cellStyleXfs><cellXfs count="3"><xf numFmtId="0"/><xf numFmtId="14abc"/><xf numFmtId="0" xfId="bad"/></cellXfs></styleSheet>"#,
             ),
             (
                 "xl/worksheets/sheet1.xml",
-                br#"<worksheet><cols><col min="3" max="3" style="oops"/></cols><sheetData><row r="1"><c r="A1" s="0"><v>1234.5</v></c><c r="B1" s="3"><v>1234.5</v></c><c r="C1" s="9"><f>SUM(A1)</f></c><c r="D1" s="99999999999999999999"><v>1234.5</v></c><c r="E1" s="1"><v>1234.5</v></c></row><row r="2" s="abc" customFormat="1"><c r="A2"><v>1234.5</v></c><c r="B2"><v>1234.5</v></c></row><row r="3"><c r="A3" s="2"><v>45000</v></c><c r="C3"><v>45000</v></c><c r="D3"><v>45000</v></c></row></sheetData></worksheet>"#,
+                br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><cols><col min="3" max="3" style="oops"/></cols><sheetData><row r="1"><c r="A1" s="0"><v>1234.5</v></c><c r="B1" s="3"><v>1234.5</v></c><c r="C1" s="9"><f>SUM(A1)</f></c><c r="D1" s="99999999999999999999"><v>1234.5</v></c><c r="E1" s="1"><v>1234.5</v></c></row><row r="2" s="abc" customFormat="1"><c r="A2"><v>1234.5</v></c><c r="B2"><v>1234.5</v></c></row><row r="3"><c r="A3" s="2"><v>45000</v></c><c r="C3"><v>45000</v></c><c r="D3"><v>45000</v></c></row></sheetData></worksheet>"#,
             ),
         ]);
         let dir = tempfile::tempdir().expect("tempdir");
@@ -3513,19 +4011,19 @@ mod tests {
         let bytes = zip_fixture(&[
             (
                 "xl/workbook.xml",
-                br#"<workbook><sheets><sheet name="Data" r:id="rId1"/></sheets></workbook>"#,
+                br#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Data" r:id="rId1"/></sheets></workbook>"#,
             ),
             (
                 "xl/_rels/workbook.xml.rels",
-                br#"<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>"#,
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>"#,
             ),
             (
                 "xl/styles.xml",
-                br#"<styleSheet><numFmts><numFmt numFmtId="164" formatCode="0.00 @"/></numFmts><cellXfs count="2"><xf numFmtId="0"/><xf numFmtId="164"/></cellXfs></styleSheet>"#,
+                br#"<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts><numFmt numFmtId="164" formatCode="0.00 @"/></numFmts><cellXfs count="2"><xf numFmtId="0"/><xf numFmtId="164"/></cellXfs></styleSheet>"#,
             ),
             (
                 "xl/worksheets/sheet1.xml",
-                br#"<worksheet><sheetData><row r="1"><c r="A1" s="1"><f>1+1</f></c></row></sheetData></worksheet>"#,
+                br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetData><row r="1"><c r="A1" s="1"><f>1+1</f></c></row></sheetData></worksheet>"#,
             ),
         ]);
         let dir = tempfile::tempdir().expect("tempdir");
@@ -3550,23 +4048,23 @@ mod tests {
         let bytes = zip_fixture(&[
             (
                 "xl/workbook.xml",
-                br#"<workbook><sheets><sheet name="Data" r:id="rId1"/><sheet name="Hidden" state="hidden" r:id="rId2"/><sheet name="Secret" state="VERYHIDDEN" r:id="rId3"/></sheets></workbook>"#,
+                br#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Data" r:id="rId1"/><sheet name="Hidden" state="hidden" r:id="rId2"/><sheet name="Secret" state="VERYHIDDEN" r:id="rId3"/></sheets></workbook>"#,
             ),
             (
                 "xl/_rels/workbook.xml.rels",
-                br#"<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Target="worksheets/sheet2.xml"/><Relationship Id="rId3" Target="worksheets/sheet3.xml"/></Relationships>"#,
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Target="worksheets/sheet2.xml"/><Relationship Id="rId3" Target="worksheets/sheet3.xml"/></Relationships>"#,
             ),
             (
                 "xl/worksheets/sheet1.xml",
-                br#"<worksheet><cols><col min="3" max="5" hidden="1"/><col min="7" hidden="1"/></cols><sheetData><row r="1"><c r="A1"><v>1</v></c></row><row r="5" hidden="1"><c r="A5"><v>5</v></c></row><row r="12" hidden="1"/><row r="13" hidden="true"/><row r="14" hidden="1"/></sheetData></worksheet>"#,
+                br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><cols><col min="3" max="5" hidden="1"/><col min="7" hidden="1"/></cols><sheetData><row r="1"><c r="A1"><v>1</v></c></row><row r="5" hidden="1"><c r="A5"><v>5</v></c></row><row r="12" hidden="1"/><row r="13" hidden="true"/><row r="14" hidden="1"/></sheetData></worksheet>"#,
             ),
             (
                 "xl/worksheets/sheet2.xml",
-                b"<worksheet><sheetData/></worksheet>",
+                b"<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData/></worksheet>",
             ),
             (
                 "xl/worksheets/sheet3.xml",
-                b"<worksheet><sheetData/></worksheet>",
+                b"<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData/></worksheet>",
             ),
         ]);
         let dir = tempfile::tempdir().expect("tempdir");
@@ -3590,15 +4088,15 @@ mod tests {
         let bytes = zip_fixture(&[
             (
                 "xl/workbook.xml",
-                br#"<workbook><sheets><sheet name="Data" r:id="rId1"/></sheets></workbook>"#,
+                br#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Data" r:id="rId1"/></sheets></workbook>"#,
             ),
             (
                 "xl/_rels/workbook.xml.rels",
-                br#"<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>"#,
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>"#,
             ),
             (
                 "xl/worksheets/sheet1.xml",
-                br#"<worksheet><cols><col min="abc" hidden="1"/><col min="16385" hidden="1"/><col min="2" max="zz" style="1"/><col min="3" max="3" hidden="1"/></cols><sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData><cols><col min="4" max="5" hidden="1"/></cols></worksheet>"#,
+                br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><cols><col min="abc" hidden="1"/><col min="16385" hidden="1"/><col min="2" max="zz" style="1"/><col min="3" max="3" hidden="1"/></cols><sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData><cols><col min="4" max="5" hidden="1"/></cols></worksheet>"#,
             ),
         ]);
         let dir = tempfile::tempdir().expect("tempdir");
@@ -3630,13 +4128,13 @@ mod tests {
         let cases = [
             (
                 "ranges a cell's marks can be read from",
-                br#"<worksheet><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Title</t></is></c><c r="B1" t="inlineStr"><is><t>extra</t></is></c></row><row r="3"><c r="A3" t="inlineStr"><is><t>kept</t></is></c></row></sheetData><mergeCells count="3"><mergeCell ref="A1:C1"/><mergeCell ref="A3:B3"/><mergeCell ref="D4"/></mergeCells></worksheet>"#.as_slice(),
+                br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Title</t></is></c><c r="B1" t="inlineStr"><is><t>extra</t></is></c></row><row r="3"><c r="A3" t="inlineStr"><is><t>kept</t></is></c></row></sheetData><mergeCells count="3"><mergeCell ref="A1:C1"/><mergeCell ref="A3:B3"/><mergeCell ref="D4"/></mergeCells></worksheet>"#.as_slice(),
                 "Sheet \"Data\":\n  A1: Title (merged A1:C1)\n  B1: extra (in merged range A1:C1)\n  A3: kept (merged A3:B3)",
                 &[][..],
             ),
             (
                 "ranges this reader cannot mark",
-                br#"<worksheet><sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData><mergeCells count="3"><mergeCell ref="A1:B1"/><mergeCell ref="C3:A1"/><mergeCell/></mergeCells></worksheet>"#.as_slice(),
+                br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData><mergeCells count="3"><mergeCell ref="A1:B1"/><mergeCell ref="C3:A1"/><mergeCell/></mergeCells></worksheet>"#.as_slice(),
                 "Sheet \"Data\":\n  A1: 1 (merged A1:B1)",
                 &["sheet \"Data\": 2 merged range(s) left out: the cell range they name is not one this reader can mark"][..],
             ),
@@ -3645,11 +4143,11 @@ mod tests {
             let bytes = zip_fixture(&[
                 (
                     "xl/workbook.xml",
-                    br#"<workbook><sheets><sheet name="Data" r:id="rId1"/></sheets></workbook>"#,
+                    br#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Data" r:id="rId1"/></sheets></workbook>"#,
                 ),
                 (
                     "xl/_rels/workbook.xml.rels",
-                    br#"<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>"#,
+                    br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>"#,
                 ),
                 ("xl/worksheets/sheet1.xml", sheet),
             ]);
@@ -3669,7 +4167,9 @@ mod tests {
     /// conversion that every reader shares.
     #[test]
     fn xlsx_reports_range_marks_it_could_not_afford() {
-        let mut sheet = String::from("<worksheet><sheetData>");
+        let mut sheet = String::from(
+            "<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData>",
+        );
         for row in 1..=4_096u32 {
             let _ = write!(sheet, "<row r=\"{row}\"><c r=\"A{row}\"><v>1</v></c></row>");
         }
@@ -3683,11 +4183,11 @@ mod tests {
         let bytes = zip_fixture(&[
             (
                 "xl/workbook.xml",
-                br#"<workbook><sheets><sheet name="Data" r:id="rId1"/></sheets></workbook>"#,
+                br#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Data" r:id="rId1"/></sheets></workbook>"#,
             ),
             (
                 "xl/_rels/workbook.xml.rels",
-                br#"<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>"#,
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>"#,
             ),
             ("xl/worksheets/sheet1.xml", sheet.as_bytes()),
         ]);
@@ -3715,19 +4215,19 @@ mod tests {
         let bytes = zip_fixture(&[
             (
                 "xl/workbook.xml",
-                br#"<workbook><sheets><sheet name="Data" r:id="rId1"/></sheets></workbook>"#,
+                br#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Data" r:id="rId1"/></sheets></workbook>"#,
             ),
             (
                 "xl/_rels/workbook.xml.rels",
-                br#"<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>"#,
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>"#,
             ),
             (
                 "xl/worksheets/sheet1.xml",
-                br#"<worksheet><sheetData><row r="1"><c r="A1"><v>1</v></c><c r="B1"><v>2</v></c></row></sheetData></worksheet>"#,
+                br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetData><row r="1"><c r="A1"><v>1</v></c><c r="B1"><v>2</v></c></row></sheetData></worksheet>"#,
             ),
             (
                 "xl/worksheets/_rels/sheet1.xml.rels",
-                br#"<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments" Target="../comments1.xml"/></Relationships>"#,
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments" Target="../comments1.xml"/></Relationships>"#,
             ),
             (
                 "xl/comments1.xml",
@@ -3762,19 +4262,19 @@ mod tests {
         let bytes = zip_fixture(&[
             (
                 "xl/workbook.xml",
-                br#"<workbook><sheets><sheet name="Data" r:id="rId1"/></sheets></workbook>"#,
+                br#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Data" r:id="rId1"/></sheets></workbook>"#,
             ),
             (
                 "xl/_rels/workbook.xml.rels",
-                br#"<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>"#,
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>"#,
             ),
             (
                 "xl/worksheets/sheet1.xml",
-                br#"<worksheet><sheetData><row r="1"><c r="A1"><v>1</v></c><c r="B1"><v>2</v></c></row></sheetData></worksheet>"#,
+                br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetData><row r="1"><c r="A1"><v>1</v></c><c r="B1"><v>2</v></c></row></sheetData></worksheet>"#,
             ),
             (
                 "xl/worksheets/_rels/sheet1.xml.rels",
-                br#"<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments" Target="../comments1.xml"/></Relationships>"#,
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments" Target="../comments1.xml"/></Relationships>"#,
             ),
             (
                 "xl/comments1.xml",
@@ -3803,19 +4303,19 @@ mod tests {
         let bytes = zip_fixture(&[
             (
                 "xl/workbook.xml",
-                br#"<workbook><sheets><sheet name="Data" r:id="rId1"/></sheets></workbook>"#,
+                br#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Data" r:id="rId1"/></sheets></workbook>"#,
             ),
             (
                 "xl/_rels/workbook.xml.rels",
-                br#"<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/><Relationship Id="rId9" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/person" Target="persons/person.xml"/></Relationships>"#,
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Target="worksheets/sheet1.xml"/><Relationship Id="rId9" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/person" Target="persons/person.xml"/></Relationships>"#,
             ),
             (
                 "xl/worksheets/sheet1.xml",
-                br#"<worksheet><sheetData><row r="1"><c r="A1"><v>1</v></c><c r="A2"><v>2</v></c><c r="A3"><v>3</v></c><c r="A4"><v>4</v></c></row></sheetData></worksheet>"#,
+                br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetData><row r="1"><c r="A1"><v>1</v></c><c r="A2"><v>2</v></c><c r="A3"><v>3</v></c><c r="A4"><v>4</v></c></row></sheetData></worksheet>"#,
             ),
             (
                 "xl/worksheets/_rels/sheet1.xml.rels",
-                br#"<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments" Target="../comments1.xml"/><Relationship Id="rId2" Type="http://schemas.microsoft.com/office/2017/10/relationships/threadedComment" Target="../threadedComments/threadedComment1.xml"/></Relationships>"#,
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments" Target="../comments1.xml"/><Relationship Id="rId2" Type="http://schemas.microsoft.com/office/2017/10/relationships/threadedComment" Target="../threadedComments/threadedComment1.xml"/></Relationships>"#,
             ),
             // The legacy part as Excel writes it for a threaded discussion: its preamble, then
             // each entry behind a `Comment:`/`Reply:` lead — the shape the stub is recognized in.
@@ -3875,23 +4375,23 @@ a reply</text></comment><comment ref="A2" authorId="0"><text>legacy two</text></
             (false, None),
         ] {
             let rels: &[u8] = if declared {
-                br#"<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/><Relationship Id="rId9" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/person" Target="persons/person.xml"/></Relationships>"#
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Target="worksheets/sheet1.xml"/><Relationship Id="rId9" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/person" Target="persons/person.xml"/></Relationships>"#
             } else {
-                br#"<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>"#
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>"#
             };
             let mut parts: Vec<(&str, &[u8])> = vec![
                 (
                     "xl/workbook.xml",
-                    br#"<workbook><sheets><sheet name="Data" r:id="rId1"/></sheets></workbook>"#,
+                    br#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Data" r:id="rId1"/></sheets></workbook>"#,
                 ),
                 ("xl/_rels/workbook.xml.rels", rels),
                 (
                     "xl/worksheets/sheet1.xml",
-                    br#"<worksheet><sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData></worksheet>"#,
+                    br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData></worksheet>"#,
                 ),
                 (
                     "xl/worksheets/_rels/sheet1.xml.rels",
-                    br#"<Relationships><Relationship Id="rId2" Type="http://schemas.microsoft.com/office/2017/10/relationships/threadedComment" Target="../threadedComments/threadedComment1.xml"/></Relationships>"#,
+                    br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId2" Type="http://schemas.microsoft.com/office/2017/10/relationships/threadedComment" Target="../threadedComments/threadedComment1.xml"/></Relationships>"#,
                 ),
                 (
                     "xl/threadedComments/threadedComment1.xml",
@@ -3927,19 +4427,19 @@ a reply</text></comment><comment ref="A2" authorId="0"><text>legacy two</text></
         let bytes = zip_fixture(&[
             (
                 "xl/workbook.xml",
-                br#"<workbook><sheets><sheet name="Data" r:id="rId1"/></sheets></workbook>"#,
+                br#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Data" r:id="rId1"/></sheets></workbook>"#,
             ),
             (
                 "xl/_rels/workbook.xml.rels",
-                br#"<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>"#,
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>"#,
             ),
             (
                 "xl/worksheets/_rels/sheet1.xml.rels",
-                br#"<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.com/a" TargetMode="External"/></Relationships>"#,
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.com/a" TargetMode="External"/></Relationships>"#,
             ),
             (
                 "xl/worksheets/sheet1.xml",
-                br#"<worksheet><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Site</t></is></c><c r="B1"><v>2</v></c><c r="E1" t="inlineStr"><is><t>Report</t></is></c><c r="F1"><v>7</v></c></row></sheetData><hyperlinks><hyperlink ref="A1" r:id="rId1"/><hyperlink ref="C1" location="Sheet2!A1" display="Go"/><hyperlink ref="D2" location="Sheet2!B2"/><hyperlink ref="E1" location="Sheet2!C3" display="&#1054;&#1090;&#1095;&#1105;&#1090;"/><hyperlink ref="F1" location="Sheet2!D4" display="7"/><hyperlink ref="H1" location="_x0053_heet2!E5" display="_x0041_"/></hyperlinks></worksheet>"#,
+                br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Site</t></is></c><c r="B1"><v>2</v></c><c r="E1" t="inlineStr"><is><t>Report</t></is></c><c r="F1"><v>7</v></c></row></sheetData><hyperlinks><hyperlink ref="A1" r:id="rId1"/><hyperlink ref="C1" location="Sheet2!A1" display="Go"/><hyperlink ref="D2" location="Sheet2!B2"/><hyperlink ref="E1" location="Sheet2!C3" display="&#1054;&#1090;&#1095;&#1105;&#1090;"/><hyperlink ref="F1" location="Sheet2!D4" display="7"/><hyperlink ref="H1" location="_x0053_heet2!E5" display="_x0041_"/></hyperlinks></worksheet>"#,
             ),
         ]);
         let dir = tempfile::tempdir().expect("tempdir");
@@ -3967,7 +4467,7 @@ a reply</text></comment><comment ref="A2" authorId="0"><text>legacy two</text></
     /// formula and a number-format display.
     #[test]
     fn xlsx_shows_a_break_in_a_value_or_a_document_text_as_one_line() {
-        let wrapped: &[u8] = br#"<worksheet><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="inlineStr"><is><t>one
+        let wrapped: &[u8] = br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="inlineStr"><is><t>one
 two</t></is></c><c r="C1" t="inlineStr"><is><t>cr&#13;&#10;lf</t></is></c><c r="D1" t="inlineStr"><is><t>nel&#x85;sep&#x2028;para</t></is></c></row></sheetData></worksheet>"#;
         let cases = [
             (
@@ -3977,12 +4477,12 @@ two</t></is></c><c r="C1" t="inlineStr"><is><t>cr&#13;&#10;lf</t></is></c><c r="
                     ("xl/_rels/workbook.xml.rels", WORKBOOK_RELS),
                     (
                         "xl/sharedStrings.xml",
-                        br"<sst><si><t>two&#10;lines</t></si></sst>".as_slice(),
+                        br#"<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><si><t>two&#10;lines</t></si></sst>"#.as_slice(),
                     ),
                     ("xl/worksheets/sheet1.xml", wrapped),
                     (
                         "xl/worksheets/sheet2.xml",
-                        br#"<worksheet><sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData></worksheet>"#.as_slice(),
+                        br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData></worksheet>"#.as_slice(),
                     ),
                 ],
                 "Sheet \"Data\":\n  A1: two\\nlines\n  B1: one\\ntwo\n  C1: cr\\nlf\n  \
@@ -3993,23 +4493,23 @@ two</t></is></c><c r="C1" t="inlineStr"><is><t>cr&#13;&#10;lf</t></is></c><c r="
                 vec![
                     (
                         "xl/workbook.xml",
-                        br#"<workbook><sheets><sheet name="Data&#10;Set" sheetId="1" r:id="rId1"/></sheets><definedNames><definedName name="Ra&#10;te" localSheetId="0">Data&#10;Set!$B$1</definedName></definedNames></workbook>"#.as_slice(),
+                        br#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Data&#10;Set" sheetId="1" r:id="rId1"/></sheets><definedNames><definedName name="Ra&#10;te" localSheetId="0">Data&#10;Set!$B$1</definedName></definedNames></workbook>"#.as_slice(),
                     ),
                     (
                         "xl/_rels/workbook.xml.rels",
-                        br#"<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>"#.as_slice(),
+                        br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>"#.as_slice(),
                     ),
                     (
                         "xl/styles.xml",
-                        br#"<styleSheet><numFmts><numFmt numFmtId="164" formatCode="0&quot;a&#10;b&quot;"/></numFmts><cellXfs count="2"><xf numFmtId="0"/><xf numFmtId="164"/></cellXfs></styleSheet>"#.as_slice(),
+                        br#"<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts><numFmt numFmtId="164" formatCode="0&quot;a&#10;b&quot;"/></numFmts><cellXfs count="2"><xf numFmtId="0"/><xf numFmtId="164"/></cellXfs></styleSheet>"#.as_slice(),
                     ),
                     (
                         "xl/worksheets/sheet1.xml",
-                        br#"<worksheet><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>x</t></is></c><c r="B1"><v>1</v><f>SUM(A1,&#10;B1)</f></c><c r="C1" s="1"><v>1</v></c></row></sheetData><hyperlinks><hyperlink ref="A1" location="Sheet2!A1" display="Cap&#10;tion"/></hyperlinks></worksheet>"#.as_slice(),
+                        br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>x</t></is></c><c r="B1"><v>1</v><f>SUM(A1,&#10;B1)</f></c><c r="C1" s="1"><v>1</v></c></row></sheetData><hyperlinks><hyperlink ref="A1" location="Sheet2!A1" display="Cap&#10;tion"/></hyperlinks></worksheet>"#.as_slice(),
                     ),
                     (
                         "xl/worksheets/_rels/sheet1.xml.rels",
-                        br#"<Relationships><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments" Target="../comments1.xml"/></Relationships>"#.as_slice(),
+                        br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments" Target="../comments1.xml"/></Relationships>"#.as_slice(),
                     ),
                     (
                         "xl/comments1.xml",
@@ -4042,18 +4542,18 @@ two</t></is></c><c r="C1" t="inlineStr"><is><t>cr&#13;&#10;lf</t></is></c><c r="
     /// the loss counted.
     #[test]
     fn xlsx_reports_links_it_cannot_resolve() {
-        let declared: &[u8] = br#"<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.com/a"/></Relationships>"#;
+        let declared: &[u8] = br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.com/a"/></Relationships>"#;
         let cases = [
             (
                 "a target the sheet does not declare",
                 declared,
-                br#"<worksheet><sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData><hyperlinks><hyperlink ref="A1" r:id="rId1"/><hyperlink ref="B1" r:id="rId7"/></hyperlinks></worksheet>"#.as_slice(),
+                br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData><hyperlinks><hyperlink ref="A1" r:id="rId1"/><hyperlink ref="B1" r:id="rId7"/></hyperlinks></worksheet>"#.as_slice(),
                 "Sheet \"Data\":\n  A1: 1 (link: https://example.com/a)",
             ),
             (
                 "a range whose minimum is past its maximum",
                 b"".as_slice(),
-                br#"<worksheet><sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData><hyperlinks><hyperlink ref="C3:A1" location="Sheet2!A1"/></hyperlinks></worksheet>"#.as_slice(),
+                br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetData><row r="1"><c r="A1"><v>1</v></c></row></sheetData><hyperlinks><hyperlink ref="C3:A1" location="Sheet2!A1"/></hyperlinks></worksheet>"#.as_slice(),
                 "Sheet \"Data\":\n  A1: 1",
             ),
         ];
@@ -4061,11 +4561,11 @@ two</t></is></c><c r="C1" t="inlineStr"><is><t>cr&#13;&#10;lf</t></is></c><c r="
             let bytes = zip_fixture(&[
                 (
                     "xl/workbook.xml",
-                    br#"<workbook><sheets><sheet name="Data" r:id="rId1"/></sheets></workbook>"#,
+                    br#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Data" r:id="rId1"/></sheets></workbook>"#,
                 ),
                 (
                     "xl/_rels/workbook.xml.rels",
-                    br#"<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>"#,
+                    br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>"#,
                 ),
                 ("xl/worksheets/_rels/sheet1.xml.rels", sheet_rels),
                 ("xl/worksheets/sheet1.xml", sheet),
@@ -4094,19 +4594,19 @@ two</t></is></c><c r="C1" t="inlineStr"><is><t>cr&#13;&#10;lf</t></is></c><c r="
         let bytes = zip_fixture(&[
             (
                 "xl/workbook.xml",
-                br#"<workbook><sheets><sheet name="Data" r:id="rId1"/><sheet name="More" r:id="rId2"/></sheets><definedNames><definedName name="Rate"><![CDATA[Data!$B$1]]></definedName><definedName name="Tax" localSheetId="0" hidden="1">Data!$B$2</definedName><definedName name="Local" localSheetId="1">More!$A$1</definedName><definedName name="NoText"/><definedName name="_x0052_ate_x0032_">Data_x0021_!$B$3</definedName><definedName name="_xlnm.print_area" localSheetId="0">Data!$A$1:$C$9</definedName></definedNames></workbook>"#,
+                br#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Data" r:id="rId1"/><sheet name="More" r:id="rId2"/></sheets><definedNames><definedName name="Rate"><![CDATA[Data!$B$1]]></definedName><definedName name="Tax" localSheetId="0" hidden="1">Data!$B$2</definedName><definedName name="Local" localSheetId="1">More!$A$1</definedName><definedName name="NoText"/><definedName name="_x0052_ate_x0032_">Data_x0021_!$B$3</definedName><definedName name="_xlnm.print_area" localSheetId="0">Data!$A$1:$C$9</definedName></definedNames></workbook>"#,
             ),
             (
                 "xl/_rels/workbook.xml.rels",
-                br#"<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Target="worksheets/sheet2.xml"/></Relationships>"#,
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Target="worksheets/sheet2.xml"/></Relationships>"#,
             ),
             (
                 "xl/worksheets/sheet1.xml",
-                b"<worksheet><sheetData/></worksheet>",
+                b"<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData/></worksheet>",
             ),
             (
                 "xl/worksheets/sheet2.xml",
-                b"<worksheet><sheetData/></worksheet>",
+                b"<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData/></worksheet>",
             ),
         ]);
         let dir = tempfile::tempdir().expect("tempdir");
@@ -4134,7 +4634,7 @@ two</t></is></c><c r="C1" t="inlineStr"><is><t>cr&#13;&#10;lf</t></is></c><c r="
         let bytes = zip_fixture(&[
             (
                 "xl/workbook.xml",
-                "<workbook><workbookPr date1904=\"0\"/><sheets>\
+                "<workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><workbookPr date1904=\"0\"/><sheets>\
                  <sheet name=\"Отчёт\" sheetId=\"1\" r:id=\"rId1\"/>\
                  <sheet name=\"Служебный\" sheetId=\"2\" state=\"hidden\" r:id=\"rId2\"/>\
                  </sheets><definedNames>\
@@ -4146,23 +4646,23 @@ two</t></is></c><c r="C1" t="inlineStr"><is><t>cr&#13;&#10;lf</t></is></c><c r="
             ),
             (
                 "xl/_rels/workbook.xml.rels",
-                br#"<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Target="worksheets/sheet2.xml"/><Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>"#,
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Target="worksheets/sheet2.xml"/><Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>"#,
             ),
             (
                 "xl/styles.xml",
-                br##"<styleSheet><numFmts><numFmt numFmtId="164" formatCode="#,##0.00&quot; &#8381;&quot;"/></numFmts><cellXfs count="4"><xf numFmtId="0"/><xf numFmtId="14"/><xf numFmtId="10"/><xf numFmtId="164"/></cellXfs></styleSheet>"##,
+                br##"<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts><numFmt numFmtId="164" formatCode="#,##0.00&quot; &#8381;&quot;"/></numFmts><cellXfs count="4"><xf numFmtId="0"/><xf numFmtId="14"/><xf numFmtId="10"/><xf numFmtId="164"/></cellXfs></styleSheet>"##,
             ),
             (
                 "xl/sharedStrings.xml",
-                "<sst><si><t>Итого</t></si><si><t>Ставка</t></si><si><t>Сайт</t></si></sst>".as_bytes(),
+                "<sst xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><si><t>Итого</t></si><si><t>Ставка</t></si><si><t>Сайт</t></si></sst>".as_bytes(),
             ),
             (
                 "xl/worksheets/sheet1.xml",
-                br#"<worksheet><cols><col min="3" max="3" hidden="1"/></cols><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="C1" s="1"><v>46300</v></c></row><row r="2"><c r="A2" t="s"><v>1</v></c><c r="B2" s="2"><v>0.125</v></c><c r="C2" s="3"><v>1234.5</v></c></row><row r="4"><c r="A4" t="s"><v>2</v></c><c r="B4" t="d" s="1"><v>2024-02-29T13:45:07Z</v></c></row></sheetData><mergeCells count="1"><mergeCell ref="A1:B1"/></mergeCells><hyperlinks><hyperlink ref="A4" r:id="rId1"/></hyperlinks></worksheet>"#,
+                br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><cols><col min="3" max="3" hidden="1"/></cols><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="C1" s="1"><v>46300</v></c></row><row r="2"><c r="A2" t="s"><v>1</v></c><c r="B2" s="2"><v>0.125</v></c><c r="C2" s="3"><v>1234.5</v></c></row><row r="4"><c r="A4" t="s"><v>2</v></c><c r="B4" t="d" s="1"><v>2024-02-29T13:45:07Z</v></c></row></sheetData><mergeCells count="1"><mergeCell ref="A1:B1"/></mergeCells><hyperlinks><hyperlink ref="A4" r:id="rId1"/></hyperlinks></worksheet>"#,
             ),
             (
                 "xl/worksheets/_rels/sheet1.xml.rels",
-                br#"<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.com" TargetMode="External"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments" Target="../comments1.xml"/></Relationships>"#,
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.com" TargetMode="External"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments" Target="../comments1.xml"/></Relationships>"#,
             ),
             (
                 "xl/comments1.xml",
@@ -4173,7 +4673,7 @@ two</t></is></c><c r="C1" t="inlineStr"><is><t>cr&#13;&#10;lf</t></is></c><c r="
             ),
             (
                 "xl/worksheets/sheet2.xml",
-                br#"<worksheet><sheetData><row r="1"><c r="B1"><v>1</v></c></row></sheetData></worksheet>"#,
+                br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetData><row r="1"><c r="B1"><v>1</v></c></row></sheetData></worksheet>"#,
             ),
         ]);
         let dir = tempfile::tempdir().expect("tempdir");
@@ -4199,11 +4699,11 @@ two</t></is></c><c r="C1" t="inlineStr"><is><t>cr&#13;&#10;lf</t></is></c><c r="
         zip_fixture(&[
             (
                 "xl/workbook.xml",
-                br#"<workbook><sheets><sheet name="Data" r:id="rId1"/></sheets></workbook>"#,
+                br#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Data" r:id="rId1"/></sheets></workbook>"#,
             ),
             (
                 "xl/_rels/workbook.xml.rels",
-                br#"<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>"#,
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>"#,
             ),
             ("xl/worksheets/sheet1.xml", sheet),
         ])
@@ -4226,7 +4726,7 @@ two</t></is></c><c r="C1" t="inlineStr"><is><t>cr&#13;&#10;lf</t></is></c><c r="
     #[test]
     fn xlsx_reads_a_formula_with_no_cached_value_as_the_value_it_computes() {
         let (text, notes) = read_sheet(
-            br#"<worksheet><sheetData><row r="1"><c r="A1"><f>1+1</f></c></row></sheetData></worksheet>"#,
+            br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetData><row r="1"><c r="A1"><f>1+1</f></c></row></sheetData></worksheet>"#,
         );
         assert_eq!(text, "Sheet \"Data\":\n  A1: 2 (=1+1) (computed)");
         assert!(notes.is_empty(), "nothing was skipped: {notes:?}");
@@ -4237,7 +4737,7 @@ two</t></is></c><c r="C1" t="inlineStr"><is><t>cr&#13;&#10;lf</t></is></c><c r="
     #[test]
     fn xlsx_reads_a_stale_cache_as_the_computed_value_and_names_the_files() {
         let (text, notes) = read_sheet(
-            br#"<worksheet><sheetData><row r="1"><c r="A1"><f>1+1</f><v>3</v></c></row></sheetData></worksheet>"#,
+            br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetData><row r="1"><c r="A1"><f>1+1</f><v>3</v></c></row></sheetData></worksheet>"#,
         );
         assert_eq!(text, "Sheet \"Data\":\n  A1: 2 (=1+1) (the file states 3)");
         assert!(notes.is_empty(), "nothing was skipped: {notes:?}");
@@ -4248,7 +4748,7 @@ two</t></is></c><c r="C1" t="inlineStr"><is><t>cr&#13;&#10;lf</t></is></c><c r="
     #[test]
     fn xlsx_says_nothing_when_the_file_agrees_with_the_computation() {
         let (text, notes) = read_sheet(
-            br#"<worksheet><sheetData><row r="1"><c r="A1"><f>1+1</f><v>2</v></c></row></sheetData></worksheet>"#,
+            br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetData><row r="1"><c r="A1"><f>1+1</f><v>2</v></c></row></sheetData></worksheet>"#,
         );
         assert_eq!(text, "Sheet \"Data\":\n  A1: 2 (=1+1)");
         assert!(notes.is_empty(), "nothing was skipped: {notes:?}");
@@ -4259,7 +4759,7 @@ two</t></is></c><c r="C1" t="inlineStr"><is><t>cr&#13;&#10;lf</t></is></c><c r="
     #[test]
     fn xlsx_names_the_function_it_cannot_compute() {
         let (text, notes) = read_sheet(
-            br#"<worksheet><sheetData><row r="1"><c r="A1"><f>CONVERT(1,2,3)</f></c></row></sheetData></worksheet>"#,
+            br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetData><row r="1"><c r="A1"><f>CONVERT(1,2,3)</f></c></row></sheetData></worksheet>"#,
         );
         assert_eq!(
             text,
@@ -4273,7 +4773,7 @@ two</t></is></c><c r="C1" t="inlineStr"><is><t>cr&#13;&#10;lf</t></is></c><c r="
     #[test]
     fn xlsx_computes_a_sum_over_the_cells_it_names() {
         let (text, notes) = read_sheet(
-            br#"<worksheet><sheetData><row r="1"><c r="A1"><v>1</v></c><c r="B1"><v>2</v></c><c r="C1"><f>SUM(A1:B1)</f></c></row></sheetData></worksheet>"#,
+            br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetData><row r="1"><c r="A1"><v>1</v></c><c r="B1"><v>2</v></c><c r="C1"><f>SUM(A1:B1)</f></c></row></sheetData></worksheet>"#,
         );
         assert_eq!(
             text,
@@ -4287,7 +4787,7 @@ two</t></is></c><c r="C1" t="inlineStr"><is><t>cr&#13;&#10;lf</t></is></c><c r="
     #[test]
     fn xlsx_reads_a_shared_formulas_follower_as_its_translated_expression() {
         let (text, notes) = read_sheet(
-            br#"<worksheet><sheetData><row r="1"><c r="A1"><f t="shared" ref="A1:A2" si="0">B1*2</f></c><c r="B1"><v>2</v></c></row><row r="2"><c r="A2"><f t="shared" si="0"/></c><c r="B2"><v>5</v></c></row></sheetData></worksheet>"#,
+            br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetData><row r="1"><c r="A1"><f t="shared" ref="A1:A2" si="0">B1*2</f></c><c r="B1"><v>2</v></c></row><row r="2"><c r="A2"><f t="shared" si="0"/></c><c r="B2"><v>5</v></c></row></sheetData></worksheet>"#,
         );
         assert_eq!(
             text,
@@ -4302,7 +4802,7 @@ two</t></is></c><c r="C1" t="inlineStr"><is><t>cr&#13;&#10;lf</t></is></c><c r="
     #[test]
     fn xlsx_leaves_a_volatile_formula_uncomputed_with_no_moment_stated() {
         let (text, notes) = read_sheet(
-            br#"<worksheet><sheetData><row r="1"><c r="A1"><f>TODAY()</f></c><c r="B1"><f>TODAY()</f><v>45000</v></c></row></sheetData></worksheet>"#,
+            br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetData><row r="1"><c r="A1"><f>TODAY()</f></c><c r="B1"><f>TODAY()</f><v>45000</v></c></row></sheetData></worksheet>"#,
         );
         assert_eq!(
             text,
@@ -4319,7 +4819,7 @@ two</t></is></c><c r="C1" t="inlineStr"><is><t>cr&#13;&#10;lf</t></is></c><c r="
     #[test]
     fn xlsx_names_the_range_an_array_formula_spills_into() {
         let (text, notes) = read_sheet(
-            br#"<worksheet><sheetData><row r="1"><c r="A1"><f t="array" ref="A1:A2">SEQUENCE(2)</f></c></row></sheetData></worksheet>"#,
+            br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetData><row r="1"><c r="A1"><f t="array" ref="A1:A2">SEQUENCE(2)</f></c></row></sheetData></worksheet>"#,
         );
         assert_eq!(
             text,
@@ -4334,7 +4834,7 @@ two</t></is></c><c r="C1" t="inlineStr"><is><t>cr&#13;&#10;lf</t></is></c><c r="
     #[test]
     fn xlsx_marks_a_surplus_cell_na_beside_the_value_the_file_states() {
         let (text, notes) = read_sheet(
-            br#"<worksheet><sheetData><row r="1"><c r="A1"><v>1</v></c><c r="B1"><f t="array" ref="B1:B3">{1;2}</f></c></row><row r="3"><c r="B3"><v>7</v></c></row></sheetData></worksheet>"#,
+            br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetData><row r="1"><c r="A1"><v>1</v></c><c r="B1"><f t="array" ref="B1:B3">{1;2}</f></c></row><row r="3"><c r="B3"><v>7</v></c></row></sheetData></worksheet>"#,
         );
         assert_eq!(
             text,
@@ -4349,7 +4849,7 @@ two</t></is></c><c r="C1" t="inlineStr"><is><t>cr&#13;&#10;lf</t></is></c><c r="
     #[test]
     fn xlsx_marks_a_surplus_cell_of_an_uncomputed_array() {
         let (text, notes) = read_sheet(
-            br#"<worksheet><sheetData><row r="1"><c r="A1"><f t="array" ref="A1:A2">CONVERT(1,2,3)</f></c></row><row r="2"><c r="A2"><v>5</v></c></row></sheetData></worksheet>"#,
+            br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetData><row r="1"><c r="A1"><f t="array" ref="A1:A2">CONVERT(1,2,3)</f></c></row><row r="2"><c r="A2"><v>5</v></c></row></sheetData></worksheet>"#,
         );
         assert_eq!(
             text,
@@ -4365,7 +4865,7 @@ two</t></is></c><c r="C1" t="inlineStr"><is><t>cr&#13;&#10;lf</t></is></c><c r="
     #[test]
     fn xlsx_reads_an_escaped_character_as_the_character_it_states() {
         let (text, notes) = read_sheet(
-            br#"<worksheet><sheetData><row r="1"><c r="A1" t="str"><v>a_x0001_b</v></c><c r="B1" t="str"><v>_x005F_x0001_</v></c></row></sheetData></worksheet>"#,
+            br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetData><row r="1"><c r="A1" t="str"><v>a_x0001_b</v></c><c r="B1" t="str"><v>_x005F_x0001_</v></c></row></sheetData></worksheet>"#,
         );
         assert_eq!(text, "Sheet \"Data\":\n  A1: a\u{1}b\n  B1: _x0001_");
         assert!(notes.is_empty(), "nothing was skipped: {notes:?}");
@@ -4379,15 +4879,15 @@ two</t></is></c><c r="C1" t="inlineStr"><is><t>cr&#13;&#10;lf</t></is></c><c r="
         let bytes = zip_fixture(&[
             (
                 "xl/workbook.xml",
-                br#"<workbook><sheets><sheet name="Data_x000A_Sheet" r:id="rId1"/></sheets></workbook>"#,
+                br#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Data_x000A_Sheet" r:id="rId1"/></sheets></workbook>"#,
             ),
             (
                 "xl/_rels/workbook.xml.rels",
-                br#"<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>"#,
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>"#,
             ),
             (
                 "xl/worksheets/sheet1.xml",
-                br#"<worksheet><sheetData><row r="1"><c r="A1"><f>1+1</f><v>3</v></c></row></sheetData></worksheet>"#,
+                br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetData><row r="1"><c r="A1"><f>1+1</f><v>3</v></c></row></sheetData></worksheet>"#,
             ),
         ]);
         let dir = tempfile::tempdir().expect("tempdir");
@@ -4409,7 +4909,7 @@ two</t></is></c><c r="C1" t="inlineStr"><is><t>cr&#13;&#10;lf</t></is></c><c r="
     #[test]
     fn xlsx_repeats_a_legacy_arrays_one_answer_across_its_rectangle() {
         let (text, notes) = read_sheet(
-            br#"<worksheet><sheetData><row r="1"><c r="A1"><v>1</v></c><c r="B1"><f t="array" ref="B1:B2">A1*5</f></c></row><row r="2"><c r="B2"><f t="array" ref="B1:B2"/><v>0</v></c></row></sheetData></worksheet>"#,
+            br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetData><row r="1"><c r="A1"><v>1</v></c><c r="B1"><f t="array" ref="B1:B2">A1*5</f></c></row><row r="2"><c r="B2"><f t="array" ref="B1:B2"/><v>0</v></c></row></sheetData></worksheet>"#,
         );
         assert_eq!(
             text,
@@ -4424,7 +4924,7 @@ two</t></is></c><c r="C1" t="inlineStr"><is><t>cr&#13;&#10;lf</t></is></c><c r="
     #[test]
     fn xlsx_reads_each_cell_of_a_legacy_array_at_its_own_position() {
         let (text, notes) = read_sheet(
-            br#"<worksheet><sheetData><row r="1"><c r="A1"><v>0</v></c><c r="B1"><v>0</v></c></row><row r="2"><c r="A2"><v>0</v></c><c r="B2"><f t="array" ref="A1:B2">{1,2;3,4}</f></c></row></sheetData></worksheet>"#,
+            br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetData><row r="1"><c r="A1"><v>0</v></c><c r="B1"><v>0</v></c></row><row r="2"><c r="A2"><v>0</v></c><c r="B2"><f t="array" ref="A1:B2">{1,2;3,4}</f></c></row></sheetData></worksheet>"#,
         );
         assert_eq!(
             text,
@@ -4440,7 +4940,7 @@ two</t></is></c><c r="C1" t="inlineStr"><is><t>cr&#13;&#10;lf</t></is></c><c r="
     #[test]
     fn xlsx_reads_an_array_declaration_with_no_formula_as_the_value_it_holds() {
         let (text, notes) = read_sheet(
-            br#"<worksheet><sheetData><row r="1"><c r="B1"><f t="array" ref="B1:B2"/><v>2</v></c></row></sheetData></worksheet>"#,
+            br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetData><row r="1"><c r="B1"><f t="array" ref="B1:B2"/><v>2</v></c></row></sheetData></worksheet>"#,
         );
         assert_eq!(text, "Sheet \"Data\":\n  B1: 2");
         assert!(notes.is_empty(), "nothing was skipped: {notes:?}");
@@ -4451,7 +4951,7 @@ two</t></is></c><c r="C1" t="inlineStr"><is><t>cr&#13;&#10;lf</t></is></c><c r="
     #[test]
     fn xlsx_marks_a_computation_that_produces_nothing() {
         let (text, notes) = read_sheet(
-            br#"<worksheet><sheetData><row r="1"><c r="A1"><f>""</f></c></row></sheetData></worksheet>"#,
+            br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetData><row r="1"><c r="A1"><f>""</f></c></row></sheetData></worksheet>"#,
         );
         assert_eq!(text, "Sheet \"Data\":\n  A1: =\"\" (computed: nothing)");
         assert!(notes.is_empty(), "nothing was skipped: {notes:?}");
@@ -4461,7 +4961,7 @@ two</t></is></c><c r="C1" t="inlineStr"><is><t>cr&#13;&#10;lf</t></is></c><c r="
     #[test]
     fn xlsx_shows_a_computed_error_as_its_literal() {
         let (text, notes) = read_sheet(
-            br#"<worksheet><sheetData><row r="1"><c r="A1"><f>1/0</f></c></row></sheetData></worksheet>"#,
+            br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetData><row r="1"><c r="A1"><f>1/0</f></c></row></sheetData></worksheet>"#,
         );
         assert_eq!(text, "Sheet \"Data\":\n  A1: #DIV/0! (=1/0) (computed)");
         assert!(notes.is_empty(), "nothing was skipped: {notes:?}");
@@ -4472,7 +4972,7 @@ two</t></is></c><c r="C1" t="inlineStr"><is><t>cr&#13;&#10;lf</t></is></c><c r="
     #[test]
     fn xlsx_says_once_that_a_derived_seed_was_used() {
         let (text, notes) = read_sheet(
-            br#"<worksheet><sheetData><row r="1"><c r="A1"><f>RAND()</f></c><c r="B1"><f>RAND()</f></c></row></sheetData></worksheet>"#,
+            br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetData><row r="1"><c r="A1"><f>RAND()</f></c><c r="B1"><f>RAND()</f></c></row></sheetData></worksheet>"#,
         );
         assert!(
             text.starts_with("Sheet \"Data\":\n  A1: 0.") && text.contains(" (=RAND()) (computed)"),

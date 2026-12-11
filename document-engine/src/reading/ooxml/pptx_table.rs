@@ -20,13 +20,16 @@
 //! the grid it sits in, so a crafted span cannot loop.
 //!
 //! The module reads XML bytes alone: it resolves no relationships, does not know which part it was
-//! given, and does not depend on the writing half. A part that is not valid UTF-8 is read as the
-//! bytes it states, losing only the chunks that cannot be decoded rather than the whole part.
+//! given, and does not depend on the writing half. A name is recognised by the namespace the part
+//! binds and its local name together ([`crate::names`]), so a foreign `a:tc` is not a cell. A part
+//! that is not valid UTF-8 is read as the bytes it states, losing only the chunks that cannot be
+//! decoded rather than the whole part.
 
 use quick_xml::Reader;
 use quick_xml::events::Event;
 
 use super::TextRuns;
+use crate::names::Scopes;
 use crate::support::attr;
 
 /// Where one cell's `a:txBody` sits in the part: `start` is the `<` of its start tag, `end` is one
@@ -93,6 +96,10 @@ type BodyOpen = (Option<CellAddress>, usize);
 /// Every `a:tbl` the part holds, in document order. A table nested in a cell is a table of its own,
 /// listed after the table holding it; the outer cell's paragraphs stop at the nested table.
 #[must_use]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one arm per table element, in a single streaming pass whose offsets must stay together"
+)]
 pub(crate) fn tables(xml: &[u8]) -> Vec<Table> {
     let columns_max = crate::vocabulary::vocabulary()
         .engine
@@ -105,62 +112,81 @@ pub(crate) fn tables(xml: &[u8]) -> Vec<Table> {
     let mut cells: Vec<CellAddress> = Vec::new();
     let mut bodies: Vec<BodyOpen> = Vec::new();
     let mut runs = TextRuns::default();
+    let mut scopes = Scopes::new();
     loop {
         let before = usize::try_from(reader.buffer_position()).unwrap_or(usize::MAX);
         let Ok(event) = reader.read_event_into(&mut buffer) else {
             break;
         };
         let after = usize::try_from(reader.buffer_position()).unwrap_or(usize::MAX);
-        if super::slide_equation(&mut reader, &event, &mut runs) {
+        // The scopes open before the name is resolved: a table's own declarations apply to its own
+        // name as well as to everything below it, which is what `Scopes::note` does. A part whose
+        // scope cannot be resolved stops the walk here; the slide walk that owns the part names it.
+        let Ok(closes) = scopes.note(&event) else {
+            break;
+        };
+        if super::slide_equation(&mut reader, &event, &mut runs, &scopes) {
+            scopes.close();
             continue;
         }
-        let ended = runs.note(&event);
+        let ended = runs.note(&event, &scopes);
         match event {
-            Event::Start(event) => match event.local_name().as_ref() {
-                b"tbl" => {
+            Event::Start(event) => match (
+                scopes.namespace(event.name().as_ref()),
+                event.local_name().as_ref(),
+            ) {
+                (Some("a"), b"tbl") => {
                     out.push(None);
                     open.push((out.len() - 1, Open::default()));
                 }
-                b"tr" => {
+                (Some("a"), b"tr") => {
                     if let Some((_, open)) = open.last_mut() {
                         open.rows.push(Vec::new());
                     }
                 }
-                b"tc" => {
-                    if let Some(owner) = push_cell(&mut open, &event) {
+                (Some("a"), b"tc") => {
+                    if let Some(owner) = push_cell(&mut open, &scopes, &event) {
                         cells.push(owner);
                     }
                 }
-                b"txBody" => bodies.push((cells.last().copied(), tag_start(xml, before, after))),
+                (Some("a"), b"txBody") => {
+                    bodies.push((cells.last().copied(), tag_start(xml, before, after)));
+                }
                 _ => {}
             },
-            Event::Empty(event) => match event.local_name().as_ref() {
-                b"tbl" => out.push(Some(Table {
+            Event::Empty(event) => match (
+                scopes.namespace(event.name().as_ref()),
+                event.local_name().as_ref(),
+            ) {
+                (Some("a"), b"tbl") => out.push(Some(Table {
                     cells: Vec::new(),
                     rows: 0,
                     columns: 0,
                     stated_columns: 0,
                 })),
-                b"tr" => {
+                (Some("a"), b"tr") => {
                     if let Some((_, open)) = open.last_mut() {
                         open.rows.push(Vec::new());
                     }
                 }
-                b"tc" => {
-                    push_cell(&mut open, &event);
+                (Some("a"), b"tc") => {
+                    push_cell(&mut open, &scopes, &event);
                 }
                 _ => {}
             },
-            Event::End(event) => match event.local_name().as_ref() {
-                b"tbl" => {
+            Event::End(event) => match (
+                scopes.namespace(event.name().as_ref()),
+                event.local_name().as_ref(),
+            ) {
+                (Some("a"), b"tbl") => {
                     if let Some((index, open)) = open.pop() {
                         out[index] = Some(open.finish(columns_max));
                     }
                 }
-                b"tc" => {
+                (Some("a"), b"tc") => {
                     cells.pop();
                 }
-                b"txBody" => {
+                (Some("a"), b"txBody") => {
                     if let Some((owner, start)) = bodies.pop()
                         && let Some(cell) = owner.and_then(|owner| cell_mut(&mut open, owner))
                     {
@@ -175,6 +201,9 @@ pub(crate) fn tables(xml: &[u8]) -> Vec<Table> {
             },
             Event::Eof => break,
             _ => {}
+        }
+        if closes {
+            scopes.close();
         }
         if ended {
             let owner = bodies.last().and_then(|(owner, _)| *owner);
@@ -202,6 +231,7 @@ pub(crate) fn tables(xml: &[u8]) -> Vec<Table> {
 /// stack, which is the index [`cell_mut`] reads it back through.
 fn push_cell(
     open: &mut [(usize, Open)],
+    scopes: &Scopes,
     event: &quick_xml::events::BytesStart<'_>,
 ) -> Option<CellAddress> {
     let stack = open.len().checked_sub(1)?;
@@ -211,8 +241,8 @@ fn push_cell(
     }
     let row = open.rows.len() - 1;
     open.rows[row].push(RawCell {
-        grid_span: count(event, b"gridSpan"),
-        row_span: count(event, b"rowSpan"),
+        grid_span: count(scopes, event, "gridSpan"),
+        row_span: count(scopes, event, "rowSpan"),
         lines: Vec::new(),
         body: None,
     });
@@ -220,8 +250,8 @@ fn push_cell(
 }
 
 /// A merge count: an attribute's number, at least one, and one when it is absent or not a number.
-fn count(event: &quick_xml::events::BytesStart<'_>, name: &[u8]) -> usize {
-    attr(event, name)
+fn count(scopes: &Scopes, event: &quick_xml::events::BytesStart<'_>, name: &str) -> usize {
+    attr(scopes, event, name)
         .and_then(|value| value.trim().parse::<usize>().ok())
         .unwrap_or(1)
         .max(1)
@@ -325,7 +355,7 @@ mod tests {
     /// One slide part holding one `a:tbl` whose `a:tblGrid` and `a:tr` rows are the given text.
     fn slide(grid: &str, rows: &str) -> String {
         format!(
-            "<p:sld><p:cSld><p:spTree><p:graphicFrame><a:graphic><a:graphicData><a:tbl>\
+            "<p:sld xmlns:p=\"http://schemas.openxmlformats.org/presentationml/2006/main\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" xmlns:a14=\"http://schemas.microsoft.com/office/drawing/2010/main\" xmlns:m=\"http://schemas.openxmlformats.org/officeDocument/2006/math\"><p:cSld><p:spTree><p:graphicFrame><a:graphic><a:graphicData><a:tbl xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\">\
              <a:tblGrid>{grid}</a:tblGrid>{rows}</a:tbl></a:graphicData></a:graphic>\
              </p:graphicFrame></p:spTree></p:cSld></p:sld>"
         )
@@ -448,13 +478,13 @@ mod tests {
         // which is the address the writer reads back through the open-table stack.
         let table = |text: &str| {
             format!(
-                "<p:graphicFrame><a:graphic><a:graphicData><a:tbl><a:tblGrid><a:gridCol/>\
+                "<p:graphicFrame><a:graphic><a:graphicData><a:tbl xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\"><a:tblGrid><a:gridCol/>\
                  </a:tblGrid><a:tr>{}</a:tr></a:tbl></a:graphicData></a:graphic></p:graphicFrame>",
                 cell("", text)
             )
         };
         let xml = format!(
-            "<p:sld><p:cSld><p:spTree>{}{}</p:spTree></p:cSld></p:sld>",
+            "<p:sld xmlns:p=\"http://schemas.openxmlformats.org/presentationml/2006/main\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" xmlns:a14=\"http://schemas.microsoft.com/office/drawing/2010/main\" xmlns:m=\"http://schemas.openxmlformats.org/officeDocument/2006/math\"><p:cSld><p:spTree>{}{}</p:spTree></p:cSld></p:sld>",
             table("First"),
             table("Second")
         );

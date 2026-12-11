@@ -599,7 +599,6 @@ const FORMAT_NAMES: &[(&str, &[(&str, &str)])] = &[
     (
         "src/reading/ooxml/docx.rs",
         &[
-            ("author", "the `w:author` attribute a comment carries"),
             (
                 "footnote",
                 "a Word package part (`word/footnotes.xml`) and the word the note label prints through `docx_peripheral_parts`",
@@ -2890,8 +2889,8 @@ fn every_bound_the_crate_enforces_is_read_from_the_vocabulary() {
 #[test]
 fn no_half_enforces_a_bound_the_map_does_not_name_it_for() {
     // The other direction: a half whose own sources read `section.entry` is an enforcer of it, and
-    // the map must say so. A shared helper outside the three halves (the crate's `support` and
-    // `vocabulary` modules) reads for whoever calls it, so it is not one.
+    // the map must say so. `support` counts as every half's (see `half_sources`), so a bound read
+    // only there is one all three halves apply; `vocabulary` itself reads nothing.
     let enforced = &vocabulary().enforced;
     let mut findings = Vec::new();
     for (half, source) in half_sources() {
@@ -2916,6 +2915,123 @@ fn no_half_enforces_a_bound_the_map_does_not_name_it_for() {
 /// so `enforced`'s claim about who applies it is checked in both directions like a bound's.
 const BOUND_SECTIONS: [&str; 5] = ["reading", "reading_order", "limits", "engine", "render"];
 
+#[test]
+fn every_namespace_the_vocabulary_states_is_stated_once() {
+    // The table is the one home of what a name means, so an entry with no URI names nothing, and a
+    // name or a URI stated twice leaves the engine's answer for that name undecided. Several
+    // namespaces share the default declaration's empty prefix, which is why the engine addresses
+    // them by name: the prefix says how a name is spelled, the name says which namespace it is.
+    let namespaces = &vocabulary().namespaces;
+    let mut names: BTreeSet<&str> = BTreeSet::new();
+    let mut uris: BTreeMap<&str, &str> = BTreeMap::new();
+    let mut counted = 0_usize;
+    for namespace in namespaces.iter() {
+        assert!(
+            !namespace.uris.is_empty(),
+            "the namespace `{}` states no URI",
+            namespace.name
+        );
+        assert!(
+            names.insert(namespace.name.as_str()),
+            "the namespace `{}` is stated twice",
+            namespace.name
+        );
+        for uri in &namespace.uris {
+            counted += 1;
+            if let Some(other) = uris.insert(uri.as_str(), namespace.name.as_str()) {
+                panic!("`{uri}` means both `{other}` and `{}`", namespace.name);
+            }
+        }
+    }
+    assert!(counted > 0, "the vocabulary states at least one namespace");
+}
+
+#[test]
+fn a_namespace_the_strict_schema_respells_states_both_spellings() {
+    // The strict variant keeps the vocabulary and changes the namespace URIs, so an entry that has a
+    // strict spelling states the transitional one first and the strict one second — the order
+    // `Namespaces::uri` is read by index through. The strict URI is the transitional one under the
+    // schema's own host, with the edition segment dropped, which is the only thing that tells the two
+    // apart: a table whose second URI was anything else would be asked for a spelling it does not
+    // have.
+    for namespace in vocabulary().namespaces.iter() {
+        match namespace.uris.as_slice() {
+            [transitional] => assert!(
+                !transitional.contains("purl.oclc.org"),
+                "`{}` states only the strict spelling, so the transitional one is missing",
+                namespace.name
+            ),
+            [transitional, strict] => assert_eq!(
+                *strict,
+                strict_spelling(transitional),
+                "`{}` states a strict spelling that is not the strict schema's",
+                namespace.name
+            ),
+            uris => panic!(
+                "`{}` states {} URIs; a namespace has a transitional spelling and at most a strict one",
+                namespace.name,
+                uris.len()
+            ),
+        }
+    }
+}
+
+/// The strict schema's spelling of a transitional namespace URI: the same path under its own host,
+/// with the edition segment the strict schema does not carry.
+fn strict_spelling(transitional: &str) -> String {
+    let path = transitional
+        .strip_prefix("http://schemas.openxmlformats.org/")
+        .expect("a transitional namespace URI");
+    let (vocabulary, rest) = path.split_once("/2006/").expect("an edition segment");
+    format!("http://purl.oclc.org/ooxml/{vocabulary}/{rest}")
+}
+
+#[test]
+fn a_namespace_constant_in_the_writing_half_is_read_from_the_vocabulary() {
+    // The other half of `every_bound_the_crate_enforces_is_read_from_the_vocabulary`: a URI the
+    // table states is read through `namespaces.uri`, so a literal that spells it is a second home
+    // of it, whatever shape the literal has — a constant, an attribute value, a whole part's text.
+    // An occurrence the literal extends into a longer URI is a relationship type rather than the
+    // namespace, and a namespace the table does not state (a cover page's, a drawing's own element
+    // URI) is the writing half's own knowledge and may stand beside the code that writes it.
+    let stated: BTreeSet<&str> = vocabulary()
+        .namespaces
+        .iter()
+        .flat_map(|namespace| namespace.uris.iter().map(String::as_str))
+        .collect();
+    let mut findings = Vec::new();
+    let mut literals = 0_usize;
+    for path in common::rust_files(&root().join("src").join("writing")) {
+        let text = std::fs::read_to_string(&path).expect("a source");
+        let (_, found) = lex(&text[..test_module_start(&text)]);
+        literals += found.len();
+        for literal in &found {
+            for uri in &stated {
+                for (at, _) in literal.value.match_indices(uri) {
+                    let before = literal.value[..at].chars().next_back();
+                    let after = literal.value[at + uri.len()..].chars().next();
+                    if before.is_some_and(uri_continues) || after.is_some_and(uri_continues) {
+                        continue;
+                    }
+                    findings.push(format!(
+                        "{}:{} spells `{uri}`, which the vocabulary states",
+                        path.display(),
+                        literal.line
+                    ));
+                }
+            }
+        }
+    }
+    assert!(literals > 0, "the scan reads the writing half's literals");
+    assert!(findings.is_empty(), "{}", findings.join("\n"));
+}
+
+/// Whether `c` would extend the URI it sits beside rather than end it. A relationship type extends
+/// a namespace's URI with a path segment, so only an occurrence nothing extends is the namespace.
+fn uri_continues(c: char) -> bool {
+    c.is_ascii_alphanumeric() || "-._~:/?#[]@!$&'()*+,;=%".contains(c)
+}
+
 /// One bound section's entry names.
 fn entries(section: &str) -> Vec<String> {
     document_engine::vocabulary::json()[section]
@@ -2935,14 +3051,24 @@ fn half_sources() -> Vec<(Producer, String)> {
         // run it — so its sources count as each half's own, and a formula bound's `enforced`
         // entry naming all three is checked against the module that reads it. The number-format
         // module is shared the same way, by the two halves that show a cell's number: the reading
-        // that prints it and the rendering that draws it.
-        (Producer::Reading, &["reading", "formula", "numfmt"][..]),
-        (Producer::Writing, &["writing", "formula"][..]),
+        // that prints it and the rendering that draws it. `support` and `names` are every half's: a
+        // helper there reads a bound for whoever calls it, so a bound read only there is one all
+        // three halves apply — `engine.part_fault_chars_max` is read by the one helper that states a
+        // malformed part's fault, and every half prints that sentence, and
+        // `limits.xml_element_depth_max` is read by the one scope every half's walk holds.
+        (
+            Producer::Reading,
+            &["reading", "formula", "numfmt", "support", "names"][..],
+        ),
+        (
+            Producer::Writing,
+            &["writing", "formula", "support", "names"][..],
+        ),
         // The rendering half draws with the font layer, and the layer states the bounds a face is
         // parsed under, so its sources are the rendering half's own.
         (
             Producer::Rendering,
-            &["render", "font", "formula", "numfmt"][..],
+            &["render", "font", "formula", "numfmt", "support", "names"][..],
         ),
     ] {
         let mut own: Vec<PathBuf> = sources()

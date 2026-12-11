@@ -25,7 +25,7 @@ use serde_json::Value;
 use super::super::image::{PX_TO_EMU, Pixels, image_size, read_image};
 use super::super::js_round;
 use super::super::opc::{
-    DRAWING_NS, IMAGE_REL_TYPE, REL_NS, add_relationship, next_media_part, relationship_map,
+    IMAGE_REL_TYPE, add_relationship, drawing_ns, next_media_part, rel_ns, relationship_map,
     remove_override, with_namespace, with_override, with_relationship_namespace,
     without_relationship,
 };
@@ -35,8 +35,8 @@ use super::xml;
 use super::{
     CHART_PART, DRAWING_CONTENT_TYPE, DRAWING_REL_TYPE, DRAWINGS_DIRECTORY, MEDIA_DIRECTORY, RANGE,
     SheetList, WORKBOOK, WORKBOOK_RELS, WORKSHEET_CONTENT_TYPE, WORKSHEET_REL_TYPE, WorkbookSheet,
-    XDR_NS, check_sheet_name, grid_rect, insert_worksheet_child, js_number, merge_rect, quoted,
-    rect_label, rects_overlap, same_rect, sheet_edit, sheet_merges, sheet_part, stringified,
+    check_sheet_name, grid_rect, insert_worksheet_child, js_number, merge_rect, quoted, rect_label,
+    rects_overlap, same_rect, sheet_edit, sheet_merges, sheet_part, stringified, xdr_ns,
 };
 use crate::operation::Failure;
 use crate::support::{
@@ -58,7 +58,12 @@ static DRAWING_CLOSE: LazyLock<Regex> = LazyLock::new(|| {
 
 /// The worksheet part a sheet this edit adds is written with: a created workbook's sheet holds only
 /// `<sheetData>`, and this is the same shape.
-const NEW_WORKSHEET: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData/></worksheet>";
+fn new_worksheet() -> String {
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><worksheet xmlns=\"{}\"><sheetData/></worksheet>",
+        super::create::main_ns()
+    )
+}
 
 /// `merge_cells`: the range normalized to its top-left corner and written as one `<mergeCell>` at
 /// the end of the sheet's own block, or as a block of its own at the element's `CT_Worksheet` place.
@@ -74,7 +79,7 @@ pub(super) fn merge_cells(editor: &mut Editor, edit: &Value) -> Result<(), Failu
     let name = sheet.name;
     sheet_edit(editor, &sheet.part, |sheet_text, _| {
         let marks = &vocabulary().marks;
-        let merges = sheet_merges(sheet_text)?;
+        let merges = sheet_merges(sheet_text);
         if let Some(overlap) = merges
             .merges
             .iter()
@@ -153,7 +158,7 @@ pub(super) fn unmerge_cells(editor: &mut Editor, edit: &Value) -> Result<(), Fai
     let name = sheet.name;
     sheet_edit(editor, &sheet.part, |sheet_text, _| {
         let marks = &vocabulary().marks;
-        let merges = sheet_merges(sheet_text)?;
+        let merges = sheet_merges(sheet_text);
         let target = merges
             .merges
             .iter()
@@ -234,7 +239,7 @@ pub(super) fn add_sheet(editor: &mut Editor, edit: &Value) -> Result<(), Failure
         .unwrap_or(0)
         .saturating_add(1);
     let part = format!("xl/worksheets/sheet{number}.xml");
-    editor.add(&part, NEW_WORKSHEET.to_string())?;
+    editor.add(&part, new_worksheet())?;
     editor.part_edit(CONTENT_TYPES, |types| {
         with_override(types, &part, WORKSHEET_CONTENT_TYPE)
     })?;
@@ -816,7 +821,10 @@ pub(super) fn add_image(editor: &mut Editor, edit: &Value) -> Result<(), Failure
         editor.add(
             &drawing_part,
             format!(
-                "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><xdr:wsDr xmlns:xdr=\"{XDR_NS}\" xmlns:a=\"{DRAWING_NS}\" xmlns:r=\"{REL_NS}\">{anchor}</xdr:wsDr>"
+                "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><xdr:wsDr xmlns:xdr=\"{}\" xmlns:a=\"{}\" xmlns:r=\"{}\">{anchor}</xdr:wsDr>",
+                xdr_ns(),
+                drawing_ns(),
+                rel_ns()
             ),
         )?;
         return Ok(());
@@ -825,7 +833,7 @@ pub(super) fn add_image(editor: &mut Editor, edit: &Value) -> Result<(), Failure
         &with_relationship_namespace(&existing, "xdr:wsDr"),
         "xdr:wsDr",
         "a",
-        DRAWING_NS,
+        drawing_ns(),
     );
     let Some(close) = DRAWING_CLOSE.find(&namespaced) else {
         return Err(Failure::usage(

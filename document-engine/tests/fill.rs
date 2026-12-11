@@ -1247,9 +1247,10 @@ fn a_paired_header_reference_is_dropped_with_its_close_tag() {
 }
 
 #[test]
-fn an_unclosed_header_reference_leaves_the_page_setup_beside_it_alone() {
-    // A reference the sample never closes is malformed, and only the reference is dropped: the page
-    // size and margins the section states beside it stay in every copy.
+fn an_unclosed_header_reference_is_refused_by_its_part_and_fault() {
+    // A reference the sample never closes is malformed XML, and an operation on a body that is not
+    // well-formed refuses by naming the part and the fault rather than writing a repaired file the
+    // caller did not ask for.
     let directory = scratch();
     let template = sample(
         directory.path(),
@@ -1262,23 +1263,9 @@ fn an_unclosed_header_reference_leaves_the_page_setup_beside_it_alone() {
         "docx",
         json!({ "items": [1, 2, 3] }),
     );
-    let filled = produced(&outcome);
-    let body = part(&filled, "word/document.xml");
-    assert_eq!(
-        body.matches("w:pgSz").count(),
-        3,
-        "one page size per copy: {body}"
-    );
-    assert_eq!(
-        body.matches("w:pgMar").count(),
-        3,
-        "one set of margins per copy: {body}"
-    );
-    assert_eq!(
-        body.matches("<w:headerReference").count(),
-        2,
-        "the first copy's reference and the trailing section's: {body}"
-    );
+    let reason = refusal(&outcome);
+    assert!(reason.contains("word/document.xml"), "{reason}");
+    assert!(reason.contains("not readable XML"), "{reason}");
 }
 
 #[test]

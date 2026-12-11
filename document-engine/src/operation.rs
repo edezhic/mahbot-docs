@@ -128,10 +128,7 @@ impl Outcome {
     #[must_use]
     pub fn failed(class: impl Into<String>, reason: impl Into<String>) -> Self {
         Self {
-            failure: Some(Failure {
-                class: class.into(),
-                reason: reason.into(),
-            }),
+            failure: Some(Failure::new(class, reason)),
             ..Self::default()
         }
     }
@@ -143,11 +140,23 @@ pub struct Failure {
     /// `usage` when the caller can fix the request, `internal` when the engine could not complete
     /// a request it accepted.
     pub class: String,
-    /// The engine's reason, verbatim.
+    /// The engine's reason, as one printable line. A refusal names values the document supplies — a
+    /// part, a namespace, a name it spells — and XML lets an attribute value hold a line break and a
+    /// terminal escape, so the sentence is folded where the failure is built and no document can
+    /// write a line of its own into it.
     pub reason: String,
 }
 
 impl Failure {
+    /// A failure in `class`, its reason folded so that no document can write a line of its own into
+    /// the sentence: every failure the engine prints is built here.
+    fn new(class: impl Into<String>, reason: impl Into<String>) -> Self {
+        Self {
+            class: class.into(),
+            reason: crate::support::sentence_value(reason.into()),
+        }
+    }
+
     /// Whether the caller can fix what went wrong.
     #[must_use]
     pub fn is_usage(&self) -> bool {
@@ -156,18 +165,12 @@ impl Failure {
 
     /// A failure the caller can fix: the request names something the engine cannot accept.
     pub(crate) fn usage(reason: impl Into<String>) -> Self {
-        Self {
-            class: USAGE.to_string(),
-            reason: reason.into(),
-        }
+        Self::new(USAGE, reason)
     }
 
     /// A failure the engine could not complete after accepting the request.
     pub(crate) fn internal(reason: impl Into<String>) -> Self {
-        Self {
-            class: INTERNAL.to_string(),
-            reason: reason.into(),
-        }
+        Self::new(INTERNAL, reason)
     }
 
     /// A defect inside the engine: a state its own request surface should have made unreachable, an

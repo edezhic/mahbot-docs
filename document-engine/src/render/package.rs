@@ -23,6 +23,7 @@ use std::rc::Rc;
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
 
+use crate::names::Scopes;
 use crate::reading::ooxml::{PackageMedia, is_chart_part, is_numbered_part, package_media};
 use crate::support::{part_directory, rels_part_for, resolve_part};
 use crate::unshown::UnshownKind;
@@ -96,9 +97,10 @@ pub(crate) struct Package<'a> {
     folders: RefCell<BTreeMap<String, Rc<Folders>>>,
     /// The bytes of the picture parts this render has read, against its picture budget.
     pictures: Cell<u64>,
-    /// The first part refused for reaching one of its own bounds, and which: a part that is not
-    /// read is named rather than passed off as absent.
-    refused: RefCell<Option<(String, super::PartBound)>>,
+    /// Every part refused for reaching one of its own bounds, with which, in the order the render
+    /// reached them: a part that is not read is named rather than passed off as absent, and each one
+    /// is named — the reading half names each, so the page does too.
+    refused: RefCell<Vec<(String, super::PartBound)>>,
 }
 
 impl<'a> Package<'a> {
@@ -113,7 +115,7 @@ impl<'a> Package<'a> {
             targets: RefCell::new(BTreeMap::new()),
             folders: RefCell::new(BTreeMap::new()),
             pictures: Cell::new(0),
-            refused: RefCell::new(None),
+            refused: RefCell::new(Vec::new()),
         }
     }
 
@@ -129,22 +131,27 @@ impl<'a> Package<'a> {
 
     /// One part read as its element tree, or `None` when the package holds no such part, its bytes
     /// are not readable XML, or it holds more elements than the element bound. An auxiliary part that
-    /// does not read is treated as absent: the body is what decides whether the package is a document
-    /// at all. A part that nests past the depth bound is read down to it, and the bound is noted so
-    /// the arm names the content it left out.
+    /// does not read is absent to the arm — the body is what decides whether the package is a document
+    /// at all — and what stopped it is noted: a part that nests past the depth bound is read down to
+    /// it, and the arm names the content it left out; a part that is not readable XML is noted with
+    /// the fault the reader found, so the arm names the part and what is wrong with it; a part cut
+    /// short answers what it reached, and the cut is named with the part.
     pub(crate) fn tree(&self, name: &str) -> Option<Node> {
         let bytes = self.part(name)?;
         match tree(bytes) {
             Ok((node, clipped)) => {
-                if clipped {
+                if clipped.depth {
                     self.reach(name, super::PartBound::Depth);
+                }
+                if clipped.cut {
+                    self.reach(name, super::PartBound::CutShort);
                 }
                 Some(node)
             }
             Err(error) => {
                 let bound = match error {
                     TreeError::TooMany => super::PartBound::Elements,
-                    TreeError::Unreadable => return None,
+                    TreeError::Unreadable(reason) => super::PartBound::Malformed(reason),
                 };
                 self.reach(name, bound);
                 None
@@ -152,27 +159,56 @@ impl<'a> Package<'a> {
         }
     }
 
-    /// Note that `name` reached `bound`, unless an earlier part already did: one line names the first
-    /// part a render could not read whole, not the last.
-    fn reach(&self, name: &str, bound: super::PartBound) {
+    /// Note that `name` reached `bound`, once: a part reached twice is one line, and every part
+    /// reached is named rather than only the first.
+    pub(super) fn reach(&self, name: &str, bound: super::PartBound) {
         let mut refused = self.refused.borrow_mut();
-        if refused.is_none() {
-            *refused = Some((name.to_string(), bound));
+        if !refused.iter().any(|(held, _)| held == name) {
+            refused.push((name.to_string(), bound));
         }
     }
 
-    /// The first part this render refused for reaching one of its bounds, and which.
+    /// The first part this render refused for reaching one of its bounds, and which: the part whose
+    /// absence decides whether the package is a document at all. A part cut short is not one the
+    /// package could not open — its own content is read, and what it left out is named beside the
+    /// pages — so it never answers that question.
     pub(crate) fn refused(&self) -> Option<(String, super::PartBound)> {
-        self.refused.borrow().clone()
+        self.refused
+            .borrow()
+            .iter()
+            .find(|(_, bound)| !matches!(bound, super::PartBound::CutShort))
+            .cloned()
+    }
+
+    /// The line naming every part this render refused, each part once: what an arm states in its
+    /// unshown report, so all three families name the same losses the same way.
+    pub(crate) fn refused_lines(&self) -> Vec<String> {
+        self.refused
+            .borrow()
+            .iter()
+            .map(|(part, bound)| bound.line(part))
+            .collect()
     }
 
     /// The bound the part named `name` was refused for, when it was that part.
     pub(crate) fn refused_for(&self, name: &str) -> Option<super::PartBound> {
         self.refused
             .borrow()
-            .as_ref()
-            .filter(|(part, _)| part == name)
-            .map(|(_, bound)| *bound)
+            .iter()
+            .find(|(part, _)| part == name)
+            .map(|(_, bound)| bound.clone())
+    }
+
+    /// Note that `name` is not readable XML, with the fault the reader found.
+    pub(crate) fn malformed(&self, name: &str, reason: String) {
+        self.reach(name, super::PartBound::Malformed(reason));
+    }
+
+    /// Note that `name` reached the bound the scope fault its walk stopped on states: a part nested
+    /// past the depth bound is named as one too deep, and one whose declaration could not be decoded
+    /// as malformed.
+    pub(crate) fn faulted(&self, name: &str, fault: &crate::names::Fault) {
+        self.reach(name, super::PartBound::of(fault));
     }
 
     /// One part as the picture it is, or `None` when the part is absent, its name's extension is not
@@ -204,15 +240,17 @@ impl<'a> Package<'a> {
     }
 
     /// The relationships a part's own list states, by id, parsed once per part. A part stating none
-    /// answers an empty list, so every lookup by id falls back to the part's conventional name. The
-    /// map is ordered by id, so a pass that walks it draws the same pictures in the same order every
-    /// run.
+    /// answers an empty list, so every lookup by id falls back to the part's conventional name — and a
+    /// list cut short answers the entries it reached, so a part it named before the cut is still found,
+    /// with the cut named beside the pages as the reading of the same bytes names it. The map is
+    /// ordered by id, so a pass that walks it draws the same pictures in the same order every run.
     pub(crate) fn relationships(&self, part: &str) -> Rc<BTreeMap<String, Relationship>> {
         if let Some(cached) = self.relationships.borrow().get(part) {
             return Rc::clone(cached);
         }
         let mut relationships = BTreeMap::new();
-        if let Some(root) = self.tree(&rels_part_for(part)) {
+        let rels_part = rels_part_for(part);
+        if let Some(root) = self.tree(&rels_part) {
             let base = part_directory(part);
             for relationship in root.children_named("Relationship") {
                 let (Some(id), Some(target)) = (
@@ -294,18 +332,21 @@ pub(crate) fn is_object_part(kind: &str) -> bool {
     kind.ends_with("/oleObject") || kind.ends_with("/package")
 }
 
-/// The element a package states an embedded object by, and where its own part and its preview stand.
+/// The elements a package states an embedded object by, and where its own part and its preview stand.
 pub(crate) struct Objects<'a> {
-    /// The elements a package states an object by: the one frame each stands for. The census reads
-    /// the same elements the arm classifies its frames by, so a preview written in any of them is
-    /// the object's.
-    pub(crate) owners: &'a [&'a [u8]],
-    /// The element that names the object's own part, and the attribute it names it by. The owner
-    /// itself is read too, when it is written as a paired element, for a family that states it
-    /// there; a self-closing owner holds no preview and so records nothing.
-    pub(crate) object: (&'a [u8], &'a [u8]),
-    /// The elements that name the object's preview, and the attribute each names it by.
-    pub(crate) preview: &'a [(&'a [u8], &'a [u8])],
+    /// The elements a package states an object by, each as the namespace the engine calls it and its
+    /// local name: the one frame each stands for. The census reads the same elements the arm
+    /// classifies its frames by, so a preview written in any of them is the object's — and an element
+    /// of that local name in another namespace, in no namespace or under a prefix the part never
+    /// binds is not one of them, exactly as the arm reads it.
+    pub(crate) owners: &'a [(&'a str, &'a str)],
+    /// The element that names the object's own part — its namespace and local name — and the
+    /// conventional name of the attribute it names it by. The owner itself is read too, when it is
+    /// written as a paired element, for a family that states it there; a self-closing owner holds no
+    /// preview and so records nothing.
+    pub(crate) object: (&'a str, &'a str, &'a str),
+    /// The elements that name the object's preview, each with the attribute it names it by.
+    pub(crate) preview: &'a [(&'a str, &'a str, &'a str)],
 }
 
 /// The part each object a package embeds stands for, from the document's own statement: for every
@@ -328,31 +369,36 @@ pub(crate) fn object_previews(
 ) -> BTreeSet<String> {
     /// The part one element names through `attribute`, resolved by the part's own relationship list.
     fn named(
+        scopes: &Scopes,
         element: &BytesStart<'_>,
-        attribute: &[u8],
+        attribute: &str,
         targets: &BTreeMap<String, String>,
     ) -> Option<String> {
-        let id = crate::support::attr(element, attribute)?;
+        let id = crate::support::attr(scopes, element, attribute)?;
         targets.get(&id).cloned()
     }
 
     /// Note what one element inside an object states: the object's own part, or its preview.
     fn read(
+        scopes: &Scopes,
         element: &BytesStart<'_>,
         objects: &Objects<'_>,
         targets: &BTreeMap<String, String>,
         own: &mut Option<String>,
         preview: &mut Option<String>,
     ) {
-        if element.local_name().as_ref() == objects.object.0 {
-            *own = named(element, objects.object.1, targets);
+        let name = element.name();
+        let name = name.as_ref();
+        let (namespace, local, attribute) = objects.object;
+        if scopes.element_is(name, namespace, local) {
+            *own = named(scopes, element, attribute, targets);
         }
-        if let Some((_, attribute)) = objects
+        if let Some((_, _, attribute)) = objects
             .preview
             .iter()
-            .find(|(holder, _)| element.local_name().as_ref() == *holder)
+            .find(|(namespace, local, _)| scopes.element_is(name, namespace, local))
         {
-            *preview = named(element, attribute, targets);
+            *preview = named(scopes, element, attribute, targets);
         }
     }
 
@@ -380,28 +426,38 @@ pub(crate) fn object_previews(
         // from the moment it is entered, so a nested owner never carries one into another: one frame
         // holds one preview, and it is recorded when that frame closes.
         let mut depth = 0_usize;
+        let mut scopes = Scopes::new();
         let mut open: Vec<(usize, Option<String>, Option<String>)> = Vec::new();
-        loop {
-            match reader.read_event_into(&mut buffer) {
-                Ok(Event::Start(event)) => {
+        while let Ok(event) = reader.read_event_into(&mut buffer) {
+            // The part's own declarations are in scope before a name is resolved, so a preview
+            // attribute is read in the namespace the part binds it to. A part whose scope cannot be
+            // resolved stops the census here, named rather than counted as one holding nothing.
+            let closes = match scopes.note(&event) {
+                Ok(closes) => closes,
+                Err(fault) => {
+                    package.faulted(name, &fault);
+                    break;
+                }
+            };
+            match &event {
+                Event::Start(event) => {
                     depth += 1;
-                    if objects
-                        .owners
-                        .iter()
-                        .any(|owner| event.local_name().as_ref() == *owner)
-                    {
+                    if objects.owners.iter().any(|(namespace, local)| {
+                        scopes.element_is(event.name().as_ref(), namespace, local)
+                    }) {
                         open.push((depth, None, None));
                     }
                     if let Some((_, own, preview)) = open.last_mut() {
-                        read(&event, objects, &targets, own, preview);
+                        read(&scopes, event, objects, &targets, own, preview);
                     }
                 }
-                Ok(Event::Empty(event)) => {
+                Event::Empty(event) => {
                     if let Some((_, own, preview)) = open.last_mut() {
-                        read(&event, objects, &targets, own, preview);
+                        read(&scopes, event, objects, &targets, own, preview);
                     }
                 }
-                Ok(Event::End(_)) => {
+                Event::Eof => break,
+                Event::End(_) => {
                     if open.last().is_some_and(|(start, ..)| *start == depth)
                         && let Some((_, own, preview)) = open.pop()
                         && let (Some(part), Some(preview)) = (own, preview)
@@ -411,8 +467,10 @@ pub(crate) fn object_previews(
                     }
                     depth = depth.saturating_sub(1);
                 }
-                Ok(Event::Eof) | Err(_) => break,
-                Ok(_) => {}
+                _ => {}
+            }
+            if closes {
+                scopes.close();
             }
             buffer.clear();
         }

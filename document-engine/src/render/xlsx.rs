@@ -77,7 +77,9 @@
 //!   and the answer's notes say so: a page with no printable area draws nothing of the sheet.
 //!
 //! The bounds it enforces are the vocabulary's: the pages one call may produce, the largest page a
-//! document may state, and the things one page may hold ([`Page::push`]).
+//! document may state, and the things one page may hold ([`Page::push`]). A name is recognised by
+//! the namespace the part binds and its local name together ([`crate::names`]), so a foreign
+//! element in a sheet, a style or a drawing is carried rather than drawn.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -89,9 +91,13 @@ use super::package::{Package, Relationship};
 use crate::font::order::{self, Direction};
 use crate::font::set::{Faces, Named, Run};
 use crate::formula;
+use crate::names::Scopes;
 use crate::operation::Failure;
 use crate::reading::ooxml::{SHARED_STRINGS_PART, WORKBOOK_PART, is_true};
-use crate::support::{attr, column_index, folded_lines, mark, one_line, unescaped_x_string};
+use crate::support::{
+    attr, column_index, fault_text, folded_lines, mark, rel_id, sentence_value, unescaped_x_string,
+    xml_cut_short,
+};
 use crate::unshown::UnshownKind;
 use crate::vocabulary::vocabulary;
 
@@ -209,8 +215,11 @@ struct SheetRef {
     hidden: Option<String>,
 }
 
-/// The workbook part, or `None` when it carries no workbook element at all.
-fn book(xml: &[u8]) -> Option<Book> {
+/// The workbook part, or `None` when the package holds no such part, its bytes are not readable
+/// XML (recorded on `package` with the fault the reader found), or it carries no workbook element
+/// at all.
+fn book(package: &Package<'_>) -> Option<Book> {
+    let xml = package.part(WORKBOOK_PART)?;
     let mut book = Book {
         sheets: Vec::new(),
         date1904: false,
@@ -219,38 +228,78 @@ fn book(xml: &[u8]) -> Option<Book> {
     let mut seen = false;
     let mut reader = Reader::from_reader(xml);
     let mut buffer = Vec::new();
+    let mut scopes = Scopes::new();
     loop {
-        match reader.read_event_into(&mut buffer) {
-            Ok(Event::Start(event) | Event::Empty(event)) => match event.local_name().as_ref() {
+        let event = match reader.read_event_into(&mut buffer) {
+            Ok(event) => event,
+            Err(error) => {
+                // A part cut inside a tag is a cut, not a malformed part: the sheets read before it
+                // stand, and the cut is named with the part.
+                if xml_cut_short(&error) {
+                    package.reach(WORKBOOK_PART, super::PartBound::CutShort);
+                    break;
+                }
+                package.malformed(WORKBOOK_PART, fault_text(&error));
+                return None;
+            }
+        };
+        let closes = match scopes.note(&event) {
+            Ok(closes) => closes,
+            Err(fault) => {
+                // The part reached a bound: the walk stops there, and the part is named with the
+                // bound it reached rather than passed off as a workbook that states no more sheets.
+                package.faulted(WORKBOOK_PART, &fault);
+                break;
+            }
+        };
+        if let Event::Start(event) | Event::Empty(event) = &event
+            && stated(&scopes, event.name().as_ref(), "spreadsheetml")
+        {
+            match event.local_name().as_ref() {
                 b"workbook" => seen = true,
                 b"sheet" => {
-                    if let Some(name) = attr(&event, b"name") {
+                    if let Some(name) = attr(&scopes, event, "name") {
                         // The whole list is kept rather than the first `pages_max`: the truncation
                         // mark counts the sheets the render did not draw — naming the first few —
                         // and how many there are is only knowable by the walk of the part itself.
                         book.sheets.push(SheetRef {
                             name: unescaped_x_string(&name).into_owned(),
-                            id: attr(&event, b"id").unwrap_or_default(),
-                            hidden: attr(&event, b"state"),
+                            id: rel_id(&scopes, event).unwrap_or_default(),
+                            hidden: attr(&scopes, event, "state"),
                         });
                     }
                 }
                 b"workbookPr" => {
-                    book.date1904 = attr(&event, b"date1904").as_deref().is_some_and(is_true);
+                    book.date1904 = attr(&scopes, event, "date1904")
+                        .as_deref()
+                        .is_some_and(is_true);
                 }
                 b"definedName" => {
-                    book.titles |= attr(&event, b"name").is_some_and(|name| {
+                    book.titles |= attr(&scopes, event, "name").is_some_and(|name| {
                         unescaped_x_string(&name).eq_ignore_ascii_case("_xlnm.Print_Titles")
                     });
                 }
                 _ => {}
-            },
-            Ok(Event::Eof) | Err(_) => break,
-            Ok(_) => {}
+            }
+        }
+        if closes {
+            scopes.close();
+        }
+        if matches!(event, Event::Eof) {
+            if scopes.still_open() {
+                package.reach(WORKBOOK_PART, super::PartBound::CutShort);
+            }
+            break;
         }
         buffer.clear();
     }
     seen.then_some(book)
+}
+
+/// Whether an element is in the namespace the engine calls `namespace`, by the rule
+/// [`crate::names`] states.
+fn stated(scopes: &Scopes, name: &[u8], namespace: &str) -> bool {
+    scopes.namespace(name) == Some(namespace)
 }
 
 /// The part one sheet's cells stand in: the one its relationship names, or the name a producer lays
@@ -268,21 +317,37 @@ fn sheet_part(
 
 /// The strings the `t="s"` cells index into, in the order the table holds them: a phonetic run is
 /// a reading of the cell drawn above it, not part of its text, so it is left out.
-fn shared_strings(xml: &[u8]) -> Vec<String> {
+///
+/// # Errors
+///
+/// The part is not readable XML, with the fault the reader found — the caller names the part. A part
+/// cut short after its `<sst>` element is a cut rather than a malformed part: the walk ends there,
+/// answers the strings it read and says it stopped, so the caller names the cut with the part. One
+/// cut before that element states no string and answers whole: it is drawn as a part holding no
+/// table, which is what it states.
+fn shared_strings(xml: &[u8]) -> Result<(Vec<String>, bool), super::PartBound> {
     let mut strings = Vec::new();
     let mut current = String::new();
     let mut phonetic = 0usize;
     let mut in_text = false;
     let mut reader = Reader::from_reader(xml);
     let mut buffer = Vec::new();
+    let mut scopes = Scopes::new();
     loop {
         match reader.read_event_into(&mut buffer) {
-            Ok(Event::Start(event)) => match event.local_name().as_ref() {
-                b"si" => current.clear(),
-                b"rPh" => phonetic += 1,
-                b"t" => in_text = true,
-                _ => {}
-            },
+            Ok(Event::Start(event)) => {
+                if let Err(fault) = scopes.open(&event) {
+                    return Err(super::PartBound::of(&fault));
+                }
+                if stated(&scopes, event.name().as_ref(), "spreadsheetml") {
+                    match event.local_name().as_ref() {
+                        b"si" => current.clear(),
+                        b"rPh" => phonetic += 1,
+                        b"t" => in_text = true,
+                        _ => {}
+                    }
+                }
+            }
             Ok(Event::Text(event)) if in_text && phonetic == 0 => {
                 if let Ok(chunk) = event.xml10_content() {
                     current.push_str(&chunk);
@@ -291,23 +356,42 @@ fn shared_strings(xml: &[u8]) -> Vec<String> {
             Ok(Event::GeneralRef(event)) if in_text && phonetic == 0 => {
                 append_entity(&mut current, &event);
             }
-            Ok(Event::End(event)) => match event.local_name().as_ref() {
-                b"t" => in_text = false,
-                b"rPh" => phonetic = phonetic.saturating_sub(1),
-                b"si" => strings.push(std::mem::take(&mut current)),
-                _ => {}
-            },
+            Ok(Event::End(event)) => {
+                if stated(&scopes, event.name().as_ref(), "spreadsheetml") {
+                    match event.local_name().as_ref() {
+                        b"t" => in_text = false,
+                        b"rPh" => phonetic = phonetic.saturating_sub(1),
+                        b"si" => strings.push(std::mem::take(&mut current)),
+                        _ => {}
+                    }
+                }
+                scopes.close();
+            }
             // A self-closed `<si/>` is still a string: it must hold its index rather than shift
             // every later one.
-            Ok(Event::Empty(event)) if event.local_name().as_ref() == b"si" => {
-                strings.push(std::mem::take(&mut current));
+            Ok(Event::Empty(event)) => {
+                if let Err(fault) = scopes.open(&event) {
+                    return Err(super::PartBound::of(&fault));
+                }
+                if stated(&scopes, event.name().as_ref(), "spreadsheetml")
+                    && event.local_name().as_ref() == b"si"
+                {
+                    strings.push(std::mem::take(&mut current));
+                }
+                scopes.close();
             }
-            Ok(Event::Eof) | Err(_) => break,
+            Ok(Event::Eof) => break,
+            Err(error) => {
+                if xml_cut_short(&error) {
+                    break;
+                }
+                return Err(super::PartBound::Malformed(fault_text(&error)));
+            }
             Ok(_) => {}
         }
         buffer.clear();
     }
-    strings
+    Ok((strings, scopes.still_open()))
 }
 
 // ── the styles ────────────────────────────────────────────────────────────────────────────────
@@ -416,11 +500,22 @@ struct StyleWalk {
     side: Option<Side>,
     side_stated: bool,
     colour: Option<Colour>,
+    /// The prefixes in scope, so an element is read by the namespace the part binds and its local
+    /// name together.
+    scopes: Scopes,
 }
 
 impl StyleWalk {
     /// The styles part read from its bytes.
-    fn read(xml: &[u8]) -> Styles {
+    ///
+    /// # Errors
+    ///
+    /// The part is not readable XML, with the fault the reader found — the caller names the part. A
+    /// part cut short after its `<styleSheet>` element is a cut: the walk ends there, answers the
+    /// formats it read and says it stopped, so the caller names the cut with the part. One cut before
+    /// that element states no format and answers whole: the page is drawn with the defaults, as for a
+    /// part stating no format.
+    fn read(xml: &[u8]) -> Result<(Styles, bool), super::PartBound> {
         let mut walk = Self {
             styles: Styles::default(),
             block: None,
@@ -430,32 +525,57 @@ impl StyleWalk {
             side: None,
             side_stated: false,
             colour: None,
+            scopes: Scopes::new(),
         };
         let mut reader = Reader::from_reader(xml);
         let mut buffer = Vec::new();
         loop {
             match reader.read_event_into(&mut buffer) {
-                Ok(Event::Start(event)) => walk.start(&event, false),
-                Ok(Event::Empty(event)) => walk.start(&event, true),
-                Ok(Event::End(event)) => walk.end(&event),
-                Ok(Event::Eof) | Err(_) => break,
+                Ok(Event::Start(event)) => {
+                    if let Err(fault) = walk.scopes.open(&event) {
+                        return Err(super::PartBound::of(&fault));
+                    }
+                    walk.start(&event, false);
+                }
+                Ok(Event::Empty(event)) => {
+                    if let Err(fault) = walk.scopes.open(&event) {
+                        return Err(super::PartBound::of(&fault));
+                    }
+                    walk.start(&event, true);
+                    walk.scopes.close();
+                }
+                Ok(Event::End(event)) => {
+                    walk.end(&event);
+                    walk.scopes.close();
+                }
+                Ok(Event::Eof) => break,
+                Err(error) => {
+                    if xml_cut_short(&error) {
+                        break;
+                    }
+                    return Err(super::PartBound::Malformed(fault_text(&error)));
+                }
                 Ok(_) => {}
             }
             buffer.clear();
         }
-        walk.styles
+        Ok((walk.styles, walk.scopes.still_open()))
     }
 
     /// One element opening. `empty` says whether it closes at once.
     fn start(&mut self, event: &BytesStart<'_>, empty: bool) {
+        if !stated(&self.scopes, event.name().as_ref(), "spreadsheetml") {
+            return;
+        }
         match event.local_name().as_ref() {
             b"fonts" => self.block = Some(Block::Fonts),
             b"borders" => self.block = Some(Block::Borders),
             b"cellXfs" => self.block = Some(Block::Formats),
             b"numFmt" => {
                 if let (Some(id), Some(code)) = (
-                    attr(event, b"numFmtId").and_then(|id| id.trim().parse::<u32>().ok()),
-                    attr(event, b"formatCode"),
+                    attr(&self.scopes, event, "numFmtId")
+                        .and_then(|id| id.trim().parse::<u32>().ok()),
+                    attr(&self.scopes, event, "formatCode"),
                 ) {
                     self.styles
                         .num_fmts
@@ -472,23 +592,27 @@ impl StyleWalk {
                 // A stated size is held to the largest page the vocabulary allows, as a stated row
                 // height and column width are, so no size reaches the content stream that a page
                 // cannot hold.
-                if let Some(size) = attr(event, b"val").and_then(|val| parsed(&val)) {
+                if let Some(size) = attr(&self.scopes, event, "val").and_then(|val| parsed(&val)) {
                     self.face.size_pt = size.clamp(0.0, vocabulary().render.page_pt_max);
                 }
             }
             b"name" if self.block == Some(Block::Fonts) => {
-                if let Some(name) = attr(event, b"val") {
+                if let Some(name) = attr(&self.scopes, event, "val") {
                     self.face.name = unescaped_x_string(&name).into_owned();
                 }
             }
             b"b" if self.block == Some(Block::Fonts) => {
-                self.face.bold = attr(event, b"val").as_deref().is_none_or(is_true);
+                self.face.bold = attr(&self.scopes, event, "val")
+                    .as_deref()
+                    .is_none_or(is_true);
             }
             b"i" if self.block == Some(Block::Fonts) => {
-                self.face.italic = attr(event, b"val").as_deref().is_none_or(is_true);
+                self.face.italic = attr(&self.scopes, event, "val")
+                    .as_deref()
+                    .is_none_or(is_true);
             }
             b"color" if self.block == Some(Block::Fonts) => {
-                if let Some(colour) = colour(attr(event, b"rgb").as_deref()) {
+                if let Some(colour) = colour(attr(&self.scopes, event, "rgb").as_deref()) {
                     self.face.colour = colour;
                 }
             }
@@ -503,13 +627,15 @@ impl StyleWalk {
             b"top" if self.block == Some(Block::Borders) => self.open_side(event, Side::Top),
             b"bottom" if self.block == Some(Block::Borders) => self.open_side(event, Side::Bottom),
             b"color" if self.block == Some(Block::Borders) => {
-                self.colour = colour(attr(event, b"rgb").as_deref());
+                self.colour = colour(attr(&self.scopes, event, "rgb").as_deref());
             }
             b"xf" if self.block == Some(Block::Formats) => {
                 self.format = Format {
-                    num_fmt: number_attr(event, b"numFmtId"),
-                    font: usize::try_from(number_attr(event, b"fontId")).unwrap_or_default(),
-                    border: usize::try_from(number_attr(event, b"borderId")).unwrap_or_default(),
+                    num_fmt: number_attr(&self.scopes, event, "numFmtId"),
+                    font: usize::try_from(number_attr(&self.scopes, event, "fontId"))
+                        .unwrap_or_default(),
+                    border: usize::try_from(number_attr(&self.scopes, event, "borderId"))
+                        .unwrap_or_default(),
                     horizontal: None,
                     right_to_left: None,
                 };
@@ -518,14 +644,17 @@ impl StyleWalk {
                 }
             }
             b"alignment" if self.block == Some(Block::Formats) => {
-                self.format.horizontal = attr(event, b"horizontal").as_deref().and_then(alignment);
+                self.format.horizontal = attr(&self.scopes, event, "horizontal")
+                    .as_deref()
+                    .and_then(alignment);
                 // The reading order a cell states: 1 is left to right and 2 right to left, and any
                 // other value — or none — leaves the direction to the text's own first character.
-                self.format.right_to_left = match attr(event, b"readingOrder").as_deref() {
-                    Some("1") => Some(false),
-                    Some("2") => Some(true),
-                    _ => None,
-                };
+                self.format.right_to_left =
+                    match attr(&self.scopes, event, "readingOrder").as_deref() {
+                        Some("1") => Some(false),
+                        Some("2") => Some(true),
+                        _ => None,
+                    };
             }
             _ => {}
         }
@@ -534,12 +663,15 @@ impl StyleWalk {
     /// One border side opening: its style decides whether the side is drawn at all.
     fn open_side(&mut self, event: &BytesStart<'_>, side: Side) {
         self.side = Some(side);
-        self.side_stated = attr(event, b"style").is_some_and(|style| draws(&style));
+        self.side_stated = attr(&self.scopes, event, "style").is_some_and(|style| draws(&style));
         self.colour = None;
     }
 
     /// One element closing.
     fn end(&mut self, event: &BytesEnd<'_>) {
+        if !stated(&self.scopes, event.name().as_ref(), "spreadsheetml") {
+            return;
+        }
         match event.local_name().as_ref() {
             b"fonts" | b"borders" | b"cellXfs" => self.block = None,
             b"font" if self.block == Some(Block::Fonts) => {
@@ -566,8 +698,8 @@ impl StyleWalk {
 }
 
 /// One numeric attribute as the index it states.
-fn number_attr(event: &BytesStart<'_>, name: &[u8]) -> u32 {
-    attr(event, name)
+fn number_attr(scopes: &Scopes, event: &BytesStart<'_>, name: &str) -> u32 {
+    attr(scopes, event, name)
         .and_then(|value| value.trim().parse().ok())
         .unwrap_or_default()
 }
@@ -877,8 +1009,10 @@ struct Pending {
     formula: bool,
 }
 
-/// The sheet's part read into the shape this arm lays out, or `None` when the part carries no
-/// worksheet element at all.
+/// The sheet's part read into the shape this arm lays out, or `None` when the package holds no such
+/// part or it carries no worksheet element at all. A part whose bytes are not readable XML is
+/// recorded on `package` with the fault the reader found; a part cut inside a tag is a cut rather
+/// than a malformed part, and the rows read before it stand.
 #[expect(
     clippy::too_many_arguments,
     clippy::too_many_lines,
@@ -922,13 +1056,22 @@ fn worksheet(
 
     let mut reader = Reader::from_reader(xml);
     let mut buffer = Vec::new();
+    let mut scopes = Scopes::new();
     loop {
         match reader.read_event_into(&mut buffer) {
             Ok(Event::Start(event)) => {
-                settings.read(&event);
+                if let Err(fault) = scopes.open(&event) {
+                    package.faulted(target, &fault);
+                    break;
+                }
+                if !stated(&scopes, event.name().as_ref(), "spreadsheetml") {
+                    buffer.clear();
+                    continue;
+                }
+                settings.read(&event, &scopes);
                 match event.local_name().as_ref() {
                     name if name == ROW => {
-                        let (number, span) = row_span(&event, row);
+                        let (number, span) = row_span(&scopes, &event, row);
                         row = number;
                         next_column = 0;
                         data = true;
@@ -938,12 +1081,12 @@ fn worksheet(
                     b"sheetData" => data = true,
                     b"cols" if !data => in_columns = true,
                     b"col" if in_columns && !data => {
-                        if let Some(span) = column_span(&event) {
+                        if let Some(span) = column_span(&scopes, &event) {
                             columns.push(span);
                         }
                     }
                     b"c" => {
-                        let column = attr(&event, b"r")
+                        let column = attr(&scopes, &event, "r")
                             .as_deref()
                             .and_then(column_index)
                             .unwrap_or(next_column)
@@ -951,8 +1094,9 @@ fn worksheet(
                         next_column = column + 1;
                         cell = Some(Pending {
                             column,
-                            style: usize::try_from(number_attr(&event, b"s")).unwrap_or_default(),
-                            kind: kind_of(attr(&event, b"t").as_deref()),
+                            style: usize::try_from(number_attr(&scopes, &event, "s"))
+                                .unwrap_or_default(),
+                            kind: kind_of(attr(&scopes, &event, "t").as_deref()),
                             value: String::new(),
                             inline: String::new(),
                             formula: false,
@@ -969,45 +1113,56 @@ fn worksheet(
                     b"rPh" if in_inline => phonetic += 1,
                     b"mergeCells" => in_merges = true,
                     b"mergeCell" if in_merges => {
-                        if let Some(range) = attr(&event, b"ref").as_deref().and_then(merge_of) {
+                        if let Some(range) =
+                            attr(&scopes, &event, "ref").as_deref().and_then(merge_of)
+                        {
                             merges.push(range);
                         }
                     }
                     b"rowBreaks" => in_rows_break = true,
                     b"colBreaks" => in_columns_break = true,
-                    b"brk" if in_rows_break => row_breaks.extend(break_of(&event)),
-                    b"brk" if in_columns_break => col_breaks.extend(break_of(&event)),
+                    b"brk" if in_rows_break => row_breaks.extend(break_of(&scopes, &event)),
+                    b"brk" if in_columns_break => col_breaks.extend(break_of(&scopes, &event)),
                     _ => {}
                 }
             }
             Ok(Event::Empty(event)) => {
-                settings.read(&event);
-                match event.local_name().as_ref() {
-                    name if name == ROW => {
-                        let (number, span) = row_span(&event, row);
-                        row = number;
-                        rows.insert(row, span);
-                    }
-                    b"worksheet" => seen = true,
-                    b"f" => {
-                        if let Some(cell) = cell.as_mut() {
-                            cell.formula = true;
-                        }
-                    }
-                    b"col" if in_columns && !data => {
-                        if let Some(span) = column_span(&event) {
-                            columns.push(span);
-                        }
-                    }
-                    b"mergeCell" if in_merges => {
-                        if let Some(range) = attr(&event, b"ref").as_deref().and_then(merge_of) {
-                            merges.push(range);
-                        }
-                    }
-                    b"brk" if in_rows_break => row_breaks.extend(break_of(&event)),
-                    b"brk" if in_columns_break => col_breaks.extend(break_of(&event)),
-                    _ => {}
+                if let Err(fault) = scopes.open(&event) {
+                    package.faulted(target, &fault);
+                    break;
                 }
+                if stated(&scopes, event.name().as_ref(), "spreadsheetml") {
+                    settings.read(&event, &scopes);
+                    match event.local_name().as_ref() {
+                        name if name == ROW => {
+                            let (number, span) = row_span(&scopes, &event, row);
+                            row = number;
+                            rows.insert(row, span);
+                        }
+                        b"worksheet" => seen = true,
+                        b"f" => {
+                            if let Some(cell) = cell.as_mut() {
+                                cell.formula = true;
+                            }
+                        }
+                        b"col" if in_columns && !data => {
+                            if let Some(span) = column_span(&scopes, &event) {
+                                columns.push(span);
+                            }
+                        }
+                        b"mergeCell" if in_merges => {
+                            if let Some(range) =
+                                attr(&scopes, &event, "ref").as_deref().and_then(merge_of)
+                            {
+                                merges.push(range);
+                            }
+                        }
+                        b"brk" if in_rows_break => row_breaks.extend(break_of(&scopes, &event)),
+                        b"brk" if in_columns_break => col_breaks.extend(break_of(&scopes, &event)),
+                        _ => {}
+                    }
+                }
+                scopes.close();
             }
             Ok(Event::Text(event)) => {
                 if let Ok(chunk) = event.xml10_content() {
@@ -1030,74 +1185,100 @@ fn worksheet(
                     }
                 }
             }
-            Ok(Event::End(event)) => match event.local_name().as_ref() {
-                b"cols" => in_columns = false,
-                b"mergeCells" => in_merges = false,
-                b"rowBreaks" => in_rows_break = false,
-                b"colBreaks" => in_columns_break = false,
-                b"v" => in_value = false,
-                b"is" => in_inline = false,
-                b"t" => in_text = false,
-                b"rPh" => phonetic = phonetic.saturating_sub(1),
-                b"c" => {
-                    if let Some(pending) = cell.take() {
-                        // What the model holds for this cell, when it holds a formula or a spilled
-                        // array there: the value the engine computed, the value the file stores, or
-                        // neither. A cell the model holds as neither is drawn from the part's own
-                        // statement, which is what the reading draws it from too.
-                        let model = computed.and_then(|sheet| {
-                            let column = pending.column.saturating_add(1);
-                            let held = sheet.cell(column, row)?;
-                            (held.formula.is_some() || held.spill)
-                                .then(|| (held, sheet.spill(column, row)))
-                        });
-                        let mut shown: Option<(String, bool)> = None;
-                        if let Some((held, spill)) = model {
-                            if let Some(value) = &held.value {
-                                let value = formula::Spill::shown(spill, value).scalar();
-                                let text = format_value(value, pending.style, styles, date1904);
-                                // A value that shows as nothing — an empty cell, an empty string
-                                // — is a blank cell rather than a value not drawn.
-                                if !text.is_empty() {
-                                    shown = Some((text, value.number().is_some()));
-                                }
-                            } else if let Some(stated) = &held.stated {
-                                let stated = stated.scalar();
-                                let text = format_value(stated, pending.style, styles, date1904);
-                                if !text.is_empty() {
-                                    cached = cached.saturating_add(1);
-                                    shown = Some((text, stated.number().is_some()));
+            Ok(Event::End(event)) => {
+                if !stated(&scopes, event.name().as_ref(), "spreadsheetml") {
+                    scopes.close();
+                    buffer.clear();
+                    continue;
+                }
+                match event.local_name().as_ref() {
+                    b"cols" => in_columns = false,
+                    b"mergeCells" => in_merges = false,
+                    b"rowBreaks" => in_rows_break = false,
+                    b"colBreaks" => in_columns_break = false,
+                    b"v" => in_value = false,
+                    b"is" => in_inline = false,
+                    b"t" => in_text = false,
+                    b"rPh" => phonetic = phonetic.saturating_sub(1),
+                    b"c" => {
+                        if let Some(pending) = cell.take() {
+                            // What the model holds for this cell, when it holds a formula or a spilled
+                            // array there: the value the engine computed, the value the file stores, or
+                            // neither. A cell the model holds as neither is drawn from the part's own
+                            // statement, which is what the reading draws it from too.
+                            let model = computed.and_then(|sheet| {
+                                let column = pending.column.saturating_add(1);
+                                let held = sheet.cell(column, row)?;
+                                (held.formula.is_some() || held.spill)
+                                    .then(|| (held, sheet.spill(column, row)))
+                            });
+                            let mut shown: Option<(String, bool)> = None;
+                            if let Some((held, spill)) = model {
+                                if let Some(value) = &held.value {
+                                    let value = formula::Spill::shown(spill, value).scalar();
+                                    let text = format_value(value, pending.style, styles, date1904);
+                                    // A value that shows as nothing — an empty cell, an empty string
+                                    // — is a blank cell rather than a value not drawn.
+                                    if !text.is_empty() {
+                                        shown = Some((text, value.number().is_some()));
+                                    }
+                                } else if let Some(stated) = &held.stated {
+                                    let stated = stated.scalar();
+                                    let text =
+                                        format_value(stated, pending.style, styles, date1904);
+                                    if !text.is_empty() {
+                                        cached = cached.saturating_add(1);
+                                        shown = Some((text, stated.number().is_some()));
+                                    }
+                                } else {
+                                    // Neither the engine nor the file states a value for the cell: the
+                                    // page has nothing to draw and says so.
+                                    formulas = formulas.saturating_add(1);
                                 }
                             } else {
-                                // Neither the engine nor the file states a value for the cell: the
-                                // page has nothing to draw and says so.
-                                formulas = formulas.saturating_add(1);
+                                let text = pending_text(&pending, shared, styles, date1904);
+                                if pending.formula && pending.value.is_empty() {
+                                    formulas = formulas.saturating_add(1);
+                                }
+                                if !text.is_empty() {
+                                    shown = Some((text, pending.kind == Kind::Number));
+                                }
                             }
-                        } else {
-                            let text = pending_text(&pending, shared, styles, date1904);
-                            if pending.formula && pending.value.is_empty() {
-                                formulas = formulas.saturating_add(1);
+                            if let Some((text, numeric)) = shown {
+                                max_row = max_row.max(row);
+                                max_column = max_column.max(pending.column);
+                                cells.entry(row).or_default().push(Cell {
+                                    row,
+                                    column: pending.column,
+                                    numeric,
+                                    text,
+                                    style: pending.style,
+                                });
                             }
-                            if !text.is_empty() {
-                                shown = Some((text, pending.kind == Kind::Number));
-                            }
-                        }
-                        if let Some((text, numeric)) = shown {
-                            max_row = max_row.max(row);
-                            max_column = max_column.max(pending.column);
-                            cells.entry(row).or_default().push(Cell {
-                                row,
-                                column: pending.column,
-                                numeric,
-                                text,
-                                style: pending.style,
-                            });
                         }
                     }
+                    _ => {}
                 }
-                _ => {}
-            },
-            Ok(Event::Eof) | Err(_) => break,
+                scopes.close();
+            }
+            Ok(Event::Eof) => {
+                if scopes.still_open() {
+                    package.reach(target, super::PartBound::CutShort);
+                }
+                break;
+            }
+            Err(error) => {
+                // A part cut inside a tag is a cut, not a malformed part: the rows read before it
+                // stand, and the cut is named with the part.
+                if xml_cut_short(&error) {
+                    package.reach(target, super::PartBound::CutShort);
+                    break;
+                }
+                // The part is present but not readable XML: the fault the reader found is recorded,
+                // so the report names the part instead of the walk stopping in silence.
+                package.malformed(target, fault_text(&error));
+                break;
+            }
             Ok(_) => {}
         }
         buffer.clear();
@@ -1420,18 +1601,21 @@ impl Default for Settings {
 }
 
 impl Settings {
-    /// Read whichever of the page's own elements `event` is.
-    fn read(&mut self, event: &BytesStart<'_>) {
+    /// Read whichever of the page's own elements `event` is. A foreign element is not one of them.
+    fn read(&mut self, event: &BytesStart<'_>, scopes: &Scopes) {
+        if !stated(scopes, event.name().as_ref(), "spreadsheetml") {
+            return;
+        }
         match event.local_name().as_ref() {
             b"pageSetup" => {
-                if let Some(code) =
-                    attr(event, b"paperSize").and_then(|value| value.trim().parse::<u32>().ok())
+                if let Some(code) = attr(scopes, event, "paperSize")
+                    .and_then(|value| value.trim().parse::<u32>().ok())
                 {
                     self.paper = Some(code);
                 }
-                self.landscape = attr(event, b"orientation")
+                self.landscape = attr(scopes, event, "orientation")
                     .is_some_and(|value| value.eq_ignore_ascii_case("landscape"));
-                if let Some(percent) = attr(event, b"scale")
+                if let Some(percent) = attr(scopes, event, "scale")
                     .and_then(|value| parsed(&value))
                     .filter(|percent| *percent > 0.0)
                 {
@@ -1439,34 +1623,36 @@ impl Settings {
                     // the nearest one it could.
                     self.scale = percent.clamp(SCALE_PERCENT_MIN, SCALE_PERCENT_MAX) * PERCENT;
                 }
-                self.fit.0 = attr(event, b"fitToWidth")
+                self.fit.0 = attr(scopes, event, "fitToWidth")
                     .and_then(|value| value.trim().parse().ok())
                     .filter(|width| *width > 0);
-                self.fit.1 = attr(event, b"fitToHeight")
+                self.fit.1 = attr(scopes, event, "fitToHeight")
                     .and_then(|value| value.trim().parse().ok())
                     .filter(|height| *height > 0);
             }
             b"pageMargins" => {
                 self.margins = Margins {
-                    left: inches(event, b"left"),
-                    right: inches(event, b"right"),
-                    top: inches(event, b"top"),
-                    bottom: inches(event, b"bottom"),
+                    left: inches(scopes, event, "left"),
+                    right: inches(scopes, event, "right"),
+                    top: inches(scopes, event, "top"),
+                    bottom: inches(scopes, event, "bottom"),
                 };
             }
             b"printOptions" => {
-                self.gridlines = attr(event, b"gridLines").as_deref().is_some_and(is_true);
+                self.gridlines = attr(scopes, event, "gridLines")
+                    .as_deref()
+                    .is_some_and(is_true);
             }
             b"sheetFormatPr" => {
                 // The height is stated in points; the width in the characters a `<col>` range's own
                 // width is stated in, so it is read through that same conversion.
                 if let Some(height) =
-                    attr(event, b"defaultRowHeight").and_then(|value| parsed(&value))
+                    attr(scopes, event, "defaultRowHeight").and_then(|value| parsed(&value))
                 {
                     self.default_row_height = Some(height);
                 }
                 if let Some(width) =
-                    attr(event, b"defaultColWidth").and_then(|value| parsed(&value))
+                    attr(scopes, event, "defaultColWidth").and_then(|value| parsed(&value))
                 {
                     self.default_column_width = Some(column_width_pt(width));
                 }
@@ -1479,8 +1665,8 @@ impl Settings {
 /// One margin attribute as points: the sheet states it in inches. The product is held to the
 /// largest page a render draws, so an inch count that overflows on multiplication never becomes an
 /// infinity a column is placed at.
-fn inches(event: &BytesStart<'_>, name: &[u8]) -> Option<f64> {
-    attr(event, name)
+fn inches(scopes: &Scopes, event: &BytesStart<'_>, name: &str) -> Option<f64> {
+    attr(scopes, event, name)
         .and_then(|value| parsed(&value))
         .filter(|inches| *inches >= 0.0)
         .map(|inches| (inches * POINTS_PER_INCH).min(vocabulary().render.page_pt_max))
@@ -1488,8 +1674,8 @@ fn inches(event: &BytesStart<'_>, name: &[u8]) -> Option<f64> {
 
 /// One `<row>` element's number and what it states about its height. A number past the grid the
 /// part was written for is held at the grid's last row rather than trusted.
-fn row_span(event: &BytesStart<'_>, previous: u32) -> (u32, RowSpan) {
-    let number = attr(event, b"r")
+fn row_span(scopes: &Scopes, event: &BytesStart<'_>, previous: u32) -> (u32, RowSpan) {
+    let number = attr(scopes, event, "r")
         .and_then(|value| value.trim().parse().ok())
         .unwrap_or(previous.saturating_add(1))
         .clamp(1, crate::support::GRID_ROWS);
@@ -1498,31 +1684,33 @@ fn row_span(event: &BytesStart<'_>, previous: u32) -> (u32, RowSpan) {
         RowSpan {
             // A height the part states is drawn from, so a NaN or an infinity falls back to the
             // default rather than reaching the page.
-            height_pt: attr(event, b"ht").and_then(|value| parsed(&value)),
-            hidden: attr(event, b"hidden").as_deref().is_some_and(is_true),
+            height_pt: attr(scopes, event, "ht").and_then(|value| parsed(&value)),
+            hidden: attr(scopes, event, "hidden")
+                .as_deref()
+                .is_some_and(is_true),
         },
     )
 }
 
 /// The row or column a `<brk>` element breaks after.
-fn break_of(event: &BytesStart<'_>) -> Option<u32> {
-    attr(event, b"id")
+fn break_of(scopes: &Scopes, event: &BytesStart<'_>) -> Option<u32> {
+    attr(scopes, event, "id")
         .and_then(|id| id.trim().parse().ok())
         .map(|id: u32| id.min(crate::support::GRID_ROWS))
 }
 
 /// One `<col>` range as the width it gives its columns, in points. The range is stated in Excel's
 /// own one-based column numbers and held here as the zero-based index a cell's reference gives.
-fn column_span(event: &BytesStart<'_>) -> Option<ColumnSpan> {
+fn column_span(scopes: &Scopes, event: &BytesStart<'_>) -> Option<ColumnSpan> {
     // A range whose first column cannot be placed states nothing about any column the grid holds: a
     // `min` that is not a number, or one past the grid's last column, is no range at all.
-    let min = attr(event, b"min")
+    let min = attr(scopes, event, "min")
         .and_then(|value| value.trim().parse::<u32>().ok())?
         .checked_sub(1)
         .filter(|min| *min < crate::support::GRID_COLUMNS)?;
     Some(ColumnSpan {
         min,
-        max: attr(event, b"max")
+        max: attr(scopes, event, "max")
             .and_then(|value| value.trim().parse::<u32>().ok())
             .map_or(min, |max| {
                 max.saturating_sub(1)
@@ -1530,10 +1718,12 @@ fn column_span(event: &BytesStart<'_>) -> Option<ColumnSpan> {
             }),
         // A range that states no width — one that states only a style — leaves its columns on the
         // sheet's own default rather than collapsing them.
-        width_pt: attr(event, b"width")
+        width_pt: attr(scopes, event, "width")
             .and_then(|value| parsed(&value))
             .map(column_width_pt),
-        hidden: attr(event, b"hidden").as_deref().is_some_and(is_true),
+        hidden: attr(scopes, event, "hidden")
+            .as_deref()
+            .is_some_and(is_true),
     })
 }
 
@@ -1790,7 +1980,14 @@ fn sheet_frames(package: &Package<'_>, target: &str) -> Vec<Frame> {
             continue;
         };
         let drawing = package.targets(&relationship.target);
-        for anchor in anchors(xml) {
+        let (stated, fault) = anchors(xml);
+        // A drawing part that is present but not readable XML is named with its own name and the
+        // fault the reader found, and the anchors it did state are drawn: a part the reader stops in
+        // is still a part that stated something.
+        if let Some(bound) = fault {
+            package.reach(&relationship.target, bound);
+        }
+        for anchor in stated {
             let part = anchor
                 .embed
                 .as_deref()
@@ -1843,22 +2040,33 @@ fn object_frames(package: &Package<'_>, target: &str) -> BTreeMap<u32, String> {
     if let Some(xml) = package.part(target) {
         let mut reader = Reader::from_reader(xml);
         let mut buffer = Vec::new();
+        let mut scopes = Scopes::new();
         loop {
             match reader.read_event_into(&mut buffer) {
-                Ok(Event::Start(event) | Event::Empty(event))
-                    if event.local_name().as_ref() == b"oleObject" =>
-                {
-                    let shape =
-                        attr(&event, b"shapeId").and_then(|value| value.trim().parse::<u32>().ok());
-                    let part = attr(&event, b"id").map(|id| {
-                        relationships
-                            .get(&id)
-                            .map_or(id, |held| held.target.clone())
-                    });
-                    if let (Some(shape), Some(part)) = (shape, part) {
-                        objects.insert(shape, part);
+                Ok(Event::Start(event)) => {
+                    if let Err(fault) = scopes.open(&event) {
+                        package.faulted(target, &fault);
+                        break;
+                    }
+                    if stated(&scopes, event.name().as_ref(), "spreadsheetml")
+                        && event.local_name().as_ref() == b"oleObject"
+                    {
+                        object_frame(&scopes, &event, &relationships, &mut objects);
                     }
                 }
+                Ok(Event::Empty(event)) => {
+                    if let Err(fault) = scopes.open(&event) {
+                        package.faulted(target, &fault);
+                        break;
+                    }
+                    if stated(&scopes, event.name().as_ref(), "spreadsheetml")
+                        && event.local_name().as_ref() == b"oleObject"
+                    {
+                        object_frame(&scopes, &event, &relationships, &mut objects);
+                    }
+                    scopes.close();
+                }
+                Ok(Event::End(_)) => scopes.close(),
                 Ok(Event::Eof) | Err(_) => break,
                 Ok(_) => {}
             }
@@ -1866,6 +2074,24 @@ fn object_frames(package: &Package<'_>, target: &str) -> BTreeMap<u32, String> {
         }
     }
     objects
+}
+
+/// Note one `<oleObject>`: the `shapeId` it names and the part its relationship resolves to.
+fn object_frame(
+    scopes: &Scopes,
+    event: &BytesStart<'_>,
+    relationships: &BTreeMap<String, Relationship>,
+    objects: &mut BTreeMap<u32, String>,
+) {
+    let shape = attr(scopes, event, "shapeId").and_then(|value| value.trim().parse::<u32>().ok());
+    let part = rel_id(scopes, event).map(|id| {
+        relationships
+            .get(&id)
+            .map_or(id, |held| held.target.clone())
+    });
+    if let (Some(shape), Some(part)) = (shape, part) {
+        objects.insert(shape, part);
+    }
 }
 
 /// The pictures a sheet's frames place, and the frames this arm cannot draw, in the sheet's own cell
@@ -1985,8 +2211,10 @@ enum AnchorField {
     Height,
 }
 
-/// Every anchor a drawing part states.
-fn anchors(xml: &[u8]) -> Vec<Anchor> {
+/// Every anchor a drawing part states, and the fault that stopped the walk when it stopped on one:
+/// a part cut inside a tag is a cut rather than a malformed part, so it answers the anchors it read
+/// and no fault, exactly as a part that ends at an element boundary does.
+fn anchors(xml: &[u8]) -> (Vec<Anchor>, Option<super::PartBound>) {
     let mut anchors = Vec::new();
     let mut anchor: Option<Anchor> = None;
     let mut field: Option<AnchorField> = None;
@@ -1994,70 +2222,36 @@ fn anchors(xml: &[u8]) -> Vec<Anchor> {
     let mut in_to = false;
     let mut reader = Reader::from_reader(xml);
     let mut buffer = Vec::new();
+    let mut scopes = Scopes::new();
     loop {
         match reader.read_event_into(&mut buffer) {
-            Ok(Event::Start(event) | Event::Empty(event)) => match event.local_name().as_ref() {
-                b"twoCellAnchor" | b"oneCellAnchor" | b"absoluteAnchor" => {
-                    anchor = Some(Anchor::default());
+            Ok(Event::Start(event)) => {
+                if let Err(fault) = scopes.open(&event) {
+                    return (anchors, Some(super::PartBound::of(&fault)));
                 }
-                b"from" => in_from = true,
-                b"to" => in_to = true,
-                b"col" => field = Some(AnchorField::Column),
-                b"colOff" => field = Some(AnchorField::ColumnOff),
-                name if name == ROW => field = Some(AnchorField::Row),
-                b"rowOff" => field = Some(AnchorField::RowOff),
-                b"cx" => field = Some(AnchorField::Width),
-                b"cy" => field = Some(AnchorField::Height),
-                b"cNvPr" => {
-                    // The anchor's first shape id is the one a worksheet's `<oleObject>` names.
-                    if let Some(anchor) = anchor.as_mut()
-                        && anchor.shape_id.is_none()
-                        && let Some(id) = attr(&event, b"id")
-                    {
-                        anchor.shape_id = id.trim().parse().ok();
-                    }
+                anchor_element(
+                    &scopes,
+                    &event,
+                    &mut anchor,
+                    &mut field,
+                    &mut in_from,
+                    &mut in_to,
+                );
+            }
+            Ok(Event::Empty(event)) => {
+                if let Err(fault) = scopes.open(&event) {
+                    return (anchors, Some(super::PartBound::of(&fault)));
                 }
-                b"xfrm" => {
-                    if let (Some(anchor), Some(value)) = (anchor.as_mut(), attr(&event, b"rot"))
-                        && let Some(value) = parsed(&value)
-                    {
-                        anchor.rotation_deg = value / ROTATION_UNITS;
-                    }
-                }
-                b"blip" => {
-                    if let (Some(anchor), Some(embed)) = (anchor.as_mut(), attr(&event, b"embed")) {
-                        anchor.embed = Some(embed);
-                    }
-                }
-                b"chart" => {
-                    if let Some(anchor) = anchor.as_mut()
-                        && let Some(id) = attr(&event, b"id")
-                    {
-                        anchor.chart = Some(id);
-                    }
-                }
-                b"relIds" => {
-                    if let Some(anchor) = anchor.as_mut()
-                        && let Some(id) = attr(&event, b"dm")
-                    {
-                        anchor.diagram = Some(id);
-                    }
-                }
-                b"videoFile" | b"audioFile" => {
-                    if let Some(anchor) = anchor.as_mut() {
-                        anchor.links = true;
-                        if let Some(id) = attr(&event, b"link") {
-                            anchor.linked = Some(id);
-                        }
-                    }
-                }
-                b"graphicData" => {
-                    if let Some(anchor) = anchor.as_mut() {
-                        anchor.uri = attr(&event, b"uri");
-                    }
-                }
-                _ => {}
-            },
+                anchor_element(
+                    &scopes,
+                    &event,
+                    &mut anchor,
+                    &mut field,
+                    &mut in_from,
+                    &mut in_to,
+                );
+                scopes.close();
+            }
             Ok(Event::Text(event)) => {
                 if let (Some(anchor), Some(field)) = (anchor.as_mut(), field) {
                     let value: i64 = event
@@ -2068,24 +2262,119 @@ fn anchors(xml: &[u8]) -> Vec<Anchor> {
                     anchor.set(field, value, in_from, in_to);
                 }
             }
-            Ok(Event::End(event)) => match event.local_name().as_ref() {
-                b"from" => in_from = false,
-                b"to" => in_to = false,
-                b"col" | b"colOff" | b"rowOff" | b"cx" | b"cy" => field = None,
-                name if name == ROW => field = None,
-                b"twoCellAnchor" | b"oneCellAnchor" | b"absoluteAnchor" => {
-                    if let Some(anchor) = anchor.take() {
-                        anchors.push(anchor);
+            Ok(Event::End(event)) => {
+                let namespace = scopes.namespace(event.name().as_ref());
+                if namespace.is_some() {
+                    let in_ns = |expected: &str| namespace == Some(expected);
+                    match event.local_name().as_ref() {
+                        b"from" if in_ns("xdr") => in_from = false,
+                        b"to" if in_ns("xdr") => in_to = false,
+                        b"col" | b"colOff" | b"rowOff" | b"cx" | b"cy" if in_ns("xdr") => {
+                            field = None;
+                        }
+                        name if name == ROW && in_ns("xdr") => field = None,
+                        b"twoCellAnchor" | b"oneCellAnchor" | b"absoluteAnchor" if in_ns("xdr") => {
+                            if let Some(anchor) = anchor.take() {
+                                anchors.push(anchor);
+                            }
+                        }
+                        _ => {}
                     }
                 }
-                _ => {}
-            },
-            Ok(Event::Eof) | Err(_) => break,
+                scopes.close();
+            }
+            Ok(Event::Eof) => break,
+            Err(error) if xml_cut_short(&error) => break,
+            Err(error) => {
+                return (
+                    anchors,
+                    Some(super::PartBound::Malformed(fault_text(&error))),
+                );
+            }
             Ok(_) => {}
         }
         buffer.clear();
     }
-    anchors
+    (anchors, None)
+}
+
+/// Note one anchor element, read in the namespace `scopes` states for it, by the rule
+/// [`crate::names`] states.
+fn anchor_element(
+    scopes: &Scopes,
+    event: &BytesStart<'_>,
+    anchor: &mut Option<Anchor>,
+    field: &mut Option<AnchorField>,
+    in_from: &mut bool,
+    in_to: &mut bool,
+) {
+    let Some(namespace) = scopes.namespace(event.name().as_ref()) else {
+        return;
+    };
+    // The element is in the namespace `expected` means.
+    let in_ns = |expected: &str| namespace == expected;
+    match event.local_name().as_ref() {
+        b"twoCellAnchor" | b"oneCellAnchor" | b"absoluteAnchor" if in_ns("xdr") => {
+            *anchor = Some(Anchor::default());
+        }
+        b"from" if in_ns("xdr") => *in_from = true,
+        b"to" if in_ns("xdr") => *in_to = true,
+        b"col" if in_ns("xdr") => *field = Some(AnchorField::Column),
+        b"colOff" if in_ns("xdr") => *field = Some(AnchorField::ColumnOff),
+        name if name == ROW && in_ns("xdr") => *field = Some(AnchorField::Row),
+        b"rowOff" if in_ns("xdr") => *field = Some(AnchorField::RowOff),
+        b"cx" if in_ns("xdr") => *field = Some(AnchorField::Width),
+        b"cy" if in_ns("xdr") => *field = Some(AnchorField::Height),
+        b"cNvPr" if in_ns("xdr") => {
+            // The anchor's first shape id is the one a worksheet's `<oleObject>` names.
+            if let Some(anchor) = anchor.as_mut()
+                && anchor.shape_id.is_none()
+                && let Some(id) = attr(scopes, event, "id")
+            {
+                anchor.shape_id = id.trim().parse().ok();
+            }
+        }
+        b"xfrm" if in_ns("a") => {
+            if let (Some(anchor), Some(value)) = (anchor.as_mut(), attr(scopes, event, "rot"))
+                && let Some(value) = parsed(&value)
+            {
+                anchor.rotation_deg = value / ROTATION_UNITS;
+            }
+        }
+        b"blip" if in_ns("a") => {
+            if let (Some(anchor), Some(embed)) = (anchor.as_mut(), attr(scopes, event, "r:embed")) {
+                anchor.embed = Some(embed);
+            }
+        }
+        b"chart" if in_ns("c") => {
+            if let Some(anchor) = anchor.as_mut()
+                && let Some(id) = rel_id(scopes, event)
+            {
+                anchor.chart = Some(id);
+            }
+        }
+        b"relIds" if in_ns("dgm") => {
+            if let Some(anchor) = anchor.as_mut()
+                && let Some(id) = attr(scopes, event, "r:dm")
+            {
+                anchor.diagram = Some(id);
+            }
+        }
+        b"videoFile" | b"audioFile" if in_ns("a") => {
+            if let Some(anchor) = anchor.as_mut() {
+                anchor.links = true;
+                if let Some(id) = attr(scopes, event, "r:link") {
+                    anchor.linked = Some(id);
+                }
+            }
+        }
+        b"graphicData" if in_ns("a") => {
+            if let Some(anchor) = anchor.as_mut() {
+                anchor.uri = attr(scopes, event, "uri");
+            }
+        }
+        _ => {}
+    }
 }
 
 impl Anchor {
@@ -2126,9 +2415,10 @@ impl Anchor {
 ///
 /// # Errors
 ///
-/// The package holds no readable `xl/workbook.xml`. That is the caller's to fix and is refused with
-/// the vocabulary's own sentence; a page past the size bound is refused by the finishing pass every
-/// family shares.
+/// The package holds no readable `xl/workbook.xml`: one that is absent or carries no workbook
+/// element is refused with the vocabulary's own sentence, and one whose bytes are not readable XML
+/// is named with its part and the fault the reader found. A page past the size bound is refused by
+/// the finishing pass every family shares.
 #[expect(
     clippy::too_many_lines,
     reason = "one workbook's whole layout: the formula pass, every sheet's pages and the census of \
@@ -2140,22 +2430,53 @@ pub(crate) fn render(
     formula: &crate::FormulaInput,
 ) -> Result<Laid, Failure> {
     let package = Package::new(parts);
-    let workbook = package
-        .part(WORKBOOK_PART)
-        .and_then(book)
-        .ok_or_else(|| super::refusal("render_unreadable"))?;
+    // A workbook part that is not readable XML is named with its part and the fault the reader
+    // found; one the package does not hold, or one that carries no workbook element, is refused as
+    // a file that could not be read.
+    let workbook = book(&package).ok_or_else(|| match package.refused() {
+        Some((part, bound)) => bound.failure(&part),
+        None => super::refusal("render_unreadable"),
+    })?;
     let relationships = package.relationships(WORKBOOK_PART);
-    let styles = package
-        .part(STYLES_PART)
-        .map_or_else(Styles::default, StyleWalk::read);
-    let shared = package
-        .part(SHARED_STRINGS_PART)
-        .map_or_else(Vec::new, shared_strings);
+    let mut laid = Laid::default();
+    // A styles or shared-string part that is present but not readable XML is named with its part and
+    // the fault the reader found, and the page is drawn with the defaults, exactly as the reading of
+    // the same workbook answers: the cells' text and formats are what the part would have stated, so
+    // the loss is the part's, not the sheet's.
+    let styles = match package.part(STYLES_PART) {
+        Some(xml) => match StyleWalk::read(xml) {
+            Ok((styles, cut)) => {
+                if cut {
+                    package.reach(STYLES_PART, super::PartBound::CutShort);
+                }
+                styles
+            }
+            Err(bound) => {
+                laid.unshown.push(bound.line(STYLES_PART));
+                Styles::default()
+            }
+        },
+        None => Styles::default(),
+    };
+    let shared = match package.part(SHARED_STRINGS_PART) {
+        Some(xml) => match shared_strings(xml) {
+            Ok((strings, cut)) => {
+                if cut {
+                    package.reach(SHARED_STRINGS_PART, super::PartBound::CutShort);
+                }
+                strings
+            }
+            Err(bound) => {
+                laid.unshown.push(bound.line(SHARED_STRINGS_PART));
+                Vec::new()
+            }
+        },
+        None => Vec::new(),
+    };
     // The workbook's formulas are computed once, over the parts this arm already holds: a formula
     // cell draws the value the engine computed for it, and the file's own value only where the
     // engine has none.
     let computed = formula::compute(&mut formula::MemoryPackage::new(parts), formula);
-    let mut laid = Laid::default();
     laid.notes.extend(computed.notes());
     if workbook.titles {
         laid.unshown.push(
@@ -2204,7 +2525,7 @@ pub(crate) fn render(
         if entry.hidden.is_some() {
             laid.unshown.push(vocabulary().marks.format(
                 "render_sheet_hidden",
-                &[("name", &one_line(entry.name.clone()))],
+                &[("name", &sentence_value(entry.name.clone()))],
             ));
             continue;
         }
@@ -2233,12 +2554,20 @@ pub(crate) fn render(
             &mut laid.notes,
         );
         let Some(mut sheet) = sheet else {
+            // A part cut short before its worksheet element is already named with the part, so the
+            // sheet is not named twice.
+            if matches!(
+                package.refused_for(&target),
+                Some(super::PartBound::CutShort)
+            ) {
+                continue;
+            }
             // A sheet whose part the package does not hold, and one whose part cannot be read as a
             // worksheet, cost the sheet its pages; the line says which sheet, and that no readable
             // part stands for it.
             laid.unshown.push(vocabulary().marks.format(
                 "render_sheet_missing",
-                &[("name", &one_line(entry.name.clone()))],
+                &[("name", &sentence_value(entry.name.clone()))],
             ));
             continue;
         };
@@ -2273,10 +2602,9 @@ pub(crate) fn render(
     if !complete {
         laid.unshown.push(super::finish::truncated_mark());
     }
-    // An auxiliary part refused for nesting past the depth bound is named, not passed off as absent.
-    if let Some((part, bound)) = package.refused() {
-        laid.unshown.push(bound.line(&part));
-    }
+    // An auxiliary part refused for reaching one of its bounds is named, not passed off as absent —
+    // each one, as the reading half names each.
+    laid.unshown.extend(package.refused_lines());
     // The media, diagram, chart and embedded-object parts the package holds and no page draws are
     // counted from the parts themselves, as a reading of the same package counts them; an embedded
     // object's own preview is the object where the census counts the object's own part, so the parts
@@ -2328,7 +2656,7 @@ fn draw(
             page.source = Some(vocabulary().marks.format(
                 "render_sheet_source",
                 &[
-                    ("name", &one_line(name.to_string())),
+                    ("name", &sentence_value(name.to_string())),
                     ("n", &(laid.pages.len() - first + 1).to_string()),
                 ],
             ));
@@ -2385,7 +2713,7 @@ fn names(names: impl Iterator<Item = String>, total: usize) -> String {
     let max = vocabulary().render.report_names_max;
     let listed: Vec<String> = names.take(max).collect();
     let rest = total.saturating_sub(listed.len());
-    let line = one_line(listed.join(", "));
+    let line = sentence_value(listed.join(", "));
     if rest == 0 {
         return line;
     }
@@ -2797,6 +3125,12 @@ mod tests {
 
     /// The spreadsheet namespace a test workbook states.
     const MAIN_NS: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+    /// The drawing namespaces a test drawing part states: its own as the default, and the three its
+    /// shapes, charts and diagrams are written in.
+    const DRAWING_NS: &str = "http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing";
+    const SHAPE_NS: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
+    const CHART_NS: &str = "http://schemas.openxmlformats.org/drawingml/2006/chart";
+    const DIAGRAM_NS: &str = "http://schemas.openxmlformats.org/drawingml/2006/diagram";
 
     /// The relationship namespace a test workbook states.
     const REL_NS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
@@ -2839,7 +3173,7 @@ mod tests {
             ),
             (
                 "xl/_rels/workbook.xml.rels".to_string(),
-                format!("<Relationships>{relationships}</Relationships>").into_bytes(),
+                format!("<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">{relationships}</Relationships>").into_bytes(),
             ),
         ];
         for (index, (_, sheet, _)) in sheets.iter().enumerate() {
@@ -2853,7 +3187,9 @@ mod tests {
 
     /// A worksheet part holding `rows`.
     fn sheet(rows: &str) -> String {
-        format!("<worksheet><sheetData>{rows}</sheetData></worksheet>")
+        format!(
+            "<worksheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\"><sheetData>{rows}</sheetData></worksheet>"
+        )
     }
 
     /// An inline string cell.
@@ -2881,20 +3217,27 @@ mod tests {
         package.push((
             "xl/worksheets/_rels/sheet1.xml.rels".to_string(),
             format!(
-                "<Relationships><Relationship Id=\"rId1\" Type=\"{REL_NS}/drawing\" \
+                "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"{REL_NS}/drawing\" \
                  Target=\"../drawings/drawing1.xml\"/>{object}</Relationships>"
             )
             .into_bytes(),
         ));
         package.push((
             "xl/drawings/_rels/drawing1.xml.rels".to_string(),
-            format!("<Relationships>{relationships}</Relationships>").into_bytes(),
+            format!("<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">{relationships}</Relationships>").into_bytes(),
         ));
+    }
+
+    /// A drawing part around `anchors`, written in the namespaces a drawing states.
+    fn drawing_part(anchors: &str) -> String {
+        format!(
+            "<wsDr xmlns=\"{DRAWING_NS}\" xmlns:a=\"{SHAPE_NS}\" xmlns:c=\"{CHART_NS}\" xmlns:dgm=\"{DIAGRAM_NS}\" xmlns:r=\"{REL_NS}\">{anchors}</wsDr>"
+        )
     }
 
     /// One drawing part holding `anchor`.
     fn anchored(anchor: &str) -> Vec<u8> {
-        format!("<wsDr><twoCellAnchor>{anchor}</twoCellAnchor></wsDr>").into_bytes()
+        drawing_part(&format!("<twoCellAnchor>{anchor}</twoCellAnchor>")).into_bytes()
     }
 
     /// The box one anchor states: columns 0 to 2, rows 1 to 2.
@@ -2912,7 +3255,7 @@ mod tests {
         media: &[&str],
     ) -> Vec<(String, Vec<u8>)> {
         let data = format!(
-            "<worksheet><sheetData><row r=\"1\">{}</row></sheetData>{objects}</worksheet>",
+            "<worksheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\"><sheetData><row r=\"1\">{}</row></sheetData>{objects}</worksheet>",
             cell("A1", "Hello")
         );
         let mut parts = book(&[("Data", &data, None)]);
@@ -2932,7 +3275,7 @@ mod tests {
         }
         parts.push((
             "xl/drawings/drawing1.xml".to_string(),
-            format!("<wsDr>{drawn}</wsDr>").into_bytes(),
+            drawing_part(&drawn).into_bytes(),
         ));
         if !objects.is_empty() {
             parts.push(("xl/embeddings/oleObject1.bin".to_string(), b"x".to_vec()));
@@ -3049,7 +3392,7 @@ mod tests {
     #[test]
     fn a_merged_range_draws_its_value_once() {
         let data = format!(
-            "<worksheet><sheetData><row r=\"1\">{}{}</row></sheetData>\
+            "<worksheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\"><sheetData><row r=\"1\">{}{}</row></sheetData>\
              <mergeCells count=\"1\"><mergeCell ref=\"A1:C1\"/></mergeCells></worksheet>",
             cell("A1", "Wide"),
             cell("B1", "covered")
@@ -3064,8 +3407,8 @@ mod tests {
     fn a_merged_cell_is_placed_across_the_whole_box_it_spans() {
         // A centred heading over three columns is centred across the three, not across the first:
         // its box reaches as far as the range does, so its alignment and its borders are the box's.
-        let data = String::from(
-            "<worksheet><sheetData><row r=\"1\">\
+        let data = format!(
+            "<worksheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\"><sheetData><row r=\"1\">\
              <c r=\"A1\" s=\"1\" t=\"inlineStr\"><is><t>Wide</t></is></c>\
              </row></sheetData>\
              <mergeCells count=\"1\"><mergeCell ref=\"A1:C1\"/></mergeCells></worksheet>",
@@ -3073,11 +3416,11 @@ mod tests {
         let mut parts = book(&[("Data", &data, None)]);
         parts.push((
             STYLES_PART.to_string(),
-            "<styleSheet><cellXfs count=\"2\"><xf numFmtId=\"0\" fontId=\"0\"/>\
+            format!(
+            "<styleSheet xmlns=\"{MAIN_NS}\"><cellXfs count=\"2\"><xf numFmtId=\"0\" fontId=\"0\"/>\
              <xf numFmtId=\"0\" fontId=\"0\"><alignment horizontal=\"center\"/></xf>\
-             </cellXfs></styleSheet>"
-                .as_bytes()
-                .to_vec(),
+             </cellXfs></styleSheet>")
+                .into_bytes(),
         ));
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         let line = lines_of(&laid.pages[0].items).remove(0);
@@ -3104,8 +3447,8 @@ mod tests {
     fn a_column_wider_than_the_page_is_named() {
         // A column the sheet states wider than its printable area cannot be banded any narrower, so
         // its text is drawn past the page's edge and the report says so.
-        let data = String::from(
-            "<worksheet><cols><col min=\"1\" max=\"1\" width=\"255\" customWidth=\"1\"/>\
+        let data = format!(
+            "<worksheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\"><cols><col min=\"1\" max=\"1\" width=\"255\" customWidth=\"1\"/>\
              </cols><sheetData><row r=\"1\"><c r=\"A1\"><v>42</v></c></row></sheetData>\
              </worksheet>",
         );
@@ -3129,7 +3472,7 @@ mod tests {
         // outside, would take the second value's loss for one already named.
         let long = "x".repeat(200);
         let data = format!(
-            "<worksheet><pageSetup fitToWidth=\"1\"/>\
+            "<worksheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\"><pageSetup fitToWidth=\"1\"/>\
              <cols><col min=\"1\" max=\"1\" width=\"255\" customWidth=\"1\"/></cols>\
              <sheetData><row r=\"1\">{}{}</row></sheetData></worksheet>",
             cell("A1", "Hi"),
@@ -3171,8 +3514,8 @@ mod tests {
     #[test]
     fn a_stated_column_width_and_row_height_move_the_text() {
         let plain = sheet("<row r=\"1\"><c r=\"A1\"><v>42</v></c></row>");
-        let stated = String::from(
-            "<worksheet><cols><col min=\"1\" max=\"1\" width=\"20\" customWidth=\"1\"/></cols>\
+        let stated = format!(
+            "<worksheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\"><cols><col min=\"1\" max=\"1\" width=\"20\" customWidth=\"1\"/></cols>\
              <sheetData><row r=\"1\" ht=\"30\" customHeight=\"1\"><c r=\"A1\"><v>42</v></c></row>\
              </sheetData></worksheet>",
         );
@@ -3206,7 +3549,7 @@ mod tests {
     #[test]
     fn a_stated_row_break_starts_a_second_page() {
         let data = format!(
-            "<worksheet><sheetData><row r=\"1\">{}</row><row r=\"2\">{}</row></sheetData>\
+            "<worksheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\"><sheetData><row r=\"1\">{}</row><row r=\"2\">{}</row></sheetData>\
              <rowBreaks count=\"1\" manualBreakCount=\"1\"><brk id=\"1\" max=\"16383\" man=\"1\"/>\
              </rowBreaks></worksheet>",
             cell("A1", "First"),
@@ -3220,13 +3563,16 @@ mod tests {
 
     #[test]
     fn a_formatted_number_and_percentage_are_drawn_as_their_format_shows_them() {
-        let data = "<worksheet><sheetData><row r=\"1\"><c r=\"A1\" s=\"1\"><v>1234.5</v></c>\
+        let data = format!(
+            "<worksheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\"><sheetData><row r=\"1\"><c r=\"A1\" s=\"1\"><v>1234.5</v></c>\
                     <c r=\"B1\" s=\"2\"><v>0.185</v></c>\
-                    <c r=\"C1\" s=\"3\"><v>1</v></c></row></sheetData></worksheet>";
-        let mut parts = book(&[("Data", data, None)]);
+                    <c r=\"C1\" s=\"3\"><v>1</v></c></row></sheetData></worksheet>"
+        );
+        let mut parts = book(&[("Data", &data, None)]);
         parts.push((
             STYLES_PART.to_string(),
-            "<styleSheet><numFmts count=\"3\"><numFmt numFmtId=\"164\" formatCode=\"#,##0.00\"/>\
+            format!(
+            "<styleSheet xmlns=\"{MAIN_NS}\"><numFmts count=\"3\"><numFmt numFmtId=\"164\" formatCode=\"#,##0.00\"/>\
              <numFmt numFmtId=\"165\" formatCode=\"0.0%\"/>\
              <numFmt numFmtId=\"166\" formatCode=\"0&quot; _x20AC_&quot;\"/></numFmts>\
              <fonts count=\"1\"><font><sz val=\"11\"/><name val=\"Calibri\"/></font></fonts>\
@@ -3234,8 +3580,8 @@ mod tests {
              <xf numFmtId=\"164\" fontId=\"0\" borderId=\"0\"/>\
              <xf numFmtId=\"165\" fontId=\"0\" borderId=\"0\"/>\
              <xf numFmtId=\"166\" fontId=\"0\" borderId=\"0\"/></cellXfs></styleSheet>"
-                .as_bytes()
-                .to_vec(),
+            )
+            .into_bytes(),
         ));
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         let lines = lines_of(&laid.pages[0].items);
@@ -3258,9 +3604,11 @@ mod tests {
     /// shared string nor an inline string carries it onto the page.
     #[test]
     fn a_phonetic_run_is_not_drawn_as_part_of_the_cell_s_text() {
-        let strings = shared_strings(
-            br#"<sst><si><t>&#26481;&#20140;</t><rPh sb="0" eb="2"><t>&#12392;&#12358;&#12365;&#12359;&#12358;</t></rPh></si></sst>"#,
+        let table = format!(
+            r#"<sst xmlns="{MAIN_NS}"><si><t>&#26481;&#20140;</t><rPh sb="0" eb="2"><t>&#12392;&#12358;&#12365;&#12359;&#12358;</t></rPh></si></sst>"#
         );
+        let (strings, cut) = shared_strings(table.as_bytes()).expect("a readable table");
+        assert!(!cut);
         assert_eq!(strings, ["東京"]);
         let data = sheet(
             r#"<row r="1"><c r="A1" t="inlineStr"><is><t>&#26481;&#20140;</t><rPh sb="0" eb="2"><t>&#12392;&#12358;&#12365;&#12359;&#12358;</t></rPh></is></c></row>"#,
@@ -3270,8 +3618,23 @@ mod tests {
         assert_eq!(lines_of(&laid.pages[0].items)[0].text, "東京");
     }
 
+    /// A sheet part cut before its own worksheet element is named with the cut, and not also as a
+    /// sheet the package does not hold: one part is one line.
+    #[test]
+    fn a_sheet_cut_before_its_worksheet_element_is_named_once() {
+        let parts = book(&[("Data", "<worksheet", None)]);
+        let laid = laid_out(&parts, Faces::carried()).expect("the workbook still renders");
+        assert_eq!(
+            laid.unshown,
+            [vocabulary()
+                .marks
+                .format("part_cut", &[("name", "xl/worksheets/sheet1.xml")])]
+        );
+    }
+
     /// A sheet's name is read with the format's escape undone, so the sheet the workbook names is
     /// the sheet the computation holds: a stale cache is not drawn in place of the computed value.
+    /// The name a page states is a printed sentence, so its control character is folded.
     #[test]
     fn a_sheet_name_stating_an_escape_is_found_by_its_computed_cells() {
         let data = sheet(r#"<row r="1"><c r="A1"><f>1+1</f><v>99</v></c></row>"#);
@@ -3280,7 +3643,7 @@ mod tests {
         assert_eq!(lines_of(&laid.pages[0].items)[0].text, "2");
         assert_eq!(
             laid.pages[0].source.as_deref(),
-            Some("sheet \"a\u{1}b\", page 1")
+            Some("sheet \"a_b\", page 1")
         );
     }
 
@@ -3339,7 +3702,7 @@ mod tests {
         parts.push((
             "xl/worksheets/_rels/sheet1.xml.rels".to_string(),
             format!(
-                "<Relationships><Relationship Id=\"rId1\" Type=\"{CHART_REL}\" \
+                "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"{CHART_REL}\" \
                  Target=\"../charts/chart1.xml\"/></Relationships>"
             )
             .into_bytes(),
@@ -3381,7 +3744,7 @@ mod tests {
             (
                 "xl/_rels/workbook.xml.rels".to_string(),
                 format!(
-                    "<Relationships>\
+                    "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\
                      <Relationship Id=\"rId1\" Type=\"{WORKSHEET_REL}\" \
                      Target=\"worksheets/sheet1.xml\"/>\
                      <Relationship Id=\"rId2\" Type=\"{REL_NS}/chartsheet\" \
@@ -3404,7 +3767,7 @@ mod tests {
             (
                 "xl/chartsheets/_rels/sheet1.xml.rels".to_string(),
                 format!(
-                    "<Relationships><Relationship Id=\"rId1\" Type=\"{REL_NS}/drawing\" \
+                    "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"{REL_NS}/drawing\" \
                      Target=\"../drawings/drawing1.xml\"/></Relationships>"
                 )
                 .into_bytes(),
@@ -3412,7 +3775,7 @@ mod tests {
             (
                 "xl/drawings/_rels/drawing1.xml.rels".to_string(),
                 format!(
-                    "<Relationships><Relationship Id=\"rId1\" Type=\"{CHART_REL}\" \
+                    "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"{CHART_REL}\" \
                      Target=\"../charts/chart1.xml\"/></Relationships>"
                 )
                 .into_bytes(),
@@ -3443,7 +3806,7 @@ mod tests {
         parts.push((
             "xl/worksheets/_rels/sheet1.xml.rels".to_string(),
             format!(
-                "<Relationships><Relationship Id=\"rId1\" Type=\"{REL_NS}/oleObject\" \
+                "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"{REL_NS}/oleObject\" \
                  Target=\"../embeddings/oleObject1.bin\"/></Relationships>"
             )
             .into_bytes(),
@@ -3472,9 +3835,11 @@ mod tests {
         // The sheet's one row states a formula the engine cannot compute and no value, so no cell
         // holds text and the sheet has no row to band: without the fallback the sheet would have no
         // page at all, and its stated line and its formula count would be dropped with it.
-        let data = "<worksheet><pageSetup paperSize=\"99\"/><sheetData>\
-                    <row r=\"1\"><c r=\"A1\"><f>TODAY()</f></c></row></sheetData></worksheet>";
-        let laid = laid_out(&book(&[("Data", data, None)]), Faces::carried()).expect("it renders");
+        let data = format!(
+            "<worksheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\"><pageSetup paperSize=\"99\"/><sheetData>\
+                    <row r=\"1\"><c r=\"A1\"><f>TODAY()</f></c></row></sheetData></worksheet>"
+        );
+        let laid = laid_out(&book(&[("Data", &data, None)]), Faces::carried()).expect("it renders");
         assert_eq!(laid.pages.len(), 1);
         assert!(
             laid.notes.iter().any(|line| line.contains("paper size 99")),
@@ -3586,10 +3951,10 @@ mod tests {
         let mut parts = book(&[("Data", &data, None)]);
         parts.push((
             STYLES_PART.to_string(),
-            "<styleSheet><cellXfs count=\"2\"><xf numFmtId=\"0\"/><xf numFmtId=\"14\"/>\
-             </cellXfs></styleSheet>"
-                .as_bytes()
-                .to_vec(),
+            format!(
+            "<styleSheet xmlns=\"{MAIN_NS}\"><cellXfs count=\"2\"><xf numFmtId=\"0\"/><xf numFmtId=\"14\"/>\
+             </cellXfs></styleSheet>")
+                .into_bytes(),
         ));
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         let texts: Vec<String> = lines_of(&laid.pages[0].items)
@@ -3622,7 +3987,7 @@ mod tests {
             &object_stating("progId=\"Package\""),
             &[format!(
                 "{ANCHOR_BOX}<sp><nvSpPr><cNvPr name=\"Object 1\"/></nvSpPr>\
-                 <spPr><blipFill><blip r:embed=\"rId1\"/></blipFill></spPr></sp>"
+                 <spPr><blipFill><a:blip r:embed=\"rId1\"/></blipFill></spPr></sp>"
             )],
             &[("rId1", "image1.emf")],
             &["image1.emf"],
@@ -3648,7 +4013,7 @@ mod tests {
             &object_stating("progId=\"Package\""),
             &[format!(
                 "{ANCHOR_BOX}<pic><nvPicPr><cNvPr name=\"Object 1\"/></nvPicPr>\
-                 <blipFill><blip r:embed=\"rId1\"/></blipFill></pic>"
+                 <blipFill><a:blip r:embed=\"rId1\"/></blipFill></pic>"
             )],
             &[("rId1", "image1.png")],
             &["image1.png"],
@@ -3724,14 +4089,16 @@ mod tests {
         // package and its preview is that object: the census must not count the preview as a drawing
         // because no page was drawn for the sheet that states it.
         let data = sheet(&format!("<row r=\"1\">{}</row>", cell("A1", "Visible")));
-        let notes = "<worksheet><sheetData/><oleObjects>\
+        let notes = format!(
+            "<worksheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\"><sheetData/><oleObjects>\
                      <oleObject progId=\"Package\" shapeId=\"7\" r:id=\"rId2\"/>\
-                     </oleObjects></worksheet>";
-        let mut parts = book(&[("Data", &data, None), ("Notes", notes, Some("hidden"))]);
+                     </oleObjects></worksheet>"
+        );
+        let mut parts = book(&[("Data", &data, None), ("Notes", &notes, Some("hidden"))]);
         parts.push((
             "xl/worksheets/_rels/sheet2.xml.rels".to_string(),
             format!(
-                "<Relationships>\
+                "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\
                  <Relationship Id=\"rId1\" Type=\"{REL_NS}/drawing\" \
                  Target=\"../drawings/drawing2.xml\"/>\
                  <Relationship Id=\"rId2\" Type=\"{REL_NS}/oleObject\" \
@@ -3745,13 +4112,13 @@ mod tests {
                 "<from><col>0</col><colOff>0</colOff><row>1</row><rowOff>0</rowOff></from>\
                  <to><col>2</col><colOff>0</colOff><row>2</row><rowOff>0</rowOff></to>\
                  <sp><nvSpPr><cNvPr id=\"7\" name=\"Object 1\"/></nvSpPr>\
-                 <spPr><blipFill><blip r:embed=\"rId1\"/></blipFill></spPr></sp>",
+                 <spPr><blipFill><a:blip r:embed=\"rId1\"/></blipFill></spPr></sp>",
             ),
         ));
         parts.push((
             "xl/drawings/_rels/drawing2.xml.rels".to_string(),
             format!(
-                "<Relationships><Relationship Id=\"rId1\" Type=\"{REL_NS}/image\" \
+                "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"{REL_NS}/image\" \
                  Target=\"../media/image1.emf\"/></Relationships>"
             )
             .into_bytes(),
@@ -3783,7 +4150,7 @@ mod tests {
             &object_stating("shapeId=\"1025\""),
             &[format!(
                 "{ANCHOR_BOX}<sp><nvSpPr><cNvPr id=\"1025\" name=\"Object 1\"/></nvSpPr>\
-                 <spPr><blipFill><blip r:embed=\"rId1\"/></blipFill></spPr></sp>"
+                 <spPr><blipFill><a:blip r:embed=\"rId1\"/></blipFill></spPr></sp>"
             )],
             &[("rId1", "image1.emf")],
             &["image1.emf"],
@@ -3822,7 +4189,7 @@ mod tests {
         let parts = drawing_book(
             "",
             &[format!(
-                "{ANCHOR_BOX}<pic><blipFill><blip r:embed=\"rId1\"/></blipFill></pic>"
+                "{ANCHOR_BOX}<pic><blipFill><a:blip r:embed=\"rId1\"/></blipFill></pic>"
             )],
             &[("rId1", "image1.emf")],
             &["image1.emf"],
@@ -3845,7 +4212,7 @@ mod tests {
         let parts = drawing_book(
             "",
             &[format!(
-                "{ANCHOR_BOX}<pic><blipFill><blip r:embed=\"rId1\"/></blipFill></pic>"
+                "{ANCHOR_BOX}<pic><blipFill><a:blip r:embed=\"rId1\"/></blipFill></pic>"
             )],
             &[("rId1", "image1.png")],
             &[],
@@ -3863,7 +4230,7 @@ mod tests {
         let parts = drawing_book(
             "",
             &[format!(
-                "{ANCHOR_BOX}<pic><blipFill><blip r:embed=\"rId9\"/></blipFill></pic>"
+                "{ANCHOR_BOX}<pic><blipFill><a:blip r:embed=\"rId9\"/></blipFill></pic>"
             )],
             &[],
             &[],
@@ -3880,7 +4247,7 @@ mod tests {
         let parts = drawing_book(
             "",
             &[format!(
-                "{ANCHOR_BOX}<pic><blipFill><blip r:embed=\"rId1\"/></blipFill></pic>"
+                "{ANCHOR_BOX}<pic><blipFill><a:blip r:embed=\"rId1\"/></blipFill></pic>"
             )],
             &[("rId1", "image1.emf")],
             &[],
@@ -3898,7 +4265,7 @@ mod tests {
         // part at all: the frame holds nothing, so the page names the missing part rather than an
         // unsupported shape.
         let data = format!(
-            "<worksheet><sheetData><row r=\"1\">{}</row></sheetData>\
+            "<worksheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\"><sheetData><row r=\"1\">{}</row></sheetData>\
              <oleObjects><oleObject progId=\"Package\" shapeId=\"1025\" r:id=\"rId9\"/></oleObjects>\
              </worksheet>",
             cell("A1", "Hello")
@@ -3924,7 +4291,7 @@ mod tests {
         // it in eleven characters — so the value is the text a cell holds.
         let text = "9".repeat(200);
         let data = format!(
-            "<worksheet><sheetData><row r=\"1\">{}</row>\
+            "<worksheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\"><sheetData><row r=\"1\">{}</row>\
              </sheetData></worksheet>",
             cell("A1", &text)
         );
@@ -3965,11 +4332,11 @@ mod tests {
         let far = "<twoCellAnchor>\
                    <from><col>0</col><colOff>0</colOff><row>90000</row><rowOff>0</rowOff></from>\
                    <to><col>2</col><colOff>0</colOff><row>90001</row><rowOff>0</rowOff></to>\
-                   <pic><blipFill><blip r:embed=\"rId1\"/></blipFill></pic></twoCellAnchor>";
+                   <pic><blipFill><a:blip r:embed=\"rId1\"/></blipFill></pic></twoCellAnchor>";
         let mut anchors: Vec<String> = std::iter::repeat_n(far.to_string(), reads).collect();
         anchors.push(format!(
             "<twoCellAnchor>{ANCHOR_BOX}\
-             <pic><blipFill><blip r:embed=\"rId2\"/></blipFill></pic></twoCellAnchor>"
+             <pic><blipFill><a:blip r:embed=\"rId2\"/></blipFill></pic></twoCellAnchor>"
         ));
         let data = sheet(&format!("<row r=\"1\">{}</row>", cell("A1", "Hello")));
         let mut parts = book(&[("Data", &data, None)]);
@@ -3983,7 +4350,7 @@ mod tests {
         );
         parts.push((
             "xl/drawings/drawing1.xml".to_string(),
-            format!("<wsDr>{}</wsDr>", anchors.join("")).into_bytes(),
+            drawing_part(&anchors.join("")).into_bytes(),
         ));
         parts.push(("xl/media/big.png".to_string(), vec![b'x'; part]));
         parts.push((
@@ -4008,7 +4375,7 @@ mod tests {
         let parts = drawing_book(
             "",
             &[format!(
-                "{ANCHOR_BOX}<pic><blipFill><blip r:embed=\"rId1\"/></blipFill></pic>"
+                "{ANCHOR_BOX}<pic><blipFill><a:blip r:embed=\"rId1\"/></blipFill></pic>"
             )],
             &[("rId1", "image1.pict")],
             &["image1.pict"],
@@ -4032,7 +4399,7 @@ mod tests {
             &object_stating("shapeId=\"1025\""),
             &[format!(
                 "{ANCHOR_BOX}<sp><nvSpPr><cNvPr id=\"1025\" name=\"Object 1\"/></nvSpPr>\
-                 <spPr><blipFill><blip r:embed=\"rId1\"/></blipFill></spPr></sp>"
+                 <spPr><blipFill><a:blip r:embed=\"rId1\"/></blipFill></spPr></sp>"
             )],
             &[("rId1", "image1.emf")],
             &["image1.emf"],
@@ -4058,7 +4425,7 @@ mod tests {
         let parts = drawing_book(
             "",
             &[format!(
-                "{ANCHOR_BOX}<pic><blipFill><blip r:embed=\"rId1\"/></blipFill></pic>"
+                "{ANCHOR_BOX}<pic><blipFill><a:blip r:embed=\"rId1\"/></blipFill></pic>"
             )],
             &[("rId1", "blob.dat")],
             &["blob.dat"],
@@ -4082,7 +4449,7 @@ mod tests {
             &object_stating("shapeId=\"1025\""),
             &[format!(
                 "{ANCHOR_BOX}<pic><nvPicPr><cNvPr id=\"1025\" name=\"Object 1\"/></nvPicPr>\
-                 <blipFill><blip r:embed=\"rId1\"/></blipFill></pic>"
+                 <blipFill><a:blip r:embed=\"rId1\"/></blipFill></pic>"
             )],
             &[("rId1", "image1.emf")],
             &["image1.emf"],
@@ -4112,7 +4479,7 @@ mod tests {
         // with a vector fill of its own: the object's preview is the object, and the other part is
         // still a drawing, counted once at document level rather than lost with the preview.
         let data = format!(
-            "<worksheet><sheetData><row r=\"1\">{}</row></sheetData>\
+            "<worksheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\"><sheetData><row r=\"1\">{}</row></sheetData>\
              <oleObjects><oleObject progId=\"Package\" shapeId=\"1025\" r:id=\"rId2\"/></oleObjects>\
              </worksheet>",
             cell("A1", "Hello")
@@ -4131,16 +4498,16 @@ mod tests {
                 "<from><col>0</col><colOff>0</colOff><row>1</row><rowOff>0</rowOff></from>\
                  <to><col>2</col><colOff>0</colOff><row>2</row><rowOff>0</rowOff></to>\
                  <sp><nvSpPr><cNvPr id=\"{id}\" name=\"Frame {id}\"/></nvSpPr>\
-                 <spPr><blipFill><blip r:embed=\"{embed}\"/></blipFill></spPr></sp>"
+                 <spPr><blipFill><a:blip r:embed=\"{embed}\"/></blipFill></spPr></sp>"
             )
         };
         parts.push((
             "xl/drawings/drawing1.xml".to_string(),
-            format!(
-                "<wsDr><twoCellAnchor>{}</twoCellAnchor><twoCellAnchor>{}</twoCellAnchor></wsDr>",
+            drawing_part(&format!(
+                "<twoCellAnchor>{}</twoCellAnchor><twoCellAnchor>{}</twoCellAnchor>",
                 frame("1025", "rId1"),
                 frame("7", "rId2")
-            )
+            ))
             .into_bytes(),
         ));
         parts.push(("xl/embeddings/oleObject1.bin".to_string(), b"x".to_vec()));
@@ -4169,7 +4536,7 @@ mod tests {
         // top of it.
         let bound = vocabulary().render.pages_max;
         let object = format!(
-            "<worksheet><sheetData><row r=\"1\">{}</row></sheetData>\
+            "<worksheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\"><sheetData><row r=\"1\">{}</row></sheetData>\
              <oleObjects><oleObject progId=\"Package\" shapeId=\"1025\" r:id=\"rId2\"/></oleObjects>\
              </worksheet>",
             cell("A1", "Hello")
@@ -4188,7 +4555,7 @@ mod tests {
         parts.push((
             format!("xl/worksheets/_rels/sheet{last}.xml.rels"),
             format!(
-                "<Relationships><Relationship Id=\"rId1\" Type=\"{REL_NS}/drawing\" \
+                "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"{REL_NS}/drawing\" \
                  Target=\"../drawings/drawing1.xml\"/>\
                  <Relationship Id=\"rId2\" Type=\"{REL_NS}/oleObject\" \
                  Target=\"../embeddings/oleObject1.bin\"/></Relationships>"
@@ -4201,13 +4568,13 @@ mod tests {
                 "<from><col>0</col><colOff>0</colOff><row>1</row><rowOff>0</rowOff></from>\
                  <to><col>2</col><colOff>0</colOff><row>2</row><rowOff>0</rowOff></to>\
                  <sp><nvSpPr><cNvPr id=\"1025\" name=\"Object 1\"/></nvSpPr>\
-                 <spPr><blipFill><blip r:embed=\"rId1\"/></blipFill></spPr></sp>",
+                 <spPr><blipFill><a:blip r:embed=\"rId1\"/></blipFill></spPr></sp>",
             ),
         ));
         parts.push((
             "xl/drawings/_rels/drawing1.xml.rels".to_string(),
             format!(
-                "<Relationships><Relationship Id=\"rId1\" Type=\"{REL_NS}/image\" \
+                "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"{REL_NS}/image\" \
                  Target=\"../media/image1.emf\"/></Relationships>"
             )
             .into_bytes(),
@@ -4239,7 +4606,7 @@ mod tests {
         // is counted once, as the object, so neither anchor is a loss of its own. The package holds
         // the vector part, so the picture anchor would otherwise be a document drawing.
         let data = format!(
-            "<worksheet><sheetData><row r=\"1\">{}</row></sheetData>\
+            "<worksheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\"><sheetData><row r=\"1\">{}</row></sheetData>\
              <oleObjects><oleObject progId=\"Package\" shapeId=\"1025\" r:id=\"rId2\"/></oleObjects>\
              </worksheet>",
             cell("A1", "Hello")
@@ -4255,15 +4622,15 @@ mod tests {
         let object = "<twoCellAnchor><from><col>0</col><colOff>0</colOff><row>1</row>\
                       <rowOff>0</rowOff></from><to><col>2</col><colOff>0</colOff><row>2</row>\
                       <rowOff>0</rowOff></to><sp><nvSpPr><cNvPr id=\"1025\"/></nvSpPr>\
-                      <spPr><blipFill><blip r:embed=\"rId1\"/></blipFill></spPr></sp>\
+                      <spPr><blipFill><a:blip r:embed=\"rId1\"/></blipFill></spPr></sp>\
                       </twoCellAnchor>";
         let picture = "<twoCellAnchor><from><col>3</col><colOff>0</colOff><row>3</row>\
                        <rowOff>0</rowOff></from><to><col>5</col><colOff>0</colOff><row>5</row>\
-                       <rowOff>0</rowOff></to><pic><blipFill><blip r:embed=\"rId1\"/>\
+                       <rowOff>0</rowOff></to><pic><blipFill><a:blip r:embed=\"rId1\"/>\
                        </blipFill></pic></twoCellAnchor>";
         parts.push((
             "xl/drawings/drawing1.xml".to_string(),
-            format!("<wsDr>{object}{picture}</wsDr>").into_bytes(),
+            drawing_part(&format!("{object}{picture}")).into_bytes(),
         ));
         parts.push(("xl/embeddings/oleObject1.bin".to_string(), b"x".to_vec()));
         parts.push(("xl/media/image1.emf".to_string(), b"x".to_vec()));
@@ -4297,7 +4664,7 @@ mod tests {
     #[test]
     fn a_paper_code_the_renderer_does_not_know_is_named() {
         let data = format!(
-            "<worksheet><pageSetup paperSize=\"99\"/><sheetData><row r=\"1\">{}</row></sheetData></worksheet>",
+            "<worksheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\"><pageSetup paperSize=\"99\"/><sheetData><row r=\"1\">{}</row></sheetData></worksheet>",
             cell("A1", "Hello")
         );
         let laid = laid_out(&book(&[("Data", &data, None)]), Faces::carried()).expect("it renders");
@@ -4354,7 +4721,7 @@ mod tests {
     #[test]
     fn a_hidden_row_draws_nothing_and_is_named_on_the_sheet_s_first_page() {
         let data = format!(
-            "<worksheet><sheetData><row r=\"1\">{}</row>\
+            "<worksheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\"><sheetData><row r=\"1\">{}</row>\
              <row r=\"2\" hidden=\"1\"><c r=\"A2\"><v>1200</v></c></row>\
              <row r=\"3\">{}</row></sheetData></worksheet>",
             cell("A1", "North"),
@@ -4377,7 +4744,7 @@ mod tests {
     #[test]
     fn a_hidden_column_draws_nothing_and_is_named_on_the_sheet_s_first_page() {
         let data = format!(
-            "<worksheet><cols><col min=\"2\" max=\"2\" width=\"10\" hidden=\"1\"/></cols>\
+            "<worksheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\"><cols><col min=\"2\" max=\"2\" width=\"10\" hidden=\"1\"/></cols>\
              <sheetData><row r=\"1\">{}<c r=\"B1\"><v>1200</v></c>\
              <c r=\"C1\"><v>7</v></c></row></sheetData></worksheet>",
             cell("A1", "North")
@@ -4400,8 +4767,8 @@ mod tests {
 
     #[test]
     fn a_sheet_s_own_default_height_and_width_place_its_cells() {
-        let stated = String::from(
-            "<worksheet><sheetFormatPr defaultRowHeight=\"30\" defaultColWidth=\"20\"/>\
+        let stated = format!(
+            "<worksheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\"><sheetFormatPr defaultRowHeight=\"30\" defaultColWidth=\"20\"/>\
              <sheetData><row r=\"1\"><c r=\"A1\"><v>42</v></c></row></sheetData></worksheet>",
         );
         let laid =
@@ -4424,11 +4791,14 @@ mod tests {
 
     #[test]
     fn an_anchor_is_held_inside_the_grid_by_its_own_axis() {
-        let xml = "<wsDr><twoCellAnchor><from><col>0</col><colOff>0</colOff>\
-                   <row>2000000</row><rowOff>0</rowOff></from>\
-                   <to><col>20000</col><colOff>0</colOff><row>1</row><rowOff>0</rowOff></to>\
-                   </twoCellAnchor></wsDr>";
-        let anchors = anchors(xml.as_bytes());
+        let xml = drawing_part(
+            "<twoCellAnchor><from><col>0</col><colOff>0</colOff>\
+             <row>2000000</row><rowOff>0</rowOff></from>\
+             <to><col>20000</col><colOff>0</colOff><row>1</row><rowOff>0</rowOff></to>\
+             </twoCellAnchor>",
+        );
+        let (anchors, fault) = anchors(xml.as_bytes());
+        assert!(fault.is_none(), "the fixture is a whole part");
         assert_eq!(anchors.len(), 1);
         assert_eq!(anchors[0].first_row, crate::support::GRID_ROWS - 1);
         assert_eq!(
@@ -4449,16 +4819,19 @@ mod tests {
     fn a_date_format_is_drawn_the_way_the_code_states_it() {
         // 46024 is 2026-01-02 in Excel's 1900 system, and the code states day, month and a two-digit
         // year, so the page draws `02/01/26`; the reading spells the cell's own format the same way.
-        let data = "<worksheet><sheetData><row r=\"1\"><c r=\"A1\" s=\"1\"><v>46024</v></c>\
-                    </row></sheetData></worksheet>";
-        let mut parts = book(&[("Data", data, None)]);
+        let data = format!(
+            "<worksheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\"><sheetData><row r=\"1\"><c r=\"A1\" s=\"1\"><v>46024</v></c>\
+                    </row></sheetData></worksheet>"
+        );
+        let mut parts = book(&[("Data", &data, None)]);
         parts.push((
             STYLES_PART.to_string(),
-            "<styleSheet><numFmts count=\"1\"><numFmt numFmtId=\"164\" formatCode=\"dd/mm/yy\"/>\
+            format!(
+            "<styleSheet xmlns=\"{MAIN_NS}\"><numFmts count=\"1\"><numFmt numFmtId=\"164\" formatCode=\"dd/mm/yy\"/>\
              </numFmts><cellXfs count=\"2\"><xf numFmtId=\"0\" fontId=\"0\"/>\
              <xf numFmtId=\"164\" fontId=\"0\"/></cellXfs></styleSheet>"
-                .as_bytes()
-                .to_vec(),
+            )
+            .into_bytes(),
         ));
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         let lines = lines_of(&laid.pages[0].items);
@@ -4473,8 +4846,8 @@ mod tests {
         // the page draws it rather than leaving it neither drawn nor named.
         let anchor = format!(
             "<twoCellAnchor>{ANCHOR_BOX}<pic><nvPicPr><cNvPr id=\"1\" name=\"Video 1\"/>\
-             <nvPr><videoFile r:link=\"rId2\"/></nvPr></nvPicPr>\
-             <blipFill><blip r:embed=\"rId1\"/></blipFill></pic></twoCellAnchor>"
+             <nvPr><a:videoFile r:link=\"rId2\"/></nvPr></nvPicPr>\
+             <blipFill><a:blip r:embed=\"rId1\"/></blipFill></pic></twoCellAnchor>"
         );
         let data = sheet(&format!("<row r=\"1\">{}</row>", cell("A1", "Hello")));
         let mut parts = book(&[("Data", &data, None)]);
@@ -4489,7 +4862,7 @@ mod tests {
         );
         parts.push((
             "xl/drawings/drawing1.xml".to_string(),
-            format!("<wsDr>{anchor}</wsDr>").into_bytes(),
+            drawing_part(&anchor).into_bytes(),
         ));
         parts.push((
             "xl/media/image1.png".to_string(),
@@ -4508,8 +4881,8 @@ mod tests {
         // does not count, so the page still draws it rather than leaving it neither drawn nor named.
         let anchor = format!(
             "<twoCellAnchor>{ANCHOR_BOX}<pic><nvPicPr><cNvPr id=\"1\" name=\"Video 1\"/>\
-             <nvPr><videoFile r:link=\"rId2\"/></nvPr></nvPicPr>\
-             <blipFill><blip r:embed=\"rId1\"/></blipFill></pic></twoCellAnchor>"
+             <nvPr><a:videoFile r:link=\"rId2\"/></nvPr></nvPicPr>\
+             <blipFill><a:blip r:embed=\"rId1\"/></blipFill></pic></twoCellAnchor>"
         );
         let data = sheet(&format!("<row r=\"1\">{}</row>", cell("A1", "Hello")));
         let mut parts = book(&[("Data", &data, None)]);
@@ -4523,7 +4896,7 @@ mod tests {
         );
         parts.push((
             "xl/drawings/drawing1.xml".to_string(),
-            format!("<wsDr>{anchor}</wsDr>").into_bytes(),
+            drawing_part(&anchor).into_bytes(),
         ));
         parts.push((
             "xl/media/image1.png".to_string(),
@@ -4542,8 +4915,8 @@ mod tests {
         // the same way: the page names a link, and the still the frame carries is drawn beside it.
         let anchor = format!(
             "<twoCellAnchor>{ANCHOR_BOX}<pic><nvPicPr><cNvPr id=\"1\" name=\"Video 1\"/>\
-             <nvPr><videoFile/></nvPr></nvPicPr>\
-             <blipFill><blip r:embed=\"rId1\"/></blipFill></pic></twoCellAnchor>"
+             <nvPr><a:videoFile/></nvPr></nvPicPr>\
+             <blipFill><a:blip r:embed=\"rId1\"/></blipFill></pic></twoCellAnchor>"
         );
         let data = sheet(&format!("<row r=\"1\">{}</row>", cell("A1", "Hello")));
         let mut parts = book(&[("Data", &data, None)]);
@@ -4556,7 +4929,7 @@ mod tests {
         );
         parts.push((
             "xl/drawings/drawing1.xml".to_string(),
-            format!("<wsDr>{anchor}</wsDr>").into_bytes(),
+            drawing_part(&anchor).into_bytes(),
         ));
         parts.push((
             "xl/media/image1.png".to_string(),

@@ -87,10 +87,12 @@ const DRAWING_CONTENT_TYPE: &str = "application/vnd.openxmlformats-officedocumen
 const DRAWING_REL_TYPE: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing";
 
-/// The spreadsheet drawing's own namespace and the directories a workbook keeps a picture's bytes
-/// and the drawing that anchors it in. Word and PowerPoint spell all three differently, so they
-/// stay here rather than in the shared packaging module.
-const XDR_NS: &str = "http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing";
+/// The spreadsheet drawing's own namespace, from the vocabulary, and the directories a workbook
+/// keeps a picture's bytes and the drawing that anchors it in. Word and PowerPoint spell the
+/// namespace differently, so it is named here rather than in the shared packaging module.
+fn xdr_ns() -> &'static str {
+    vocabulary().namespaces.uri("xdr", 0)
+}
 const MEDIA_DIRECTORY: &str = "xl/media/";
 const DRAWINGS_DIRECTORY: &str = "xl/drawings/";
 
@@ -1925,26 +1927,8 @@ pub(super) struct SheetMerges {
 
 /// A sheet's own merges: its `<mergeCells>` block, each `<mergeCell>`'s ref as written, the
 /// rectangle it names and the element's own text, and how many refs no reader can place.
-///
-/// # Errors
-///
-/// The part opens `<mergeCells>` or a `<mergeCell>` and never closes it, so its merges cannot be
-/// read.
-pub(super) fn sheet_merges(sheet: &str) -> Result<SheetMerges, Failure> {
-    let marks = &vocabulary().marks;
+pub(super) fn sheet_merges(sheet: &str) -> SheetMerges {
     let block = xml::first_element(sheet, "mergeCells");
-    if block.is_none() && xml::opened_not_closed(sheet, "mergeCells") {
-        return Err(Failure::usage(
-            marks.get("edit_merge_unclosed_block").to_string(),
-        ));
-    }
-    if let Some(block) = &block
-        && xml::opened_not_closed(&block.text, "mergeCell")
-    {
-        return Err(Failure::usage(
-            marks.get("edit_merge_unclosed_cell").to_string(),
-        ));
-    }
     let mut merges = Vec::new();
     if let Some(block) = &block {
         for found in xml::element_pattern("mergeCell").find_iter(&block.text) {
@@ -1961,11 +1945,11 @@ pub(super) fn sheet_merges(sheet: &str) -> Result<SheetMerges, Failure> {
         }
     }
     let unreadable = merges.iter().filter(|merge| merge.rect.is_none()).count();
-    Ok(SheetMerges {
+    SheetMerges {
         block,
         merges,
         unreadable,
-    })
+    }
 }
 
 // ── the style a cell inherits ────────────────────────────────────────────────────────────────

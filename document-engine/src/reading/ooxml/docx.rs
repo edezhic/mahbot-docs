@@ -19,9 +19,10 @@
 //!
 //! - **No panics of its own.** A reader error, an element nested past
 //!   [`max_element_depth`] or a part that will not parse degrades: the body makes the
-//!   package [`DocOutcome::Unreadable`] and every other part is skipped.
-//! - **Elements are matched on their local name** (namespace- and prefix-blind), so a
-//!   producer using a prefix other than `w:` still parses.
+//!   package [`DocOutcome::Unreadable`] and every other part is skipped and named.
+//! - **Every name is the one [`crate::names`] resolves for it** ([`Elem`] asks that rule), so a
+//!   producer using another prefix — or the strict spelling, or the default declaration — still
+//!   parses, and each walk reads a name only in the namespace it reads that name in.
 //! - **One sink stack**: text lands in the innermost open sink, so a cell or a text box
 //!   renders into its own buffer and is placed into the enclosing flow as one block.
 //! - **The walk's bookkeeping is bounded rather than document-decided**: table geometry
@@ -30,10 +31,12 @@
 
 use super::chart;
 use super::{
-    DocOutcome, Family, Relationship, SkippedImages, append_entity, ensure_out_dir,
-    read_relationships, read_zip_entry, related_part, relationship_targets, relationships,
-    resolve_part, scan_names, unopened_parts, unreadable, write_media_parts,
+    DocOutcome, Family, Relationship, SkippedImages, ZipEntry, append_entity, ensure_out_dir,
+    malformed, part_malformed_note, part_note, read_zip_entry, related_part, relationship_targets,
+    relationships_noted, resolve_part, scan_names_in, unopened_parts, unreadable,
+    write_media_parts,
 };
+use crate::names::Scopes;
 use crate::reading::output::{labeled_block, lines_of, note, text_lines};
 use crate::support::{attr, counted, mark, one_line, part_directory, rels_part_for, truncate};
 use quick_xml::Reader;
@@ -86,6 +89,9 @@ const DOCX_RELS_PART: &str = "word/_rels/document.xml.rels";
 /// The conventional styles part, used when the relationships name none.
 const DOCX_STYLES_PART: &str = "word/styles.xml";
 
+/// The conventional numbering part, used when the relationships name none.
+const DOCX_NUMBERING_PART: &str = "word/numbering.xml";
+
 const DOCX_BASE: &str = "word/";
 
 /// The most `w:basedOn` links followed: a document-controlled chain must not decide
@@ -112,18 +118,26 @@ type Xml<'a> = Reader<&'a [u8]>;
 /// The walker's only fault: the part being read is not usable.
 struct Fault;
 
-/// One element reduced to what the walk needs: its local name and its attributes, both
-/// owned so nothing borrows the event buffer while the walker mutates itself.
+/// One element reduced to what the walk needs: the namespace it is in, its local name and its
+/// attributes, all owned so nothing borrows the event buffer while the walker mutates itself.
 struct Elem {
+    /// The conventional prefix of the element's namespace, or `None` when it is in no namespace or
+    /// in one the vocabulary does not state. A walk reads a name only in the namespace it reads that
+    /// name in, so a foreign `w:p` is not a paragraph and neither is a drawingml `a:p`.
+    namespace: Option<&'static str>,
+    /// The element's local name.
     name: Vec<u8>,
-    attrs: Vec<(Vec<u8>, String)>,
+    /// Each attribute's conventional name — its namespace's prefix and its local name, or the local
+    /// name alone for an attribute in no namespace — and its value.
+    attrs: Vec<(String, String)>,
 }
 
 impl Elem {
-    /// The element with every attribute name's prefix stripped and every value unescaped.
-    /// An unreadable value reads as empty rather than costing the part.
-    fn of(event: &BytesStart<'_>) -> Self {
+    /// The element with its namespace and its attributes' names resolved through the part's scopes;
+    /// an unreadable value reads as empty rather than costing the part.
+    fn of(event: &BytesStart<'_>, scopes: &Scopes) -> Self {
         Self {
+            namespace: scopes.namespace(event.name().as_ref()),
             name: event.local_name().as_ref().to_vec(),
             attrs: event
                 .attributes()
@@ -131,7 +145,7 @@ impl Elem {
                 .flatten()
                 .map(|attribute| {
                     (
-                        attribute.key.local_name().as_ref().to_vec(),
+                        scopes.attribute(attribute.key.as_ref()),
                         attribute
                             .unescape_value()
                             .map(std::borrow::Cow::into_owned)
@@ -142,10 +156,17 @@ impl Elem {
         }
     }
 
+    /// Whether the element is in the namespace `prefix` names.
+    fn in_namespace(&self, prefix: &str) -> bool {
+        self.namespace == Some(prefix)
+    }
+
+    /// The value of the attribute of the conventional name `name` (`w:val`, `r:id`, or a bare name
+    /// for an attribute in no namespace).
     fn attr(&self, name: &str) -> Option<&str> {
         self.attrs
             .iter()
-            .find(|(key, _)| key.as_slice() == name.as_bytes())
+            .find(|(key, _)| key == name)
             .map(|(_, value)| value.as_str())
     }
 }
@@ -160,16 +181,47 @@ enum Ev {
     Eof,
     /// An event that contributes nothing (CDATA, comments, declarations).
     Skip,
-    /// The part can no longer be read.
-    Fault,
+    /// The part can no longer be read, with the fault the reader found.
+    Fault(String),
 }
 
-/// Read the next event, resolving text, entity references and errors into owned values.
-fn next_event(reader: &mut Xml<'_>, buffer: &mut Vec<u8>) -> Ev {
+/// Read the next event, resolving text, entity references and errors into owned values. The scope
+/// stack follows every start, empty and end event, so an element's name is read in the namespace
+/// its own declarations and its ancestors state.
+fn next_event(
+    reader: &mut Xml<'_>,
+    buffer: &mut Vec<u8>,
+    scopes: &mut Scopes,
+    ending: &mut Ending,
+) -> Ev {
     match reader.read_event_into(buffer) {
-        Ok(Event::Start(event)) => Ev::Start(Elem::of(&event)),
-        Ok(Event::Empty(event)) => Ev::Empty(Elem::of(&event)),
-        Ok(Event::End(_)) => Ev::End,
+        Ok(Event::Start(event)) => {
+            // A declaration the reader cannot decode leaves the scope unknown, so no name below it
+            // can be resolved: the part is named with the fault rather than read as one holding
+            // nothing. A part past the depth bound is answered by the walk's own bound, one level on.
+            if let Err(fault) = scopes.open(&event)
+                && let Some(reason) = crate::support::scope_fault(&fault)
+            {
+                return Ev::Fault(reason);
+            }
+            Ev::Start(Elem::of(&event, scopes))
+        }
+        Ok(Event::Empty(event)) => {
+            let opened = scopes.open(&event);
+            let elem = Elem::of(&event, scopes);
+            scopes.close();
+            match opened {
+                Ok(()) => Ev::Empty(elem),
+                Err(fault) => match crate::support::scope_fault(&fault) {
+                    Some(reason) => Ev::Fault(reason),
+                    None => Ev::Empty(elem),
+                },
+            }
+        }
+        Ok(Event::End(_)) => {
+            scopes.close();
+            Ev::End
+        }
         // A character that will not decode costs that text, not the part — the
         // same bargain the run text made before this walker existed.
         Ok(Event::Text(event)) => match event.xml10_content() {
@@ -181,10 +233,32 @@ fn next_event(reader: &mut Xml<'_>, buffer: &mut Vec<u8>) -> Ev {
             append_entity(&mut text, &reference);
             Ev::Text(text)
         }
-        Ok(Event::Eof) => Ev::Eof,
+        // A part cut short — inside a tag, or at an element boundary — states what it reached:
+        // the walk ends there, and the caller names the cut with the part.
+        Ok(Event::Eof) => {
+            if scopes.still_open() {
+                *ending = Ending::Cut;
+            }
+            Ev::Eof
+        }
         Ok(_) => Ev::Skip,
-        Err(_) => Ev::Fault,
+        Err(error) if crate::support::xml_cut_short(&error) => {
+            *ending = Ending::Cut;
+            Ev::Eof
+        }
+        Err(error) => Ev::Fault(crate::support::fault_text(&error)),
     }
+}
+
+/// How a part's walk ended.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Ending {
+    /// Every element the walk opened closed before the bytes ended.
+    #[default]
+    Whole,
+    /// The bytes stop before the part's own end: what it states is delivered, and the caller names
+    /// the cut with the part.
+    Cut,
 }
 
 /// Which dispatch table [`Word::content`] uses for a container's children.
@@ -269,27 +343,57 @@ struct Word {
     counting: bool,
     /// The tracked changes seen, for the summary line.
     revisions: Revisions,
+    /// The fault the part's reader found, when it stopped on one: what a reading names a part it
+    /// cannot parse by.
+    fault: Option<String>,
+    /// How the part being walked ended: one cut short delivers what it states, and the caller names
+    /// the cut with the part.
+    ending: Ending,
+    /// The namespace scopes of the part being walked, so an element is recognised by the namespace
+    /// it is in and not only by its local name.
+    scopes: Scopes,
+    /// The notes the walk raised about parts it could not read: a peripheral part that is present
+    /// but not readable XML is named with its own name and the fault, rather than vanishing.
+    notes: Vec<String>,
 }
 
 impl Word {
     /// A walker over the parts `rels` names, with those parts and the chart parts already read.
+    /// `notes` carries what the caller could not read before the walk began — the package's own
+    /// relationship list — so every part a reading could not read is named in one list.
     fn new<R: Read + Seek>(
         rels: &[Relationship],
         archive: &mut ZipArchive<R>,
         charts: HashMap<String, chart::ChartRead>,
+        mut notes: Vec<String>,
     ) -> Self {
         // The notes parts are named by relationship kind, so each is resolved
         // from the list before the list becomes the id lookup the walk needs.
         let footnotes_part = notes_part(rels, NoteKind::Footnote);
         let endnotes_part = notes_part(rels, NoteKind::Endnote);
         let comments_part = notes_part(rels, NoteKind::Comment);
+        let styles = Styles::load(rels, archive, &mut notes);
+        // The numbering part is not read for content — this reading does not show list numbering —
+        // but a part that is present and not read whole, or that nests past the depth bound, is
+        // named rather than vanishing while the page view names the same bytes.
+        let numbering = related_part(
+            rels,
+            DOCX_BASE,
+            |kind| kind.ends_with("/numbering"),
+            DOCX_NUMBERING_PART,
+        );
+        if let Some(xml) = read_zip_entry(archive, &numbering).bytes()
+            && let Some(line) = crate::support::scan_part(&numbering, &xml)
+        {
+            notes.push(line);
+        }
         Self {
             rel_targets: relationship_targets(rels),
             base: DOCX_BASE.to_owned(),
             footnotes: Notes::load(NoteKind::Footnote, &footnotes_part, archive),
             endnotes: Notes::load(NoteKind::Endnote, &endnotes_part, archive),
             comments: Notes::load(NoteKind::Comment, &comments_part, archive),
-            styles: Styles::load(rels, archive),
+            styles,
             buffers: Vec::new(),
             paras: Vec::new(),
             tables: Vec::new(),
@@ -307,6 +411,10 @@ impl Word {
             tables_empty: 0,
             counting: true,
             revisions: Revisions::default(),
+            fault: None,
+            ending: Ending::Whole,
+            scopes: Scopes::new(),
+            notes,
         }
     }
 
@@ -381,14 +489,59 @@ impl Word {
     /// package's, set when the walker was built.
     fn body(&mut self, xml: &[u8]) -> Option<String> {
         let sink = self.read_part(xml, true).ok()?;
+        self.note_depth(DOCX_BODY_PART);
+        if self.ending == Ending::Cut {
+            self.notes
+                .push(crate::support::part_cut_note(DOCX_BODY_PART));
+        }
         self.described.extend(sink.charts);
         Some(sink.text)
+    }
+
+    /// The fault the part's reader found, when it stopped on one.
+    fn fault(&self) -> Option<&str> {
+        self.fault.as_deref()
+    }
+
+    /// The notes the walk raised about parts it could not read.
+    fn part_notes(&self) -> &[String] {
+        &self.notes
+    }
+
+    /// Record the fault the part's reader found and answer the walker's one fault.
+    fn faulted(&mut self, reason: String) -> Fault {
+        self.fault = Some(reason);
+        Fault
+    }
+    /// Consume the children of the element just opened without descending into them, so the scopes
+    /// stay balanced: the part is read down to the depth bound, and what stands below it is named by
+    /// [`Self::note_depth`] rather than walked.
+    fn skip_children(&mut self, reader: &mut Xml<'_>) -> Result<(), Fault> {
+        let mut buffer = Vec::new();
+        let mut depth = 0usize;
+        loop {
+            match next_event(reader, &mut buffer, &mut self.scopes, &mut self.ending) {
+                Ev::Start(_) => depth += 1,
+                Ev::End if depth == 0 => return Ok(()),
+                Ev::End => depth -= 1,
+                Ev::Eof => return Ok(()),
+                Ev::Fault(reason) => return Err(self.faulted(reason)),
+                Ev::Empty(_) | Ev::Text(_) | Ev::Skip => {}
+            }
+            buffer.clear();
+        }
+    }
+    /// Note the part as one nested past the bound, when the walk just ended read it down to it.
+    fn note_depth(&mut self, part: &str) {
+        crate::support::note_depth(&mut self.notes, &self.scopes, part);
     }
 
     /// Enter the story part `part`: its directory and relationship lookup are set together,
     /// so a reference in it resolves the way that part's own relationships spell it.
     fn enter_story_part<R: Read + Seek>(&mut self, archive: &mut ZipArchive<R>, part: &str) {
-        let rels = read_relationships(archive, &rels_part_for(part)).unwrap_or_default();
+        // The part names its own notes, comments and charts nowhere else: a list that cannot be read
+        // is named rather than left to the conventional names.
+        let rels = relationships_noted(archive, &rels_part_for(part), &mut self.notes).or_default();
         part_directory(part).clone_into(&mut self.base);
         self.rel_targets = relationship_targets(&rels);
     }
@@ -413,16 +566,21 @@ impl Word {
         self.fields.clear();
         self.comment_ranges.clear();
         self.text_boxes = 0;
+        self.scopes = Scopes::new();
+        self.fault = None;
+        self.ending = Ending::Whole;
     }
 
     /// Read a container's children until the element's matching `End`.
     fn content(&mut self, reader: &mut Xml<'_>, level: usize, ctx: Ctx) -> Result<(), Fault> {
+        // Past the bound the content below is left out and the part is named for it: descending
+        // would grow the walk's own stack by one frame per element the document states.
         if level >= max_element_depth() {
-            return Err(Fault);
+            return self.skip_children(reader);
         }
         let mut buffer = Vec::new();
         loop {
-            match next_event(reader, &mut buffer) {
+            match next_event(reader, &mut buffer, &mut self.scopes, &mut self.ending) {
                 Ev::Start(elem) => {
                     self.record(&elem);
                     self.element(reader, level + 1, ctx, &elem, false)?;
@@ -432,7 +590,7 @@ impl Word {
                     self.element(reader, level + 1, ctx, &elem, true)?;
                 }
                 Ev::End | Ev::Eof => return Ok(()),
-                Ev::Fault => return Err(Fault),
+                Ev::Fault(reason) => return Err(self.faulted(reason)),
                 // Character data belongs to `w:t`/`w:delText`/`w:instrText` alone.
                 Ev::Text(_) | Ev::Skip => {}
             }
@@ -449,8 +607,8 @@ impl Word {
         empty: bool,
     ) -> Result<(), Fault> {
         // A property change is a formatting revision, and most also raise the marker of the
-        // thing whose formatting changed.
-        if is_property_change(&elem.name) {
+        // thing whose formatting changed. A foreign element is neither, whatever it is called.
+        if elem.in_namespace("w") && is_property_change(&elem.name) {
             self.change_marker(ctx, &elem.name);
             return self.ignored(reader, level, empty);
         }
@@ -534,7 +692,7 @@ impl Word {
     fn run_text(&mut self, reader: &mut Xml<'_>, level: usize) -> Result<(), Fault> {
         let mut buffer = Vec::new();
         loop {
-            match next_event(reader, &mut buffer) {
+            match next_event(reader, &mut buffer, &mut self.scopes, &mut self.ending) {
                 Ev::Text(text) => self.push_text(&text),
                 Ev::Start(elem) => {
                     self.record(&elem);
@@ -542,7 +700,7 @@ impl Word {
                 }
                 Ev::Empty(elem) => self.record(&elem),
                 Ev::End | Ev::Eof => return Ok(()),
-                Ev::Fault => return Err(Fault),
+                Ev::Fault(reason) => return Err(self.faulted(reason)),
                 Ev::Skip => {}
             }
             buffer.clear();
@@ -560,20 +718,24 @@ impl Word {
             String::from_utf8_lossy(&elem.name).into_owned(),
             elem.attrs
                 .iter()
-                .map(|(name, value)| (String::from_utf8_lossy(name).into_owned(), value.clone()))
+                .map(|(name, value)| (name.clone(), value.clone()))
                 .collect(),
         );
         let engine = &crate::vocabulary::vocabulary().engine;
         let parsed = if empty {
             crate::math::Parsed::whole(start)
         } else {
-            crate::math::read(
+            let parsed = crate::math::read(
                 reader,
                 start,
                 engine.math_depth_max,
                 engine.math_elements_max,
             )
-            .ok_or(Fault)?
+            .ok_or(Fault)?;
+            // The equation's own reader consumed its subtree, the closing tag included, so the
+            // scope frame the walk opened for the equation is closed here.
+            self.scopes.close();
+            parsed
         };
         let printed = crate::math::printed(
             &parsed.element,
@@ -608,67 +770,74 @@ impl Word {
         elem: &Elem,
         empty: bool,
     ) -> Result<(), Fault> {
-        match elem.name.as_slice() {
-            b"p" => self.paragraph(reader, level, empty),
-            b"t" | b"delText" => {
+        // A name is read only in the namespace this walk reads it in: WordprocessingML, a chart
+        // reference (`c:chart`, `cx:chart`) and math. A known name in another namespace (`a:p`,
+        // `a:t`, `a:tbl`) is a plain container, exactly as the page view reads it, so the reading
+        // and the page never disagree about a name. A foreign container's children are still
+        // walked, so a real `w:t` inside it reads.
+        match (elem.namespace, elem.name.as_slice()) {
+            (Some("w"), b"p") => self.paragraph(reader, level, empty),
+            (Some("w"), b"t" | b"delText") => {
                 if empty {
                     Ok(())
                 } else {
                     self.run_text(reader, level)
                 }
             }
-            b"tab" | b"br" | b"cr" | b"noBreakHyphen" | b"softHyphen" | b"sym" => {
+            (Some("w"), b"tab" | b"br" | b"cr" | b"noBreakHyphen" | b"softHyphen" | b"sym") => {
                 self.leaf_text(elem);
                 self.ignored(reader, level, empty)
             }
-            b"tbl" => self.table(reader, level, empty),
-            b"tr" if !self.tables.is_empty() => self.row(reader, level, empty),
-            b"tc" if !self.tables.is_empty() => self.cell(reader, level, empty),
-            b"pPr" => self.props(reader, level, Ctx::ParagraphProps, empty),
-            b"rPr" => self.run_props(reader, level, empty),
-            b"tblPr" => self.props(reader, level, Ctx::TableProps, empty),
-            b"tblGrid" => self.table_grid(reader, level, empty),
+            (Some("w"), b"tbl") => self.table(reader, level, empty),
+            (Some("w"), b"tr") if !self.tables.is_empty() => self.row(reader, level, empty),
+            (Some("w"), b"tc") if !self.tables.is_empty() => self.cell(reader, level, empty),
+            (Some("w"), b"pPr") => self.props(reader, level, Ctx::ParagraphProps, empty),
+            (Some("w"), b"rPr") => self.run_props(reader, level, empty),
+            (Some("w"), b"tblPr") => self.props(reader, level, Ctx::TableProps, empty),
+            (Some("w"), b"tblGrid") => self.table_grid(reader, level, empty),
             // The row's own properties, and the table-property exceptions Word writes beside
             // `w:trPr` rather than inside it: the row reports both.
-            b"trPr" | b"tblPrEx" => self.props(reader, level, Ctx::RowProps, empty),
-            b"tcPr" => self.props(reader, level, Ctx::CellProps, empty),
-            b"sectPr" => self.props(reader, level, Ctx::SectionProps, empty),
-            b"ins" | b"del" | b"moveTo" | b"moveFrom" => self.revision(reader, level, elem, empty),
-            b"footnoteReference" => {
+            (Some("w"), b"trPr" | b"tblPrEx") => self.props(reader, level, Ctx::RowProps, empty),
+            (Some("w"), b"tcPr") => self.props(reader, level, Ctx::CellProps, empty),
+            (Some("w"), b"sectPr") => self.props(reader, level, Ctx::SectionProps, empty),
+            (Some("w"), b"ins" | b"del" | b"moveTo" | b"moveFrom") => {
+                self.revision(reader, level, elem, empty)
+            }
+            (Some("w"), b"footnoteReference") => {
                 self.note_reference(elem, NoteKind::Footnote);
                 self.ignored(reader, level, empty)
             }
-            b"endnoteReference" => {
+            (Some("w"), b"endnoteReference") => {
                 self.note_reference(elem, NoteKind::Endnote);
                 self.ignored(reader, level, empty)
             }
-            b"commentRangeStart" | b"commentRangeEnd" | b"commentReference" => {
+            (Some("w"), b"commentRangeStart" | b"commentRangeEnd" | b"commentReference") => {
                 self.comment_marker(elem);
                 self.ignored(reader, level, empty)
             }
-            b"fldSimple" => self.simple_field(reader, level, elem, empty),
-            b"fldChar" => {
+            (Some("w"), b"fldSimple") => self.simple_field(reader, level, elem, empty),
+            (Some("w"), b"fldChar") => {
                 self.field_char(elem);
                 self.ignored(reader, level, empty)
             }
-            b"instrText" => self.instr_text(reader, level, empty),
+            (Some("w"), b"instrText") => self.instr_text(reader, level, empty),
             // `w:delInstrText` is part of a deleted field instruction and `w:numberingChange`
             // names a list change: neither is text, and the `w:sdt` placeholder properties hold
             // no content either.
-            b"delInstrText" | b"numberingChange" | b"sdtPr" | b"sdtEndPr" => {
+            (Some("w"), b"delInstrText" | b"numberingChange" | b"sdtPr" | b"sdtEndPr") => {
                 self.ignored(reader, level, empty)
             }
-            b"txbxContent" => self.text_box(reader, level, empty),
-            b"hyperlink" => self.hyperlink(reader, level, elem, empty),
+            (Some("w"), b"txbxContent") => self.text_box(reader, level, empty),
+            (Some("w"), b"hyperlink") => self.hyperlink(reader, level, elem, empty),
             // An equation is read as what it says rather than as its text runs glued together: the
             // subtree is read into the shared equation tree and printed in the linear form
             // `crate::math` states, marked so an agent can tell an equation from prose.
-            b"oMath" | b"oMathPara" => self.equation(reader, elem, empty),
-            b"chart" => {
+            (Some("m"), b"oMath" | b"oMathPara") => self.equation(reader, elem, empty),
+            (Some("c" | "cx"), b"chart") => {
                 self.chart(elem);
                 self.ignored(reader, level, empty)
             }
-            b"AlternateContent" => self.alternate_content(reader, level, empty),
+            (Some("mc"), b"AlternateContent") => self.alternate_content(reader, level, empty),
             // Everything else is a plain container (`w:document`, `w:body`, `w:r`, `w:smartTag`,
             // `w:sdt`, `w:drawing`, `w:pict`, the bookmarks, …): its children are body content.
             _ => self.flow(reader, level, empty),
@@ -725,11 +894,11 @@ impl Word {
     /// [`Self::enter_story_part`].
     fn link_address(&self, elem: &Elem) -> Option<String> {
         let anchor = elem
-            .attr("anchor")
+            .attr("w:anchor")
             .map(str::trim)
             .filter(|anchor| !anchor.is_empty())
             .map(|anchor| one_line(anchor.to_owned()));
-        let Some(id) = elem.attr("id") else {
+        let Some(id) = elem.attr("r:id") else {
             return anchor.map(|_| "internal".to_owned());
         };
         let target = self.rel(id).map(str::trim)?;
@@ -748,7 +917,7 @@ impl Word {
     /// relationships and directory, so a chart any of them shows is described.
     fn chart(&mut self, elem: &Elem) {
         let Some(part) = elem
-            .attr("id")
+            .attr("r:id")
             .and_then(|id| self.rel(id))
             .map(|target| resolve_part(&self.base, target))
         else {
@@ -783,11 +952,14 @@ impl Word {
         elem: &Elem,
         empty: bool,
     ) -> Result<(), Fault> {
+        if !elem.in_namespace("w") {
+            return self.ignored(reader, level, empty);
+        }
         match elem.name.as_slice() {
             b"pStyle" => {
                 if let Some(para) = self.paras.last_mut() {
                     para.style = elem
-                        .attr("val")
+                        .attr("w:val")
                         .map(str::trim)
                         .filter(|style| !style.is_empty())
                         .map(str::to_owned);
@@ -814,6 +986,9 @@ impl Word {
         elem: &Elem,
         empty: bool,
     ) -> Result<(), Fault> {
+        if !elem.in_namespace("w") {
+            return self.ignored(reader, level, empty);
+        }
         match elem.name.as_slice() {
             b"ins" => self.para_mark(mark("docx_para_mark_ins")),
             b"del" => self.para_mark(mark("docx_para_mark_del")),
@@ -843,6 +1018,9 @@ impl Word {
         elem: &Elem,
         empty: bool,
     ) -> Result<(), Fault> {
+        if !elem.in_namespace("w") {
+            return self.ignored(reader, level, empty);
+        }
         match elem.name.as_slice() {
             b"ins" | b"moveTo" => self.row_mark(Mark::Inserted),
             b"del" | b"moveFrom" => self.row_mark(Mark::Deleted),
@@ -869,7 +1047,10 @@ impl Word {
         elem: &Elem,
         empty: bool,
     ) -> Result<(), Fault> {
-        let restart = elem.attr("val") == Some("restart");
+        if !elem.in_namespace("w") {
+            return self.ignored(reader, level, empty);
+        }
+        let restart = elem.attr("w:val") == Some("restart");
         match elem.name.as_slice() {
             b"gridSpan" => {
                 if let Some(cell) = self.cells.last_mut() {
@@ -911,6 +1092,9 @@ impl Word {
         elem: &Elem,
         empty: bool,
     ) -> Result<(), Fault> {
+        if !elem.in_namespace("w") {
+            return self.ignored(reader, level, empty);
+        }
         match elem.name.as_slice() {
             b"headerReference" => self.reference_part(elem, true),
             b"footerReference" => self.reference_part(elem, false),
@@ -1039,7 +1223,7 @@ impl Word {
         let mut buffer = Vec::new();
         let mut columns = 0;
         loop {
-            match next_event(reader, &mut buffer) {
+            match next_event(reader, &mut buffer, &mut self.scopes, &mut self.ending) {
                 Ev::Start(elem) => {
                     self.record(&elem);
                     if self.grid_child(&elem) {
@@ -1054,7 +1238,7 @@ impl Word {
                     }
                 }
                 Ev::End | Ev::Eof => break,
-                Ev::Fault => return Err(Fault),
+                Ev::Fault(reason) => return Err(self.faulted(reason)),
                 Ev::Text(_) | Ev::Skip => {}
             }
             buffer.clear();
@@ -1068,6 +1252,9 @@ impl Word {
     /// One `w:tblGrid` child: a `w:gridCol` widens the declared grid, and a `w:tblGridChange` marks
     /// the table revised. Returns whether the child is a column.
     fn grid_child(&mut self, elem: &Elem) -> bool {
+        if !elem.in_namespace("w") {
+            return false;
+        }
         match elem.name.as_slice() {
             b"gridCol" => true,
             b"tblGridChange" => {
@@ -1175,7 +1362,7 @@ impl Word {
 
     /// `w:footnoteReference`/`w:endnoteReference`: the note's number where it is anchored.
     fn note_reference(&mut self, elem: &Elem, kind: NoteKind) {
-        let Some(id) = elem.attr("id") else {
+        let Some(id) = elem.attr("w:id") else {
             return;
         };
         let number = self.notes_mut(kind).reference(id);
@@ -1186,7 +1373,7 @@ impl Word {
     /// A comment's range or point marker. A comment whose range was opened is
     /// not reported again at its point reference.
     fn comment_marker(&mut self, elem: &Elem) {
-        let Some(id) = elem.attr("id") else {
+        let Some(id) = elem.attr("w:id") else {
             return;
         };
         let suffix = match elem.name.as_slice() {
@@ -1212,7 +1399,7 @@ impl Word {
         empty: bool,
     ) -> Result<(), Fault> {
         let marker = elem
-            .attr("instr")
+            .attr("w:instr")
             .map_or_else(|| mark("docx_field_empty").to_owned(), field_marker);
         self.push_str(&marker);
         self.flow(reader, level, empty)
@@ -1221,7 +1408,7 @@ impl Word {
     /// A complex field's `w:fldChar`: its instruction is reported at the
     /// `separate`, or when the field closes without one.
     fn field_char(&mut self, elem: &Elem) {
-        match elem.attr("fldCharType") {
+        match elem.attr("w:fldCharType") {
             Some("begin") => self.fields.push(Field {
                 pending: true,
                 ..Field::default()
@@ -1277,11 +1464,11 @@ impl Word {
         let mut buffer = Vec::new();
         let mut text = String::new();
         loop {
-            match next_event(reader, &mut buffer) {
+            match next_event(reader, &mut buffer, &mut self.scopes, &mut self.ending) {
                 Ev::Text(piece) => text.push_str(&piece),
                 Ev::Start(_) => self.ignored(reader, level + 1, false)?,
                 Ev::End | Ev::Eof => break,
-                Ev::Fault => return Err(Fault),
+                Ev::Fault(reason) => return Err(self.faulted(reason)),
                 Ev::Empty(_) | Ev::Skip => {}
             }
             buffer.clear();
@@ -1335,12 +1522,12 @@ impl Word {
         // rendered anything.
         let base = self.revisions.mark();
         loop {
-            match next_event(reader, &mut buffer) {
+            match next_event(reader, &mut buffer, &mut self.scopes, &mut self.ending) {
                 // Every choice and fallback is consumed at the depth a child of
                 // this element has. A later one carries the text of one that had
                 // none, and the fallback speaks only when no choice rendered
                 // anything: Word writes the same content in each copy.
-                Ev::Start(elem) if elem.name == b"Choice" => {
+                Ev::Start(elem) if elem.in_namespace("mc") && elem.name == b"Choice" => {
                     if renders_nothing(choice.as_ref()) {
                         self.revisions.rollback(base);
                         choice = Some(self.render_block(reader, level + 1)?);
@@ -1348,7 +1535,7 @@ impl Word {
                         self.discarded(reader, level + 1, false)?;
                     }
                 }
-                Ev::Start(elem) if elem.name == b"Fallback" => {
+                Ev::Start(elem) if elem.in_namespace("mc") && elem.name == b"Fallback" => {
                     if renders_nothing(fallback.as_ref()) && renders_nothing(choice.as_ref()) {
                         self.revisions.rollback(base);
                         fallback = Some(self.render_block(reader, level + 1)?);
@@ -1358,7 +1545,7 @@ impl Word {
                 }
                 Ev::Start(_) => self.discarded(reader, level + 1, false)?,
                 Ev::End | Ev::Eof => break,
-                Ev::Fault => return Err(Fault),
+                Ev::Fault(reason) => return Err(self.faulted(reason)),
                 Ev::Text(_) | Ev::Empty(_) | Ev::Skip => {}
             }
             buffer.clear();
@@ -1405,13 +1592,13 @@ impl Word {
         if !self.collect_sections || self.text_boxes > 0 {
             return;
         }
-        let label = match elem.attr("type") {
+        let label = match elem.attr("w:type") {
             Some("first") => mark("word_variant_first_page"),
             Some("even") => mark("word_variant_even_pages"),
             _ => mark("word_variant_default"),
         };
         let Some(target) = elem
-            .attr("id")
+            .attr("r:id")
             .and_then(|id| self.rel(id))
             .map(str::to_owned)
         else {
@@ -1457,12 +1644,24 @@ impl Word {
             self.enter_story_part(archive, &entry.part);
             // A part that shows nothing shows nothing of its revisions either.
             let mark = self.revisions.mark();
-            match self.read_part(&xml, false) {
-                Ok(sink) if !sink.text.trim().is_empty() => {
+            if let Ok(sink) = self.read_part(&xml, false) {
+                self.note_depth(&entry.part);
+                if self.ending == Ending::Cut {
+                    self.notes.push(crate::support::part_cut_note(&entry.part));
+                }
+                if sink.text.trim().is_empty() {
+                    self.revisions.rollback(mark);
+                } else {
                     self.described.extend(sink.charts);
                     rendered.push((&entry.labels, sink.text));
                 }
-                _ => self.revisions.rollback(mark),
+            } else {
+                // A part that is present but not readable XML is named with its own name and the
+                // fault the reader found, rather than passing for a part the package does not hold.
+                if let Some(reason) = self.fault.take() {
+                    self.notes.push(part_malformed_note(&entry.part, &reason));
+                }
+                self.revisions.rollback(mark);
             }
         }
         let name = if header {
@@ -1508,8 +1707,8 @@ impl Word {
     }
 
     /// Walk a notes part, rendering every definition it holds into its own
-    /// buffer. A part that is missing or will not parse is skipped, and so is
-    /// whatever the part before it left open.
+    /// buffer. A part that is missing is skipped, and so is whatever the part before it left open;
+    /// a part that is present but not readable XML is named with its own name and the fault.
     fn read_definitions<R: Read + Seek>(&mut self, kind: NoteKind, archive: &mut ZipArchive<R>) {
         // The part is read here rather than held since the body was walked: one
         // notes part at a time is resident, like every other part.
@@ -1522,7 +1721,16 @@ impl Word {
         self.enter_story_part(archive, &part);
         self.reset_part();
         let mut reader = Reader::from_reader(xml.as_slice());
-        let _ = self.definitions(&mut reader, 0, kind);
+        if self.definitions(&mut reader, 0, kind).is_err()
+            && let Some(reason) = self.fault.take()
+        {
+            self.notes.push(part_malformed_note(&part, &reason));
+        } else {
+            self.note_depth(&part);
+            if self.ending == Ending::Cut {
+                self.notes.push(crate::support::part_cut_note(&part));
+            }
+        }
     }
 
     /// The definitions of a notes part, in part order.
@@ -1533,20 +1741,20 @@ impl Word {
         kind: NoteKind,
     ) -> Result<(), Fault> {
         if level >= max_element_depth() {
-            return Err(Fault);
+            return self.skip_children(reader);
         }
         let mut buffer = Vec::new();
         loop {
-            match next_event(reader, &mut buffer) {
-                Ev::Start(elem) if elem.name == kind.element() => {
+            match next_event(reader, &mut buffer, &mut self.scopes, &mut self.ending) {
+                Ev::Start(elem) if elem.in_namespace("w") && elem.name == kind.element() => {
                     self.definition(reader, level + 1, kind, &elem, false)?;
                 }
-                Ev::Empty(elem) if elem.name == kind.element() => {
+                Ev::Empty(elem) if elem.in_namespace("w") && elem.name == kind.element() => {
                     self.definition(reader, level + 1, kind, &elem, true)?;
                 }
                 Ev::Start(_) => self.definitions(reader, level + 1, kind)?,
                 Ev::End | Ev::Eof => return Ok(()),
-                Ev::Fault => return Err(Fault),
+                Ev::Fault(reason) => return Err(self.faulted(reason)),
                 Ev::Text(_) | Ev::Empty(_) | Ev::Skip => {}
             }
             buffer.clear();
@@ -1564,9 +1772,9 @@ impl Word {
         elem: &Elem,
         empty: bool,
     ) -> Result<(), Fault> {
-        let id = elem.attr("id").unwrap_or_default().to_owned();
-        let author = elem.attr("author").map(str::to_owned);
-        if !keeps_definition(kind, &id, elem.attr("type")) {
+        let id = elem.attr("w:id").unwrap_or_default().to_owned();
+        let author = elem.attr("w:author").map(str::to_owned);
+        if !keeps_definition(kind, &id, elem.attr("w:type")) {
             return self.ignored(reader, level, empty);
         }
         let mark = self.revisions.mark();
@@ -1982,9 +2190,9 @@ fn keeps_definition(kind: NoteKind, id: &str, type_attr: Option<&str>) -> bool {
 
 /// The ids a notes part defines, with the entries the walk skips left out.
 fn definition_ids(xml: &[u8], kind: NoteKind) -> Vec<String> {
-    scan_names(xml, &[kind.element()], |event| {
-        let id = attr(event, b"id")?;
-        let type_attr = attr(event, b"type");
+    scan_names_in(xml, &["w"], kind.element(), |scopes, event| {
+        let id = attr(scopes, event, "w:id")?;
+        let type_attr = attr(scopes, event, "w:type");
         keeps_definition(kind, &id, type_attr.as_deref()).then_some(id)
     })
     .unwrap_or_default()
@@ -2049,41 +2257,81 @@ struct StyleDef {
 
 impl Styles {
     /// Read the styles part the body's relationships name, or the conventional one. A part
-    /// that is missing or will not parse is empty by design: a paragraph then reads as its
+    /// that is missing or is not a stylesheet is empty by design: a paragraph then reads as its
     /// own outline level or style id says, so a package that lost its styles reads as a
     /// document without headings rather than as one that could not be read.
-    fn load<R: Read + Seek>(rels: &[Relationship], archive: &mut ZipArchive<R>) -> Self {
+    ///
+    /// A part cut short delivers the styles it reached and the cut is named with the part; one that is
+    /// present but not readable XML is named with what stopped its walk; a missing part is not named.
+    fn load<R: Read + Seek>(
+        rels: &[Relationship],
+        archive: &mut ZipArchive<R>,
+        notes: &mut Vec<String>,
+    ) -> Self {
         let part = related_part(
             rels,
             DOCX_BASE,
             |kind| kind.ends_with("/styles"),
             DOCX_STYLES_PART,
         );
-        read_zip_entry(archive, &part)
-            .bytes()
-            .map_or_else(Self::default, |xml| Self::parse(&xml))
+        match read_zip_entry(archive, &part) {
+            ZipEntry::Bytes(xml) => match Self::parse(&xml) {
+                Ok((styles, cut)) => {
+                    if cut {
+                        notes.push(crate::support::part_cut_note(&part));
+                    }
+                    styles
+                }
+                Err(fault) => {
+                    notes.push(part_note(&part, &fault));
+                    Self::default()
+                }
+            },
+            ZipEntry::Missing | ZipEntry::Unreadable => Self::default(),
+        }
     }
 
     /// Parse a styles part: one scan that keeps the style it is inside and
-    /// collects each style as it closes. A part that cannot be read as XML is empty.
-    fn parse(xml: &[u8]) -> Self {
+    /// collects each style as it closes.
+    ///
+    /// # Errors
+    ///
+    /// The part is not readable XML, with the fault the reader found, or it nests past the depth
+    /// bound: either way the walk stops and the caller names the part. A part cut short answers the
+    /// styles it reached and says so, so the caller can name the cut with the part.
+    fn parse(xml: &[u8]) -> Result<(Self, bool), crate::names::Fault> {
         let mut styles = Self::default();
         let mut scan = StyleScan::default();
         let mut reader = Reader::from_reader(xml);
         let mut buffer = Vec::new();
+        let mut scopes = Scopes::new();
         loop {
-            let Ok(event) = reader.read_event_into(&mut buffer) else {
-                return Self::default();
+            let event = match reader.read_event_into(&mut buffer) {
+                Ok(event) => event,
+                // A part cut inside a tag is a cut: the styles it reached are delivered, as they are
+                // for a part that ends at an element boundary.
+                Err(error) => {
+                    if crate::support::xml_cut_short(&error) {
+                        return Ok((styles, true));
+                    }
+                    return Err(crate::names::Fault::Malformed(crate::support::fault_text(
+                        &error,
+                    )));
+                }
             };
-            if let Some(closed) = scan.note(&event) {
+            let closes = scopes.note(&event)?;
+            if let Some(closed) = scan.note(&event, &scopes) {
                 styles.defs.insert(closed.0, closed.1);
+            }
+            if closes {
+                scopes.close();
             }
             if matches!(event, Event::Eof) {
                 break;
             }
             buffer.clear();
         }
-        styles
+        Ok((styles, scopes.still_open()))
     }
 
     /// The heading level `style` names: what the style itself states — the
@@ -2123,16 +2371,19 @@ struct StyleScan {
 
 impl StyleScan {
     /// Note one event of the styles part, returning the style a close completed.
-    fn note(&mut self, event: &Event) -> Option<(String, StyleDef)> {
+    fn note(&mut self, event: &Event, scopes: &Scopes) -> Option<(String, StyleDef)> {
         match event {
-            Event::Start(event) => self.element(&Elem::of(event), false),
-            Event::Empty(event) => self.element(&Elem::of(event), true),
-            Event::End(event) => match event.local_name().as_ref() {
-                b"pPr" => {
+            Event::Start(event) => self.element(&Elem::of(event, scopes), false),
+            Event::Empty(event) => self.element(&Elem::of(event, scopes), true),
+            Event::End(event) => match (
+                scopes.namespace(event.name().as_ref()),
+                event.local_name().as_ref(),
+            ) {
+                (Some("w"), b"pPr") => {
                     self.paragraph_props = false;
                     None
                 }
-                b"style" => self.current.take(),
+                (Some("w"), b"style") => self.current.take(),
                 _ => None,
             },
             _ => None,
@@ -2140,17 +2391,21 @@ impl StyleScan {
     }
 
     /// Note one element: what a style states about itself, and where its own
-    /// properties begin. `Some` when the element is a style that closed itself.
+    /// properties begin. `Some` when the element is a style that closed itself. An element in a
+    /// namespace the vocabulary does not state states nothing about a style, whatever its name.
     fn element(&mut self, elem: &Elem, empty: bool) -> Option<(String, StyleDef)> {
+        if !elem.in_namespace("w") {
+            return None;
+        }
         match elem.name.as_slice() {
             b"style" => {
                 // A style whose type is present and is not a paragraph style is
                 // not one a paragraph can name.
                 let paragraph = elem
-                    .attr("type")
+                    .attr("w:type")
                     .is_none_or(|kind| kind.trim() == "paragraph");
                 self.current = elem
-                    .attr("styleId")
+                    .attr("w:styleId")
                     .map(str::trim)
                     .filter(|id| !id.is_empty() && paragraph)
                     .map(|id| (id.to_owned(), StyleDef::default()));
@@ -2185,7 +2440,7 @@ impl StyleScan {
 /// body text. A value that is no number states nothing rather than reading as the
 /// first level.
 fn outline_level(elem: &Elem) -> Option<usize> {
-    elem.attr("val")
+    elem.attr("w:val")
         .and_then(|value| value.trim().parse().ok())
         .map(|value: usize| value.min(9))
 }
@@ -2198,7 +2453,7 @@ fn outline_heading(outline: usize) -> Option<usize> {
 
 /// The trimmed, non-empty `w:val` a `w:name`/`w:basedOn` carries.
 fn style_value(elem: &Elem) -> Option<String> {
-    elem.attr("val")
+    elem.attr("w:val")
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .map(str::to_owned)
@@ -2343,6 +2598,9 @@ fn is_property_change(name: &[u8]) -> bool {
 impl Revisions {
     /// Count one element when it is a revision, and remember who made it.
     fn record(&mut self, elem: &Elem) {
+        if !elem.in_namespace("w") {
+            return;
+        }
         match elem.name.as_slice() {
             b"ins" | b"cellIns" => self.tallies.insertions += 1,
             b"del" | b"cellDel" => self.tallies.deletions += 1,
@@ -2356,7 +2614,7 @@ impl Revisions {
         // The set is asked before anything is allocated: a revision repeating an
         // author costs a lookup, and only a new one is allocated — once, shared
         // by the list and the set.
-        let Some(author) = elem.attr("author") else {
+        let Some(author) = elem.attr("w:author") else {
             return;
         };
         if self.seen_authors.contains(author) {
@@ -2415,7 +2673,7 @@ fn renders_nothing(sink: Option<&Sink>) -> bool {
 /// and at most `max`: the value is document-controlled, so it never decides how
 /// much the walk allocates.
 fn numeric_attr(elem: &Elem, max: usize) -> usize {
-    elem.attr("val")
+    elem.attr("w:val")
         .and_then(|value| value.parse().ok())
         .unwrap_or(0)
         .min(max)
@@ -2431,17 +2689,19 @@ pub(crate) fn convert_docx(bytes: &[u8], out_dir: &Path) -> DocOutcome {
     let Some(body_xml) = read_zip_entry(&mut archive, DOCX_BODY_PART).bytes() else {
         return unreadable(Family::Docx);
     };
-    // A package that names no parts conventionally has no headers and no notes,
-    // so an unreadable relationship list costs nothing but those.
-    let rels = read_zip_entry(&mut archive, DOCX_RELS_PART)
-        .bytes()
-        .and_then(|xml| relationships(&xml))
-        .unwrap_or_default();
+    // A package that names no parts conventionally has no headers and no notes, so a relationship
+    // list that declares nothing costs nothing but those; one whose walk stopped on a fault is named
+    // with the part and the fault rather than passed off as a list that names nothing.
+    let mut notes = Vec::new();
+    let rels = relationships_noted(&mut archive, DOCX_RELS_PART, &mut notes).or_default();
 
     let charts = chart::read_charts(&mut archive, DOCX_CHARTS_PREFIX, false);
-    let mut word = Word::new(&rels, &mut archive, charts);
+    let mut word = Word::new(&rels, &mut archive, charts, notes);
     let Some(body) = word.body(&body_xml) else {
-        return unreadable(Family::Docx);
+        return match word.fault() {
+            Some(reason) => malformed(DOCX_BODY_PART, reason),
+            None => unreadable(Family::Docx),
+        };
     };
     // The body's bytes are done with: the peripheral parts are read one at a
     // time from here, so nothing large stays resident beside them.
@@ -2480,7 +2740,9 @@ pub(crate) fn convert_docx(bytes: &[u8], out_dir: &Path) -> DocOutcome {
         &mut skipped,
         &mut unshown,
     );
-    DocOutcome::text(text, images, skipped.notes(), unshown)
+    let mut notes = word.part_notes().to_vec();
+    notes.extend(skipped.notes());
+    DocOutcome::text(text, images, notes, unshown)
 }
 
 #[cfg(test)]
@@ -2488,14 +2750,21 @@ mod tests {
     use super::*;
     use crate::reading::ooxml::test_fixtures::{COLUMN_CHART, DOCX_BODY, zip_fixture};
 
-    /// The namespaces a Word part is written with: the body's own, the
-    /// relationship one, and the two a text box needs.
+    /// The namespaces a Word part is written with: the body's own, the relationship one, the
+    /// markup-compatibility and VML ones, and the drawing, chart, diagram and math ones a picture,
+    /// a chart or an equation needs.
     const NAMESPACES: &str = concat!(
         r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" "#,
         r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" "#,
         r#"xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" "#,
         r#"xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape" "#,
-        r#"xmlns:v="urn:schemas-microsoft-com:vml""#,
+        r#"xmlns:v="urn:schemas-microsoft-com:vml" "#,
+        r#"xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" "#,
+        r#"xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" "#,
+        r#"xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" "#,
+        r#"xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram" "#,
+        r#"xmlns:cx="http://schemas.microsoft.com/office/drawing/2014/chartex" "#,
+        r#"xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math""#,
     );
 
     /// A `word/document.xml` part around `body`.
@@ -2505,7 +2774,9 @@ mod tests {
 
     /// A `word/_rels/document.xml.rels` part around `entries`.
     fn rels(entries: &str) -> String {
-        format!("<Relationships>{entries}</Relationships>")
+        format!(
+            "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">{entries}</Relationships>"
+        )
     }
 
     /// A relationship entry of the usual shape.
@@ -2514,11 +2785,27 @@ mod tests {
         format!(r#"<Relationship Id="{id}" Type="{base}/{kind}" Target="{target}"/>"#)
     }
 
+    /// `part` with the namespaces a Word part declares, when it declares none: a part's names are
+    /// resolved through its own declarations, so a fixture that states none names nothing.
+    fn declared(part: &str) -> String {
+        if part.contains("xmlns") {
+            return part.to_owned();
+        }
+        match part.find('>') {
+            Some(at) => format!("{} {NAMESPACES}{}", &part[..at], &part[at..]),
+            None => part.to_owned(),
+        }
+    }
+
     /// A package with one body and, optionally, other parts.
     fn package(body: &str, parts: &[(&str, &str)]) -> Vec<u8> {
         let document = document(body);
+        let declared: Vec<(&str, String)> = parts
+            .iter()
+            .map(|(path, xml)| (*path, declared(xml)))
+            .collect();
         let mut entries: Vec<(&str, &[u8])> = vec![("word/document.xml", document.as_bytes())];
-        entries.extend(parts.iter().map(|(path, xml)| (*path, xml.as_bytes())));
+        entries.extend(declared.iter().map(|(path, xml)| (*path, xml.as_bytes())));
         zip_fixture(&entries)
     }
 
@@ -2529,6 +2816,46 @@ mod tests {
             DocOutcome::Text { text, .. } => text,
             _ => panic!("expected a Text outcome for a well-formed docx"),
         }
+    }
+
+    /// An equation's own reader consumes its subtree, the closing tag included, so the walk closes
+    /// the equation's scope frame by hand: a body holding more equations than the depth bound allows
+    /// is read whole, and a declaration an equation states does not stay in scope for the paragraph
+    /// after it.
+    #[test]
+    fn equations_do_not_grow_the_walk_s_depth() {
+        let equations = max_element_depth() * 2;
+        let mut body = String::new();
+        for number in 0..equations {
+            write!(
+                body,
+                r"<w:p><m:oMath><m:r><m:t>{number}</m:t></m:r></m:oMath></w:p>"
+            )
+            .expect("writing to a string cannot fail");
+        }
+        // The `w:` name after the equation in the same paragraph resolves only if the declaration the
+        // equation states is still in scope.
+        let leaked = r#"<w:p><m:oMath xmlns:x="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><m:r><m:t>eq</m:t></m:r></m:oMath><x:r><x:t>leaked</x:t></x:r></w:p>"#;
+        let dir = tempfile::tempdir().expect("tempdir");
+        let DocOutcome::Text { text, notes, .. } =
+            convert_docx(&package(&format!("{body}{leaked}"), &[]), dir.path())
+        else {
+            panic!("a body of equations is readable");
+        };
+        assert_eq!(
+            text.lines().count(),
+            equations + 1,
+            "every equation is read: {text:?}"
+        );
+        assert!(
+            text.contains(&(equations - 1).to_string()),
+            "the last equation is read: {text:?}"
+        );
+        assert!(
+            !text.contains("leaked"),
+            "an equation's declaration does not outlive it: {text:?}"
+        );
+        assert!(notes.is_empty(), "no bound is reached: {notes:?}");
     }
 
     #[test]
@@ -2554,6 +2881,18 @@ mod tests {
             r#"<m:oMath><m:r><m:t>b</m:t></m:r></m:oMath></m:oMathPara></w:p>"#,
         );
         assert_eq!(text_of(&package(body, &[])), "[equation: a]\n[equation: b]");
+    }
+
+    #[test]
+    fn docx_does_not_read_a_drawingml_paragraph_as_a_word_one() {
+        // A drawingml `a:p`/`a:t` is a chart part's paragraph, not a body paragraph: a name is read
+        // only in the namespace the body walk reads it in, so the page view and the reading agree
+        // that the body holds one paragraph, not two.
+        let body = concat!(
+            r#"<w:p><w:r><w:t>Shown</w:t></w:r></w:p>"#,
+            r#"<a:p><a:r><a:t>Hidden</a:t></a:r></a:p>"#,
+        );
+        assert_eq!(text_of(&package(body, &[])), "Shown");
     }
 
     #[test]
@@ -2635,7 +2974,7 @@ mod tests {
             ("word/charts/chartEx1.xml", b"<chartEx/>"),
             (
                 "word/charts/_rels/chart1.xml.rels",
-                br#"<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/package" Target="../embeddings/Microsoft_Excel_Worksheet1.xlsx"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/package" Target="../embeddings/Microsoft_Excel_Worksheet9.xlsx"/></Relationships>"#,
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/package" Target="../embeddings/Microsoft_Excel_Worksheet1.xlsx"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/package" Target="../embeddings/Microsoft_Excel_Worksheet9.xlsx"/></Relationships>"#,
             ),
         ]);
         let dir = tempfile::tempdir().expect("tempdir");
@@ -2684,21 +3023,6 @@ mod tests {
             ],
         );
 
-        let dropped_body = r#"<w:p><w:r><w:t>Body</w:t></w:r></w:p><w:sectPr><w:headerReference w:type="default" r:id="rId1"/></w:sectPr>"#;
-        // The chart is drawn, then the part nests past what the walk reads.
-        let dropped_header = format!(
-            r#"<w:hdr><w:p><w:drawing><wp:inline><a:graphic><a:graphicData><c:chart r:id="rId1"/></a:graphicData></a:graphic></wp:inline></w:drawing></w:p>{}"#,
-            "<w:p>".repeat(max_element_depth()),
-        );
-        let dropped = package(
-            dropped_body,
-            &[
-                ("word/_rels/document.xml.rels", &header_document_rels),
-                ("word/header1.xml", &dropped_header),
-                ("word/_rels/header1.xml.rels", &header_chart_rels),
-                ("word/charts/chart1.xml", COLUMN_CHART),
-            ],
-        );
         let merged_body = r#"<w:p><w:r><w:t>Body</w:t></w:r></w:p><w:tbl><w:tblGrid><w:gridCol/></w:tblGrid><w:tr><w:tc><w:tcPr><w:vMerge w:val="restart"/></w:tcPr><w:p><w:r><w:t>Origin</w:t></w:r></w:p></w:tc></w:tr><w:tr><w:tc><w:tcPr><w:vMerge/></w:tcPr><w:p><w:drawing><wp:inline><a:graphic><a:graphicData><c:chart r:id="rId1"/></a:graphicData></a:graphic></wp:inline></w:drawing></w:p></w:tc></w:tr></w:tbl>"#;
         let document_rels = rels(&rel("rId1", "chart", "charts/chart1.xml"));
         let merged = package(
@@ -2731,12 +3055,6 @@ mod tests {
                 &[],
             ),
             (
-                "a chart in a story the walk drops",
-                dropped,
-                "Body",
-                &["1 chart(s) not shown"],
-            ),
-            (
                 "a chart in a merge continuation",
                 merged,
                 "Body\nTable 1: 2 rows, 1 column\n  R1: C1: Origin\n  R2: C1 (part of R1C1):",
@@ -2763,6 +3081,106 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// A story part nested past the bound is read down to it and named, exactly as the page view
+    /// draws it down to the bound and names it.
+    #[test]
+    fn docx_reads_a_story_down_to_the_bound_and_names_it() {
+        let header = format!(
+            r"<w:hdr><w:p><w:r><w:t>Shallow</w:t></w:r></w:p>{}{}</w:hdr>",
+            "<w:p>".repeat(max_element_depth()),
+            "</w:p>".repeat(max_element_depth()),
+        );
+        let document_rels = rels(&rel("rId1", "header", "header1.xml"));
+        let bytes = package(
+            r#"<w:p><w:r><w:t>Body</w:t></w:r></w:p><w:sectPr><w:headerReference w:type="default" r:id="rId1"/></w:sectPr>"#,
+            &[
+                ("word/_rels/document.xml.rels", &document_rels),
+                ("word/header1.xml", &header),
+            ],
+        );
+        let dir = tempfile::tempdir().expect("tempdir");
+        let DocOutcome::Text { text, notes, .. } = convert_docx(&bytes, dir.path()) else {
+            panic!("a story nested past the bound is still read");
+        };
+        assert!(
+            text.contains("Shallow"),
+            "the content above the bound is read: {text:?}"
+        );
+        assert_eq!(notes, [crate::support::too_deep_note("word/header1.xml")]);
+    }
+
+    /// A relationship list that is not readable XML is named with its part and the fault: the
+    /// reading falls back to the conventional part names, and says why rather than passing the
+    /// package off as one that names none of its parts.
+    #[test]
+    fn docx_names_a_relationship_list_it_cannot_read() {
+        let rels_part = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><!x</Relationships>"#;
+        let bytes = package(
+            r"<w:p><w:r><w:t>Body</w:t></w:r></w:p>",
+            &[("word/_rels/document.xml.rels", rels_part)],
+        );
+        let dir = tempfile::tempdir().expect("tempdir");
+        let DocOutcome::Text { text, notes, .. } = convert_docx(&bytes, dir.path()) else {
+            panic!("the body is readable");
+        };
+        assert!(text.contains("Body"), "{text:?}");
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert!(
+            notes[0].contains("word/_rels/document.xml.rels"),
+            "the part is named: {notes:?}"
+        );
+    }
+
+    /// The parts the reading does not read for content are still walked: one nested past the bound,
+    /// one cut short and one that is not readable XML are each named with their part and what
+    /// stopped the walk, never dropped in silence.
+    #[test]
+    fn docx_names_a_styles_or_numbering_part_it_cannot_read() {
+        let deep = format!(
+            "<w:styles>{}{}",
+            "<w:x>".repeat(max_element_depth()),
+            "</w:x>".repeat(max_element_depth()),
+        );
+        let bytes = package(
+            r"<w:p><w:r><w:t>Body</w:t></w:r></w:p>",
+            &[
+                ("word/styles.xml", &deep),
+                ("word/numbering.xml", "<w:numbering><w:lvl"),
+            ],
+        );
+        let dir = tempfile::tempdir().expect("tempdir");
+        let DocOutcome::Text { text, notes, .. } = convert_docx(&bytes, dir.path()) else {
+            panic!("the body is readable");
+        };
+        assert!(text.contains("Body"), "{text:?}");
+        assert_eq!(
+            notes,
+            [
+                crate::support::too_deep_note("word/styles.xml"),
+                crate::support::part_cut_note("word/numbering.xml"),
+            ]
+        );
+
+        // A part that states a fault no cut explains is named with the fault, not with a cut.
+        let malformed = "<w:numbering></w:lvl>";
+        let bytes = package(
+            r"<w:p><w:r><w:t>Body</w:t></w:r></w:p>",
+            &[("word/numbering.xml", malformed)],
+        );
+        let DocOutcome::Text { notes, .. } = convert_docx(&bytes, dir.path()) else {
+            panic!("the body is readable");
+        };
+        let reason = crate::support::xml_well_formed(declared(malformed).as_bytes())
+            .expect_err("an end tag that closes no start is not well-formed");
+        assert_eq!(
+            notes,
+            [crate::support::part_malformed_note(
+                "word/numbering.xml",
+                &reason
+            )]
+        );
     }
 
     /// A table is one block: a labelled header, one line per row, one token per

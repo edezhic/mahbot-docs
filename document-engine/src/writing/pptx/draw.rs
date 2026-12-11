@@ -83,8 +83,14 @@ const TABLE_GRAPHIC_URI: &str = "http://schemas.openxmlformats.org/drawingml/200
 /// The shape id the body placeholder a generated slide carries takes, after the group's own id.
 const BODY_SHAPE_ID: u64 = 3;
 
-/// The close of a `.rels` part's own element, for the notes relationships a new part is wired with.
-const RELATIONSHIPS_OPEN: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">";
+/// The open of a `.rels` part, for the notes relationships a new part is wired with: the
+/// package-relationships namespace is the vocabulary's own spelling of it.
+fn relationships_open() -> String {
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Relationships xmlns=\"{}\">",
+        vocabulary().namespaces.uri("package-relationships", 0)
+    )
+}
 
 /// A `<p:extLst>` of a slide part, which a shape tree keeps last.
 static EXTENSION_LIST: LazyLock<Arc<Regex>> = LazyLock::new(|| xml::tag_pattern("p:extLst"));
@@ -358,9 +364,9 @@ pub(super) fn new_slide_xml(
     format!(
         concat!(
             "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n",
-            r#"<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" "#,
-            r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" "#,
-            r#"xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">"#,
+            r#"<p:sld xmlns:a="{}" "#,
+            r#"xmlns:r="{}" "#,
+            r#"xmlns:p="{}">"#,
             r#"<p:cSld><p:spTree>"#,
             r#"<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>"#,
             r#"<p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/>"#,
@@ -368,6 +374,9 @@ pub(super) fn new_slide_xml(
             "{shapes}",
             r#"</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>"#,
         ),
+        vocabulary().namespaces.uri("a", 0),
+        vocabulary().namespaces.uri("r", 0),
+        vocabulary().namespaces.uri("p", 0),
         shapes = shapes,
     )
 }
@@ -376,7 +385,8 @@ pub(super) fn new_slide_xml(
 /// a name the deck's own package states, so it is escaped rather than written raw.
 pub(super) fn new_slide_rels_xml(layout: &str) -> String {
     format!(
-        "{RELATIONSHIPS_OPEN}<Relationship Id=\"rId1\" Type=\"{base}slideLayout\" Target=\"{target}\"/></Relationships>",
+        "{}<Relationship Id=\"rId1\" Type=\"{base}slideLayout\" Target=\"{target}\"/></Relationships>",
+        relationships_open(),
         base = REL_BASE,
         target = xml::xml_escape(&opc::relative_target(SLIDES, layout)),
     )
@@ -388,9 +398,9 @@ pub(super) fn new_notes_xml(text: &str) -> String {
     format!(
         concat!(
             "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n",
-            r#"<p:notes xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" "#,
-            r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" "#,
-            r#"xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">"#,
+            r#"<p:notes xmlns:a="{}" "#,
+            r#"xmlns:r="{}" "#,
+            r#"xmlns:p="{}">"#,
             r#"<p:cSld><p:spTree>"#,
             r#"<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>"#,
             r#"<p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/>"#,
@@ -403,6 +413,9 @@ pub(super) fn new_notes_xml(text: &str) -> String {
             r#"<p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/>{paragraph}</p:txBody></p:sp>"#,
             r#"</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:notes>"#,
         ),
+        vocabulary().namespaces.uri("a", 0),
+        vocabulary().namespaces.uri("r", 0),
+        vocabulary().namespaces.uri("p", 0),
         paragraph = super::text::notes_paragraph(text),
     )
 }
@@ -411,7 +424,8 @@ pub(super) fn new_notes_xml(text: &str) -> String {
 /// notes it holds, and to the master it draws through.
 pub(super) fn new_notes_rels_xml(base: &str, slide_part: &str, master: &str) -> String {
     format!(
-        "{RELATIONSHIPS_OPEN}<Relationship Id=\"rId1\" Type=\"{rel_base}slide\" Target=\"{slide}\"/><Relationship Id=\"rId2\" Type=\"{rel_base}notesMaster\" Target=\"{master}\"/></Relationships>",
+        "{}<Relationship Id=\"rId1\" Type=\"{rel_base}slide\" Target=\"{slide}\"/><Relationship Id=\"rId2\" Type=\"{rel_base}notesMaster\" Target=\"{master}\"/></Relationships>",
+        relationships_open(),
         rel_base = REL_BASE,
         slide = opc::relative_target(base, slide_part),
         master = opc::relative_target(base, master),

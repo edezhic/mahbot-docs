@@ -191,7 +191,7 @@ pub(super) fn add_paragraph(
     }
     let inherited = inherited_paragraph(anchor_xml, &text, &mut |message, loss| {
         editor.note(message, loss);
-    })?;
+    });
     Ok(format!(
         "{}{inherited}{}",
         &xml_text[..anchor.span.1],
@@ -221,16 +221,8 @@ fn without_tracked_markers(xml_text: &str) -> String {
 }
 
 /// The paragraph `add_paragraph` inserts after `anchor`.
-///
-/// # Errors
-///
-/// The anchor holds `<w:pPr>` opened and never closed.
-fn inherited_paragraph(
-    anchor: &str,
-    text: &str,
-    note: &mut dyn FnMut(String, bool),
-) -> Result<String, Failure> {
-    let p_pr = super::format::paragraph_properties(anchor)?;
+fn inherited_paragraph(anchor: &str, text: &str, note: &mut dyn FnMut(String, bool)) -> String {
+    let p_pr = super::format::paragraph_properties(anchor);
     let mut inherited: Option<String> = None;
     if let Some(p_pr) = &p_pr {
         if xml::first_element(p_pr, "w:sectPr").is_some() {
@@ -256,7 +248,7 @@ fn inherited_paragraph(
     let r_pr = stripped.filter(|stripped| {
         element_body(stripped, "w:rPr").is_some_and(|body| !body.trim().is_empty())
     });
-    Ok(added_paragraph(inherited.as_deref(), r_pr.as_deref(), text))
+    added_paragraph(inherited.as_deref(), r_pr.as_deref(), text)
 }
 
 /// The body text of `element` named `name`, or `None` when it does not start with such a tag.
@@ -302,17 +294,22 @@ pub(super) const CREATED_HEADER_TWIPS: f64 = 708.0;
 pub(super) const CREATED_LINE_PITCH_TWIPS: f64 = 360.0;
 
 /// The page a docx block lands on, in twips: the size and the margins the body's own section states.
+/// A strict section spells its leading and trailing margins `w:start`/`w:end` where a transitional
+/// one says `w:left`/`w:right`, so both are read.
 fn docx_page(xml_text: &str) -> Page {
     let page = body_layout(xml_text)
         .and_then(|layout| layout.section)
         .map_or("", |(start, end)| &xml_text[start..end]);
-    let measure = |name: &str, attribute: &str, fallback: f64| {
+    let measure = |name: &str, attributes: &[&str], fallback: f64| {
         let tag = xml::tag_pattern(name)
             .find(page)
             .map(|found| found.as_str().to_string());
         let value = tag
             .and_then(|tag| {
-                xml::attribute_value(&tag, attribute).and_then(|value| value.parse::<f64>().ok())
+                attributes.iter().find_map(|attribute| {
+                    xml::attribute_value(&tag, attribute)
+                        .and_then(|value| value.parse::<f64>().ok())
+                })
             })
             .unwrap_or(f64::NAN);
         if value.is_finite() && value > 0.0 {
@@ -322,12 +319,12 @@ fn docx_page(xml_text: &str) -> Page {
         }
     };
     Page {
-        width: measure("w:pgSz", "w:w", CREATED_PAGE.width),
-        height: measure("w:pgSz", "w:h", CREATED_PAGE.height),
-        left: measure("w:pgMar", "w:left", CREATED_PAGE.left),
-        right: measure("w:pgMar", "w:right", CREATED_PAGE.right),
-        top: measure("w:pgMar", "w:top", CREATED_PAGE.top),
-        bottom: measure("w:pgMar", "w:bottom", CREATED_PAGE.bottom),
+        width: measure("w:pgSz", &["w:w"], CREATED_PAGE.width),
+        height: measure("w:pgSz", &["w:h"], CREATED_PAGE.height),
+        left: measure("w:pgMar", &crate::names::EDGE_START, CREATED_PAGE.left),
+        right: measure("w:pgMar", &crate::names::EDGE_END, CREATED_PAGE.right),
+        top: measure("w:pgMar", &["w:top"], CREATED_PAGE.top),
+        bottom: measure("w:pgMar", &["w:bottom"], CREATED_PAGE.bottom),
     }
 }
 

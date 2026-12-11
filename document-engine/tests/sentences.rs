@@ -285,16 +285,8 @@ const SENTENCES: &[(&str, &str)] = &[
         "position must be \"after\" or \"before\", got: {value}",
     ),
     (
-        "edit_docx_ppr_unclosed",
-        "the paragraph holds <w:pPr> opened and never closed, so its properties cannot be read",
-    ),
-    (
         "edit_docx_row_shape",
         "every table row must be a list of cells",
-    ),
-    (
-        "edit_docx_run_unclosed",
-        "a run holds <w:rPr> opened and never closed, so its properties cannot be read",
     ),
     (
         "edit_docx_section_break",
@@ -444,14 +436,6 @@ const SENTENCES: &[(&str, &str)] = &[
         "the range {label} overlaps {ref}, which sheet {sheet} already has merged — hint: unmerge {ref} first",
     ),
     (
-        "edit_merge_unclosed_block",
-        "the sheet part holds <mergeCells> opened and never closed, so its merges cannot be read",
-    ),
-    (
-        "edit_merge_unclosed_cell",
-        "the sheet part holds a <mergeCell> opened and never closed, so its merges cannot be read",
-    ),
-    (
         "edit_merge_unreadable",
         "sheet {sheet} holds a merge this kit cannot read, so a merge into it was refused rather than written over it",
     ),
@@ -495,6 +479,10 @@ const SENTENCES: &[(&str, &str)] = &[
     (
         "edit_open_unreadable",
         "{name} is not a readable .{kind} package: {message}",
+    ),
+    (
+        "edit_part_rewrite_unsafe",
+        "the part {name} cannot be rewritten to the engine's spelling: {reason}",
     ),
     (
         "edit_pivot_note",
@@ -1122,6 +1110,10 @@ const SENTENCES: &[(&str, &str)] = &[
         "[the named text is part of a longer run, so the formatting also applied to the rest of that run]",
     ),
     ("note_slide_unreadable", "slide {n} could not be read"),
+    (
+        "part_malformed",
+        "the part {name} is not readable XML: {reason}",
+    ),
     ("pdf_form_catalogue_field", "{name} ({kind})"),
     ("pdf_form_catalogue_more", ", and more"),
     ("pdf_form_catalogue_none", "no fillable fields"),
@@ -1256,6 +1248,30 @@ const SENTENCES: &[(&str, &str)] = &[
     ),
     ("pptx_layout_entry", "{position}. {name}"),
     ("pptx_layout_unnamed", "(no name)"),
+    (
+        "rewrite_default_two_namespaces",
+        "the part binds the default declaration to two namespaces, {first} and {second}",
+    ),
+    (
+        "rewrite_default_undeclared",
+        "one tag both declares a default namespace and undeclares it",
+    ),
+    (
+        "rewrite_element_loses_namespace",
+        "the element {element} would stand in no namespace, though its own is {uri}",
+    ),
+    (
+        "rewrite_element_moves_default",
+        "the element {element} would move into the default namespace {uri}, which is not its own",
+    ),
+    (
+        "rewrite_prefix_two_namespaces",
+        "the prefix {prefix} is bound to two namespaces in one tag",
+    ),
+    (
+        "rewrite_prefix_unknown_namespace",
+        "the prefix {prefix} is bound to the namespace {uri}, which the engine does not know",
+    ),
     (
         "surface_base_not_a_name",
         "\"{base}\" is not one file-name component",

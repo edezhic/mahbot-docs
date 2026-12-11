@@ -6,7 +6,7 @@
 //! for a literal that repeats one (see `tests/vocabulary.rs` and `VOCABULARY.md`). The font is
 //! `assets/NotoSans-Regular.ttf`, embedded as [`FONT`].
 //!
-//! The file has eleven sections:
+//! The file has twelve sections:
 //!
 //! - `rules`: the shared writer/reader rules — the one home of the input rules and of the marks
 //!   both sides print. It is kept as data: the typed views below read it, so the shape of a rule is
@@ -26,6 +26,11 @@
 //! - `create`: the layout a created PDF lays its content out with, and the fragments its Word-only
 //!   refusal is composed from. The heading sizes are one per level of `rules.heading_levels`, which
 //!   stays the list's one home; the fragments are not marks — they are the words a mark interpolates.
+//! - `namespaces`: the namespaces the engine recognises, each with the conventional prefix the
+//!   crate's own names are written in and every URI that means it — the transitional spelling and,
+//!   where the format states one, the strict spelling of the same vocabulary. The readers resolve a
+//!   part's own declarations through this table, so a package decides what its names mean and the
+//!   prefix it happens to use does not.
 //! - `enforced`: which side enforces each bound and each `reading_order` threshold, by entry name.
 //! - `marks` and `derived_marks`: the fixed words, labels, templates and note fragments a reading
 //!   or an operation prints, each saying which side prints it. A mark the `rules` section already
@@ -251,6 +256,9 @@ pub struct Vocabulary {
     /// The layout a created PDF lays its content out with, and the fragments its Word-only refusal
     /// is composed from.
     pub create: CreateLayout,
+    /// The namespaces the engine recognises, each with its conventional prefix and every URI that
+    /// means it: the one home of the rule a package's names decide.
+    pub namespaces: Namespaces,
     /// The fixed words, labels, templates and note fragments a reading or an operation prints.
     pub marks: Marks,
     /// Who prints the marks the `rules` section states, by the section they derive from.
@@ -561,6 +569,10 @@ pub struct EngineBounds {
     pub formula_derived_passes_max: usize,
     /// The longest defined name a workbook may state: 255 characters, Excel's own limit.
     pub formula_name_length_max: usize,
+    /// The longest fault one part's reader prints for a part it cannot parse: 240 characters. A
+    /// malformed part is named with the fault the XML reader found, and that sentence is the part's
+    /// own bytes as much as the reader's words, so it is cut rather than repeated whole.
+    pub part_fault_chars_max: usize,
 }
 
 /// The thresholds the reading's page-order reconstruction decides by: how a page's lines are
@@ -840,6 +852,79 @@ pub(crate) fn heading_size_points() -> &'static [f64] {
 #[must_use]
 pub(crate) fn word_only_features() -> &'static WordOnlyFeatures {
     &vocabulary().create.word_only_features
+}
+
+/// One namespace the engine recognises: the name the engine calls it, the prefix it spells it with
+/// and every URI that means it.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Namespace {
+    /// The engine's own name for this namespace — what a walk names the namespace it matched a name
+    /// in. The prefix where the namespace has one, and a name of its own for the several namespaces
+    /// the engine spells with the default declaration, which no prefix tells apart.
+    pub name: String,
+    /// The prefix the engine spells this namespace with — the conventional one the crate's own
+    /// names are written in. Empty for a namespace the engine spells with the default declaration,
+    /// whose elements and attributes are then named by their local name alone.
+    pub prefix: String,
+    /// Every URI that means this namespace: the transitional spelling and, where the format states
+    /// one, the strict spelling of the same vocabulary. Two spellings in one entry are one
+    /// namespace to the engine (`crate::names`), which is what makes a strict part read as the
+    /// format it is.
+    pub uris: Vec<String>,
+}
+
+/// The namespaces the engine recognises, each with its conventional prefix and every URI that means
+/// it. The rule they serve — a name is recognised by its namespace and local name together, the
+/// transitional and strict URIs are one namespace, and a name in any other namespace is content the
+/// engine does not recognise — is `crate::names`'s, stated there and not here.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(transparent)]
+pub struct Namespaces(Vec<Namespace>);
+
+impl Namespaces {
+    /// Every recognised namespace, in the order the vocabulary states them.
+    pub fn iter(&self) -> impl Iterator<Item = &Namespace> {
+        self.0.iter()
+    }
+
+    /// The namespace the engine calls `name`.
+    ///
+    /// # Panics
+    ///
+    /// A name the table does not state is a defect in the vocabulary, never caller input.
+    #[must_use]
+    pub fn get(&self, name: &str) -> &Namespace {
+        self.0
+            .iter()
+            .find(|namespace| namespace.name == name)
+            .unwrap_or_else(|| panic!("the embedded vocabulary has no namespace `{name}`"))
+    }
+
+    /// The URIs that mean the namespace the engine calls `name`, the transitional spelling first and
+    /// the strict one second where the format states one.
+    ///
+    /// # Panics
+    ///
+    /// A name the table does not state is a defect in the vocabulary, never caller input.
+    #[must_use]
+    pub fn uris(&self, name: &str) -> &[String] {
+        self.get(name).uris.as_slice()
+    }
+
+    /// The URI the namespace the engine calls `name` states at `index`: the transitional spelling at
+    /// 0, the strict one at 1.
+    ///
+    /// # Panics
+    ///
+    /// A name or index the table does not state is a defect in the vocabulary, never caller input.
+    #[must_use]
+    pub fn uri(&self, name: &str, index: usize) -> &str {
+        self.uris(name).get(index).map_or_else(
+            || panic!("the embedded vocabulary states no URI {index} for namespace `{name}`"),
+            String::as_str,
+        )
+    }
 }
 
 /// One mark: the text it prints and the sides that print it.

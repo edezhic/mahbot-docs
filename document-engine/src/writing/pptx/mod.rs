@@ -202,9 +202,10 @@ fn slide_parts(editor: &Editor) -> Vec<Option<String>> {
     if let Some(listed) = listed_slide_parts(editor) {
         return listed;
     }
-    let mut named = numbered_parts(&editor.part_names(), &format!("{SLIDES}slide"));
-    named.sort_by(|left, right| left.0.cmp(&right.0).then_with(|| left.1.cmp(&right.1)));
-    named.into_iter().map(|(_, name)| Some(name)).collect()
+    crate::deck::numbered_slides(&editor.part_names())
+        .into_iter()
+        .map(Some)
+        .collect()
 }
 
 /// The slide parts the presentation's own list declares, or `None` when the deck has no list or no

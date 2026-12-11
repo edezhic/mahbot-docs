@@ -169,7 +169,7 @@ pub(crate) fn render(
     let faces = faces.with_document(embedded(&package, &presentation));
     let faces = &faces;
     let relationships = package.targets(PRESENTATION);
-    let slides = slide_parts(&presentation, &relationships);
+    let slides = slide_parts(&package, &presentation, &relationships);
     let bound = vocabulary().render.pages_max;
     if slides.len() > bound {
         return Err(Failure::usage(vocabulary().marks.format(
@@ -189,13 +189,10 @@ pub(crate) fn render(
     // The master behind each layout part, resolved once through the one traversal the reading and
     // the writer use: a layout's own relationships decide it when the package holds the master they
     // name, and the master whose list names the layout otherwise, exactly as the writer reads it.
-    let listing: BTreeMap<String, String> = crate::deck::layouts(&mut PackageSource {
-        package: &package,
-        texts: BTreeMap::new(),
-    })
-    .into_iter()
-    .filter_map(|listed| listed.master.map(|master| (listed.part, master)))
-    .collect();
+    let (listing, mut reported) = layout_masters(&package);
+    // A part the traversal could not read whole is named here as the reading names it: the pages are
+    // drawn from what the part stated, and the loss is said.
+    laid.unshown.append(&mut reported);
     // The media parts an embedded object's preview image names: where the census counts the object's
     // own part, the object is the loss, not its preview. Found from the package's own statement for
     // every part that embeds an object, so a hidden slide and one the deck's list does not name are
@@ -261,17 +258,13 @@ pub(crate) fn render(
             // place in that list, and numbering it by its file would give two slides one number.
             laid.unshown.push(vocabulary().marks.format(
                 "render_slide_unlisted",
-                &[("part", &crate::support::one_line(name.to_string()))],
+                &[("part", &crate::support::sentence_value(name.to_string()))],
             ));
         }
     }
-    // An auxiliary part refused for reaching one of its bounds is named, not passed off as absent.
-    if let Some((part, bound)) = package.refused() {
-        let line = bound.line(&part);
-        if !laid.unshown.contains(&line) {
-            laid.unshown.push(line);
-        }
-    }
+    // An auxiliary part refused for reaching one of its bounds is named, not passed off as absent —
+    // each one, as the reading half names each.
+    laid.unshown.extend(package.refused_lines());
     // The media, diagram, chart and embedded-object parts the package holds and no page draws are
     // counted from the parts themselves, as a reading of the same package counts them; an object's
     // preview image is the object, not a drawing of its own, where the census counts the object's
@@ -293,9 +286,9 @@ const THEME_PART: &str = "ppt/theme/theme1.xml";
 /// What a slide package states an embedded object by: the `p:oleObj` element, the `r:id` on it that
 /// names the object's own part, and the `a:blip` inside it that names the preview.
 const OBJECTS: super::package::Objects<'_> = super::package::Objects {
-    owners: &[b"oleObj"],
-    object: (b"oleObj", b"id"),
-    preview: &[(b"blip", b"embed")],
+    owners: &[("p", "oleObj")],
+    object: ("p", "oleObj", "r:id"),
+    preview: &[("a", "blip", "r:embed")],
 };
 
 /// The line a slide no page is drawn for is named with.
@@ -440,12 +433,15 @@ impl Axis {
 }
 
 /// The slide parts the presentation's own list names, in its order; a slide whose relationship
-/// cannot be resolved keeps its slot as `None`.
+/// cannot be resolved keeps its slot as `None`. A list that resolves no slide at all — the deck's
+/// relationship part is absent, or cut before it states an entry — leaves the conventionally
+/// numbered slide parts as the order, which is the order the reading answers the same bytes with.
 fn slide_parts(
+    package: &Package<'_>,
     presentation: &Node,
     relationships: &BTreeMap<String, String>,
 ) -> Vec<Option<String>> {
-    presentation
+    let listed: Vec<Option<String>> = presentation
         .child("p:sldIdLst")
         .map(|list| {
             list.children_named("p:sldId")
@@ -456,7 +452,14 @@ fn slide_parts(
                 })
                 .collect()
         })
-        .unwrap_or_default()
+        .unwrap_or_default();
+    if listed.iter().any(Option::is_some) {
+        return listed;
+    }
+    crate::deck::numbered_slides(&package.names().collect::<Vec<_>>())
+        .into_iter()
+        .map(Some)
+        .collect()
 }
 
 /// Whether the slide states that the deck hides it: `<p:sld ... show="0">`.
@@ -567,11 +570,30 @@ impl Placeholder {
     }
 }
 
+/// The master behind each layout part, resolved once through the one traversal the reading and the
+/// writer use, and the lines naming the parts that traversal could not read whole: a layout's own
+/// relationships decide its master when the package holds the master they name, and the master whose
+/// list names the layout otherwise.
+fn layout_masters(package: &Package<'_>) -> (BTreeMap<String, String>, Vec<String>) {
+    let mut source = PackageSource {
+        package,
+        texts: BTreeMap::new(),
+        reported: Vec::new(),
+    };
+    let listing = crate::deck::layouts(&mut source)
+        .into_iter()
+        .filter_map(|listed| listed.master.map(|master| (listed.part, master)))
+        .collect();
+    (listing, source.reported)
+}
+
 /// The renderer's view of a package for [`crate::deck::layouts`]: the part's text, borrowed from the
 /// package's own bytes where they are valid UTF-8 and kept for the traversal's later lookups.
 struct PackageSource<'a, 'b> {
     package: &'a Package<'b>,
     texts: BTreeMap<String, std::borrow::Cow<'a, str>>,
+    /// The lines naming the parts the traversal could not read whole.
+    reported: Vec<String>,
 }
 
 impl crate::deck::Parts for PackageSource<'_, '_> {
@@ -589,6 +611,10 @@ impl crate::deck::Parts for PackageSource<'_, '_> {
 
     fn names(&mut self) -> Vec<String> {
         self.package.names().map(str::to_string).collect()
+    }
+
+    fn unreadable(&mut self, line: String) {
+        self.reported.push(line);
     }
 }
 
@@ -1866,27 +1892,30 @@ fn body(node: &Node, inherited: &Inherited<'_>, colours: &Colours) -> Body {
 /// picture a producer wrote for an older reader are never drawn twice; the fallback is read only
 /// when the choice states nothing this arm renders.
 fn content(node: &Node, stated: &Declared, colours: &Colours) -> Vec<Content> {
-    match node.local_name() {
-        "r" => vec![Content::Text(Run {
+    match node.name.as_str() {
+        "a:r" => vec![Content::Text(Run {
             text: node
                 .child("a:t")
                 .map_or_else(String::new, |text| text.text.clone()),
             style: Style::of(node.child("a:rPr"), stated, colours),
         })],
-        // An equation is wrapped in the 2010 markup's own element, whose local name is the math
-        // matrix's: the `m:oMath` it holds is what is laid out. An element that states no construct
-        // and no character is drawn as nothing, as the Word arm draws it.
-        "m" => node
-            .find_local("oMathPara")
-            .or_else(|| node.find_local("oMath"))
+        // An equation is wrapped in `a14:m` (the 2010 drawing markup's own element), and the
+        // `m:oMath` it holds is what is laid out. The wrapper is matched by its conventional name —
+        // namespace and local name together — so an element merely called `m` in another namespace
+        // is not an equation, and a wrapper from a namespace this arm does not know is math only
+        // when it really holds one. An element that states no construct and no character is drawn
+        // as nothing, as the Word arm draws it.
+        "a14:m" => node
+            .find("m:oMathPara")
+            .or_else(|| node.find("m:oMath"))
             .map(super::math::element)
             .filter(|element| !element.states_nothing())
             .map_or_else(Vec::new, |element| vec![Content::Math(element)]),
-        "AlternateContent" => {
+        "mc:AlternateContent" => {
             let branch = |name: &str| {
                 node.children
                     .iter()
-                    .find(|child| child.local_name() == name)
+                    .find(|child| child.name == name)
                     .map_or_else(Vec::new, |branch| {
                         branch
                             .children
@@ -1897,9 +1926,9 @@ fn content(node: &Node, stated: &Declared, colours: &Colours) -> Vec<Content> {
             };
             // The choice is what this arm understands; the fallback is what a reader that does not
             // would draw, and is read only when the choice states nothing this arm renders.
-            let choice = branch("Choice");
+            let choice = branch("mc:Choice");
             if choice.is_empty() {
-                branch("Fallback")
+                branch("mc:Fallback")
             } else {
                 choice
             }
@@ -2531,7 +2560,7 @@ fn note_line_faces(page: &mut Page, lines: &[Line]) {
     for face in lines.iter().filter_map(|line| line.unnamed.as_deref()) {
         page.note(vocabulary().marks.format(
             "render_line_face",
-            &[("face", &crate::support::one_line(face.to_string()))],
+            &[("face", &crate::support::sentence_value(face.to_string()))],
         ));
     }
 }
@@ -3432,6 +3461,7 @@ mod tests {
 
     /// The namespaces a test's parts declare, as the format declares them.
     const A: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
+    const C: &str = "http://schemas.openxmlformats.org/drawingml/2006/chart";
     const R: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
     const P: &str = "http://schemas.openxmlformats.org/presentationml/2006/main";
     const REL: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
@@ -4744,13 +4774,13 @@ mod tests {
             format!(
                 "<p:graphicFrame><p:xfrm><a:off x=\"0\" y=\"0\"/>\
                  <a:ext cx=\"6096000\" cy=\"3657600\"/></p:xfrm><a:graphic>\
-                 <a:graphicData uri=\"{A}/chart\">{body}</a:graphicData></a:graphic>\
+                 <a:graphicData uri=\"{C}\">{body}</a:graphicData></a:graphic>\
                  </p:graphicFrame>"
             )
         };
         let shapes = format!(
             "{}{}",
-            frame(&format!("<c:chart xmlns:c=\"{A}/chart\" r:id=\"rId1\"/>")),
+            frame(&format!("<c:chart xmlns:c=\"{C}\" r:id=\"rId1\"/>")),
             frame(""),
         );
         let rels = format!(
@@ -4796,8 +4826,8 @@ mod tests {
         let shapes = format!(
             "<p:graphicFrame><p:xfrm><a:off x=\"0\" y=\"0\"/>\
              <a:ext cx=\"6096000\" cy=\"3657600\"/></p:xfrm><a:graphic>\
-             <a:graphicData uri=\"{A}/chart\">\
-             <c:chart xmlns:c=\"{A}/chart\" r:id=\"rId1\"/></a:graphicData></a:graphic>\
+             <a:graphicData uri=\"{C}\">\
+             <c:chart xmlns:c=\"{C}\" r:id=\"rId1\"/></a:graphicData></a:graphic>\
              </p:graphicFrame>"
         );
         let relationships = format!(
@@ -4825,8 +4855,8 @@ mod tests {
         let shapes = format!(
             "<p:graphicFrame><p:xfrm><a:off x=\"0\" y=\"0\"/>\
              <a:ext cx=\"6096000\" cy=\"3657600\"/></p:xfrm><a:graphic>\
-             <a:graphicData uri=\"{A}/chart\">\
-             <c:chart xmlns:c=\"{A}/chart\" r:id=\"rId1\"/></a:graphicData></a:graphic>\
+             <a:graphicData uri=\"{C}\">\
+             <c:chart xmlns:c=\"{C}\" r:id=\"rId1\"/></a:graphicData></a:graphic>\
              </p:graphicFrame>"
         );
         let relationships = format!(
@@ -4928,8 +4958,8 @@ mod tests {
         let frame = format!(
             "<p:graphicFrame><p:xfrm><a:off x=\"0\" y=\"0\"/>\
              <a:ext cx=\"6096000\" cy=\"3657600\"/></p:xfrm><a:graphic>\
-             <a:graphicData uri=\"{A}/chart\">\
-             <c:chart xmlns:c=\"{A}/chart\" r:id=\"rId1\"/></a:graphicData></a:graphic>\
+             <a:graphicData uri=\"{C}\">\
+             <c:chart xmlns:c=\"{C}\" r:id=\"rId1\"/></a:graphicData></a:graphic>\
              </p:graphicFrame>"
         );
         let presentation = format!(
@@ -5168,19 +5198,25 @@ mod tests {
             };
             Style::of(Some(&properties), &fallback, &no_colours())
         };
-        let latin = style(r#"<a:rPr><a:latin typeface="+mn-lt"/></a:rPr>"#);
+        let latin = style(&format!(
+            r#"<a:rPr xmlns:a="{A}"><a:latin typeface="+mn-lt"/></a:rPr>"#
+        ));
         assert_eq!(
             latin.named(&read, "Hello").latin.as_deref(),
             Some("Minor Latin")
         );
-        let han = style(r#"<a:rPr><a:ea typeface="+mj-ea"/></a:rPr>"#);
+        let han = style(&format!(
+            r#"<a:rPr xmlns:a="{A}"><a:ea typeface="+mj-ea"/></a:rPr>"#
+        ));
         assert_eq!(
             han.named(&read, "漢").east_asian.as_deref(),
             Some("Major Han")
         );
         // A run that names a family of its own keeps it: the theme answers only what a run leaves to
         // it, and a theme reference's own set is where its script's face is read from.
-        let named = style(r#"<a:rPr><a:latin typeface="Arial"/></a:rPr>"#);
+        let named = style(&format!(
+            r#"<a:rPr xmlns:a="{A}"><a:latin typeface="Arial"/></a:rPr>"#
+        ));
         assert_eq!(named.named(&read, "Hello").latin.as_deref(), Some("Arial"));
     }
 

@@ -24,10 +24,11 @@
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
+use crate::names::Scopes;
 use crate::support::{
     attr, mark, numbered_parts, one_line, part_directory, rel_id, rels_part_for, resolve_part,
-    scan_names,
 };
+use quick_xml::events::BytesStart;
 
 /// The part that lists the deck's masters.
 pub(crate) const PRESENTATION: &str = "ppt/presentation.xml";
@@ -80,6 +81,10 @@ pub(crate) trait Parts {
     fn holds(&mut self, name: &str) -> bool;
     /// Every part name the package holds.
     fn names(&mut self) -> Vec<String>;
+    /// Note a part the package holds that cannot be read whole, with the line naming it: the reading
+    /// names it, as the page view names the same part. The writer answers the default —
+    /// [`crate::support::xml_cut_short`] states why the halves differ.
+    fn unreadable(&mut self, _line: String) {}
 }
 
 /// One layout the deck lists: its part, the master behind it, its 1-based position among the deck's
@@ -120,6 +125,15 @@ impl Listed {
     }
 }
 
+/// The conventionally numbered slide parts among `names`, in numeric order: `ppt/slides/slide<N>.xml`
+/// is the order a deck's slides are numbered in when the presentation's own list names none, and the
+/// same part-number order [`layouts`] lists a deck's layouts in.
+pub(crate) fn numbered_slides(names: &[impl AsRef<str>]) -> Vec<String> {
+    let mut numbered = numbered_parts(names, "ppt/slides/slide");
+    numbered.sort();
+    numbered.into_iter().map(|(_, name)| name).collect()
+}
+
 /// The deck's layouts in the order the reading lists them: the presentation's `p:sldMasterIdLst`
 /// entries, each master's `p:sldLayoutIdLst` entries, and each layout part those resolve to. A deck
 /// that lists no master still carries its layout parts, and those are listed in part-number order.
@@ -133,23 +147,16 @@ pub(crate) fn layouts(parts: &mut impl Parts) -> Vec<Listed> {
     // listed once, so the first master that names it decides which master stands behind it. The set
     // keeps that lookup constant, so a deck listing many layouts costs what it lists.
     let mut seen: HashSet<String> = HashSet::new();
-    let presentation = parts
-        .part(PRESENTATION)
-        .map(|text| ids(&text, b"sldMasterId"))
-        .unwrap_or_default();
+    let presentation = ids(parts, PRESENTATION, b"sldMasterId");
     if !presentation.is_empty() {
-        let presentation_targets =
-            relationships(parts.part(&rels_part_for(PRESENTATION)).as_deref());
+        let presentation_targets = relationships(parts, &rels_part_for(PRESENTATION));
         for master_id in presentation {
             let Some(target) = presentation_targets.get(&master_id) else {
                 continue;
             };
             let master = resolve_part(PPT_BASE, target);
-            let layout_ids = parts
-                .part(&master)
-                .map(|text| ids(&text, b"sldLayoutId"))
-                .unwrap_or_default();
-            let master_targets = relationships(parts.part(&rels_part_for(&master)).as_deref());
+            let layout_ids = ids(parts, &master, b"sldLayoutId");
+            let master_targets = relationships(parts, &rels_part_for(&master));
             for layout_id in layout_ids {
                 let Some(target) = master_targets.get(&layout_id) else {
                     continue;
@@ -158,9 +165,10 @@ pub(crate) fn layouts(parts: &mut impl Parts) -> Vec<Listed> {
                 if !seen.insert(part.clone()) {
                     continue;
                 }
-                let Some(name) = parts.part(&part).map(|text| layout_name(&text)) else {
+                if !parts.holds(&part) {
                     continue;
-                };
+                }
+                let name = layout_name(parts, &part);
                 let resolved = layout_master(parts, &part).or_else(|| Some(master.clone()));
                 listed.push(Listed {
                     position: listed.len() + 1,
@@ -176,15 +184,9 @@ pub(crate) fn layouts(parts: &mut impl Parts) -> Vec<Listed> {
         // still carries its layout parts. They are taken in part-number order.
         let names = parts.names();
         let mut numbered = numbered_parts(&names, LAYOUT_BASE);
-        numbered.sort_by(|(left_number, left_name), (right_number, right_name)| {
-            left_number
-                .cmp(right_number)
-                .then_with(|| left_name.cmp(right_name))
-        });
+        numbered.sort();
         for (_, part) in numbered {
-            let Some(name) = parts.part(&part).map(|text| layout_name(&text)) else {
-                continue;
-            };
+            let name = layout_name(parts, &part);
             let master = layout_master(parts, &part);
             listed.push(Listed {
                 position: listed.len() + 1,
@@ -197,22 +199,48 @@ pub(crate) fn layouts(parts: &mut impl Parts) -> Vec<Listed> {
     listed
 }
 
+/// What one scan of `part` reached, with the part named in the report when it is not read whole:
+/// `None` when the package holds no such part, or when it cannot be read at all.
+fn scanned<T>(
+    parts: &mut impl Parts,
+    part: &str,
+    namespaces: &[&str],
+    local: &[u8],
+    collect: impl FnMut(&Scopes, &BytesStart<'_>) -> Option<T>,
+) -> Option<Vec<T>> {
+    let text = parts.part(part)?;
+    match crate::support::scan_names_in_checked(text.as_bytes(), part, namespaces, local, collect) {
+        Ok((found, line)) => {
+            if let Some(line) = line {
+                parts.unreadable(line);
+            }
+            Some(found)
+        }
+        Err(line) => {
+            parts.unreadable(line);
+            None
+        }
+    }
+}
+
 /// The master a layout part's own relationships name, when the package holds it. A layout that
 /// names none, or names a part the package lacks, belongs to the master whose list names it.
 fn layout_master(parts: &mut impl Parts, layout: &str) -> Option<String> {
-    let target = {
-        let rels = parts.part(&rels_part_for(layout))?;
-        scan_names(rels.as_bytes(), &[b"Relationship"], |event| {
-            let kind = attr(event, b"Type")?;
-            if !kind.ends_with("/slideMaster") {
-                return None;
-            }
-            attr(event, b"Target")
-        })
-        .unwrap_or_default()
-        .into_iter()
-        .next()?
-    };
+    let rels = rels_part_for(layout);
+    let target = scanned(
+        parts,
+        &rels,
+        &["package-relationships"],
+        b"Relationship",
+        |scopes, event| {
+            let kind = attr(scopes, event, "Type")?;
+            kind.ends_with("/slideMaster")
+                .then(|| attr(scopes, event, "Target"))
+                .flatten()
+        },
+    )?
+    .into_iter()
+    .next()?;
     let master = resolve_part(part_directory(layout), &target);
     parts.holds(&master).then_some(master)
 }
@@ -254,19 +282,23 @@ impl Family<'_> {
     }
 }
 
-/// Every relationship id an element of `element`'s name states, in the order the part lists them.
-fn ids(xml: &str, element: &[u8]) -> Vec<String> {
-    scan_names(xml.as_bytes(), &[element], rel_id).unwrap_or_default()
+/// Every relationship id a `p:` element of `element`'s local name states, in the order the part
+/// lists them: the deck's own master and layout lists are the presentation namespace's, whatever
+/// prefix a part spells it with.
+fn ids(parts: &mut impl Parts, part: &str, element: &[u8]) -> Vec<String> {
+    scanned(parts, part, &["p"], element, rel_id).unwrap_or_default()
 }
 
-/// Each relationship a `.rels` part states, by its id.
-fn relationships(rels: Option<&str>) -> HashMap<String, String> {
-    let Some(rels) = rels else {
-        return HashMap::new();
-    };
-    scan_names(rels.as_bytes(), &[b"Relationship"], |event| {
-        Some((attr(event, b"Id")?, attr(event, b"Target")?))
-    })
+/// Each relationship a `.rels` part states, by its id: the elements are the package-relationships
+/// namespace's, which the vocabulary spells with the default declaration.
+fn relationships(parts: &mut impl Parts, rels: &str) -> HashMap<String, String> {
+    scanned(
+        parts,
+        rels,
+        &["package-relationships"],
+        b"Relationship",
+        |scopes, event| Some((attr(scopes, event, "Id")?, attr(scopes, event, "Target")?)),
+    )
     .unwrap_or_default()
     .into_iter()
     .collect()
@@ -274,11 +306,14 @@ fn relationships(rels: Option<&str>) -> HashMap<String, String> {
 
 /// The name `p:sldLayout/p:cSld/@name` gives a layout, or `None` when it states none or a blank one.
 /// A name a document states is flattened to one line, so it cannot forge a reading line of its own.
-fn layout_name(xml: &str) -> Option<String> {
-    scan_names(xml.as_bytes(), &[b"cSld"], |event| attr(event, b"name"))
-        .and_then(|names| names.into_iter().next())
-        .map(one_line)
-        .filter(|name| !name.trim().is_empty())
+fn layout_name(parts: &mut impl Parts, part: &str) -> Option<String> {
+    scanned(parts, part, &["p"], b"cSld", |scopes, event| {
+        attr(scopes, event, "name")
+    })?
+    .into_iter()
+    .next()
+    .map(one_line)
+    .filter(|name| !name.trim().is_empty())
 }
 
 #[cfg(test)]
@@ -287,8 +322,19 @@ mod tests {
 
     use super::*;
 
-    /// A package the traversal reads: each part's text by name.
-    struct Package(BTreeMap<String, String>);
+    /// A deck's slides are numbered by number, then by name: two names that parse to one number keep
+    /// a stated order rather than the archive's, the order a deck's layouts are listed in too.
+    #[test]
+    fn a_decks_slides_are_numbered_by_number_then_name() {
+        assert_eq!(
+            numbered_slides(&["ppt/slides/slide1.xml", "ppt/slides/slide01.xml"]),
+            ["ppt/slides/slide01.xml", "ppt/slides/slide1.xml"]
+        );
+    }
+
+    /// A package the traversal reads: each part's text by name, and the parts it named as
+    /// unreadable.
+    struct Package(BTreeMap<String, String>, Vec<String>);
 
     impl Package {
         fn new(parts: Vec<(&str, String)>) -> Self {
@@ -297,6 +343,7 @@ mod tests {
                     .into_iter()
                     .map(|(name, text)| (name.to_string(), text))
                     .collect(),
+                Vec::new(),
             )
         }
     }
@@ -313,32 +360,47 @@ mod tests {
         fn names(&mut self) -> Vec<String> {
             self.0.keys().cloned().collect()
         }
+
+        fn unreadable(&mut self, line: String) {
+            self.1.push(line);
+        }
     }
 
+    /// The package-relationships namespace every `.rels` part is written in.
+    const PACKAGE_REL_NS: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
+
     const PRESENTATION_TWO_MASTERS: &str = concat!(
-        r#"<p:presentation><p:sldMasterIdLst>"#,
+        r#"<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" "#,
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+        r#"<p:sldMasterIdLst>"#,
         r#"<p:sldMasterId id="1" r:id="rId1"/><p:sldMasterId id="2" r:id="rId2"/>"#,
         r#"</p:sldMasterIdLst></p:presentation>"#,
     );
 
     const PRESENTATION_TWO_MASTERS_RELS: &str = concat!(
-        r#"<Relationships>"#,
+        r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
         r#"<Relationship Id="rId1" Type="…/slideMaster" Target="slideMasters/slideMaster1.xml"/>"#,
         r#"<Relationship Id="rId2" Type="…/slideMaster" Target="slideMasters/slideMaster2.xml"/>"#,
         r#"</Relationships>"#,
     );
 
     const MASTER_LISTING_ONE_LAYOUT: &str = concat!(
-        r#"<p:sldMaster><p:sldLayoutIdLst>"#,
+        r#"<p:sldMaster xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" "#,
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+        r#"<p:sldLayoutIdLst>"#,
         r#"<p:sldLayoutId id="1" r:id="rId1"/></p:sldLayoutIdLst></p:sldMaster>"#,
     );
 
     const MASTER_LISTING_ONE_LAYOUT_RELS: &str = concat!(
-        r#"<Relationships><Relationship Id="rId1" Type="…/slideLayout" "#,
+        r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
+        r#"<Relationship Id="rId1" Type="…/slideLayout" "#,
         r#"Target="../slideLayouts/slideLayout1.xml"/></Relationships>"#,
     );
 
-    const ONE_LAYOUT: &str = r#"<p:sldLayout><p:cSld name="Title and Content"/></p:sldLayout>"#;
+    const ONE_LAYOUT: &str = concat!(
+        r#"<p:sldLayout xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">"#,
+        r#"<p:cSld name="Title and Content"/></p:sldLayout>"#,
+    );
 
     /// The deck's parts, with the layout's own relationships stating `master`.
     fn two_masters(master: Option<&str>) -> Package {
@@ -373,7 +435,7 @@ mod tests {
             parts.push((
                 "ppt/slideLayouts/_rels/slideLayout1.xml.rels",
                 format!(
-                    r#"<Relationships><Relationship Id="rId1" Type="…/slideMaster" Target="{master}"/></Relationships>"#
+                    r#"<Relationships xmlns="{PACKAGE_REL_NS}"><Relationship Id="rId1" Type="…/slideMaster" Target="{master}"/></Relationships>"#
                 ),
             ));
         }
@@ -392,12 +454,104 @@ mod tests {
     }
 
     #[test]
+    fn a_malformed_layout_part_is_named_rather_than_listed_without_a_name() {
+        // The page view names a layout part it cannot read, so the reading does too: the traversal
+        // reports the part and the fault instead of passing the layout off as one that states no
+        // name.
+        let mut parts = two_masters(None);
+        parts.0.insert(
+            "ppt/slideLayouts/slideLayout1.xml".to_owned(),
+            "<p:sldLayout></p:cSld>".to_owned(),
+        );
+        let listed = layouts(&mut parts);
+        assert_eq!(parts.1.len(), 1, "the layout part is named once");
+        assert!(
+            parts.1[0].contains("ppt/slideLayouts/slideLayout1.xml"),
+            "the layout part is named with its own name: {:?}",
+            parts.1[0]
+        );
+        assert!(
+            parts.1[0].contains("not readable XML"),
+            "and with the fault the reader found: {:?}",
+            parts.1[0]
+        );
+        assert_eq!(listed.len(), 1, "the layout is still listed");
+        assert_eq!(listed[0].name, None, "and it states no name it could give");
+    }
+
+    #[test]
+    fn a_master_list_in_a_foreign_namespace_is_not_the_deck_s() {
+        // The same list under a prefix bound to a namespace the deck's vocabulary does not state:
+        // a `sldMasterId` there is not the presentation's, whatever its local name. The deck then
+        // names no master, so its layout parts are taken in part-number order and the master behind
+        // one is only the master its own relationships name.
+        let presentation = concat!(
+            r#"<x:presentation xmlns:x="urn:foreign">"#,
+            r#"<x:sldMasterIdLst><x:sldMasterId id="1"/></x:sldMasterIdLst>"#,
+            r#"</x:presentation>"#,
+        );
+        let listed = layouts(&mut Package::new(vec![
+            (PRESENTATION, presentation.to_string()),
+            (
+                "ppt/_rels/presentation.xml.rels",
+                PRESENTATION_TWO_MASTERS_RELS.to_string(),
+            ),
+            (
+                "ppt/slideMasters/slideMaster1.xml",
+                MASTER_LISTING_ONE_LAYOUT.to_string(),
+            ),
+            ("ppt/slideLayouts/slideLayout1.xml", ONE_LAYOUT.to_string()),
+        ]));
+        assert_eq!(listed.len(), 1, "the layout part is still listed");
+        assert_eq!(
+            listed[0].master, None,
+            "the foreign list names no master, and the layout's own relationships name none"
+        );
+        // The same elements in the presentation namespace are the deck's own structure.
+        assert_eq!(
+            layouts(&mut two_masters(None))[0].master.as_deref(),
+            Some("ppt/slideMasters/slideMaster1.xml"),
+            "the list the presentation namespace states is read"
+        );
+    }
+
+    #[test]
     fn a_layouts_own_relationships_decide_its_master_when_the_package_holds_it() {
         let listed = layouts(&mut two_masters(Some("../slideMasters/slideMaster2.xml")));
         assert_eq!(
             listed[0].master.as_deref(),
             Some("ppt/slideMasters/slideMaster2.xml"),
             "the master the layout itself names"
+        );
+    }
+
+    #[test]
+    fn a_cut_layout_relationship_states_its_master_and_is_named_with_the_cut() {
+        // The layout's own relationships name master 2 and stop inside their closing tag: what they
+        // state decides the master, and the cut is named with the part rather than read as a fault
+        // or passed off as a part that states nothing.
+        let mut parts = two_masters(Some("../slideMasters/slideMaster2.xml"));
+        let rels = parts
+            .0
+            .get_mut("ppt/slideLayouts/_rels/slideLayout1.xml.rels")
+            .expect("the layout's own relationships");
+        *rels = rels.replace("</Relationships>", "</Relations");
+        let listed = layouts(&mut parts);
+        assert_eq!(
+            listed[0].master.as_deref(),
+            Some("ppt/slideMasters/slideMaster2.xml"),
+            "the master the cut part states before the cut"
+        );
+        assert_eq!(parts.1.len(), 1, "the cut is named once");
+        assert!(
+            parts.1[0].contains("ppt/slideLayouts/_rels/slideLayout1.xml.rels"),
+            "with the part: {:?}",
+            parts.1[0]
+        );
+        assert!(
+            parts.1[0].contains("cut short"),
+            "and with the cut, not a fault: {:?}",
+            parts.1[0]
         );
     }
 

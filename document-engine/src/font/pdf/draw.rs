@@ -371,9 +371,9 @@ pub(crate) fn names(
         }
         let stated = declared.stated(name);
         let (bold, italic) = stated.map_or((false, false), |stated| (stated.bold, stated.italic));
-        // The font's name as the answer states it, flattened once: a newline inside one must not
-        // forge a line of the report.
-        let flat = crate::support::one_line(name.clone());
+        // The font's name as the answer states it, folded once: a newline or a control character
+        // inside one must not forge a line of the report.
+        let flat = crate::support::sentence_value(name.clone());
         // The faces the document's names for this font resolve to, resolved once for the font: every
         // character of it walks the same list, and the scan of the set that resolves them is charged
         // to the page's bound like a face test.
@@ -514,7 +514,7 @@ fn choose<'s>(
 
 /// One statement as the answer states it: its characters, one line, never a forged report line.
 fn statement_text(statement: &[char]) -> String {
-    crate::support::one_line(statement.iter().collect())
+    crate::support::sentence_value(statement.iter().collect())
 }
 
 /// The statements that share one glyph, as one line: each stated, up to `report_names_max`, with the
@@ -626,9 +626,9 @@ fn build(
     for (&face, held) in chosen {
         let mut programs = BTreeMap::new();
         let mut held_notes = BTreeMap::new();
-        let face_name = crate::support::one_line(faces.name(face).to_owned());
+        let face_name = crate::support::sentence_value(faces.name(face).to_owned());
         for (name, owned) in &held.fonts {
-            let flat = crate::support::one_line(name.clone());
+            let flat = crate::support::sentence_value(name.clone());
             let reach = survey
                 .fonts
                 .get(name)

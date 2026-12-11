@@ -122,7 +122,7 @@ compile them and the crate's isolated copy leaves them out; they are never binar
 never reaches them, and their dependencies are dev-dependencies.
 
 The **gate** judges the engine against what was recorded last time. It runs a corpus generated in
-code — 910 writer cases and 118 readings — in a child process of its own per entry, several in flight
+code — 910 writer cases and 122 readings — in a child process of its own per entry, several in flight
 at once, the product-reader replay beside it being the one pass that runs in process; it compares
 each transcript with `dev/baseline/baseline.json` by a declared canonical model per format, and
 checks each case's declared effect. A test that observes what supervision does to one case walks
@@ -136,7 +136,7 @@ compiled there, and the gate command's crate run and one test replay the recorde
 them, so the engine is still held to reading as the product does, apart from the differences
 `dev/baseline/declared-readings.json` declares — each with its document, the
 fields it lies in and its reason — and a declaration the readings no longer bear out fails the run
-as stale. Thirty-five readings are declared: one whose page tree states a page inline beside a reference,
+as stale. Forty-one readings are declared: one whose page tree states a page inline beside a reference,
 one whose page states two columns row by row and draws a line twice in the same place — the engine
 reads it column by column and delivers the duplicate once, where the product reader follows the
 content stream — the same page in a document that states its own order in a structure tree, which
@@ -144,19 +144,28 @@ the engine does not consult, one whose page is turned a quarter clockwise for di
 written right to left, each read in the orientation and the direction a person sees it in where the
 product reader delivers its columns interleaved, four whose page pictures are rasterised with
 the engine's own face set while the product reader draws them with its library's resolver, nine
-decks whose reading states the deck's layouts and each slide's own layout — and, for three of
-them, each slide's table as a table block — where the product reader prints the slides' text alone,
+decks whose reading states the deck's layouts and each slide's own layout — for three of them, each
+slide's table as a table block too, and for one, a slide whose relationship list stops inside a tag,
+named by the part it stopped in where the product reader names the slide whose list it was — where
+the product reader prints the slides' text alone,
 four whose equations the product reader treats as text, gluing a numerator to its denominator and
 never saying an equation is there, where the engine prints the equation's own linear form in a mark —
 its fractions, scripts, radicals, limits, matrices and delimiters as the markup states them — and cuts
-one past the reader's character bound, and thirteen workbooks — twelve whose formula cells the
+one past the reader's character bound, and thirteen workbooks — eleven whose formula cells the
 product reader quotes rather than evaluates,
 where the engine computes each value, prints a shared follower's translated expression, marks a
 value the file does not state as computed, names a value the file states differently, prints a
 spilled range's values and names a data table, one that differs for two causes at once, its
 formula cells evaluated and its date cell shown in the number format it states where the product
 reader prints the serial, and one whose values, sheet names, defined names and table names spell the
-format's own `_xHHHH_` escape, which the engine undoes and the product reader does not.
+format's own `_xHHHH_` escape, which the engine undoes and the product reader does not. Three
+packages whose own relationship list stops inside a tag are declared too: the product reader throws
+such a list away, so a part it names is read by its conventional name and one named only there is
+lost, where the engine delivers the entries the list states before the cut and names the cut with the
+part. A slide, a sheet and a workbook whose own part is cut before its end are declared too: the
+product reader declines a slide or a sheet it cannot read to the end and names it as unreadable, and
+names a cut workbook part as "the workbook part" without saying which part stopped, where the engine
+delivers the text the part states and names the cut with the part.
 Two kinds of entry depend on the machine's faces and say so: a writer case declares it
 (`Case::machine_faces`), and a reading whose page picture was rasterised carries the families it was
 drawn in. A run whose face set differs from the baseline's reports both as not compared rather than
@@ -195,6 +204,12 @@ workspace but itself: the gate and the oracle are its own development-only targe
 facts — its layouts, the master behind each and a placeholder's family — have one home in
 `src/deck.rs`, read by the reading, the rendering and the writing half alike, and an equation's own
 markup has one home in `src/math.rs`, read by the reading's linear form and the renderer's layout.
+What a package's names mean has one home in `src/names.rs`, which states the one rule a name is
+resolved by and reads the table `vocabulary.json` states (the transitional and strict spellings of one
+vocabulary are one entry). What that rule does with a name it does not recognise is stated there and
+nowhere else. What a part that stops short of its own end means has one home too, `xml_cut_short` in
+`src/support.rs`, and every half reads it from there rather than restating it: it is a difference of
+what the halves are for, not of what the bytes say.
 
 The reading half has landed: whole-file content-first detection, every family the product reads
 (PDF, Word, Excel, PowerPoint and the legacy binary formats), the pictures, notes and unshown report,

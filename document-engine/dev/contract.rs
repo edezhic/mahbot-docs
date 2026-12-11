@@ -186,7 +186,8 @@ pub fn reference_marks() -> Vec<ReferenceMark> {
 /// Every fixed note sentence the product reader prints, under the key the engine's vocabulary uses.
 ///
 /// The product reader's modules keep these private, so each is read from the source text; the
-/// legacy reader's notes are inline, so each is asserted present instead of extracted.
+/// legacy reader's notes are inline, so each is asserted present instead of extracted. A sentence
+/// the engine deliberately does not carry is not here — [`exempt_notes`] names it.
 fn note_marks() -> Vec<ReferenceMark> {
     let pdf_marks = include_str!("reference_sources/pdf_marks.rs");
     let xlsx = include_str!("reference_sources/ooxml/xlsx.rs");
@@ -207,7 +208,6 @@ fn note_marks() -> Vec<ReferenceMark> {
         ),
         plain("xlsx_note_styles", constant(xlsx, "STYLES_NOTE")),
         plain("xlsx_note_rels", constant(xlsx, "WORKBOOK_RELS_NOTE")),
-        plain("xlsx_note_cut", constant(xlsx, "WORKBOOK_CUT_NOTE")),
         plain(
             "xlsx_note_no_sheets",
             constant(xlsx, "WORKBOOK_NO_SHEETS_NOTE"),
@@ -241,6 +241,20 @@ fn note_marks() -> Vec<ReferenceMark> {
             ),
         ),
     ]
+}
+
+/// The fixed note sentences the product reader prints that the engine deliberately does not carry,
+/// as the vocabulary key the engine would have used and the sentence itself.
+///
+/// The engine names the same loss with the part instead: `part_cut` says which part stopped and that
+/// it stopped, where the product reader's sentence cannot name the part it never asked for. Each
+/// sentence is read from the constant the product reader's own source assigns it to, and a test
+/// holds it to being absent from the vocabulary and to no other mark carrying it — which is what an
+/// exemption claims: the engine prints that sentence nowhere. The list empties as the engine carries
+/// each sentence again.
+pub fn exempt_notes() -> Vec<(&'static str, String)> {
+    let xlsx = include_str!("reference_sources/ooxml/xlsx.rs");
+    vec![("xlsx_note_cut", constant(xlsx, "WORKBOOK_CUT_NOTE"))]
 }
 
 /// The string literal `source` assigns to the constant `name`.

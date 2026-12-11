@@ -13,6 +13,14 @@
 //! ([`read_package_within`]), so neither one entry nor their sum can expand past a stated bound —
 //! and the renderer's bound is its own, sized for one rendering, not the PDF decoder's container
 //! ceiling, which sits past what a small host holds.
+//!
+//! The writing half opens a package through [`read_named`], which spells every XML part's names the
+//! vocabulary's conventional way ([`crate::names::canonicalise`]). The editors find the tags they
+//! name by that spelling, so a document that binds another prefix to the same namespace is edited
+//! rather than searched blind, and a part already spelled conventionally keeps its own bytes. A part
+//! the rewrite cannot spell without changing what a name means is refused with its name and the
+//! reason, and the parts an operation walks are checked for well-formed XML, so a malformed body is
+//! named rather than edited blind.
 
 use std::collections::HashSet;
 use std::io::{Cursor, Read, Write};
@@ -229,6 +237,12 @@ pub(super) struct Opened {
 
 /// Read the package at `path` for `family`, answering the shared open sentence when the file cannot
 /// be read. The wrong-family refusal stays with the caller: an edit and a fill word it differently.
+///
+/// The parts the operation walks are checked for well-formed XML here, so an operation on a body
+/// that is not well-formed — or that states a namespace declaration which cannot be decoded, which
+/// the reading and the page view refuse too — refuses with the part and the fault rather than
+/// succeeding with an unreadable output or failing to find the text it was asked to change. A part
+/// the rewrite cannot spell the engine's way is refused with its name and the reason.
 pub(super) fn read_named(path: &Path, family: Family) -> Result<Opened, Failure> {
     let marks = &vocabulary().marks;
     let name = crate::support::file_name_or_path(&path.to_string_lossy()).to_string();
@@ -244,18 +258,99 @@ pub(super) fn read_named(path: &Path, family: Family) -> Result<Opened, Failure>
     };
     let bytes = std::fs::read(path).map_err(|error| unreadable(&error.to_string()))?;
     let parts = read_package(&bytes).map_err(|message| unreadable(&message))?;
-    Ok(Opened {
+    let parts = canonical_parts(parts).map_err(|(part, reason)| {
+        Failure::usage(marks.format(
+            "edit_part_rewrite_unsafe",
+            &[
+                ("name", &part),
+                ("reason", &crate::support::fault_text(reason)),
+            ],
+        ))
+    })?;
+    let opened = Opened {
         name,
         bytes,
         family: package_family(&parts),
         parts,
+    };
+    if let Some((part, fault)) = walked_parts(family, &opened.parts).find_map(|(part, bytes)| {
+        crate::support::xml_well_formed(bytes)
+            .err()
+            .map(|fault| (part, fault))
+    }) {
+        return Err(Failure::usage(crate::support::part_malformed_note(
+            part, &fault,
+        )));
+    }
+    Ok(opened)
+}
+
+/// The parts one operation of `family` walks, and so the ones whose well-formedness [`read_named`]
+/// checks: the family's own part and its sheets or slides. A part the operation does not walk — a
+/// custom-XML item, a theme, an embedded object — is not validated here.
+fn walked_parts(
+    family: Family,
+    parts: &[(String, Vec<u8>)],
+) -> impl Iterator<Item = (&str, &[u8])> + '_ {
+    parts.iter().filter_map(move |(name, bytes)| {
+        let xml = crate::support::has_extension(Path::new(name), &["xml"]);
+        let walked = match family {
+            Family::Docx => name == DOCX_BODY_PART,
+            Family::Xlsx => {
+                name == WORKBOOK_PART
+                    || (xml
+                        && (name.starts_with("xl/worksheets/")
+                            || name.starts_with("xl/chartsheets/")))
+            }
+            Family::Pptx => name == PRESENTATION || (xml && name.starts_with("ppt/slides/")),
+            Family::Pdf => false,
+        };
+        walked.then_some((name.as_str(), bytes.as_slice()))
     })
+}
+
+/// A part the rewrite cannot spell the engine's way: its name, and the reason the refusal states.
+type PartFault = (String, String);
+
+/// The package's XML parts with their names in the vocabulary's conventional spelling, so every
+/// editor finds the tag it names whatever prefix the document happens to bind the namespace to. A
+/// part that already spells them that way, or that is not XML this crate can follow, keeps its own
+/// bytes; a part in another family's namespace is untouched, because the rewrite only knows the
+/// namespaces the vocabulary states.
+///
+/// # Errors
+///
+/// A part the rewrite cannot spell safely, with the part's name and the reason: the caller refuses
+/// the package rather than edit it blind.
+fn canonical_parts(parts: Vec<(String, Vec<u8>)>) -> Result<Vec<(String, Vec<u8>)>, PartFault> {
+    let mut rewritten = Vec::with_capacity(parts.len());
+    for (name, bytes) in parts {
+        let markup = crate::support::has_extension(std::path::Path::new(&name), &["xml", "rels"]);
+        let text = markup.then(|| std::str::from_utf8(&bytes).ok()).flatten();
+        match text.map(crate::names::canonicalise) {
+            Some(crate::names::Rewrite::Conventional) | None => rewritten.push((name, bytes)),
+            Some(crate::names::Rewrite::Rewritten(text)) => {
+                rewritten.push((name, text.into_bytes()));
+            }
+            Some(crate::names::Rewrite::Unsafe(reason)) => return Err((name, reason)),
+        }
+    }
+    Ok(rewritten)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::test_support::build;
+
+    #[test]
+    fn a_package_the_writer_produced_keeps_its_parts_bytes() {
+        // The canonical spelling is what the writer writes, so opening its own package rewrites
+        // nothing: an edit's output differs only where the edit changed it.
+        let parts = read_package(&build::docx_justified()).expect("a produced package");
+        let before = parts.clone();
+        assert_eq!(canonical_parts(parts).as_ref(), Ok(&before));
+    }
 
     /// Whether `[Content_Types].xml` declares `part` through an `<Override>`, the one declaration
     /// OPC gives a part. The comparison folds case, as the kit's own lookup does.

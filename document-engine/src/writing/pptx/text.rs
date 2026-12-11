@@ -1532,13 +1532,13 @@ mod tests {
     use serde_json::json;
 
     const SLIDE: &str = concat!(
-        r#"<p:sld><p:cSld><p:spTree>"#,
+        r#"<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree>"#,
         r#"<p:sp><p:nvSpPr><p:cNvPr id="2" name="Title"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>"#,
         r#"<p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/>"#,
         r#"<a:p><a:r><a:rPr lang="en-US"/><a:t>First</a:t></a:r></a:p>"#,
         r#"</p:txBody></p:sp>"#,
         r#"<p:graphicFrame><a:graphic><a:graphicData uri="table">"#,
-        r#"<a:tbl><a:tr><a:tc><a:txBody><a:bodyPr/><a:p><a:r><a:t>Cell</a:t></a:r></a:p></a:txBody></a:tc></a:tr></a:tbl>"#,
+        r#"<a:tbl xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:tr><a:tc><a:txBody><a:bodyPr/><a:p><a:r><a:t>Cell</a:t></a:r></a:p></a:txBody></a:tc></a:tr></a:tbl>"#,
         r#"</a:graphicData></a:graphic></p:graphicFrame>"#,
         r#"</p:spTree></p:cSld></p:sld>"#,
     );
@@ -1601,9 +1601,9 @@ mod tests {
     /// A slide whose only table is one row of two grid columns: `R1C1` spans both and `R1C2` is the
     /// cell it absorbed.
     const MERGED: &str = concat!(
-        r#"<p:sld><p:cSld><p:spTree>"#,
+        r#"<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree>"#,
         r#"<p:graphicFrame><a:graphic><a:graphicData uri="table">"#,
-        r#"<a:tbl><a:tblGrid><a:gridCol w="1"/><a:gridCol w="1"/></a:tblGrid><a:tr h="1">"#,
+        r#"<a:tbl xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:tblGrid><a:gridCol w="1"/><a:gridCol w="1"/></a:tblGrid><a:tr h="1">"#,
         r#"<a:tc gridSpan="2"><a:txBody><a:bodyPr/>"#,
         r#"<a:p><a:r><a:rPr lang="en-US"/><a:t>Merged</a:t></a:r></a:p></a:txBody></a:tc>"#,
         r#"<a:tc hMerge="1"><a:txBody><a:bodyPr/>"#,
@@ -1616,8 +1616,8 @@ mod tests {
     /// A slide whose only table cell states a self-closing `a:txBody` — a body with nowhere for a
     /// paragraph to go.
     const NO_BODY: &str = concat!(
-        r#"<p:sld><p:cSld><p:spTree><p:graphicFrame><a:graphic><a:graphicData uri="table">"#,
-        r#"<a:tbl><a:tblGrid><a:gridCol w="1"/></a:tblGrid><a:tr h="1">"#,
+        r#"<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree><p:graphicFrame><a:graphic><a:graphicData uri="table">"#,
+        r#"<a:tbl xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:tblGrid><a:gridCol w="1"/></a:tblGrid><a:tr h="1">"#,
         r#"<a:tc><a:txBody/></a:tc>"#,
         r#"</a:tr></a:tbl></a:graphicData></a:graphic></p:graphicFrame></p:spTree></p:cSld></p:sld>"#,
     );

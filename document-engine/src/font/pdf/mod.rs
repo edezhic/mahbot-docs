@@ -894,8 +894,8 @@ impl Answers {
     ///
     /// A name that was answered on one page and not on another is named by what was drawn: a page
     /// that found the face is not made to contradict one that did not. The names are the file's own
-    /// `/BaseFont` entries, so each is flattened before it joins a line: a newline inside one must
-    /// not forge a line of the answer.
+    /// `/BaseFont` entries, so each is folded before it joins a line ([`crate::support::sentence_value`]):
+    /// a newline or a control character inside one must not forge a line of the answer.
     ///
     /// The reader's own limits first, then the document's face lines: a file may name more faces than
     /// a report should print, so the face lines stop at `report_names_max` and one line states how many
@@ -904,7 +904,7 @@ impl Answers {
     /// of many pages cannot grow the answer without bound.
     pub(crate) fn lines(&self, declared: &Facts) -> Vec<String> {
         let marks = &crate::vocabulary::vocabulary().marks;
-        let flat = |value: &str| crate::support::one_line(value.to_owned());
+        let flat = |value: &str| crate::support::sentence_value(value.to_owned());
         let mut faces = Vec::new();
         for (named, drawn) in &self.substituted {
             faces.push(marks.format(
@@ -971,7 +971,7 @@ impl Answers {
             .render
             .items_max_per_page
             .to_string();
-        let flat = |value: &str| crate::support::one_line(value.to_owned());
+        let flat = |value: &str| crate::support::sentence_value(value.to_owned());
         let mut limits: Vec<(String, String)> = Vec::new();
         for named in &self.map_silent {
             limits.push((

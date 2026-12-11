@@ -130,7 +130,8 @@ pub(super) static MINIMAL_STYLES: LazyLock<String> = LazyLock::new(|| {
         .map(style_block)
         .collect();
     format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><styleSheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">{body}</styleSheet>"
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><styleSheet xmlns=\"{}\">{body}</styleSheet>",
+        super::create::main_ns()
     )
 });
 
@@ -835,9 +836,8 @@ struct MergedRect {
 ///
 /// # Errors
 ///
-/// The sheet's merge list cannot be read.
-fn merged_rect(sheet: &str, rect: Rect) -> Result<MergedRect, Failure> {
-    let merges: Vec<Rect> = sheet_merges(sheet)?
+fn merged_rect(sheet: &str, rect: Rect) -> MergedRect {
+    let merges: Vec<Rect> = sheet_merges(sheet)
         .merges
         .into_iter()
         .filter_map(|merge| merge.rect)
@@ -862,7 +862,7 @@ fn merged_rect(sheet: &str, rect: Rect) -> Result<MergedRect, Failure> {
             out = grown;
         }
     }
-    Ok(MergedRect {
+    MergedRect {
         widened: !same_rect(&out, &rect),
         label: rect_label(&out),
         covered: merges
@@ -870,7 +870,7 @@ fn merged_rect(sheet: &str, rect: Rect) -> Result<MergedRect, Failure> {
             .filter(|merge| rects_overlap(merge, &out))
             .count(),
         rect: out,
-    })
+    }
 }
 
 /// A `border` request: an object whose keys are the sides a cell draws and whose values are
@@ -1492,7 +1492,7 @@ pub(super) fn format_cells_edit(
         let rect = super::range_rect(edit.get(RANGE))?;
         let format = range_format(edit)?;
         return sheet_edit(editor, &sheet.part, |sheet_text, editor| {
-            let merged = merged_rect(sheet_text, rect)?;
+            let merged = merged_rect(sheet_text, rect);
             if merged.widened {
                 require_range_cap(
                     &merged.rect,

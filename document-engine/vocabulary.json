@@ -519,7 +519,8 @@
     "formula_total_work_max": 200000000,
     "formula_iterations_max": 1000,
     "formula_derived_passes_max": 8,
-    "formula_name_length_max": 255
+    "formula_name_length_max": 255,
+    "part_fault_chars_max": 240
   },
   "reading_order": {
     "duplicate_draw_pt": 0.5,
@@ -643,6 +644,180 @@
     "pdf_page_width_pt": 595.28,
     "pdf_page_height_pt": 841.89
   },
+  "namespaces": [
+    {
+      "name": "w",
+      "prefix": "w",
+      "uris": [
+        "http://schemas.openxmlformats.org/wordprocessingml/2006/main",
+        "http://purl.oclc.org/ooxml/wordprocessingml/main"
+      ]
+    },
+    {
+      "name": "a",
+      "prefix": "a",
+      "uris": [
+        "http://schemas.openxmlformats.org/drawingml/2006/main",
+        "http://purl.oclc.org/ooxml/drawingml/main"
+      ]
+    },
+    {
+      "name": "p",
+      "prefix": "p",
+      "uris": [
+        "http://schemas.openxmlformats.org/presentationml/2006/main",
+        "http://purl.oclc.org/ooxml/presentationml/main"
+      ]
+    },
+    {
+      "name": "r",
+      "prefix": "r",
+      "uris": [
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
+        "http://purl.oclc.org/ooxml/officeDocument/relationships"
+      ]
+    },
+    {
+      "name": "wp",
+      "prefix": "wp",
+      "uris": [
+        "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing",
+        "http://purl.oclc.org/ooxml/drawingml/wordprocessingDrawing"
+      ]
+    },
+    {
+      "name": "pic",
+      "prefix": "pic",
+      "uris": [
+        "http://schemas.openxmlformats.org/drawingml/2006/picture",
+        "http://purl.oclc.org/ooxml/drawingml/picture"
+      ]
+    },
+    {
+      "name": "c",
+      "prefix": "c",
+      "uris": [
+        "http://schemas.openxmlformats.org/drawingml/2006/chart",
+        "http://purl.oclc.org/ooxml/drawingml/chart"
+      ]
+    },
+    {
+      "name": "cx",
+      "prefix": "cx",
+      "uris": [
+        "http://schemas.microsoft.com/office/drawing/2014/chartex"
+      ]
+    },
+    {
+      "name": "dgm",
+      "prefix": "dgm",
+      "uris": [
+        "http://schemas.openxmlformats.org/drawingml/2006/diagram",
+        "http://purl.oclc.org/ooxml/drawingml/diagram"
+      ]
+    },
+    {
+      "name": "m",
+      "prefix": "m",
+      "uris": [
+        "http://schemas.openxmlformats.org/officeDocument/2006/math",
+        "http://purl.oclc.org/ooxml/officeDocument/math"
+      ]
+    },
+    {
+      "name": "xdr",
+      "prefix": "xdr",
+      "uris": [
+        "http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing",
+        "http://purl.oclc.org/ooxml/drawingml/spreadsheetDrawing"
+      ]
+    },
+    {
+      "name": "mc",
+      "prefix": "mc",
+      "uris": [
+        "http://schemas.openxmlformats.org/markup-compatibility/2006"
+      ]
+    },
+    {
+      "name": "v",
+      "prefix": "v",
+      "uris": [
+        "urn:schemas-microsoft-com:vml"
+      ]
+    },
+    {
+      "name": "o",
+      "prefix": "o",
+      "uris": [
+        "urn:schemas-microsoft-com:office:office"
+      ]
+    },
+    {
+      "name": "xml",
+      "prefix": "xml",
+      "uris": [
+        "http://www.w3.org/XML/1998/namespace"
+      ]
+    },
+    {
+      "name": "a14",
+      "prefix": "a14",
+      "uris": [
+        "http://schemas.microsoft.com/office/drawing/2010/main"
+      ]
+    },
+    {
+      "name": "package-relationships",
+      "prefix": "",
+      "uris": [
+        "http://schemas.openxmlformats.org/package/2006/relationships"
+      ]
+    },
+    {
+      "name": "content-types",
+      "prefix": "",
+      "uris": [
+        "http://schemas.openxmlformats.org/package/2006/content-types"
+      ]
+    },
+    {
+      "name": "spreadsheetml",
+      "prefix": "",
+      "uris": [
+        "http://schemas.openxmlformats.org/spreadsheetml/2006/main",
+        "http://purl.oclc.org/ooxml/spreadsheetml/main"
+      ]
+    },
+    {
+      "name": "extended-properties",
+      "prefix": "",
+      "uris": [
+        "http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"
+      ]
+    },
+    {
+      "name": "custom-properties",
+      "prefix": "",
+      "uris": [
+        "http://schemas.openxmlformats.org/officeDocument/2006/custom-properties"
+      ]
+    },
+    {
+      "name": "bibliography",
+      "prefix": "",
+      "uris": [
+        "http://schemas.openxmlformats.org/officeDocument/2006/bibliography"
+      ]
+    },
+    {
+      "name": "xlrd",
+      "prefix": "xlrd",
+      "uris": [
+        "http://schemas.microsoft.com/office/spreadsheetml/2017/dynamicarray"
+      ]
+    }
+  ],
   "marks": {
     "block_annotations": {
       "text": "Annotations:",
@@ -1725,6 +1900,28 @@
         "reading"
       ]
     },
+    "part_too_deep": {
+      "text": "the part {name} nests past the {max} levels a part may hold",
+      "printed_by": [
+        "reading",
+        "rendering"
+      ]
+    },
+    "part_malformed": {
+      "text": "the part {name} is not readable XML: {reason}",
+      "printed_by": [
+        "reading",
+        "rendering",
+        "writing"
+      ]
+    },
+    "part_cut": {
+      "text": "the part {name} is cut short, so what it states after that point is not read",
+      "printed_by": [
+        "reading",
+        "rendering"
+      ]
+    },
     "reason_could_not_be_parsed": {
       "text": "could not be parsed",
       "printed_by": [
@@ -2183,12 +2380,6 @@
         "reading"
       ]
     },
-    "xlsx_note_cut": {
-      "text": "the workbook part is cut short, so the sheets and names it declares after that point are not read",
-      "printed_by": [
-        "reading"
-      ]
-    },
     "xlsx_note_no_sheets": {
       "text": "the workbook declares no sheets",
       "printed_by": [
@@ -2227,6 +2418,12 @@
     },
     "edit_open_unreadable": {
       "text": "{name} is not a readable .{kind} package: {message}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_part_rewrite_unsafe": {
+      "text": "the part {name} cannot be rewritten to the engine's spelling: {reason}",
       "printed_by": [
         "writing"
       ]
@@ -2851,18 +3048,6 @@
     },
     "edit_height_span": {
       "text": "height_points must be {bounds} points, got: {value}",
-      "printed_by": [
-        "writing"
-      ]
-    },
-    "edit_merge_unclosed_block": {
-      "text": "the sheet part holds <mergeCells> opened and never closed, so its merges cannot be read",
-      "printed_by": [
-        "writing"
-      ]
-    },
-    "edit_merge_unclosed_cell": {
-      "text": "the sheet part holds a <mergeCell> opened and never closed, so its merges cannot be read",
       "printed_by": [
         "writing"
       ]
@@ -3860,18 +4045,6 @@
     },
     "edit_docx_numbering_root": {
       "text": "the document's numbering part cannot be written into: its <w:numbering> root is missing or never closed",
-      "printed_by": [
-        "writing"
-      ]
-    },
-    "edit_docx_run_unclosed": {
-      "text": "a run holds <w:rPr> opened and never closed, so its properties cannot be read",
-      "printed_by": [
-        "writing"
-      ]
-    },
-    "edit_docx_ppr_unclosed": {
-      "text": "the paragraph holds <w:pPr> opened and never closed, so its properties cannot be read",
       "printed_by": [
         "writing"
       ]
@@ -4935,12 +5108,6 @@
         "rendering"
       ]
     },
-    "render_part_too_deep": {
-      "text": "the part {name} nests past the {max} levels a part may hold",
-      "printed_by": [
-        "rendering"
-      ]
-    },
     "render_part_too_many": {
       "text": "the part {name} holds more elements than the {max} a part may hold",
       "printed_by": [
@@ -5068,6 +5235,42 @@
         "writing"
       ]
     },
+    "rewrite_default_two_namespaces": {
+      "text": "the part binds the default declaration to two namespaces, {first} and {second}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "rewrite_default_undeclared": {
+      "text": "one tag both declares a default namespace and undeclares it",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "rewrite_element_loses_namespace": {
+      "text": "the element {element} would stand in no namespace, though its own is {uri}",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "rewrite_element_moves_default": {
+      "text": "the element {element} would move into the default namespace {uri}, which is not its own",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "rewrite_prefix_two_namespaces": {
+      "text": "the prefix {prefix} is bound to two namespaces in one tag",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "rewrite_prefix_unknown_namespace": {
+      "text": "the prefix {prefix} is bound to the namespace {uri}, which the engine does not know",
+      "printed_by": [
+        "writing"
+      ]
+    },
     "write_face_drawn": {
       "text": "the produced file draws text in {face}",
       "printed_by": [
@@ -5158,7 +5361,8 @@
     ],
     "xml_element_depth_max": [
       "reading",
-      "rendering"
+      "rendering",
+      "writing"
     ],
     "docx_table_columns_max": [
       "reading"
@@ -5283,6 +5487,11 @@
     ],
     "page_order_bands_max": [
       "reading"
+    ],
+    "part_fault_chars_max": [
+      "reading",
+      "rendering",
+      "writing"
     ],
     "duplicate_draw_pt": [
       "reading"

@@ -5,7 +5,9 @@
     "layout": "The product reader prints a slide's text and never says which layout the slide is built on or which layouts the deck offers; the engine prints the deck's layouts in their own order and each slide's own layout, so a caller can name the layout it wants instead of learning the names from a failed call. Detection, the outcome, the pictures, the notes and the report agree.",
     "formulas": "The product reader prints a formula cell's own text and never evaluates it, and it copies a shared formula's master text verbatim; the engine computes the formula's value, prints a shared follower's translated expression, marks a value the file does not state as computed, names a value the file states differently, names an uncomputed formula's reason, prints an array's cells as the array computes them — a legacy array's rectangle with `#N/A` in a surplus, a dynamic array's spilled cells — names the range an array filled and the rectangle the file declares when the two differ, and names a data table. A random function with no seed stated uses one derived from the workbook, which the reading's notes say and the product reader does not. A date these workbooks hold in the built-in number format 14 (mm-dd-yy) is shown the way a spreadsheet shows it — 02-29-24 — where the product reader prints the serial the file stores, so the formula readings carry that difference too. Detection, the outcome, the pictures and the report agree.",
     "escapes": "The product reader never undoes the `_xHHHH_` escape a spreadsheet states for a character XML cannot carry, so its text prints the escape's own spelling where the engine prints the character: `D_x0061_ta` is the sheet `Data`, `_x0031_` is the number one, and a defined name, a table's name and a table's column read the same way. Detection, the outcome, the pictures, the notes and the report agree.",
-    "equations": "The product reader treats an equation's runs as text and glues them together — `a+b2` for a numerator over a denominator — and never says an equation is there; the engine prints the equation's own linear form, marked, with its fractions, scripts, radicals, limits, matrices and delimiters as the markup states them. Detection, the outcome, the pictures, the notes and the report agree."
+    "equations": "The product reader treats an equation's runs as text and glues them together — `a+b2` for a numerator over a denominator — and never says an equation is there; the engine prints the equation's own linear form, marked, with its fractions, scripts, radicals, limits, matrices and delimiters as the markup states them. Detection, the outcome, the pictures, the notes and the report agree.",
+    "relationships": "The product reader throws a relationship list it cannot read to the end away, so every part the list names is read by its conventional name and a part named only there is lost; the engine delivers the entries a list states before the cut and names the cut with the part, so a part the list names before it stops — a sheet, a deck's master — is read and drawn. Detection, the outcome and the pictures agree.",
+    "cut_part": "The product reader declines a part it cannot read to its own end, so a slide or a sheet cut short is dropped whole and named as one that could not be read; the engine delivers the text the part states before the cut and names the cut with the part, as it names a page whose text it could not read. Detection, the outcome and the pictures agree."
   },
   "readings": [
     {
@@ -103,9 +105,10 @@
     {
       "document": "broken-deck.pptx",
       "fields": [
-        "[\"reading\"][\"text\"]"
+        "[\"reading\"][\"text\"]",
+        "[\"reading\"][\"notes\"]"
       ],
-      "reason_key": "layout"
+      "reason": "The product reader prints a slide's text and never says which layout the slide is built on or which layouts the deck offers, and it names the slide whose relationship list it threw away; the engine prints the deck's layouts in their own order and each slide's own layout, and names the part a cut list stopped in, as it names every part a cut leaves short. Detection, the outcome, the pictures and the report agree."
     },
     {
       "document": "rich.pptx",
@@ -255,6 +258,53 @@
         "[\"reading\"][\"text\"]"
       ],
       "reason_key": "equations"
+    },
+    {
+      "document": "broken-parts.xlsx",
+      "fields": [
+        "[\"reading\"][\"notes\"]"
+      ],
+      "reason_key": "relationships"
+    },
+    {
+      "document": "cut-relationships.pptx",
+      "fields": [
+        "[\"reading\"][\"text\"]",
+        "[\"reading\"][\"notes\"]"
+      ],
+      "reason_key": "relationships"
+    },
+    {
+      "document": "cut-relationships.xlsx",
+      "fields": [
+        "[\"reading\"][\"text\"]",
+        "[\"reading\"][\"notes\"]",
+        "[\"reading\"][\"page_text\"]"
+      ],
+      "reason_key": "relationships"
+    },
+    {
+      "document": "cut-slide.pptx",
+      "fields": [
+        "[\"reading\"][\"text\"]",
+        "[\"reading\"][\"notes\"]"
+      ],
+      "reason_key": "cut_part"
+    },
+    {
+      "document": "cut-sheet.xlsx",
+      "fields": [
+        "[\"reading\"][\"text\"]",
+        "[\"reading\"][\"notes\"]"
+      ],
+      "reason_key": "cut_part"
+    },
+    {
+      "document": "cut-workbook.xlsx",
+      "fields": [
+        "[\"reading\"][\"notes\"]"
+      ],
+      "reason": "The product reader names a cut workbook part without saying which part stopped — the workbook part is cut short, so the sheets and names it declares after that point are not read — where the engine names the part it stopped in, as it names every part a cut leaves short. Detection, the outcome, the text and the pictures agree."
     }
   ]
 }

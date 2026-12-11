@@ -26,7 +26,7 @@ use super::super::REL_BASE;
 use super::shapes;
 use super::text;
 use super::{Slide, counted, media_extension};
-use crate::vocabulary::SlideSize;
+use crate::vocabulary::{SlideSize, vocabulary};
 
 /// Where in the archive's order a captured part is written: the reference's own order interleaves
 /// the captured parts with the ones this port builds, so a part is placed by the group it belongs
@@ -142,8 +142,11 @@ const TRAILING_DEFAULTS: &[(&str, &str)] = &[
 /// default text style. The library writes the notes master list *after* the slide list and
 /// [`super::complete`] moves it where the format's sequence puts it.
 pub(super) fn presentation(slides: &[Slide], size: SlideSize) -> String {
-    let mut xml_text = String::from(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\r\n<p:presentation xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" xmlns:p=\"http://schemas.openxmlformats.org/presentationml/2006/main\"  saveSubsetFonts=\"1\" autoCompressPictures=\"0\"><p:sldMasterIdLst><p:sldMasterId id=\"2147483648\" r:id=\"rId1\"/></p:sldMasterIdLst><p:sldIdLst>",
+    let mut xml_text = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\r\n<p:presentation xmlns:a=\"{}\" xmlns:r=\"{}\" xmlns:p=\"{}\"  saveSubsetFonts=\"1\" autoCompressPictures=\"0\"><p:sldMasterIdLst><p:sldMasterId id=\"2147483648\" r:id=\"rId1\"/></p:sldMasterIdLst><p:sldIdLst>",
+        vocabulary().namespaces.uri("a", 0),
+        vocabulary().namespaces.uri("r", 0),
+        vocabulary().namespaces.uri("p", 0),
     );
     for (index, slide) in slides.iter().enumerate() {
         write!(
@@ -191,7 +194,8 @@ pub(super) fn presentation(slides: &[Slide], size: SlideSize) -> String {
 /// three property parts.
 pub(super) fn presentation_rels(slides: &[Slide]) -> String {
     let mut xml_text = format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\r\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"{REL_BASE}slideMaster\" Target=\"slideMasters/slideMaster1.xml\"/>"
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\r\n<Relationships xmlns=\"{}\"><Relationship Id=\"rId1\" Type=\"{REL_BASE}slideMaster\" Target=\"slideMasters/slideMaster1.xml\"/>",
+        vocabulary().namespaces.uri("package-relationships", 0)
     );
     for index in 0..slides.len() {
         write!(
@@ -228,8 +232,9 @@ pub(super) fn presentation_rels(slides: &[Slide]) -> String {
 /// type a slide names, then the overrides. A slide master and a notes page are declared per slide
 /// and pruned afterwards, as the library writes them.
 pub(super) fn content_types(slides: &[Slide]) -> String {
-    let mut xml_text = String::from(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\r\n<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"xml\" ContentType=\"application/xml\"/><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>",
+    let mut xml_text = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\r\n<Types xmlns=\"{}\"><Default Extension=\"xml\" ContentType=\"application/xml\"/><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>",
+        vocabulary().namespaces.uri("content-types", 0)
     );
     // Every type the library declares whatever the deck holds, both lists together: a picture whose
     // type is one of them is not declared a second time by the slide loop below.
@@ -317,7 +322,7 @@ pub(super) fn app(slides: &[Slide]) -> String {
     format!(
         concat!(
             "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\r\n",
-            "<Properties xmlns=\"http://schemas.openxmlformats.org/officeDocument/2006/extended-properties\" ",
+            "<Properties xmlns=\"{}\" ",
             "xmlns:vt=\"http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes\">\n",
             "\t<TotalTime>0</TotalTime>\n",
             "\t<Words>0</Words>\n",
@@ -354,6 +359,7 @@ pub(super) fn app(slides: &[Slide]) -> String {
             "\t<AppVersion>16.0000</AppVersion>\n",
             "\t</Properties>",
         ),
+        vocabulary().namespaces.uri("extended-properties", 0),
         titles_size = count.saturating_add(3),
         count = count,
         titles = titles,
@@ -389,8 +395,9 @@ pub(super) fn core() -> String {
 
 /// A slide's relationships: its media first, then the layout, then its notes page when it has one.
 pub(super) fn slide_rels(slide: &Slide, has_notes: bool) -> String {
-    let mut xml_text = String::from(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\r\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">",
+    let mut xml_text = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\r\n<Relationships xmlns=\"{}\">",
+        vocabulary().namespaces.uri("package-relationships", 0)
     );
     for media in &slide.media {
         write!(
@@ -425,11 +432,12 @@ pub(super) fn notes_slide_rels(number: u64) -> String {
     format!(
         concat!(
             "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n",
-            "\t\t<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\n",
+            "\t\t<Relationships xmlns=\"{}\">\n",
             "\t\t\t<Relationship Id=\"rId1\" Type=\"{REL_BASE}notesMaster\" Target=\"../notesMasters/notesMaster1.xml\"/>\n",
             "\t\t\t<Relationship Id=\"rId2\" Type=\"{REL_BASE}slide\" Target=\"../slides/slide{number}.xml\"/>\n",
             "\t\t</Relationships>",
         ),
+        vocabulary().namespaces.uri("package-relationships", 0),
         number = number,
         REL_BASE = REL_BASE,
     )

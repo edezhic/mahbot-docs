@@ -66,6 +66,17 @@ fn reading_text(path: &Path, name: &str, out_dir: &Path) -> String {
     }
 }
 
+/// The notes a reading of the same document states.
+fn reading_notes(path: &Path, name: &str, out_dir: &Path) -> Vec<String> {
+    match document_engine::reading::read(path, name, out_dir) {
+        Reading::Text { notes, .. } => notes,
+        Reading::Unreadable { reason } => {
+            panic!("{}: the reading refused it: {reason}", path.display())
+        }
+        Reading::Unsupported => panic!("{}: the reading does not read it", path.display()),
+    }
+}
+
 /// Every word a page draws is one the reading of the same document states.
 ///
 /// Only the words are compared: a list marker, a footnote's number and a field's result are the
@@ -514,7 +525,7 @@ fn every_document_the_engine_wrote_renders_without_a_blank_box() {
     // refusal, so this test states each one and why the list is exact — a refusal that is not one of
     // these fails it. One document has no page at all, some are its deliberately malformed parts,
     // and some are inputs that are not a package of the family their name claims.
-    const STATED_REFUSALS: [&str; 7] = [
+    const STATED_REFUSALS: [&str; 8] = [
         "bodyless.docx",
         "broken.docx",
         "fill-archive.docx",
@@ -522,6 +533,7 @@ fn every_document_the_engine_wrote_renders_without_a_blank_box() {
         "fill-unreadable.docx",
         "fill-unreadable.xlsx",
         "no-family.xlsx",
+        "run-properties-broken.docx",
     ];
     // The face the crate carries covers everything the writer can emit — its bullets included — so a
     // page of the engine's own output shows no placeholder: the answer names no undrawable character.
@@ -743,21 +755,7 @@ fn a_page_picture_is_deterministic() {
     let path = write(directory.path(), "basic.docx", &build::docx_basic());
     let (_, one) = pages(&path, "basic.docx");
     let (_, other) = pages(&path, "basic.docx");
-    assert_eq!(one.len(), other.len());
-    for (left, right) in one.iter().zip(&other) {
-        assert_eq!(left.width_pt, right.width_pt);
-        assert_eq!(left.height_pt, right.height_pt);
-        assert_eq!(left.lines, right.lines);
-        assert_eq!(left.faces, right.faces);
-        let left = left.picture.as_ref().expect("a picture");
-        let right = right.picture.as_ref().expect("a picture");
-        assert_eq!(left.width, right.width);
-        assert_eq!(left.height, right.height);
-        assert_eq!(
-            left.rgba, right.rgba,
-            "the same document draws the same page"
-        );
-    }
+    assert_same_pages(&one, &other, "the same document draws the same page");
 }
 
 #[test]
@@ -1555,6 +1553,37 @@ fn rendered(directory: &tempfile::TempDir, name: &str) -> Vec<RenderedPage> {
     }
 }
 
+/// Assert two renders drew the same pages: the same text at the same places, in the same faces, and
+/// the same pixels.
+///
+/// Two packages that spell one document differently are held to one page by this, so the comparison
+/// is the whole claim — a line moved, a line lost or a pixel changed is the difference a namespace
+/// must not make. What was *not* drawn is not part of it: a document carrying content in a namespace
+/// the engine does not know draws the same page and names the loss, and that witness states its own
+/// line.
+fn assert_same_pages(left: &[RenderedPage], right: &[RenderedPage], why: &str) {
+    assert_eq!(left.len(), right.len(), "{why}: page count");
+    for (left, right) in left.iter().zip(right) {
+        assert_eq!(left.number, right.number, "{why}: page number");
+        assert_eq!(left.source, right.source, "{why}: page source");
+        assert_eq!(left.width_pt, right.width_pt, "{why}: page width");
+        assert_eq!(left.height_pt, right.height_pt, "{why}: page height");
+        assert_eq!(left.lines, right.lines, "{why}: placed lines");
+        assert_eq!(left.pictures, right.pictures, "{why}: placed pictures");
+        assert_eq!(left.faces, right.faces, "{why}: page faces");
+        assert_eq!(
+            left.picture
+                .as_ref()
+                .map(|picture| (picture.width, picture.height, &picture.rgba)),
+            right
+                .picture
+                .as_ref()
+                .map(|picture| (picture.width, picture.height, &picture.rgba)),
+            "{why}: page picture"
+        );
+    }
+}
+
 /// Every line of every page, as one list.
 fn lines_of(pages: &[RenderedPage]) -> Vec<&document_engine::render::PlacedLine> {
     pages.iter().flat_map(|page| page.lines.iter()).collect()
@@ -1915,7 +1944,7 @@ fn a_part_that_nests_past_the_bound_is_drawn_down_to_it_and_named() {
     let (reports, _, _) = render_parts(&directory, "deep-part.docx");
     let bound = vocabulary().limits.xml_element_depth_max;
     let named = vocabulary().marks.format(
-        "render_part_too_deep",
+        "part_too_deep",
         &[("name", "word/document.xml"), ("max", &bound.to_string())],
     );
     assert!(
@@ -5100,4 +5129,341 @@ fn a_slide_added_to_a_deck_is_drawn_at_the_layout_s_own_size() {
         "the title is drawn at the layout's 30 pt, not the engine's 28: {}",
         title.size_pt
     );
+}
+
+/// A package is drawn by its namespaces, never by the prefixes that spell them: the body, the deck
+/// and the workbook with every prefix renamed each draw their conventional twin's page, and so does
+/// the body spelled with no prefix at all or in the strict spelling.
+///
+/// Each twin is first shown to differ from the document it was built from. The builder answers a
+/// part it does not recognise with that part's own bytes, so a twin that stopped being re-prefixed
+/// would still be a package this test compares — with itself — and its pages would agree for a
+/// reason that proves nothing.
+#[test]
+fn a_package_draws_the_same_page_whatever_prefix_it_binds() {
+    let directory = scratch();
+    let mut drawn: std::collections::HashMap<&str, Vec<RenderedPage>> =
+        std::collections::HashMap::new();
+    for (conventional, twin) in [
+        (
+            documents::DOCX_PREFIX_CONVENTIONAL,
+            documents::DOCX_PREFIX_RENAMED,
+        ),
+        (
+            documents::DOCX_PREFIX_CONVENTIONAL,
+            documents::DOCX_PREFIX_DEFAULT,
+        ),
+        (
+            documents::DOCX_PREFIX_CONVENTIONAL,
+            documents::DOCX_PREFIX_STRICT,
+        ),
+        (documents::BASIC_PPTX, documents::PPTX_PREFIX_RENAMED),
+        (documents::BASIC_XLSX, documents::XLSX_PREFIX_RENAMED),
+    ] {
+        assert!(
+            (twin.build)() != (conventional.build)(),
+            "{} is the bytes of {}: a twin is that document re-prefixed, so a twin spelled the \
+             same proves nothing",
+            twin.name,
+            conventional.name
+        );
+        let conventional_pages = drawn
+            .entry(conventional.name)
+            .or_insert_with(|| rendered(&directory, conventional.name));
+        assert_same_pages(
+            conventional_pages,
+            &rendered(&directory, twin.name),
+            twin.name,
+        );
+    }
+}
+
+#[test]
+fn an_unknown_namespace_does_not_hide_the_page() {
+    // Content the engine does not recognise is carried, not a reason to lose the page beside it.
+    let directory = scratch();
+    let conventional = rendered(&directory, documents::DOCX_PREFIX_CONVENTIONAL.name);
+    assert_same_pages(
+        &conventional,
+        &rendered(&directory, documents::DOCX_FOREIGN_NAMESPACE.name),
+        documents::DOCX_FOREIGN_NAMESPACE.name,
+    );
+}
+
+#[test]
+fn an_unknown_namespace_in_a_slide_or_a_sheet_does_not_change_the_page() {
+    // The same content in a namespace the engine does not know: the deck draws its conventional
+    // twin's pages, and so does the workbook.
+    let directory = scratch();
+    for (conventional, foreign) in [
+        (documents::BASIC_PPTX, documents::PPTX_FOREIGN_NAMESPACE),
+        (documents::BASIC_XLSX, documents::XLSX_FOREIGN_NAMESPACE),
+    ] {
+        assert_same_pages(
+            &rendered(&directory, conventional.name),
+            &rendered(&directory, foreign.name),
+            foreign.name,
+        );
+    }
+}
+
+#[test]
+fn a_part_cut_short_is_named_by_the_reading_and_the_page() {
+    // The rule stated once in `support::xml_cut_short`, held to both halves on the same bytes: what
+    // a cut part states is delivered, and the reading and the page view name the loss with the part.
+    let directory = scratch();
+    for (name, part) in [
+        (documents::DOCX_BODY_UNCLOSED.name, "word/document.xml"),
+        (documents::PPTX_CUT_SLIDE.name, "ppt/slides/slide1.xml"),
+        (documents::XLSX_CUT_SHEET.name, "xl/worksheets/sheet1.xml"),
+        (
+            documents::XLSX_CUT_SHEET_ROOT.name,
+            "xl/worksheets/sheet1.xml",
+        ),
+        (documents::XLSX_CUT_STYLES.name, "xl/styles.xml"),
+        (
+            documents::XLSX_CUT_SHARED_STRINGS.name,
+            "xl/sharedStrings.xml",
+        ),
+        (
+            documents::PPTX_CUT_RELS_ROOT.name,
+            "ppt/_rels/presentation.xml.rels",
+        ),
+        (documents::CUT_WORKBOOK_XLSX.name, "xl/workbook.xml"),
+    ] {
+        let document = documents::document(name).expect("a corpus document");
+        let path = write(directory.path(), name, &(document.build)());
+        let line = vocabulary().marks.format("part_cut", &[("name", part)]);
+        let (reports, _, _) = render_parts(&directory, name);
+        assert!(reports.contains(&line), "{name}: {reports:?}");
+        assert!(
+            reading_notes(&path, name, directory.path()).contains(&line),
+            "{name}: the reading names the same cut"
+        );
+    }
+}
+
+#[test]
+fn a_body_cut_before_its_root_is_named_by_the_reading_and_refused_by_the_page() {
+    // The body states nothing, so it has no page: the reading delivers what the document's other
+    // parts state and names the cut with the part, and the page view refuses the document with the
+    // same sentence.
+    let directory = scratch();
+    let document = documents::DOCX_CUT_BODY_ROOT;
+    let path = write(directory.path(), document.name, &(document.build)());
+    let line = vocabulary()
+        .marks
+        .format("part_cut", &[("name", "word/document.xml")]);
+    assert!(
+        reading_notes(&path, document.name, directory.path()).contains(&line),
+        "the reading names the cut"
+    );
+    assert_eq!(refusal(&path, document.name), ("usage".to_owned(), line));
+}
+
+#[test]
+fn a_workbook_part_cut_before_its_root_is_declined_whole_by_both_halves() {
+    // Every sheet comes from the element that never opened, so the file is declined whole: the
+    // reading answers a file it could not read and the page view refuses it.
+    let directory = scratch();
+    let document = documents::XLSX_CUT_WORKBOOK_ROOT;
+    let path = write(directory.path(), document.name, &(document.build)());
+    let Reading::Unreadable { reason } =
+        document_engine::reading::read(&path, document.name, directory.path())
+    else {
+        panic!("a workbook part that names no sheet is declined whole");
+    };
+    assert_eq!(
+        reason,
+        vocabulary()
+            .marks
+            .format("reason_corrupt_or_unsupported", &[("extension", "xlsx")])
+    );
+    assert_eq!(
+        refusal(&path, document.name).1,
+        vocabulary().marks.get("render_unreadable")
+    );
+}
+
+#[test]
+fn a_deck_whose_relationship_list_states_no_entry_delivers_its_slides() {
+    // The list is cut inside its root start tag, so it names no slide at all: the conventionally
+    // numbered slide parts are the order, and both halves deliver the deck whose list is whole
+    // rather than one half drawing nothing.
+    let directory = scratch();
+    let cut = documents::PPTX_CUT_RELS_ROOT;
+    let whole = documents::BASIC_PPTX;
+    let cut_path = write(directory.path(), cut.name, &(cut.build)());
+    let whole_path = write(directory.path(), whole.name, &(whole.build)());
+    let (_, cut_pages) = pages(&cut_path, cut.name);
+    let (_, whole_pages) = pages(&whole_path, whole.name);
+    assert_same_pages(&cut_pages, &whole_pages, cut.name);
+    assert_eq!(
+        reading_text(&cut_path, cut.name, directory.path()),
+        reading_text(&whole_path, whole.name, directory.path()),
+    );
+}
+
+#[test]
+fn a_body_in_no_namespace_draws_no_page_and_the_render_says_so() {
+    // The two halves agree that nothing in the part is recognised: the reading states no words, and
+    // the render answers the sentence a document with no page answers.
+    let directory = scratch();
+    let document =
+        documents::document(documents::DOCX_NO_NAMESPACE.name).expect("a corpus document");
+    let path = write(directory.path(), document.name, &(document.build)());
+    assert_eq!(
+        reading_text(&path, document.name, directory.path()),
+        "",
+        "the reading recognises nothing in the part"
+    );
+    let (class, reason) = refusal(&path, document.name);
+    assert_eq!(class, "usage");
+    assert_eq!(reason, vocabulary().marks.get("render_no_pages"));
+}
+
+#[test]
+fn an_undeclared_prefix_is_not_drawn() {
+    // The paragraph under a prefix the part never binds and the bare `<p>` beside it are content the
+    // page view does not recognise, so only the `w:` paragraph reaches the page.
+    let directory = scratch();
+    let name = documents::DOCX_NO_NAMESPACE_PARAGRAPH.name;
+    let document = documents::document(name).expect("a corpus document");
+    let path = write(directory.path(), name, &(document.build)());
+    let (_, pages) = pages(&path, name);
+    let drawn: Vec<&str> = pages
+        .iter()
+        .flat_map(|page| page.lines.iter())
+        .map(|line| line.text.as_str())
+        .collect();
+    assert_eq!(drawn, ["kept"], "only the recognised paragraph");
+}
+
+#[test]
+fn a_malformed_shared_string_table_is_named_and_the_page_is_drawn() {
+    // A part the page view cannot read is named with its fault rather than passed off as absent, and
+    // the sheet is drawn with the values it does have — the answer the reading of the same workbook
+    // gives.
+    let directory = scratch();
+    let name = documents::XLSX_MALFORMED_SHARED_STRINGS.name;
+    let (reports, _, _) = render_parts(&directory, name);
+    assert!(
+        reports
+            .iter()
+            .any(|line| line.contains("xl/sharedStrings.xml") && line.contains("not readable XML")),
+        "{reports:?}"
+    );
+    let document = documents::document(name).expect("a corpus document");
+    let path = write(directory.path(), name, &(document.build)());
+    let (_, pages) = pages(&path, name);
+    assert!(
+        pages
+            .iter()
+            .flat_map(|page| page.lines.iter())
+            .any(|line| line.text.contains("kept")),
+        "the sheet's own cell is drawn"
+    );
+}
+
+#[test]
+fn a_cut_relationship_list_draws_the_sheet_it_reached_and_names_the_loss() {
+    // The list stops inside its last tag, after the entry naming the sheet at a part no conventional
+    // name reaches: the page view resolves that entry and draws the sheet, and names the part with
+    // the loss — the same bytes answered the same way by the reading.
+    let directory = scratch();
+    let name = documents::CUT_RELATIONSHIPS_XLSX.name;
+    let (reports, _, _) = render_parts(&directory, name);
+    let cut = vocabulary()
+        .marks
+        .format("part_cut", &[("name", "xl/_rels/workbook.xml.rels")]);
+    assert!(reports.contains(&cut), "{reports:?}");
+    let document = documents::document(name).expect("a corpus document");
+    let path = write(directory.path(), name, &(document.build)());
+    let (_, pages) = pages(&path, name);
+    assert!(
+        pages
+            .iter()
+            .flat_map(|page| page.lines.iter())
+            .any(|line| line.text.contains("Kept")),
+        "the sheet the list named before the cut is drawn"
+    );
+}
+
+#[test]
+fn a_cut_relationship_list_in_a_deck_draws_its_slide_and_names_the_loss() {
+    // The deck's own list stops inside its last tag, after the entry naming its master: the layout
+    // the master lists is resolved from what the list states, the slide draws as the whole deck's
+    // does, and the part is named with the loss — the same bytes answered the same way by the
+    // reading.
+    let directory = scratch();
+    let cut = rendered(&directory, documents::PPTX_CUT_RELATIONSHIPS.name);
+    assert_same_pages(
+        &rendered(&directory, documents::BASIC_PPTX.name),
+        &cut,
+        documents::PPTX_CUT_RELATIONSHIPS.name,
+    );
+    let named = vocabulary()
+        .marks
+        .format("part_cut", &[("name", "ppt/_rels/presentation.xml.rels")]);
+    let (reports, _, _) = render_parts(&directory, documents::PPTX_CUT_RELATIONSHIPS.name);
+    assert!(reports.contains(&named), "{reports:?}");
+}
+
+#[test]
+fn a_malformed_part_is_refused_with_its_name_and_fault() {
+    let directory = scratch();
+    let document =
+        documents::document(documents::DOCX_MALFORMED_PART.name).expect("a corpus document");
+    let path = write(directory.path(), document.name, &(document.build)());
+    let (class, reason) = refusal(&path, document.name);
+    assert_eq!(class, "usage");
+    assert!(reason.contains("word/document.xml"), "{reason}");
+    assert!(reason.contains("not readable XML"), "{reason}");
+}
+
+#[test]
+fn a_declaration_the_page_view_cannot_decode_is_refused_with_its_name_and_fault() {
+    // The same part the reading refuses is refused here with the same name and fault: a scope the
+    // page view cannot resolve is no scope to draw a name in.
+    let directory = scratch();
+    let document = documents::DOCX_UNDECODABLE_DECLARATION;
+    let path = write(directory.path(), document.name, &(document.build)());
+    let (class, reason) = refusal(&path, document.name);
+    assert_eq!(class, "usage");
+    assert!(reason.contains("word/document.xml"), "{reason}");
+    assert!(reason.contains("not readable XML"), "{reason}");
+}
+
+/// Render one corpus document, asserting a report line names `part` and the fault a malformed part
+/// states.
+fn assert_render_names_part(document: &str, part: &str) {
+    let directory = scratch();
+    let (reports, _, _) = render_parts(&directory, document);
+    assert!(
+        reports
+            .iter()
+            .any(|line| line.contains(part) && line.contains("not readable XML")),
+        "{document}: no report line names {part} and its fault: {reports:?}"
+    );
+}
+
+#[test]
+fn a_malformed_slide_is_named_with_its_part_and_fault() {
+    assert_render_names_part("malformed-slide.pptx", "ppt/slides/slide1.xml");
+}
+
+#[test]
+fn a_malformed_sheet_is_named_with_its_part_and_fault() {
+    assert_render_names_part("malformed-sheet.xlsx", "xl/worksheets/sheet1.xml");
+}
+
+#[test]
+fn a_malformed_workbook_is_refused_with_its_name_and_fault() {
+    let directory = scratch();
+    let document = documents::XLSX_MALFORMED_WORKBOOK;
+    let path = write(directory.path(), document.name, &(document.build)());
+    let (class, reason) = refusal(&path, document.name);
+    assert_eq!(class, "usage");
+    assert!(reason.contains("xl/workbook.xml"), "{reason}");
+    assert!(reason.contains("not readable XML"), "{reason}");
 }

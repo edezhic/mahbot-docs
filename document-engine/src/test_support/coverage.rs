@@ -758,7 +758,7 @@ pub const WITNESSES: &[Witness] = &[
     Witness {
         mark: "note_slide_rels_unreadable",
         document: "broken-deck.pptx",
-        witness: "slide 2 relationships could not be read",
+        witness: "slide 5 relationships could not be read",
     },
     Witness {
         mark: "note_slide_table_columns_left_out",
@@ -844,6 +844,11 @@ pub const WITNESSES: &[Witness] = &[
         mark: "number_stored_mark",
         document: "rich.xlsx",
         witness: " (stored number, format not shown)",
+    },
+    Witness {
+        mark: "part_cut",
+        document: "cut-relationships.xlsx",
+        witness: "the part xl/_rels/workbook.xml.rels is cut short, so what it states after that point is not read",
     },
     Witness {
         mark: "pdf_annotation",
@@ -1341,19 +1346,9 @@ pub const WITNESSES: &[Witness] = &[
         witness: "(no values)",
     },
     Witness {
-        mark: "xlsx_note_cut",
-        document: "cut-workbook.xlsx",
-        witness: "the workbook part is cut short, so the sheets and names it declares after that point are not read",
-    },
-    Witness {
         mark: "xlsx_note_no_sheets",
         document: "no-sheets.xlsx",
         witness: "the workbook declares no sheets",
-    },
-    Witness {
-        mark: "xlsx_note_rels",
-        document: "broken-parts.xlsx",
-        witness: "the workbook's relationships could not be read, so its parts are read by their conventional names and one named only there may be missed, leaving its cells showing the value as stored",
     },
     Witness {
         mark: "xlsx_note_styles",
@@ -1396,6 +1391,18 @@ pub const UNPRODUCIBLE: &[Unproducible] = &[
         marks: &["formula_not_computed"],
     },
     Unproducible {
+        reason: "a package whose body part is not well-formed XML is refused with the part and the fault the reader found; the rendering half's own fixture (`malformed-part.docx`) states one, and no recorded corpus document is malformed.",
+        marks: &["part_malformed"],
+    },
+    Unproducible {
+        reason: "a part nested past the depth bound is read down to it and named; the rendering half's own fixture (`deep-part.docx`) states one, and a recorded reading cannot, because the product reader walks a body with its own recursion and a document deep enough to reach the bound is one it overflows on — which no declaration forgives.",
+        marks: &["part_too_deep"],
+    },
+    Unproducible {
+        reason: "the reading prints it for a workbook whose own relationship list is present and is no relationship list at all, so every part is read by its conventional name. `broken-parts.xlsx` states a list that stops inside a tag instead, which the reading now names with the part, and a package holding an error page where its list belongs would be one no produced workbook states.",
+        marks: &["xlsx_note_rels"],
+    },
+    Unproducible {
         reason: "a page the tree names is delivered or reported, and the shapes that make it reported — a page named twice, a dictionary nested past the reader's bound, a `/Kids` entry the file does not resolve, a subtree stating a hostile `/Count` — are ones the product reader answers differently, so a corpus document that printed it would be a declared reading divergence, and none is recorded; the failed raster it also covers is an environmental write failure a synthesized document cannot force either.",
         marks: &["unshown_page"],
     },
@@ -1416,7 +1423,7 @@ pub const UNPRODUCIBLE: &[Unproducible] = &[
         ],
     },
     Unproducible {
-        reason: "a page without a usable text layer would have to state several characters at one position, so the glyph it draws stands for them; no generated document does, and `tests/reading.rs`'s `a_page_pictures_note_reaches_the_reading` builds one. `render_face_one_glyph_more` counts the places past the ones a line names, needing more than `report_names_max` of them — `src/font/pdf/draw.rs`'s `a_page_names_so_many_shared_glyphs_and_counts_the_rest` builds them. `render_names_more` is the note's own list bound, needing a glyph standing for more statements than a line names; no generated document states one",
+        reason: "a page without a usable text layer would have to state several characters at one position, so the glyph it draws stands for them; no generated document does, and `tests/reading.rs`'s `a_page_pictures_note_reaches_the_reading` builds one. `render_face_one_glyph_more` counts the places past the ones a line names, needing more than `report_names_max` of them — `src/font/pdf/draw.rs`'s `a_page_names_so_many_shared_glyphs_and_counts_the_rest` builds them. `render_names_more` bounds the list a note names, and no generated document's reading carries it; the rendering's own is `many-sheets.xlsx`'s",
         marks: &[
             "render_face_one_glyph",
             "render_face_one_glyph_more",
@@ -1662,19 +1669,9 @@ pub const WRITING_WITNESSES: &[WritingWitness] = &[
         witness: "position must be \"after\" or \"before\", got: \"middle\"",
     },
     WritingWitness {
-        mark: "edit_docx_ppr_unclosed",
-        case: "docx/docx_edit/format_paragraph@properties_unclosed",
-        witness: "the paragraph holds <w:pPr> opened and never closed, so its properties cannot be read",
-    },
-    WritingWitness {
         mark: "edit_docx_row_shape",
         case: "docx/docx_edit/add_table@row_shape",
         witness: "every table row must be a list of cells",
-    },
-    WritingWitness {
-        mark: "edit_docx_run_unclosed",
-        case: "docx/docx_edit/format_text@run_properties_unclosed",
-        witness: "a run holds <w:rPr> opened and never closed, so its properties cannot be read",
     },
     WritingWitness {
         mark: "edit_docx_section_break",
@@ -1995,16 +1992,6 @@ pub const WRITING_WITNESSES: &[WritingWitness] = &[
         mark: "edit_merge_overlaps",
         case: "xlsx/xlsx_edit/merge_cells@overlap",
         witness: "the range A5:B6 overlaps A5:B5, which sheet \"First\" already has merged — hint: unmerge A5:B5 first",
-    },
-    WritingWitness {
-        mark: "edit_merge_unclosed_block",
-        case: "xlsx/xlsx_edit/merge_cells@unreadable",
-        witness: "the sheet part holds <mergeCells> opened and never closed, so its merges cannot be read",
-    },
-    WritingWitness {
-        mark: "edit_merge_unclosed_cell",
-        case: "xlsx/xlsx_edit/merge_cells@unclosed_cell",
-        witness: "the sheet part holds a <mergeCell> opened and never closed, so its merges cannot be read",
     },
     WritingWitness {
         mark: "edit_merge_unreadable",
@@ -2791,11 +2778,6 @@ pub const WRITING_WITNESSES: &[WritingWitness] = &[
         witness: "the sample cannot be filled: New Delimiters cannot be parsed",
     },
     WritingWitness {
-        mark: "fill_invalid_xml",
-        case: "docx/fill_template@invalid_xml",
-        witness: "the sample cannot be filled: An XML file has invalid xml",
-    },
-    WritingWitness {
         mark: "fill_malformed_xml",
         case: "docx/fill_template@malformed_xml",
         witness: "the sample cannot be filled: Malformed xml",
@@ -2813,6 +2795,22 @@ pub const WRITING_WITNESSES: &[WritingWitness] = &[
 ];
 
 pub const WRITING_UNREACHED: &[Unreached] = &[
+    Unreached {
+        reason: "the fill library lexes every part a sample's content types declare as templated, and the well-formedness gate validates only the family's own part and its sheets or slides; a malformed body is refused by name before the lexer runs, so only a header, footer or custom-XML item can reach the lexer's own invalid-XML sentence, and no corpus case carries one",
+        marks: &["fill_invalid_xml"],
+    },
+    Unreached {
+        reason: "a part the writer cannot rewrite to the engine's spelling needs a package that binds a conventional prefix to a namespace the engine does not know, two declarations competing for one spelling, a tag that states the default namespace and undeclares it, or an element whose bare conventional name would stand in another default; no corpus case carries such a part, and `tests/operations.rs` raises the refusal from one",
+        marks: &[
+            "edit_part_rewrite_unsafe",
+            "rewrite_default_two_namespaces",
+            "rewrite_default_undeclared",
+            "rewrite_element_loses_namespace",
+            "rewrite_element_moves_default",
+            "rewrite_prefix_two_namespaces",
+            "rewrite_prefix_unknown_namespace",
+        ],
+    },
     Unreached {
         reason: "the writer's corpus states no equation, so no case aims a find at one; the shared math reader's own test builds the markup an equation's text is written in and checks that the text is recognised",
         marks: &["edit_docx_find_equation", "edit_pptx_find_equation"],
@@ -3147,9 +3145,19 @@ pub const RENDER_WITNESSES: &[Witness] = &[
         witness: "1 equation not drawn",
     },
     Witness {
-        mark: "render_part_too_deep",
+        mark: "part_too_deep",
         document: "deep-part.docx",
         witness: "the part word/document.xml nests past the 128 levels a part may hold",
+    },
+    Witness {
+        mark: "part_malformed",
+        document: "malformed-part.docx",
+        witness: "the part word/document.xml is not readable XML:",
+    },
+    Witness {
+        mark: "part_cut",
+        document: "cut-relationships.xlsx",
+        witness: "the part xl/_rels/workbook.xml.rels is cut short, so what it states after that point is not read",
     },
     Witness {
         mark: "render_unreadable",

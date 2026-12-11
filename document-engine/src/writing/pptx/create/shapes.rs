@@ -18,6 +18,7 @@ use std::fmt::Write as _;
 use super::super::super::{js_number, js_round, xml};
 use super::super::{EMU_PER_INCH, SLIDE_LANG, TABLE_TEXT_POINTS};
 use super::text::{self, TextBody};
+use crate::vocabulary::vocabulary;
 
 /// A shape's frame, in EMU. A side is a number rather than an integer because the library writes a
 /// length of a hundred inches or more as the caller stated it, and such a side can be fractional.
@@ -229,7 +230,10 @@ fn picture_shape(picture: &Picture) -> String {
 /// A whole slide part: the library's root, its shape tree and the colour-map override.
 pub(super) fn slide(number: u64, objects: &[Object]) -> String {
     let mut xml_text = format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\r\n<p:sld xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" xmlns:p=\"http://schemas.openxmlformats.org/presentationml/2006/main\"><p:cSld name=\"Slide {number}\"><p:spTree><p:nvGrpSpPr><p:cNvPr id=\"1\" name=\"\"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"0\" cy=\"0\"/><a:chOff x=\"0\" y=\"0\"/><a:chExt cx=\"0\" cy=\"0\"/></a:xfrm></p:grpSpPr>"
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\r\n<p:sld xmlns:a=\"{}\" xmlns:r=\"{}\" xmlns:p=\"{}\"><p:cSld name=\"Slide {number}\"><p:spTree><p:nvGrpSpPr><p:cNvPr id=\"1\" name=\"\"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"0\" cy=\"0\"/><a:chOff x=\"0\" y=\"0\"/><a:chExt cx=\"0\" cy=\"0\"/></a:xfrm></p:grpSpPr>",
+        vocabulary().namespaces.uri("a", 0),
+        vocabulary().namespaces.uri("r", 0),
+        vocabulary().namespaces.uri("p", 0),
     );
     for object in objects {
         match object {
@@ -250,7 +254,7 @@ pub(super) fn notes_slide(number: u64, notes: &str) -> String {
     format!(
         concat!(
             "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\r\n",
-            "<p:notes xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" xmlns:p=\"http://schemas.openxmlformats.org/presentationml/2006/main\">",
+            "<p:notes xmlns:a=\"{}\" xmlns:r=\"{}\" xmlns:p=\"{}\">",
             "<p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id=\"1\" name=\"\"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>",
             "<p:grpSpPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"0\" cy=\"0\"/><a:chOff x=\"0\" y=\"0\"/><a:chExt cx=\"0\" cy=\"0\"/></a:xfrm></p:grpSpPr>",
             "<p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"Slide Image Placeholder 1\"/>",
@@ -268,6 +272,9 @@ pub(super) fn notes_slide(number: u64, notes: &str) -> String {
             "<p14:creationId xmlns:p14=\"http://schemas.microsoft.com/office/powerpoint/2010/main\" val=\"1024086991\"/></p:ext></p:extLst></p:cSld>",
             "<p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:notes>",
         ),
+        vocabulary().namespaces.uri("a", 0),
+        vocabulary().namespaces.uri("r", 0),
+        vocabulary().namespaces.uri("p", 0),
         lang = SLIDE_LANG,
         text = xml::xml_escape(notes),
         SLIDE_NUMBER_FIELD = SLIDE_NUMBER_FIELD,

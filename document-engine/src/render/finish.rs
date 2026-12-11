@@ -112,7 +112,7 @@ fn gaps(page: &mut Page) {
             &[
                 ("count", &scaled.len().to_string()),
                 ("s", crate::support::plural(scaled.len())),
-                ("runs", &crate::support::one_line(scaled.join(", "))),
+                ("runs", &crate::support::sentence_value(scaled.join(", "))),
             ],
         ));
     }
@@ -341,7 +341,7 @@ fn face_notes(pages: &[Page]) -> Vec<String> {
 /// must not forge a line of the answer.
 fn event_note(event: &Event) -> String {
     let marks = &vocabulary().marks;
-    let flat = |value: &str| crate::support::one_line(value.to_string());
+    let flat = |value: &str| crate::support::sentence_value(value.to_string());
     match event {
         Event::Default { drawn } => marks.format("render_face_default", &[("drawn", &flat(drawn))]),
         Event::Substituted { named, drawn } => marks.format(

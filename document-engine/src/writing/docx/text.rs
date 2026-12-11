@@ -472,7 +472,7 @@ pub(super) fn remove_paragraph(
     if listed && super::contents::toc_listed(&out) {
         return Err(super::contents::refuse_listed_heading(find));
     }
-    if let Some(own) = super::format::paragraph_properties(&out)?
+    if let Some(own) = super::format::paragraph_properties(&out)
         && xml::first_element(&own, "w:sectPr").is_some()
     {
         return Err(Failure::usage(

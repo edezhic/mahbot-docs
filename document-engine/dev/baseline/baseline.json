@@ -1,14 +1,14 @@
 {
   "note": "Recorded from the engine's own writer and reader by the gate's `record_baseline` mode. The harness never rewrites this file: recording is a deliberate act, and a behaviour change is accepted by re-recording and reviewing the difference. The gate compares the engine with what was recorded last time, not with another implementation. The digest of the face set the run drew with is recorded so the file says which faces its transcripts were recorded under; a case that declares itself machine-dependent, and a reading whose page picture was rasterised, are reported as not compared when the set differs.",
-  "recorded_at_unix": 1796827106,
+  "recorded_at_unix": 1796967225,
   "writer": {
     "engine": "document-engine",
-    "build": "6cf3fddc51dd4702fb0b71f261b989bb79293c19949e1b74ae53938e52b5c595",
+    "build": "7385a981be80ed60e84f7870627f65c4865645bb167d7493104c1510ce8a5de1",
     "components": {
       "codecs": "2eeec121d40bdb69844ae8c11672f83fe2bc65ea412298bd2b8e65a5b9152108",
       "document-engine/assets/NotoSans-Regular.ttf": "b85c38ecea8a7cfb39c24e395a4007474fa5a4fc864f6ee33309eb4948d232d5",
       "document-engine/src/contained.rs": "4a0b2a4a0942890d6fcd5084a92c798557087037146da45e66b22313151a30ea",
-      "document-engine/src/deck.rs": "c430387ddbe38f11923d3c2bac1d0b8db6b11b8a5fe905d5c495a516ffaa4b93",
+      "document-engine/src/deck.rs": "3b5cc3b668d2dd1b144df27ca726dbba5c27d6c327e557604c0d8cd9191c23bb",
       "document-engine/src/detect.rs": "b2df9f11744f894ec330b8b1414df26bd7cdea4b3b6c5624e9a2e964f0c35682",
       "document-engine/src/font/break.rs": "f3f84c1cd4c6cf87216b8002f00a83e99f709a87d60a718667e94227e2f39caa",
       "document-engine/src/font/carried.rs": "f778efa1095206080ad7ea40ff3b730316c6c3fe98e5d299beb9d04e54936a5f",
@@ -18,8 +18,8 @@
       "document-engine/src/font/layout.rs": "4417dc9bc98eeaf4dbcba8fa593c6b73c9b57933b3f4dbf112721542c3cec335",
       "document-engine/src/font/mod.rs": "a1086569e5ea363a4b5a9d5d45af39515b11c8fd941751c8fa9ead3fb999615b",
       "document-engine/src/font/order.rs": "5072e1214b89d9e793242c4be55d5d4d20e2b45bb23952d3e34e71766b041240",
-      "document-engine/src/font/pdf/draw.rs": "077c325eeb515a31419509056d4781fd5c4c1bafd34ab6263b2b4ed0c2a94679",
-      "document-engine/src/font/pdf/mod.rs": "3a637862831890bea1ecd7f43e2e1aaa9494d796bae2a4d688b53c7d9bc1ad75",
+      "document-engine/src/font/pdf/draw.rs": "992eb6d8e6ed02c6d19b050e48d8154602c5b0933ba0325621b0df2544739d4c",
+      "document-engine/src/font/pdf/mod.rs": "e7afbebac3833671e75620439cc901991154574bce2aa5fe7360a839e6b2e847",
       "document-engine/src/font/pdf/names.rs": "d33c81232b6a7208c75a634e8ec6ae580b5bf6ff6ae5011e965d193b34d90e7b",
       "document-engine/src/font/pdf/synth.rs": "8d4f5346fdb9a66306230bd02ffad99a52898ce5db8c296a01b75727106fa702",
       "document-engine/src/font/set.rs": "0b9e8b8fd46a9c4051ea5ce55f3327b4afda91c982a1073c2938478d07c2ccc9",
@@ -29,10 +29,10 @@
       "document-engine/src/font/tables.rs": "169bb78f7f598f4f5e2f2136fb2c9635ba34435b6e13170868e68a2b8c5fa939",
       "document-engine/src/font/unicode.rs": "e1ff0089ff55db942f6fd7584edc6c7d6bcb3712e68ea26c07b2464b68991550",
       "document-engine/src/formula/ast.rs": "7f80b0d398e35b608a732ef4eb24ea463cca8d291332d23ba64ce68e8b938d67",
-      "document-engine/src/formula/book.rs": "9f9fb41caba33f7df3bcdff1d4bf06e15285b679c904bad8baa94bf860518a44",
+      "document-engine/src/formula/book.rs": "72016d231bbf7f9a5f8151b3ebfba68c5bb0b65ed32d5a4b928956f7c5927786",
       "document-engine/src/formula/criteria.rs": "b2fa9d6f5565816b3924f5c6b74996f83699806d11c83020b961d8f094f71af2",
       "document-engine/src/formula/dates.rs": "47ce000bc2540b9a3b6e038309cf1d8806631bfd2990560de6a59a7dd7b5fbbe",
-      "document-engine/src/formula/eval.rs": "a298419300c236219ac4c42804671ac9bd7948998e42e3fb7b48c77dea4141cc",
+      "document-engine/src/formula/eval.rs": "4718bdf193f4261dba18733131d1abe4350bdfa058516a569425e08d60e85def",
       "document-engine/src/formula/functions/database.rs": "b2385c21272ec24d94baf71a1c184c8701d78064b0c95beac5e124cf1a4842f8",
       "document-engine/src/formula/functions/dates.rs": "b6024f84661fa0ccb09fa39e7269ee3d4db3d8f5a90d7af4b6e303c8a17c7c5b",
       "document-engine/src/formula/functions/dynamic.rs": "3a7b369f6e36ceba518bfa37b1bd5e9934039e6cbf0c7f4a87e7020e8dca14b2",
@@ -49,39 +49,40 @@
       "document-engine/src/formula/mod.rs": "2028d3824320a766c9e5272296eddb80616ff089ee48e183edeb062830ca4af8",
       "document-engine/src/formula/parser.rs": "713ee010c69ceefbdbc6a4ea879e8cf9f04e7cef35090caf18e9bdd20d43e213",
       "document-engine/src/formula/refs.rs": "b7f854e3ae8411d1f0e24bd9b24e7611f3ecd5ad2eaa250c9d0fafa695890bd8",
-      "document-engine/src/lib.rs": "881b5ac63e30b49b5524ef3f43f3cfb8bdcf5fbf832ce87b4c02416132f82ce4",
+      "document-engine/src/lib.rs": "f739df69ac377ad8411538213c931069e1cdd8c93f3a70f81ebe7d944cc6dd9e",
       "document-engine/src/math.rs": "5440f5e611867bf82ae11afabb6bc40cb972903a64046a34228772fe233d0a4b",
+      "document-engine/src/names.rs": "d33f084e7b627695fe741c68684830d3022c40de76863543d8d5f15ee20ae69f",
       "document-engine/src/number.rs": "1915c54610dd520b4f4dc0969ebfaa9aebfdbcaa50b604337be061d0898e940a",
       "document-engine/src/numfmt.rs": "70e4219a0ee22d9a2bc5ac475e07f6f2c6da830d4cf5aba67201f8b1e7589020",
-      "document-engine/src/operation.rs": "9f7b1d19f102d23f76cf84e32fdbe72a41d957436a0d911fda31cec855e2d7f4",
+      "document-engine/src/operation.rs": "d3ae88213bdcc611505ede17494cdf6c5627d1406e3eb76e60e00a83559ef8aa",
       "document-engine/src/reading/legacy.rs": "a6ca7dc98b55f1c900e28d317d5d019acc74a6e7173130fa9e7be29fa6ce080a",
       "document-engine/src/reading/marks.rs": "c68d57960dab9a78d849b16bf89738eedf985b27353c54c86bfb9cf4c1083652",
-      "document-engine/src/reading/mod.rs": "51d12ed42289aa458fb076f4f560bfd24813a77606abdffe9323b77d2791493c",
-      "document-engine/src/reading/ooxml.rs": "99c589aa98be3420386eb56fac9d54c3e3ad868ebfdf31a0a779bce9052f6a50",
-      "document-engine/src/reading/ooxml/chart.rs": "cac724d01bc721cdf9ae7d29890a4af63c58215e9eb9a28c57e189c27efe7925",
-      "document-engine/src/reading/ooxml/docx.rs": "496b5dd35d62266e6941f9e4747b5baf4ae84cb3afaefd49293ebdd601f9406a",
-      "document-engine/src/reading/ooxml/pptx_table.rs": "ef6408657f2d37ecd5b542ded1b3ba5e119b949e1e5596d8520c75ceafda73ed",
-      "document-engine/src/reading/ooxml/xlsx.rs": "768eac275fc497d34fd85e4638f07449b31aea952f5a781e93f7977ee65b7427",
+      "document-engine/src/reading/mod.rs": "0b9357915ac77ab790f8f12b3ae1b08de5500f32ddc61515783b0839bd6e3774",
+      "document-engine/src/reading/ooxml.rs": "130f985cb36b5aef665b2392d2f2a2b67100f09ca94483a78e54963c2a272a92",
+      "document-engine/src/reading/ooxml/chart.rs": "34a46c44e04d0ff695d48e9529eef38993495bc454bbc6bd3a8a22424c88ea7f",
+      "document-engine/src/reading/ooxml/docx.rs": "970ddca0826537ea6c3ad442dced7b3ebe2df8a20cd98343dc06a76185e92e19",
+      "document-engine/src/reading/ooxml/pptx_table.rs": "5bea8340d41bb0905609adc3c77bf0f06f0cecffe94338c04a6a1e12bd628d58",
+      "document-engine/src/reading/ooxml/xlsx.rs": "f736a63e212b37ef837d8702f528371749cb7b0688280434a81c270093d7190d",
       "document-engine/src/reading/output.rs": "b8ae891398f51403e91182e868adce15d2737a51aac0dda0b56a9680888b51ca",
       "document-engine/src/reading/page_order.rs": "29477dc2e46d90faef0d693af65b7298bb4ebeddb73b1f127440c3648d05d441",
       "document-engine/src/reading/page_tree.rs": "40ccf1974b3c959e3ca6d56ed1268678b64e4244a8a2ed441820b2c37535a5a2",
-      "document-engine/src/render/docx.rs": "54f34e6ddc05875dc0f52b23c0f277012fff789849de9e0d0b07de65e028c37b",
+      "document-engine/src/render/docx.rs": "6cdbf37d0a42e01ca8b2e7ff4fdcbeb3bb80d3e14a80bd48eacda418193cc58d",
       "document-engine/src/render/draw.rs": "6936d0c94dcf6cc2508adc0dd95a06d359834b4795c7802fc4a30a4f2b0fc60b",
-      "document-engine/src/render/finish.rs": "791e27a8544d1880ce05bc08fa26b4e1d67ebc6c2e23f07254065d99bc756dd5",
+      "document-engine/src/render/finish.rs": "3158a0eaa097cb9bb6e924df9188c19e971724e944a28ffb0a2f33497d2a190a",
       "document-engine/src/render/frame.rs": "d076f34b5cacc54e470c6cd11ef5f24ff03f1546cb11ef8c9f8b3ba3c7c25e98",
       "document-engine/src/render/math.rs": "0dd200cbf33572a36076a9d8c361c95718678e0075b05160b562d806e392c40a",
-      "document-engine/src/render/mod.rs": "3beef29a8c83898c38e5c9142ef119f946befbae8a416bfb5c86b8cecf5ed580",
-      "document-engine/src/render/package.rs": "98fb4acfefe22c9a30e31eeaa20330cd324d55a0a7433be4113f51d3d477e715",
+      "document-engine/src/render/mod.rs": "388ef7cc7a1e7ab9e135f46c8e5ee37d6d824255fa3f454c01801d4f8e961bc2",
+      "document-engine/src/render/package.rs": "7623c7cf6afd847be26b0b0b41c832f7ab0ed7137e37093dd21e565b95e585c4",
       "document-engine/src/render/page.rs": "0ce963b1d4931a3f58da98f9a211b0b3b4e8399261db292a3115993c07493cfa",
       "document-engine/src/render/pdf.rs": "1b90a824e74ee2095f5a9c1c8b2fe10db3d59eafd0d2854862ddd1bc785d0d5f",
-      "document-engine/src/render/pptx.rs": "849ef2dce3ac180267d41b8e5f5b2c1221e12c65d926a162a39a2ffcd97bf85e",
+      "document-engine/src/render/pptx.rs": "7ae79bb9bfef70ee2f5734ef8df64346638e547f6b299eabd125fb84439b9fb2",
       "document-engine/src/render/theme.rs": "af655ae619dac9540c6fc0e7d2a24e06186fef045313cc4250da0c893aef9f47",
-      "document-engine/src/render/xlsx.rs": "15085d9fedd62654b9c39afd148b9b1a680fc4c27d05b8a42340751ce430e823",
-      "document-engine/src/render/xml.rs": "32a6393457e42f0fe347403bf47ac9b6443de957a809bccb40b56a6ea5b0b41d",
-      "document-engine/src/support.rs": "d78a611864c2292c5a0eaf369296cefe89e6657c78e33d7cb3c798294e08212c",
-      "document-engine/src/test_support/build.rs": "ef1568717b23fb21d59081d53f4bcf365e1f532282fbd3bf4d7a11624fb6d31f",
-      "document-engine/src/test_support/coverage.rs": "df68b4cb0cb253329e77e2597ee6697124a24609909aee1f73eae04c22f56910",
-      "document-engine/src/test_support/documents.rs": "50c24652aa82bf61486450112ece01c097653223642686cd3487077570d5f621",
+      "document-engine/src/render/xlsx.rs": "9e9d19faf0387710c1b9b8c76a7e28a3a97b47c2b60d1e4c76054f3ca069bda8",
+      "document-engine/src/render/xml.rs": "19293265cdd38b774345bd1c273535af9870d544c6dee0acdd6f640301e30035",
+      "document-engine/src/support.rs": "8c32ead87f6a8cfb51c5f23766b6a9e5fc9d7f3d0de0dfa006c54396c30887b9",
+      "document-engine/src/test_support/build.rs": "5594a05be1a42ceb84d3db178916502a481bafbfaf524272989bc430561f544e",
+      "document-engine/src/test_support/coverage.rs": "83ca48058879d1dd5760391af1ec33107e236a18115ee38ad610f95f42a09cd6",
+      "document-engine/src/test_support/documents.rs": "6aa4c374dbf7631d45ffa0bfd7fdb764fafddb72a0cbbe3e47aa5bcbeb805d57",
       "document-engine/src/test_support/docx_fixture.rs": "bf31275ad1e6c7874655f7532fd883c2164a49cf0be092443e9ead8d1cc9aa5a",
       "document-engine/src/test_support/font.rs": "401404c3d49bcc8e8e32053f8ec7ccdcc0352db1de3effbfbfa1b97ce70e9e7c",
       "document-engine/src/test_support/formulas/a_to_l.rs": "753ca362c23877f93492149e36f77e2d1347f8f116d949b64a9002b8dd92e220",
@@ -93,31 +94,31 @@
       "document-engine/src/test_support/mod.rs": "797d8d2352bc23e529761450fe2ae41e91d14596a7ee1ef41525933ec92c9134",
       "document-engine/src/testing.rs": "803f5be551939589ccbc0001899cf5c8bdecde626c89e8ddbc22d9b5c8d12d53",
       "document-engine/src/unshown.rs": "c37aceee73ca0bb798db3ca07b40dd2e4b9797717a8ec287ae2e223456cfecc3",
-      "document-engine/src/vocabulary.rs": "5d00633686b42b922dd9cccc43381c54954692ccb95ada13ddec1a2fcd4dbdcd",
+      "document-engine/src/vocabulary.rs": "197ec85d9ddcb56e90d5f2e1657a82336407ed026fb6a061da0989edd6e05a31",
       "document-engine/src/writing/create.rs": "5f138bc540a0c70b638421b959e57efd9daa4b36981f1b90c83a3a5fa5e11764",
       "document-engine/src/writing/date.rs": "ce2e43522219c0fcd5416dada72aa37e8ea388ef0e0e3c27a244d116e881d66c",
-      "document-engine/src/writing/docx/blocks.rs": "706fe6d7377074bcc2925a00cf6e870e234722379bbb8c49894bf87606109ecf",
+      "document-engine/src/writing/docx/blocks.rs": "c43875a8bf9537851c74cbd467c0b0471a130e1a14f2724cda97807178742daa",
       "document-engine/src/writing/docx/contents.rs": "7d90a1be9f77cb2be7a577ceb6b39c65d8e8efb95c5ee00e5be0c0dd56026091",
       "document-engine/src/writing/docx/create/body.rs": "1ebde067773a6c32020be85f7731e03f6dad4f3edbff418d6753dd553528286f",
       "document-engine/src/writing/docx/create/fields.rs": "39d05e049a3636dc8df53fec0359e313bbc3e6437b23da7b67ba73108991743d",
       "document-engine/src/writing/docx/create/link.rs": "6f3b52ce043b9953f15e1ca9b85cd2b25da04fb17784903fac7bf00efaf4ca94",
       "document-engine/src/writing/docx/create/mod.rs": "73662e0735304f3e89a6eaace72e32d061b9610e9c9c2fb60dc3b2d1cdcafa60",
-      "document-engine/src/writing/docx/create/parts.rs": "dda0b7f1f6735ebe20be478e1615920087d9225c39901a94220f70510685dfac",
-      "document-engine/src/writing/docx/create/serialise.rs": "b57b3a5062706ba1fc155e2fe58d6ea704f5479d35a0252e3be8c478fa40e581",
+      "document-engine/src/writing/docx/create/parts.rs": "27df3db37615fd61ea0146730d1bb411b6dcaf954349637168c465b1f387ad6b",
+      "document-engine/src/writing/docx/create/serialise.rs": "7108651eedcc0cc41f536c2d7f0be25af20c2e6dc469e4794437029beec91b91",
       "document-engine/src/writing/docx/create/xml.rs": "68613f4cf8b79e79a4b9c03850070f27f6af1ca443d07c83aaad5e118126d7d7",
       "document-engine/src/writing/docx/find.rs": "dce31da52c9ae35e8cafd9634658fdf36e4b7da8522378e99519732ba11b171c",
-      "document-engine/src/writing/docx/format.rs": "297c09a4e56303bd591ff8ef9e1e2aefd7db538d2a68a020c9a95c98aa865f85",
+      "document-engine/src/writing/docx/format.rs": "adeaad7c6f3f734b4602cfd4cecde219cdffe9673849cc84429a19d07d5fbd10",
       "document-engine/src/writing/docx/layout/breaks.rs": "0b3be80b4361cad71d0182d455805ee309d4c0864fb1401f1ca7774d7a30497c",
       "document-engine/src/writing/docx/layout/constants.rs": "b52a765d2499d9de16f79465fb5f2df1221b7c6e63ea9f89ede21bf9f4a62cae",
       "document-engine/src/writing/docx/layout/disposition.rs": "158882878cd70a79e74f8b2e6bf9d85300801a43201d891b84e9eb88f52a7de0",
       "document-engine/src/writing/docx/layout/mod.rs": "3ee9f4008d65f2d552c04b69598a8477abc1f979f945d9a460cb14a1ae5afa70",
       "document-engine/src/writing/docx/layout/paginate.rs": "7a318afb83f4c8ab31fc3d996761f1aa606a6171d6883765d0ab8ed3803db51f",
-      "document-engine/src/writing/docx/layout/read.rs": "da9a7206c7161896b8e26bf575cb833735313d3424378b89f699ca75f9ec61d0",
+      "document-engine/src/writing/docx/layout/read.rs": "0ecd5239f3174355f3c3e6f8f255bc39ce17e1b8e20d0a2743f96840c54a380a",
       "document-engine/src/writing/docx/layout/text.rs": "024468d3363d89e1b282693016003232b1d4ed308dd0576cac0243395a6e361a",
       "document-engine/src/writing/docx/marks.rs": "0c21bc9bb562043507134287e572170357dc15f542fd6cfc3c32431928ff9386",
-      "document-engine/src/writing/docx/mod.rs": "eea08c143a5b87438af43bc24d327e4988ecf089fd786436ec459b324ba39a2e",
+      "document-engine/src/writing/docx/mod.rs": "c19b12f1769c1c9dd9d74dea4f85ee57cc211376374537c9c3eb41214bbf0146",
       "document-engine/src/writing/docx/numbering.rs": "14fa68156f40886492606252627709e71fdf09fa5af89e4653dca06d73d2c677",
-      "document-engine/src/writing/docx/text.rs": "565de834493bfd58736e06a0d7736790fa3ba7f61e227b5d107f1eec264aa3d7",
+      "document-engine/src/writing/docx/text.rs": "ca4a984f2856068a8851d62138d404118e8286c0b54429b9a5bafeff1246ee08",
       "document-engine/src/writing/fill/content.rs": "564504a5a46064f5b18ac93d12f09c233b49cb88df41faa62d55f55d1819794f",
       "document-engine/src/writing/fill/errors.rs": "cda0d1e77dd00031416652061869c6aa8bbd32fd7216ef5e99684634b78c2077",
       "document-engine/src/writing/fill/lexer.rs": "e0927be905becea46d59fe1634be18d49f33531e68d8daa1b4cd368ada6d8593",
@@ -129,8 +130,8 @@
       "document-engine/src/writing/fill/workbook.rs": "2699828af49a3fa7c4dfdf0cb15405f093ea0df022a787c26bc27d25dab53501",
       "document-engine/src/writing/image.rs": "12769bd4c33c65357c341ed603e630e9168f46709e08cec9cfef8eea7e5a9ddc",
       "document-engine/src/writing/mod.rs": "c08b5487857d9926e8687469df85e526aefb8367cc7a169060c4f175958ad190",
-      "document-engine/src/writing/opc.rs": "502da8ddbd9f23be7944e69853e54cb5d1c3d7d84050f5838556466451779c49",
-      "document-engine/src/writing/package.rs": "a5f536c6636f962da06b757b4564375b6026f067abd991d553b0fd7868a1b9df",
+      "document-engine/src/writing/opc.rs": "65b58dbd855c2dbf01b989bccb89f05f71c7b11a65b93be73c6e2a4ae52a8b9e",
+      "document-engine/src/writing/package.rs": "756e5e8a03e6a55d2a8a226e41f5fc286c3ab3295bbeae45b54c054950bc1c15",
       "document-engine/src/writing/pdf/create.rs": "91871103a31a0d7954b2148153fff8bbb4f67f25306c153ca7e333bde0e44ea5",
       "document-engine/src/writing/pdf/draw.rs": "7698eec8afe58c25aa85ef65e44d87619c6e78cd79a8beb9aeb0d8076c67d779",
       "document-engine/src/writing/pdf/font.rs": "3619cff7e6fba25996999a99587e5295fb6c8ca514ca3e669e72d63cfb488364",
@@ -143,24 +144,24 @@
       "document-engine/src/writing/pdf/scan.rs": "12290c4cc9af4032b9baadf1327b985bedb9db66498fea443890a89d784c7735",
       "document-engine/src/writing/pdf/serialise.rs": "d0949ba8a145bdb6ee04adc2b75f407a307e9b33b9666cacfe14791bbc5d89c1",
       "document-engine/src/writing/pdf/text.rs": "dab1ebc5811b746c7364748c7917c5f8c6d03591b700d16bd2f7d70b01cac6ab",
-      "document-engine/src/writing/pptx/create/complete.rs": "9c165eae0a3d427c36be41a7a2ab94b984a263004e25d1f56c5bfb4586a44a9a",
+      "document-engine/src/writing/pptx/create/complete.rs": "23ee6afc913cb931e6cf4942f615cb693554b45ec1b89f06bf4485e13ddcca88",
       "document-engine/src/writing/pptx/create/mod.rs": "855063650bd8bc53c34f78eee3eb92e9ea6f51e1e6183e351d84088a5071e848",
-      "document-engine/src/writing/pptx/create/parts.rs": "627dd4a90416daf9573cfe70c992cddbe1a628472376d5f47e55874042ff546f",
-      "document-engine/src/writing/pptx/create/shapes.rs": "06d03a73bf6ccd7b487340a95a6e29e941fa23a732bedca4cf18296a6c41a8fa",
+      "document-engine/src/writing/pptx/create/parts.rs": "8b92e8be5b7c036c3f374d26faf35bc1b8728976582240589f162118dfd37970",
+      "document-engine/src/writing/pptx/create/shapes.rs": "fff681163010b9cd96d7b0950c07aa8d7621f15b8936feb4a55f02e9a9954206",
       "document-engine/src/writing/pptx/create/text.rs": "112650a718f8c3e0de811e7abe9fe0ee47838b5a2b3b6f4f566aa5bc40f9a7b8",
-      "document-engine/src/writing/pptx/draw.rs": "a54527f926b49324d5bd55807dc55e1346743d2d69c7cbe31cbc0517d1b8057d",
+      "document-engine/src/writing/pptx/draw.rs": "57e710f8d0b7b323056e4fe353bc924ec6755603c4d1d4675ff5d5b045d4c4ca",
       "document-engine/src/writing/pptx/layout.rs": "cfc598c92afd41e4638454c16cd3d9dcde1a49cc941612cca1fc57511c04dc33",
-      "document-engine/src/writing/pptx/mod.rs": "04f0c6af0c4b563b4cc7bd33eb5756492ea659c1b521d994f556580282aa4193",
-      "document-engine/src/writing/pptx/text.rs": "ac265b95c628bb6d11f3108e5ef1103c2e21cfad9da08957876d65a44e396076",
+      "document-engine/src/writing/pptx/mod.rs": "164af17bdfe6597dad2b7f03ec87c6f902563a68434ece7123745dbdb8a0f710",
+      "document-engine/src/writing/pptx/text.rs": "e8800353c5d74e6aba1a9765e9b717a0513550e13a8e782fd60e81072442b1aa",
       "document-engine/src/writing/text.rs": "dea437c49e6bee79d9a34d158b536d0e1fb2f375e189a288e62dc63b146a08d1",
-      "document-engine/src/writing/xlsx/create.rs": "312f18f7f54a7d2dbe219e9a409fad38b9cf9c59cf54ec9a918992863bda20ed",
-      "document-engine/src/writing/xlsx/mod.rs": "28e3ed5299c275a065305daabe78b0760424e297b2f688ea8998c2247bfcaa34",
+      "document-engine/src/writing/xlsx/create.rs": "02a67ee941eb8c594be1c0cc2ded606c3c787b6303288d3513444f259ea12585",
+      "document-engine/src/writing/xlsx/mod.rs": "2bd0ec28ef206dfd9524b1b4b8ee61e166e09141d70321d7c282f352059a48c6",
       "document-engine/src/writing/xlsx/refresh.rs": "f4b9af743ab2226ae9c498ad6f03dc6f88959ae99058f61ec89e94b38a8e29e0",
-      "document-engine/src/writing/xlsx/sheets.rs": "5697f7652135926ff5cc2a6095a773fd66c40b188a967d2c647da01f5b2109bc",
+      "document-engine/src/writing/xlsx/sheets.rs": "3b53950451565f5ac6d914635e76952630a6844a37a3cb82b8e34cf62043fc2b",
       "document-engine/src/writing/xlsx/shift.rs": "a64de6c0d7125a15919a02b67296ac85518692ac5cfb495e2994ca21db4f5e0d",
-      "document-engine/src/writing/xlsx/styles.rs": "02902572f516b3723e085bfa5c6d63accac6b3ceffb9a118ce8de99720ac4573",
+      "document-engine/src/writing/xlsx/styles.rs": "f77879e43f2a2eebc56e3c1b33b1dda2f61dc86753a483e2bd7e21d925ba92b9",
       "document-engine/src/writing/xml.rs": "c083095808c2f46554e6c4085ea5f7a5be040f4f8ecd90d9abf27bed06434731",
-      "document-engine/vocabulary.json": "2496ae53dba49c1a1f40a6652d1f518ee405c1de2e10d08bf61af00e98a9a4a8",
+      "document-engine/vocabulary.json": "61c80bee887be7810590fa9e201d1ede6c8ea5b88e7afc64f8290c2c78e8f65a",
       "docx-create:_rels/.rels": "641d22a23aa9eb550103a7a01471eaeda5e84c69413e6e03e7fd290b4811a756",
       "docx-create:app.xml": "eaef74a727b9a256e7b421d60e462062a242279ffa26933da035207f9b3fb6e3",
       "docx-create:content-types.xml": "7052d2df1dd93d4e297d715d56bf08fbc5b2072cc6a75e7a5b73c4406ab1e52c",
@@ -215,12 +216,12 @@
   },
   "reader": {
     "engine": "document-engine",
-    "build": "6cf3fddc51dd4702fb0b71f261b989bb79293c19949e1b74ae53938e52b5c595",
+    "build": "7385a981be80ed60e84f7870627f65c4865645bb167d7493104c1510ce8a5de1",
     "components": {
       "codecs": "2eeec121d40bdb69844ae8c11672f83fe2bc65ea412298bd2b8e65a5b9152108",
       "document-engine/assets/NotoSans-Regular.ttf": "b85c38ecea8a7cfb39c24e395a4007474fa5a4fc864f6ee33309eb4948d232d5",
       "document-engine/src/contained.rs": "4a0b2a4a0942890d6fcd5084a92c798557087037146da45e66b22313151a30ea",
-      "document-engine/src/deck.rs": "c430387ddbe38f11923d3c2bac1d0b8db6b11b8a5fe905d5c495a516ffaa4b93",
+      "document-engine/src/deck.rs": "3b5cc3b668d2dd1b144df27ca726dbba5c27d6c327e557604c0d8cd9191c23bb",
       "document-engine/src/detect.rs": "b2df9f11744f894ec330b8b1414df26bd7cdea4b3b6c5624e9a2e964f0c35682",
       "document-engine/src/font/break.rs": "f3f84c1cd4c6cf87216b8002f00a83e99f709a87d60a718667e94227e2f39caa",
       "document-engine/src/font/carried.rs": "f778efa1095206080ad7ea40ff3b730316c6c3fe98e5d299beb9d04e54936a5f",
@@ -230,8 +231,8 @@
       "document-engine/src/font/layout.rs": "4417dc9bc98eeaf4dbcba8fa593c6b73c9b57933b3f4dbf112721542c3cec335",
       "document-engine/src/font/mod.rs": "a1086569e5ea363a4b5a9d5d45af39515b11c8fd941751c8fa9ead3fb999615b",
       "document-engine/src/font/order.rs": "5072e1214b89d9e793242c4be55d5d4d20e2b45bb23952d3e34e71766b041240",
-      "document-engine/src/font/pdf/draw.rs": "077c325eeb515a31419509056d4781fd5c4c1bafd34ab6263b2b4ed0c2a94679",
-      "document-engine/src/font/pdf/mod.rs": "3a637862831890bea1ecd7f43e2e1aaa9494d796bae2a4d688b53c7d9bc1ad75",
+      "document-engine/src/font/pdf/draw.rs": "992eb6d8e6ed02c6d19b050e48d8154602c5b0933ba0325621b0df2544739d4c",
+      "document-engine/src/font/pdf/mod.rs": "e7afbebac3833671e75620439cc901991154574bce2aa5fe7360a839e6b2e847",
       "document-engine/src/font/pdf/names.rs": "d33c81232b6a7208c75a634e8ec6ae580b5bf6ff6ae5011e965d193b34d90e7b",
       "document-engine/src/font/pdf/synth.rs": "8d4f5346fdb9a66306230bd02ffad99a52898ce5db8c296a01b75727106fa702",
       "document-engine/src/font/set.rs": "0b9e8b8fd46a9c4051ea5ce55f3327b4afda91c982a1073c2938478d07c2ccc9",
@@ -241,10 +242,10 @@
       "document-engine/src/font/tables.rs": "169bb78f7f598f4f5e2f2136fb2c9635ba34435b6e13170868e68a2b8c5fa939",
       "document-engine/src/font/unicode.rs": "e1ff0089ff55db942f6fd7584edc6c7d6bcb3712e68ea26c07b2464b68991550",
       "document-engine/src/formula/ast.rs": "7f80b0d398e35b608a732ef4eb24ea463cca8d291332d23ba64ce68e8b938d67",
-      "document-engine/src/formula/book.rs": "9f9fb41caba33f7df3bcdff1d4bf06e15285b679c904bad8baa94bf860518a44",
+      "document-engine/src/formula/book.rs": "72016d231bbf7f9a5f8151b3ebfba68c5bb0b65ed32d5a4b928956f7c5927786",
       "document-engine/src/formula/criteria.rs": "b2fa9d6f5565816b3924f5c6b74996f83699806d11c83020b961d8f094f71af2",
       "document-engine/src/formula/dates.rs": "47ce000bc2540b9a3b6e038309cf1d8806631bfd2990560de6a59a7dd7b5fbbe",
-      "document-engine/src/formula/eval.rs": "a298419300c236219ac4c42804671ac9bd7948998e42e3fb7b48c77dea4141cc",
+      "document-engine/src/formula/eval.rs": "4718bdf193f4261dba18733131d1abe4350bdfa058516a569425e08d60e85def",
       "document-engine/src/formula/functions/database.rs": "b2385c21272ec24d94baf71a1c184c8701d78064b0c95beac5e124cf1a4842f8",
       "document-engine/src/formula/functions/dates.rs": "b6024f84661fa0ccb09fa39e7269ee3d4db3d8f5a90d7af4b6e303c8a17c7c5b",
       "document-engine/src/formula/functions/dynamic.rs": "3a7b369f6e36ceba518bfa37b1bd5e9934039e6cbf0c7f4a87e7020e8dca14b2",
@@ -261,39 +262,40 @@
       "document-engine/src/formula/mod.rs": "2028d3824320a766c9e5272296eddb80616ff089ee48e183edeb062830ca4af8",
       "document-engine/src/formula/parser.rs": "713ee010c69ceefbdbc6a4ea879e8cf9f04e7cef35090caf18e9bdd20d43e213",
       "document-engine/src/formula/refs.rs": "b7f854e3ae8411d1f0e24bd9b24e7611f3ecd5ad2eaa250c9d0fafa695890bd8",
-      "document-engine/src/lib.rs": "881b5ac63e30b49b5524ef3f43f3cfb8bdcf5fbf832ce87b4c02416132f82ce4",
+      "document-engine/src/lib.rs": "f739df69ac377ad8411538213c931069e1cdd8c93f3a70f81ebe7d944cc6dd9e",
       "document-engine/src/math.rs": "5440f5e611867bf82ae11afabb6bc40cb972903a64046a34228772fe233d0a4b",
+      "document-engine/src/names.rs": "d33f084e7b627695fe741c68684830d3022c40de76863543d8d5f15ee20ae69f",
       "document-engine/src/number.rs": "1915c54610dd520b4f4dc0969ebfaa9aebfdbcaa50b604337be061d0898e940a",
       "document-engine/src/numfmt.rs": "70e4219a0ee22d9a2bc5ac475e07f6f2c6da830d4cf5aba67201f8b1e7589020",
-      "document-engine/src/operation.rs": "9f7b1d19f102d23f76cf84e32fdbe72a41d957436a0d911fda31cec855e2d7f4",
+      "document-engine/src/operation.rs": "d3ae88213bdcc611505ede17494cdf6c5627d1406e3eb76e60e00a83559ef8aa",
       "document-engine/src/reading/legacy.rs": "a6ca7dc98b55f1c900e28d317d5d019acc74a6e7173130fa9e7be29fa6ce080a",
       "document-engine/src/reading/marks.rs": "c68d57960dab9a78d849b16bf89738eedf985b27353c54c86bfb9cf4c1083652",
-      "document-engine/src/reading/mod.rs": "51d12ed42289aa458fb076f4f560bfd24813a77606abdffe9323b77d2791493c",
-      "document-engine/src/reading/ooxml.rs": "99c589aa98be3420386eb56fac9d54c3e3ad868ebfdf31a0a779bce9052f6a50",
-      "document-engine/src/reading/ooxml/chart.rs": "cac724d01bc721cdf9ae7d29890a4af63c58215e9eb9a28c57e189c27efe7925",
-      "document-engine/src/reading/ooxml/docx.rs": "496b5dd35d62266e6941f9e4747b5baf4ae84cb3afaefd49293ebdd601f9406a",
-      "document-engine/src/reading/ooxml/pptx_table.rs": "ef6408657f2d37ecd5b542ded1b3ba5e119b949e1e5596d8520c75ceafda73ed",
-      "document-engine/src/reading/ooxml/xlsx.rs": "768eac275fc497d34fd85e4638f07449b31aea952f5a781e93f7977ee65b7427",
+      "document-engine/src/reading/mod.rs": "0b9357915ac77ab790f8f12b3ae1b08de5500f32ddc61515783b0839bd6e3774",
+      "document-engine/src/reading/ooxml.rs": "130f985cb36b5aef665b2392d2f2a2b67100f09ca94483a78e54963c2a272a92",
+      "document-engine/src/reading/ooxml/chart.rs": "34a46c44e04d0ff695d48e9529eef38993495bc454bbc6bd3a8a22424c88ea7f",
+      "document-engine/src/reading/ooxml/docx.rs": "970ddca0826537ea6c3ad442dced7b3ebe2df8a20cd98343dc06a76185e92e19",
+      "document-engine/src/reading/ooxml/pptx_table.rs": "5bea8340d41bb0905609adc3c77bf0f06f0cecffe94338c04a6a1e12bd628d58",
+      "document-engine/src/reading/ooxml/xlsx.rs": "f736a63e212b37ef837d8702f528371749cb7b0688280434a81c270093d7190d",
       "document-engine/src/reading/output.rs": "b8ae891398f51403e91182e868adce15d2737a51aac0dda0b56a9680888b51ca",
       "document-engine/src/reading/page_order.rs": "29477dc2e46d90faef0d693af65b7298bb4ebeddb73b1f127440c3648d05d441",
       "document-engine/src/reading/page_tree.rs": "40ccf1974b3c959e3ca6d56ed1268678b64e4244a8a2ed441820b2c37535a5a2",
-      "document-engine/src/render/docx.rs": "54f34e6ddc05875dc0f52b23c0f277012fff789849de9e0d0b07de65e028c37b",
+      "document-engine/src/render/docx.rs": "6cdbf37d0a42e01ca8b2e7ff4fdcbeb3bb80d3e14a80bd48eacda418193cc58d",
       "document-engine/src/render/draw.rs": "6936d0c94dcf6cc2508adc0dd95a06d359834b4795c7802fc4a30a4f2b0fc60b",
-      "document-engine/src/render/finish.rs": "791e27a8544d1880ce05bc08fa26b4e1d67ebc6c2e23f07254065d99bc756dd5",
+      "document-engine/src/render/finish.rs": "3158a0eaa097cb9bb6e924df9188c19e971724e944a28ffb0a2f33497d2a190a",
       "document-engine/src/render/frame.rs": "d076f34b5cacc54e470c6cd11ef5f24ff03f1546cb11ef8c9f8b3ba3c7c25e98",
       "document-engine/src/render/math.rs": "0dd200cbf33572a36076a9d8c361c95718678e0075b05160b562d806e392c40a",
-      "document-engine/src/render/mod.rs": "3beef29a8c83898c38e5c9142ef119f946befbae8a416bfb5c86b8cecf5ed580",
-      "document-engine/src/render/package.rs": "98fb4acfefe22c9a30e31eeaa20330cd324d55a0a7433be4113f51d3d477e715",
+      "document-engine/src/render/mod.rs": "388ef7cc7a1e7ab9e135f46c8e5ee37d6d824255fa3f454c01801d4f8e961bc2",
+      "document-engine/src/render/package.rs": "7623c7cf6afd847be26b0b0b41c832f7ab0ed7137e37093dd21e565b95e585c4",
       "document-engine/src/render/page.rs": "0ce963b1d4931a3f58da98f9a211b0b3b4e8399261db292a3115993c07493cfa",
       "document-engine/src/render/pdf.rs": "1b90a824e74ee2095f5a9c1c8b2fe10db3d59eafd0d2854862ddd1bc785d0d5f",
-      "document-engine/src/render/pptx.rs": "849ef2dce3ac180267d41b8e5f5b2c1221e12c65d926a162a39a2ffcd97bf85e",
+      "document-engine/src/render/pptx.rs": "7ae79bb9bfef70ee2f5734ef8df64346638e547f6b299eabd125fb84439b9fb2",
       "document-engine/src/render/theme.rs": "af655ae619dac9540c6fc0e7d2a24e06186fef045313cc4250da0c893aef9f47",
-      "document-engine/src/render/xlsx.rs": "15085d9fedd62654b9c39afd148b9b1a680fc4c27d05b8a42340751ce430e823",
-      "document-engine/src/render/xml.rs": "32a6393457e42f0fe347403bf47ac9b6443de957a809bccb40b56a6ea5b0b41d",
-      "document-engine/src/support.rs": "d78a611864c2292c5a0eaf369296cefe89e6657c78e33d7cb3c798294e08212c",
-      "document-engine/src/test_support/build.rs": "ef1568717b23fb21d59081d53f4bcf365e1f532282fbd3bf4d7a11624fb6d31f",
-      "document-engine/src/test_support/coverage.rs": "df68b4cb0cb253329e77e2597ee6697124a24609909aee1f73eae04c22f56910",
-      "document-engine/src/test_support/documents.rs": "50c24652aa82bf61486450112ece01c097653223642686cd3487077570d5f621",
+      "document-engine/src/render/xlsx.rs": "9e9d19faf0387710c1b9b8c76a7e28a3a97b47c2b60d1e4c76054f3ca069bda8",
+      "document-engine/src/render/xml.rs": "19293265cdd38b774345bd1c273535af9870d544c6dee0acdd6f640301e30035",
+      "document-engine/src/support.rs": "8c32ead87f6a8cfb51c5f23766b6a9e5fc9d7f3d0de0dfa006c54396c30887b9",
+      "document-engine/src/test_support/build.rs": "5594a05be1a42ceb84d3db178916502a481bafbfaf524272989bc430561f544e",
+      "document-engine/src/test_support/coverage.rs": "83ca48058879d1dd5760391af1ec33107e236a18115ee38ad610f95f42a09cd6",
+      "document-engine/src/test_support/documents.rs": "6aa4c374dbf7631d45ffa0bfd7fdb764fafddb72a0cbbe3e47aa5bcbeb805d57",
       "document-engine/src/test_support/docx_fixture.rs": "bf31275ad1e6c7874655f7532fd883c2164a49cf0be092443e9ead8d1cc9aa5a",
       "document-engine/src/test_support/font.rs": "401404c3d49bcc8e8e32053f8ec7ccdcc0352db1de3effbfbfa1b97ce70e9e7c",
       "document-engine/src/test_support/formulas/a_to_l.rs": "753ca362c23877f93492149e36f77e2d1347f8f116d949b64a9002b8dd92e220",
@@ -305,31 +307,31 @@
       "document-engine/src/test_support/mod.rs": "797d8d2352bc23e529761450fe2ae41e91d14596a7ee1ef41525933ec92c9134",
       "document-engine/src/testing.rs": "803f5be551939589ccbc0001899cf5c8bdecde626c89e8ddbc22d9b5c8d12d53",
       "document-engine/src/unshown.rs": "c37aceee73ca0bb798db3ca07b40dd2e4b9797717a8ec287ae2e223456cfecc3",
-      "document-engine/src/vocabulary.rs": "5d00633686b42b922dd9cccc43381c54954692ccb95ada13ddec1a2fcd4dbdcd",
+      "document-engine/src/vocabulary.rs": "197ec85d9ddcb56e90d5f2e1657a82336407ed026fb6a061da0989edd6e05a31",
       "document-engine/src/writing/create.rs": "5f138bc540a0c70b638421b959e57efd9daa4b36981f1b90c83a3a5fa5e11764",
       "document-engine/src/writing/date.rs": "ce2e43522219c0fcd5416dada72aa37e8ea388ef0e0e3c27a244d116e881d66c",
-      "document-engine/src/writing/docx/blocks.rs": "706fe6d7377074bcc2925a00cf6e870e234722379bbb8c49894bf87606109ecf",
+      "document-engine/src/writing/docx/blocks.rs": "c43875a8bf9537851c74cbd467c0b0471a130e1a14f2724cda97807178742daa",
       "document-engine/src/writing/docx/contents.rs": "7d90a1be9f77cb2be7a577ceb6b39c65d8e8efb95c5ee00e5be0c0dd56026091",
       "document-engine/src/writing/docx/create/body.rs": "1ebde067773a6c32020be85f7731e03f6dad4f3edbff418d6753dd553528286f",
       "document-engine/src/writing/docx/create/fields.rs": "39d05e049a3636dc8df53fec0359e313bbc3e6437b23da7b67ba73108991743d",
       "document-engine/src/writing/docx/create/link.rs": "6f3b52ce043b9953f15e1ca9b85cd2b25da04fb17784903fac7bf00efaf4ca94",
       "document-engine/src/writing/docx/create/mod.rs": "73662e0735304f3e89a6eaace72e32d061b9610e9c9c2fb60dc3b2d1cdcafa60",
-      "document-engine/src/writing/docx/create/parts.rs": "dda0b7f1f6735ebe20be478e1615920087d9225c39901a94220f70510685dfac",
-      "document-engine/src/writing/docx/create/serialise.rs": "b57b3a5062706ba1fc155e2fe58d6ea704f5479d35a0252e3be8c478fa40e581",
+      "document-engine/src/writing/docx/create/parts.rs": "27df3db37615fd61ea0146730d1bb411b6dcaf954349637168c465b1f387ad6b",
+      "document-engine/src/writing/docx/create/serialise.rs": "7108651eedcc0cc41f536c2d7f0be25af20c2e6dc469e4794437029beec91b91",
       "document-engine/src/writing/docx/create/xml.rs": "68613f4cf8b79e79a4b9c03850070f27f6af1ca443d07c83aaad5e118126d7d7",
       "document-engine/src/writing/docx/find.rs": "dce31da52c9ae35e8cafd9634658fdf36e4b7da8522378e99519732ba11b171c",
-      "document-engine/src/writing/docx/format.rs": "297c09a4e56303bd591ff8ef9e1e2aefd7db538d2a68a020c9a95c98aa865f85",
+      "document-engine/src/writing/docx/format.rs": "adeaad7c6f3f734b4602cfd4cecde219cdffe9673849cc84429a19d07d5fbd10",
       "document-engine/src/writing/docx/layout/breaks.rs": "0b3be80b4361cad71d0182d455805ee309d4c0864fb1401f1ca7774d7a30497c",
       "document-engine/src/writing/docx/layout/constants.rs": "b52a765d2499d9de16f79465fb5f2df1221b7c6e63ea9f89ede21bf9f4a62cae",
       "document-engine/src/writing/docx/layout/disposition.rs": "158882878cd70a79e74f8b2e6bf9d85300801a43201d891b84e9eb88f52a7de0",
       "document-engine/src/writing/docx/layout/mod.rs": "3ee9f4008d65f2d552c04b69598a8477abc1f979f945d9a460cb14a1ae5afa70",
       "document-engine/src/writing/docx/layout/paginate.rs": "7a318afb83f4c8ab31fc3d996761f1aa606a6171d6883765d0ab8ed3803db51f",
-      "document-engine/src/writing/docx/layout/read.rs": "da9a7206c7161896b8e26bf575cb833735313d3424378b89f699ca75f9ec61d0",
+      "document-engine/src/writing/docx/layout/read.rs": "0ecd5239f3174355f3c3e6f8f255bc39ce17e1b8e20d0a2743f96840c54a380a",
       "document-engine/src/writing/docx/layout/text.rs": "024468d3363d89e1b282693016003232b1d4ed308dd0576cac0243395a6e361a",
       "document-engine/src/writing/docx/marks.rs": "0c21bc9bb562043507134287e572170357dc15f542fd6cfc3c32431928ff9386",
-      "document-engine/src/writing/docx/mod.rs": "eea08c143a5b87438af43bc24d327e4988ecf089fd786436ec459b324ba39a2e",
+      "document-engine/src/writing/docx/mod.rs": "c19b12f1769c1c9dd9d74dea4f85ee57cc211376374537c9c3eb41214bbf0146",
       "document-engine/src/writing/docx/numbering.rs": "14fa68156f40886492606252627709e71fdf09fa5af89e4653dca06d73d2c677",
-      "document-engine/src/writing/docx/text.rs": "565de834493bfd58736e06a0d7736790fa3ba7f61e227b5d107f1eec264aa3d7",
+      "document-engine/src/writing/docx/text.rs": "ca4a984f2856068a8851d62138d404118e8286c0b54429b9a5bafeff1246ee08",
       "document-engine/src/writing/fill/content.rs": "564504a5a46064f5b18ac93d12f09c233b49cb88df41faa62d55f55d1819794f",
       "document-engine/src/writing/fill/errors.rs": "cda0d1e77dd00031416652061869c6aa8bbd32fd7216ef5e99684634b78c2077",
       "document-engine/src/writing/fill/lexer.rs": "e0927be905becea46d59fe1634be18d49f33531e68d8daa1b4cd368ada6d8593",
@@ -341,8 +343,8 @@
       "document-engine/src/writing/fill/workbook.rs": "2699828af49a3fa7c4dfdf0cb15405f093ea0df022a787c26bc27d25dab53501",
       "document-engine/src/writing/image.rs": "12769bd4c33c65357c341ed603e630e9168f46709e08cec9cfef8eea7e5a9ddc",
       "document-engine/src/writing/mod.rs": "c08b5487857d9926e8687469df85e526aefb8367cc7a169060c4f175958ad190",
-      "document-engine/src/writing/opc.rs": "502da8ddbd9f23be7944e69853e54cb5d1c3d7d84050f5838556466451779c49",
-      "document-engine/src/writing/package.rs": "a5f536c6636f962da06b757b4564375b6026f067abd991d553b0fd7868a1b9df",
+      "document-engine/src/writing/opc.rs": "65b58dbd855c2dbf01b989bccb89f05f71c7b11a65b93be73c6e2a4ae52a8b9e",
+      "document-engine/src/writing/package.rs": "756e5e8a03e6a55d2a8a226e41f5fc286c3ab3295bbeae45b54c054950bc1c15",
       "document-engine/src/writing/pdf/create.rs": "91871103a31a0d7954b2148153fff8bbb4f67f25306c153ca7e333bde0e44ea5",
       "document-engine/src/writing/pdf/draw.rs": "7698eec8afe58c25aa85ef65e44d87619c6e78cd79a8beb9aeb0d8076c67d779",
       "document-engine/src/writing/pdf/font.rs": "3619cff7e6fba25996999a99587e5295fb6c8ca514ca3e669e72d63cfb488364",
@@ -355,24 +357,24 @@
       "document-engine/src/writing/pdf/scan.rs": "12290c4cc9af4032b9baadf1327b985bedb9db66498fea443890a89d784c7735",
       "document-engine/src/writing/pdf/serialise.rs": "d0949ba8a145bdb6ee04adc2b75f407a307e9b33b9666cacfe14791bbc5d89c1",
       "document-engine/src/writing/pdf/text.rs": "dab1ebc5811b746c7364748c7917c5f8c6d03591b700d16bd2f7d70b01cac6ab",
-      "document-engine/src/writing/pptx/create/complete.rs": "9c165eae0a3d427c36be41a7a2ab94b984a263004e25d1f56c5bfb4586a44a9a",
+      "document-engine/src/writing/pptx/create/complete.rs": "23ee6afc913cb931e6cf4942f615cb693554b45ec1b89f06bf4485e13ddcca88",
       "document-engine/src/writing/pptx/create/mod.rs": "855063650bd8bc53c34f78eee3eb92e9ea6f51e1e6183e351d84088a5071e848",
-      "document-engine/src/writing/pptx/create/parts.rs": "627dd4a90416daf9573cfe70c992cddbe1a628472376d5f47e55874042ff546f",
-      "document-engine/src/writing/pptx/create/shapes.rs": "06d03a73bf6ccd7b487340a95a6e29e941fa23a732bedca4cf18296a6c41a8fa",
+      "document-engine/src/writing/pptx/create/parts.rs": "8b92e8be5b7c036c3f374d26faf35bc1b8728976582240589f162118dfd37970",
+      "document-engine/src/writing/pptx/create/shapes.rs": "fff681163010b9cd96d7b0950c07aa8d7621f15b8936feb4a55f02e9a9954206",
       "document-engine/src/writing/pptx/create/text.rs": "112650a718f8c3e0de811e7abe9fe0ee47838b5a2b3b6f4f566aa5bc40f9a7b8",
-      "document-engine/src/writing/pptx/draw.rs": "a54527f926b49324d5bd55807dc55e1346743d2d69c7cbe31cbc0517d1b8057d",
+      "document-engine/src/writing/pptx/draw.rs": "57e710f8d0b7b323056e4fe353bc924ec6755603c4d1d4675ff5d5b045d4c4ca",
       "document-engine/src/writing/pptx/layout.rs": "cfc598c92afd41e4638454c16cd3d9dcde1a49cc941612cca1fc57511c04dc33",
-      "document-engine/src/writing/pptx/mod.rs": "04f0c6af0c4b563b4cc7bd33eb5756492ea659c1b521d994f556580282aa4193",
-      "document-engine/src/writing/pptx/text.rs": "ac265b95c628bb6d11f3108e5ef1103c2e21cfad9da08957876d65a44e396076",
+      "document-engine/src/writing/pptx/mod.rs": "164af17bdfe6597dad2b7f03ec87c6f902563a68434ece7123745dbdb8a0f710",
+      "document-engine/src/writing/pptx/text.rs": "e8800353c5d74e6aba1a9765e9b717a0513550e13a8e782fd60e81072442b1aa",
       "document-engine/src/writing/text.rs": "dea437c49e6bee79d9a34d158b536d0e1fb2f375e189a288e62dc63b146a08d1",
-      "document-engine/src/writing/xlsx/create.rs": "312f18f7f54a7d2dbe219e9a409fad38b9cf9c59cf54ec9a918992863bda20ed",
-      "document-engine/src/writing/xlsx/mod.rs": "28e3ed5299c275a065305daabe78b0760424e297b2f688ea8998c2247bfcaa34",
+      "document-engine/src/writing/xlsx/create.rs": "02a67ee941eb8c594be1c0cc2ded606c3c787b6303288d3513444f259ea12585",
+      "document-engine/src/writing/xlsx/mod.rs": "2bd0ec28ef206dfd9524b1b4b8ee61e166e09141d70321d7c282f352059a48c6",
       "document-engine/src/writing/xlsx/refresh.rs": "f4b9af743ab2226ae9c498ad6f03dc6f88959ae99058f61ec89e94b38a8e29e0",
-      "document-engine/src/writing/xlsx/sheets.rs": "5697f7652135926ff5cc2a6095a773fd66c40b188a967d2c647da01f5b2109bc",
+      "document-engine/src/writing/xlsx/sheets.rs": "3b53950451565f5ac6d914635e76952630a6844a37a3cb82b8e34cf62043fc2b",
       "document-engine/src/writing/xlsx/shift.rs": "a64de6c0d7125a15919a02b67296ac85518692ac5cfb495e2994ca21db4f5e0d",
-      "document-engine/src/writing/xlsx/styles.rs": "02902572f516b3723e085bfa5c6d63accac6b3ceffb9a118ce8de99720ac4573",
+      "document-engine/src/writing/xlsx/styles.rs": "f77879e43f2a2eebc56e3c1b33b1dda2f61dc86753a483e2bd7e21d925ba92b9",
       "document-engine/src/writing/xml.rs": "c083095808c2f46554e6c4085ea5f7a5be040f4f8ecd90d9abf27bed06434731",
-      "document-engine/vocabulary.json": "2496ae53dba49c1a1f40a6652d1f518ee405c1de2e10d08bf61af00e98a9a4a8",
+      "document-engine/vocabulary.json": "61c80bee887be7810590fa9e201d1ede6c8ea5b88e7afc64f8290c2c78e8f65a",
       "docx-create:_rels/.rels": "641d22a23aa9eb550103a7a01471eaeda5e84c69413e6e03e7fd290b4811a756",
       "docx-create:app.xml": "eaef74a727b9a256e7b421d60e462062a242279ffa26933da035207f9b3fb6e3",
       "docx-create:content-types.xml": "7052d2df1dd93d4e297d715d56bf08fbc5b2072cc6a75e7a5b73c4406ab1e52c",
@@ -307119,7 +307121,7 @@
     "docx/docx_edit/format_paragraph@properties_unclosed": {
       "status": "refused",
       "class": "usage",
-      "reason": "the paragraph holds <w:pPr> opened and never closed, so its properties cannot be read"
+      "reason": "the part word/document.xml is not readable XML: ill-formed document: expected `</w:pPr>`, but `</w:p>` was found"
     },
     "docx/docx_edit/format_paragraph@strict_dialect": {
       "status": "produced",
@@ -315856,7 +315858,7 @@
     "docx/docx_edit/format_text@run_properties_unclosed": {
       "status": "refused",
       "class": "usage",
-      "reason": "a run holds <w:rPr> opened and never closed, so its properties cannot be read"
+      "reason": "the part word/document.xml is not readable XML: ill-formed document: expected `</w:rPr>`, but `</w:r>` was found"
     },
     "docx/docx_edit/format_text@size_out_of_span": {
       "status": "refused",
@@ -347512,7 +347514,7 @@
     "docx/fill_template@invalid_xml": {
       "status": "refused",
       "class": "usage",
-      "reason": "the sample cannot be filled: An XML file has invalid xml"
+      "reason": "the part word/document.xml is not readable XML: ill-formed document: expected `</>`, but `</w:r>` was found"
     },
     "docx/fill_template@list_in_placeholder": {
       "status": "refused",
@@ -764268,7 +764270,8 @@
                                     "children": [
                                       {
                                         "attrs": {
-                                          "r:id": "rel(http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart|ppt/charts/chart1.xml)"
+                                          "r:id": "rel(http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart|ppt/charts/chart1.xml)",
+                                          "xmlns:c": "http://schemas.openxmlformats.org/drawingml/2006/chart"
                                         },
                                         "name": "c:chart"
                                       }
@@ -821950,7 +821953,8 @@
                                     "children": [
                                       {
                                         "attrs": {
-                                          "r:id": "rel(http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart|ppt/charts/chart1.xml)"
+                                          "r:id": "rel(http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart|ppt/charts/chart1.xml)",
+                                          "xmlns:c": "http://schemas.openxmlformats.org/drawingml/2006/chart"
                                         },
                                         "name": "c:chart"
                                       }
@@ -822096,7 +822100,8 @@
                                     "children": [
                                       {
                                         "attrs": {
-                                          "r:dm": "rel(http://schemas.openxmlformats.org/officeDocument/2006/relationships/diagramData|ppt/diagrams/data1.xml)"
+                                          "r:dm": "rel(http://schemas.openxmlformats.org/officeDocument/2006/relationships/diagramData|ppt/diagrams/data1.xml)",
+                                          "xmlns:dgm": "http://schemas.openxmlformats.org/drawingml/2006/diagram"
                                         },
                                         "name": "dgm:relIds"
                                       }
@@ -822883,7 +822888,8 @@
                                     "children": [
                                       {
                                         "attrs": {
-                                          "r:id": "rel(http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart|ppt/charts/chart1.xml)"
+                                          "r:id": "rel(http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart|ppt/charts/chart1.xml)",
+                                          "xmlns:c": "http://schemas.openxmlformats.org/drawingml/2006/chart"
                                         },
                                         "name": "c:chart"
                                       }
@@ -823029,7 +823035,8 @@
                                     "children": [
                                       {
                                         "attrs": {
-                                          "r:dm": "rel(http://schemas.openxmlformats.org/officeDocument/2006/relationships/diagramData|ppt/diagrams/data1.xml)"
+                                          "r:dm": "rel(http://schemas.openxmlformats.org/officeDocument/2006/relationships/diagramData|ppt/diagrams/data1.xml)",
+                                          "xmlns:dgm": "http://schemas.openxmlformats.org/drawingml/2006/diagram"
                                         },
                                         "name": "dgm:relIds"
                                       }
@@ -842814,7 +842821,8 @@
                                     "children": [
                                       {
                                         "attrs": {
-                                          "r:id": "rel(http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart|ppt/charts/chart1.xml)"
+                                          "r:id": "rel(http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart|ppt/charts/chart1.xml)",
+                                          "xmlns:c": "http://schemas.openxmlformats.org/drawingml/2006/chart"
                                         },
                                         "name": "c:chart"
                                       }
@@ -854427,7 +854435,8 @@
                                     "children": [
                                       {
                                         "attrs": {
-                                          "r:dm": "rel(http://schemas.openxmlformats.org/officeDocument/2006/relationships/diagramData|ppt/diagrams/data1.xml)"
+                                          "r:dm": "rel(http://schemas.openxmlformats.org/officeDocument/2006/relationships/diagramData|ppt/diagrams/data1.xml)",
+                                          "xmlns:dgm": "http://schemas.openxmlformats.org/drawingml/2006/diagram"
                                         },
                                         "name": "dgm:relIds"
                                       }
@@ -854652,7 +854661,8 @@
                                     "children": [
                                       {
                                         "attrs": {
-                                          "r:dm": "rel(http://schemas.openxmlformats.org/officeDocument/2006/relationships/diagramData|ppt/diagrams/data2.xml)"
+                                          "r:dm": "rel(http://schemas.openxmlformats.org/officeDocument/2006/relationships/diagramData|ppt/diagrams/data2.xml)",
+                                          "xmlns:dgm": "http://schemas.openxmlformats.org/drawingml/2006/diagram"
                                         },
                                         "name": "dgm:relIds"
                                       }
@@ -916157,12 +916167,12 @@
     "xlsx/xlsx_edit/merge_cells@unclosed_cell": {
       "status": "refused",
       "class": "usage",
-      "reason": "the sheet part holds a <mergeCell> opened and never closed, so its merges cannot be read"
+      "reason": "the part xl/worksheets/sheet1.xml is not readable XML: ill-formed document: expected `</mergeCell>`, but `</worksheet>` was found"
     },
     "xlsx/xlsx_edit/merge_cells@unreadable": {
       "status": "refused",
       "class": "usage",
-      "reason": "the sheet part holds <mergeCells> opened and never closed, so its merges cannot be read"
+      "reason": "the part xl/worksheets/sheet1.xml is not readable XML: ill-formed document: expected `</mergeCells>`, but `</worksheet>` was found"
     },
     "xlsx/xlsx_edit/merge_cells@unreadable_ref": {
       "status": "refused",
@@ -935901,13 +935911,14 @@
       "document": "broken-deck.pptx",
       "reading": {
         "outcome": "text",
-        "text": "Layouts:\n  1. Title Only\n\nSlide 2:\n  (title) A broken slide\n\nSlide 3:\n  (layout 1) Title Only\n  (title) A broken slide\n\nSlide 4:\n  (layout 1) Title Only\n  (title) A broken slide",
+        "text": "Layouts:\n  1. Title Only\n\nSlide 2:\n  (title) A broken slide\n\nSlide 3:\n  (layout 1) Title Only\n  (title) A broken slide\n\nSlide 4:\n  (layout 1) Title Only\n  (title) A broken slide\n\nSlide 5:\n  (title) A broken slide",
         "images": [],
         "notes": [
           "slide 1 could not be read",
-          "slide 2 relationships could not be read",
+          "the part ppt/slides/_rels/slide2.xml.rels is cut short, so what it states after that point is not read",
           "slide 3 notes could not be read",
-          "slide 4 comments could not be read"
+          "slide 4 comments could not be read",
+          "slide 5 relationships could not be read"
         ],
         "unshown": [],
         "all_page_text_lost": false,
@@ -935935,7 +935946,7 @@
         "text": "Sheet \"Data\":\n  A1: 1 (stored number, format not shown)\n\nSheet \"BadRels\":\n  A1: 1 (stored number, format not shown)\n\nSheet \"BadComments\":\n  A1: 1 (stored number, format not shown)\n\nSheet \"BadThread\":\n  A1: 1 (stored number, format not shown)",
         "images": [],
         "notes": [
-          "the workbook's relationships could not be read, so its parts are read by their conventional names and one named only there may be missed, leaving its cells showing the value as stored",
+          "the part xl/_rels/workbook.xml.rels is cut short, so what it states after that point is not read",
           "the workbook's cell formats could not be read, so values are shown as stored",
           "sheet \"Broken\" could not be read",
           "sheet \"BadRels\": its relationships could not be read",
@@ -936021,6 +936032,66 @@
       },
       "detection": "xlsx"
     },
+    "cut-relationships.pptx": {
+      "document": "cut-relationships.pptx",
+      "reading": {
+        "outcome": "text",
+        "text": "Layouts:\n  1. Title Only\n\nSlide 1:\n  (layout 1) Title Only\n  (title) First slide\n  Alpha body\n\nSlide 1 notes:\n  Note one\n\nSlide 2:\n  (layout 1) Title Only\n  (title) Second slide\n  Beta body\n\nSlide 3:\n  (layout 1) Title Only\n  (title) Third slide\n  Gamma body",
+        "images": [],
+        "notes": [
+          "the part ppt/_rels/presentation.xml.rels is cut short, so what it states after that point is not read"
+        ],
+        "unshown": [],
+        "all_page_text_lost": false,
+        "page_text": true
+      },
+      "detection": "pptx"
+    },
+    "cut-relationships.xlsx": {
+      "document": "cut-relationships.xlsx",
+      "reading": {
+        "outcome": "text",
+        "text": "Sheet \"Data\":\n  A1: Kept",
+        "images": [],
+        "notes": [
+          "the part xl/_rels/workbook.xml.rels is cut short, so what it states after that point is not read"
+        ],
+        "unshown": [],
+        "all_page_text_lost": false,
+        "page_text": true
+      },
+      "detection": "xlsx"
+    },
+    "cut-sheet.xlsx": {
+      "document": "cut-sheet.xlsx",
+      "reading": {
+        "outcome": "text",
+        "text": "Sheet \"First\":\n  A1: Name\n  B1: Value\n  A2: Alpha\n  B2: 1\n  A3: Beta\n  B3: 2\n  A5: Merged (merged A5:B5)\n  A6: 3\n  B6: 3 (=SUM(B2:B3))\n\nSheet \"Second\":\n  A1: Other",
+        "images": [],
+        "notes": [
+          "the part xl/worksheets/sheet1.xml is cut short, so what it states after that point is not read"
+        ],
+        "unshown": [],
+        "all_page_text_lost": false,
+        "page_text": true
+      },
+      "detection": "xlsx"
+    },
+    "cut-slide.pptx": {
+      "document": "cut-slide.pptx",
+      "reading": {
+        "outcome": "text",
+        "text": "Layouts:\n  1. Title Only\n\nSlide 1:\n  (layout 1) Title Only\n  (title) First slide\n  Alpha body\n\nSlide 1 notes:\n  Note one\n\nSlide 2:\n  (layout 1) Title Only\n  (title) Second slide\n  Beta body\n\nSlide 3:\n  (layout 1) Title Only\n  (title) Third slide\n  Gamma body",
+        "images": [],
+        "notes": [
+          "the part ppt/slides/slide1.xml is cut short, so what it states after that point is not read"
+        ],
+        "unshown": [],
+        "all_page_text_lost": false,
+        "page_text": true
+      },
+      "detection": "pptx"
+    },
     "cut-strings.xlsx": {
       "document": "cut-strings.xlsx",
       "reading": {
@@ -936043,7 +936114,7 @@
         "text": "Sheet \"Data\":\n  A1: 1\n\nSheet \"More\":\n  A1: 1",
         "images": [],
         "notes": [
-          "the workbook part is cut short, so the sheets and names it declares after that point are not read"
+          "the part xl/workbook.xml is cut short, so what it states after that point is not read"
         ],
         "unshown": [],
         "all_page_text_lost": false,

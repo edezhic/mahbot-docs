@@ -12,8 +12,19 @@
 //! sheet or slide plus a note. Every entry is bounded by [`max_zip_entry_bytes`], and an
 //! artifact is named from the entry's base name alone, so a crafted `../` path cannot
 //! escape `out_dir`.
+//!
+//! A name is resolved by the one rule [`crate::names`] states, and every walk here keeps the part's
+//! scopes so a package that binds another prefix to the same namespace — or spells it with the
+//! default declaration, or in the strict dialect — reads exactly as one written conventionally. The
+//! comment and author walks are the exception stated here: they read parts the page view never draws
+//! and match their entries by local name alone ([`crate::support::scan_names`]). A part whose bytes
+//! are not readable XML is named with the part and the fault the reader found rather than passed off
+//! as an unreadable file; one the package cut short answers what it does carry, and the loss is named
+//! with the part ([`crate::support::xml_cut_short`] states why a reader answers a cut part that way
+//! and a writer refuses it).
 
 use crate::deck::{PPT_BASE, PRESENTATION};
+use crate::names::Scopes;
 use crate::reading::output::{
     note, slide_comments_header, slide_header, slide_notes_header, text_block, text_lines,
 };
@@ -22,13 +33,13 @@ use crate::reading::{
     ensure_out_dir, write_picture,
 };
 use crate::support::{
-    append_entity, attr, counted, mark, one_line, part_directory, rel_id, rels_part_for,
-    resolve_part, scan_names,
+    append_entity, attr, counted, fault_text, mark, one_line, part_directory, part_note, rel_id,
+    rels_part_for, resolve_part, scan_names, scan_names_in, scan_names_in_checked,
 };
 use crate::unshown::{Unshown, UnshownKind};
 use crate::vocabulary::ppt_marks;
 use quick_xml::Reader;
-use quick_xml::events::{BytesStart, Event};
+use quick_xml::events::{BytesEnd, BytesStart, Event};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::io::{Cursor, Read, Seek};
@@ -56,8 +67,6 @@ fn slide_note(key: &str, number: usize) -> String {
         .format(key, &[("n", &number.to_string())])
 }
 
-/// Prefix of the slide parts.
-const PPT_SLIDES_PREFIX: &str = "ppt/slides/";
 /// Prefix of the embedded-media parts in a PowerPoint package.
 const PPT_MEDIA_PREFIX: &str = "ppt/media/";
 /// Charts in a PowerPoint package: `ppt/charts/chart<N>.xml`.
@@ -132,24 +141,36 @@ pub(crate) fn family_of(path: &Path) -> Option<Family> {
 /// slide names its own, but a layout's shapes are not read: a chart one of them draws
 /// is not described where it sits, and the report counts it.
 #[must_use]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one deck's whole reading: the layout list, each slide with its notes, comments and \
+              diagrams, and the census of the parts no page draws"
+)]
 pub(crate) fn convert_pptx(bytes: &[u8], out_dir: &Path) -> DocOutcome {
     let Ok(mut archive) = ZipArchive::new(Cursor::new(bytes)) else {
         return unreadable(Family::Pptx);
     };
     let presentation = read_zip_entry(&mut archive, PRESENTATION).bytes();
-    let presentation_rels = presentation_relationships(&mut archive);
-    let Some(parts) =
-        resolve_slide_parts(&mut archive, presentation.as_deref(), &presentation_rels)
-    else {
+    let mut notes = Vec::new();
+    let presentation_rels = presentation_relationships(&mut archive, &mut notes);
+    let Some(parts) = resolve_slide_parts(
+        &mut archive,
+        presentation.as_deref(),
+        &presentation_rels,
+        &mut notes,
+    ) else {
         return unreadable(Family::Pptx);
     };
     let authors = read_ppt_authors(&mut archive, &presentation_rels);
-    let layouts = crate::deck::layouts(&mut Archive::seeded(&mut archive, presentation.as_deref()));
+    let layouts = crate::deck::layouts(&mut Archive::seeded(
+        &mut archive,
+        presentation.as_deref(),
+        &mut notes,
+    ));
 
     ensure_out_dir(out_dir);
 
     let charts = chart::read_charts(&mut archive, PPT_CHARTS_PREFIX, false);
-    let mut notes = Vec::new();
     let mut unshown = Unshown::default();
     let mut skipped = SkippedImages::default();
     let images = write_media_parts(
@@ -188,11 +209,16 @@ pub(crate) fn convert_pptx(bytes: &[u8], out_dir: &Path) -> DocOutcome {
             continue;
         };
         // A relationships part that could not be read loses the slide's notes, comments,
-        // layout, diagrams and charts at once — the slide's own loss, said once here.
-        let rels = read_relationships(&mut archive, &rels_part_for(part));
-        if rels.is_none() {
-            notes.push(slide_note("note_slide_rels_unreadable", number));
-        }
+        // layout, diagrams and charts at once — the slide's own loss, said once here, and named
+        // with the part and the fault instead when the part is the one that could not be read.
+        let rels = match relationships_noted(&mut archive, &rels_part_for(part), &mut notes) {
+            Rels::List(rels) => Some(rels),
+            Rels::Absent => {
+                notes.push(slide_note("note_slide_rels_unreadable", number));
+                None
+            }
+            Rels::Named => None,
+        };
         let rels = rels.as_deref();
         // The layout is consulted for its title placeholders — its text never enters the answer.
         let layout_titles = layout_title_indices(&mut archive, base, rels, &mut title_indices);
@@ -208,16 +234,28 @@ pub(crate) fn convert_pptx(bytes: &[u8], out_dir: &Path) -> DocOutcome {
             }
             Some(_) => false,
         };
-        let Some(content) = slide_text(&xml, is_title) else {
-            notes.push(slide_note("note_slide_unreadable", number));
-            continue;
+        let content = match slide_text(&xml, is_title) {
+            Ok(content) => content,
+            Err(reason) => {
+                // The slide is present, so a part that will not parse is named with its own name
+                // and fault rather than reported as one the package does not hold.
+                notes.push(part_malformed_note(part, &reason));
+                continue;
+            }
         };
+        if content.deep {
+            notes.push(crate::support::too_deep_note(part));
+        }
+        if content.cut {
+            notes.push(crate::support::part_cut_note(part));
+        }
         notes.extend(table_lost_notes(number, &content.lost));
         // The charts the slide draws are read where they sit: a chart whose content is printed
         // is no longer a loss. A slide whose block is not printed marks nothing, so nothing it
         // draws can vanish from both the reading and the report.
         let chart_lines = rels.map_or_else(Vec::new, |rels| {
-            let parts = chart::chart_parts(&xml, rels, base);
+            // The slide's own walk already named a cut in these bytes, so the scan's line is dropped.
+            let (parts, _) = chart::chart_parts(&xml, rels, base, part);
             let (lines, chart_described) = chart::lines(&charts, &parts);
             described.extend(chart_described);
             lines
@@ -263,10 +301,16 @@ pub(crate) fn pptx_diagram_text(bytes: &[u8]) -> HashMap<String, Vec<String>> {
         return HashMap::new();
     };
     let presentation = read_zip_entry(&mut archive, PRESENTATION).bytes();
-    let presentation_rels = presentation_relationships(&mut archive);
-    let Some(parts) =
-        resolve_slide_parts(&mut archive, presentation.as_deref(), &presentation_rels)
-    else {
+    // This helper answers a diagram map rather than a reading, so a malformed part's note has no
+    // answer to go to: the numbered slides stand as they do for the reading.
+    let mut notes = Vec::new();
+    let presentation_rels = presentation_relationships(&mut archive, &mut notes);
+    let Some(parts) = resolve_slide_parts(
+        &mut archive,
+        presentation.as_deref(),
+        &presentation_rels,
+        &mut notes,
+    ) else {
         return HashMap::new();
     };
     let mut cache = DiagramCache::default();
@@ -275,7 +319,9 @@ pub(crate) fn pptx_diagram_text(bytes: &[u8]) -> HashMap<String, Vec<String>> {
         let Some(xml) = read_zip_entry(&mut archive, &part).bytes() else {
             continue;
         };
-        let rels = read_relationships(&mut archive, &rels_part_for(&part));
+        let rels = read_relationships(&mut archive, &rels_part_for(&part))
+            .ok()
+            .and_then(|declared| declared.entries);
         let shown: Vec<String> = slide_diagrams(
             &mut archive,
             part_directory(&part),
@@ -298,37 +344,112 @@ pub(crate) fn pptx_diagram_text(bytes: &[u8]) -> HashMap<String, Vec<String>> {
     text
 }
 
-/// The presentation part's relationships: they name the slide list and the
-/// comment-author registries, so both are read from one list, once per deck. A part that
-/// cannot be read names nothing, and each reader falls back to conventional names.
-fn presentation_relationships<R: Read + Seek>(archive: &mut ZipArchive<R>) -> Vec<Relationship> {
-    read_relationships(archive, &rels_part_for(PRESENTATION)).unwrap_or_default()
+/// The presentation part's relationships: they name the slide list and the comment-author
+/// registries, so both are read from one list, once per deck.
+fn presentation_relationships<R: Read + Seek>(
+    archive: &mut ZipArchive<R>,
+    notes: &mut Vec<String>,
+) -> Vec<Relationship> {
+    relationships_noted(archive, &rels_part_for(PRESENTATION), notes).or_default()
+}
+
+/// What a part's relationship list answered, so a caller can tell a part that declares no list from
+/// one whose walk stopped on a fault already named in the report.
+enum Rels {
+    /// The list the part declares.
+    List(Vec<Relationship>),
+    /// No list at all: the part is no relationship list, or its entry cannot be read back. The caller
+    /// falls back to its conventional parts — the deck and the workbook say the list is the loss, and
+    /// the Word callers keep their conventional names silently.
+    Absent,
+    /// The walk stopped on a fault, or on a cut, whose line the report already carries with the part:
+    /// the caller adds no note of its own about the parts the list would have named.
+    Named,
+}
+
+impl Rels {
+    /// The list, or the empty one: a part with no list and one whose fault is already named both
+    /// leave the caller with nothing to resolve.
+    fn or_default(self) -> Vec<Relationship> {
+        match self {
+            Self::List(rels) => rels,
+            Self::Absent | Self::Named => Vec::new(),
+        }
+    }
+}
+
+/// The relationships the part at `name` declares, with a fault its walk stopped on named in
+/// `notes`: every reader that has a report prints that line rather than reducing it to a generic
+/// note. A part cut short delivers the entries it reached, and the loss is named with the part
+/// beside them rather than the list being thrown away for one the package never states.
+fn relationships_noted<R: Read + Seek>(
+    archive: &mut ZipArchive<R>,
+    name: &str,
+    notes: &mut Vec<String>,
+) -> Rels {
+    match read_relationships(archive, name) {
+        Ok(declared) => {
+            if declared.cut {
+                notes.push(crate::support::part_cut_note(name));
+            }
+            match declared.entries {
+                Some(rels) => Rels::List(rels),
+                // A part cut before its own element declares no entry, and the line naming the cut
+                // is the loss: the caller adds nothing about the parts it would have named.
+                None if declared.cut => Rels::Named,
+                None => Rels::Absent,
+            }
+        }
+        Err(line) => {
+            notes.push(line);
+            Rels::Named
+        }
+    }
 }
 
 /// The slide parts in presentation order, one slot per slide the presentation declares;
 /// a slot is `None` when that slide's relationship cannot be resolved, so the slides
 /// after it keep their own number. `None` for the whole list when the package has
 /// neither a presentation part nor conventionally named slide parts.
+///
+/// A presentation part that cannot be read is named with its own name and the fault the reader
+/// found, and the conventionally numbered slide parts stand in its place: the order it would have
+/// stated is lost, and the loss is said rather than passed off as a deck with numbered slides alone.
+/// A part cut short states the order up to the cut, and the conventionally numbered parts stand in
+/// only where nothing it names resolves. A missing presentation part keeps the fallback silently.
 fn resolve_slide_parts<R: Read + Seek>(
     archive: &mut ZipArchive<R>,
     presentation: Option<&[u8]>,
     presentation_rels: &[Relationship],
+    notes: &mut Vec<String>,
 ) -> Option<Vec<Option<String>>> {
     let parts = match presentation {
         Some(xml) => {
             let rels = relationship_targets(presentation_rels);
-            let resolved = scan_names(xml, &[b"sldId"], rel_id).map(|ids| {
-                ids.iter()
-                    .map(|id| rels.get(id).map(|target| resolve_part(PPT_BASE, target)))
-                    .collect::<Vec<_>>()
-            });
-            match resolved {
-                // One resolvable slide is enough to trust the declared order; a
-                // list with nothing resolvable at all falls back below.
-                Some(parts) if parts.iter().any(Option::is_some) => parts,
-                // A presentation whose own slide list cannot be resolved: the
-                // parts are conventionally numbered, so their names are the order.
-                _ => fallback_slide_parts(archive),
+            // A presentation cut short states the slide order up to the cut, and the cut is named.
+            let ids = match scan_names_in_checked(xml, PRESENTATION, &["p"], b"sldId", rel_id) {
+                Ok((ids, line)) => {
+                    if let Some(line) = line {
+                        notes.push(line);
+                    }
+                    ids
+                }
+                Err(line) => {
+                    notes.push(line);
+                    Vec::new()
+                }
+            };
+            let parts = ids
+                .iter()
+                .map(|id| rels.get(id).map(|target| resolve_part(PPT_BASE, target)))
+                .collect::<Vec<_>>();
+            if parts.iter().any(Option::is_some) {
+                // One resolvable slide is enough to trust the declared order.
+                parts
+            } else {
+                // A presentation whose own slide list cannot be resolved: the parts are
+                // conventionally numbered, so their names are the order.
+                fallback_slide_parts(archive)
             }
         }
         None => fallback_slide_parts(archive),
@@ -343,20 +464,10 @@ fn resolve_slide_parts<R: Read + Seek>(
 /// `ppt/slides/slide<N>.xml` in numeric order — the fallback order for a
 /// presentation whose relationship list cannot be read.
 fn fallback_slide_parts<R: Read + Seek>(archive: &ZipArchive<R>) -> Vec<Option<String>> {
-    let mut slides: Vec<(u32, String)> = archive
-        .file_names()
-        .filter_map(|name| {
-            let number = name
-                .strip_prefix(PPT_SLIDES_PREFIX)?
-                .strip_prefix("slide")?
-                .strip_suffix(".xml")?
-                .parse()
-                .ok()?;
-            Some((number, name.to_owned()))
-        })
-        .collect();
-    slides.sort();
-    slides.into_iter().map(|(_, name)| Some(name)).collect()
+    crate::deck::numbered_slides(&archive.file_names().collect::<Vec<_>>())
+        .into_iter()
+        .map(Some)
+        .collect()
 }
 
 /// A slide's speaker notes, as resolved through the relationships beside the
@@ -366,16 +477,19 @@ enum SlideNotes {
     None,
     /// The notes part's text lines.
     Text(Vec<String>),
-    /// The slide declares a notes part, but it could not be read. A relationships
-    /// part that could not be read names no notes part here: the caller states
+    /// The slide declares a notes part, but the package does not hold it or it could not be read.
+    /// A relationships part that could not be read names no notes part here: the caller states
     /// that wider loss once.
     Unreadable,
+    /// The notes part is present but not readable XML: its part name and the fault the reader found.
+    Malformed(String, String),
 }
 
 /// The speaker notes a slide declares through `rels` — their targets resolved
 /// against the slide part's own directory (`base`) — as their non-empty text
-/// lines: never by slide index, and never a note of another slide's. Only a notes part
-/// the slide declares and the reading could not show is [`SlideNotes::Unreadable`].
+/// lines: never by slide index, and never a note of another slide's. A notes part
+/// the slide declares but the package does not hold is [`SlideNotes::Unreadable`];
+/// one that is present but not readable XML is [`SlideNotes::Malformed`].
 fn slide_notes<R: Read + Seek>(
     archive: &mut ZipArchive<R>,
     base: &str,
@@ -391,9 +505,12 @@ fn slide_notes<R: Read + Seek>(
     else {
         return SlideNotes::None;
     };
-    match read_zip_entry(archive, &resolve_part(base, target)) {
-        ZipEntry::Bytes(xml) => slide_text(&xml, |_, _| false)
-            .map_or(SlideNotes::Unreadable, |text| SlideNotes::Text(text.lines)),
+    let part = resolve_part(base, target);
+    match read_zip_entry(archive, &part) {
+        ZipEntry::Bytes(xml) => match slide_text(&xml, |_, _| false) {
+            Ok(text) => SlideNotes::Text(text.lines),
+            Err(reason) => SlideNotes::Malformed(part, reason),
+        },
         ZipEntry::Missing | ZipEntry::Unreadable => SlideNotes::Unreadable,
     }
 }
@@ -407,6 +524,9 @@ struct SlideComments {
     lines: Vec<String>,
     /// Whether a comments part the slide declares could not be read.
     lost: bool,
+    /// The line naming a comments part whose declaration cannot be decoded, with the part and the
+    /// fault, when one was: the part is named rather than reported as a slide with no comments.
+    malformed: Option<String>,
 }
 
 impl SlideComments {
@@ -416,7 +536,9 @@ impl SlideComments {
         if !self.lines.is_empty() {
             blocks.push(text_lines(&slide_comments_header(number), &self.lines));
         }
-        if self.lost {
+        if let Some(line) = &self.malformed {
+            notes.push(line.clone());
+        } else if self.lost {
             notes.push(slide_note("note_slide_comments_unreadable", number));
         }
     }
@@ -440,12 +562,14 @@ fn slide_comments<R: Read + Seek>(
     // The legacy kind and the 2018 threaded one both end `/comments`; one walk
     // reads either, so both are collected here in the order the slide names them.
     for rel in rels.iter().filter(|rel| rel.kind.ends_with("/comments")) {
-        match read_zip_entry(archive, &resolve_part(base, &rel.target))
+        let part = resolve_part(base, &rel.target);
+        match read_zip_entry(archive, &part)
             .bytes()
-            .and_then(|xml| comment_lines(&xml, authors))
+            .map(|xml| comment_lines(&xml, authors))
         {
-            Some(lines) => comments.lines.extend(lines),
-            None => comments.lost = true,
+            Some(Ok(Some(lines))) => comments.lines.extend(lines),
+            Some(Err(fault)) => comments.malformed = Some(part_note(&part, &fault)),
+            Some(Ok(None)) | None => comments.lost = true,
         }
     }
     comments
@@ -486,23 +610,41 @@ impl CommentEntry {
 /// The comments and replies a comments part holds, one line each, in document order. One
 /// walk serves both encodings: legacy ISO 29500 and the 2018 threaded one.
 ///
-/// `None` when the part cannot be read as XML, is cut short, or is no comments document.
-fn comment_lines(xml: &[u8], authors: &HashMap<String, String>) -> Option<Vec<String>> {
+/// `Ok(None)` when the part cannot be read as XML, is cut short, or is no comments document, and
+/// `Err` with what stopped the walk — a declaration in it cannot be decoded, or it nests past the
+/// depth bound — so the caller names the part with the fault rather than passing the comments off as
+/// a slide with none.
+fn comment_lines(
+    xml: &[u8],
+    authors: &HashMap<String, String>,
+) -> Result<Option<Vec<String>>, crate::names::Fault> {
     let mut part = Part::new(xml);
     let mut reader = Reader::from_reader(xml);
     let mut buffer = Vec::new();
     let mut runs = TextRuns::default();
+    // The comment walk matches its own entries by local name — it reads a part the page view never
+    // draws, in namespaces the vocabulary does not state — but the text runs it shares with the
+    // slide walk are resolved through the part's scopes, so only a real `a:t`/`p:text` is text.
+    let mut scopes = Scopes::new();
     // The entries open right now, innermost last: a reply is pushed onto the comment it
     // answers, and its text belongs to the innermost entry.
     let mut open: Vec<CommentEntry> = Vec::new();
     let mut entries: Vec<CommentEntry> = Vec::new();
     let mut order = 0usize;
     loop {
-        let Ok(event) = reader.read_event_into(&mut buffer) else {
-            return None;
+        // A part cut inside a tag is a cut, not a malformed one: what was read before it stands, as
+        // it does for a part that ends at an element boundary. Any other fault names the part.
+        let event = match reader.read_event_into(&mut buffer) {
+            Ok(event) => event,
+            Err(error) if crate::support::xml_cut_short(&error) => return Ok(None),
+            Err(error) => {
+                return Err(crate::names::Fault::Malformed(crate::support::fault_text(
+                    &error,
+                )));
+            }
         };
-        part.note(&event);
-        if runs.note(&event) {
+        let closes = scopes.note(&event)?;
+        if runs.note(&event, &scopes) {
             flush_paragraph(&mut runs, &mut open);
         }
         match event {
@@ -514,7 +656,7 @@ fn comment_lines(xml: &[u8], authors: &HashMap<String, String>) -> Option<Vec<St
                     runs.discard();
                     open.push(CommentEntry {
                         order,
-                        author_id: attr(&event, b"authorId").map(|id| id.trim().to_owned()),
+                        author_id: attr(&scopes, &event, "authorId").map(|id| id.trim().to_owned()),
                         text: String::new(),
                     });
                     order += 1;
@@ -535,13 +677,19 @@ fn comment_lines(xml: &[u8], authors: &HashMap<String, String>) -> Option<Vec<St
             Event::Eof => break,
             _ => {}
         }
+        if closes {
+            scopes.close();
+        }
         buffer.clear();
     }
-    if part.unreadable() {
-        return None;
+    // A part cut short delivers the entries it reached, and its caller names the cut with the part.
+    if scopes.still_open() || !part.is_the_part() {
+        return Ok(None);
     }
     entries.sort_by_key(|entry| entry.order);
-    Some(entries.iter().map(|entry| entry.line(authors)).collect())
+    Ok(Some(
+        entries.iter().map(|entry| entry.line(authors)).collect(),
+    ))
 }
 
 /// Hand the paragraph `runs` has finished to the innermost open entry, separated from
@@ -583,9 +731,8 @@ fn read_ppt_authors<R: Read + Seek>(
     authors
 }
 
-/// The ids and names an author registry part holds — legacy `p:cmAuthor` or 2018
-/// `p:188:author` entries, which differ in element name alone. A part that will not parse
-/// holds none.
+/// The ids and names an author registry part holds — a legacy `p:cmAuthor` or a 2018 `p188:author`
+/// entry, which differ in element name and namespace. A part that will not parse holds none.
 fn author_names(xml: &[u8]) -> HashMap<String, String> {
     scan_names(xml, &[b"cmAuthor", b"author"], author_entry)
         .unwrap_or_default()
@@ -601,8 +748,11 @@ fn author_names(xml: &[u8]) -> HashMap<String, String> {
 /// a mark adds around a file's text is bounded here — a field instruction, a link's address
 /// — never the text itself.
 fn author_entry(event: &BytesStart<'_>) -> Option<(String, String)> {
-    let id = attr(event, b"id")?.trim().to_owned();
-    let name = one_line(attr(event, b"name")?);
+    // The scan matches the registry's entries by local name alone, so the attributes are the
+    // unprefixed ones the format writes; a fresh scope resolves a bare name to exactly those.
+    let scopes = Scopes::new();
+    let id = attr(&scopes, event, "id")?.trim().to_owned();
+    let name = one_line(attr(&scopes, event, "name")?);
     (!name.is_empty()).then_some((id, name))
 }
 
@@ -615,6 +765,12 @@ struct SlideText {
     /// The tables that state more columns than this reader reads, by the number the reading gives
     /// each and the columns it left out, so the slide's note names them.
     lost: Vec<(usize, usize)>,
+    /// Whether the part nests past the depth bound: it was read down to it, and the caller names
+    /// what it left out.
+    deep: bool,
+    /// Whether the part stops before its own end: what it states is delivered, and the caller names
+    /// the cut with the part.
+    cut: bool,
 }
 
 /// The text runs one part's walk accumulates: each `<a:t>`'s text joined into the
@@ -635,17 +791,23 @@ struct TextRuns {
 
 impl TextRuns {
     /// Note one event of the walk, accumulating run text, and return `true` on the `</a:p>`
-    /// that ends a paragraph.
-    fn note(&mut self, event: &Event<'_>) -> bool {
+    /// that ends a paragraph. A name is read through the part's scopes: a `t` in a namespace the
+    /// engine does not know is not a run's text, whatever it is called.
+    fn note(&mut self, event: &Event<'_>, scopes: &Scopes) -> bool {
         match event {
-            Event::Start(event) => match event.local_name().as_ref() {
-                b"t" | b"text" => self.in_text = true,
-                b"br" => self.paragraph.push('\n'),
-                b"fld" => self.fields += 1,
+            Event::Start(event) => match (
+                scopes.namespace(event.name().as_ref()),
+                event.local_name().as_ref(),
+            ) {
+                (Some("a"), b"t") | (Some("p"), b"text") => self.in_text = true,
+                (Some("a"), b"br") => self.paragraph.push('\n'),
+                (Some("a"), b"fld") => self.fields += 1,
                 _ => {}
             },
             Event::Empty(event) => {
-                if event.local_name().as_ref() == b"br" {
+                if scopes.namespace(event.name().as_ref()) == Some("a")
+                    && event.local_name().as_ref() == b"br"
+                {
                     self.paragraph.push('\n');
                 }
             }
@@ -657,12 +819,18 @@ impl TextRuns {
             Event::GeneralRef(event) if self.in_text && self.fields == 0 => {
                 append_entity(&mut self.paragraph, event);
             }
-            Event::End(event) => match event.local_name().as_ref() {
-                b"t" | b"text" => self.in_text = false,
-                b"fld" => self.fields = self.fields.saturating_sub(1),
-                b"p" => return true,
-                _ => {}
-            },
+            Event::End(event) => {
+                let namespace = scopes.namespace(event.name().as_ref());
+                let local = event.local_name();
+                if namespace == Some("a") && local.as_ref() == b"p" {
+                    return true;
+                }
+                match (namespace, local.as_ref()) {
+                    (Some("a"), b"t") | (Some("p"), b"text") => self.in_text = false,
+                    (Some("a"), b"fld") => self.fields = self.fields.saturating_sub(1),
+                    _ => {}
+                }
+            }
             _ => {}
         }
         false
@@ -684,11 +852,21 @@ impl TextRuns {
 /// Consume one equation subtree and print what it says into the paragraph being read, so the walk
 /// never sees its runs' characters glued together. `true` when the event opened an equation. Every
 /// walk that reads a slide's paragraphs — the body and a table's cells — reads its equations here.
-fn slide_equation(reader: &mut Reader<&[u8]>, event: &Event<'_>, runs: &mut TextRuns) -> bool {
+///
+/// A slide's equation is wrapped in `a14:m` (the 2010 drawing markup's own element), so the wrapper
+/// is recognised by its namespace and local name together: an element merely called `m` in another
+/// namespace is not an equation.
+fn slide_equation(
+    reader: &mut Reader<&[u8]>,
+    event: &Event<'_>,
+    runs: &mut TextRuns,
+    scopes: &Scopes,
+) -> bool {
     let Event::Start(start) = event else {
         return false;
     };
-    if start.local_name().as_ref() != b"m" {
+    if scopes.namespace(start.name().as_ref()) != Some("a14") || start.local_name().as_ref() != b"m"
+    {
         return false;
     }
     let engine = &crate::vocabulary::vocabulary().engine;
@@ -721,29 +899,49 @@ fn slide_equation(reader: &mut Reader<&[u8]>, event: &Event<'_>, runs: &mut Text
 /// tables it held: the model walks the part on its own, so a table the walk skips is still one the
 /// model counts. A part that ends inside the subtree answers the tables it read, as every other walk
 /// ends where the bytes do.
-fn skip_subtree(reader: &mut Reader<&[u8]>, buffer: &mut Vec<u8>) -> usize {
+///
+/// The subtree's own scopes are followed as it is consumed, so only an `a:tbl` is counted, and the
+/// scope of the element whose start tag opened the subtree is closed on its matching end.
+///
+/// # Errors
+///
+/// The part nests past the depth bound or states a declaration this reader cannot decode, as
+/// [`Scopes::open`] states them: the caller names the part with the fault.
+fn skip_subtree(
+    reader: &mut Reader<&[u8]>,
+    buffer: &mut Vec<u8>,
+    scopes: &mut Scopes,
+) -> Result<usize, crate::names::Fault> {
     let mut depth = 1_usize;
     let mut tables = 0_usize;
     loop {
         match reader.read_event_into(buffer) {
             Ok(Event::Start(event)) => {
+                scopes.open(&event)?;
                 depth += 1;
-                if event.local_name().as_ref() == b"tbl" {
+                if scopes.namespace(event.name().as_ref()) == Some("a")
+                    && event.local_name().as_ref() == b"tbl"
+                {
                     tables += 1;
                 }
             }
             Ok(Event::Empty(event)) => {
-                if event.local_name().as_ref() == b"tbl" {
+                scopes.open(&event)?;
+                if scopes.namespace(event.name().as_ref()) == Some("a")
+                    && event.local_name().as_ref() == b"tbl"
+                {
                     tables += 1;
                 }
+                scopes.close();
             }
             Ok(Event::End(_)) => {
+                scopes.close();
                 depth -= 1;
                 if depth == 0 {
-                    return tables;
+                    return Ok(tables);
                 }
             }
-            Ok(Event::Eof) | Err(_) => return tables,
+            Ok(Event::Eof) | Err(_) => return Ok(tables),
             _ => {}
         }
         buffer.clear();
@@ -770,15 +968,16 @@ struct Branches {
 }
 
 impl Branches {
-    /// Note the start of the element called `name`, answering whether its subtree is walked over.
-    fn start(&mut self, name: &[u8], printed: Printed) -> bool {
-        match name {
-            b"AlternateContent" => {
+    /// Note the start of the element `event` names, answering whether its subtree is walked over.
+    fn start(&mut self, event: &BytesStart<'_>, scopes: &Scopes, printed: Printed) -> bool {
+        let namespace = scopes.namespace(event.name().as_ref());
+        match (namespace, event.local_name().as_ref()) {
+            (Some("mc"), b"AlternateContent") => {
                 self.blocks.push((false, false));
                 false
             }
-            b"Choice" if self.blocks.last().is_some_and(|(taken, _)| *taken) => true,
-            b"Choice" => {
+            (Some("mc"), b"Choice") if self.blocks.last().is_some_and(|(taken, _)| *taken) => true,
+            (Some("mc"), b"Choice") => {
                 if let Some((taken, _)) = self.blocks.last_mut() {
                     *taken = true;
                 }
@@ -788,7 +987,7 @@ impl Branches {
             // A fallback beside a choice that printed something is walked over: the choice is the
             // branch the page draws. A fallback beside a choice that printed nothing, and one
             // standing with no choice before it at all, is that branch itself.
-            b"Fallback" => self
+            (Some("mc"), b"Fallback") => self
                 .blocks
                 .last()
                 .is_some_and(|(taken, quiet)| *taken && !*quiet),
@@ -796,18 +995,21 @@ impl Branches {
         }
     }
 
-    /// Note the end of the element called `name`: a choice that printed nothing has the fallback
+    /// Note the end of the element `event` names: a choice that printed nothing has the fallback
     /// beside it read, and a block that ends closes its own entry.
-    fn end(&mut self, name: &[u8], printed: Printed) {
-        match name {
-            b"Choice" => {
+    fn end(&mut self, event: &BytesEnd<'_>, scopes: &Scopes, printed: Printed) {
+        match (
+            scopes.namespace(event.name().as_ref()),
+            event.local_name().as_ref(),
+        ) {
+            (Some("mc"), b"Choice") => {
                 if let Some(started) = self.started.pop()
                     && let Some((_, quiet)) = self.blocks.last_mut()
                 {
                     *quiet = printed == started;
                 }
             }
-            b"AlternateContent" => {
+            (Some("mc"), b"AlternateContent") => {
                 self.blocks.pop();
             }
             _ => {}
@@ -819,12 +1021,18 @@ impl Branches {
 /// end, nothing from an `<a:fld>`. Text of a `<p:sp>` whose `<p:ph>` declares the title
 /// goes to [`SlideText::title`]; everything else to [`SlideText::lines`], except a table's
 /// cell text, which prints as a table block where the table sits. `is_title` receives each
-/// `<p:ph>`'s `type` and `idx`. Empty paragraphs are dropped; `None` on any XML error. A part that
-/// is not valid UTF-8 loses only the chunks that cannot be decoded, as the text pass reads bytes.
+/// `<p:ph>`'s `type` and `idx`. Empty paragraphs are dropped; `Err` with the fault on any XML
+/// error. A part that is not valid UTF-8 loses only the chunks that cannot be decoded, as the
+/// text pass reads bytes.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one walk of a slide part, with a line for each bound it can reach and the reason it \
+              names the part with"
+)]
 fn slide_text(
     xml: &[u8],
     is_title: impl Fn(Option<&str>, Option<&str>) -> bool,
-) -> Option<SlideText> {
+) -> Result<SlideText, String> {
     // A slide holding no table needs no table walk: the model parses the part a second time, so it
     // is asked for only where a table is stated. The probe reads the element's own name, not the
     // prefix a part spells it with, so a default-namespaced `<tbl>` is found as one.
@@ -848,34 +1056,70 @@ fn slide_text(
     let mut table_index = 0_usize;
     let mut lost: Vec<(usize, usize)> = Vec::new();
     let mut branches = Branches::default();
+    let mut scopes = Scopes::new();
+    let mut cut = false;
     loop {
-        let Ok(event) = reader.read_event_into(&mut buffer) else {
-            return None;
+        let event = match reader.read_event_into(&mut buffer) {
+            Ok(event) => event,
+            // A part cut short states the text it reached, and the caller names the cut with the
+            // part; a fault that is no cut names the part and the fault instead.
+            Err(error) if crate::support::xml_cut_short(&error) => {
+                cut = true;
+                break;
+            }
+            Err(error) => {
+                return Err(fault_text(&error));
+            }
         };
+        // The scopes open before the name is resolved: an element's own declarations apply to its
+        // own name as well as to everything below it, which is what `Scopes::note` does.
         let printed = (runs.paragraph.len(), lines.len(), title.len());
+        // Whether this event closes an element, and so closes the scope opened for it. A part whose
+        // scope cannot be resolved stops the walk here, and is named with its part and fault.
+        // A part nested past the bound is read down to it and named by the caller; a declaration
+        // that cannot be decoded leaves no name below it resolvable, so the walk stops there.
+        let closes = match scopes.note(&event) {
+            Ok(closes) => closes,
+            Err(fault) => match crate::support::scope_fault(&fault) {
+                Some(reason) => return Err(reason),
+                None => matches!(&event, Event::Empty(_)),
+            },
+        };
         match &event {
             // A later choice, and a fallback beside a choice that printed something, are walked
             // over: their tables are still tables of the part, so the walk keeps counting them.
-            Event::Start(start) if branches.start(start.local_name().as_ref(), printed) => {
-                table_index += skip_subtree(&mut reader, &mut buffer);
+            Event::Start(start) if branches.start(start, &scopes, printed) => {
+                match skip_subtree(&mut reader, &mut buffer, &mut scopes) {
+                    Ok(tables) => table_index += tables,
+                    Err(fault) => match crate::support::scope_fault(&fault) {
+                        Some(reason) => return Err(reason),
+                        None => break,
+                    },
+                }
                 continue;
             }
-            Event::End(end) => branches.end(end.local_name().as_ref(), printed),
+            Event::End(end) => branches.end(end, &scopes, printed),
             _ => {}
         }
         // An equation is content of its own, printed as what it says rather than as its runs'
         // characters glued together; its subtree is consumed whole, so the walk never sees it.
-        if slide_equation(&mut reader, &event, &mut runs) {
+        if slide_equation(&mut reader, &event, &mut runs, &scopes) {
+            // The equation's own subtree is consumed through its matching end, so the wrapper's
+            // scope is closed here, exactly once.
+            scopes.close();
             continue;
         }
         // Note the runs first, so a paragraph accumulates whichever event is
         // the one that ends it.
-        let ended = runs.note(&event);
+        let ended = runs.note(&event, &scopes);
         match event {
-            Event::Start(event) => match event.local_name().as_ref() {
-                b"sp" => shapes.push(false),
-                b"ph" => mark_title(&mut shapes, &event, &is_title),
-                b"tbl" => {
+            Event::Start(event) => match (
+                scopes.namespace(event.name().as_ref()),
+                event.local_name().as_ref(),
+            ) {
+                (Some("p"), b"sp") => shapes.push(false),
+                (Some("p"), b"ph") => mark_title(&mut shapes, &event, &scopes, &is_title),
+                (Some("a"), b"tbl") => {
                     tables_open += 1;
                     table_number += 1;
                     slide_table(&tables, table_index, table_number, &mut lines, &mut lost);
@@ -883,24 +1127,35 @@ fn slide_text(
                 }
                 _ => {}
             },
-            Event::Empty(event) => match event.local_name().as_ref() {
-                b"ph" => mark_title(&mut shapes, &event, &is_title),
-                b"tbl" => {
-                    table_number += 1;
-                    slide_table(&tables, table_index, table_number, &mut lines, &mut lost);
-                    table_index += 1;
+            Event::Empty(event) => {
+                match (
+                    scopes.namespace(event.name().as_ref()),
+                    event.local_name().as_ref(),
+                ) {
+                    (Some("p"), b"ph") => mark_title(&mut shapes, &event, &scopes, &is_title),
+                    (Some("a"), b"tbl") => {
+                        table_number += 1;
+                        slide_table(&tables, table_index, table_number, &mut lines, &mut lost);
+                        table_index += 1;
+                    }
+                    _ => {}
                 }
-                _ => {}
-            },
-            Event::End(event) => match event.local_name().as_ref() {
-                b"sp" => {
+            }
+            Event::End(event) => match (
+                scopes.namespace(event.name().as_ref()),
+                event.local_name().as_ref(),
+            ) {
+                (Some("p"), b"sp") => {
                     shapes.pop();
                 }
-                b"tbl" => tables_open = tables_open.saturating_sub(1),
+                (Some("a"), b"tbl") => tables_open = tables_open.saturating_sub(1),
                 _ => {}
             },
             Event::Eof => break,
             _ => {}
+        }
+        if closes {
+            scopes.close();
         }
         if ended {
             // The shape a paragraph sits in is still open here, so its title flag is paragraph's
@@ -914,7 +1169,13 @@ fn slide_text(
             }
         }
     }
-    Some(SlideText { title, lines, lost })
+    Ok(SlideText {
+        title,
+        lines,
+        lost,
+        deep: scopes.too_deep(),
+        cut: cut || scopes.still_open(),
+    })
 }
 
 /// A slide's speaker notes: the block they print as, or the note that says they could not be read.
@@ -933,6 +1194,7 @@ fn slide_notes_block<R: Read + Seek>(
             blocks.push(text_lines(&slide_notes_header(number), &lines));
         }
         SlideNotes::Unreadable => notes.push(slide_note("note_slide_notes_unreadable", number)),
+        SlideNotes::Malformed(part, reason) => notes.push(part_malformed_note(&part, &reason)),
         _ => {}
     }
 }
@@ -1050,12 +1312,13 @@ fn cell_text(table: &pptx_table::Table, row: usize, column: usize) -> String {
 fn mark_title(
     shapes: &mut [bool],
     event: &BytesStart<'_>,
+    scopes: &Scopes,
     is_title: &impl Fn(Option<&str>, Option<&str>) -> bool,
 ) {
     if let Some(shape) = shapes.last_mut() {
         *shape = is_title(
-            attr(event, b"type").as_deref(),
-            attr(event, b"idx").as_deref(),
+            attr(scopes, event, "type").as_deref(),
+            attr(scopes, event, "idx").as_deref(),
         );
     }
 }
@@ -1070,30 +1333,40 @@ fn push_lines(lines: &mut Vec<String>, current: &mut String) {
     }
 }
 
-/// Whether the presentation hides the slide (`<p:sld ... show="0">`). Matching the
-/// attribute by local name keeps `showMasterSp`/`showMasterPhAnim` from being mistaken
-/// for it.
+/// Whether the presentation hides the slide (`<p:sld ... show="0">`). The attribute is the
+/// element's own unprefixed `show`, so `showMasterSp`/`showMasterPhAnim` are not mistaken for it,
+/// and the element is the presentation namespace's `sld`, not any `sld`.
 fn slide_hidden(xml: &[u8]) -> bool {
-    scan_names(xml, &[b"sld"], |event| attr(event, b"show"))
-        .and_then(|values| values.into_iter().next())
-        .is_some_and(|value| value == "0" || value.eq_ignore_ascii_case("false"))
+    scan_names_in(xml, &["p"], b"sld", |scopes, event| {
+        attr(scopes, event, "show")
+    })
+    .and_then(|values| values.into_iter().next())
+    .is_some_and(|value| value == "0" || value.eq_ignore_ascii_case("false"))
 }
 
 /// The reading's view of a package for [`crate::deck::layouts`]: a part's text read from the archive
 /// when the traversal asks for it, and dropped once it has been read. The traversal reads each part
 /// it names once, so the reading holds one part's text at a time however many parts a deck states.
 struct Archive<'a, R: Read + Seek> {
-    archive: &'a mut ZipArchive<R>,
+    zip: &'a mut ZipArchive<R>,
     presentation: Option<String>,
+    /// The notes the traversal raises about a part it could not read: a malformed layout, master or
+    /// relationship list is named with its own name and the fault, as the page view names it.
+    unreadable: &'a mut Vec<String>,
 }
 
 impl<'a, R: Read + Seek> Archive<'a, R> {
     /// The reading's view of `archive`, seeded with the presentation part's text the caller already
     /// read, so the deck's one traversal does not read it a second time.
-    fn seeded(archive: &'a mut ZipArchive<R>, presentation: Option<&[u8]>) -> Self {
+    fn seeded(
+        archive: &'a mut ZipArchive<R>,
+        presentation: Option<&[u8]>,
+        notes: &'a mut Vec<String>,
+    ) -> Self {
         Self {
-            archive,
+            zip: archive,
             presentation: presentation.map(|bytes| String::from_utf8_lossy(bytes).into_owned()),
+            unreadable: notes,
         }
     }
 }
@@ -1103,17 +1376,25 @@ impl<R: Read + Seek> crate::deck::Parts for Archive<'_, R> {
         if name == PRESENTATION {
             return self.presentation.as_deref().map(Cow::Borrowed);
         }
-        read_zip_entry(self.archive, name)
+        read_zip_entry(self.zip, name)
             .bytes()
             .map(|bytes| Cow::Owned(String::from_utf8_lossy(&bytes).into_owned()))
     }
 
     fn holds(&mut self, name: &str) -> bool {
-        (name == PRESENTATION && self.presentation.is_some()) || self.archive.by_name(name).is_ok()
+        (name == PRESENTATION && self.presentation.is_some()) || self.zip.by_name(name).is_ok()
     }
 
     fn names(&mut self) -> Vec<String> {
-        self.archive.file_names().map(str::to_string).collect()
+        self.zip.file_names().map(str::to_string).collect()
+    }
+
+    /// A part the traversal could not read whole is named once: the presentation's own list is read
+    /// here and by the reading, so a cut part would otherwise be named twice.
+    fn unreadable(&mut self, line: String) {
+        if !self.unreadable.contains(&line) {
+            self.unreadable.push(line);
+        }
     }
 }
 
@@ -1168,9 +1449,12 @@ fn read_layout_title_indices<R: Read + Seek>(
     let Some(xml) = read_zip_entry(archive, part).bytes() else {
         return HashSet::new();
     };
-    scan_names(&xml, &[b"ph"], |event| {
-        matches!(attr(event, b"type").as_deref(), Some("title" | "ctrTitle"))
-            .then(|| attr(event, b"idx").unwrap_or_else(|| "0".to_owned()))
+    scan_names_in(&xml, &["p"], b"ph", |scopes, event| {
+        matches!(
+            attr(scopes, event, "type").as_deref(),
+            Some("title" | "ctrTitle")
+        )
+        .then(|| attr(scopes, event, "idx").unwrap_or_else(|| "0".to_owned()))
     })
     .unwrap_or_default()
     .into_iter()
@@ -1184,6 +1468,9 @@ enum DiagramRead {
     Text(Vec<String>),
     /// The diagram's data could not be read: its text is lost, and the slide says so.
     Lost,
+    /// The diagram's part states a declaration that cannot be decoded, with the line naming the
+    /// part and the fault: the part is named rather than reported as a diagram with no text.
+    Malformed(String),
 }
 
 /// The text a deck's diagram data parts were read as, keyed by part: a deck that shows
@@ -1198,10 +1485,14 @@ impl DiagramCache {
         if let Some(read) = self.0.get(part) {
             return read.clone();
         }
-        let read = read_zip_entry(archive, part)
+        let read = match read_zip_entry(archive, part)
             .bytes()
-            .and_then(|xml| diagram_text_lines(&xml))
-            .map_or(DiagramRead::Lost, DiagramRead::Text);
+            .map(|xml| diagram_text_lines(&xml))
+        {
+            Some(Ok(Some(lines))) => DiagramRead::Text(lines),
+            Some(Err(fault)) => DiagramRead::Malformed(part_note(part, &fault)),
+            Some(Ok(None)) | None => DiagramRead::Lost,
+        };
         self.0.insert(part.to_owned(), read.clone());
         read
     }
@@ -1221,11 +1512,13 @@ fn slide_diagrams<R: Read + Seek>(
     rels: Option<&[Relationship]>,
     cache: &mut DiagramCache,
 ) -> Vec<DiagramRead> {
-    // A `dgm:relIds` carries `r:dm`, `r:lo`, `r:qs` and `r:cs`; `attr` matches by local
-    // name, so this is the data-model reference. Every `relIds` a slide holds is collected:
-    // a frame whose `relIds` names no data model still shows a diagram, and one read as no
-    // diagram would be dropped in silence.
-    let Some(ids) = scan_names(xml, &[b"relIds"], |event| Some(attr(event, b"dm"))) else {
+    // A `dgm:relIds` carries `r:dm`, `r:lo`, `r:qs` and `r:cs`; the conventional `r:dm` is the
+    // data-model reference, whatever prefix the part binds the relationships namespace to. Every
+    // `relIds` a slide holds is collected: a frame whose `relIds` names no data model still shows
+    // a diagram, and one read as no diagram would be dropped in silence.
+    let Some(ids) = scan_names_in(xml, &["dgm"], b"relIds", |scopes, event| {
+        Some(attr(scopes, event, "r:dm"))
+    }) else {
         return Vec::new();
     };
     let mut seen = HashSet::new();
@@ -1265,25 +1558,39 @@ struct DiagramPoint {
 
 /// The text a person sees in a diagram's data model: the `<dgm:t>` text of every
 /// `<dgm:pt>` not flagged as an editor placeholder, flat, in document order (the
-/// `dgm:cxn` structure is not reproduced). `None` for a part that is not a diagram's data
-/// model, one cut short, or one left empty — the slide states the loss.
-fn diagram_text_lines(xml: &[u8]) -> Option<Vec<String>> {
+/// `dgm:cxn` structure is not reproduced). `Ok(None)` for a part that is not a diagram's data
+/// model, one cut short, or one left empty — the slide states the loss — and `Err` with what stopped
+/// the walk — a declaration in it cannot be decoded, or it nests past the depth bound — so the
+/// caller names the part with the fault.
+fn diagram_text_lines(xml: &[u8]) -> Result<Option<Vec<String>>, crate::names::Fault> {
     let mut part = Part::new(xml);
     let mut reader = Reader::from_reader(xml);
     let mut buffer = Vec::new();
     let mut points: Vec<DiagramPoint> = Vec::new();
     let mut runs = TextRuns::default();
+    let mut scopes = Scopes::new();
     let mut lines = Vec::new();
     loop {
-        let Ok(event) = reader.read_event_into(&mut buffer) else {
-            return None;
+        // A part cut inside a tag is a cut, not a malformed one: what was read before it stands, as
+        // it does for a part that ends at an element boundary. Any other fault names the part.
+        let event = match reader.read_event_into(&mut buffer) {
+            Ok(event) => event,
+            Err(error) if crate::support::xml_cut_short(&error) => return Ok(None),
+            Err(error) => {
+                return Err(crate::names::Fault::Malformed(crate::support::fault_text(
+                    &error,
+                )));
+            }
         };
-        part.note(&event);
-        let ended = runs.note(&event);
+        let closes = scopes.note(&event)?;
+        let ended = runs.note(&event, &scopes);
         match event {
-            Event::Start(event) => match event.local_name().as_ref() {
-                b"dataModel" => part.kind_seen(),
-                b"pt" => {
+            Event::Start(event) => match (
+                scopes.namespace(event.name().as_ref()),
+                event.local_name().as_ref(),
+            ) {
+                (Some("dgm"), b"dataModel") => part.kind_seen(),
+                (Some("dgm"), b"pt") => {
                     // Text read before the point opened belongs to no node: it is discarded here.
                     runs.discard();
                     points.push(DiagramPoint {
@@ -1291,17 +1598,21 @@ fn diagram_text_lines(xml: &[u8]) -> Option<Vec<String>> {
                         lines: Vec::new(),
                     });
                 }
-                b"prSet" => mark_placeholder(&mut points, &event),
+                (Some("dgm"), b"prSet") => mark_placeholder(&mut points, &event, &scopes),
                 _ => {}
             },
-            Event::Empty(event) => match event.local_name().as_ref() {
+            Event::Empty(event) => match (
+                scopes.namespace(event.name().as_ref()),
+                event.local_name().as_ref(),
+            ) {
                 // A self-closing `<dgm:dataModel/>` is a data model too.
-                b"dataModel" => part.kind_seen(),
-                b"prSet" => mark_placeholder(&mut points, &event),
+                (Some("dgm"), b"dataModel") => part.kind_seen(),
+                (Some("dgm"), b"prSet") => mark_placeholder(&mut points, &event, &scopes),
                 _ => {}
             },
             Event::End(event) => {
-                if event.local_name().as_ref() == b"pt"
+                if scopes.namespace(event.name().as_ref()) == Some("dgm")
+                    && event.local_name().as_ref() == b"pt"
                     && let Some(point) = points.pop()
                     && !point.placeholder
                 {
@@ -1310,6 +1621,9 @@ fn diagram_text_lines(xml: &[u8]) -> Option<Vec<String>> {
             }
             Event::Eof => break,
             _ => {}
+        }
+        if closes {
+            scopes.close();
         }
         if ended {
             // A paragraph read with no point open belongs to no node and must not leak onward.
@@ -1320,18 +1634,18 @@ fn diagram_text_lines(xml: &[u8]) -> Option<Vec<String>> {
         }
         buffer.clear();
     }
-    (!part.unreadable() && !blank(xml)).then_some(lines)
+    Ok((!scopes.still_open() && part.is_the_part() && !blank(xml)).then_some(lines))
 }
 
 /// Mark the innermost open `<dgm:pt>` a placeholder from its `<dgm:prSet>`: the point's
 /// last `prSet` decides, and its `phldr` is `"1"`/`"true"`. A `phldrT` alone is not that
 /// flag — ECMA-376 gives a point with its own text both the hint and the flag, and the
 /// text is what a person sees.
-fn mark_placeholder(points: &mut [DiagramPoint], event: &BytesStart<'_>) {
+fn mark_placeholder(points: &mut [DiagramPoint], event: &BytesStart<'_>, scopes: &Scopes) {
     let Some(point) = points.last_mut() else {
         return;
     };
-    point.placeholder = attr(event, b"phldr")
+    point.placeholder = attr(scopes, event, "phldr")
         .is_some_and(|value| value == "1" || value.eq_ignore_ascii_case("true"));
 }
 
@@ -1370,6 +1684,7 @@ fn slide_block(
     for diagram in diagrams {
         match diagram {
             DiagramRead::Lost => lines.push(marks.diagram_text_lost.clone()),
+            DiagramRead::Malformed(line) => lines.push(line.clone()),
             DiagramRead::Text(nodes) => {
                 lines.push(marks.diagram_text.clone());
                 lines.extend(nodes.iter().map(|node| format!("  {node}")));
@@ -1544,9 +1859,9 @@ fn chart_data_parts<R: Read + Seek>(
     let counted: HashSet<&str> = embedded.iter().map(String::as_str).collect();
     let mut data_parts: HashSet<String> = HashSet::new();
     for part in chart_parts {
-        let rels = read_zip_entry(archive, &rels_part_for(&part))
-            .bytes()
-            .and_then(|xml| relationships(&xml))
+        let rels = read_relationships(archive, &rels_part_for(&part))
+            .ok()
+            .and_then(|declared| declared.entries)
             .unwrap_or_default();
         for rel in rels {
             let target = resolve_part(part_directory(&part), &rel.target);
@@ -1596,61 +1911,105 @@ struct Relationship {
     target: String,
 }
 
-/// The relationships a rels part declares, in document order, and whether the part is
-/// whole: the walk that reads the list also says whether it ended inside an element, so a
-/// cut part reports the loss rather than reading a shortened list as everything.
-fn relationships_and_whole(xml: &[u8]) -> (Option<Vec<Relationship>>, bool) {
-    let mut part = Part::new(xml);
+/// What a relationships part states.
+struct Declared {
+    /// The entries the part declares, in document order — a part cut short declares the ones it
+    /// reached — or `None` when the part is no relationship list at all.
+    entries: Option<Vec<Relationship>>,
+    /// Whether the part stops before its end, so what it would have declared after that point is the
+    /// loss its reader names with the part.
+    cut: bool,
+}
+
+/// The relationships a rels part declares, in document order, and whether the part stops before its
+/// end: the walk that reads the list also says whether it ended inside an element, so a cut part
+/// delivers the entries it reached and reports the loss rather than reading a shortened list as
+/// everything. The list and its entries are the package-relationships namespace's, whatever prefix the
+/// part spells it with; an element in another namespace, or in none, is not one of them.
+///
+/// # Errors
+///
+/// The line naming the part with what stopped its walk: a declaration it states cannot be decoded,
+/// the part nests past the depth bound, or its bytes are not readable XML.
+fn relationships_and_whole(xml: &[u8], name: &str) -> Result<Declared, String> {
     let mut reader = Reader::from_reader(xml);
     let mut buffer = Vec::new();
     let mut entries = Vec::new();
     let mut document = false;
+    let mut stopped = false;
+    let mut scopes = Scopes::new();
     loop {
-        let Ok(event) = reader.read_event_into(&mut buffer) else {
-            return (None, false);
+        // A part cut short — inside a tag, or at an element boundary — is a cut, not a malformed one:
+        // the entries it reached stand, and its reader names the loss with the part. Any other fault
+        // names the part and the fault instead.
+        let event = match reader.read_event_into(&mut buffer) {
+            Ok(event) => event,
+            Err(error) if crate::support::xml_cut_short(&error) => {
+                stopped = true;
+                break;
+            }
+            Err(error) => {
+                return Err(part_malformed_note(name, &fault_text(&error)));
+            }
         };
-        part.note(&event);
-        match event {
-            Event::Start(event) | Event::Empty(event) => match event.local_name().as_ref() {
+        // Either fault ends the walk with the part named: a declaration that cannot be decoded
+        // leaves no name below it resolvable, and a part nested past the bound is no list of
+        // relationships — its entries are read from a part two levels deep or not at all.
+        let closes = match scopes.note(&event) {
+            Ok(closes) => closes,
+            Err(fault) => {
+                return Err(part_note(name, &fault));
+            }
+        };
+        if let Event::Start(event) | Event::Empty(event) = &event
+            && scopes.namespace(event.name().as_ref()) == Some("package-relationships")
+        {
+            match event.local_name().as_ref() {
                 b"Relationships" => document = true,
-                b"Relationship" => entries.extend(relationship_entry(&event)),
+                b"Relationship" => entries.extend(relationship_entry(&scopes, event)),
                 _ => {}
-            },
-            Event::Eof => break,
-            _ => {}
+            }
+        }
+        if closes {
+            scopes.close();
+        }
+        if matches!(event, Event::Eof) {
+            break;
         }
         buffer.clear();
     }
-    (document.then_some(entries), !part.cut())
+    Ok(Declared {
+        entries: document.then_some(entries),
+        cut: crate::support::cut_short(stopped, &scopes),
+    })
 }
 
-/// The relationships a rels part declares, in document order. `None` when the part
-/// cannot be read as XML, or is no relationships document at all: a part that is
-/// something else (an error page a producer left in its place) parses as XML just as
-/// happily, and reading it as a list with no entries would pass it off as one that
-/// names none of its parts.
-fn relationships(xml: &[u8]) -> Option<Vec<Relationship>> {
-    relationships_and_whole(xml).0
-}
-
-/// The relationships the part at `name` declares, or `None` when the part is there
-/// and cannot be read. A part the package does not carry, and an entry it left empty,
-/// both declare no relationship at all — nothing is lost; a part that is no
-/// relationship list, or one the package cut short, names its remaining parts
-/// nowhere, so its list is not the document's own and is read like one that could
-/// not be read at all.
+/// The relationships the part at `name` declares, and whether it states them all. A part the package
+/// does not carry, and an entry it left empty, both declare no relationship at all — nothing is lost,
+/// and the caller keeps its conventional names silently. A part that is no relationship list, or an
+/// entry that cannot be read back, declares nothing either but is not one the package lacks: its
+/// caller names the conventional parts it falls back to. A part cut short declares the entries it
+/// reached, and the `cut` it answers with is the loss its caller names beside them. A part whose walk
+/// stopped on a fault is answered with the line naming it, which every caller that has a report to
+/// put it in prints rather than reducing to a generic note.
 fn read_relationships<R: Read + Seek>(
     archive: &mut ZipArchive<R>,
     name: &str,
-) -> Option<Vec<Relationship>> {
+) -> Result<Declared, String> {
     match read_zip_entry(archive, name) {
-        ZipEntry::Bytes(xml) if blank(&xml) => Some(Vec::new()),
-        ZipEntry::Bytes(xml) => match relationships_and_whole(&xml) {
-            (Some(rels), true) => Some(rels),
-            _ => None,
-        },
-        ZipEntry::Missing => Some(Vec::new()),
-        ZipEntry::Unreadable => None,
+        ZipEntry::Bytes(xml) if blank(&xml) => Ok(Declared {
+            entries: Some(Vec::new()),
+            cut: false,
+        }),
+        ZipEntry::Bytes(xml) => relationships_and_whole(&xml, name),
+        ZipEntry::Missing => Ok(Declared {
+            entries: Some(Vec::new()),
+            cut: false,
+        }),
+        ZipEntry::Unreadable => Ok(Declared {
+            entries: None,
+            cut: false,
+        }),
     }
 }
 
@@ -1660,14 +2019,16 @@ fn flatten(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// One `<Relationship Id Type Target/>` entry, or `None` when it names no id or target.
-fn relationship_entry(event: &BytesStart<'_>) -> Option<Relationship> {
-    let (Some(id), Some(target)) = (attr(event, b"Id"), attr(event, b"Target")) else {
+/// One `<Relationship Id Type Target/>` entry, or `None` when it names no id or target. Every
+/// attribute is unprefixed, which is what XML gives an attribute written without a prefix.
+fn relationship_entry(scopes: &Scopes, event: &BytesStart<'_>) -> Option<Relationship> {
+    let (Some(id), Some(target)) = (attr(scopes, event, "Id"), attr(scopes, event, "Target"))
+    else {
         return None;
     };
     Some(Relationship {
         id,
-        kind: attr(event, b"Type").unwrap_or_default(),
+        kind: attr(scopes, event, "Type").unwrap_or_default(),
         target,
     })
 }
@@ -1701,15 +2062,14 @@ fn blank(bytes: &[u8]) -> bool {
     bytes.iter().all(u8::is_ascii_whitespace)
 }
 
-/// What a part's own walk says about the part. Every reader notes each event here, so the
-/// part's account of itself — whole, cut at an element boundary, or no document at all —
-/// comes out of the read that reads its content.
+/// What a part's own walk says about the part: whether it found an element of the kind the reader
+/// reads the part for, and what its bytes say about an entry the package left empty. Whether the
+/// part stopped short is the walk's own scope stack's answer ([`Scopes::still_open`]), so the part
+/// keeps no second count of it.
 struct Part<'a> {
     /// The part's bytes: what tells an entry the package left empty from one whose bytes
     /// are no document.
     bytes: &'a [u8],
-    /// Elements open right now: what a part cut at an element boundary leaves behind.
-    open: usize,
     /// Whether the walk found an element of the kind the reader reads the part for.
     kind: bool,
 }
@@ -1717,21 +2077,7 @@ struct Part<'a> {
 impl<'a> Part<'a> {
     /// A part's walk over its own bytes.
     fn new(bytes: &'a [u8]) -> Self {
-        Self {
-            bytes,
-            open: 0,
-            kind: false,
-        }
-    }
-
-    /// Note one event of the walk: only the part's own elements' start and end events
-    /// build the account.
-    fn note(&mut self, event: &Event<'_>) {
-        match event {
-            Event::Start(_) => self.open += 1,
-            Event::End(_) => self.open = self.open.saturating_sub(1),
-            _ => {}
-        }
+        Self { bytes, kind: false }
     }
 
     /// Note that the walk found an element of the kind the reader reads the part for,
@@ -1741,18 +2087,10 @@ impl<'a> Part<'a> {
         self.kind = true;
     }
 
-    /// Whether the part stopped with an element still open: quick-xml reports a part cut at an
-    /// element boundary as a document that simply ends, so only the reader's own walk can tell
-    /// a half-written part from a finished one.
-    fn cut(&self) -> bool {
-        self.open > 0
-    }
-
-    /// Whether the part is not the document it is read as: cut short, or holding no element
-    /// of its own kind — an error page a producer left in its place parses as happily as the
-    /// real thing. An entry the package left empty ([`blank`]) declares nothing instead.
-    fn unreadable(&self) -> bool {
-        self.cut() || (!self.kind && !blank(self.bytes))
+    /// Whether the walk found an element of the kind the reader reads the part for, or the package
+    /// left the entry empty: a part that is the one it is read as, whatever it states after that.
+    fn is_the_part(&self) -> bool {
+        self.kind || blank(self.bytes)
     }
 }
 
@@ -1834,6 +2172,16 @@ fn unreadable(family: Family) -> DocOutcome {
     }
 }
 
+pub(crate) use crate::support::part_malformed_note;
+
+/// The outcome for a part that is not readable XML, named with the part and the fault the reader
+/// found: a caller can tell a file to fix from a document the engine does not support.
+fn malformed(part: &str, reason: &str) -> DocOutcome {
+    DocOutcome::Unreadable {
+        reason: part_malformed_note(part, reason),
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod test_fixtures {
     use super::*;
@@ -1867,37 +2215,50 @@ mod tests {
     use std::fmt::Write as _;
 
     #[test]
+    fn a_relationship_list_cut_before_its_own_element_names_the_cut() {
+        // The walk stopped inside the root's start tag, so the part declares no entry — and the cut
+        // is still the part's loss, which its reader names, not a list that declares nothing.
+        let declared = relationships_and_whole(
+            br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships""#,
+            "word/_rels/document.xml.rels",
+        )
+        .expect("a cut is not a fault");
+        assert!(declared.cut, "the cut is stated");
+        assert!(declared.entries.is_none(), "it declares no entry");
+    }
+
+    #[test]
     fn pptx_reads_slides_with_notes_and_media() {
         let bytes = zip_fixture(&[
             (
                 "ppt/presentation.xml",
-                br#"<p:presentation><p:sldIdLst><p:sldId id="256" r:id="rId1"/><p:sldId id="257" r:id="rId2"/><p:sldId id="258" r:id="rId3"/></p:sldIdLst></p:presentation>"#,
+                br#"<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:sldIdLst><p:sldId id="256" r:id="rId1"/><p:sldId id="257" r:id="rId2"/><p:sldId id="258" r:id="rId3"/></p:sldIdLst></p:presentation>"#,
             ),
             (
                 "ppt/_rels/presentation.xml.rels",
-                br#"<Relationships><Relationship Id="rId1" Target="slides/slide2.xml"/><Relationship Id="rId2" Target="slides/slide1.xml"/><Relationship Id="rId3" Target="slides/slide3.xml"/></Relationships>"#,
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Target="slides/slide2.xml"/><Relationship Id="rId2" Target="slides/slide1.xml"/><Relationship Id="rId3" Target="slides/slide3.xml"/></Relationships>"#,
             ),
             (
                 "ppt/slides/slide2.xml",
-                br"<p:sld><p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>Second slide text</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>",
+                br#"<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram"><p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>Second slide text</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>"#,
             ),
             (
                 "ppt/slides/slide1.xml",
-                br#"<p:sld><p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>First slide </a:t></a:r><a:br/><a:r><a:t>continued</a:t></a:r></a:p><a:p><a:fld id="1" type="slidenum"><a:t>7</a:t></a:fld></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>"#,
+                br#"<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram"><p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>First slide </a:t></a:r><a:br/><a:r><a:t>continued</a:t></a:r></a:p><a:p><a:fld id="1" type="slidenum"><a:t>7</a:t></a:fld></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>"#,
             ),
             (
                 "ppt/slides/slide3.xml",
-                br#"<p:sld><p:cSld><p:spTree><p:sp><p:txBody><a:p><a:fld id="2" type="datetime"><a:t>2026-01-01</a:t></a:fld></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>"#,
+                br#"<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram"><p:cSld><p:spTree><p:sp><p:txBody><a:p><a:fld id="2" type="datetime"><a:t>2026-01-01</a:t></a:fld></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>"#,
             ),
             // The notes relationship is not the first one, so resolving by position would pick the
             // image.
             (
                 "ppt/slides/_rels/slide2.xml.rels",
-                br#"<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/image1.png"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide" Target="../notesSlides/notesSlide1.xml"/></Relationships>"#,
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/image1.png"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide" Target="../notesSlides/notesSlide1.xml"/></Relationships>"#,
             ),
             (
                 "ppt/notesSlides/notesSlide1.xml",
-                br"<p:notes><p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>Notes for the second slide</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:notes>",
+                br#"<p:notes xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>Notes for the second slide</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:notes>"#,
             ),
             ("ppt/media/pic.png", b"\x89PNG\r\n\x1a\nfake image bytes"),
             ("ppt/charts/chart1.xml", b"<chart/>"),
@@ -1927,15 +2288,15 @@ mod tests {
         let bytes = zip_fixture(&[
             (
                 "ppt/presentation.xml",
-                br#"<p:presentation><p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst></p:presentation>"#,
+                br#"<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst></p:presentation>"#,
             ),
             (
                 "ppt/_rels/presentation.xml.rels",
-                br#"<Relationships><Relationship Id="rId1" Target="slides/slide1.xml"/></Relationships>"#,
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Target="slides/slide1.xml"/></Relationships>"#,
             ),
             (
                 "ppt/slides/slide1.xml",
-                br"<p:sld><p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>Only slide</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>",
+                br#"<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram"><p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>Only slide</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>"#,
             ),
             ("ppt/media/video1.mp4", b"video bytes"),
             ("ppt/media/sound.m4a", b"audio bytes"),
@@ -1977,27 +2338,27 @@ mod tests {
         let bytes = zip_fixture(&[
             (
                 "ppt/presentation.xml",
-                br#"<p:presentation><p:sldIdLst><p:sldId r:id="rId1"/></p:sldIdLst></p:presentation>"#,
+                br#"<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:sldIdLst><p:sldId r:id="rId1"/></p:sldIdLst></p:presentation>"#,
             ),
             (
                 "ppt/_rels/presentation.xml.rels",
-                br#"<Relationships><Relationship Id="rId1" Target="slides2/slide1.xml"/></Relationships>"#,
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Target="slides2/slide1.xml"/></Relationships>"#,
             ),
             (
                 "ppt/slides2/slide1.xml",
-                br#"<p:sld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>Out-of-tree text</a:t></a:r></a:p></p:txBody></p:sp><p:graphicFrame><a:graphic><a:graphicData><dgm:relIds r:dm="rId2"/></a:graphicData></a:graphic></p:graphicFrame></p:spTree></p:sld>"#,
+                br#"<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram"><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>Out-of-tree text</a:t></a:r></a:p></p:txBody></p:sp><p:graphicFrame><a:graphic><a:graphicData><dgm:relIds r:dm="rId2"/></a:graphicData></a:graphic></p:graphicFrame></p:spTree></p:sld>"#,
             ),
             (
                 "ppt/slides2/_rels/slide1.xml.rels",
-                br#"<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide" Target="../notesSlides/notesSlide1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/diagramData" Target="../diagrams/data1.xml"/></Relationships>"#,
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide" Target="../notesSlides/notesSlide1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/diagramData" Target="../diagrams/data1.xml"/></Relationships>"#,
             ),
             (
                 "ppt/notesSlides/notesSlide1.xml",
-                br"<p:notes><p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>Notes for the out-of-tree slide</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:notes>",
+                br#"<p:notes xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>Notes for the out-of-tree slide</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:notes>"#,
             ),
             (
                 "ppt/diagrams/data1.xml",
-                br#"<dgm:dataModel><dgm:ptLst><dgm:pt type="node"><dgm:t><a:p><a:r><a:t>North</a:t></a:r></a:p></dgm:t></dgm:pt></dgm:ptLst></dgm:dataModel>"#,
+                br#"<dgm:dataModel xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><dgm:ptLst><dgm:pt type="node"><dgm:t><a:p><a:r><a:t>North</a:t></a:r></a:p></dgm:t></dgm:pt></dgm:ptLst></dgm:dataModel>"#,
             ),
         ]);
         let dir = tempfile::tempdir().expect("tempdir");
@@ -2019,23 +2380,23 @@ mod tests {
         let bytes = zip_fixture(&[
             (
                 "ppt/presentation.xml",
-                br#"<p:presentation><p:sldIdLst><p:sldId r:id="rId1"/><p:sldId r:id="rId2"/><p:sldId r:id="rId3"/></p:sldIdLst></p:presentation>"#,
+                br#"<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:sldIdLst><p:sldId r:id="rId1"/><p:sldId r:id="rId2"/><p:sldId r:id="rId3"/></p:sldIdLst></p:presentation>"#,
             ),
             (
                 "ppt/_rels/presentation.xml.rels",
-                br#"<Relationships><Relationship Id="rId1" Target="slides/slide1.xml"/><Relationship Id="rId2" Target="slides/slide2.xml"/><Relationship Id="rId3" Target="slides/slide3.xml"/></Relationships>"#,
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Target="slides/slide1.xml"/><Relationship Id="rId2" Target="slides/slide2.xml"/><Relationship Id="rId3" Target="slides/slide3.xml"/></Relationships>"#,
             ),
             (
                 "ppt/slides/slide1.xml",
-                br#"<p:sld show="0"><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>Hidden</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:sld>"#,
+                br#"<p:sld show="0" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram"><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>Hidden</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:sld>"#,
             ),
             (
                 "ppt/slides/slide2.xml",
-                br#"<p:sld showMasterSp="0"><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>Shown</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:sld>"#,
+                br#"<p:sld showMasterSp="0" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram"><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>Shown</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:sld>"#,
             ),
             (
                 "ppt/slides/slide3.xml",
-                br#"<p:sld show="0"><p:spTree/></p:sld>"#,
+                br#"<p:sld show="0" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram"><p:spTree/></p:sld>"#,
             ),
         ]);
         let dir = tempfile::tempdir().expect("tempdir");
@@ -2052,11 +2413,11 @@ mod tests {
 
     #[test]
     fn pptx_reports_the_slide_parts_it_cannot_read() {
-        let presentation: &'static [u8] = br#"<p:presentation><p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst></p:presentation>"#;
-        let presentation_rels: &'static [u8] = br#"<Relationships><Relationship Id="rId1" Target="slides/slide1.xml"/></Relationships>"#;
-        let slide: &'static [u8] = br"<p:sld><p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>Slide text</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>";
-        let notes_rels: &'static [u8] = br#"<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide" Target="../notesSlides/notesSlide1.xml"/></Relationships>"#;
-        let comments_rels: &'static [u8] = br#"<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments" Target="../comments/comment1.xml"/></Relationships>"#;
+        let presentation: &'static [u8] = br#"<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst></p:presentation>"#;
+        let presentation_rels: &'static [u8] = br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Target="slides/slide1.xml"/></Relationships>"#;
+        let slide: &'static [u8] = br#"<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram"><p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>Slide text</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>"#;
+        let notes_rels: &'static [u8] = br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide" Target="../notesSlides/notesSlide1.xml"/></Relationships>"#;
+        let comments_rels: &'static [u8] = br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments" Target="../comments/comment1.xml"/></Relationships>"#;
         // One slide, with its own relationships part and whatever parts the case says the package
         // holds beside it.
         let deck = |rels: &'static [u8], extra: &[(&'static str, &'static [u8])]| {
@@ -2071,10 +2432,10 @@ mod tests {
         };
         // A deck declaring three slides, the second of them never declared in
         // the presentation's relationships.
-        let three_slides: &'static [u8] = br#"<p:presentation><p:sldIdLst><p:sldId id="256" r:id="rId1"/><p:sldId id="257" r:id="rId2"/><p:sldId id="258" r:id="rId3"/></p:sldIdLst></p:presentation>"#;
-        let three_slides_rels: &'static [u8] = br#"<Relationships><Relationship Id="rId1" Target="slides/slide1.xml"/><Relationship Id="rId3" Target="slides/slide2.xml"/></Relationships>"#;
-        let first_slide: &'static [u8] = br"<p:sld><p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>First</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>";
-        let third_slide: &'static [u8] = br"<p:sld><p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>Third</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>";
+        let three_slides: &'static [u8] = br#"<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:sldIdLst><p:sldId id="256" r:id="rId1"/><p:sldId id="257" r:id="rId2"/><p:sldId id="258" r:id="rId3"/></p:sldIdLst></p:presentation>"#;
+        let three_slides_rels: &'static [u8] = br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Target="slides/slide1.xml"/><Relationship Id="rId3" Target="slides/slide2.xml"/></Relationships>"#;
+        let first_slide: &'static [u8] = br#"<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram"><p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>First</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>"#;
+        let third_slide: &'static [u8] = br#"<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram"><p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>Third</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>"#;
         let readable = "Slide 1:\n  Slide text";
         for (label, fixture, expected) in [
             (
@@ -2084,21 +2445,33 @@ mod tests {
             ),
             (
                 "a relationships part cut mid-tag",
-                deck(br#"<Relationships><Relationship Id="rId"#, &[]),
+                deck(br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId"#, &[]),
                 (
                     readable,
-                    ["slide 1 relationships could not be read"].as_slice(),
+                    [
+                        "the part ppt/slides/_rels/slide1.xml.rels is cut short, so what it states \
+                         after that point is not read",
+                    ]
+                    .as_slice(),
                 ),
             ),
             (
                 "a relationships part cut at an element boundary",
                 deck(
-                    br#"<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide" Target="../notesSlides/notesSlide1.xml"/>"#,
+                    br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide" Target="../notesSlides/notesSlide1.xml"/>"#,
                     &[],
                 ),
+                // The entry before the cut is the slide's, so the notes part it names is looked for
+                // and named as the part the package does not hold: the cut costs the list's tail, not
+                // the whole list.
                 (
                     readable,
-                    ["slide 1 relationships could not be read"].as_slice(),
+                    [
+                        "the part ppt/slides/_rels/slide1.xml.rels is cut short, so what it states \
+                         after that point is not read",
+                        "slide 1 notes could not be read",
+                    ]
+                    .as_slice(),
                 ),
             ),
             (
@@ -2142,16 +2515,56 @@ mod tests {
         }
     }
 
+    /// A notes part the slide declares is present but not readable XML: the notes are lost, and the
+    /// note names the part and the fault rather than reporting it as a part the package does not hold.
+    #[test]
+    fn pptx_names_a_malformed_notes_part() {
+        let bytes = zip_fixture(&[
+            (
+                "ppt/presentation.xml",
+                br#"<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst></p:presentation>"#,
+            ),
+            (
+                "ppt/_rels/presentation.xml.rels",
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Target="slides/slide1.xml"/></Relationships>"#,
+            ),
+            (
+                "ppt/slides/slide1.xml",
+                br#"<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram"><p:cSld><p:spTree/></p:cSld></p:sld>"#,
+            ),
+            (
+                "ppt/slides/_rels/slide1.xml.rels",
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide" Target="../notesSlides/notesSlide1.xml"/></Relationships>"#,
+            ),
+            // `p:cSld` is closed by `p:notes`, so the part is not well-formed XML.
+            (
+                "ppt/notesSlides/notesSlide1.xml",
+                br#"<p:notes xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:cSld></p:notes></p:cSld>"#,
+            ),
+        ]);
+        let dir = tempfile::tempdir().expect("tempdir");
+        let DocOutcome::Text { notes, .. } = convert_pptx(&bytes, dir.path()) else {
+            panic!("a deck with one malformed notes part is still read");
+        };
+        assert!(
+            notes
+                .iter()
+                .any(|note| note.contains("ppt/notesSlides/notesSlide1.xml")
+                    && note.contains("not readable XML")),
+            "no note names the notes part and its fault: {notes:?}"
+        );
+    }
+
     #[test]
     fn pptx_reads_comments_with_their_authors() {
         let legacy = zip_fixture(&[
             (
                 "ppt/presentation.xml",
-                br#"<p:presentation><p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst></p:presentation>"#,
+                br#"<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst></p:presentation>"#,
             ),
             (
                 "ppt/_rels/presentation.xml.rels",
-                br#"<Relationships><Relationship Id="rId1" Target="slides/slide1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/commentAuthors" Target="commentAuthors.xml"/></Relationships>"#,
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Target="slides/slide1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/commentAuthors" Target="commentAuthors.xml"/></Relationships>"#,
             ),
             (
                 "ppt/commentAuthors.xml",
@@ -2159,25 +2572,25 @@ mod tests {
             ),
             (
                 "ppt/slides/slide1.xml",
-                br"<p:sld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>Slide text</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:sld>",
+                br#"<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram"><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>Slide text</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:sld>"#,
             ),
             (
                 "ppt/slides/_rels/slide1.xml.rels",
-                br#"<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments" Target="../comments/comment1.xml"/></Relationships>"#,
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments" Target="../comments/comment1.xml"/></Relationships>"#,
             ),
             (
                 "ppt/comments/comment1.xml",
-                br#"<p:cmLst><p:cm authorId="0" idx="1" dt="2026-01-01T00:00:00"><p:pos x="1" y="2"/><p:text>needs a citation</p:text></p:cm><p:cm authorId="7" idx="2"><p:text>agreed</p:text></p:cm><p:cm authorId="1" idx="3"><p:text>  </p:text></p:cm><p:cm authorId="7" idx="4"><p:text/></p:cm></p:cmLst>"#,
+                br#"<p:cmLst xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cm authorId="0" idx="1" dt="2026-01-01T00:00:00"><p:pos x="1" y="2"/><p:text>needs a citation</p:text></p:cm><p:cm authorId="7" idx="2"><p:text>agreed</p:text></p:cm><p:cm authorId="1" idx="3"><p:text>  </p:text></p:cm><p:cm authorId="7" idx="4"><p:text/></p:cm></p:cmLst>"#,
             ),
         ]);
         let threaded = zip_fixture(&[
             (
                 "ppt/presentation.xml",
-                br#"<p:presentation><p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst></p:presentation>"#,
+                br#"<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst></p:presentation>"#,
             ),
             (
                 "ppt/_rels/presentation.xml.rels",
-                br#"<Relationships><Relationship Id="rId1" Target="slides/slide1.xml"/><Relationship Id="rId2" Type="http://schemas.microsoft.com/office/2018/10/relationships/authors" Target="authors.xml"/></Relationships>"#,
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Target="slides/slide1.xml"/><Relationship Id="rId2" Type="http://schemas.microsoft.com/office/2018/10/relationships/authors" Target="authors.xml"/></Relationships>"#,
             ),
             (
                 "ppt/authors.xml",
@@ -2185,15 +2598,15 @@ mod tests {
             ),
             (
                 "ppt/slides/slide1.xml",
-                br"<p:sld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>Slide text</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:sld>",
+                br#"<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram"><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>Slide text</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:sld>"#,
             ),
             (
                 "ppt/slides/_rels/slide1.xml.rels",
-                br#"<Relationships><Relationship Id="rId1" Type="http://schemas.microsoft.com/office/2018/10/relationships/comments" Target="../comments/modernComment_1.xml"/></Relationships>"#,
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.microsoft.com/office/2018/10/relationships/comments" Target="../comments/modernComment_1.xml"/></Relationships>"#,
             ),
             (
                 "ppt/comments/modernComment_1.xml",
-                br#"<p188:cmLst><p188:cm authorId="{5C4A1C0A-0000-0000-0000-000000000001}" idx="1"><p188:txBody><a:p><a:r><a:t>Needs</a:t></a:r><a:br/><a:r><a:t>a citation</a:t></a:r><a:fld id="1" type="slidenum"><a:t>7</a:t></a:fld></a:p><a:p><a:r><a:t>for the figure</a:t></a:r></a:p></p188:txBody><p188:replyLst><p188:reply authorId="{5C4A1C0A-0000-0000-0000-000000000002}"><p188:txBody><a:p><a:r><a:t>Agreed</a:t></a:r></a:p></p188:txBody></p188:reply></p188:replyLst></p188:cm></p188:cmLst>"#,
+                br#"<p188:cmLst xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p188:cm authorId="{5C4A1C0A-0000-0000-0000-000000000001}" idx="1"><p188:txBody><a:p><a:r><a:t>Needs</a:t></a:r><a:br/><a:r><a:t>a citation</a:t></a:r><a:fld id="1" type="slidenum"><a:t>7</a:t></a:fld></a:p><a:p><a:r><a:t>for the figure</a:t></a:r></a:p></p188:txBody><p188:replyLst><p188:reply authorId="{5C4A1C0A-0000-0000-0000-000000000002}"><p188:txBody><a:p><a:r><a:t>Agreed</a:t></a:r></a:p></p188:txBody></p188:reply></p188:replyLst></p188:cm></p188:cmLst>"#,
             ),
         ]);
         for (label, fixture, expected) in [
@@ -2230,32 +2643,32 @@ mod tests {
         zip_fixture(&[
             (
                 "ppt/presentation.xml",
-                br#"<p:presentation><p:sldIdLst><p:sldId r:id="rId1"/><p:sldId r:id="rId2"/><p:sldId r:id="rId3"/><p:sldId r:id="rId4"/></p:sldIdLst></p:presentation>"#,
+                br#"<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:sldIdLst><p:sldId r:id="rId1"/><p:sldId r:id="rId2"/><p:sldId r:id="rId3"/><p:sldId r:id="rId4"/></p:sldIdLst></p:presentation>"#,
             ),
             (
                 "ppt/_rels/presentation.xml.rels",
-                br#"<Relationships><Relationship Id="rId1" Target="slides/slide1.xml"/><Relationship Id="rId2" Target="slides/slide2.xml"/><Relationship Id="rId3" Target="slides/slide3.xml"/><Relationship Id="rId4" Target="slides/slide4.xml"/></Relationships>"#,
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Target="slides/slide1.xml"/><Relationship Id="rId2" Target="slides/slide2.xml"/><Relationship Id="rId3" Target="slides/slide3.xml"/><Relationship Id="rId4" Target="slides/slide4.xml"/></Relationships>"#,
             ),
             // An own `type="title"` marks the placeholder; a shape with no
             // `<p:ph>` (a heading written as a plain text box) is ordinary text.
             (
                 "ppt/slides/slide1.xml",
-                br#"<p:sld><p:spTree><p:sp><p:nvSpPr><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:r><a:t>Quarterly review</a:t></a:r></a:p></p:txBody></p:sp><p:sp><p:txBody><a:p><a:r><a:t>Heading as a text box</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:sld>"#,
+                br#"<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram"><p:spTree><p:sp><p:nvSpPr><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:r><a:t>Quarterly review</a:t></a:r></a:p></p:txBody></p:sp><p:sp><p:txBody><a:p><a:r><a:t>Heading as a text box</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:sld>"#,
             ),
             // `ctrTitle` is a title too.
             (
                 "ppt/slides/slide2.xml",
-                br#"<p:sld><p:spTree><p:sp><p:nvSpPr><p:nvPr><p:ph type="ctrTitle"/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:r><a:t>Centred title</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:sld>"#,
+                br#"<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram"><p:spTree><p:sp><p:nvSpPr><p:nvPr><p:ph type="ctrTitle"/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:r><a:t>Centred title</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:sld>"#,
             ),
             // An empty title placeholder adds no mark; the body still reads.
             (
                 "ppt/slides/slide3.xml",
-                br#"<p:sld><p:spTree><p:sp><p:nvSpPr><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr><p:txBody><a:p/></p:txBody></p:sp><p:sp><p:txBody><a:p><a:r><a:t>Only body</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:sld>"#,
+                br#"<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram"><p:spTree><p:sp><p:nvSpPr><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr><p:txBody><a:p/></p:txBody></p:sp><p:sp><p:txBody><a:p><a:r><a:t>Only body</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:sld>"#,
             ),
             // A slide that holds only its title must not read `(no text)`.
             (
                 "ppt/slides/slide4.xml",
-                br#"<p:sld><p:spTree><p:sp><p:nvSpPr><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:r><a:t>Title only</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:sld>"#,
+                br#"<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram"><p:spTree><p:sp><p:nvSpPr><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:r><a:t>Title only</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:sld>"#,
             ),
         ])
     }
@@ -2266,70 +2679,70 @@ mod tests {
         zip_fixture(&[
             (
                 "ppt/presentation.xml",
-                br#"<p:presentation><p:sldIdLst><p:sldId r:id="rId1"/><p:sldId r:id="rId2"/><p:sldId r:id="rId3"/><p:sldId r:id="rId4"/><p:sldId r:id="rId5"/></p:sldIdLst></p:presentation>"#,
+                br#"<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:sldIdLst><p:sldId r:id="rId1"/><p:sldId r:id="rId2"/><p:sldId r:id="rId3"/><p:sldId r:id="rId4"/><p:sldId r:id="rId5"/></p:sldIdLst></p:presentation>"#,
             ),
             (
                 "ppt/_rels/presentation.xml.rels",
-                br#"<Relationships><Relationship Id="rId1" Target="slides/slide1.xml"/><Relationship Id="rId2" Target="slides/slide2.xml"/><Relationship Id="rId3" Target="slides/slide3.xml"/><Relationship Id="rId4" Target="slides/slide4.xml"/><Relationship Id="rId5" Target="slides/slide5.xml"/></Relationships>"#,
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Target="slides/slide1.xml"/><Relationship Id="rId2" Target="slides/slide2.xml"/><Relationship Id="rId3" Target="slides/slide3.xml"/><Relationship Id="rId4" Target="slides/slide4.xml"/><Relationship Id="rId5" Target="slides/slide5.xml"/></Relationships>"#,
             ),
             (
                 "ppt/slides/slide1.xml",
-                br#"<p:sld><p:spTree><p:sp><p:nvSpPr><p:nvPr><p:ph idx="10"/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:r><a:t>Inherited title</a:t></a:r></a:p></p:txBody></p:sp><p:sp><p:nvSpPr><p:nvPr><p:ph idx="11"/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:r><a:t>Body</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:sld>"#,
+                br#"<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram"><p:spTree><p:sp><p:nvSpPr><p:nvPr><p:ph idx="10"/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:r><a:t>Inherited title</a:t></a:r></a:p></p:txBody></p:sp><p:sp><p:nvSpPr><p:nvPr><p:ph idx="11"/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:r><a:t>Body</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:sld>"#,
             ),
             // The same `idx` under a layout that declares its title elsewhere.
             (
                 "ppt/slides/slide2.xml",
-                br#"<p:sld><p:spTree><p:sp><p:nvSpPr><p:nvPr><p:ph idx="10"/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:r><a:t>Not a title here</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:sld>"#,
+                br#"<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram"><p:spTree><p:sp><p:nvSpPr><p:nvPr><p:ph idx="10"/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:r><a:t>Not a title here</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:sld>"#,
             ),
             // A second slide of the layout the first one uses.
             (
                 "ppt/slides/slide3.xml",
-                br#"<p:sld><p:spTree><p:sp><p:nvSpPr><p:nvPr><p:ph idx="10"/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:r><a:t>Shared layout title</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:sld>"#,
+                br#"<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram"><p:spTree><p:sp><p:nvSpPr><p:nvPr><p:ph idx="10"/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:r><a:t>Shared layout title</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:sld>"#,
             ),
             // A placeholder naming neither type nor `idx`: the schema defaults
             // it to the layout's `idx` 0, which that layout declares a title.
             (
                 "ppt/slides/slide4.xml",
-                br"<p:sld><p:spTree><p:sp><p:nvSpPr><p:nvPr><p:ph/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:r><a:t>Defaulted title</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:sld>",
+                br#"<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram"><p:spTree><p:sp><p:nvSpPr><p:nvPr><p:ph/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:r><a:t>Defaulted title</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:sld>"#,
             ),
             // ...but the same layout's `idx` 1 is its body, whatever the type
             // defaults to.
             (
                 "ppt/slides/slide5.xml",
-                br#"<p:sld><p:spTree><p:sp><p:nvSpPr><p:nvPr><p:ph type="obj" idx="1"/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:r><a:t>Defaulted body</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:sld>"#,
+                br#"<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram"><p:spTree><p:sp><p:nvSpPr><p:nvPr><p:ph type="obj" idx="1"/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:r><a:t>Defaulted body</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:sld>"#,
             ),
             (
                 "ppt/slides/_rels/slide1.xml.rels",
-                br#"<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/></Relationships>"#,
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/></Relationships>"#,
             ),
             (
                 "ppt/slides/_rels/slide2.xml.rels",
-                br#"<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout2.xml"/></Relationships>"#,
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout2.xml"/></Relationships>"#,
             ),
             (
                 "ppt/slides/_rels/slide3.xml.rels",
-                br#"<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/></Relationships>"#,
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/></Relationships>"#,
             ),
             (
                 "ppt/slides/_rels/slide4.xml.rels",
-                br#"<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout3.xml"/></Relationships>"#,
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout3.xml"/></Relationships>"#,
             ),
             (
                 "ppt/slides/_rels/slide5.xml.rels",
-                br#"<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout3.xml"/></Relationships>"#,
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout3.xml"/></Relationships>"#,
             ),
             (
                 "ppt/slideLayouts/slideLayout1.xml",
-                br#"<p:sldLayout><p:spTree><p:sp><p:nvSpPr><p:nvPr><p:ph type="title" idx="10"/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:r><a:t>LAYOUT TITLE</a:t></a:r></a:p></p:txBody></p:sp><p:sp><p:nvSpPr><p:nvPr><p:ph type="body" idx="11"/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:r><a:t>LAYOUT BODY</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:sldLayout>"#,
+                br#"<p:sldLayout xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:spTree><p:sp><p:nvSpPr><p:nvPr><p:ph type="title" idx="10"/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:r><a:t>LAYOUT TITLE</a:t></a:r></a:p></p:txBody></p:sp><p:sp><p:nvSpPr><p:nvPr><p:ph type="body" idx="11"/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:r><a:t>LAYOUT BODY</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:sldLayout>"#,
             ),
             (
                 "ppt/slideLayouts/slideLayout2.xml",
-                br#"<p:sldLayout><p:spTree><p:sp><p:nvSpPr><p:nvPr><p:ph type="title" idx="20"/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:r><a:t>OTHER LAYOUT TITLE</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:sldLayout>"#,
+                br#"<p:sldLayout xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:spTree><p:sp><p:nvSpPr><p:nvPr><p:ph type="title" idx="20"/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:r><a:t>OTHER LAYOUT TITLE</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:sldLayout>"#,
             ),
             // Its title carries no `idx`, which the schema defaults to 0.
             (
                 "ppt/slideLayouts/slideLayout3.xml",
-                br#"<p:sldLayout><p:spTree><p:sp><p:nvSpPr><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:r><a:t>DEFAULTED LAYOUT TITLE</a:t></a:r></a:p></p:txBody></p:sp><p:sp><p:nvSpPr><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:r><a:t>LAYOUT BODY</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:sldLayout>"#,
+                br#"<p:sldLayout xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:spTree><p:sp><p:nvSpPr><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:r><a:t>DEFAULTED LAYOUT TITLE</a:t></a:r></a:p></p:txBody></p:sp><p:sp><p:nvSpPr><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:r><a:t>LAYOUT BODY</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:sldLayout>"#,
             ),
         ])
     }
@@ -2466,7 +2879,7 @@ mod tests {
     #[test]
     fn pptx_prints_a_merged_cell_s_range_and_leaves_the_absorbed_cell_empty() {
         let table = concat!(
-            r#"<p:graphicFrame><a:graphic><a:graphicData><a:tbl>"#,
+            r#"<p:graphicFrame><a:graphic><a:graphicData><a:tbl xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">"#,
             r#"<a:tblGrid><a:gridCol/><a:gridCol/></a:tblGrid>"#,
             r#"<a:tr><a:tc gridSpan="2"><a:txBody><a:bodyPr/>"#,
             r#"<a:p><a:r><a:t>Merged</a:t></a:r></a:p></a:txBody></a:tc>"#,
@@ -2493,7 +2906,7 @@ mod tests {
     #[test]
     fn pptx_prints_a_slot_a_row_states_no_cell_for_as_an_empty_cell() {
         let table = concat!(
-            r#"<p:graphicFrame><a:graphic><a:graphicData><a:tbl>"#,
+            r#"<p:graphicFrame><a:graphic><a:graphicData><a:tbl xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">"#,
             r#"<a:tblGrid><a:gridCol/><a:gridCol/><a:gridCol/></a:tblGrid>"#,
             r#"<a:tr><a:tc><a:txBody><a:bodyPr/><a:p><a:r><a:t>A1</a:t></a:r></a:p></a:txBody></a:tc>"#,
             r#"<a:tc><a:txBody><a:bodyPr/><a:p><a:r><a:t>B1</a:t></a:r></a:p></a:txBody></a:tc></a:tr>"#,
@@ -2516,7 +2929,7 @@ mod tests {
     #[test]
     fn pptx_joins_a_cell_s_paragraphs_on_its_one_line() {
         let table = concat!(
-            r#"<p:graphicFrame><a:graphic><a:graphicData><a:tbl>"#,
+            r#"<p:graphicFrame><a:graphic><a:graphicData><a:tbl xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">"#,
             r#"<a:tblGrid><a:gridCol/></a:tblGrid>"#,
             r#"<a:tr><a:tc><a:txBody><a:bodyPr/>"#,
             r#"<a:p><a:r><a:t>one</a:t></a:r></a:p>"#,
@@ -2538,7 +2951,7 @@ mod tests {
     #[test]
     fn pptx_table_spans_slice_each_cell_s_text_body() {
         let xml = concat!(
-            r#"<p:sld><p:cSld><p:spTree><p:graphicFrame><a:graphic><a:graphicData><a:tbl>"#,
+            r#"<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram"><p:cSld><p:spTree><p:graphicFrame><a:graphic><a:graphicData><a:tbl xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">"#,
             r#"<a:tblGrid><a:gridCol/><a:gridCol/></a:tblGrid>"#,
             r#"<a:tr><a:tc><a:txBody><a:bodyPr/><a:p><a:r><a:t>A1</a:t></a:r></a:p></a:txBody></a:tc>"#,
             r#"<a:tc><a:txBody><a:bodyPr/><a:p><a:r><a:t>B1</a:t></a:r></a:p></a:txBody></a:tc></a:tr>"#,
@@ -2582,9 +2995,15 @@ mod tests {
 
     /// A deck whose one master offers `layouts` in order and whose `slides` each name one of them
     /// (0-based; `None` for a slide with no layout relationship) and draw `shapes`.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one deck's parts are built in one place, so a test states only what differs"
+    )]
     fn deck_with_layouts(layouts: &[Option<&str>], slides: &[(Option<usize>, &str)]) -> Vec<u8> {
         let mut entries: Vec<(String, Vec<u8>)> = Vec::new();
-        let mut presentation = String::from("<p:presentation>");
+        let mut presentation = String::from(
+            r#"<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+        );
         if !layouts.is_empty() {
             presentation.push_str(
                 r#"<p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rIdMaster"/></p:sldMasterIdLst>"#,
@@ -2602,7 +3021,9 @@ mod tests {
         presentation.push_str("</p:sldIdLst></p:presentation>");
         entries.push(("ppt/presentation.xml".to_owned(), presentation.into_bytes()));
 
-        let mut rels = String::from("<Relationships>");
+        let mut rels = String::from(
+            "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">",
+        );
         if !layouts.is_empty() {
             rels.push_str(
                 r#"<Relationship Id="rIdMaster" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster" Target="slideMasters/slideMaster1.xml"/>"#,
@@ -2622,8 +3043,12 @@ mod tests {
         ));
 
         if !layouts.is_empty() {
-            let mut master = String::from("<p:sldMaster><p:sldLayoutIdLst>");
-            let mut master_rels = String::from("<Relationships>");
+            let mut master = String::from(
+                "<p:sldMaster xmlns:p=\"http://schemas.openxmlformats.org/presentationml/2006/main\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><p:sldLayoutIdLst>",
+            );
+            let mut master_rels = String::from(
+                "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">",
+            );
             for (index, _) in layouts.iter().enumerate() {
                 let id = index + 1;
                 write!(
@@ -2654,7 +3079,9 @@ mod tests {
                     || "<p:cSld><p:spTree/></p:cSld>".to_owned(),
                     |name| format!(r#"<p:cSld name="{name}"><p:spTree/></p:cSld>"#),
                 );
-                let layout = format!("<p:sldLayout>{c_sld}</p:sldLayout>");
+                let layout = format!(
+                    "<p:sldLayout xmlns:p=\"http://schemas.openxmlformats.org/presentationml/2006/main\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">{c_sld}</p:sldLayout>"
+                );
                 entries.push((
                     format!("ppt/slideLayouts/slideLayout{id}.xml"),
                     layout.into_bytes(),
@@ -2664,12 +3091,14 @@ mod tests {
 
         for (index, (layout, shapes)) in slides.iter().enumerate() {
             let number = index + 1;
-            let slide = format!(r"<p:sld><p:cSld><p:spTree>{shapes}</p:spTree></p:cSld></p:sld>");
+            let slide = format!(
+                r#"<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram"><p:cSld><p:spTree>{shapes}</p:spTree></p:cSld></p:sld>"#
+            );
             entries.push((format!("ppt/slides/slide{number}.xml"), slide.into_bytes()));
             if let Some(layout) = layout {
                 let target = layout + 1;
                 let rels = format!(
-                    r#"<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout{target}.xml"/></Relationships>"#
+                    r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout{target}.xml"/></Relationships>"#
                 );
                 entries.push((
                     format!("ppt/slides/_rels/slide{number}.xml.rels"),
@@ -2707,7 +3136,7 @@ mod tests {
             rows.push_str("</a:tr>");
         }
         format!(
-            r"<p:graphicFrame><a:graphic><a:graphicData><a:tbl><a:tblGrid><a:gridCol/><a:gridCol/></a:tblGrid>{rows}</a:tbl></a:graphicData></a:graphic></p:graphicFrame>"
+            r#"<p:graphicFrame><a:graphic><a:graphicData><a:tbl xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:tblGrid><a:gridCol/><a:gridCol/></a:tblGrid>{rows}</a:tbl></a:graphicData></a:graphic></p:graphicFrame>"#
         )
     }
 
@@ -2716,74 +3145,74 @@ mod tests {
         let points = zip_fixture(&[
             (
                 "ppt/presentation.xml",
-                br#"<p:presentation><p:sldIdLst><p:sldId r:id="rId1"/><p:sldId r:id="rId2"/></p:sldIdLst></p:presentation>"#,
+                br#"<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:sldIdLst><p:sldId r:id="rId1"/><p:sldId r:id="rId2"/></p:sldIdLst></p:presentation>"#,
             ),
             (
                 "ppt/_rels/presentation.xml.rels",
-                br#"<Relationships><Relationship Id="rId1" Target="slides/slide1.xml"/><Relationship Id="rId2" Target="slides/slide2.xml"/></Relationships>"#,
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Target="slides/slide1.xml"/><Relationship Id="rId2" Target="slides/slide2.xml"/></Relationships>"#,
             ),
             (
                 "ppt/slides/slide1.xml",
-                br#"<p:sld><p:spTree><p:graphicFrame><a:graphic><a:graphicData><dgm:relIds r:dm="rId1"/></a:graphicData></a:graphic></p:graphicFrame></p:spTree></p:sld>"#,
+                br#"<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram"><p:spTree><p:graphicFrame><a:graphic><a:graphicData><dgm:relIds r:dm="rId1"/></a:graphicData></a:graphic></p:graphicFrame></p:spTree></p:sld>"#,
             ),
             (
                 "ppt/slides/_rels/slide1.xml.rels",
-                br#"<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/diagramData" Target="../diagrams/data1.xml"/></Relationships>"#,
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/diagramData" Target="../diagrams/data1.xml"/></Relationships>"#,
             ),
             (
                 "ppt/diagrams/data1.xml",
-                br#"<dgm:dataModel><dgm:ptLst><dgm:pt type="node"><dgm:prSet phldrT="[Text]"/><dgm:t><a:p><a:r><a:t>North</a:t></a:r></a:p><a:p><a:fld id="1" type="slidenum"><a:t>7</a:t></a:fld></a:p></dgm:t></dgm:pt><dgm:pt type="node"><dgm:prSet phldr="1" phldrT="[Text]"/><dgm:t><a:p><a:r><a:t>Placeholder</a:t></a:r></a:p></dgm:t></dgm:pt><dgm:pt type="asst"><dgm:t><a:p><a:r><a:t>Assistant</a:t></a:r></a:p></dgm:t></dgm:pt><dgm:pt><dgm:t><a:p><a:r><a:t>South</a:t></a:r></a:p></dgm:t></dgm:pt></dgm:ptLst></dgm:dataModel>"#,
+                br#"<dgm:dataModel xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><dgm:ptLst><dgm:pt type="node"><dgm:prSet phldrT="[Text]"/><dgm:t><a:p><a:r><a:t>North</a:t></a:r></a:p><a:p><a:fld id="1" type="slidenum"><a:t>7</a:t></a:fld></a:p></dgm:t></dgm:pt><dgm:pt type="node"><dgm:prSet phldr="1" phldrT="[Text]"/><dgm:t><a:p><a:r><a:t>Placeholder</a:t></a:r></a:p></dgm:t></dgm:pt><dgm:pt type="asst"><dgm:t><a:p><a:r><a:t>Assistant</a:t></a:r></a:p></dgm:t></dgm:pt><dgm:pt><dgm:t><a:p><a:r><a:t>South</a:t></a:r></a:p></dgm:t></dgm:pt></dgm:ptLst></dgm:dataModel>"#,
             ),
             // A slide whose only diagram is read but shows no text still holds
             // its diagram: it must not read as a slide with no text at all.
             (
                 "ppt/slides/slide2.xml",
-                br#"<p:sld><p:spTree><p:graphicFrame><a:graphic><a:graphicData><dgm:relIds r:dm="rId1"/></a:graphicData></a:graphic></p:graphicFrame></p:spTree></p:sld>"#,
+                br#"<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram"><p:spTree><p:graphicFrame><a:graphic><a:graphicData><dgm:relIds r:dm="rId1"/></a:graphicData></a:graphic></p:graphicFrame></p:spTree></p:sld>"#,
             ),
             (
                 "ppt/slides/_rels/slide2.xml.rels",
-                br#"<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/diagramData" Target="../diagrams/data2.xml"/></Relationships>"#,
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/diagramData" Target="../diagrams/data2.xml"/></Relationships>"#,
             ),
             (
                 "ppt/diagrams/data2.xml",
-                br#"<dgm:dataModel><dgm:ptLst><dgm:pt type="doc"><dgm:prSet phldr="1"/><dgm:t><a:p><a:r><a:t>Hint</a:t></a:r></a:p></dgm:t></dgm:pt></dgm:ptLst></dgm:dataModel>"#,
+                br#"<dgm:dataModel xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><dgm:ptLst><dgm:pt type="doc"><dgm:prSet phldr="1"/><dgm:t><a:p><a:r><a:t>Hint</a:t></a:r></a:p></dgm:t></dgm:pt></dgm:ptLst></dgm:dataModel>"#,
             ),
         ]);
         let once_per_slide = zip_fixture(&[
             (
                 "ppt/presentation.xml",
-                br#"<p:presentation><p:sldIdLst><p:sldId r:id="rId1"/><p:sldId r:id="rId2"/></p:sldIdLst></p:presentation>"#,
+                br#"<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:sldIdLst><p:sldId r:id="rId1"/><p:sldId r:id="rId2"/></p:sldIdLst></p:presentation>"#,
             ),
             (
                 "ppt/_rels/presentation.xml.rels",
-                br#"<Relationships><Relationship Id="rId1" Target="slides/slide1.xml"/><Relationship Id="rId2" Target="slides/slide2.xml"/></Relationships>"#,
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Target="slides/slide1.xml"/><Relationship Id="rId2" Target="slides/slide2.xml"/></Relationships>"#,
             ),
             // `rId1` twice, in shapes either side of `rId2`: two sections, not
             // three, and in shape order.
             (
                 "ppt/slides/slide1.xml",
-                br#"<p:sld><p:spTree><p:graphicFrame><a:graphic><a:graphicData><dgm:relIds r:dm="rId1"/></a:graphicData></a:graphic></p:graphicFrame><p:graphicFrame><a:graphic><a:graphicData><dgm:relIds r:dm="rId2"/></a:graphicData></a:graphic></p:graphicFrame><p:graphicFrame><a:graphic><a:graphicData><dgm:relIds r:dm="rId1"/></a:graphicData></a:graphic></p:graphicFrame></p:spTree></p:sld>"#,
+                br#"<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram"><p:spTree><p:graphicFrame><a:graphic><a:graphicData><dgm:relIds r:dm="rId1"/></a:graphicData></a:graphic></p:graphicFrame><p:graphicFrame><a:graphic><a:graphicData><dgm:relIds r:dm="rId2"/></a:graphicData></a:graphic></p:graphicFrame><p:graphicFrame><a:graphic><a:graphicData><dgm:relIds r:dm="rId1"/></a:graphicData></a:graphic></p:graphicFrame></p:spTree></p:sld>"#,
             ),
             // The same data part reads again on its own slide.
             (
                 "ppt/slides/slide2.xml",
-                br#"<p:sld><p:spTree><p:graphicFrame><a:graphic><a:graphicData><dgm:relIds r:dm="rId1"/></a:graphicData></a:graphic></p:graphicFrame></p:spTree></p:sld>"#,
+                br#"<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram"><p:spTree><p:graphicFrame><a:graphic><a:graphicData><dgm:relIds r:dm="rId1"/></a:graphicData></a:graphic></p:graphicFrame></p:spTree></p:sld>"#,
             ),
             (
                 "ppt/slides/_rels/slide1.xml.rels",
-                br#"<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/diagramData" Target="../diagrams/data1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/diagramData" Target="../diagrams/data2.xml"/></Relationships>"#,
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/diagramData" Target="../diagrams/data1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/diagramData" Target="../diagrams/data2.xml"/></Relationships>"#,
             ),
             (
                 "ppt/slides/_rels/slide2.xml.rels",
-                br#"<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/diagramData" Target="../diagrams/data1.xml"/></Relationships>"#,
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/diagramData" Target="../diagrams/data1.xml"/></Relationships>"#,
             ),
             (
                 "ppt/diagrams/data1.xml",
-                br#"<dgm:dataModel><dgm:ptLst><dgm:pt type="node"><dgm:t><a:p><a:r><a:t>North</a:t></a:r></a:p></dgm:t></dgm:pt><dgm:pt type="node"><dgm:t><a:p><a:r><a:t>South</a:t></a:r></a:p></dgm:t></dgm:pt></dgm:ptLst></dgm:dataModel>"#,
+                br#"<dgm:dataModel xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><dgm:ptLst><dgm:pt type="node"><dgm:t><a:p><a:r><a:t>North</a:t></a:r></a:p></dgm:t></dgm:pt><dgm:pt type="node"><dgm:t><a:p><a:r><a:t>South</a:t></a:r></a:p></dgm:t></dgm:pt></dgm:ptLst></dgm:dataModel>"#,
             ),
             (
                 "ppt/diagrams/data2.xml",
-                br#"<dgm:dataModel><dgm:ptLst><dgm:pt type="node"><dgm:t><a:p><a:r><a:t>Alpha</a:t></a:r></a:p></dgm:t></dgm:pt></dgm:ptLst></dgm:dataModel>"#,
+                br#"<dgm:dataModel xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><dgm:ptLst><dgm:pt type="node"><dgm:t><a:p><a:r><a:t>Alpha</a:t></a:r></a:p></dgm:t></dgm:pt></dgm:ptLst></dgm:dataModel>"#,
             ),
         ]);
         for (label, fixture, expected) in [
@@ -2813,59 +3242,59 @@ mod tests {
         let bytes = zip_fixture(&[
             (
                 "ppt/presentation.xml",
-                br#"<p:presentation><p:sldIdLst><p:sldId r:id="rId1"/><p:sldId r:id="rId2"/><p:sldId r:id="rId3"/><p:sldId r:id="rId4"/><p:sldId r:id="rId5"/><p:sldId r:id="rId6"/></p:sldIdLst></p:presentation>"#,
+                br#"<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:sldIdLst><p:sldId r:id="rId1"/><p:sldId r:id="rId2"/><p:sldId r:id="rId3"/><p:sldId r:id="rId4"/><p:sldId r:id="rId5"/><p:sldId r:id="rId6"/></p:sldIdLst></p:presentation>"#,
             ),
             (
                 "ppt/_rels/presentation.xml.rels",
-                br#"<Relationships><Relationship Id="rId1" Target="slides/slide1.xml"/><Relationship Id="rId2" Target="slides/slide2.xml"/><Relationship Id="rId3" Target="slides/slide3.xml"/><Relationship Id="rId4" Target="slides/slide4.xml"/><Relationship Id="rId5" Target="slides/slide5.xml"/><Relationship Id="rId6" Target="slides/slide6.xml"/></Relationships>"#,
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Target="slides/slide1.xml"/><Relationship Id="rId2" Target="slides/slide2.xml"/><Relationship Id="rId3" Target="slides/slide3.xml"/><Relationship Id="rId4" Target="slides/slide4.xml"/><Relationship Id="rId5" Target="slides/slide5.xml"/><Relationship Id="rId6" Target="slides/slide6.xml"/></Relationships>"#,
             ),
             // The data part the relationship names is not in the package.
             (
                 "ppt/slides/slide1.xml",
-                br#"<p:sld><p:spTree><p:graphicFrame><a:graphic><a:graphicData><dgm:relIds r:dm="rId1"/></a:graphicData></a:graphic></p:graphicFrame></p:spTree></p:sld>"#,
+                br#"<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram"><p:spTree><p:graphicFrame><a:graphic><a:graphicData><dgm:relIds r:dm="rId1"/></a:graphicData></a:graphic></p:graphicFrame></p:spTree></p:sld>"#,
             ),
             (
                 "ppt/slides/_rels/slide1.xml.rels",
-                br#"<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/diagramData" Target="../diagrams/data1.xml"/></Relationships>"#,
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/diagramData" Target="../diagrams/data1.xml"/></Relationships>"#,
             ),
             // No relationship resolves the id at all.
             (
                 "ppt/slides/slide2.xml",
-                br#"<p:sld><p:spTree><p:graphicFrame><a:graphic><a:graphicData><dgm:relIds r:dm="rId1"/></a:graphicData></a:graphic></p:graphicFrame></p:spTree></p:sld>"#,
+                br#"<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram"><p:spTree><p:graphicFrame><a:graphic><a:graphicData><dgm:relIds r:dm="rId1"/></a:graphicData></a:graphic></p:graphicFrame></p:spTree></p:sld>"#,
             ),
             // The data model is there but the package cut it short: the text
             // after the cut is not passed off as everything it held.
             (
                 "ppt/slides/slide3.xml",
-                br#"<p:sld><p:spTree><p:graphicFrame><a:graphic><a:graphicData><dgm:relIds r:dm="rId1"/></a:graphicData></a:graphic></p:graphicFrame></p:spTree></p:sld>"#,
+                br#"<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram"><p:spTree><p:graphicFrame><a:graphic><a:graphicData><dgm:relIds r:dm="rId1"/></a:graphicData></a:graphic></p:graphicFrame></p:spTree></p:sld>"#,
             ),
             (
                 "ppt/slides/_rels/slide3.xml.rels",
-                br#"<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/diagramData" Target="../diagrams/data3.xml"/></Relationships>"#,
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/diagramData" Target="../diagrams/data3.xml"/></Relationships>"#,
             ),
             (
                 "ppt/diagrams/data3.xml",
-                br#"<dgm:dataModel><dgm:ptLst><dgm:pt type="node"><dgm:t><a:p><a:r><a:t>Cut off</a:t>"#,
+                br#"<dgm:dataModel xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><dgm:ptLst><dgm:pt type="node"><dgm:t><a:p><a:r><a:t>Cut off</a:t>"#,
             ),
             // A part that parses as XML but is no diagram data model (an error
             // page a producer left in its place) is named as lost too.
             (
                 "ppt/slides/slide4.xml",
-                br#"<p:sld><p:spTree><p:graphicFrame><a:graphic><a:graphicData><dgm:relIds r:dm="rId1"/></a:graphicData></a:graphic></p:graphicFrame></p:spTree></p:sld>"#,
+                br#"<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram"><p:spTree><p:graphicFrame><a:graphic><a:graphicData><dgm:relIds r:dm="rId1"/></a:graphicData></a:graphic></p:graphicFrame></p:spTree></p:sld>"#,
             ),
             (
                 "ppt/slides/_rels/slide4.xml.rels",
-                br#"<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/diagramData" Target="../diagrams/data4.xml"/></Relationships>"#,
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/diagramData" Target="../diagrams/data4.xml"/></Relationships>"#,
             ),
             ("ppt/diagrams/data4.xml", br"<html>404 Not Found</html>"),
             // No diagram at all.
             (
                 "ppt/slides/slide5.xml",
-                br"<p:sld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>Plain</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:sld>",
+                br#"<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram"><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>Plain</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:sld>"#,
             ),
             (
                 "ppt/slides/slide6.xml",
-                br#"<p:sld><p:spTree><p:graphicFrame><a:graphic><a:graphicData><dgm:relIds r:lo="rId1"/></a:graphicData></a:graphic></p:graphicFrame></p:spTree></p:sld>"#,
+                br#"<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram"><p:spTree><p:graphicFrame><a:graphic><a:graphicData><dgm:relIds r:lo="rId1"/></a:graphicData></a:graphic></p:graphicFrame></p:spTree></p:sld>"#,
             ),
         ]);
         let dir = tempfile::tempdir().expect("tempdir");
@@ -2888,61 +3317,61 @@ mod tests {
         let bytes = zip_fixture(&[
             (
                 "ppt/presentation.xml",
-                br#"<p:presentation><p:sldIdLst><p:sldId r:id="rId1"/><p:sldId r:id="rId2"/><p:sldId r:id="rId3"/><p:sldId r:id="rId4"/></p:sldIdLst></p:presentation>"#,
+                br#"<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:sldIdLst><p:sldId r:id="rId1"/><p:sldId r:id="rId2"/><p:sldId r:id="rId3"/><p:sldId r:id="rId4"/></p:sldIdLst></p:presentation>"#,
             ),
             (
                 "ppt/_rels/presentation.xml.rels",
-                br#"<Relationships><Relationship Id="rId1" Target="slides/slide1.xml"/><Relationship Id="rId2" Target="slides/slide2.xml"/><Relationship Id="rId3" Target="slides/slide3.xml"/><Relationship Id="rId4" Target="slides/slide4.xml"/></Relationships>"#,
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Target="slides/slide1.xml"/><Relationship Id="rId2" Target="slides/slide2.xml"/><Relationship Id="rId3" Target="slides/slide3.xml"/><Relationship Id="rId4" Target="slides/slide4.xml"/></Relationships>"#,
             ),
             (
                 "ppt/slides/slide1.xml",
-                br#"<p:sld><p:spTree><p:graphicFrame><a:graphic><a:graphicData><dgm:relIds r:dm="rId1"/></a:graphicData></a:graphic></p:graphicFrame><p:graphicFrame><a:graphic><a:graphicData><dgm:relIds r:dm="rId2"/></a:graphicData></a:graphic></p:graphicFrame></p:spTree></p:sld>"#,
+                br#"<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram"><p:spTree><p:graphicFrame><a:graphic><a:graphicData><dgm:relIds r:dm="rId1"/></a:graphicData></a:graphic></p:graphicFrame><p:graphicFrame><a:graphic><a:graphicData><dgm:relIds r:dm="rId2"/></a:graphicData></a:graphic></p:graphicFrame></p:spTree></p:sld>"#,
             ),
             (
                 "ppt/slides/_rels/slide1.xml.rels",
-                br#"<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/diagramData" Target="../diagrams/data1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/diagramData" Target="../diagrams/data2.xml"/></Relationships>"#,
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/diagramData" Target="../diagrams/data1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/diagramData" Target="../diagrams/data2.xml"/></Relationships>"#,
             ),
             // A placeholder point is skipped and a hint alone is not: the same
             // rule the reading marks its diagram text by.
             (
                 "ppt/diagrams/data1.xml",
-                br#"<dgm:dataModel><dgm:ptLst><dgm:pt><dgm:t><a:p><a:r><a:t>North</a:t></a:r></a:p><a:p><a:r><a:t>Second line</a:t></a:r></a:p></dgm:t></dgm:pt><dgm:pt><dgm:prSet phldr="1"/><dgm:t><a:p><a:r><a:t>Placeholder</a:t></a:r></a:p></dgm:t></dgm:pt><dgm:pt><dgm:prSet phldrT="[Text]"/><dgm:t><a:p><a:r><a:t>Hinted</a:t></a:r></a:p></dgm:t></dgm:pt></dgm:ptLst></dgm:dataModel>"#,
+                br#"<dgm:dataModel xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><dgm:ptLst><dgm:pt><dgm:t><a:p><a:r><a:t>North</a:t></a:r></a:p><a:p><a:r><a:t>Second line</a:t></a:r></a:p></dgm:t></dgm:pt><dgm:pt><dgm:prSet phldr="1"/><dgm:t><a:p><a:r><a:t>Placeholder</a:t></a:r></a:p></dgm:t></dgm:pt><dgm:pt><dgm:prSet phldrT="[Text]"/><dgm:t><a:p><a:r><a:t>Hinted</a:t></a:r></a:p></dgm:t></dgm:pt></dgm:ptLst></dgm:dataModel>"#,
             ),
             (
                 "ppt/diagrams/data2.xml",
-                br"<dgm:dataModel><dgm:ptLst><dgm:pt><dgm:t><a:p><a:r><a:t>South</a:t></a:r></a:p></dgm:t></dgm:pt></dgm:ptLst></dgm:dataModel>",
+                br#"<dgm:dataModel xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><dgm:ptLst><dgm:pt><dgm:t><a:p><a:r><a:t>South</a:t></a:r></a:p></dgm:t></dgm:pt></dgm:ptLst></dgm:dataModel>"#,
             ),
             // A diagram the package cut short: its text is lost, so the slide is
             // absent rather than holding text a refusal could quote.
             (
                 "ppt/slides/slide2.xml",
-                br#"<p:sld><p:spTree><p:graphicFrame><a:graphic><a:graphicData><dgm:relIds r:dm="rId1"/></a:graphicData></a:graphic></p:graphicFrame></p:spTree></p:sld>"#,
+                br#"<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram"><p:spTree><p:graphicFrame><a:graphic><a:graphicData><dgm:relIds r:dm="rId1"/></a:graphicData></a:graphic></p:graphicFrame></p:spTree></p:sld>"#,
             ),
             (
                 "ppt/slides/_rels/slide2.xml.rels",
-                br#"<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/diagramData" Target="../diagrams/data3.xml"/></Relationships>"#,
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/diagramData" Target="../diagrams/data3.xml"/></Relationships>"#,
             ),
             (
                 "ppt/diagrams/data3.xml",
-                br"<dgm:dataModel><dgm:ptLst><dgm:pt><dgm:t><a:p><a:r><a:t>Cut off</a:t>",
+                br#"<dgm:dataModel xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><dgm:ptLst><dgm:pt><dgm:t><a:p><a:r><a:t>Cut off</a:t>"#,
             ),
             // A slide with no diagram at all, and one whose diagram is only
             // placeholders, both contribute nothing.
             (
                 "ppt/slides/slide3.xml",
-                br"<p:sld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>Plain</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:sld>",
+                br#"<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram"><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>Plain</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:sld>"#,
             ),
             (
                 "ppt/slides/slide4.xml",
-                br#"<p:sld><p:spTree><p:graphicFrame><a:graphic><a:graphicData><dgm:relIds r:dm="rId1"/></a:graphicData></a:graphic></p:graphicFrame></p:spTree></p:sld>"#,
+                br#"<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram"><p:spTree><p:graphicFrame><a:graphic><a:graphicData><dgm:relIds r:dm="rId1"/></a:graphicData></a:graphic></p:graphicFrame></p:spTree></p:sld>"#,
             ),
             (
                 "ppt/slides/_rels/slide4.xml.rels",
-                br#"<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/diagramData" Target="../diagrams/data4.xml"/></Relationships>"#,
+                br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/diagramData" Target="../diagrams/data4.xml"/></Relationships>"#,
             ),
             (
                 "ppt/diagrams/data4.xml",
-                br#"<dgm:dataModel><dgm:ptLst><dgm:pt><dgm:prSet phldr="1"/><dgm:t><a:p><a:r><a:t>Placeholder</a:t></a:r></a:p></dgm:t></dgm:pt></dgm:ptLst></dgm:dataModel>"#,
+                br#"<dgm:dataModel xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><dgm:ptLst><dgm:pt><dgm:prSet phldr="1"/><dgm:t><a:p><a:r><a:t>Placeholder</a:t></a:r></a:p></dgm:t></dgm:pt></dgm:ptLst></dgm:dataModel>"#,
             ),
         ]);
         let text = pptx_diagram_text(&bytes);
@@ -2981,14 +3410,14 @@ mod tests {
     /// prints nothing this reader renders.
     #[test]
     fn a_deck_reads_the_fallback_of_a_choice_it_cannot_render() {
-        let unrendered = br#"<p:sld><p:cSld><p:spTree><p:sp><p:txBody><a:p><mc:AlternateContent><mc:Choice Requires="a14"><a14:ink/></mc:Choice><mc:Fallback><a:r><a:t>drawn by an older reader</a:t></a:r></mc:Fallback></mc:AlternateContent></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>"#;
+        let unrendered = br#"<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram"><p:cSld><p:spTree><p:sp><p:txBody><a:p><mc:AlternateContent><mc:Choice Requires="a14"><a14:ink/></mc:Choice><mc:Fallback><a:r><a:t>drawn by an older reader</a:t></a:r></mc:Fallback></mc:AlternateContent></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>"#;
         let text = slide_text(unrendered, |_, _| false).expect("a slide");
         assert!(
             text.lines.iter().any(|line| line.contains("older reader")),
             "the fallback is read: {:?}",
             text.lines
         );
-        let rendered = br#"<p:sld><p:cSld><p:spTree><p:sp><p:txBody><a:p><mc:AlternateContent><mc:Choice Requires="a14"><a:r><a:t>newer markup</a:t></a:r></mc:Choice><mc:Fallback><a:r><a:t>older markup</a:t></a:r></mc:Fallback></mc:AlternateContent></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>"#;
+        let rendered = br#"<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram"><p:cSld><p:spTree><p:sp><p:txBody><a:p><mc:AlternateContent><mc:Choice Requires="a14"><a:r><a:t>newer markup</a:t></a:r></mc:Choice><mc:Fallback><a:r><a:t>older markup</a:t></a:r></mc:Fallback></mc:AlternateContent></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>"#;
         let text = slide_text(rendered, |_, _| false).expect("a slide");
         assert!(
             text.lines.iter().any(|line| line.contains("newer markup")),
@@ -3002,7 +3431,7 @@ mod tests {
         );
         // A fallback with no choice before it in its block is the only branch there is: a page that
         // draws it is a page the reading delivers, however abnormal the markup.
-        let alone = br"<p:sld><p:cSld><p:spTree><p:sp><p:txBody><a:p><mc:AlternateContent><mc:Fallback><a:r><a:t>no choice at all</a:t></a:r></mc:Fallback></mc:AlternateContent></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>";
+        let alone = br#"<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram"><p:cSld><p:spTree><p:sp><p:txBody><a:p><mc:AlternateContent><mc:Fallback><a:r><a:t>no choice at all</a:t></a:r></mc:Fallback></mc:AlternateContent></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>"#;
         let text = slide_text(alone, |_, _| false).expect("a slide");
         assert!(
             text.lines.iter().any(|line| line.contains("no choice")),

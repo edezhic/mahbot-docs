@@ -25,13 +25,23 @@ use crate::support::{part_directory, rels_part_for};
 use crate::vocabulary::vocabulary;
 
 /// The relationship namespace, the base of every relationship type and the picture relationship
-/// a drawing part reaches its media through.
-pub(super) const REL_NS: &str =
-    "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+/// a drawing part reaches its media through: the vocabulary's own spelling of it, so the table is
+/// the one home of the URI.
+pub(super) fn rel_ns() -> &'static str {
+    vocabulary().namespaces.uri("r", 0)
+}
 pub(super) const IMAGE_REL_TYPE: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image";
 
-pub(super) const DRAWING_NS: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
+/// The DrawingML namespace a drawing part's shape is written in, from the vocabulary.
+pub(super) fn drawing_ns() -> &'static str {
+    vocabulary().namespaces.uri("a", 0)
+}
+
+/// The package-relationships namespace every `.rels` part is written in, from the vocabulary.
+pub(super) fn package_rel_ns() -> &'static str {
+    vocabulary().namespaces.uri("package-relationships", 0)
+}
 
 /// The close of a `.rels` part, in the shared spelling rule so a part spelled `</Relationships >`
 /// is not read as one that never closes.
@@ -255,7 +265,8 @@ pub(super) fn add_relationship(
         editor.add(
             &rels,
             format!(
-                "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">{element}</Relationships>"
+                "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Relationships xmlns=\"{}\">{element}</Relationships>",
+                package_rel_ns()
             ),
         )?;
         return Ok(id);
@@ -393,7 +404,7 @@ pub(super) fn with_namespace(xml_text: &str, root: &str, prefix: &str, uri: &str
 
 /// The part's root declaring the relationships prefix.
 pub(super) fn with_relationship_namespace(xml_text: &str, root: &str) -> String {
-    with_namespace(xml_text, root, "r", REL_NS)
+    with_namespace(xml_text, root, "r", rel_ns())
 }
 
 /// Whether `path` names a file this tool can embed, and the kind and content type it becomes.

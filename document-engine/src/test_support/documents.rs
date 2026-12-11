@@ -128,6 +128,61 @@ pub const CUT_WORKBOOK_XLSX: Document = Document {
     build: build::xlsx_cut_workbook,
 };
 
+/// A workbook whose own relationship list is cut inside its last tag, after the entry that names its
+/// one sheet.
+pub const CUT_RELATIONSHIPS_XLSX: Document = Document {
+    name: "cut-relationships.xlsx",
+    build: build::xlsx_cut_relationships,
+};
+
+/// A deck whose own relationship list is cut inside its last tag, after the entry that names its one
+/// master.
+pub const PPTX_CUT_RELATIONSHIPS: Document = Document {
+    name: "cut-relationships.pptx",
+    build: build::pptx_cut_relationships,
+};
+
+/// A deck whose own relationship list is cut inside its root start tag, before `<Relationships>`
+/// opens: the list states no entry, so the conventionally numbered slide parts are the order both
+/// halves deliver.
+pub const PPTX_CUT_RELS_ROOT: Document = Document {
+    name: "cut-rels-root.pptx",
+    build: build::pptx_cut_rels_root,
+};
+
+/// A deck whose first slide is cut before its own end.
+pub const PPTX_CUT_SLIDE: Document = Document {
+    name: "cut-slide.pptx",
+    build: build::pptx_cut_slide,
+};
+
+/// A workbook whose first sheet is cut before its own end.
+pub const XLSX_CUT_SHEET: Document = Document {
+    name: "cut-sheet.xlsx",
+    build: build::xlsx_cut_sheet,
+};
+
+/// A workbook whose first sheet part is cut inside its root start tag, before `<worksheet>` opens:
+/// the part states no cell, and both halves name the cut with the part.
+pub const XLSX_CUT_SHEET_ROOT: Document = Document {
+    name: "cut-sheet-root.xlsx",
+    build: build::xlsx_cut_sheet_root,
+};
+
+/// A workbook whose workbook part is cut inside its root start tag, before `<workbook>` opens: the
+/// part names no sheet, so both halves decline the file whole.
+pub const XLSX_CUT_WORKBOOK_ROOT: Document = Document {
+    name: "cut-workbook-root.xlsx",
+    build: build::xlsx_cut_workbook_root,
+};
+
+/// A Word document whose body is cut inside its root start tag, before `<w:document>` opens: the
+/// body states nothing, so it has no page.
+pub const DOCX_CUT_BODY_ROOT: Document = Document {
+    name: "cut-body-root.docx",
+    build: build::docx_cut_body_root,
+};
+
 /// A workbook that declares no sheet.
 pub const NO_SHEETS_XLSX: Document = Document {
     name: "no-sheets.xlsx",
@@ -306,6 +361,19 @@ pub const DOCX_BREAKS: Document = Document {
 pub const DOCX_BROKEN: Document = Document {
     name: "broken.docx",
     build: build::docx_broken,
+};
+
+/// The Word input whose run holds `<w:rPr>` opened and never closed, the shape a call that formats
+/// text refuses.
+pub const DOCX_RUN_PROPERTIES_BROKEN: Document = Document {
+    name: "run-properties-broken.docx",
+    build: build::docx_run_properties_unclosed,
+};
+
+/// A Word document whose body is well-formed but whose numbering part is opened and never closed.
+pub const DOCX_NUMBERING_BROKEN: Document = Document {
+    name: "numbering-broken.docx",
+    build: build::docx_numbering_root_unclosed,
 };
 
 /// The Word input for the refusals a document without a body earns, which name the block the
@@ -1948,7 +2016,7 @@ pub fn document(name: &str) -> Option<Document> {
         .find(|document| document.name == name)
 }
 
-// ── the renderer's own documents, whose readings are deliberately not recorded ───────────────
+// ── the renderer's and the reading's own documents, whose readings are not recorded ───────────────
 
 /// A Word document whose paragraph is justified: the renderer draws it left-aligned and says so.
 pub const DOCX_JUSTIFIED: Document = Document {
@@ -1960,6 +2028,138 @@ pub const DOCX_JUSTIFIED: Document = Document {
 pub const DOCX_GIANT_FONT: Document = Document {
     name: "giant-font.docx",
     build: build::docx_giant_font,
+};
+
+/// The document the prefix fixtures state, written with the conventional prefixes: the twin every
+/// re-prefixed, default-namespace and strict fixture is compared with.
+pub const DOCX_PREFIX_CONVENTIONAL: Document = Document {
+    name: "prefix-conventional.docx",
+    build: build::docx_prefix_conventional,
+};
+
+/// The same document with every prefix renamed.
+pub const DOCX_PREFIX_RENAMED: Document = Document {
+    name: "prefix-renamed.docx",
+    build: build::docx_prefix_renamed,
+};
+
+/// The same document spelled with the default namespace.
+pub const DOCX_PREFIX_DEFAULT: Document = Document {
+    name: "prefix-default.docx",
+    build: build::docx_prefix_default,
+};
+
+/// The same document in the strict spelling.
+pub const DOCX_PREFIX_STRICT: Document = Document {
+    name: "prefix-strict.docx",
+    build: build::docx_prefix_strict,
+};
+
+/// The conventional document with an element from a namespace the engine does not know.
+pub const DOCX_FOREIGN_NAMESPACE: Document = Document {
+    name: "foreign-namespace.docx",
+    build: build::docx_foreign_namespace,
+};
+
+/// The conventional deck with a foreign-namespaced paragraph and run beside its first slide's text.
+pub const PPTX_FOREIGN_NAMESPACE: Document = Document {
+    name: "foreign-namespace.pptx",
+    build: build::pptx_foreign_namespace,
+};
+
+/// The conventional deck with every prefix renamed: the same namespaces, spelled with prefixes no
+/// producer writes.
+pub const PPTX_PREFIX_RENAMED: Document = Document {
+    name: "prefix-renamed.pptx",
+    build: build::pptx_prefix_renamed,
+};
+
+/// The conventional workbook with every prefix renamed: the same namespaces, spelled with prefixes
+/// no producer writes.
+pub const XLSX_PREFIX_RENAMED: Document = Document {
+    name: "prefix-renamed.xlsx",
+    build: build::xlsx_prefix_renamed,
+};
+
+/// The conventional workbook with a foreign-namespaced cell and value beside its first sheet's cells.
+pub const XLSX_FOREIGN_NAMESPACE: Document = Document {
+    name: "foreign-namespace.xlsx",
+    build: build::xlsx_foreign_namespace,
+};
+
+/// A Word package whose body part declares no namespace at all: nothing in it is a name the engine
+/// recognises, so it reads as a document holding no words rather than as an unreadable file.
+pub const DOCX_NO_NAMESPACE: Document = Document {
+    name: "no-namespace.docx",
+    build: build::docx_no_namespace,
+};
+
+/// A Word package holding a proper paragraph beside one in no namespace and one under a prefix the
+/// part never binds: unrecognised content does not corrupt the content the walk recognises.
+pub const DOCX_NO_NAMESPACE_PARAGRAPH: Document = Document {
+    name: "no-namespace-paragraph.docx",
+    build: build::docx_no_namespace_paragraph,
+};
+
+/// A package whose body part is not well-formed XML.
+pub const DOCX_MALFORMED_PART: Document = Document {
+    name: "malformed-part.docx",
+    build: build::docx_malformed_part,
+};
+
+/// A package whose body part is well-formed as far as it goes and then stops.
+pub const DOCX_BODY_UNCLOSED: Document = Document {
+    name: "body-unclosed.docx",
+    build: build::docx_body_unclosed,
+};
+
+/// A package whose body part declares a namespace it cannot decode.
+pub const DOCX_UNDECODABLE_DECLARATION: Document = Document {
+    name: "undecodable-declaration.docx",
+    build: build::docx_undeclared_entity_in_declaration,
+};
+
+/// A deck whose one slide part is present but not well-formed XML.
+pub const PPTX_MALFORMED_SLIDE: Document = Document {
+    name: "malformed-slide.pptx",
+    build: build::pptx_malformed_slide,
+};
+
+/// A workbook whose one worksheet part is present but not well-formed XML.
+pub const XLSX_MALFORMED_SHEET: Document = Document {
+    name: "malformed-sheet.xlsx",
+    build: build::xlsx_malformed_sheet,
+};
+
+/// A workbook whose worksheet spells spreadsheetml with another prefix and caches a stale value for
+/// its formula cell.
+pub const XLSX_PREFIXED_FORMULA: Document = Document {
+    name: "prefixed-formula.xlsx",
+    build: build::xlsx_prefixed_formula,
+};
+
+/// A workbook whose shared-string table is present but not well-formed XML.
+pub const XLSX_MALFORMED_SHARED_STRINGS: Document = Document {
+    name: "malformed-shared-strings.xlsx",
+    build: build::xlsx_malformed_shared_strings,
+};
+
+/// A workbook whose shared-string table is cut inside a tag.
+pub const XLSX_CUT_SHARED_STRINGS: Document = Document {
+    name: "cut-shared-strings.xlsx",
+    build: build::xlsx_cut_shared_strings,
+};
+
+/// A workbook whose styles part is cut inside its last tag.
+pub const XLSX_CUT_STYLES: Document = Document {
+    name: "cut-styles.xlsx",
+    build: build::xlsx_cut_styles,
+};
+
+/// A workbook whose own part is present but not well-formed XML.
+pub const XLSX_MALFORMED_WORKBOOK: Document = Document {
+    name: "malformed-workbook.xlsx",
+    build: build::xlsx_malformed_workbook,
 };
 
 /// A Word document stating more tabs than one paragraph may hold.
@@ -2208,9 +2408,10 @@ pub const DOCX_LINE_FACE: Document = Document {
     build: build::docx_line_face,
 };
 
-/// The documents the renderer's own tests render and no recorded reading names: the shapes a render
-/// reports — a loss, a header or footer kind the section references none for, a note about the page's
-/// own size — that no reading corpus document carries. They are kept out of the reader's list so the
+/// The documents the renderer's and the reading's own tests exercise and no recorded reading names:
+/// the shapes a render reports — a loss, a header or footer kind the section references none for, a
+/// note about the page's own size — that no reading corpus document carries, and the ones a reading
+/// test states without adding a corpus document. They are kept out of the reader's list so the
 /// recorded readings and the gate's baseline stay as recorded.
 #[must_use]
 pub fn render_documents() -> Vec<Document> {
@@ -2258,6 +2459,34 @@ pub fn render_documents() -> Vec<Document> {
         MANY_SHEETS_XLSX,
         HEADER_KINDS_DOCX,
         LINKED_VIDEO_DOCX,
+        DOCX_PREFIX_CONVENTIONAL,
+        DOCX_PREFIX_RENAMED,
+        DOCX_PREFIX_DEFAULT,
+        DOCX_PREFIX_STRICT,
+        DOCX_FOREIGN_NAMESPACE,
+        PPTX_FOREIGN_NAMESPACE,
+        XLSX_FOREIGN_NAMESPACE,
+        PPTX_PREFIX_RENAMED,
+        XLSX_PREFIX_RENAMED,
+        DOCX_MALFORMED_PART,
+        DOCX_BODY_UNCLOSED,
+        DOCX_UNDECODABLE_DECLARATION,
+        PPTX_MALFORMED_SLIDE,
+        XLSX_MALFORMED_SHEET,
+        XLSX_MALFORMED_WORKBOOK,
+        DOCX_NO_NAMESPACE,
+        DOCX_NO_NAMESPACE_PARAGRAPH,
+        XLSX_MALFORMED_SHARED_STRINGS,
+        XLSX_CUT_SHARED_STRINGS,
+        XLSX_CUT_STYLES,
+        XLSX_PREFIXED_FORMULA,
+        PPTX_CUT_RELATIONSHIPS,
+        PPTX_CUT_RELS_ROOT,
+        PPTX_CUT_SLIDE,
+        XLSX_CUT_SHEET,
+        XLSX_CUT_SHEET_ROOT,
+        XLSX_CUT_WORKBOOK_ROOT,
+        DOCX_CUT_BODY_ROOT,
     ]
 }
 
@@ -2306,6 +2535,10 @@ pub fn reader_documents() -> Vec<Document> {
         COMMENTS_XLSX,
         CUT_STRINGS_XLSX,
         CUT_WORKBOOK_XLSX,
+        CUT_RELATIONSHIPS_XLSX,
+        PPTX_CUT_RELATIONSHIPS,
+        PPTX_CUT_SLIDE,
+        XLSX_CUT_SHEET,
         NO_SHEETS_XLSX,
         BROKEN_PARTS_XLSX,
         COLUMN_DEFINITIONS_XLSX,
@@ -2441,6 +2674,8 @@ pub fn writer_documents() -> Vec<Document> {
         DOCX_BODYLESS,
         DOCX_BREAKS,
         DOCX_BROKEN,
+        DOCX_RUN_PROPERTIES_BROKEN,
+        DOCX_NUMBERING_BROKEN,
         DOCX_COLUMNS,
         DOCX_EDIT,
         DOCX_MACRO,

@@ -298,16 +298,12 @@ pub(super) struct Written {
 
 /// `xml` with `edit`'s formatting applied to the runs a matched fragment covers, together with the
 /// parts of the paragraph the edit reached.
-///
-/// # Errors
-///
-/// A run whose `<w:rPr>` is opened and never closed cannot be read.
 pub(super) fn format_runs(
     xml_text: &str,
     runs: &[text::Run],
     run_indices: &[usize],
     edit: &RunFormat,
-) -> Result<Written, Failure> {
+) -> Written {
     static OPEN_RUN: LazyLock<Arc<Regex>> = LazyLock::new(|| xml::pattern(xml::open_tag("w:r")));
     let mut pieces: Vec<RunPiece> = Vec::new();
     let mut ordered = run_indices.to_vec();
@@ -325,11 +321,6 @@ pub(super) fn format_runs(
         } else {
             None
         };
-        if own.is_none() && xml::opened_not_closed(run_xml, "w:rPr") {
-            return Err(Failure::usage(
-                vocabulary().marks.get("edit_docx_run_unclosed").to_string(),
-            ));
-        }
         let rewritten = own.map_or_else(
             || format!("{open}{next}{}", &run_xml[open.len()..]),
             |(start, end)| format!("{}{next}{}", &run_xml[..start], &run_xml[end..]),
@@ -350,45 +341,28 @@ pub(super) fn format_runs(
         out = format!("{}{piece}{}", &out[..start], &out[end..]);
         spans.extend(reached);
     }
-    Ok(Written { xml: out, spans })
+    Written { xml: out, spans }
 }
 
 // ── a paragraph's own properties ─────────────────────────────────────────────────────────────
 
 /// The `<w:pPr>` span of a paragraph's own, or `None` when it has none.
-///
-/// # Errors
-///
-/// The paragraph holds `<w:pPr>` opened and never closed, so its properties cannot be read.
-pub(super) fn paragraph_properties_span(
-    paragraph_xml: &str,
-) -> Result<Option<(usize, usize)>, Failure> {
+pub(super) fn paragraph_properties_span(paragraph_xml: &str) -> Option<(usize, usize)> {
     static OPEN: LazyLock<Arc<Regex>> = LazyLock::new(|| xml::pattern(xml::open_tag("w:p")));
-    let Some(open) = OPEN.find(paragraph_xml) else {
-        return Ok(None);
-    };
+    let open = OPEN.find(paragraph_xml)?;
     let rest = &paragraph_xml[open.end()..];
     let lead = rest.len() - rest.trim_start().len();
     if !PARAGRAPH_PROPERTIES_TAG.is_match(rest.trim_start()) {
-        return Ok(None);
+        return None;
     }
     let at = open.end().saturating_add(lead);
-    match xml::element_span(paragraph_xml, at, "w:pPr") {
-        Some(span) => Ok(Some(span)),
-        None => Err(Failure::usage(
-            vocabulary().marks.get("edit_docx_ppr_unclosed").to_string(),
-        )),
-    }
+    xml::element_span(paragraph_xml, at, "w:pPr")
 }
 
 /// A paragraph's own `<w:pPr>`, or `None` when it has none.
-///
-/// # Errors
-///
-/// The paragraph holds `<w:pPr>` opened and never closed.
-pub(super) fn paragraph_properties(paragraph_xml: &str) -> Result<Option<String>, Failure> {
-    Ok(paragraph_properties_span(paragraph_xml)?
-        .map(|(start, end)| paragraph_xml[start..end].to_string()))
+pub(super) fn paragraph_properties(paragraph_xml: &str) -> Option<String> {
+    paragraph_properties_span(paragraph_xml)
+        .map(|(start, end)| paragraph_xml[start..end].to_string())
 }
 
 /// The excerpt of a fragment that states what it holds NOW: everything before the `<w:pPrChange>` a
@@ -407,16 +381,10 @@ pub(super) fn live_properties(xml_text: &str) -> &str {
 }
 
 /// The `<w:pStyle>` id a paragraph's own `<w:pPr>` names, or `None` when it names no style.
-///
-/// # Errors
-///
-/// The paragraph holds `<w:pPr>` opened and never closed.
-pub(super) fn paragraph_style_id(paragraph_xml: &str) -> Result<Option<String>, Failure> {
-    let Some(own) = paragraph_properties(paragraph_xml)? else {
-        return Ok(None);
-    };
-    Ok(xml::first_element(live_properties(&own), "w:pStyle")
-        .and_then(|found| xml::attribute_value(&found.text, "w:val").map(str::to_string)))
+pub(super) fn paragraph_style_id(paragraph_xml: &str) -> Option<String> {
+    let own = paragraph_properties(paragraph_xml)?;
+    xml::first_element(live_properties(&own), "w:pStyle")
+        .and_then(|found| xml::attribute_value(&found.text, "w:val").map(str::to_string))
 }
 
 /// Where a paragraph's `<w:pPr>` body stops being properties a call may rewrite: the paragraph
@@ -782,18 +750,14 @@ fn cancelled_numbering(num_pr: &str) -> String {
 
 /// The paragraph XML with `props` written into its own `<w:pPr>`, and the parts of the region the
 /// call rewrote in the ORIGINAL paragraph.
-///
-/// # Errors
-///
-/// The paragraph holds `<w:pPr>` opened and never closed.
 fn formatted_paragraph(
     paragraph_xml: &str,
     props: &ParagraphProps,
     style_id: Option<&str>,
     list: &ListWrite,
     dialect: Dialect,
-) -> Result<Written, Failure> {
-    let own = paragraph_properties_span(paragraph_xml)?;
+) -> Written {
+    let own = paragraph_properties_span(paragraph_xml);
     let element = own.map_or_else(String::new, |(start, end)| {
         paragraph_xml[start..end].to_string()
     });
@@ -829,10 +793,10 @@ fn formatted_paragraph(
     let mutable = tail_at.map_or(before_revision, |at| &before_revision[..at]);
     let written = apply_paragraph_properties(mutable, props, style_id, list, dialect);
     if written == mutable {
-        return Ok(Written {
+        return Written {
             xml: paragraph_xml.to_string(),
             spans: Vec::new(),
-        });
+        };
     }
     let body = format!(
         "{written}{}{revision_tail}",
@@ -844,14 +808,14 @@ fn formatted_paragraph(
         let at = OPEN_PARAGRAPH
             .find(paragraph_xml)
             .map_or(0, |found| found.end());
-        return Ok(Written {
+        return Written {
             xml: format!(
                 "{}<w:pPr>{body}</w:pPr>{}",
                 &paragraph_xml[..at],
                 &paragraph_xml[at..]
             ),
             spans: Vec::new(),
-        });
+        };
     };
     let head = if self_closing {
         format!("{}>", &open[..open.len().saturating_sub(2)])
@@ -882,14 +846,14 @@ fn formatted_paragraph(
             })
         })
         .collect();
-    Ok(Written {
+    Written {
         xml: format!(
             "{}{head}{body}{close_text}{}",
             &paragraph_xml[..own_start],
             &paragraph_xml[own_end..]
         ),
         spans: marks::written_parts(own_start, at.saturating_add(mutable.len()), &kept),
-    })
+    }
 }
 
 /// `xml` with `find`'s paragraph properties applied to every paragraph whose own addressed text
@@ -927,7 +891,7 @@ pub(super) fn format_paragraph(
         {
             num_id = Some(numbering::list_num_id(editor, kind, *level, dialect)?);
         }
-        let style_changed = props.style.is_some() && style_id != paragraph_style_id(element)?;
+        let style_changed = props.style.is_some() && style_id != paragraph_style_id(element);
         let level_changed = style_changed || props.list.is_some();
         if listed && level_changed && super::contents::toc_listed(element) {
             return Err(super::contents::refuse_listed_heading(find));
@@ -953,16 +917,12 @@ pub(super) fn format_paragraph(
             numbered: false,
         };
         if props.list == Some(ListProp::Off) {
-            let own = numbering_state(
-                paragraph_properties(element)?
-                    .as_deref()
-                    .unwrap_or_default(),
-            );
+            let own = numbering_state(paragraph_properties(element).as_deref().unwrap_or_default());
             list.numbered = if let Some(state) = own {
                 state == NumberingState::Numbered
             } else {
                 // The chain of styles the paragraph renders with, read once per call.
-                let resolved = style_id.clone().or(paragraph_style_id(element)?);
+                let resolved = style_id.clone().or(paragraph_style_id(element));
                 if style_numbering.is_none() {
                     let part = document_part(editor, "/styles", DOCX_STYLES)?
                         .unwrap_or_else(|| DOCX_STYLES.to_string());
@@ -977,7 +937,7 @@ pub(super) fn format_paragraph(
                     .is_some_and(|numbering| numbering.numbered(resolved.as_deref()))
             };
         }
-        let written = formatted_paragraph(element, &props, style_id.as_deref(), &list, dialect)?;
+        let written = formatted_paragraph(element, &props, style_id.as_deref(), &list, dialect);
         marks::note_unnamed(element, &written.spans, &mut |message, loss| {
             editor.note(message, loss);
         });

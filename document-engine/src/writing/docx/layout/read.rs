@@ -404,7 +404,9 @@ impl Node {
 }
 
 /// Read a part into its element tree. Comments and declarations are skipped; a text node is kept on
-/// the element it stands in.
+/// the element it stands in. The tree is bounded by the vocabulary's nesting bound, the same one the
+/// document walk and the page view apply: a node is far larger than the tag that states it, so a part
+/// of nested elements cannot allocate its way past what the package bound already allowed.
 fn tree(bytes: &[u8]) -> Result<Node, Failure> {
     let mut reader = Reader::from_reader(bytes);
     reader.config_mut().trim_text(false);
@@ -413,19 +415,29 @@ fn tree(bytes: &[u8]) -> Result<Node, Failure> {
         name: String::new(),
         ..Node::default()
     }];
+    let mut scopes = crate::names::Scopes::new();
+    let max = crate::vocabulary::vocabulary().limits.xml_element_depth_max;
     loop {
         match reader.read_event_into(&mut buffer) {
             Ok(Event::Start(start)) => {
-                stack.push(element(start.name().as_ref(), start.attributes().flatten()));
+                if stack.len() >= max || scopes.open(&start).is_err() {
+                    return Err(Failure::engine());
+                }
+                stack.push(element(&scopes, &start));
             }
             Ok(Event::Empty(start)) => {
-                let node = element(start.name().as_ref(), start.attributes().flatten());
+                if stack.len() >= max || scopes.open(&start).is_err() {
+                    return Err(Failure::engine());
+                }
+                let node = element(&scopes, &start);
+                scopes.close();
                 if let Some(parent) = stack.last_mut() {
                     parent.children.push(node);
                 }
             }
             Ok(Event::End(_)) => {
                 if stack.len() > 1 {
+                    scopes.close();
                     let node = stack.pop().expect("a node to close");
                     if let Some(parent) = stack.last_mut() {
                         parent.children.push(node);
@@ -453,22 +465,33 @@ fn tree(bytes: &[u8]) -> Result<Node, Failure> {
     Ok(root.children.pop().unwrap_or(root))
 }
 
-/// One element, from its start tag: its qualified name and its attributes.
-fn element<'a>(
-    name: &[u8],
-    attributes: impl Iterator<Item = quick_xml::events::attributes::Attribute<'a>>,
-) -> Node {
+/// One element, from its start tag: its name and its attributes in the vocabulary's conventional
+/// spelling, resolved through the part's own declarations so the prefix it happens to use does not
+/// decide which element this is. The renderer's own tree reader builds its nodes the same way in
+/// `render::xml`; the two node types are separate, so the short walk is stated once beside each
+/// rather than shared.
+fn element(scopes: &crate::names::Scopes, start: &quick_xml::events::BytesStart<'_>) -> Node {
     let mut node = Node {
-        name: String::from_utf8_lossy(name).to_string(),
+        name: scopes.element(start.name().as_ref()),
         ..Node::default()
     };
-    for attribute in attributes {
+    for attribute in start.attributes().with_checks(false).flatten() {
+        let key = attribute.key.as_ref();
+        if crate::names::is_declaration(key) {
+            continue;
+        }
         node.attributes.push((
-            String::from_utf8_lossy(attribute.key.as_ref()).to_string(),
+            scopes.attribute(key),
             String::from_utf8_lossy(&attribute.value).to_string(),
         ));
     }
     node
+}
+
+/// The value of the first attribute of `names` the element states, for the two spellings a strict
+/// part may use where a transitional one states another.
+pub(crate) fn attribute_any<'a, G: Geometry>(node: &'a G, names: &[&str]) -> Option<&'a str> {
+    names.iter().find_map(|name| node.attribute(name))
 }
 
 /// A length in twips as points: the unit a part states its lengths in, and the unit the page record
@@ -514,7 +537,7 @@ fn read_numbering(bytes: &[u8]) -> Result<HashMap<String, Level>, Failure> {
                 .child("w:pPr")
                 .and_then(|properties| properties.child("w:ind"));
             read.indent_left = indent
-                .and_then(|indent| twips(indent.attribute("w:left")))
+                .and_then(|indent| twips(attribute_any(indent, &crate::names::EDGE_START)))
                 .unwrap_or(0.0);
             // The level's hanging indent is what its marker hangs from, and it is stated by
             // the numbering part rather than restated here.
@@ -766,8 +789,8 @@ fn apply_run(font: &mut Font, read: &RunStyle) {
 fn read_paragraph_style(properties: &Node) -> ParagraphStyle {
     let mut read = ParagraphStyle::default();
     if let Some(indent) = properties.child("w:ind") {
-        read.indent_left = twips(indent.attribute("w:left"));
-        read.indent_right = twips(indent.attribute("w:right"));
+        read.indent_left = twips(attribute_any(indent, &crate::names::EDGE_START));
+        read.indent_right = twips(attribute_any(indent, &crate::names::EDGE_END));
         read.first_line = twips(indent.attribute("w:firstLine"));
         read.hanging = twips(indent.attribute("w:hanging"));
     }
@@ -872,9 +895,11 @@ pub(crate) fn page_of<N: Geometry>(section: Option<&N>, defaults: Page) -> (Page
         }
         if let Some(margins) = section.child("w:pgMar") {
             page.top = twips(margins.attribute("w:top")).unwrap_or(page.top);
-            page.right = twips(margins.attribute("w:right")).unwrap_or(page.right);
+            page.right =
+                twips(attribute_any(margins, &crate::names::EDGE_END)).unwrap_or(page.right);
             page.bottom = twips(margins.attribute("w:bottom")).unwrap_or(page.bottom);
-            page.left = twips(margins.attribute("w:left")).unwrap_or(page.left);
+            page.left =
+                twips(attribute_any(margins, &crate::names::EDGE_START)).unwrap_or(page.left);
             page.header = twips(margins.attribute("w:header")).unwrap_or(page.header);
             page.footer = twips(margins.attribute("w:footer")).unwrap_or(page.footer);
         }
@@ -1284,25 +1309,27 @@ fn read_table(
         margin_top: margin(own.top, styles.table_margins.top),
         margin_bottom: margin(own.bottom, styles.table_margins.bottom),
         width,
-        border_left: border(&["w:start", "w:left"])?,
-        border_right: border(&["w:end", "w:right"])?,
+        border_left: border(&crate::names::EDGE_START)?,
+        border_right: border(&crate::names::EDGE_END)?,
         border_top: border(&["w:top"])?,
         border_inside: border(&["w:insideH"])?,
         border_bottom: border(&["w:bottom"])?,
     })
 }
 
-/// A `w:tblCellMar` element's sides, each `None` where the element states none.
+/// A `w:tblCellMar` element's sides, each `None` where the element states none. A strict part
+/// spells the leading and trailing edges `w:start`/`w:end` where a transitional one says
+/// `w:left`/`w:right`, so both spellings are tried.
 fn cell_margins(node: Option<&Node>) -> CellMargins {
-    let side = |name: &str| {
-        node.and_then(|margins| margins.child(name))
+    let side = |names: &[&str]| {
+        node.and_then(|margins| names.iter().find_map(|name| margins.child(name)))
             .and_then(|side| twips(side.attribute("w:w")))
     };
     CellMargins {
-        left: side("w:left"),
-        right: side("w:right"),
-        top: side("w:top"),
-        bottom: side("w:bottom"),
+        left: side(&crate::names::EDGE_START),
+        right: side(&crate::names::EDGE_END),
+        top: side(&["w:top"]),
+        bottom: side(&["w:bottom"]),
     }
 }
 
@@ -1334,22 +1361,36 @@ fn border_room(border: &Node) -> Option<f64> {
 mod tests {
     use super::*;
 
-    /// The three parts a test document is read from, as the writer's own package holds them.
+    /// The declarations every test part states, so each part is namespace-well-formed and a name is
+    /// read by the namespace it is in rather than by the prefix the fixture happens to spell.
+    const NS: &str = concat!(
+        r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" "#,
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" "#,
+        r#"xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" "#,
+        r#"xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math""#,
+    );
+
+    /// The three parts a test document is read from, as the writer's own package holds them, each
+    /// root given [`NS`] when it states no declaration of its own.
     fn parts(document: &str, numbering: &str, settings: &str) -> Vec<(String, Vec<u8>)> {
-        vec![
-            (
-                "word/document.xml".to_string(),
-                document.as_bytes().to_vec(),
-            ),
-            (
-                "word/numbering.xml".to_string(),
-                numbering.as_bytes().to_vec(),
-            ),
-            (
-                "word/settings.xml".to_string(),
-                settings.as_bytes().to_vec(),
-            ),
+        [
+            ("word/document.xml", document),
+            ("word/numbering.xml", numbering),
+            ("word/settings.xml", settings),
         ]
+        .into_iter()
+        .map(|(name, xml)| (name.to_string(), declared(xml)))
+        .collect()
+    }
+
+    /// `xml` with [`NS`] inserted into its root tag when the tag states no `xmlns`.
+    fn declared(xml: &str) -> Vec<u8> {
+        match xml.find('>') {
+            Some(at) if !xml[..at].contains("xmlns") => {
+                format!("{} {NS}{}", &xml[..at], &xml[at..]).into_bytes()
+            }
+            _ => xml.as_bytes().to_vec(),
+        }
     }
 
     /// The numbering part of one level in `format`, whose text is `text`.

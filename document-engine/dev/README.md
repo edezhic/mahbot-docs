@@ -1,7 +1,7 @@
 # The gate
 
 The instrument that judges the document engine against **what was recorded last time**. It runs a
-corpus generated in code — 910 writer cases and 118 readings — through the engine's own writer and
+corpus generated in code — 910 writer cases and 122 readings — through the engine's own writer and
 reader, compares each transcript with `dev/baseline/baseline.json` by a declared canonical model per
 format, and checks each case's declared effect.
 
@@ -92,7 +92,7 @@ reported as not compared, with a stated reason, on a machine whose faces differ.
 a gate.
 
 The harness needs no external runtime: it drives the crate's own writer and reader, and the
-product's reader sources compiled in. A pass — 910 cases and 118 readings — is bounded by the run
+product's reader sources compiled in. A pass — 910 cases and 122 readings — is bounded by the run
 budget below, a backstop rather than a target; a crate run makes two passes, the engine's own and the
 product-reader replay's, each with its own budget. The suite walks the whole corpus with the crate's
 engine twice — the gate test's run, which the tests that read its report share, and the determinism
@@ -336,7 +336,9 @@ change in a source is read, not missed.
 
 What it cannot see, and why:
 
-- the comparison runs one way: every mark the product's reader prints must be in the vocabulary. A mark
+- the comparison runs one way: every mark the product's reader prints must be in the vocabulary,
+  except the sentences `contract::exempt_notes` names — a loss the engine states
+  another way, so the note the product reader prints is deliberately not carried. A mark
   the vocabulary adds with no producer in the product (an engine reason) is not compared. The fixed note
   sentences are the one closed class checked both ways, because a note the vocabulary adds alone
   would be prose the engine never prints;
@@ -787,7 +789,7 @@ loss stays named instead of being recorded away.
 The policy applies to the product-reader replay alone. The crate's own reading against the record and
 the no-op control compare with no declarations at all: a control that can be forgiven forgives
 nothing. `dev/declared.rs` holds the shape the file must have, the matching rule and the replay; the
-readings that agree with the product stay byte-identical, and thirty-five do not. Each declaration states
+readings that agree with the product stay byte-identical, and forty-one do not. Each declaration states
 its document and the fields it lies in in `dev/baseline/declared-readings.json`; a reason several
 documents share is stated once under `reasons` and named by a declaration's `reason_key`, so a
 correction is one edit rather than one per document. This list names what each one is:
@@ -810,10 +812,13 @@ correction is one edit rather than one per document. This list names what each o
   with the engine's own face set where the product reader draws them with its library's resolver.
   Each names `["reading"]["images"]` alone, so the text, notes and report those readings state stay
   compared;
-- `basic.pptx`, `template.pptx`, `many-pictures.pptx`, `diagram-media.pptx`, `broken-deck.pptx` and
-  `layout-deck.pptx` — decks whose reading states the deck's layouts and each slide's own layout,
-  which the product reader never prints, so a caller can name the layout it wants instead of learning
-  the names from a failed call. Each names `["reading"]["text"]` alone;
+- `basic.pptx`, `template.pptx`, `many-pictures.pptx`, `diagram-media.pptx` and `layout-deck.pptx` —
+  decks whose reading states the deck's layouts and each slide's own layout, which the product reader
+  never prints, so a caller can name the layout it wants instead of learning the names from a failed
+  call. Each names `["reading"]["text"]` alone;
+- `broken-deck.pptx` — the same, and a slide whose relationship list stops inside a tag is named by
+  the part it stopped in, where the product reader throws the list away and names the slide whose
+  list it was. It names `["reading"]["text"]` and `["reading"]["notes"]`;
 - `rich.pptx`, `two-tables.pptx` and `wide-table.pptx` — the same, and each slide's tables printed as
   a table block whose rows and cells a caller addresses, where the product reader flattens a table's
   cells into the slide's body lines. Each names `["reading"]["text"]` alone, and `wide-table.pptx`
@@ -831,6 +836,22 @@ correction is one edit rather than one per document. This list names what each o
   the rectangle the file declares when the two differ, and names a data table. Each names `["reading"]["text"]` alone, and
   `formulas-tables.xlsx` also names `["reading"]["notes"]`, where the reading says a random function
   derived its seed from the workbook;
+- `cut-slide.pptx` and `cut-sheet.xlsx` — a deck's slide and a workbook's sheet, each cut before its
+  own end. The product reader declines a part it cannot read to the end and names the slide or the
+  sheet as one that could not be read; the engine delivers the text the part states and names the cut
+  with the part. Each names `["reading"]["text"]` and `["reading"]["notes"]`;
+- `cut-workbook.xlsx` — a workbook whose own part stops before its end. The product reader names it
+  as "the workbook part" without saying which part stopped; the engine names the part it stopped in,
+  as it names every part a cut leaves short. It names `["reading"]["notes"]`;
+- `cut-relationships.xlsx`, `cut-relationships.pptx` and `broken-parts.xlsx` — packages whose own
+  relationship list stops inside a tag. The product reader throws such a list away, so every part it
+  names is read by its conventional name and one named only there is lost; the engine delivers the
+  entries the list states before the cut and names the cut with the part, so `cut-relationships.xlsx`'s
+  sheet — named at a part no conventional name reaches — is read and drawn where the product reader
+  reads nothing, the deck's master and the layout it lists are read where the product reader lists no
+  layout, and `broken-parts.xlsx`'s note states the part and the cut where the product reader's says
+  the list could not be read at all. The first names `["reading"]["text"]`, `["reading"]["notes"]` and
+  `["reading"]["page_text"]`, the deck the first two, the second `["reading"]["notes"]` alone;
 - `escapes.xlsx` — a workbook whose values, sheet names, defined names and table names spell the
   format's own `_xHHHH_` escape: the engine reads each as the characters it names, where the product
   reader never undoes the escape and prints its spelling. It names `["reading"]["text"]` alone;

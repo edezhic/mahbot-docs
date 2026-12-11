@@ -40,9 +40,8 @@
 //!   standing in for what the bounds above leave out are what the description
 //!   calls an excess counted.
 
-use super::{
-    Relationship, ZipEntry, append_entity, is_chart_part, read_zip_entry, resolve_part, scan_names,
-};
+use super::{Relationship, ZipEntry, append_entity, is_chart_part, read_zip_entry, resolve_part};
+use crate::names::Fault;
 use crate::numfmt;
 use crate::reading::output::{chart_excess, chart_header, chart_series, chart_size, note};
 use crate::support::{attr, mark, one_line, printed_x_string, rel_id, unescaped_x_string};
@@ -93,18 +92,37 @@ pub(crate) enum ChartRead {
 }
 
 /// Why a chart part's content is not described.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug)]
 pub(crate) enum ChartLoss {
+    /// The part is no classic chart: its root is another schema, it stops inside an element, or the
+    /// package does not hold it.
     Part,
     /// The part is a modern extended chart, whose `cx:` schema this reading does not parse.
     Extended,
+    /// The part's walk stopped on a fault of its own — a declaration that cannot be decoded, or
+    /// nesting past the depth bound — with the part and the fault, which the reading names where the
+    /// chart sits.
+    Fault { part: String, fault: Fault },
 }
 
 impl ChartLoss {
-    fn mark(self) -> &'static str {
+    /// The loss of `part`, whose walk stopped on `fault`.
+    fn fault(part: &str, fault: Fault) -> Self {
+        Self::Fault {
+            part: part.to_owned(),
+            fault,
+        }
+    }
+
+    /// The line the reading prints where the chart sits.
+    fn line(&self) -> String {
         match self {
-            Self::Part => mark("chart_unreadable"),
-            Self::Extended => mark("chart_extended"),
+            Self::Part => note(
+                "chart_unreadable_line",
+                &[("mark", mark("chart_unreadable"))],
+            ),
+            Self::Extended => note("chart_unreadable_line", &[("mark", mark("chart_extended"))]),
+            Self::Fault { part, fault } => crate::support::part_note(part, fault),
         }
     }
 }
@@ -123,9 +141,7 @@ impl ChartRead {
                 lines.extend(body.iter().map(|line| format!("  {line}")));
                 lines
             }
-            Self::Unreadable(loss) => {
-                vec![note("chart_unreadable_line", &[("mark", loss.mark())])]
-            }
+            Self::Unreadable(loss) => vec![loss.line()],
         }
     }
 }
@@ -148,7 +164,7 @@ pub(crate) fn read_charts<R: Read + Seek>(
         .into_iter()
         .map(|part| {
             let read = match read_zip_entry(archive, &part) {
-                ZipEntry::Bytes(xml) => read_part(&xml, date1904),
+                ZipEntry::Bytes(xml) => read_part(&part, &xml, date1904),
                 ZipEntry::Missing | ZipEntry::Unreadable => ChartRead::Unreadable(ChartLoss::Part),
             };
             (part, read)
@@ -157,20 +173,32 @@ pub(crate) fn read_charts<R: Read + Seek>(
 }
 
 /// The chart parts `xml` names through `rels`, resolved against the part's own directory (`base`) —
-/// in the order the part draws them, and never the same part twice. The reference is the `chart`
-/// element of a slide, a worksheet's drawing or a Word body, whichever namespace wraps it.
-pub(crate) fn chart_parts(xml: &[u8], rels: &[Relationship], base: &str) -> Vec<String> {
+/// in the order the part draws them, and never the same part twice — and the line naming `part` when
+/// its bytes stop before it ends: a part cut short names the charts it reached, and the caller names
+/// the cut unless its own walk of the same bytes already does. The reference is the `chart` element of
+/// a slide, a worksheet's drawing or a Word body, whichever namespace wraps it.
+pub(crate) fn chart_parts(
+    xml: &[u8],
+    rels: &[Relationship],
+    base: &str,
+    part: &str,
+) -> (Vec<String>, Option<String>) {
+    let (ids, cut) =
+        match crate::support::scan_names_in_checked(xml, part, &["c", "cx"], b"chart", rel_id) {
+            Ok(found) => found,
+            Err(line) => return (Vec::new(), Some(line)),
+        };
     let mut parts = Vec::new();
-    for id in scan_names(xml, &[b"chart"], rel_id).unwrap_or_default() {
+    for id in ids {
         let Some(rel) = rels.iter().find(|rel| rel.id == id) else {
             continue;
         };
-        let part = resolve_part(base, &rel.target);
-        if !parts.contains(&part) {
-            parts.push(part);
+        let target = resolve_part(base, &rel.target);
+        if !parts.contains(&target) {
+            parts.push(target);
         }
     }
-    parts
+    (parts, cut)
 }
 
 /// The content of every chart among `parts` the package holds — printed lines, ready to place where
@@ -197,9 +225,9 @@ pub(crate) fn lines(
 
 /// Read one chart part's content. A part that is not a classic chart — an extended one, or one with
 /// no chart space at all — is [`ChartRead::Unreadable`], never a chart with no content.
-fn read_part(xml: &[u8], date1904: bool) -> ChartRead {
+fn read_part(part: &str, xml: &[u8], date1904: bool) -> ChartRead {
     let mut parser = Parser::new(date1904);
-    match parser.run(xml) {
+    match parser.run(part, xml) {
         Ok(()) => parser.finish(),
         Err(loss) => ChartRead::Unreadable(loss),
     }
@@ -368,7 +396,12 @@ struct Parser {
     /// Whether the part's root was a chart space — a part that is no chart at all is not a chart
     /// with no values.
     root: bool,
-    stack: Vec<Vec<u8>>,
+    /// The open elements, innermost last: the namespace the part binds and the local name, so an
+    /// ancestor is compared by both.
+    stack: Vec<(Option<&'static str>, Vec<u8>)>,
+    /// The prefixes in scope, so an element is recognised by its namespace and local name rather
+    /// than by the prefix the part happens to bind.
+    scopes: crate::names::Scopes,
     kinds: Vec<String>,
     kind: Option<KindBuilder>,
     capture: Option<Capture>,
@@ -394,6 +427,7 @@ impl Parser {
             part_date1904: None,
             root: false,
             stack: Vec::new(),
+            scopes: crate::names::Scopes::new(),
             kinds: Vec::new(),
             kind: None,
             capture: None,
@@ -412,20 +446,29 @@ impl Parser {
         }
     }
 
-    fn run(&mut self, xml: &[u8]) -> Result<(), ChartLoss> {
+    fn run(&mut self, part: &str, xml: &[u8]) -> Result<(), ChartLoss> {
         let mut reader = Reader::from_reader(xml);
         let mut buffer = Vec::new();
         loop {
             match reader.read_event_into(&mut buffer) {
                 Ok(Event::Start(event)) => {
+                    if let Err(fault) = self.scopes.open(&event) {
+                        return Err(ChartLoss::fault(part, fault));
+                    }
+                    let namespace = self.scopes.namespace(event.name().as_ref());
                     let name = event.local_name().as_ref().to_vec();
-                    self.stack.push(name.clone());
-                    self.start(&event, &name)?;
+                    self.stack.push((namespace, name.clone()));
+                    self.start(&event, &name, namespace)?;
                 }
                 Ok(Event::Empty(event)) => {
+                    if let Err(fault) = self.scopes.open(&event) {
+                        return Err(ChartLoss::fault(part, fault));
+                    }
+                    let namespace = self.scopes.namespace(event.name().as_ref());
                     let name = event.local_name().as_ref().to_vec();
-                    self.stack.push(name.clone());
-                    self.start(&event, &name)?;
+                    self.stack.push((namespace, name.clone()));
+                    self.start(&event, &name, namespace)?;
+                    self.scopes.close();
                     self.stack.pop();
                     self.end();
                 }
@@ -441,11 +484,17 @@ impl Parser {
                 }
                 Ok(Event::GeneralRef(reference)) => self.entity(&reference),
                 Ok(Event::End(_)) => {
+                    self.scopes.close();
                     self.stack.pop();
                     self.end();
                 }
                 Ok(Event::Eof) => break,
-                Err(_) => return Err(ChartLoss::Part),
+                Err(error) => {
+                    return Err(ChartLoss::fault(
+                        part,
+                        Fault::Malformed(crate::support::fault_text(&error)),
+                    ));
+                }
                 Ok(_) => {}
             }
             buffer.clear();
@@ -458,31 +507,59 @@ impl Parser {
         Ok(())
     }
 
-    fn ancestor(&self, back: usize) -> Option<&[u8]> {
+    fn ancestor(&self, back: usize) -> Option<(Option<&'static str>, &[u8])> {
         let index = self.stack.len().checked_sub(back)?;
-        self.stack.get(index).map(Vec::as_slice)
+        self.stack
+            .get(index)
+            .map(|(namespace, name)| (*namespace, name.as_slice()))
     }
 
-    fn start(&mut self, event: &BytesStart<'_>, name: &[u8]) -> Result<(), ChartLoss> {
+    /// Whether the ancestor `back` levels up is `namespace:local`.
+    fn ancestor_is(&self, back: usize, namespace: &str, local: &[u8]) -> bool {
+        matches!(self.ancestor(back), Some((Some(found), name)) if found == namespace && name == local)
+    }
+
+    /// One element opening, read in the namespace `namespace` it is in. A chart element is only the
+    /// chart namespace's own, and only the drawing namespace's paragraphs and breaks separate rich
+    /// text.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm per chart element, in a single streaming pass"
+    )]
+    fn start(
+        &mut self,
+        event: &BytesStart<'_>,
+        name: &[u8],
+        namespace: Option<&'static str>,
+    ) -> Result<(), ChartLoss> {
         let depth = self.stack.len();
         if depth > max_depth() {
             return Err(ChartLoss::Part);
         }
         if depth == 1 {
-            if name != b"chartSpace" {
-                return Err(ChartLoss::Part);
-            }
-            // An extended chart's own root: a schema this reading does not parse, said plainly
-            // rather than read as a chart with none.
-            if event.name().prefix().is_some_and(|p| p.as_ref() == b"cx") {
-                return Err(ChartLoss::Extended);
+            // The root's namespace says which schema this is: a chart part's own, the extended
+            // chart's, or a namespace this reading does not parse — said plainly rather than read
+            // as a chart with none. The prefix the part binds it to does not decide.
+            match namespace {
+                Some("c") if name == b"chartSpace" => {}
+                Some("cx") => return Err(ChartLoss::Extended),
+                _ => return Err(ChartLoss::Part),
             }
             self.root = true;
+        }
+        // Only the chart namespace's own elements are chart elements, and only the drawing
+        // namespace's paragraphs and breaks separate the rich text a chart's title or label holds.
+        if namespace == Some("a") && matches!(name, b"p" | b"br") {
+            self.separate();
+            return Ok(());
+        }
+        if namespace != Some("c") {
+            return Ok(());
         }
         match name {
             b"chartData" => return Err(ChartLoss::Extended),
             b"title" => {
-                let kind = if self.ancestor(2) == Some(b"chart") {
+                let kind = if self.ancestor_is(2, "c", b"chart") {
                     CaptureKind::Title
                 } else {
                     CaptureKind::Axis
@@ -495,9 +572,6 @@ impl Parser {
                     });
                 }
             }
-            // A paragraph or a line break inside a captured run starts a new line of it: rich text
-            // is joined with a space, never glued.
-            b"p" | b"br" => self.separate(),
             b"ser" if self.series.is_none() => {
                 if self.series_done.len() < max_series() {
                     self.series = Some(Series::default());
@@ -507,8 +581,8 @@ impl Parser {
                 }
             }
             b"tx" => match self.ancestor(2) {
-                Some(b"ser") => self.tx_depth = Some(depth),
-                Some(b"dLbl") if self.capture.is_none() => {
+                Some((Some("c"), b"ser")) => self.tx_depth = Some(depth),
+                Some((Some("c"), b"dLbl")) if self.capture.is_none() => {
                     self.capture = Some(Capture {
                         depth,
                         kind: CaptureKind::Label,
@@ -533,19 +607,22 @@ impl Parser {
             b"lvl" => self.open_cache(false),
             b"pt" => {
                 if self.slot.is_some()
-                    && let Some(index) = attr(event, b"idx").and_then(|idx| idx.trim().parse().ok())
+                    && let Some(index) =
+                        attr(&self.scopes, event, "idx").and_then(|idx| idx.trim().parse().ok())
                 {
                     self.keep_point(index, depth);
                 }
             }
             b"externalData" => self.attached = true,
             b"date1904" => {
-                self.part_date1904 =
-                    Some(matches!(attr(event, b"val").as_deref(), Some("1" | "true")));
+                self.part_date1904 = Some(matches!(
+                    attr(&self.scopes, event, "val").as_deref(),
+                    Some("1" | "true")
+                ));
             }
             b"barDir" | b"grouping" | b"ofPieType" => {
                 if let Some(kind) = self.kind.as_mut() {
-                    let value = attr(event, b"val");
+                    let value = attr(&self.scopes, event, "val");
                     match name {
                         b"barDir" => kind.bar_dir = value,
                         b"grouping" => kind.grouping = value,
@@ -554,7 +631,7 @@ impl Parser {
                 }
             }
             _ => {
-                if self.ancestor(2) == Some(b"plotArea")
+                if self.ancestor_is(2, "c", b"plotArea")
                     && let Some(kind) = kind_of(name)
                 {
                     self.kind = Some(KindBuilder {
@@ -628,32 +705,38 @@ impl Parser {
 
     fn target(&mut self) -> Option<&mut String> {
         let depth = self.stack.len();
-        let leaf = self.stack.last()?.as_slice();
+        let (namespace, leaf) = self.stack.last()?;
+        let namespace = *namespace;
+        let leaf = leaf.as_slice();
+        // The text a chart reads is a drawing run (`a:t`) or a chart value (`c:v`); anything else,
+        // whatever it is called, is not a text this reading prints.
+        let text_leaf = matches!((namespace, leaf), (Some("a"), b"t") | (Some("c"), b"v"));
         // A title, an axis title or a data label: its rich text runs and its cached string, never
         // the reference it points at.
         if let Some(capture) = self.capture.as_mut()
             && capture.depth < depth
         {
-            return matches!(leaf, b"t" | b"v").then_some(&mut capture.text);
+            return text_leaf.then_some(&mut capture.text);
         }
         if let Some(tx) = self.tx_depth
             && tx < depth
         {
-            if !matches!(leaf, b"t" | b"v") {
+            if !text_leaf {
                 return None;
             }
             let series = self.series.as_mut()?;
             return Some(series.name.get_or_insert_with(String::new));
         }
-        if leaf == b"v"
+        if namespace == Some("c")
+            && leaf == b"v"
             && let (Some((index, _)), Some((slot, _))) = (self.point, self.slot)
         {
             let series = self.series.as_mut()?;
             let cache = series.slot(slot).last_mut()?;
             return Some(cache.points.entry(index).or_default());
         }
-        match leaf {
-            b"formatCode" => {
+        match (namespace, leaf) {
+            (Some("c"), b"formatCode") => {
                 let (slot, _) = self.slot?;
                 let series = self.series.as_mut()?;
                 let cache = series.slot(slot).last_mut()?;
@@ -984,8 +1067,11 @@ mod tests {
         format!(r"<c:{kind}>{format}{cached}</c:{kind}>")
     }
 
+    /// The part name every fixture is read as: a chart part's own name, which a fault line states.
+    const PART: &str = "word/charts/chart1.xml";
+
     fn lines_of(xml: &str) -> Vec<String> {
-        read_part(xml.as_bytes(), false).lines()
+        read_part(PART, xml.as_bytes(), false).lines()
     }
 
     /// A chart's content is printed as its kind, its title, its other text and one line per series
@@ -1165,26 +1251,26 @@ mod tests {
     }
 
     /// A cut chart part is a loss, not a chart whose content happens to end where the package
-    /// stopped — and so is a part nested past the depth bound, a walk that would keep a stack entry
-    /// per level for a document to decide.
+    /// stopped — and a part nested past the depth bound is a loss that states its part and the bound
+    /// rather than passing for a chart that could not be read.
     #[test]
     fn a_cut_part_is_a_loss() {
-        let cut = r#"<c:chartSpace xmlns:c="x"><c:chart><c:plotArea><c:barChart><c:ser><c:tx><c:strRef><c:strCache><c:pt idx="0"><c:v>Revenue</c:v>"#;
+        let cut = r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart><c:plotArea><c:barChart><c:ser><c:tx><c:strRef><c:strCache><c:pt idx="0"><c:v>Revenue</c:v>"#;
         let deep = format!(
-            r#"<c:chartSpace xmlns:c="x"><c:chart><c:plotArea><c:barChart>{}{}</c:barChart></c:plotArea></c:chart></c:chartSpace>"#,
+            r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart><c:plotArea><c:barChart>{}{}</c:barChart></c:plotArea></c:chart></c:chartSpace>"#,
             "<c:x>".repeat(max_depth()),
             "</c:x>".repeat(max_depth()),
         );
-        for (label, part) in [
-            ("a part cut short", cut),
-            ("a part nested past the bound", deep.as_str()),
-        ] {
-            assert_eq!(
-                read_part(part.as_bytes(), false).lines(),
-                ["Chart: (the chart part could not be read)"],
-                "{label}"
-            );
-        }
+        assert_eq!(
+            read_part(PART, cut.as_bytes(), false).lines(),
+            ["Chart: (the chart part could not be read)"],
+            "a part cut short"
+        );
+        assert_eq!(
+            read_part(PART, deep.as_bytes(), false).lines(),
+            [crate::support::too_deep_note(PART)],
+            "a part nested past the bound"
+        );
     }
 
     /// A chart whose values are only referenced states that for the series that carries none, keeps
@@ -1252,7 +1338,7 @@ mod tests {
         }
         // A chart whose every series is uncached keeps its place in the report.
         assert!(
-            !read_part(chart_space(plot, "", "").as_bytes(), false).described(),
+            !read_part(PART, chart_space(plot, "", "").as_bytes(), false).described(),
             "a chart with no cached values is still described"
         );
     }
@@ -1338,7 +1424,7 @@ mod tests {
     /// without repeats, and only the ones the part's own relationships resolve.
     #[test]
     fn chart_references_resolve_in_part_order() {
-        let xml = br#"<p:sld><p:graphicFrame><a:graphic><a:graphicData><c:chart r:id="rId2"/></a:graphicData></a:graphic></p:graphicFrame><p:graphicFrame><a:graphic><a:graphicData><c:chart r:id="rId1"/></a:graphicData></a:graphic></p:graphicFrame><p:graphicFrame><a:graphic><a:graphicData><c:chart r:id="rId2"/></a:graphicData></a:graphic></p:graphicFrame>"#;
+        let xml = br#"<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:graphicFrame><a:graphic><a:graphicData><c:chart r:id="rId2"/></a:graphicData></a:graphic></p:graphicFrame><p:graphicFrame><a:graphic><a:graphicData><c:chart r:id="rId1"/></a:graphicData></a:graphic></p:graphicFrame><p:graphicFrame><a:graphic><a:graphicData><c:chart r:id="rId2"/></a:graphicData></a:graphic></p:graphicFrame>"#;
         let rels = vec![
             Relationship {
                 id: "rId1".to_owned(),
@@ -1354,7 +1440,7 @@ mod tests {
             },
         ];
         assert_eq!(
-            chart_parts(xml, &rels, "ppt/slides/"),
+            chart_parts(xml, &rels, "ppt/slides/", "ppt/slides/slide1.xml").0,
             ["ppt/charts/chart2.xml", "ppt/charts/chart1.xml"]
         );
     }

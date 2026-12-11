@@ -15,11 +15,13 @@
 
 use document_engine::operation::{Destination, Request, accepted_pairs, execute};
 use document_engine::reading::{Kind, Reading, detect, read};
-use document_engine::test_support::Document;
 use document_engine::test_support::documents::{
-    BASIC_DOCX, BASIC_PDF, BASIC_PPTX, BASIC_XLSX, DOCX_MATH_STORY, FORM_PDF, MERGE_A_PDF,
-    MERGE_B_PDF, PICTURE_JPEG, PICTURE_PDF, TEMPLATE_DOCX, TEMPLATE_PPTX, TEMPLATE_XLSX,
+    BASIC_DOCX, BASIC_PDF, BASIC_PPTX, BASIC_XLSX, DOCX_BODY_UNCLOSED, DOCX_MALFORMED_PART,
+    DOCX_MATH_STORY, DOCX_PREFIX_CONVENTIONAL, DOCX_PREFIX_RENAMED, DOCX_PREFIX_STRICT,
+    DOCX_UNDECODABLE_DECLARATION, FORM_PDF, MERGE_A_PDF, MERGE_B_PDF, PICTURE_JPEG, PICTURE_PDF,
+    PPTX_PREFIX_RENAMED, TEMPLATE_DOCX, TEMPLATE_PPTX, TEMPLATE_XLSX, XLSX_PREFIX_RENAMED,
 };
+use document_engine::test_support::{Document, build};
 use document_engine::vocabulary::{Family, vocabulary};
 use serde_json::{Map, Value, json};
 use std::path::{Path, PathBuf};
@@ -288,5 +290,241 @@ fn a_find_aimed_at_an_equation_s_own_text_outside_the_body_is_refused_as_one() {
                 .format("edit_docx_find_equation", &[("find", &quoted)]),
             "`{find}` is refused as the equation's own text"
         );
+    }
+}
+
+#[test]
+fn an_operation_on_a_malformed_body_names_the_part_and_the_fault() {
+    // The body's end tags do not match, it stops with its elements still open, or it states a
+    // declaration that cannot be decoded: the fill and the edit both refuse the package with the
+    // part and the fault, rather than writing an unreadable file or failing to find the text.
+    let directory = scratch();
+    let inputs = directory.path().join("in");
+    let out = directory.path().join("out");
+    std::fs::create_dir_all(&inputs).expect("the input directory");
+    std::fs::create_dir_all(&out).expect("the output directory");
+    for document in [
+        DOCX_MALFORMED_PART,
+        DOCX_BODY_UNCLOSED,
+        DOCX_UNDECODABLE_DECLARATION,
+    ] {
+        let path = fixture(&inputs, document);
+        for (operation, values) in [
+            (
+                "fill_template",
+                json!({ "template": path, "format": "docx", "values": {} }),
+            ),
+            (
+                "docx_edit",
+                json!({
+                    "input": path,
+                    "edits": [{ "op": "replace_text", "find": "Cut", "replace": "Whole" }],
+                }),
+            ),
+        ] {
+            let request = Request {
+                operation: operation.to_string(),
+                values: values.as_object().cloned().expect("a request object"),
+                destination: Destination {
+                    directory: out.clone(),
+                    base_name: format!("{operation}-{}", document.name),
+                },
+            };
+            let failure = execute(&request).failure.expect("a refusal");
+            assert_eq!(failure.class, "usage", "{}: {failure:?}", document.name);
+            assert!(
+                failure.reason.contains("word/document.xml"),
+                "{}: {}",
+                document.name,
+                failure.reason
+            );
+            assert!(
+                failure.reason.contains("not readable XML"),
+                "{}: {}",
+                document.name,
+                failure.reason
+            );
+        }
+    }
+}
+
+#[test]
+fn a_part_the_writer_cannot_rewrite_is_refused_with_its_reason() {
+    // The body binds the conventional `w` prefix to a namespace the engine does not know: rewriting
+    // it to the engine's spelling would change what its names mean, so the edit refuses it and says
+    // which part and why.
+    let directory = scratch();
+    let inputs = directory.path().join("in");
+    let out = directory.path().join("out");
+    std::fs::create_dir_all(&inputs).expect("the input directory");
+    std::fs::create_dir_all(&out).expect("the output directory");
+    let path = inputs.join("rebound.docx");
+    std::fs::write(&path, build::docx_rebound_prefix()).expect("the fixture is written");
+    let request = Request {
+        operation: "docx_edit".to_string(),
+        values: json!({
+            "input": path.to_string_lossy(),
+            "edits": [{ "op": "replace_text", "find": "Text", "replace": "Other" }],
+        })
+        .as_object()
+        .cloned()
+        .expect("a request object"),
+        destination: Destination {
+            directory: out,
+            base_name: "rebound".to_string(),
+        },
+    };
+    let failure = execute(&request).failure.expect("a refusal");
+    assert_eq!(failure.class, "usage", "{failure:?}");
+    assert!(
+        failure.reason.contains("word/document.xml"),
+        "{}",
+        failure.reason
+    );
+    assert!(failure.reason.contains("urn:other"), "{}", failure.reason);
+}
+
+#[test]
+fn a_refusal_cannot_be_written_into_by_the_document_it_names() {
+    // A namespace declaration's value is the document's own bytes, and XML lets an attribute value
+    // hold a line break and — in a document no parser validates — a terminal escape. A refusal that
+    // printed one unchanged would span lines and drive the terminal that showed it, so the value is
+    // folded before it joins the sentence, whichever mark prints it.
+    let directory = scratch();
+    let inputs = directory.path().join("in");
+    let out = directory.path().join("out");
+    std::fs::create_dir_all(&inputs).expect("the input directory");
+    std::fs::create_dir_all(&out).expect("the output directory");
+    let path = inputs.join("hostile.docx");
+    std::fs::write(&path, build::docx_hostile_namespace()).expect("the fixture is written");
+    let request = Request {
+        operation: "docx_edit".to_string(),
+        values: json!({
+            "input": path.to_string_lossy(),
+            "edits": [{ "op": "replace_text", "find": "Text", "replace": "Other" }],
+        })
+        .as_object()
+        .cloned()
+        .expect("a request object"),
+        destination: Destination {
+            directory: out,
+            base_name: "hostile".to_string(),
+        },
+    };
+    let failure = execute(&request).failure.expect("a refusal");
+    assert!(
+        failure.reason.contains("urn:other"),
+        "the namespace is still named: {}",
+        failure.reason
+    );
+    assert_eq!(
+        failure.reason.lines().count(),
+        1,
+        "the refusal is one line: {:?}",
+        failure.reason
+    );
+    assert!(
+        !failure.reason.chars().any(char::is_control),
+        "no control character reaches the sentence: {:?}",
+        failure.reason
+    );
+}
+
+#[test]
+fn a_package_whose_prefixes_are_renamed_or_strict_can_be_edited() {
+    // The text a reading shows is the text an edit finds, whatever prefix the package binds its
+    // namespace to: every part is rewritten to the engine's spelling on the way in, so a deck's
+    // slide and a workbook's sheet are addressed by the words a reading prints, as a body is. The
+    // strict spelling keeps the conventional prefix while changing the namespace, so it is edited
+    // beside the transitional one rather than trusted to look the same. The workbook's cell is one
+    // the sheet does not hold at all, so there the edit is witnessed by the value arriving.
+    let directory = scratch();
+    let inputs = directory.path().join("in");
+    let output = directory.path().join("out");
+    std::fs::create_dir_all(&inputs).expect("the input directory");
+    std::fs::create_dir_all(&output).expect("the output directory");
+    for (operation, kind, conventional, document, edit, replacement, original) in [
+        (
+            "docx_edit",
+            Kind::Docx,
+            DOCX_PREFIX_CONVENTIONAL,
+            DOCX_PREFIX_RENAMED,
+            json!({
+                "op": "replace_text",
+                "find": "Second paragraph",
+                "replace": "Changed paragraph",
+            }),
+            "Changed paragraph",
+            Some("Second paragraph"),
+        ),
+        (
+            "docx_edit",
+            Kind::Docx,
+            DOCX_PREFIX_CONVENTIONAL,
+            DOCX_PREFIX_STRICT,
+            json!({
+                "op": "replace_text",
+                "find": "Second paragraph",
+                "replace": "Strict paragraph",
+            }),
+            "Strict paragraph",
+            Some("Second paragraph"),
+        ),
+        (
+            "pptx_edit",
+            Kind::Pptx,
+            BASIC_PPTX,
+            PPTX_PREFIX_RENAMED,
+            json!({
+                "op": "replace_text",
+                "slide": 1,
+                "find": "Alpha body",
+                "replace": "Changed body",
+            }),
+            "Changed body",
+            Some("Alpha body"),
+        ),
+        (
+            "xlsx_edit",
+            Kind::Xlsx,
+            BASIC_XLSX,
+            XLSX_PREFIX_RENAMED,
+            json!({ "op": "set_cell", "sheet": "First", "cell": "C1", "value": "Set" }),
+            "Set",
+            None,
+        ),
+    ] {
+        assert!(
+            (document.build)() != (conventional.build)(),
+            "{} is the bytes of {}: a twin spelled the same proves nothing",
+            document.name,
+            conventional.name
+        );
+        let request = Request {
+            operation: operation.to_string(),
+            values: json!({
+                "input": fixture(&inputs, document),
+                "edits": [edit],
+            })
+            .as_object()
+            .cloned()
+            .expect("a request object"),
+            destination: Destination {
+                directory: output.clone(),
+                base_name: format!("produced-{}", document.name),
+            },
+        };
+        let outcome = execute(&request);
+        assert_eq!(
+            outcome.failure, None,
+            "{}: {:?}",
+            document.name, outcome.failure
+        );
+        let produced = outcome.outputs.first().expect("the produced file");
+        let text = read_back(produced, kind);
+        assert!(text.contains(replacement), "{}: {text}", document.name);
+        if let Some(original) = original {
+            assert!(!text.contains(original), "{}: {text}", document.name);
+        }
     }
 }

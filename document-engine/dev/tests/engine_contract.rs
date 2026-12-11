@@ -79,7 +79,9 @@ fn the_vocabulary_is_the_references_own_statement_of_the_same_data() {
     // compared. The fixed note sentences are the one closed class where the other direction is
     // checked too, because a note the vocabulary adds alone would be prose the engine never prints.
     // Their keys name the reader that prints them; the `docx_note_*` marks are templates, not
-    // fixed notes.
+    // fixed notes. A sentence the engine deliberately does not carry is named in
+    // `contract::exempt_notes`, and is held below to being absent from the
+    // vocabulary and to no mark carrying it under another key.
     let is_note = |key: &str| {
         key.starts_with("pdf_note_")
             || key.starts_with("xlsx_note_")
@@ -98,6 +100,21 @@ fn the_vocabulary_is_the_references_own_statement_of_the_same_data() {
         .filter(|key| is_note(key))
         .collect();
     assert_eq!(vocabulary_notes, reference_notes, "the note sentences");
+    let exempt = contract::exempt_notes();
+    for (key, sentence) in exempt {
+        assert!(
+            !vocabulary_notes.contains(key),
+            "`{key}` is carried, so it is not exempt"
+        );
+        assert!(
+            !vocabulary::json()["marks"]
+                .as_object()
+                .expect("the vocabulary states its marks")
+                .values()
+                .any(|mark| mark["text"].as_str() == Some(sentence.as_str())),
+            "the engine prints `{key}`'s sentence under another key: {sentence}"
+        );
+    }
 }
 
 #[test]

@@ -912,3 +912,314 @@ fn an_equation_is_read_wherever_the_document_puts_it() {
         "the branch the page never draws is not read: {text:?}"
     );
 }
+
+/// One corpus document's reading text, requiring a reading that reads it.
+fn reading_text_of(directory: &Path, document: Document) -> String {
+    let path = document_in(directory, document);
+    match read(&path, document.name, directory) {
+        Reading::Text { text, .. } => text,
+        Reading::Unreadable { reason } => panic!("{}: {reason}", document.name),
+        Reading::Unsupported => panic!("{}: unsupported", document.name),
+    }
+}
+
+#[test]
+fn a_package_is_read_by_its_namespaces_not_its_prefixes() {
+    // The same document with its prefixes renamed, with no prefix at all, and in the strict
+    // spelling: all read the conventional twin's text.
+    let dir = scratch();
+    let conventional = reading_text_of(dir.path(), documents::DOCX_PREFIX_CONVENTIONAL);
+    let conventional_bytes = (documents::DOCX_PREFIX_CONVENTIONAL.build)();
+    for document in [
+        documents::DOCX_PREFIX_RENAMED,
+        documents::DOCX_PREFIX_DEFAULT,
+        documents::DOCX_PREFIX_STRICT,
+    ] {
+        assert!(
+            (document.build)() != conventional_bytes,
+            "{} is the bytes of the conventional twin: a twin spelled the same proves nothing",
+            document.name
+        );
+        assert_eq!(
+            reading_text_of(dir.path(), document),
+            conventional,
+            "{}",
+            document.name
+        );
+    }
+    // The deck and the workbook the same rule covers: a re-prefixed package reads as the twin it was
+    // built from.
+    for (twin, renamed) in [
+        (documents::BASIC_PPTX, documents::PPTX_PREFIX_RENAMED),
+        (documents::BASIC_XLSX, documents::XLSX_PREFIX_RENAMED),
+    ] {
+        assert!(
+            (renamed.build)() != (twin.build)(),
+            "{} is the bytes of {}: a twin spelled the same proves nothing",
+            renamed.name,
+            twin.name
+        );
+        assert_eq!(
+            reading_text_of(dir.path(), renamed),
+            reading_text_of(dir.path(), twin),
+            "{}",
+            renamed.name
+        );
+    }
+}
+
+#[test]
+fn a_part_cut_short_delivers_what_it_states() {
+    // The one rule `support::xml_cut_short` states: a part cut short delivers what it states. The
+    // loss named beside what stands is `a_part_cut_short_is_named_by_the_reading_and_the_page`'s.
+    let dir = scratch();
+    // Per document, the text that stands: a slide's words, and a sheet's name with a cell of its
+    // own, because a worksheet's part states both.
+    for (document, stands) in [
+        (documents::PPTX_CUT_SLIDE, &["Alpha body"][..]),
+        (documents::XLSX_CUT_SHEET, &["First", "Alpha"][..]),
+    ] {
+        let path = document_in(dir.path(), document);
+        let Reading::Text { text, .. } = read(&path, document.name, dir.path()) else {
+            panic!("{}: the part states text", document.name);
+        };
+        for stands in stands {
+            assert!(text.contains(stands), "{}: {text:?}", document.name);
+        }
+    }
+}
+
+#[test]
+fn a_foreign_namespace_is_carried_not_refused() {
+    let dir = scratch();
+    let conventional = reading_text_of(dir.path(), documents::DOCX_PREFIX_CONVENTIONAL);
+    let foreign = reading_text_of(dir.path(), documents::DOCX_FOREIGN_NAMESPACE);
+    assert_eq!(foreign, conventional);
+}
+
+#[test]
+fn a_body_in_no_namespace_is_carried_not_refused() {
+    // A part that declares no namespace names nothing the engine recognises, so the reading answers
+    // a document holding no words — the answer an empty body gives, never one that could not be read.
+    let dir = scratch();
+    let document = documents::DOCX_NO_NAMESPACE;
+    let path = document_in(dir.path(), document);
+    let Reading::Text { text, .. } = read(&path, document.name, dir.path()) else {
+        panic!("a body in no namespace is carried, not refused");
+    };
+    assert_eq!(text, "", "no name in the part is one the engine recognises");
+}
+
+#[test]
+fn a_paragraph_in_no_namespace_does_not_corrupt_the_recognised_one() {
+    // The bare `<p>` and the `<y:p>` under a prefix the part never binds are both content the walk
+    // does not recognise; the `w:` paragraph beside them is read as the document's own prose.
+    let dir = scratch();
+    let text = reading_text_of(dir.path(), documents::DOCX_NO_NAMESPACE_PARAGRAPH);
+    assert_eq!(text.trim(), "kept", "{text:?}");
+    assert!(!text.contains("dropped"), "{text:?}");
+}
+
+#[test]
+fn a_formula_in_a_re_prefixed_sheet_is_computed() {
+    // The formula pass finds a formula element by its namespace, so a sheet that spells
+    // spreadsheetml with another prefix is computed as a conventional one is: the cell reads the
+    // value the engine computed, and the file's own stale value is named beside it.
+    let dir = scratch();
+    let text = reading_text_of(dir.path(), documents::XLSX_PREFIXED_FORMULA);
+    assert!(text.contains("B1: 4"), "the computed value: {text:?}");
+    assert!(
+        text.contains("99"),
+        "the file's own value is named: {text:?}"
+    );
+}
+
+#[test]
+fn a_foreign_element_in_a_slide_or_a_sheet_is_not_read_as_content() {
+    // A paragraph in a slide and a cell in a sheet, both in a namespace the engine does not know:
+    // the page view carries neither as its own content, so neither is read as one.
+    let dir = scratch();
+    assert_eq!(
+        reading_text_of(dir.path(), documents::PPTX_FOREIGN_NAMESPACE),
+        reading_text_of(dir.path(), documents::BASIC_PPTX),
+        "a foreign paragraph in a slide is not the slide's text"
+    );
+    assert_eq!(
+        reading_text_of(dir.path(), documents::XLSX_FOREIGN_NAMESPACE),
+        reading_text_of(dir.path(), documents::BASIC_XLSX),
+        "a foreign cell in a sheet is not the sheet's data"
+    );
+}
+
+#[test]
+fn a_malformed_part_is_refused_with_its_name_and_fault() {
+    let dir = scratch();
+    let document = documents::DOCX_MALFORMED_PART;
+    let path = document_in(dir.path(), document);
+    let Reading::Unreadable { reason } = read(&path, document.name, dir.path()) else {
+        panic!("a malformed body part is refused");
+    };
+    assert!(reason.contains("word/document.xml"), "{reason}");
+    assert!(reason.contains("not readable XML"), "{reason}");
+}
+
+#[test]
+fn a_part_nested_past_the_bound_is_read_down_to_it_and_named() {
+    // A body nesting past the bound is one the page view draws down to the bound and names; the
+    // reading answers the same document the same way rather than as a file it could not read.
+    let dir = scratch();
+    let document = documents::DOCX_DEEP_PART;
+    let path = document_in(dir.path(), document);
+    let Reading::Text { text, notes, .. } = read(&path, document.name, dir.path()) else {
+        panic!("a document whose body nests past the bound is read down to it");
+    };
+    assert!(
+        text.contains("shallow"),
+        "the text above the bound: {text:?}"
+    );
+    let named = vocabulary().marks.format(
+        "part_too_deep",
+        &[
+            ("name", "word/document.xml"),
+            (
+                "max",
+                &vocabulary().limits.xml_element_depth_max.to_string(),
+            ),
+        ],
+    );
+    assert!(notes.contains(&named), "{notes:?}");
+}
+
+/// The notes of a reading whose document is delivered as text, asserting one names `part` and the
+/// fault a malformed part states.
+fn assert_part_malformed(document: Document, part: &str) {
+    let dir = scratch();
+    let path = document_in(dir.path(), document);
+    let Reading::Text { notes, .. } = read(&path, document.name, dir.path()) else {
+        panic!(
+            "{}: a document with one malformed part is still read",
+            document.name
+        );
+    };
+    assert!(
+        notes
+            .iter()
+            .any(|note| note.contains(part) && note.contains("not readable XML")),
+        "{}: no note names {part} and its fault: {notes:?}",
+        document.name
+    );
+}
+
+#[test]
+fn a_declaration_the_reader_cannot_decode_is_refused_with_its_part_and_fault() {
+    // A namespace declaration whose value is an entity XML does not define leaves the part's scope
+    // unknown, so no name below it can be resolved: the part is named with the fault rather than
+    // read as one holding nothing.
+    let dir = scratch();
+    let document = documents::DOCX_UNDECODABLE_DECLARATION;
+    let path = document_in(dir.path(), document);
+    let Reading::Unreadable { reason } = read(&path, document.name, dir.path()) else {
+        panic!("a body part whose declaration cannot be decoded is refused");
+    };
+    assert!(reason.contains("word/document.xml"), "{reason}");
+    assert!(reason.contains("not readable XML"), "{reason}");
+}
+
+#[test]
+fn a_malformed_slide_is_named_with_its_part_and_fault() {
+    assert_part_malformed(documents::PPTX_MALFORMED_SLIDE, "ppt/slides/slide1.xml");
+}
+
+#[test]
+fn a_malformed_sheet_is_named_with_its_part_and_fault() {
+    assert_part_malformed(documents::XLSX_MALFORMED_SHEET, "xl/worksheets/sheet1.xml");
+}
+
+#[test]
+fn a_malformed_workbook_is_refused_with_its_part_and_fault() {
+    let dir = scratch();
+    let document = documents::XLSX_MALFORMED_WORKBOOK;
+    let path = document_in(dir.path(), document);
+    let Reading::Unreadable { reason } = read(&path, document.name, dir.path()) else {
+        panic!("a malformed workbook part is refused");
+    };
+    assert!(reason.contains("xl/workbook.xml"), "{reason}");
+    assert!(reason.contains("not readable XML"), "{reason}");
+}
+
+#[test]
+fn a_cut_shared_string_table_keeps_the_strings_it_reached() {
+    // The table stops inside its second string: the first is read and the cell that reaches past
+    // the cut is counted as lost, rather than the whole table being named malformed.
+    let dir = scratch();
+    let document = documents::XLSX_CUT_SHARED_STRINGS;
+    let path = document_in(dir.path(), document);
+    let Reading::Text { text, notes, .. } = read(&path, document.name, dir.path()) else {
+        panic!("a workbook with a cut table is still read");
+    };
+    assert!(
+        text.contains("kept"),
+        "the string before the cut is read: {text:?}"
+    );
+    let cut = vocabulary()
+        .marks
+        .format("part_cut", &[("name", "xl/sharedStrings.xml")]);
+    assert!(
+        notes.contains(&cut),
+        "the cut is named with the part: {notes:?}"
+    );
+    let malformed = vocabulary().marks.format(
+        "part_malformed",
+        &[("name", "xl/sharedStrings.xml"), ("reason", "")],
+    );
+    assert!(
+        !notes.iter().any(|note| note.starts_with(&malformed)),
+        "a cut is not named malformed: {notes:?}"
+    );
+}
+
+#[test]
+fn a_cut_relationship_list_delivers_the_parts_it_reached_and_names_the_loss() {
+    // The workbook's own list stops inside its last tag, after the entry naming its sheet at a part
+    // no conventional name reaches: what the list states is delivered and the cut is named with the
+    // part, rather than the list being thrown away and the sheet lost for a part the package states.
+    let dir = scratch();
+    let document = documents::CUT_RELATIONSHIPS_XLSX;
+    let path = document_in(dir.path(), document);
+    let Reading::Text { text, notes, .. } = read(&path, document.name, dir.path()) else {
+        panic!("a workbook with one cut list is still read");
+    };
+    assert!(
+        text.contains("Kept"),
+        "the sheet the list named before the cut is read: {text:?}"
+    );
+    let cut = vocabulary()
+        .marks
+        .format("part_cut", &[("name", "xl/_rels/workbook.xml.rels")]);
+    assert!(notes.contains(&cut), "{notes:?}");
+}
+
+#[test]
+fn a_cut_relationship_list_in_a_deck_states_its_layouts_and_names_the_cut() {
+    // The deck's own list stops inside its last tag, after the entry naming its master: the layout
+    // the master lists is still read, and the cut is named with the part rather than reported as a
+    // part that is not readable XML.
+    let dir = scratch();
+    let document = documents::PPTX_CUT_RELATIONSHIPS;
+    let path = document_in(dir.path(), document);
+    let Reading::Text { text, notes, .. } = read(&path, document.name, dir.path()) else {
+        panic!("a deck with one cut list is still read");
+    };
+    assert!(
+        text.contains("Title Only"),
+        "the layout the cut list's master names is read: {text:?}"
+    );
+    let cut = vocabulary()
+        .marks
+        .format("part_cut", &[("name", "ppt/_rels/presentation.xml.rels")]);
+    assert!(notes.contains(&cut), "{notes:?}");
+    assert!(
+        !notes.iter().any(|line| line.contains("not readable XML")),
+        "a cut part is not a part that is not readable XML: {notes:?}"
+    );
+}

@@ -8,6 +8,7 @@
 //! is the reference's own colour and underline. The canonical model compares these as written, which
 //! is why they are reproduced element for element.
 
+use crate::vocabulary::vocabulary;
 use crate::writing::image::{PX_TO_EMU, Picture, Pixels};
 use crate::writing::{js_number, js_round};
 
@@ -159,31 +160,19 @@ pub(super) fn image(size: Pixels, rel_id: &str, id: &str) -> Node {
             .child(
                 Element::new("wp:cNvGraphicFramePr").child(
                     Element::new("a:graphicFrameLocks")
-                        .attr(
-                            "xmlns:a",
-                            "http://schemas.openxmlformats.org/drawingml/2006/main",
-                        )
+                        .attr("xmlns:a", vocabulary().namespaces.uri("a", 0))
                         .attr("noChangeAspect", "1"),
                 ),
             )
             .child(
                 Element::new("a:graphic")
-                    .attr(
-                        "xmlns:a",
-                        "http://schemas.openxmlformats.org/drawingml/2006/main",
-                    )
+                    .attr("xmlns:a", vocabulary().namespaces.uri("a", 0))
                     .child(
                         Element::new("a:graphicData")
-                            .attr(
-                                "uri",
-                                "http://schemas.openxmlformats.org/drawingml/2006/picture",
-                            )
+                            .attr("uri", vocabulary().namespaces.uri("pic", 0))
                             .child(
                                 Element::new("pic:pic")
-                                    .attr(
-                                        "xmlns:pic",
-                                        "http://schemas.openxmlformats.org/drawingml/2006/picture",
-                                    )
+                                    .attr("xmlns:pic", vocabulary().namespaces.uri("pic", 0))
                                     .child(
                                         Element::new("pic:nvPicPr")
                                             .child(

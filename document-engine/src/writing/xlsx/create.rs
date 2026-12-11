@@ -91,7 +91,7 @@ use crate::operation::{Failure, Outcome, Request};
 use crate::support::{column_letters, escaped_x_string_attribute};
 use crate::vocabulary::{Family, vocabulary};
 use crate::writing::PRODUCER;
-use crate::writing::opc::REL_NS;
+use crate::writing::opc::{package_rel_ns, rel_ns};
 
 /// The content type the workbook part is declared with.
 const WORKBOOK_CONTENT_TYPE: &str =
@@ -124,9 +124,10 @@ const CORE_REL_TYPE: &str =
 const OFFICE_DOCUMENT_REL_TYPE: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument";
 
-/// The package's own namespace, which its content-type list and its relationship lists are written
-/// in under their own names.
-const PACKAGE_NS: &str = "http://schemas.openxmlformats.org/package/2006";
+/// The content-types namespace a package's `[Content_Types].xml` is written in, from the vocabulary.
+fn content_types_ns() -> &'static str {
+    vocabulary().namespaces.uri("content-types", 0)
+}
 
 /// The content type every `.rels` part is declared with.
 const RELS_CONTENT_TYPE: &str = "application/vnd.openxmlformats-package.relationships+xml";
@@ -134,8 +135,11 @@ const RELS_CONTENT_TYPE: &str = "application/vnd.openxmlformats-package.relation
 /// The declaration every part this arm writes opens with.
 const DECLARATION: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>";
 
-/// The SpreadsheetML namespace a created workbook and its worksheets are written in.
-const MAIN_NS: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+/// The SpreadsheetML namespace a created workbook and its worksheets are written in, from the
+/// vocabulary.
+pub(super) fn main_ns() -> &'static str {
+    vocabulary().namespaces.uri("spreadsheetml", 0)
+}
 
 /// The package's root relationship list.
 const ROOT_RELS: &str = "_rels/.rels";
@@ -354,10 +358,11 @@ fn fixed_parts(sheets: &[Sheet<'_>]) -> Vec<(String, Vec<u8>)> {
 /// worksheet per sheet, the styles part and the application properties.
 fn content_types(sheets: &[Sheet<'_>]) -> String {
     let mut out = format!(
-        "{DECLARATION}<Types xmlns=\"{PACKAGE_NS}/content-types\">\
+        "{DECLARATION}<Types xmlns=\"{}\">\
          <Default Extension=\"rels\" ContentType=\"{RELS_CONTENT_TYPE}\"/>\
          <Default Extension=\"xml\" ContentType=\"application/xml\"/>\
-         <Override PartName=\"/{WORKBOOK}\" ContentType=\"{WORKBOOK_CONTENT_TYPE}\"/>"
+         <Override PartName=\"/{WORKBOOK}\" ContentType=\"{WORKBOOK_CONTENT_TYPE}\"/>",
+        content_types_ns()
     );
     for index in 0..sheets.len() {
         write!(
@@ -383,9 +388,10 @@ fn content_types(sheets: &[Sheet<'_>]) -> String {
 fn app() -> String {
     format!(
         "{DECLARATION}<Properties \
-         xmlns=\"http://schemas.openxmlformats.org/officeDocument/2006/extended-properties\" \
+         xmlns=\"{}\" \
          xmlns:vt=\"http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes\">\
-         <Application>{PRODUCER}</Application><Company>{PRODUCER}</Company></Properties>"
+         <Application>{PRODUCER}</Application><Company>{PRODUCER}</Company></Properties>",
+        vocabulary().namespaces.uri("extended-properties", 0)
     )
 }
 
@@ -412,19 +418,23 @@ fn core() -> String {
 /// `_rels/.rels`: the workbook as the package's main part, and the two properties parts beside it.
 fn root_rels() -> String {
     format!(
-        "{DECLARATION}<Relationships xmlns=\"{PACKAGE_NS}/relationships\">\
+        "{DECLARATION}<Relationships xmlns=\"{}\">\
          <Relationship Id=\"rId1\" Type=\"{OFFICE_DOCUMENT_REL_TYPE}\" Target=\"{WORKBOOK}\"/>\
          <Relationship Id=\"rId2\" Type=\"{APP_REL_TYPE}\" Target=\"{APP}\"/>\
          <Relationship Id=\"rId3\" Type=\"{CORE_REL_TYPE}\" Target=\"{CORE}\"/>\
-         </Relationships>"
+         </Relationships>",
+        package_rel_ns()
     )
 }
 
 /// `xl/workbook.xml`: the sheet list, each entry naming its worksheet's relationship id and its own
 /// one-based sheet id.
 fn workbook(sheets: &[Sheet<'_>]) -> String {
-    let mut out =
-        format!("{DECLARATION}<workbook xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\"><sheets>");
+    let mut out = format!(
+        "{DECLARATION}<workbook xmlns=\"{}\" xmlns:r=\"{}\"><sheets>",
+        main_ns(),
+        rel_ns()
+    );
     for (index, sheet) in sheets.iter().enumerate() {
         write!(
             out,
@@ -441,7 +451,10 @@ fn workbook(sheets: &[Sheet<'_>]) -> String {
 
 /// `xl/_rels/workbook.xml.rels`: one relationship per worksheet, then the styles part.
 fn workbook_rels(sheets: &[Sheet<'_>]) -> String {
-    let mut out = format!("{DECLARATION}<Relationships xmlns=\"{PACKAGE_NS}/relationships\">");
+    let mut out = format!(
+        "{DECLARATION}<Relationships xmlns=\"{}\">",
+        package_rel_ns()
+    );
     for index in 0..sheets.len() {
         // A relationship's target is relative to the workbook, which sits beside the worksheets.
         write!(
@@ -483,7 +496,8 @@ fn worksheet(sheet: &Sheet<'_>) -> Result<String, Failure> {
         }
     }
     Ok(format!(
-        "{DECLARATION}<worksheet xmlns=\"{MAIN_NS}\"><sheetData>{body}</sheetData>{}</worksheet>",
+        "{DECLARATION}<worksheet xmlns=\"{}\"><sheetData>{body}</sheetData>{}</worksheet>",
+        main_ns(),
         merge_block(&sheet.merges)
     ))
 }
@@ -652,7 +666,8 @@ mod tests {
         assert_eq!(
             worksheet(&built[0]).expect("a worksheet"),
             format!(
-                "{DECLARATION}<worksheet xmlns=\"{MAIN_NS}\"><sheetData><row r=\"3\"><c r=\"B3\" t=\"inlineStr\"><is><t xml:space=\"preserve\">a</t></is></c></row></sheetData></worksheet>"
+                "{DECLARATION}<worksheet xmlns=\"{}\"><sheetData><row r=\"3\"><c r=\"B3\" t=\"inlineStr\"><is><t xml:space=\"preserve\">a</t></is></c></row></sheetData></worksheet>",
+                main_ns()
             )
         );
     }

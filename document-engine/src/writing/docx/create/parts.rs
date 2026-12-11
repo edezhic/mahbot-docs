@@ -119,7 +119,12 @@ const CONTENT_TYPES: &str = include_str!("../../../../assets/docx-create/content
 /// reach nothing, so the list is empty. It is built rather than captured because it exists only in a
 /// request that states a header or a footer, and the capture's rule is about parts every request
 /// produces.
-const EMPTY_RELS: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"/>";
+fn empty_rels() -> String {
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Relationships xmlns=\"{}\"/>",
+        vocabulary().namespaces.uri("package-relationships", 0)
+    )
+}
 
 /// The relationship ids the section's own references name. The canonical model drops a relationship
 /// id and rewrites a reference to the relationship's own key, so the numbering itself is the crate's.
@@ -201,7 +206,7 @@ impl Package {
         if let Some(header) = build.header {
             entries.push((
                 "word/_rels/header1.xml.rels".to_string(),
-                EMPTY_RELS.as_bytes().to_vec(),
+                empty_rels().into_bytes(),
             ));
             entries.push((
                 "word/header1.xml".to_string(),
@@ -211,7 +216,7 @@ impl Package {
         if let Some(footer) = build.footer {
             entries.push((
                 "word/_rels/footer1.xml.rels".to_string(),
-                EMPTY_RELS.as_bytes().to_vec(),
+                empty_rels().into_bytes(),
             ));
             entries.push((
                 "word/footer1.xml".to_string(),
@@ -388,8 +393,9 @@ fn content_types(build: &Build<'_>) -> String {
 /// The body part's relationship list: the parts every created document carries, then the header and
 /// footer, then the pictures and the links the body names.
 fn relationships(build: &Build<'_>) -> String {
-    let mut out = String::from(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">",
+    let mut out = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Relationships xmlns=\"{}\">",
+        vocabulary().namespaces.uri("package-relationships", 0)
     );
     let mut add = |id: &str, kind: &str, target: &str, external: bool| {
         out.push_str("<Relationship Id=\"");

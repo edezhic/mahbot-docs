@@ -10,6 +10,11 @@
 //! the glyphs that are drawn. The writer's frozen width tables are its own page-count estimate and
 //! are not consulted here.
 //!
+//! Every name this arm asks for is the one the tree ([`super::xml`]) stores, which [`crate::names`]
+//! resolves. The strict spelling is the same vocabulary under other URIs, and the names strict spells
+//! differently — an indent's `w:start` and `w:end`, a `w:jc` of `start` and `end` — are read beside
+//! their transitional forms ([`crate::names::EDGE_START`]).
+//!
 //! # What it lays out
 //!
 //! The page geometry of the last body-level `w:sectPr` (a paragraph's own `w:sectPr` ends a section
@@ -84,7 +89,7 @@ use crate::font::unicode::Slot;
 use crate::operation::Failure;
 use crate::unshown::UnshownKind;
 use crate::vocabulary::vocabulary;
-use crate::writing::docx::layout::read::{self, on, twips};
+use crate::writing::docx::layout::read::{self, attribute_any, on, twips};
 use crate::writing::docx::layout::text::{Font, tab_stop};
 
 use super::frame::{Holds, Media, Stated};
@@ -111,10 +116,11 @@ pub(crate) fn render(
     _formula: &crate::FormulaInput,
 ) -> Result<Laid, Failure> {
     let package = Package::new(parts);
-    // The body part read as its tree. One that holds more elements than the bound is named as that
-    // bound rather than as a file that could not be read; one the package does not hold, or whose
-    // bytes are not XML, is unreadable. A body that nests past the depth bound is read down to it,
-    // and the block that names a part a render could not read whole states the bound.
+    // The body part read as its tree. One that reaches a bound is named as that bound — malformed
+    // XML names the part and the fault, too many elements names the element bound — rather than as
+    // a file that could not be read; only a package holding no such part is unreadable. A body that
+    // nests past the depth bound is read down to it, and the block that names a part a render could
+    // not read whole states the bound.
     let Some(document) = package.tree("word/document.xml") else {
         return Err(match package.refused() {
             Some((part, bound)) => bound.failure(&part),
@@ -122,9 +128,13 @@ pub(crate) fn render(
         });
     };
     // A body part that reads but states no body holds no block to draw: the document is empty, not
-    // unreadable, so it answers the sentence a document with no page answers.
+    // unreadable, so it answers the sentence a document with no page answers — unless the part was
+    // cut before its own element, which the reading of the same bytes names with the part too.
     let Some(body) = document.child("w:body") else {
-        return Ok(Laid::default());
+        return match package.refused_for("word/document.xml") {
+            Some(bound @ super::PartBound::CutShort) => Err(bound.failure("word/document.xml")),
+            _ => Ok(Laid::default()),
+        };
     };
     let styles = Styles::read(&package);
     // The faces the document embeds outrank everything the caller's set holds. The pages' glyphs and
@@ -217,11 +227,9 @@ pub(crate) fn render(
             );
         }
     }
-    // An auxiliary part — a header, a style table, a footnote list — refused for nesting past the
-    // depth bound is named rather than passed off as absent.
-    if let Some((part, bound)) = package.refused() {
-        unshown.push(bound.line(&part));
-    }
+    // An auxiliary part — a header, a style table, a footnote list — refused for reaching one of its
+    // bounds is named rather than passed off as absent, each one the reading half names too.
+    unshown.extend(package.refused_lines());
     // The media, diagram and embedded-object parts the package holds and no page draws are counted
     // from the parts themselves, as a reading counts them, rather than from where the body references
     // them: one part is one loss however many drawings name it, and an object's preview is skipped
@@ -310,9 +318,9 @@ fn ideographs(package: &Package<'_>) -> bool {
 /// object's own part, and the elements that name its preview. The census reads the same elements the
 /// arm classifies its frames by, so a preview written in any of them is the object's.
 const OBJECTS: super::package::Objects<'_> = super::package::Objects {
-    owners: &[b"drawing", b"pict", b"object"],
-    object: (b"OLEObject", b"id"),
-    preview: &[(b"imagedata", b"id"), (b"blip", b"embed")],
+    owners: &[("w", "drawing"), ("w", "pict"), ("w", "object")],
+    object: ("o", "OLEObject", "r:id"),
+    preview: &[("v", "imagedata", "r:id"), ("a", "blip", "r:embed")],
 };
 
 /// The parts a section's header or footer references name, by the page they belong to: the one a
@@ -1041,8 +1049,10 @@ fn themed_reference(properties: Option<&Node>, slot: Slot) -> Option<theme::Set>
 fn read_paragraph_style(properties: &Node) -> ParagraphStyle {
     let mut read = ParagraphStyle::default();
     if let Some(indent) = properties.child("w:ind") {
-        read.indent_left = twips(indent.attribute("w:left"));
-        read.indent_right = twips(indent.attribute("w:right"));
+        // A strict part states an indent's edges `w:start`/`w:end` where a transitional one states
+        // `w:left`/`w:right`; both spell the same fact.
+        read.indent_left = twips(attribute_any(indent, &crate::names::EDGE_START));
+        read.indent_right = twips(attribute_any(indent, &crate::names::EDGE_END));
         read.first_line = twips(indent.attribute("w:firstLine"));
         read.hanging = twips(indent.attribute("w:hanging"));
     }
@@ -1108,15 +1118,15 @@ fn alignment(properties: &Node) -> Alignment {
 
 /// The room a `w:tblCellMar` element's sides state, each `None` where the element states none.
 fn cell_margins(node: Option<&Node>) -> CellMargins {
-    let side = |name: &str| {
-        node.and_then(|margins| margins.child(name))
+    let side = |names: &[&str]| {
+        node.and_then(|margins| names.iter().find_map(|name| margins.child(name)))
             .and_then(|side| twips(side.attribute("w:w")))
     };
     CellMargins {
-        left: side("w:left"),
-        right: side("w:right"),
-        top: side("w:top"),
-        bottom: side("w:bottom"),
+        left: side(&crate::names::EDGE_START),
+        right: side(&crate::names::EDGE_END),
+        top: side(&["w:top"]),
+        bottom: side(&["w:bottom"]),
     }
 }
 
@@ -1153,7 +1163,7 @@ impl Numbering {
                 let read = Level {
                     definition: id.to_string(),
                     indent_left: indent
-                        .and_then(|indent| twips(indent.attribute("w:left")))
+                        .and_then(|indent| twips(attribute_any(indent, &crate::names::EDGE_START)))
                         .unwrap_or(0.0),
                     hanging: indent
                         .and_then(|indent| twips(indent.attribute("w:hanging")))
@@ -2213,8 +2223,8 @@ fn read_table(
                 span,
                 top: stated(&["w:top"]),
                 bottom: stated(&["w:bottom"]),
-                left: stated(&["w:start", "w:left"]),
-                right: stated(&["w:end", "w:right"]),
+                left: stated(&crate::names::EDGE_START),
+                right: stated(&crate::names::EDGE_END),
             });
         }
         rows.push(Row { cells });
@@ -2231,8 +2241,8 @@ fn read_table(
         borders: Borders {
             top: side(&["w:top"]),
             bottom: side(&["w:bottom"]),
-            left: side(&["w:start", "w:left"]),
-            right: side(&["w:end", "w:right"]),
+            left: side(&crate::names::EDGE_START),
+            right: side(&crate::names::EDGE_END),
             inside_horizontal: side(&["w:insideH"]),
             inside_vertical: side(&["w:insideV"]),
         },
@@ -3435,7 +3445,7 @@ impl<'a> Layout<'a> {
         if let Some(face) = unnamed {
             self.page.note(vocabulary().marks.format(
                 "render_line_face",
-                &[("face", &crate::support::one_line(face))],
+                &[("face", &crate::support::sentence_value(face.clone()))],
             ));
         }
         let baseline = line.top + ascent;
@@ -3847,6 +3857,7 @@ impl Table {
 mod tests {
     use super::*;
     use crate::render::{lines_of, pictures_of};
+    use std::fmt::Write as _;
 
     /// [`super::render`] with the default formula input: a Word document holds no formula.
     fn laid_out(parts: &[(String, Vec<u8>)], faces: &Faces) -> Result<Laid, Failure> {
@@ -3860,17 +3871,101 @@ mod tests {
         r#" w:header="708" w:footer="708"/></w:sectPr>"#,
     );
 
-    /// A body part holding `blocks`, on the section above, and the rest of the section a test states.
-    fn body(blocks: &str, section: &str) -> String {
-        format!("<w:document><w:body>{blocks}{section}</w:body></w:document>")
+    /// The declarations every test part states, so each part is namespace-well-formed and a name is
+    /// read by the namespace it is in rather than by the prefix the fixture happens to spell.
+    const NS: &[(&str, &str)] = &[
+        (
+            "w",
+            "http://schemas.openxmlformats.org/wordprocessingml/2006/main",
+        ),
+        (
+            "r",
+            "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
+        ),
+        ("a", "http://schemas.openxmlformats.org/drawingml/2006/main"),
+        (
+            "c",
+            "http://schemas.openxmlformats.org/drawingml/2006/chart",
+        ),
+        (
+            "m",
+            "http://schemas.openxmlformats.org/officeDocument/2006/math",
+        ),
+        (
+            "wp",
+            "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing",
+        ),
+        (
+            "pic",
+            "http://schemas.openxmlformats.org/drawingml/2006/picture",
+        ),
+        (
+            "wps",
+            "http://schemas.microsoft.com/office/word/2010/wordprocessingShape",
+        ),
+        ("v", "urn:schemas-microsoft-com:vml"),
+        ("o", "urn:schemas-microsoft-com:office:office"),
+        (
+            "mc",
+            "http://schemas.openxmlformats.org/markup-compatibility/2006",
+        ),
+    ];
+
+    /// The [`NS`] declarations the tag text `tag` does not state itself, each with the space before
+    /// it.
+    fn missing(tag: &str) -> String {
+        let mut out = String::new();
+        for (prefix, uri) in NS {
+            if !tag.contains(&format!("xmlns:{prefix}=")) {
+                write!(out, r#" xmlns:{prefix}="{uri}""#).expect("a string is always writable");
+            }
+        }
+        out
     }
 
-    /// A package of the parts a test names.
+    /// A body part holding `blocks`, on the section above, and the rest of the section a test states.
+    fn body(blocks: &str, section: &str) -> String {
+        format!(
+            "<w:document{}><w:body>{blocks}{section}</w:body></w:document>",
+            missing("")
+        )
+    }
+
+    /// A package of the parts a test names. An XML part whose root states no declaration of its own
+    /// is given [`NS`], so a fixture states the namespaces its names are read by.
     fn package(parts: &[(&str, &[u8])]) -> Vec<(String, Vec<u8>)> {
         parts
             .iter()
-            .map(|(name, bytes)| ((*name).to_string(), bytes.to_vec()))
+            .map(|(name, bytes)| {
+                let bytes = if std::path::Path::new(name)
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("xml"))
+                {
+                    declared(bytes)
+                } else {
+                    bytes.to_vec()
+                };
+                ((*name).to_string(), bytes)
+            })
             .collect()
+    }
+
+    /// `bytes` with the [`NS`] declarations its root tag does not state itself, inserted into it.
+    fn declared(bytes: &[u8]) -> Vec<u8> {
+        let Ok(text) = std::str::from_utf8(bytes) else {
+            return bytes.to_vec();
+        };
+        let Some(at) = text.find('>') else {
+            return bytes.to_vec();
+        };
+        // A root that closes itself states its declarations before the `/`, or the inserted ones
+        // would stand after it and the part would be no XML at all.
+        let at = if text[..at].ends_with('/') {
+            at - 1
+        } else {
+            at
+        };
+        format!("{}{}{}", &text[..at], missing(&text[..at]), &text[at..]).into_bytes()
     }
 
     /// A body part alone, on the standard section.
@@ -4503,7 +4598,9 @@ mod tests {
             )
             .expect("a string is always writable");
         }
-        format!(r"<Relationships>{entries}</Relationships>")
+        format!(
+            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">{entries}</Relationships>"#
+        )
     }
 
     #[test]
@@ -4751,7 +4848,7 @@ mod tests {
         (
             "word/_rels/document.xml.rels".to_string(),
             format!(
-                "<Relationships><Relationship Id=\"rIdChart\" Type=\"\
+                "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rIdChart\" Type=\"\
                  http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart\" \
                  Target=\"{target}\"/></Relationships>"
             )
@@ -5061,6 +5158,38 @@ mod tests {
     }
 
     #[test]
+    fn an_element_in_another_namespace_is_no_object_of_this_one() {
+        // The census reads the same elements the arm does, by namespace and local name together: an
+        // `OLEObject` in a namespace the engine does not know names no object, so the preview beside
+        // it stays a drawing of its own rather than vanishing from the report as the object's.
+        let blocks = concat!(
+            r#"<w:p><w:r><w:object>"#,
+            r#"<v:shape style="width:72pt;height:72pt"><v:imagedata r:id="rIdPreview"/></v:shape>"#,
+            r#"<q:OLEObject xmlns:q="urn:example:not-office" r:id="rIdObject"/>"#,
+            r"</w:object></w:r></w:p>",
+        );
+        let parts = package(&[
+            ("word/document.xml", body(blocks, SECTION).as_bytes()),
+            (
+                "word/_rels/document.xml.rels",
+                relationships(&[
+                    ("rIdPreview", "media/image1.emf"),
+                    ("rIdObject", "embeddings/oleObject1.bin"),
+                ])
+                .as_bytes(),
+            ),
+            ("word/media/image1.emf", b"x"),
+            ("word/embeddings/oleObject1.bin", b"x"),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let lines: Vec<&str> = laid.unshown.iter().map(String::as_str).collect();
+        assert!(
+            lines.iter().any(|line| line.contains("embedded drawing")),
+            "the preview is a drawing, not the object's: {lines:?}"
+        );
+    }
+
+    #[test]
     fn an_object_in_a_header_no_page_draws_is_still_one_object_loss() {
         // The body ends with a section that references no header of its own, and the section before it
         // references one holding an embedded object. No page draws that header, and the package still
@@ -5084,7 +5213,7 @@ mod tests {
             r"</w:object></w:r></w:p></w:hdr>",
         );
         let header_rels = concat!(
-            r"<Relationships>",
+            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">",
             r#"<Relationship Id="rIdPreview" Type="http://schemas.openxmlformats.org/officeDocument/"#,
             r#"2006/relationships/image" Target="media/image1.emf"/>"#,
             r#"<Relationship Id="rIdObject" Type="http://schemas.openxmlformats.org/officeDocument/"#,
@@ -5127,7 +5256,7 @@ mod tests {
             r"</w:object></w:r></w:p>",
         );
         let rels = concat!(
-            r"<Relationships>",
+            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">",
             r#"<Relationship Id="rIdPreview" Type="http://schemas.openxmlformats.org/officeDocument/"#,
             r#"2006/relationships/image" Target="media/preview.png"/>"#,
             r#"<Relationship Id="rIdObject" Type="http://schemas.openxmlformats.org/officeDocument/"#,
@@ -5163,7 +5292,7 @@ mod tests {
             ("word/document.xml", body(blocks, SECTION).as_bytes()),
             (
                 "word/_rels/document.xml.rels",
-                b"<Relationships></Relationships>",
+                b"<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"></Relationships>",
             ),
         ]);
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
@@ -5185,7 +5314,7 @@ mod tests {
         );
         let rels = format!(
             concat!(
-                r"<Relationships>",
+                r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">",
                 r#"<Relationship Id="rIdPreview" Type="http://schemas.openxmlformats.org/officeDocument/"#,
                 r#"2006/relationships/image" Target="media/{preview}"/>"#,
                 r#"<Relationship Id="rIdInner" Type="http://schemas.openxmlformats.org/officeDocument/"#,
@@ -5300,6 +5429,24 @@ mod tests {
                 .any(|line| line.contains("past the page's edge")),
             "{:?}",
             pages[0].unshown
+        );
+    }
+
+    #[test]
+    fn a_body_cut_before_its_own_element_is_named_with_the_part() {
+        // The part states no page, so the document is refused — and the refusal names the part and
+        // the cut, as the reading of the same bytes names it, rather than as a document with no page.
+        let parts = package(&[(
+            "word/document.xml",
+            b"<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"",
+        )]);
+        let Err(failure) = laid_out(&parts, Faces::carried()) else {
+            panic!("the document is refused");
+        };
+        assert_eq!(failure.class, "usage");
+        assert_eq!(
+            failure.reason,
+            crate::support::part_cut_note("word/document.xml")
         );
     }
 
@@ -5494,7 +5641,7 @@ mod tests {
             r"</a:graphic></wp:inline></w:drawing></w:r></w:p>",
         );
         let rels = concat!(
-            r"<Relationships>",
+            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">",
             r#"<Relationship Id="rIdVideo" Type="http://schemas.openxmlformats.org/"#,
             r#"officeDocument/2006/relationships/video" Target="file:///movie.mp4" "#,
             r#"TargetMode="External"/></Relationships>"#,
@@ -5519,7 +5666,7 @@ mod tests {
             r"</v:shape></w:pict></w:r></w:p>",
         );
         let rels = concat!(
-            r"<Relationships>",
+            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">",
             r#"<Relationship Id="rIdPreview" Type="http://schemas.openxmlformats.org/"#,
             r#"officeDocument/2006/relationships/image" Target="media/preview.emf"/>"#,
             r#"<Relationship Id="rIdObject" Type="http://schemas.openxmlformats.org/"#,
@@ -5557,7 +5704,7 @@ mod tests {
             r"</a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>",
         );
         let rels = concat!(
-            r"<Relationships>",
+            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">",
             r#"<Relationship Id="rId6" Type="http://schemas.openxmlformats.org/"#,
             r#"officeDocument/2006/relationships/image" Target="media/image1.png"/>"#,
             r"</Relationships>",
@@ -5585,7 +5732,7 @@ mod tests {
             r"</wp:inline></w:drawing></w:r></w:p>",
         );
         let rels = concat!(
-            r"<Relationships>",
+            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">",
             r#"<Relationship Id="rIdStill" Type="http://schemas.openxmlformats.org/"#,
             r#"officeDocument/2006/relationships/image" Target="media/image1.png"/>"#,
             r#"<Relationship Id="rIdVideo" Type="http://schemas.openxmlformats.org/"#,
@@ -5616,7 +5763,7 @@ mod tests {
             r"</wp:inline></w:drawing></w:r></w:p>",
         );
         let rels = concat!(
-            r"<Relationships>",
+            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">",
             r#"<Relationship Id="rIdStill" Type="http://schemas.openxmlformats.org/"#,
             r#"officeDocument/2006/relationships/image" Target="media/image1.png"/>"#,
             r#"<Relationship Id="rIdVideo" Type="http://schemas.openxmlformats.org/"#,
@@ -5644,7 +5791,7 @@ mod tests {
             r#"<v:imagedata r:id="rIdStill"/><v:video/></v:shape></w:pict></w:r></w:p>"#,
         );
         let rels = concat!(
-            r"<Relationships>",
+            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">",
             r#"<Relationship Id="rIdStill" Type="http://schemas.openxmlformats.org/"#,
             r#"officeDocument/2006/relationships/image" Target="media/image1.png"/>"#,
             r"</Relationships>",

@@ -106,18 +106,14 @@ pub(super) const OFF_VALUES: &[&str] = &["false", "0", "off"];
 
 // ── the dialect a part is written in ─────────────────────────────────────────────────────────
 
-/// The transitional wordprocessingml namespace `create` writes and the strict one some producers
-/// do.
-pub(super) const WORD_NAMESPACE: &str =
-    "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
-pub(super) const STRICT_WORD_NAMESPACE: &str = "http://purl.oclc.org/ooxml/wordprocessingml/main";
-/// The relationship namespaces that go with them.
-pub(super) const WORD_RELATIONSHIPS: &str =
-    "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
-pub(super) const STRICT_RELATIONSHIPS: &str =
-    "http://purl.oclc.org/ooxml/officeDocument/relationships";
-
 /// The two readings of OOXML a part may be written in.
+///
+/// A dialect spells the same vocabulary under its own URI, and the invariant this module relies on
+/// is that every prefix it writes has both spellings in the vocabulary's `namespaces` table — the
+/// transitional URI first, the strict one second. [`Dialect::transitional`] and [`Dialect::strict`]
+/// read that table directly, so a prefix the table states with one URI only cannot be asked for the
+/// other in silence: the lookup panics naming the namespace and the URI it lacks. The unit test
+/// below checks that every prefix this dialect uses states both spellings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Dialect {
     Transitional,
@@ -125,9 +121,11 @@ pub(super) enum Dialect {
 }
 
 impl Dialect {
-    /// The dialect `part` is written in: `Strict` when its root binds `w` to the strict namespace.
+    /// The dialect `part` is written in: `Strict` when its root's namespace is the strict one. The
+    /// prefix is not consulted — a strict part keeps the conventional `w`, and a re-prefixed one
+    /// need not use it at all.
     pub(super) fn of(part: &str) -> Self {
-        if part.contains(&format!("xmlns:w=\"{STRICT_WORD_NAMESPACE}\"")) {
+        if crate::names::root_uri(part).as_deref() == Some(Self::strict("w")) {
             Self::Strict
         } else {
             Self::Transitional
@@ -142,20 +140,32 @@ impl Dialect {
         }
     }
 
-    /// The wordprocessingml namespace this dialect binds `w` to.
-    pub(super) const fn word_ns(self) -> &'static str {
+    /// The transitional URI the vocabulary states for `prefix`.
+    fn transitional(prefix: &str) -> &'static str {
+        crate::vocabulary::vocabulary().namespaces.uri(prefix, 0)
+    }
+
+    /// The strict URI the vocabulary states for `prefix`.
+    fn strict(prefix: &str) -> &'static str {
+        crate::vocabulary::vocabulary().namespaces.uri(prefix, 1)
+    }
+
+    /// The URI this dialect spells the namespace `prefix` with.
+    fn uri(self, prefix: &str) -> &'static str {
         match self {
-            Self::Strict => STRICT_WORD_NAMESPACE,
-            Self::Transitional => WORD_NAMESPACE,
+            Self::Transitional => Self::transitional(prefix),
+            Self::Strict => Self::strict(prefix),
         }
     }
 
+    /// The wordprocessingml namespace this dialect uses.
+    pub(super) fn word_ns(self) -> &'static str {
+        self.uri("w")
+    }
+
     /// The relationship namespace this dialect uses.
-    pub(super) const fn relationship_ns(self) -> &'static str {
-        match self {
-            Self::Strict => STRICT_RELATIONSHIPS,
-            Self::Transitional => WORD_RELATIONSHIPS,
-        }
+    pub(super) fn relationship_ns(self) -> &'static str {
+        self.uri("r")
     }
 
     /// The `<w:jc>` value an alignment names: the strict schema spells a paragraph's leading and
@@ -190,18 +200,7 @@ impl Dialect {
     /// The DrawingML namespaces a picture is written in, per dialect: the wordprocessing drawing
     /// one, the main one and the picture one.
     pub(super) fn drawing_namespaces(self) -> (&'static str, &'static str, &'static str) {
-        match self {
-            Self::Transitional => (
-                "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing",
-                "http://schemas.openxmlformats.org/drawingml/2006/main",
-                "http://schemas.openxmlformats.org/drawingml/2006/picture",
-            ),
-            Self::Strict => (
-                "http://purl.oclc.org/ooxml/drawingml/wordprocessingDrawing",
-                "http://purl.oclc.org/ooxml/drawingml/main",
-                "http://purl.oclc.org/ooxml/drawingml/picture",
-            ),
-        }
+        (self.uri("wp"), self.uri("a"), self.uri("pic"))
     }
 }
 
@@ -406,7 +405,7 @@ fn apply(editor: &mut Editor, xml_text: &str, edit: &Value) -> Result<String, Fa
             }
             run_indices.sort_unstable();
             run_indices.dedup();
-            let formatted = format::format_runs(element, &runs.runs, &run_indices, &format)?;
+            let formatted = format::format_runs(element, &runs.runs, &run_indices, &format);
             marks::note_unnamed(element, &formatted.spans, &mut |message, loss| {
                 editor.note(message, loss);
             });
@@ -510,6 +509,26 @@ mod tests {
             .expect("a generated document");
         let editor = Editor::open(&path, Family::Docx).expect("an opened document");
         (editor, directory)
+    }
+
+    #[test]
+    fn every_prefix_the_dialect_writes_states_both_spellings() {
+        // `Dialect::strict` reads the second URI of the entry it names, and the vocabulary answers a
+        // missing one by panicking with the namespace: this is what holds that an edit can be asked
+        // for either dialect of every prefix it writes.
+        let namespaces = &crate::vocabulary::vocabulary().namespaces;
+        for prefix in ["w", "r", "wp", "a", "pic"] {
+            let uris = namespaces.uris(prefix);
+            assert_eq!(
+                uris.len(),
+                2,
+                "`{prefix}` states a transitional and a strict spelling"
+            );
+            assert_ne!(
+                uris[0], uris[1],
+                "`{prefix}` states two different spellings"
+            );
+        }
     }
 
     /// A body whose paragraphs are nested `depth` levels deep, with one text-bearing paragraph at

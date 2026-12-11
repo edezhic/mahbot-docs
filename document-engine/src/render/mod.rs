@@ -294,9 +294,11 @@ pub(crate) fn refusal(key: &str) -> Failure {
     Failure::usage(crate::vocabulary::vocabulary().marks.get(key))
 }
 
-/// The bound a part reached: one that nests past the depth bound is read down to it and the rest of
-/// it is left out, and one that holds more elements than the element bound is refused whole.
-#[derive(Clone, Copy)]
+/// What a part's reader reached: one that nests past the depth bound is read down to it and the rest
+/// of it is left out, one that holds more elements than the element bound is refused whole, one whose
+/// bytes are not readable XML is named with the fault the reader found, and one cut short states what
+/// it reached and is named with the part.
+#[derive(Clone, Debug)]
 pub(crate) enum PartBound {
     /// It nests deeper than
     /// [`xml_element_depth_max`](crate::vocabulary::Limits::xml_element_depth_max), so the content
@@ -305,34 +307,46 @@ pub(crate) enum PartBound {
     /// It holds more elements than
     /// [`part_elements_max`](crate::vocabulary::RenderBounds::part_elements_max), so it is refused.
     Elements,
+    /// Its bytes are not readable XML, with the fault the reader found.
+    Malformed(String),
+    /// It stops before the end of its bytes: what it states is read, and what it would have stated
+    /// after that point is the loss.
+    CutShort,
 }
 
 impl PartBound {
-    /// The line a part that reached this bound states: the part and the bound it reached, never that
-    /// the file could not be read.
-    pub(crate) fn line(self, part: &str) -> String {
-        let vocabulary = crate::vocabulary::vocabulary();
-        let (mark, max) = match self {
-            Self::Depth => (
-                "render_part_too_deep",
-                vocabulary.limits.xml_element_depth_max.to_string(),
-            ),
-            Self::Elements => (
-                "render_part_too_many",
-                vocabulary.render.part_elements_max.to_string(),
-            ),
-        };
-        vocabulary.marks.format(
-            mark,
-            &[
-                ("name", &crate::support::one_line(part.to_string())),
-                ("max", &max),
-            ],
-        )
+    /// The bound a walk that stopped on `fault` reached: a part nested past the depth bound, or one
+    /// whose declaration cannot be decoded, with the fault the reader found.
+    pub(crate) fn of(fault: &crate::names::Fault) -> Self {
+        match fault.malformed() {
+            Some(reason) => Self::Malformed(reason.to_owned()),
+            None => Self::Depth,
+        }
+    }
+
+    /// The line a part that reached this bound states: the part and what is wrong with it — the bound
+    /// it reached, or the fault the reader found — never only that the file could not be read. The
+    /// name is folded where the sentence is built, so no part a document names can write into it.
+    pub(crate) fn line(&self, part: &str) -> String {
+        match self {
+            Self::Depth => crate::support::too_deep_note(part),
+            Self::Elements => {
+                let vocabulary = crate::vocabulary::vocabulary();
+                vocabulary.marks.format(
+                    "render_part_too_many",
+                    &[
+                        ("name", &crate::support::sentence_value(part.to_owned())),
+                        ("max", &vocabulary.render.part_elements_max.to_string()),
+                    ],
+                )
+            }
+            Self::Malformed(reason) => crate::support::part_malformed_note(part, reason),
+            Self::CutShort => crate::support::part_cut_note(part),
+        }
     }
 
     /// The failure it states.
-    pub(crate) fn failure(self, part: &str) -> Failure {
+    pub(crate) fn failure(&self, part: &str) -> Failure {
         Failure::usage(self.line(part))
     }
 }
@@ -390,7 +404,7 @@ fn office(
             return Rendered::Refused(Failure::usage(vocabulary().marks.format(
                 "render_part_too_large",
                 &[
-                    ("name", &crate::support::one_line(name)),
+                    ("name", &crate::support::sentence_value(name)),
                     ("max", &max.to_string()),
                 ],
             )));
@@ -418,8 +432,8 @@ fn office(
                 let line = vocabulary().marks.format(
                     "render_face_untrusted",
                     &[
-                        ("name", &crate::support::one_line(name)),
-                        ("form", &crate::support::one_line(form)),
+                        ("name", &crate::support::sentence_value(name)),
+                        ("form", &crate::support::sentence_value(form)),
                     ],
                 );
                 laid.notes.push(line);
@@ -589,4 +603,23 @@ pub(crate) fn parsed(text: &str) -> Option<f64> {
 pub(crate) fn mark_value(value: f64) -> String {
     let text = format!("{value:.2}");
     text.trim_end_matches('0').trim_end_matches('.').to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::PartBound;
+
+    /// Every arm of a part's sentence folds the part's name, so a name a document states cannot
+    /// write into a render's report. The arms that delegate are pinned where their sentences are
+    /// built ([`crate::support`]); the one that builds its own is pinned here.
+    #[test]
+    fn the_element_bound_sentence_folds_the_part_name() {
+        let part = "word/a\nb\u{1b}[31m.xml";
+        let line = PartBound::Elements.line(part);
+        assert!(
+            !line.chars().any(char::is_control) && !line.contains('\n'),
+            "one line, no control character: {line:?}"
+        );
+        assert!(line.contains("word/a\\nb_[31m.xml"), "{line:?}");
+    }
 }
