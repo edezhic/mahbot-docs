@@ -1341,8 +1341,7 @@ fn format_slide_runs(
         let run_xml = &xml_text[run.start..run.end];
         let open = OPEN_RUN
             .find(run_xml)
-            .map(|found| found.as_str().to_string())
-            .unwrap_or_default();
+            .map_or_default(|found| found.as_str().to_string());
         let own = slide_run_properties(run_xml).unwrap_or_default();
         let at = (!own.is_empty()).then(|| run_xml.find(&own)).flatten();
         let next = formatted_slide_run_properties(run_xml, format)?;

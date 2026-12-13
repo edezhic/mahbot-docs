@@ -446,8 +446,7 @@ pub(super) fn scalar_text(value: &Value, what: &str) -> Result<String, Failure> 
 pub(super) fn hex_digits(value: Option<&Value>) -> Result<String, Failure> {
     let digits = value
         .and_then(Value::as_str)
-        .map(|text| text.strip_prefix('#').unwrap_or(text))
-        .unwrap_or_default();
+        .map_or_default(|text| text.strip_prefix('#').unwrap_or(text));
     let wanted = *crate::vocabulary::color_digits();
     let shape = usize::try_from(wanted).unwrap_or(usize::MAX);
     if digits.chars().count() != shape || !digits.chars().all(|c| c.is_ascii_hexdigit()) {

@@ -32,12 +32,12 @@ use std::collections::BTreeMap;
 
 use super::breaks;
 use super::read::{
-    Block, Cell, Content, Field, Item, LineSpacing, Paragraph, ParagraphFormat, TabAlignment,
+    Block, Cell, Content, Field, Item, LineSpacing, Paragraph, ParagraphFormat, Run, TabAlignment,
     TabStop, Table,
 };
 use super::text::{
     Font, measure_descent, measure_line_height, measure_text_height, measure_text_width,
-    unknown_character, unknown_font,
+    unknown_font,
 };
 
 /// The slack two lengths must differ by to count as different, from the layout constants data.
@@ -376,7 +376,7 @@ fn paragraph_lines(paragraph: &Paragraph, column: f64, pass: &Pass<'_>) -> Optio
             Token::Space(font) => {
                 // A space starts no line and adds no height, so a paragraph of nothing but spaces is
                 // measured as its mark.
-                line.position += measure_text_width(" ", font, line.position);
+                line.position += measure_text_width(" ", font, line.position)?;
             }
             Token::Tab(font) => {
                 // A tab is as tall as the run that carries it, and starts the line whether or not it
@@ -393,7 +393,7 @@ fn paragraph_lines(paragraph: &Paragraph, column: f64, pass: &Pass<'_>) -> Optio
                     // where it is.
                     continue;
                 }
-                line.position = at_stop(line.position, stop, &tokens[index + 1..]);
+                line.position = at_stop(line.position, stop, &tokens[index + 1..])?;
             }
             Token::Picture {
                 width: picture,
@@ -409,14 +409,14 @@ fn paragraph_lines(paragraph: &Paragraph, column: f64, pass: &Pass<'_>) -> Optio
                 line.started = true;
             }
             Token::Word(pieces) => {
-                let word_width = width_of(pieces, line.position);
+                let word_width = width_of(pieces, line.position)?;
                 if line.position + word_width > limit + tolerance() && line.started {
                     lines.push(finish_line(&line, paragraph, lines.is_empty()));
                     line = Filling::at(left);
                 }
                 // A word wider than the whole line is cut character by character, as Word cuts it.
                 if !line.started
-                    && width_of(pieces, line.position) > limit - line.position + tolerance()
+                    && width_of(pieces, line.position)? > limit - line.position + tolerance()
                 {
                     // One buffer for a character's own spelling, reused across the cut: a cut is per
                     // character, and an allocation per character is what a long unbroken word pays
@@ -426,7 +426,7 @@ fn paragraph_lines(paragraph: &Paragraph, column: f64, pass: &Pass<'_>) -> Optio
                         for scalar in text.chars() {
                             character.clear();
                             character.push(scalar);
-                            let advance = measure_text_width(&character, font, line.position);
+                            let advance = measure_text_width(&character, font, line.position)?;
                             if line.started && line.position + advance > limit + tolerance() {
                                 lines.push(finish_line(&line, paragraph, lines.is_empty()));
                                 line = Filling::at(left);
@@ -438,7 +438,7 @@ fn paragraph_lines(paragraph: &Paragraph, column: f64, pass: &Pass<'_>) -> Optio
                     }
                     continue;
                 }
-                line.position += width_of(pieces, line.position);
+                line.position += width_of(pieces, line.position)?;
                 for (text, font) in pieces {
                     let height = measure_text_height(text, font)
                         .unwrap_or_else(|| measure_line_height(font));
@@ -556,32 +556,32 @@ fn next_stop(position: f64, stops: &[TabStop], hanging: Option<TabStop>) -> TabS
 
 /// Where the text after a tab starts at `stop`: at the stop itself for a left one, and as far before
 /// it as that text is wide for a centred or a right one — never behind where the line already is.
-fn at_stop(position: f64, stop: TabStop, rest: &[Token]) -> f64 {
-    (stop.position - shift_at(stop.alignment, rest)).max(position)
+fn at_stop(position: f64, stop: TabStop, rest: &[Token]) -> Option<f64> {
+    Some((stop.position - shift_at(stop.alignment, rest)?).max(position))
 }
 
 /// How far before its stop the text after a tab starts: none for a left stop, half its width for a
 /// centred one, and all of it for a right one.
-fn shift_at(alignment: TabAlignment, rest: &[Token]) -> f64 {
+fn shift_at(alignment: TabAlignment, rest: &[Token]) -> Option<f64> {
     match alignment {
-        TabAlignment::Left => 0.0,
-        TabAlignment::Center => width_after_tab(rest) / 2.0,
+        TabAlignment::Left => Some(0.0),
+        TabAlignment::Center => Some(width_after_tab(rest)? / 2.0),
         TabAlignment::Right => width_after_tab(rest),
     }
 }
 
 /// The width of the text after a tab, up to the next tab or the end of the paragraph, trailing
 /// spaces left out: what a right or centred stop lines up.
-fn width_after_tab(rest: &[Token]) -> f64 {
+fn width_after_tab(rest: &[Token]) -> Option<f64> {
     let mut width = 0.0;
     let mut committed = 0.0;
     for token in rest {
         match token {
             Token::Word(pieces) => {
-                width += width_of(pieces, 0.0);
+                width += width_of(pieces, 0.0)?;
                 committed = width;
             }
-            Token::Space(font) => width += measure_text_width(" ", font, 0.0),
+            Token::Space(font) => width += measure_text_width(" ", font, 0.0)?,
             Token::Picture { width: picture, .. } => {
                 width += picture;
                 committed = width;
@@ -589,35 +589,60 @@ fn width_after_tab(rest: &[Token]) -> f64 {
             Token::Tab(_) => break,
         }
     }
-    committed
+    Some(committed)
 }
 
 /// A word's width, measured piece by piece from `start`.
-fn width_of(pieces: &[(String, Font)], start: f64) -> f64 {
+fn width_of(pieces: &[(String, Font)], start: f64) -> Option<f64> {
     let mut position = start;
     for (text, font) in pieces {
-        position += measure_text_width(text, font, position);
+        position += measure_text_width(text, font, position)?;
     }
-    position - start
+    Some(position - start)
 }
 
-/// Whether the measurer knows a run's face and every character of the text it measures in it.
-fn known_text(text: &str, font: &Font) -> bool {
-    text.is_empty() || (!unknown_font(font) && unknown_character(text, font).is_none())
+/// One piece of a paragraph's text stream, in order: a character and the font it is drawn in, a tab,
+/// or a picture.
+enum Piece {
+    Character(char, usize),
+    Tab(usize),
+    Picture { width: f64, height: f64 },
+}
+
+/// A run's text as the pieces the fill places, answering the characters its own face measures.
+fn run_pieces(run: &Run, latin: usize, east: usize, pieces: &mut Vec<Piece>) -> String {
+    let mut own = String::new();
+    for character in run.text.chars() {
+        // A run's text is shown as Word shows it: a tab moves to the next tab stop, and a line break
+        // — which the writer states as `<w:br/>`, never inside `<w:t>` — is shown as a space, so
+        // neither is a character the measurer must know.
+        match character {
+            '\t' => {
+                pieces.push(Piece::Tab(latin));
+                continue;
+            }
+            '\n' | '\r' => {
+                own.push(' ');
+                pieces.push(Piece::Character(' ', latin));
+                continue;
+            }
+            _ => {}
+        }
+        if breaks::is_east_asian(character) {
+            pieces.push(Piece::Character(character, east));
+        } else {
+            own.push(character);
+            pieces.push(Piece::Character(character, latin));
+        }
+    }
+    own
 }
 
 /// A paragraph's items as the tokens the fill places, or `None` at a character or a face the measurer
 /// does not know.
 fn tokens_of(paragraph: &Paragraph, pass: &Pass<'_>) -> Option<Vec<Token>> {
-    // One piece of the paragraph's text stream, in order: a character and the font it is drawn in, a
-    // tab, or a picture.
-    enum Piece {
-        Character(char, usize),
-        Tab(usize),
-        Picture { width: f64, height: f64 },
-    }
     let mut fonts: Vec<Font> = Vec::new();
-    let font_of = |font: &Font, fonts: &mut Vec<Font>| -> usize {
+    let mut font_of = |font: &Font| -> usize {
         if let Some(at) = fonts.iter().position(|known| same_font(known, font)) {
             at
         } else {
@@ -630,30 +655,24 @@ fn tokens_of(paragraph: &Paragraph, pass: &Pass<'_>) -> Option<Vec<Token>> {
         match item {
             Item::Text(run) => {
                 let east = super::text::east_asian_font(&run.font);
-                let latin = font_of(&run.font, &mut fonts);
-                let east = font_of(&east, &mut fonts);
+                let latin = font_of(&run.font);
+                let east = font_of(&east);
                 // The run's characters its own face measures, checked once rather than per character.
-                let mut own = String::new();
-                for character in run.text.chars() {
-                    if breaks::is_east_asian(character) {
-                        pieces.push(Piece::Character(character, east));
-                    } else {
-                        own.push(character);
-                        pieces.push(Piece::Character(character, latin));
-                    }
-                }
-                if !known_text(&own, &run.font) {
+                let own = run_pieces(run, latin, east, &mut pieces);
+                // A run naming a face the engine does not carry stops the layout; its characters
+                // are checked as they are measured, by [`measure_text_width`].
+                if !own.is_empty() && unknown_font(&run.font) {
                     return None;
                 }
             }
             Item::Tab(font) => {
-                let at = font_of(font, &mut fonts);
+                let at = font_of(font);
                 pieces.push(Piece::Tab(at));
             }
             Item::PageBreak => {}
             Item::Field(field, font) => {
                 let text = field_text(field, pass);
-                let at = font_of(font, &mut fonts);
+                let at = font_of(font);
                 for character in text.chars() {
                     pieces.push(Piece::Character(character, at));
                 }
@@ -722,7 +741,6 @@ fn same_font(one: &Font, other: &Font) -> bool {
     one.name == other.name
         && one.size == other.size
         && one.bold == other.bold
-        && one.italic == other.italic
         && one.character_spacing == other.character_spacing
         && one.scale == other.scale
         && one.monospaced == other.monospaced
@@ -731,15 +749,8 @@ fn same_font(one: &Font, other: &Font) -> bool {
 /// A field's number as text: what the pass wrote into it, or nothing when it has none.
 fn field_text(field: &Field, pass: &Pass<'_>) -> String {
     match field {
-        Field::PageReference(name) => pass
-            .numbers
-            .get(name)
-            .map(ToString::to_string)
-            .unwrap_or_default(),
-        Field::PageCount => pass
-            .page_count
-            .map(|count| count.to_string())
-            .unwrap_or_default(),
+        Field::PageReference(name) => pass.numbers.get(name).map_or_default(ToString::to_string),
+        Field::PageCount => pass.page_count.map_or_default(|count| count.to_string()),
         Field::PageNumber => String::new(),
     }
 }
@@ -820,14 +831,14 @@ fn paragraph_widths(paragraph: &Paragraph, pass: &Pass<'_>) -> Option<(f64, f64)
         let start = if first { position } else { left };
         match token {
             Token::Word(pieces) => {
-                let width = width_of(pieces, position);
+                let width = width_of(pieces, position)?;
                 min = min.max(start + width + right);
                 position += width;
             }
-            Token::Space(font) => position += measure_text_width(" ", font, position),
+            Token::Space(font) => position += measure_text_width(" ", font, position)?,
             Token::Tab(_) => {
                 let stop = stops.first_line(position);
-                position = at_stop(position, stop, &tokens[index + 1..]);
+                position = at_stop(position, stop, &tokens[index + 1..])?;
             }
             Token::Picture { width, .. } => {
                 min = min.max(start + width + right);
@@ -1253,7 +1264,7 @@ mod tests {
         let mut document = content(60);
         let font = Font::default();
         let mut text = String::new();
-        while measure_text_width(&text, &font, 0.0) <= column() {
+        while measure_text_width(&text, &font, 0.0).expect("a stated width") <= column() {
             text.push('a');
         }
         text.pop();
@@ -1289,16 +1300,17 @@ mod tests {
         // line already is.
         let font = Font::default();
         let rest = [Token::Word(vec![("centred".to_string(), font.clone())])];
-        let width = measure_text_width("centred", &font, 0.0);
+        let width = measure_text_width("centred", &font, 0.0).expect("a stated width");
         let stop = |alignment| TabStop {
             position: 200.0,
             alignment,
         };
-        assert!((at_stop(0.0, stop(TabAlignment::Left), &rest) - 200.0).abs() < 1e-9);
-        assert!(
-            (at_stop(0.0, stop(TabAlignment::Center), &rest) - (200.0 - width / 2.0)).abs() < 1e-9
-        );
-        assert!((at_stop(0.0, stop(TabAlignment::Right), &rest) - (200.0 - width)).abs() < 1e-9);
-        assert!((at_stop(300.0, stop(TabAlignment::Right), &rest) - 300.0).abs() < 1e-9);
+        let at = |position, alignment| {
+            at_stop(position, stop(alignment), &rest).expect("a stated width")
+        };
+        assert!((at(0.0, TabAlignment::Left) - 200.0).abs() < 1e-9);
+        assert!((at(0.0, TabAlignment::Center) - (200.0 - width / 2.0)).abs() < 1e-9);
+        assert!((at(0.0, TabAlignment::Right) - (200.0 - width)).abs() < 1e-9);
+        assert!((at(300.0, TabAlignment::Right) - 300.0).abs() < 1e-9);
     }
 }

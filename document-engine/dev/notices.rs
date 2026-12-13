@@ -9,9 +9,11 @@ pub const PPTX_NOTICES: &[&str] = &["pptxgenjs-LICENSE.txt"];
 pub const DOCX_NOTICES: &[&str] = &["NOTICE"];
 /// The notice beside the line-break prohibitions, which are composed in this project.
 pub const LINEBREAK_NOTICES: &[&str] = &["NOTICE"];
-/// The notices and documentation that sit beside the layout's derived data, which are not data the
-/// crate's layout reads and so are not bytes the comparison's identity covers.
-pub const LAYOUT_NOTICES: &[&str] = &["LICENSE", "README.md"];
+/// The notices, documentation and records that sit beside the layout data, which are not data the
+/// crate's layout reads and so are not bytes the comparison's identity covers: the package's
+/// `LICENSE` beside the three files still derived from it, the `README.md` that states what the data
+/// is, and the records that state where its numbers come from and what moved.
+pub const LAYOUT_NOTICES: &[&str] = &["LICENSE", "README.md", "sources.json", "moves.json"];
 /// The licence that sits beside the font programs the character data is drawn with, under
 /// `assets/fonts` and `assets`: a notice rather than data a shaper reads, so it stays out of the
 /// identity however the face beside it is spelled.

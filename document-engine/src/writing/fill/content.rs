@@ -504,8 +504,7 @@ pub(super) fn select(parts: &[(String, Vec<u8>)]) -> Result<Selection, TemplateE
         let content_type = files
             .iter()
             .find(|(name, _)| *name == target)
-            .map(|(_, kind)| kind.clone())
-            .unwrap_or_default();
+            .map_or_default(|(_, kind)| kind.clone());
         templated.push((target, content_type));
     }
     Ok(Selection { config, templated })

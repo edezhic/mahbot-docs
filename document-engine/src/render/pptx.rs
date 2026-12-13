@@ -448,18 +448,15 @@ fn slide_parts(
     presentation: &Node,
     relationships: &BTreeMap<String, String>,
 ) -> Vec<Option<String>> {
-    let listed: Vec<Option<String>> = presentation
-        .child("p:sldIdLst")
-        .map(|list| {
-            list.children_named("p:sldId")
-                .map(|slide| {
-                    slide
-                        .attribute("r:id")
-                        .and_then(|id| relationships.get(id).cloned())
-                })
-                .collect()
-        })
-        .unwrap_or_default();
+    let listed: Vec<Option<String>> = presentation.child("p:sldIdLst").map_or_default(|list| {
+        list.children_named("p:sldId")
+            .map(|slide| {
+                slide
+                    .attribute("r:id")
+                    .and_then(|id| relationships.get(id).cloned())
+            })
+            .collect()
+    });
     if listed.iter().any(Option::is_some) {
         return listed;
     }
@@ -3264,14 +3261,11 @@ fn draw_table(
     if rows.is_empty() {
         return;
     }
-    let mut columns: Vec<f64> = table
-        .child("a:tblGrid")
-        .map(|grid| {
-            grid.children_named("a:gridCol")
-                .filter_map(|column| length(column, "w"))
-                .collect()
-        })
-        .unwrap_or_default();
+    let mut columns: Vec<f64> = table.child("a:tblGrid").map_or_default(|grid| {
+        grid.children_named("a:gridCol")
+            .filter_map(|column| length(column, "w"))
+            .collect()
+    });
     if columns.is_empty() {
         // A table that states no grid gives its cells equal shares of the frame it stands in.
         let count = rows

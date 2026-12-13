@@ -8,12 +8,12 @@ Development only. Nothing here is linked into `document-engine` or the product.
 | Release | `chromium/8165` |
 | Version | 160.0.8165.0 |
 | Platform | `mac-arm64` |
-| Library | `libpdfium.dylib`, SHA-256 `d421e426bd487de02fa3bd1f2aeaf56947261f790e6116951e26f729ced1b018` |
-| Archive | `pdfium-mac-arm64.tgz`, SHA-256 `112e74d717f3e0310273b70f3c8780e8a61ff11b34834124465c8305c841d350` |
+| Library | `libpdfium.dylib` |
+| Archive | `pdfium-mac-arm64.tgz` |
 | Source | https://github.com/bblanchon/pdfium-binaries/releases/download/chromium/8165/pdfium-mac-arm64.tgz |
 
-`../rasteriser.json` states the release, the platform, the library digest and the archive digest the
-comparison refuses against. The library itself is **not committed**: it is fetched once into a
+`../rasteriser.json` is the record and the one home of the release, the platform and the two digests
+the comparison refuses against. The library itself is **not committed**: it is fetched once into a
 development location outside the repository, by default
 
 ```

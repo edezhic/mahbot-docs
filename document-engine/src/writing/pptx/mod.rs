@@ -602,8 +602,7 @@ fn delete_slide(editor: &mut Editor, edit: &Value) -> Result<(), Failure> {
         .and_then(slide_list_entries);
     let targets = editor
         .peek(&rels_part_for(PRESENTATION))
-        .map(|rels| opc::relationship_map(&rels))
-        .unwrap_or_default();
+        .map_or_default(|rels| opc::relationship_map(&rels));
     let numbered = numbered_slide_list(editor).is_some();
     let sld_id = list.as_ref().and_then(|list| {
         if numbered {

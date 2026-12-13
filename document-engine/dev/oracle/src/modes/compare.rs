@@ -87,6 +87,8 @@ against PDFium, and say what was not compared
     --evidence <dir>        write the report and evidence there instead of <root>/evidence
     --library <file>        load this PDFium library (still digest-checked)
     --helper <file>         run this rasteriser helper
+    --document <id>         narrow the Office half to this corpus document (repeatable); every other
+                            document's decisions are then neither used nor stale
 
 The Office half needs no outside program; the PDF half needs PDFium and is reported as not compared
 without it. Both are hidden modes of the crate's `oracle` test target, and a mode's own arguments

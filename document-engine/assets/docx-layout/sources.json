@@ -1,0 +1,210 @@
+{
+  "data": "The Word layout data is this project's own measurement of the font programs below, cut to what a created Word document can reach: it is not the pinned `docx` package's tables. A path is relative to the crate root, except the one program the repository does not carry, which is relative to `$HOME` and fetched there.",
+  "command": "DOCUMENT_ENGINE_RECORD=1 cargo test -p document-engine --test measure -- --ignored --exact write",
+  "programs": [
+    {
+      "role": "the face a created document is measured in — the core table's widths and the line metrics",
+      "family": "Liberation Serif",
+      "weight": "regular",
+      "version": "Version 2.1.5",
+      "sha256": "058ea80864aef09a23f45cbec2bb5400bc3dfbdea01c3f10538a21fcb497fb74",
+      "licence": "SIL Open Font License 1.1",
+      "path": "dev/measure/fonts/LiberationSerif-Regular.ttf",
+      "origin": "liberation-fonts 2.1.5, the release the LibreOffice bundle ships byte for byte",
+      "metric_compatible_with": "Times New Roman"
+    },
+    {
+      "role": "the face a created document is measured in — the core table's widths and the line metrics",
+      "family": "Liberation Serif",
+      "weight": "bold",
+      "version": "Version 2.1.5",
+      "sha256": "d754ba427cfe0bca54ae052384baa8f842da5bd6550ad4da024ac441e7a7d5ce",
+      "licence": "SIL Open Font License 1.1",
+      "path": "dev/measure/fonts/LiberationSerif-Bold.ttf",
+      "origin": "liberation-fonts 2.1.5, the release the LibreOffice bundle ships byte for byte",
+      "metric_compatible_with": "Times New Roman"
+    },
+    {
+      "role": "the Arabic table's joined forms, and the fallback table's Arabic",
+      "family": "Noto Sans Arabic",
+      "weight": "regular",
+      "version": "Version 2.010; ttfautohint (v1.8.4.7-5d5b)",
+      "sha256": "d6efa4c9fac8ecefd2de19676acc3a396ba7aee99ba7a2d513950246841b6725",
+      "licence": "SIL Open Font License 1.1",
+      "licence_file": "assets/fonts/NotoSans-LICENSE.txt",
+      "path": "assets/fonts/NotoSansArabic-Regular.ttf",
+      "origin": "the crate's own face asset"
+    },
+    {
+      "role": "the fallback table's symbols and scripts",
+      "family": "Noto Sans Hebrew",
+      "weight": "regular",
+      "version": "Version 3.001; ttfautohint (v1.8.4.7-5d5b)",
+      "sha256": "671951828bd5c95db818e5bb12dcea2d0c0dda00311888522be061ee6835125e",
+      "licence": "SIL Open Font License 1.1",
+      "licence_file": "assets/fonts/NotoSans-LICENSE.txt",
+      "path": "assets/fonts/NotoSansHebrew-Regular.ttf",
+      "origin": "the crate's own face asset"
+    },
+    {
+      "role": "the fallback table's symbols and scripts",
+      "family": "Noto Sans Thai",
+      "weight": "regular",
+      "version": "Version 2.002; ttfautohint (v1.8.4.7-5d5b)",
+      "sha256": "61cf814eec46b294d6ea4401ac295d0cecd5207bd2331dcc5a15e7301d30ee44",
+      "licence": "SIL Open Font License 1.1",
+      "licence_file": "assets/fonts/NotoSans-LICENSE.txt",
+      "path": "assets/fonts/NotoSansThai-Regular.ttf",
+      "origin": "the crate's own face asset"
+    },
+    {
+      "role": "the fallback table's symbols and scripts",
+      "family": "Noto Sans Devanagari",
+      "weight": "regular",
+      "version": "Version 2.007; ttfautohint (v1.8.4.16-eb64)",
+      "sha256": "4e3c66638958c3e2ab5d37f47a8deb89fffeb7be9985c665a519bbc7ba762313",
+      "licence": "SIL Open Font License 1.1",
+      "licence_file": "assets/fonts/NotoSans-LICENSE.txt",
+      "path": "assets/fonts/NotoSansDevanagari-Regular.ttf",
+      "origin": "the crate's own face asset"
+    },
+    {
+      "role": "the fallback table's symbols and scripts",
+      "family": "Noto Sans Armenian",
+      "weight": "regular",
+      "version": "Version 2.008; ttfautohint (v1.8.4.7-5d5b)",
+      "sha256": "ae242d055bb82f7c00ae02f10e8880197725805b0e4586d1b33b384a099f362a",
+      "licence": "SIL Open Font License 1.1",
+      "licence_file": "assets/fonts/NotoSans-LICENSE.txt",
+      "path": "assets/fonts/NotoSansArmenian-Regular.ttf",
+      "origin": "the crate's own face asset"
+    },
+    {
+      "role": "the fallback table's symbols and scripts",
+      "family": "Noto Sans Georgian",
+      "weight": "regular",
+      "version": "Version 2.005; ttfautohint (v1.8.4.7-5d5b)",
+      "sha256": "89207521ae620f9988e85f0afc26070af34fffd454c3f0cb0655e494f3f3364d",
+      "licence": "SIL Open Font License 1.1",
+      "licence_file": "assets/fonts/NotoSans-LICENSE.txt",
+      "path": "assets/fonts/NotoSansGeorgian-Regular.ttf",
+      "origin": "the crate's own face asset"
+    },
+    {
+      "role": "the fallback table's symbols and scripts",
+      "family": "Noto Sans Ethiopic",
+      "weight": "regular",
+      "version": "Version 2.102; ttfautohint (v1.8.4.7-5d5b)",
+      "sha256": "f6f7fc379db9438959a2b0527e7a2cf36ea9c84626d56ec444fff37fc24c3c10",
+      "licence": "SIL Open Font License 1.1",
+      "licence_file": "assets/fonts/NotoSans-LICENSE.txt",
+      "path": "assets/fonts/NotoSansEthiopic-Regular.ttf",
+      "origin": "the crate's own face asset"
+    },
+    {
+      "role": "the fallback table's symbols and scripts",
+      "family": "Noto Sans Math",
+      "weight": "regular",
+      "version": "Version 3.000; ttfautohint (v1.8.4.7-5d5b)",
+      "sha256": "3f495fe933c06786e4d5f6d86b8ee70b6753a68ee3b9d87528726de0f6e2c47d",
+      "licence": "SIL Open Font License 1.1",
+      "licence_file": "assets/fonts/NotoSansMath-LICENSE.txt",
+      "path": "assets/fonts/NotoSansMath-Regular.ttf",
+      "origin": "the crate's own face asset"
+    },
+    {
+      "role": "the fallback table's symbols and scripts",
+      "family": "DejaVu Sans",
+      "weight": "regular",
+      "version": "Version 2.37",
+      "sha256": "7da195a74c55bef988d0d48f9508bd5d849425c1770dba5d7bfc6ce9ed848954",
+      "licence": "Bitstream Vera Fonts Copyright, the Arev glyphs in the public domain",
+      "licence_file": "assets/fonts/DejaVu-LICENSE.txt",
+      "path": "assets/fonts/DejaVuSans.ttf",
+      "origin": "the crate's own face asset"
+    },
+    {
+      "role": "the fallback table's symbols and scripts",
+      "family": "Noto Sans",
+      "weight": "regular",
+      "version": "Version 2.008; ttfautohint (v1.8) -l 8 -r 50 -G 200 -x 14 -D latn -f none -a qsq -X \"\"",
+      "sha256": "b85c38ecea8a7cfb39c24e395a4007474fa5a4fc864f6ee33309eb4948d232d5",
+      "licence": "SIL Open Font License 1.1",
+      "licence_file": "assets/NotoSans-LICENSE.txt",
+      "path": "assets/NotoSans-Regular.ttf",
+      "origin": "the crate's own writer face"
+    },
+    {
+      "role": "the East Asian fallback's line metrics",
+      "family": "Noto Sans Mono CJK JP",
+      "weight": "regular",
+      "version": "Version 2.004",
+      "sha256": "4d01725be822d144cf9a56ade981e6fb920cd7a610b8fc24cc601a920beea5b9",
+      "licence": "SIL Open Font License 1.1",
+      "path": "~/.cache/document-engine/measure/NotoSansMonoCJKjp-Regular.otf",
+      "origin": "noto-cjk Sans2.004, fetched and never shipped",
+      "fetch": "https://github.com/notofonts/noto-cjk/raw/Sans2.004/Sans/Mono/NotoSansMonoCJKjp-Regular.otf",
+      "bytes": 16424156
+    }
+  ],
+  "tables": [
+    {
+      "file": "widths.json",
+      "convention": "two base-64 digits, whole thousandths of an em: round(advance × 1000 ÷ units per em); one token per code point of the ranges, one string per weight; `!` is no width and `*` with two base-64 digits repeats the token before it that many more times; a fonts token is one digit, the index of the fallback face that measured the code point in both weights, or `!` for one the face draws itself",
+      "code_points": 2127,
+      "numbers": 2005,
+      "measured": {
+        "DejaVu Sans": 137,
+        "Liberation Serif": 1453,
+        "Noto Sans": 11,
+        "Noto Sans Math": 404
+      }
+    },
+    {
+      "file": "more_widths.json",
+      "convention": "three base-64 digits, tenths of a thousandth of an em: round(advance × 10000 ÷ units per em); `!` is no width; a fonts token is one digit, the index of the fallback face that measured the code point, and every code point states one",
+      "code_points": 7081,
+      "numbers": 7081,
+      "measured": {
+        "DejaVu Sans": 2395,
+        "Noto Sans": 366,
+        "Noto Sans Arabic": 1034,
+        "Noto Sans Armenian": 96,
+        "Noto Sans Devanagari": 152,
+        "Noto Sans Ethiopic": 520,
+        "Noto Sans Georgian": 174,
+        "Noto Sans Hebrew": 82,
+        "Noto Sans Math": 2191,
+        "Noto Sans Thai": 71
+      }
+    },
+    {
+      "file": "arabic_widths.json",
+      "convention": "three base-64 digits, tenths of a thousandth of an em: round(advance × 10000 ÷ units per em); the bold string repeats the regular's numbers, because Noto Sans Arabic has no bold member and the renderer draws bold from the regular with unchanged advances",
+      "code_points": 0,
+      "numbers": 177,
+      "measured": {
+        "Noto Sans Arabic": 177
+      }
+    },
+    {
+      "file": "east_asian.json",
+      "convention": "two metrics in thousandths of an em, unrounded as the program states them: (ascender − descender + line gap) × 1000 ÷ units per em and −descender × 1000 ÷ units per em",
+      "code_points": 0,
+      "numbers": 2,
+      "measured": {
+        "Noto Sans Mono CJK JP": 2
+      }
+    }
+  ],
+  "vertical": "A line's height is (ascender − descender + line gap) over the units per em, and a descent is −descender over them; both come from `hhea`. The engine's own line metric omits the line gap and is not used here. A face's `line_height` and `descent` are unrounded as the program states them; a `fallback_fonts` entry's `ascent`, `descent` and `gap` are whole thousandths of an em, rounded.",
+  "package": {
+    "version": "docx 9.12.0",
+    "parts": [
+      "constants.json",
+      "modules.json",
+      "unicode.json"
+    ],
+    "licence": "assets/docx-layout/LICENSE"
+  }
+}

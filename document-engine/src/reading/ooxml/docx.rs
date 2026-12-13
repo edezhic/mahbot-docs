@@ -2208,8 +2208,7 @@ fn definition_ids(xml: &[u8], kind: NoteKind) -> Vec<String> {
         let type_attr = attr(scopes, event, "w:type");
         keeps_definition(kind, &id, type_attr.as_deref()).then_some(id)
     })
-    .map(|(ids, _)| ids)
-    .unwrap_or_default()
+    .map_or_default(|(ids, _)| ids)
 }
 
 /// A header or footer part the body references, with every variant that named it.

@@ -59,18 +59,10 @@ hayro_current = { package = "hayro", version = "=0.9.0" }
 # The PDF writing half compresses the streams it adds: the subset font program, an image's samples
 # and the content that draws them. The retired kit compressed the same streams.
 flate2 = "=1.1.11"
-# The width tables write `=` for the width of a character's NFD base, and the kit read it
-# through `String.prototype.normalize("NFD")`; this crate's measurer does the same decomposition
-# with ICU's normaliser. ICU is the same algorithm under the same data, and it is already resolved
-# in the lockfile through the link parser's `idna` tree; the obvious alternative,
-# `unicode-normalization`, is only a transitive dependency of `pdf-extract` and `lopdf`, so naming
-# it would add a second decomposition implementation beside the one the tree already carries.
-icu_normalizer = "=2.4.0"
 # The character properties the shaper and the line breaker read: a character's script, joining type,
-# combining class and mirrored pair. ICU is already the crate's decomposition provider above, so
-# these properties and that normaliser are one Unicode data set rather than two, and the crate is
-# already resolved through the link parser's `idna` tree — naming it changes nothing in the lockfile
-# but which of the tree's crates the crate reaches directly.
+# combining class and mirrored pair. The crate is already resolved through the link parser's `idna`
+# tree — naming it changes nothing in the lockfile but which of the tree's crates the crate reaches
+# directly.
 icu_properties = "=2.4.0"
 image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg", "webp"] }
 # The PDF page actions' object model: parsing, page-tree walking, deep-copying a page's objects
@@ -142,6 +134,9 @@ tokio = { version = "1.50", default-features = false, features = ["fs", "macros"
 [[test]]
 name = "gate"
 path = "dev/gate.rs"
+[[test]]
+name = "measure"
+path = "dev/measure.rs"
 [[test]]
 name = "oracle"
 path = "dev/oracle_target.rs"

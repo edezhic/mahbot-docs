@@ -23,9 +23,10 @@
 //!
 //! Word: headings at all three levels, paragraphs, a bulleted and an ordered list, a table with
 //! headers and rows, an embedded picture, a link, a page break, a table of contents, a running
-//! header and footer carrying a page-number and a page-count token, a paragraph footnote, and a
-//! filled report whose table row repeats once per item of a list — [`REPORT`], [`PICTURE`],
-//! [`BLANK_PAGE`], [`HEADER_ONLY_PAGE`] and [`FILLED_REPORT`].
+//! header and footer carrying a page-number and a page-count token, a paragraph footnote, a filled
+//! report whose table row repeats once per item of a list, and one document per script the layout's
+//! width tables state a moved number for. The table in `dev/oracle/README.md` names each of them and
+//! what it carries, and [`documents()`] is the list.
 //!
 //! PowerPoint: title and body frames, a table, a placed picture, speaker notes and more than one
 //! slide — [`DECK`] — and a slide added to a deck whose own layout and master state its frames and
@@ -64,7 +65,9 @@
 //! - a slide background supplied as an image: `create` states the reference's white fill, and the
 //!   ink rule counts an image as ink, so such a background would be read as a page's own ink.
 //!
-//! The corpus is bounded: sixteen documents, stated by [`documents`] and printed by every run.
+//! The corpus is bounded: the documents [`documents`] states, which every run prints.
+
+use std::collections::BTreeSet;
 
 use document_engine::{FormulaInput, Moment};
 
@@ -135,6 +138,19 @@ pub enum Layout {
 /// document says the same thing and a second wording would drift from this one.
 pub const LAYOUT_NOT_CLAIMED: &str = "the layout of this workbook's pages: it states no column widths, row heights or margins, so each side lays its cells out on its own defaults and breaks the pages where its own metrics do; what this document is recorded for is the cell comparison, which reads every value it states";
 
+/// What the reference does not show of a document that carries a contents block: one home, because
+/// every such document says the same thing and a second wording would drift from this one.
+pub const CONTENTS_NUMBERS_NOT_SHOWN: &str = "a table of contents' page numbers: the reference does not update the field, it shows the cached numbers the engine's own layout pass wrote";
+/// What the reference shows of a symbol this machine's face set cannot draw.
+pub const SUBSTITUTED_NO_GLYPH: &str = "a symbol the substituted face has no glyph for: the export \
+    draws what the face this machine substitutes has, so a page can show a box where the table \
+    states a width";
+/// What the reference's export leaves out of a line's text: a glyph it draws and maps to no character,
+/// so the line the record holds shows a replacement character where the page shows the glyph.
+pub const EXPORT_TEXT_LOSSY: &str = "a glyph the export's text mapping loses: a mark or a letter can \
+    be drawn and mapped to no character, so a line's recorded text can hold a replacement character \
+    where the page shows it";
+
 /// One document the record covers.
 pub struct Document {
     /// The record's name for it: `<family>/<name>`, which is also its directory under
@@ -187,6 +203,29 @@ pub fn documents() -> &'static [Document] {
         BLANK_PAGE,
         HEADER_ONLY_PAGE,
         FILLED_REPORT,
+        ARABIC,
+        THAI,
+        HEBREW,
+        DEVANAGARI,
+        CJK,
+        SYMBOLS,
+        GREEK,
+        CYRILLIC,
+        ARMENIAN,
+        GEORGIAN,
+        ETHIOPIC,
+        LAO,
+        CORE_SYMBOLS,
+        CANADIAN_ABORIGINAL,
+        COMMON_INDIC,
+        KAYAH_LI,
+        LATIN,
+        LISU,
+        NKO,
+        OGHAM,
+        OLD_ITALIC,
+        TIFINAGH,
+        VEDIC,
         DECK,
         LAYOUT_DECK,
         WORKBOOK,
@@ -288,12 +327,413 @@ pub const REPORT: Document = Document {
         "commentary notes in the margin: the export states no comments, and a created document carries none",
         "hidden text: the export draws only visible text",
         "a link: it is drawn as its own text, with no target and no live link, so a page shows what the sentence says rather than where it goes",
-        "a table of contents' page numbers: the reference does not update the field, it shows the cached numbers the engine's own layout pass wrote",
+        CONTENTS_NUMBERS_NOT_SHOWN,
     ],
-    engine_computed: &[
-        "the page numbers a table of contents prints",
-        "the page count a {pages} token shows",
+    engine_computed: &["the page numbers a table of contents prints"],
+};
+
+/// The heading a witness document puts after its script text. It is Latin, so no face the reference
+/// substitutes and no mark it drops can change what it shows there, and it sits past the first page,
+/// so the page a contents block lists for it is a real answer rather than the one a heading at the
+/// top of page one always has.
+const SECOND_HEADING: &str = "The second heading";
+
+/// How many sentences a witness document's paragraph holds.
+const WITNESS_SENTENCES: usize = 100;
+
+/// The characters of a script one sentence of the prose deals out.
+const WITNESS_WORD: usize = 8;
+
+/// What a witness document's create request states: the heading that names it, the group's own
+/// characters dealt as prose, a table whose header row carries the group's bold-only moves where it
+/// has one, the second heading, and a contents block that lists both.
+fn witness_values(document: &str, heading: &str) -> serde_json::Value {
+    let groups: Vec<&serde_json::Value> = groups()
+        .filter(|group| group["document"] == document)
+        .collect();
+    let mut content = vec![
+        serde_json::json!({"type": "heading", "text": heading, "level": 1}),
+        serde_json::json!({"type": "paragraph", "text": script_prose(&witness_script(&groups))}),
+    ];
+    let bold = witness_bold(&groups);
+    if !bold.is_empty() {
+        content.push(serde_json::json!({
+            "type": "table",
+            "headers": bold.chars().map(|character| character.to_string()).collect::<Vec<_>>(),
+        }));
+    }
+    content.push(serde_json::json!({"type": "heading", "text": SECOND_HEADING, "level": 1}));
+    content.push(serde_json::json!({"type": "contents"}));
+    serde_json::json!({
+        "format": "docx",
+        "content": content,
+        "footer": "Page {page} of {pages}"
+    })
+}
+
+/// The moves record, parsed once.
+fn moves_record() -> &'static serde_json::Value {
+    static RECORD: std::sync::OnceLock<serde_json::Value> = std::sync::OnceLock::new();
+    RECORD.get_or_init(|| {
+        serde_json::from_str(include_str!("../../../assets/docx-layout/moves.json"))
+            .expect("the moves record is JSON")
+    })
+}
+
+/// The moves record's groups.
+fn groups() -> impl Iterator<Item = &'static serde_json::Value> {
+    moves_record()["groups"]
+        .as_array()
+        .expect("the record states its groups")
+        .iter()
+}
+
+/// Whether the moves record names `document` as a witness.
+pub(crate) fn is_witness(document: &str) -> bool {
+    groups().any(|group| group["document"] == document)
+}
+
+/// The advances the layout reads for `character` from `table`, as bit patterns: what makes two code
+/// points one witness for a group's numbers.
+///
+/// A line is measured in the advances the layout applies, so carrying both of two code points with
+/// the same key says nothing more about the numbers the record reviews; the rule is stated once in
+/// `assets/docx-layout/README.md`. The Arabic table states four joined forms per letter, so a letter's
+/// key is all four, and every other table states one number.
+#[must_use]
+pub fn docx_layout_advances(table: &str, character: char) -> Vec<Option<u64>> {
+    if table == "arabic_widths.json" {
+        (0..4)
+            .map(|form| {
+                document_engine::test_support::docx_layout_arabic_width(character, form, false)
+            })
+            .map(|width| width.map(f64::to_bits))
+            .collect()
+    } else {
+        let width = document_engine::test_support::docx_layout_table_width(character, false);
+        vec![width.map(f64::to_bits)]
+    }
+}
+
+/// The text a witness document's body carries: one code point per distinct set of advances the groups
+/// that name `document` moved, in the table each group's numbers are read from. The set is derived
+/// from the record and the tables rather than written down beside them, so a group whose moved set
+/// grows takes its document with it, and the document is re-recorded rather than left witnessing less.
+fn witness_script(groups: &[&serde_json::Value]) -> String {
+    let mut text = String::new();
+    for &group in groups {
+        let table = group["table"].as_str().expect("a table");
+        let mut carried: BTreeSet<Vec<Option<u64>>> = BTreeSet::new();
+        for character in moved_codes(group) {
+            if carried.insert(docx_layout_advances(table, character)) {
+                text.push(character);
+            }
+        }
+    }
+    text
+}
+
+/// The characters a witness document states in a table's header row: the moves its groups record that
+/// only the bold class carries, which a created document reaches on a header row and nowhere else.
+fn witness_bold(groups: &[&serde_json::Value]) -> String {
+    let mut text = String::new();
+    for &group in groups {
+        for sample in group["moved"]["samples"].as_array().into_iter().flatten() {
+            if sample["weight"].as_str() == Some("bold") {
+                text.push(docx_layout_moves_code(
+                    sample["code_point"].as_str().expect("a code point"),
+                ));
+            }
+        }
+    }
+    text
+}
+
+/// The code points a group's `moved` ranges cover.
+fn moved_codes(group: &serde_json::Value) -> Vec<char> {
+    group["moved"]["ranges"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|range| {
+            document_engine::test_support::docx_layout_moves_codes(range.as_str().expect("a range"))
+        })
+        .collect()
+}
+
+/// The character a `U+XXXX` code point of the moves record names.
+#[must_use]
+pub fn docx_layout_moves_code(text: &str) -> char {
+    let mut codes = document_engine::test_support::docx_layout_moves_codes(text);
+    assert_eq!(codes.len(), 1, "{text} is one code point");
+    codes.remove(0)
+}
+
+/// The paragraph a witness document's body holds: the script's characters dealt out in words of
+/// [`WITNESS_WORD`], each in a sentence of Latin prose, then Latin sentences alone until the paragraph
+/// is [`WITNESS_SENTENCES`] long. It is the shape [`CJK`] states the reason for.
+fn script_prose(script: &str) -> String {
+    let characters: Vec<char> = script.chars().collect();
+    let words: Vec<String> = characters
+        .chunks(WITNESS_WORD)
+        .map(|word| word.iter().collect())
+        .collect();
+    let mut prose = String::new();
+    for word in &words {
+        prose.push_str(&format!(
+            "The word {word} stands in a line of Latin prose, which breaks at its spaces. "
+        ));
+    }
+    for _ in words.len()..WITNESS_SENTENCES {
+        prose.push_str("This line is Latin alone, so it breaks at the spaces between its words. ");
+    }
+    prose
+}
+
+/// The one shape every witness document has: the heading that names it, the group's own characters
+/// dealt as prose, the second heading, and a contents block after them — and, for a group that records
+/// a move only the bold class carries, a table whose header row states it.
+macro_rules! script_document {
+    (
+        $(#[$doc:meta])*
+        $name:ident,
+        $id:literal,
+        $heading:literal,
+        $not_shown:expr $(,)?
+    ) => {
+        $(#[$doc])*
+        pub const $name: Document = Document {
+            id: $id,
+            format: Format::Docx,
+            source: Source::Writer,
+            formula: NO_INPUT,
+            volatile_cells: &[],
+            steps: &[Step {
+                operation: "create",
+                values: || witness_values($id, $heading),
+            }],
+            layout: Layout::PagesClaimed,
+            blank: &[],
+            not_shown: $not_shown,
+            engine_computed: &["the page numbers a table of contents prints"],
+        };
+    };
+}
+
+script_document! {
+    /// The witness for the Arabic widths: the joined forms `arabic_widths.json` states and the
+    /// isolated letters `more_widths.json` states.
+    ARABIC,
+    "docx/arabic",
+    "عنوان عربي",
+    &[
+        CONTENTS_NUMBERS_NOT_SHOWN,
+        EXPORT_TEXT_LOSSY,
+        "the joined forms the letters take: the export draws the glyphs the reference shaped, so a page shows what it made of the run rather than the isolated code points the writer stored",
     ],
+}
+
+script_document! {
+    /// The witness for the Thai widths in `more_widths.json`.
+    THAI,
+    "docx/thai",
+    "หัวข้อภาษาไทย",
+    &[CONTENTS_NUMBERS_NOT_SHOWN, EXPORT_TEXT_LOSSY],
+}
+
+script_document! {
+    /// The witness for the Hebrew widths in `more_widths.json`.
+    HEBREW,
+    "docx/hebrew",
+    "כותרת בעברית",
+    &[CONTENTS_NUMBERS_NOT_SHOWN],
+}
+
+script_document! {
+    /// The witness for the Devanagari widths in `more_widths.json`.
+    DEVANAGARI,
+    "docx/devanagari",
+    "देवनागरी शीर्षक",
+    &[CONTENTS_NUMBERS_NOT_SHOWN, EXPORT_TEXT_LOSSY],
+}
+
+script_document! {
+    /// The witness for the symbol widths `more_widths.json` states.
+    SYMBOLS,
+    "docx/symbols",
+    "Symbols in ordinary prose",
+    &[CONTENTS_NUMBERS_NOT_SHOWN, SUBSTITUTED_NO_GLYPH],
+}
+
+script_document! {
+    /// The witness for the polytonic Greek widths in `more_widths.json`.
+    GREEK,
+    "docx/greek",
+    "Ἑλληνικὸς τίτλος",
+    &[CONTENTS_NUMBERS_NOT_SHOWN],
+}
+
+script_document! {
+    /// The witness for the Cyrillic supplement and extended widths in `more_widths.json`.
+    CYRILLIC,
+    "docx/cyrillic",
+    "Кириллица: дополнителни слова",
+    &[CONTENTS_NUMBERS_NOT_SHOWN],
+}
+
+script_document! {
+    /// The witness for the Armenian widths in `more_widths.json`.
+    ARMENIAN,
+    "docx/armenian",
+    "Հայերեն վերնագիր",
+    &[CONTENTS_NUMBERS_NOT_SHOWN],
+}
+
+script_document! {
+    /// The witness for the Georgian widths in `more_widths.json`.
+    GEORGIAN,
+    "docx/georgian",
+    "ქართული სათაური",
+    &[CONTENTS_NUMBERS_NOT_SHOWN],
+}
+
+script_document! {
+    /// The witness for the Ethiopic widths in `more_widths.json`.
+    ETHIOPIC,
+    "docx/ethiopic",
+    "የአማርኛ አርዕስት",
+    &[CONTENTS_NUMBERS_NOT_SHOWN],
+}
+
+script_document! {
+    /// The witness for the Lao widths in `more_widths.json`.
+    LAO,
+    "docx/lao",
+    "ຫົວຂໍ້ລາວ",
+    &[CONTENTS_NUMBERS_NOT_SHOWN, EXPORT_TEXT_LOSSY],
+}
+
+script_document! {
+    /// The witness for the Canadian Aboriginal widths in `more_widths.json`.
+    CANADIAN_ABORIGINAL,
+    "docx/canadian-aboriginal",
+    "Canadian Aboriginal",
+    &[CONTENTS_NUMBERS_NOT_SHOWN],
+}
+
+script_document! {
+    /// The witness for the Common Indic widths in `more_widths.json`.
+    COMMON_INDIC,
+    "docx/common-indic",
+    "Common Indic",
+    &[CONTENTS_NUMBERS_NOT_SHOWN],
+}
+
+script_document! {
+    /// The witness for the Kayah Li widths in `more_widths.json`.
+    KAYAH_LI,
+    "docx/kayah-li",
+    "Kayah Li",
+    &[CONTENTS_NUMBERS_NOT_SHOWN],
+}
+
+script_document! {
+    /// The witness for the Latin phonetic, Extended-D and ligature widths in `more_widths.json`.
+    LATIN,
+    "docx/latin",
+    "Latin phonetic letters",
+    &[CONTENTS_NUMBERS_NOT_SHOWN],
+}
+
+script_document! {
+    /// The witness for the Lisu widths in `more_widths.json`.
+    LISU,
+    "docx/lisu",
+    "Lisu",
+    &[CONTENTS_NUMBERS_NOT_SHOWN],
+}
+
+script_document! {
+    /// The witness for the NKo widths in `more_widths.json`.
+    NKO,
+    "docx/nko",
+    "N'Ko",
+    &[CONTENTS_NUMBERS_NOT_SHOWN],
+}
+
+script_document! {
+    /// The witness for the Ogham widths in `more_widths.json`.
+    OGHAM,
+    "docx/ogham",
+    "Ogham",
+    &[CONTENTS_NUMBERS_NOT_SHOWN],
+}
+
+script_document! {
+    /// The witness for the Old Italic widths in `more_widths.json`.
+    OLD_ITALIC,
+    "docx/old-italic",
+    "Old Italic",
+    &[CONTENTS_NUMBERS_NOT_SHOWN],
+}
+
+script_document! {
+    /// The witness for the Tifinagh widths in `more_widths.json`.
+    TIFINAGH,
+    "docx/tifinagh",
+    "Tifinagh",
+    &[CONTENTS_NUMBERS_NOT_SHOWN],
+}
+
+script_document! {
+    /// The witness for the Vedic widths in `more_widths.json`.
+    VEDIC,
+    "docx/vedic",
+    "Vedic",
+    &[CONTENTS_NUMBERS_NOT_SHOWN],
+}
+
+script_document! {
+    /// The witness for every core width that moved when the table became this project's own
+    /// measurement: every core character the layout measures above ASCII.
+    CORE_SYMBOLS,
+    "docx/core-symbols",
+    "Greek, Latin and symbols",
+    &[CONTENTS_NUMBERS_NOT_SHOWN, SUBSTITUTED_NO_GLYPH],
+}
+
+/// A Word document whose every line carries East Asian characters: the witness for the East Asian
+/// fallback's line metrics, which is the one number `east_asian.json` states that a page's height
+/// depends on. The characters themselves are an em or half an em wide by rule, so what this document
+/// records is how tall their lines are. The prose beside them is Latin rather than the paragraph being
+/// a solid run of Japanese: the engine's renderer searches the face set for every character its default
+/// face cannot draw, so a page of nothing but Japanese costs it minutes, and every line of this
+/// paragraph carries the script the metrics are for either way.
+pub const CJK: Document = Document {
+    id: "docx/cjk",
+    format: Format::Docx,
+    source: Source::Writer,
+    formula: NO_INPUT,
+    volatile_cells: &[],
+    steps: &[Step {
+        operation: "create",
+        values: || {
+            serde_json::json!({
+                "format": "docx",
+                "content": [
+                    {"type": "heading", "text": "東アジアの見出し", "level": 1},
+                    {"type": "paragraph", "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin. ".repeat(WITNESS_SENTENCES)},
+                    {"type": "heading", "text": SECOND_HEADING, "level": 1},
+                    {"type": "contents"}
+                ],
+                "footer": "Page {page} of {pages}"
+            })
+        },
+    }],
+    layout: Layout::PagesClaimed,
+    blank: &[],
+    not_shown: &[CONTENTS_NUMBERS_NOT_SHOWN],
+    engine_computed: &["the page numbers a table of contents prints"],
 };
 
 /// A Word document whose only content is one embedded picture between two paragraphs.
@@ -386,7 +826,7 @@ pub const HEADER_ONLY_PAGE: Document = Document {
     not_shown: &[
         "a running header and footer are drawn on every page, including one whose body is empty, so such a page is not blank",
     ],
-    engine_computed: &["the page count a {pages} token shows"],
+    engine_computed: &[],
 };
 
 /// A Word report filled from a list: a template whose table row is a section's body, so the row

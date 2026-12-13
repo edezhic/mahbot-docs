@@ -683,25 +683,20 @@ impl Styles {
                         if matches!(style.attribute("w:default"), Some("1" | "true")) {
                             table.default_style = Some(id.to_string());
                         }
-                        let mut read = style
-                            .child("w:pPr")
-                            .map(read_paragraph_style)
-                            .unwrap_or_default();
+                        let mut read = style.child("w:pPr").map_or_default(read_paragraph_style);
                         read.based_on = style
                             .child("w:basedOn")
                             .and_then(|base| base.attribute("w:val"))
                             .map(str::to_string);
                         read.run = style
                             .child("w:rPr")
-                            .map(|run| read_run_style(run, &table.theme))
-                            .unwrap_or_default();
+                            .map_or_default(|run| read_run_style(run, &table.theme));
                         table.paragraphs.insert(id.to_string(), read);
                     }
                     Some("character") => {
                         let read = style
                             .child("w:rPr")
-                            .map(|run| read_run_style(run, &table.theme))
-                            .unwrap_or_default();
+                            .map_or_default(|run| read_run_style(run, &table.theme));
                         table.runs.insert(id.to_string(), read);
                     }
                     Some("table") if matches!(style.attribute("w:default"), Some("1" | "true")) => {
@@ -2179,14 +2174,11 @@ fn read_table(
                 _ => None,
             }
         });
-    let columns = node
-        .child("w:tblGrid")
-        .map(|grid| {
-            grid.children_named("w:gridCol")
-                .filter_map(|column| twips(column.attribute("w:w")))
-                .collect::<Vec<f64>>()
-        })
-        .unwrap_or_default();
+    let columns = node.child("w:tblGrid").map_or_default(|grid| {
+        grid.children_named("w:gridCol")
+            .filter_map(|column| twips(column.attribute("w:w")))
+            .collect::<Vec<f64>>()
+    });
     let own = cell_margins(properties.and_then(|properties| properties.child("w:tblCellMar")));
     let margin = |own: Option<f64>, style: Option<f64>| own.or(style).unwrap_or(0.0);
     let borders = properties.and_then(|properties| properties.child("w:tblBorders"));

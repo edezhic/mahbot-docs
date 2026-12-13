@@ -244,40 +244,72 @@ fn a_stale_decision_is_reported_and_a_live_one_is_used() {
             reason: "a decision for this test".to_string(),
         }],
     };
-    let (used, stale) = decisions.check_without(&BTreeMap::new(), &[]);
+    let (used, stale) = decisions.check(&BTreeMap::new(), &BTreeSet::from(["pdf/text"]));
     assert!(used.is_empty());
     assert_eq!(stale, ["pdf/text/1/pixels"]);
-    let (used, stale) = decisions.check_without(
+    let (used, stale) = decisions.check(
         &BTreeMap::from([(
             "pdf/text/1/pixels".to_string(),
             occurrences(1, Cause::Unexplained),
         )]),
-        &[],
+        &BTreeSet::from(["pdf/text"]),
     );
     assert_eq!(used.len(), 1);
     assert!(stale.is_empty());
     // The same key with a different number of divergences is a page the reviewer did not see.
-    let (used, stale) = decisions.check_without(
+    let (used, stale) = decisions.check(
         &BTreeMap::from([(
             "pdf/text/1/pixels".to_string(),
             occurrences(2, Cause::Unexplained),
         )]),
-        &[],
+        &BTreeSet::from(["pdf/text"]),
     );
     assert!(used.is_empty());
     assert_eq!(stale.len(), 1, "{stale:?}");
     // The same key with the same count and another cause is another finding: the decision accepts
     // a placement difference and the run now shows the words themselves changed.
-    let (used, stale) = decisions.check_without(
+    let (used, stale) = decisions.check(
         &BTreeMap::from([(
             "pdf/text/1/pixels".to_string(),
             occurrences(1, Cause::WordsAgree),
         )]),
-        &[],
+        &BTreeSet::from(["pdf/text"]),
     );
     assert!(used.is_empty());
     assert_eq!(stale.len(), 1, "{stale:?}");
     assert!(stale[0].contains("words-agree"), "{stale:?}");
+    // A decision for a document the run did not compare judged nothing, so it is not stale.
+    let (used, stale) = decisions.check(&BTreeMap::new(), &BTreeSet::from(["docx/report"]));
+    assert!(used.is_empty() && stale.is_empty(), "{stale:?}");
+    // A document the comparison's own fixed set declares counts as declared, not only one the corpus
+    // does: this one was narrowed out, so it is neither used nor stale.
+    let picture = Decisions {
+        schema: 1,
+        decisions: vec![Decision {
+            key: "pdf/picture/1/pixels".to_string(),
+            count: 1,
+            cause: Cause::Unexplained,
+            category: Category::OutsideQuirk,
+            reason: "a decision for this test".to_string(),
+        }],
+    };
+    let (used, stale) = picture.check(&BTreeMap::new(), &BTreeSet::from(["pdf/text"]));
+    assert!(used.is_empty() && stale.is_empty(), "{stale:?}");
+    // One for a document no run declares was reviewed on a document that no longer exists.
+    let orphan = Decisions {
+        schema: 1,
+        decisions: vec![Decision {
+            key: "pdf/no-such-document/1/pixels".to_string(),
+            count: 1,
+            cause: Cause::Unexplained,
+            category: Category::OutsideQuirk,
+            reason: "a decision for this test".to_string(),
+        }],
+    };
+    let (used, stale) = orphan.check(&BTreeMap::new(), &BTreeSet::from(["pdf/text"]));
+    assert!(used.is_empty(), "{stale:?}");
+    assert_eq!(stale.len(), 1, "{stale:?}");
+    assert!(stale[0].contains("no run declares"), "{stale:?}");
 }
 
 /// One key's divergences, all of them of one cause.
@@ -439,6 +471,14 @@ enum Outside {
     Abort,
 }
 
+/// A comparison of two documents, not the corpus: the mechanism, with one Word document and one
+/// workbook, so the pipeline is exercised without rendering every recorded document.
+fn narrowed() -> Options {
+    let mut options = Options::new();
+    options.documents = vec!["docx/report".to_string(), "xlsx/formulas".to_string()];
+    options
+}
+
 /// Drive the whole comparison pipeline — build, render, compare, report, evidence — with the
 /// engine's own rendering standing in for the outside tool. `Diverge` halves the first page's
 /// dimensions and records a decision for it, so the report carries a divergence, a used decision and
@@ -460,7 +500,7 @@ fn run_comparison(area: &TempArea, outside: Outside) -> (String, Vec<(String, Ve
         },
     };
     let prepared = prepared(decisions);
-    let mut options = Options::new();
+    let mut options = narrowed();
     options.evidence = area.path().join("evidence");
     let render = |case: &crate::oracle::compare::cases::Case, document: &Path, _: &Path| {
         if outside == Outside::Abort && case.id == CASES[0].id {
@@ -551,27 +591,37 @@ fn a_foreign_evidence_directory_refuses() {
     let directory = area.path().join("evidence");
     std::fs::create_dir_all(&directory).unwrap();
     std::fs::write(directory.join("notes.txt"), "someone else's").unwrap();
-    let prepared = prepared(Decisions {
-        schema: 1,
-        decisions: Vec::new(),
-    });
     let mut options = Options::new();
     options.evidence = directory.clone();
-    let calibration = calibration();
-    let render = |_: &crate::oracle::compare::cases::Case, document: &Path, _: &Path| {
-        render_engine(document, &calibration)
-    };
-    let mut out = Vec::new();
-    match compare(&options, &prepared, &mut out, render) {
+    // The refusal is a property of the invocation: it is answered before a document is built.
+    match crate::oracle::compare::prepare(&options) {
         Err(Error::Refused(message)) => {
             assert!(message.contains("not an evidence directory"), "{message}");
         }
-        other => panic!("a foreign evidence directory must refuse, got {other:?}"),
+        Ok(_) | Err(Error::Failed(_)) => {
+            panic!("a foreign evidence directory must refuse, as a refusal")
+        }
     }
     assert_eq!(
         std::fs::read_to_string(directory.join("notes.txt")).unwrap(),
         "someone else's"
     );
+}
+
+#[test]
+fn a_document_the_corpus_does_not_declare_refuses_before_anything_is_built() {
+    let area = TempArea::new("compare-undeclared-document").unwrap();
+    let mut options = Options::new();
+    options.evidence = area.path().join("evidence");
+    options.documents = vec!["docx/no-such-document".to_string()];
+    match crate::oracle::compare::prepare(&options) {
+        Err(Error::Refused(message)) => {
+            assert!(message.contains("docx/no-such-document"), "{message}");
+        }
+        Ok(_) | Err(Error::Failed(_)) => {
+            panic!("a document the corpus does not declare must refuse, as a refusal")
+        }
+    }
 }
 
 #[test]
@@ -1033,7 +1083,7 @@ fn the_office_half_runs_without_the_rasteriser_and_the_pdf_half_says_why() {
         decisions: Vec::new(),
     });
     prepared.pdf_absence = Some("there is no PDFium on this machine".to_string());
-    let mut options = Options::new();
+    let mut options = narrowed();
     options.evidence = area.path().join("evidence");
     let mut out = Vec::new();
     let summary = match compare(&options, &prepared, &mut out, |_, _, _| {
@@ -1073,7 +1123,7 @@ fn a_record_grouped_by_another_line_band_is_refused_before_a_page_is_judged() {
         serde_json::to_vec_pretty(&identity).unwrap(),
     )
     .unwrap();
-    match crate::oracle::compare::office::run(&tolerances(), &root) {
+    match crate::oracle::compare::office::run(&tolerances(), &root, &[]) {
         Err(Error::Refused(reason)) => assert!(
             reason.contains("the line band is"),
             "the refusal names the band: {reason}"
@@ -1100,7 +1150,7 @@ fn a_record_drawn_under_another_face_set_is_not_compared() {
         serde_json::to_vec_pretty(&identity).unwrap(),
     )
     .unwrap();
-    match crate::oracle::compare::office::run(&tolerances(), &root) {
+    match crate::oracle::compare::office::run(&tolerances(), &root, &[]) {
         Ok(judged) => {
             assert!(
                 judged.outcomes.is_empty(),

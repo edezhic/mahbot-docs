@@ -57,7 +57,10 @@ identity states. `../README.md` shows the tree.
   document names nothing, so this is what the reference laid it out in: its own default when the
   machine has that face, its declared metric-compatible substitute when it does not (which
   `faces.metric_compatible` names the pair for), and whatever it fell back to when even that is
-  missing (which `faces.not_metric_compatible` names).
+  missing (which `faces.not_metric_compatible` names). A script the default face draws no glyph for
+  is drawn in a face the reference falls back to, so a document whose text is in another script than
+  Latin is drawn in both: the default stays the family the document asks for, and the face the script
+  is drawn in is the fallback beside it.
   `faces.used` is every face the pages drew a glyph in; `faces.metric_compatible` names the ones that
   are a declared metric-compatible substitute for a face the document asks for (the default included
   when it asks for none), and `faces.not_metric_compatible` the ones that are not, each with the
@@ -72,13 +75,16 @@ identity states. `../README.md` shows the tree.
   `fonts.faces` states both spellings for every face a page drew in, with the digest of its file;
   `engine_fonts.faces` states every face the engine's pages drew text in, with the digest of its file.
 - `engine_computed` names the numbers the document prints from the engine's own layout pass rather
-  than from the reference. A table of contents' page numbers and a `{pages}` token's count are ours,
-  not the reference's, so a recorded document that looks self-inconsistent about them is showing
-  exactly that and nothing more.
+  than from the reference. A table of contents' page numbers are ours, not the reference's, so a
+  recorded document that looks self-inconsistent about them is showing exactly that and nothing
+  more. A `{pages}` token's count is not one of them: the reference recomputes the field when it lays
+  the document out, so the count a recorded page shows is the reference's own.
 - `not_shown` is what the reference's export leaves out, declared where the corpus writes the
   document (`../src/corpus.rs`) and stated per document rather than per family, because the export
   draws what a printed page would show and nothing else. Its silence about a thing is never a
-  mandate about that thing.
+  mandate about that thing. The declarations with a visible counterpart are held to the pages: a
+  recorded line holding a replacement character, and a document holding a contents block, each
+  require the matching declaration, and `../tests/record.rs` fails when the two drift.
 - `cells` is a workbook's per-cell values, read from a second export of the same document after the
   reference recalculated it (`identity.json`'s `invocation.recalculation` states the mode, and the
   table repeats it). Each sheet states its name and every cell it states: `cell` is an address such
@@ -90,7 +96,9 @@ identity states. `../README.md` shows the tree.
 ## The faces
 
 `produced.pdf` carries the font subsets the reference embedded in it, as any PDF that embeds a face
-does — in the committed record, subsets of Times New Roman, Carlito and OpenSymbol. They are kept
+does — in the committed record, subsets of Times New Roman and of the faces the reference draws a
+script in, DejaVu Sans, Arial Unicode MS, Songti SC, Linux Libertine G and the Noto faces among
+them. They are kept
 because the pages must be rasterisable and the record must stand without the reference, and they are
 part of the artefact as produced rather than a font distributed here: no font file is committed on
 its own, and the faces themselves stay with their own distributions under their own licences.
@@ -113,6 +121,16 @@ by — the reading's own source digest and `line_band_pt`. The digest covers bot
 recorded coordinate: `../src/positions.rs`, the walk, then `../src/pages.rs`, the page box and content
 streams it walks. A change to either changes what the recorded lines mean, so verification refuses
 the record until it is re-recorded.
+
+## `declared-moves.json`
+
+The reasons the reference and the engine disagree about a witness in
+`../../../assets/docx-layout/moves.json`. Each moved group of layout numbers names a corpus document, and
+the oracle's `../tests/moves.rs` lays that document out and holds the engine's answer to the
+reference's own: the page count, and the page each heading was put on. Where the two disagree, the
+document is named here with the reason — the reference draws its text in a face it substitutes on this
+machine, say — and where a declared disagreement no longer holds the declaration is stale and fails
+the run, so the file states only the divergences that are still there.
 
 ## Re-recording
 

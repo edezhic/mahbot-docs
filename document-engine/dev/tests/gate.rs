@@ -1629,7 +1629,7 @@ fn strings(arguments: &[&str]) -> Vec<String> {
 #[test]
 fn the_recorder_refuses_without_the_opt_in() {
     // `--ignored` reaches every hidden mode, so reaching the recorder must not be the same as
-    // meaning it: a routine `cargo test -- --ignored` would otherwise rewrite thirty-five megabytes.
+    // meaning it: a routine `cargo test -- --ignored` would otherwise rewrite the whole record.
     // The guard is a pure function of the arguments and the permission, so the refusal is proved
     // without running the corpus and without touching the baseline.
     let message = crate::record::start(&[], false).expect_err("the recorder refuses");

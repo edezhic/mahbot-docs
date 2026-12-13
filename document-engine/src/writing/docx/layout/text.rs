@@ -1,36 +1,66 @@
-//! How wide and how tall text is: the port of the reference's own measurer.
+//! How wide and how tall text is: the measurer the layout breaks lines and paginates with.
 //!
-//! The widths are the pinned library's tables, shipped as data beside the crate
-//! (`assets/docx-layout/`), decoded exactly as the library decodes them: two base-64 digits a
-//! thousandth of an em for the core table, three digits a tenth of a thousandth for the supplementary
-//! one, `!` for a width the table does not state, `*` and two digits for a run of the value before
-//! it, `=` for the width of the character's NFD base, and `~` and a digit for a width Word takes from
-//! another face of the table.
+//! # The data
+//!
+//! The tables beside the crate (`assets/docx-layout/`) are this project's own measurement of the
+//! freely licensed font programs `assets/docx-layout/sources.json` records, reproducible from the
+//! repository with the command that file states. `widths.json` states the Latin face's core widths,
+//! its line height and its descent, one string per weight; `more_widths.json` states the characters
+//! the core table does not; `arabic_widths.json` states the joined forms of the Arabic letters; and
+//! `east_asian.json` states the East Asian fallback's line metrics. A table names the one face a
+//! run with no face of its own is measured in, and, for every character that face cannot draw, the
+//! fallback face that measured it, by index into the table's `fallback_fonts`.
+//!
+//! # The encoding
+//!
+//! A width is a number of thousandths of an em written in base-64 digits: two digits for a whole
+//! thousandth in the core table, three for a tenth of a thousandth in the supplementary and Arabic
+//! ones. `!` states no width, and `*` and two digits repeat the value before it. A supplementary
+//! table's `fonts` string states, for every code point, the index of the fallback face that
+//! measured it.
 //!
 //! # What a created document reaches
 //!
-//! A created document's runs name no font and no kerning, so every run measures in the default face
-//! — Times New Roman, at the size the paragraph's style chain states and ten points when neither the
-//! run nor the style chain states one — and the kerning and ligature tables are never consulted:
-//! `measureTextWidthAsDrawn` is `measureTextWidth` whenever the run asks for neither. Arabic is not
-//! gated the same way: its letters are joined whenever the face has an Arabic table, which Times New
-//! Roman does, so a joined run is measured narrower than the sum of its isolated letters.
+//! A created document's runs name no font, so they measure in the one Latin face at the size the
+//! paragraph's style chain states — ten points when neither the run nor the chain states one — and
+//! bold is the only weight the runs reach, from the same face's bold string. East Asian characters
+//! are measured in the East Asian fallback, whose line metrics are its own. The kerning and
+//! ligature tables are never consulted: `measureTextWidthAsDrawn` is `measureTextWidth` whenever
+//! the run asks for neither, and a created run asks for neither. Arabic letters are joined
+//! whenever the face has an Arabic table, which it does, so a joined run is measured narrower than
+//! the sum of its isolated letters.
+//!
+//! # No average width
+//!
+//! A character the tables state no width for is not given an average one: [`measure_text_width`]
+//! answers nothing for it, so the layout stops. The page count and the contents numbers are then left
+//! blank rather than filled in with a wrong number.
+//!
+//! # The characters that take no room
+//!
+//! A nonspacing mark and a default ignorable occupy no space by rule rather than by data: the
+//! direction controls, the joiners, the deprecated formatting characters, the variation selectors
+//! and the marks of every script take no room, so a document holding one gains no gap and does not
+//! stop the layout. [`crate::font::unicode::takes_no_room`] is the one statement of that rule.
+//!
+//! # A face the engine does not carry
+//!
+//! A document that names a face other than the one this module measures in, or the East Asian
+//! fallback, stops the layout ([`unknown_font`]) rather than being measured in an invented face.
 //!
 //! # Not ported
 //!
-//! The cloud-font list (`office-cloud-fonts.ts`), the font-file measurer and the kerning and ligature
-//! tables are not read, because a created document cannot reach them: it names no font of its own,
-//! embeds none, and states no kerning or ligature setting. The East Asian fallback faces' metrics
-//! are shipped and used, since a run that names no East Asian face is measured in the reference's
-//! fallback. A character the tables state no width for is measured as the average letter of the face;
-//! a character the tables mark unknown — or a joined letter whose face has no Arabic table — is
-//! reported through [`unknown_character`], which the layout turns into a stop.
+//! The cloud-font list (`office-cloud-fonts.ts`), the font-file measurer and the kerning and
+//! ligature tables are not read, because a created document cannot reach them: it names no font of
+//! its own, embeds none, and states no kerning or ligature setting.
 
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
 use serde::Deserialize;
 
+// The invisible characters are the font layer's rule, not a list restated here.
+use crate::font::unicode::takes_no_room;
 // The two families a run with no face of its own is measured in: the font layer's, which the page
 // view asks a set for, so the two halves cannot disagree about what "no face" means.
 use crate::font::{
@@ -51,8 +81,8 @@ pub(crate) fn tab_stop() -> f64 {
 /// The digits the width tables are written in.
 const DIGITS: &[u8] = b"0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ+/";
 
-/// A run's font, as the measurer reads it: the face, its size, its face style, and the two settings
-/// that change how wide its characters are drawn.
+/// A run's font, as the layout and the renderer read it: the face, its size, its weight and slant,
+/// and the two settings that change how wide its characters are drawn.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Font {
     /// The face's name. An absent name is the default face.
@@ -60,6 +90,8 @@ pub(crate) struct Font {
     /// The size in points. An absent size is the default.
     pub(crate) size: Option<f64>,
     pub(crate) bold: bool,
+    /// Whether the run is drawn slanted. The layout measures every run in the upright face's widths,
+    /// so this changes no number here; the renderer draws the run with it.
     pub(crate) italic: bool,
     /// Letter spacing, in points, added to every character's own advance.
     pub(crate) character_spacing: f64,
@@ -89,22 +121,12 @@ impl Font {
 
 // ── the data ─────────────────────────────────────────────────────────────────────────────────────
 
-/// The width tables, as the derivation command wrote them.
+/// The core width table, as the measurement command wrote it.
 #[derive(Deserialize)]
 struct WidthsData {
     ranges: Vec<[u32; 2]>,
-    more_ranges: Vec<[u32; 2]>,
-    fallback_faces: Vec<FallbackFace>,
     faces: Vec<FaceData>,
-    same_widths: Vec<Alias>,
-    similar_fonts: Vec<Alias>,
-}
-
-#[derive(Deserialize)]
-struct FallbackFace {
-    font: String,
-    bold: bool,
-    italic: bool,
+    fallback_fonts: Vec<FallbackFont>,
 }
 
 #[derive(Deserialize)]
@@ -113,29 +135,16 @@ struct FaceData {
     line_height: f64,
     descent: f64,
     regular: String,
-    #[serde(default)]
-    bold: Option<String>,
-    #[serde(default)]
-    italic: Option<String>,
-    #[serde(default)]
-    bold_italic: Option<String>,
-}
-
-/// A pattern that measures as another face: the library's own list, kept as data so the two cannot
-/// disagree about which fonts are made with the same widths.
-#[derive(Deserialize)]
-struct Alias {
-    pattern: String,
-    /// The pattern's regular-expression flags, which the data states and this port does not run: the
-    /// name is lowercased instead, which is what `i` asks for and the only flag every alias states.
-    /// Kept rather than dropped so [`Widths::new`] can refuse a flag it does not apply.
-    flags: String,
-    face: String,
+    bold: String,
+    /// The fallback face that measured each core-range character the face cannot draw, by
+    /// [`Widths::index`], or `!` for one it draws itself.
+    fonts: String,
 }
 
 /// The supplementary tables: the characters the core table does not state.
 #[derive(Deserialize)]
 struct MoreData {
+    ranges: Vec<[u32; 2]>,
     faces: Vec<MoreFace>,
     fallback_fonts: Vec<FallbackFont>,
 }
@@ -149,12 +158,7 @@ struct MoreFace {
 #[derive(Deserialize)]
 struct MoreClasses {
     regular: MoreClass,
-    #[serde(default)]
-    bold: Option<MoreClass>,
-    #[serde(default)]
-    italic: Option<MoreClass>,
-    #[serde(default)]
-    bold_italic: Option<MoreClass>,
+    bold: MoreClass,
 }
 
 #[derive(Deserialize)]
@@ -165,14 +169,9 @@ struct MoreClass {
 
 #[derive(Deserialize)]
 struct FallbackFont {
-    /// The face's name, which the data states and the line height does not need.
-    #[expect(
-        dead_code,
-        reason = "a line's height is the fallback face's, not its name's"
-    )]
-    name: String,
     ascent: f64,
     descent: f64,
+    gap: f64,
 }
 
 /// The Arabic tables: the letters and the ligatures Word joins, per face.
@@ -185,21 +184,13 @@ struct ArabicData {
 
 #[derive(Deserialize)]
 struct ArabicFace {
-    /// The face's name, which the data states and the table is found by.
+    /// The face's name, which the data states and the tables are checked against.
     name: String,
     regular: String,
     bold: String,
-    /// The face the letters are drawn in, which the reference records and this port does not need:
-    /// the widths are the table's own.
-    #[serde(default)]
-    #[expect(
-        dead_code,
-        reason = "the widths are the table's own, not the face's it is drawn in"
-    )]
-    drawn_in: Option<String>,
 }
 
-/// The East Asian faces the layout measures Chinese, Japanese and Korean text in.
+/// The East Asian fallback the layout measures Chinese, Japanese and Korean text in.
 #[derive(Deserialize)]
 struct EastAsianData {
     faces: Vec<EastAsianFace>,
@@ -208,138 +199,90 @@ struct EastAsianData {
 #[derive(Deserialize)]
 struct EastAsianFace {
     name: String,
-    #[serde(default)]
-    aliases: Vec<String>,
     #[serde(rename = "lineHeight")]
     line_height: f64,
     descent: f64,
     #[serde(default)]
     monospaced: bool,
-    /// The face the East Asian face's Latin letters are measured as.
-    latin: String,
 }
 
-static EAST_ASIAN: LazyLock<EastAsianData> = LazyLock::new(|| {
-    serde_json::from_str(include_str!(
+static EAST_ASIAN: LazyLock<EastAsianFace> = LazyLock::new(|| {
+    let data: EastAsianData = serde_json::from_str(include_str!(
         "../../../../assets/docx-layout/east_asian.json"
     ))
-    .expect("the East Asian face table is the derivation command's own output")
+    .expect("the East Asian face table is the measurement command's own output");
+    one_face(data.faces, "the East Asian face table")
 });
 
-/// The East Asian face `name` names, by any of its names, or `None` for another face.
+/// The East Asian face `name` names, or `None` for another face.
 fn east_asian_face(name: &str) -> Option<&'static EastAsianFace> {
-    EAST_ASIAN.faces.iter().find(|face| {
-        face.name.eq_ignore_ascii_case(name)
-            || face
-                .aliases
-                .iter()
-                .any(|alias| alias.eq_ignore_ascii_case(name))
-    })
+    EAST_ASIAN
+        .name
+        .eq_ignore_ascii_case(name)
+        .then_some(&*EAST_ASIAN)
 }
 
-/// Whether a face is one Word draws Chinese, Japanese or Korean text in.
-fn is_east_asian_font(name: &str) -> bool {
-    if east_asian_face(name).is_some() {
-        return true;
-    }
-    let name = name.to_lowercase();
-    // The reference's own name pattern: a Chinese, Japanese or Korean character in the name, or one
-    // of the families Word installs for those scripts.
-    name.chars().any(|character| {
-        let code = character as u32;
-        (0x3040..=0x30FF).contains(&code)
-            || (0x3400..=0x9FFF).contains(&code)
-            || (0xAC00..=0xD7AF).contains(&code)
-    }) || [
-        "hiragino",
-        "cjk",
-        "source han",
-        "pingfang",
-        "songti",
-        "heiti",
-        "kaiti",
-        "fangsong",
-        "mincho",
-        "mingliu",
-        "simhei",
-        "gungsuh",
-        "nanum",
-    ]
-    .iter()
-    .any(|needle| name.contains(needle))
+/// The one face a table states. The data is this project's own output, so a second face is a defect
+/// in it rather than a caller's input.
+fn one_face<T>(mut faces: Vec<T>, table: &str) -> T {
+    assert_eq!(faces.len(), 1, "{table} states {} faces", faces.len());
+    faces.pop().expect("a table states a face")
 }
 
-/// The face a run's East Asian text is drawn in: the run's own East Asian face when it names one of
-/// the table's, and the reference's fallback otherwise.
+/// The face a run's East Asian text is drawn in: the reference's fallback, which is the one East
+/// Asian face the table states.
 pub(crate) fn east_asian_font(run: &Font) -> Font {
-    let name = match run.name.as_deref() {
-        Some(name) if is_east_asian_font(name) => name,
-        _ => FALLBACK_EAST_ASIAN_FONT,
-    };
-    match east_asian_face(name) {
-        // A face whose characters are not all an em or half an em wide is measured as the face its
-        // Latin letters are.
-        Some(face) if !face.monospaced => Font {
-            name: Some(face.latin.clone()),
-            ..run.clone()
-        },
-        _ => Font {
-            name: Some(name.to_string()),
-            monospaced: true,
-            ..run.clone()
-        },
+    Font {
+        name: Some(FALLBACK_EAST_ASIAN_FONT.to_string()),
+        monospaced: EAST_ASIAN.monospaced,
+        ..run.clone()
     }
 }
 
 static WIDTHS: LazyLock<Widths> = LazyLock::new(|| {
     let data: WidthsData =
         serde_json::from_str(include_str!("../../../../assets/docx-layout/widths.json"))
-            .expect("the width data is the derivation command's own output");
+            .expect("the width data is the measurement command's own output");
     let more: MoreData = serde_json::from_str(include_str!(
         "../../../../assets/docx-layout/more_widths.json"
     ))
-    .expect("the supplementary width data is the derivation command's own output");
+    .expect("the supplementary width data is the measurement command's own output");
     let arabic: ArabicData = serde_json::from_str(include_str!(
         "../../../../assets/docx-layout/arabic_widths.json"
     ))
-    .expect("the Arabic width data is the derivation command's own output");
+    .expect("the Arabic width data is the measurement command's own output");
     Widths::new(data, more, arabic)
 });
 
-/// The decoded tables: a face's widths by code point, the supplementary ones, and the Arabic ones.
+/// The decoded tables: the one face's widths by code point, the supplementary ones, and the Arabic
+/// ones.
 struct Widths {
     index: HashMap<u32, usize>,
     more_index: HashMap<u32, usize>,
-    fallback_faces: Vec<FallbackFace>,
-    faces: Vec<Face>,
-    same_width_faces: Vec<Alias>,
-    similar_fonts: Vec<Alias>,
+    face: Face,
+    /// The faces the core table's characters the face cannot draw are measured in.
+    core_fallback_fonts: Vec<FallbackFont>,
+    /// The faces the supplementary table's characters are measured in.
     fallback_fonts: Vec<FallbackFont>,
     letters: String,
     lam_alefs: String,
 }
 
-/// One face of the core table, decoded.
+/// The one face the tables state, decoded.
 struct Face {
     name: String,
     line_height: f64,
     descent: f64,
-    regular: Decoded,
-    bold: Decoded,
-    italic: Decoded,
-    bold_italic: Decoded,
-    /// The supplementary tables the face states, one per style, decoded once.
-    more: Option<MoreStyles>,
-    /// The Arabic table the face states, plain and bold, decoded once.
-    arabic_regular: Option<Vec<Option<f64>>>,
-    arabic_bold: Option<Vec<Option<f64>>>,
-}
-
-/// A face's widths: one entry per code point of the core table, and which fallback face each takes
-/// its width from when the table names one.
-struct Decoded {
-    widths: Vec<Option<f64>>,
-    fallbacks: Vec<Option<usize>>,
+    /// The core table's widths, by the index [`Widths::index`] states, one entry per weight.
+    regular: Vec<Option<f64>>,
+    bold: Vec<Option<f64>>,
+    /// The fallback face that measured each core-range character, by [`Widths::index`].
+    core_fonts: Vec<Option<usize>>,
+    /// The supplementary tables, one per weight, decoded once.
+    more: MoreStyles,
+    /// The Arabic table, plain and bold, decoded once.
+    arabic_regular: Vec<Option<f64>>,
+    arabic_bold: Vec<Option<f64>>,
 }
 
 /// The supplementary face a character is drawn in, and its width there.
@@ -348,243 +291,97 @@ struct MoreDecoded {
     fonts: Vec<Option<usize>>,
 }
 
-/// A face's supplementary tables, one per face style.
+/// The supplementary tables, one per weight.
 struct MoreStyles {
     regular: MoreDecoded,
-    bold: Option<MoreDecoded>,
-    italic: Option<MoreDecoded>,
-    bold_italic: Option<MoreDecoded>,
+    bold: MoreDecoded,
+}
+
+impl Face {
+    /// The core table's widths in the run's weight.
+    fn regular_or_bold(&self, bold: bool) -> &Vec<Option<f64>> {
+        if bold { &self.bold } else { &self.regular }
+    }
 }
 
 impl MoreStyles {
-    /// The supplementary table text in `font` is drawn in, when the table holds one for its style.
-    fn class(&self, font: &Font) -> Option<&MoreDecoded> {
-        match (font.bold, font.italic) {
-            (true, true) => self.bold_italic.as_ref(),
-            (true, false) => self.bold.as_ref(),
-            (false, true) => self.italic.as_ref(),
-            (false, false) => Some(&self.regular),
-        }
+    /// The supplementary table the run's weight selects.
+    fn class(&self, bold: bool) -> &MoreDecoded {
+        if bold { &self.bold } else { &self.regular }
     }
 }
 
 impl Widths {
     fn new(data: WidthsData, more: MoreData, arabic: ArabicData) -> Self {
-        // The port matches an alias by lowercasing the name, which is what the `i` flag asks for and
-        // the only flag the data states. A data set that states another is a defect of the derivation
-        // command, and a rule applied as if it had `i` would measure silently wrong, so the tables
-        // refuse to build rather than mis-measure.
-        for alias in data.same_widths.iter().chain(&data.similar_fonts) {
-            assert_eq!(
-                alias.flags, "i",
-                "the width data states {} with flags the port does not apply: {}",
-                alias.pattern, alias.flags
-            );
-        }
-        let characters: Vec<u32> = data
+        let face_data = one_face(data.faces, "the core width table");
+        let more_face = one_face(more.faces, "the supplementary width table");
+        let arabic_face = one_face(arabic.faces, "the Arabic width table");
+        // The three tables describe one face: a table that states another is a defect of the
+        // measurement command, and measuring one face's widths against another's metrics would be
+        // silently wrong.
+        assert_eq!(
+            more_face.name, face_data.name,
+            "the supplementary width table states {}, not the core table's {}",
+            more_face.name, face_data.name
+        );
+        assert_eq!(
+            arabic_face.name, face_data.name,
+            "the Arabic width table states {}, not the core table's {}",
+            arabic_face.name, face_data.name
+        );
+        let index = data
             .ranges
-            .iter()
-            .flat_map(|[first, last]| *first..=*last)
-            .collect();
-        let index = characters
-            .iter()
-            .enumerate()
-            .map(|(at, code)| (*code, at))
-            .collect();
-        let more_index = data
-            .more_ranges
             .iter()
             .flat_map(|[first, last]| *first..=*last)
             .enumerate()
             .map(|(at, code)| (code, at))
             .collect();
-        let faces: Vec<Face> = data
-            .faces
-            .into_iter()
-            .map(|face| {
-                // The supplementary and Arabic tables are decoded once per face rather than on every
-                // measurement, which is what the reference's own lazy caches do.
-                let more_table = more.faces.iter().find(|other| other.name == face.name);
-                let arabic_table = arabic.faces.iter().find(|other| other.name == face.name);
-                Face {
-                    more: more_table.map(MoreStyles::of),
-                    arabic_regular: arabic_table.map(|table| decode_arabic(&table.regular)),
-                    arabic_bold: arabic_table.map(|table| decode_arabic(&table.bold)),
-                    name: face.name,
-                    line_height: face.line_height,
-                    descent: face.descent,
-                    // A face without a bold or an italic of its own is drawn with the one it has: bold
-                    // italic is its bold, and an italic is the upright face slanted, as Word draws them.
-                    regular: decode(&face.regular, &characters, &index),
-                    bold: decode(
-                        face.bold.as_ref().unwrap_or(&face.regular),
-                        &characters,
-                        &index,
-                    ),
-                    italic: decode(
-                        face.italic.as_ref().unwrap_or(&face.regular),
-                        &characters,
-                        &index,
-                    ),
-                    bold_italic: decode(
-                        face.bold_italic
-                            .as_ref()
-                            .or(face.bold.as_ref())
-                            .unwrap_or(&face.regular),
-                        &characters,
-                        &index,
-                    ),
-                }
-            })
+        let more_index = more
+            .ranges
+            .iter()
+            .flat_map(|[first, last]| *first..=*last)
+            .enumerate()
+            .map(|(at, code)| (code, at))
             .collect();
         Self {
             index,
             more_index,
-            fallback_faces: data.fallback_faces,
-            faces,
-            same_width_faces: data.same_widths,
-            similar_fonts: data.similar_fonts,
+            face: Face {
+                name: face_data.name,
+                line_height: face_data.line_height,
+                descent: face_data.descent,
+                regular: decode(&face_data.regular),
+                bold: decode(&face_data.bold),
+                core_fonts: decode_tokens(&face_data.fonts, 1, |token| digit(token.as_bytes()[0])),
+                more: MoreStyles::of(&more_face),
+                arabic_regular: decode_arabic(&arabic_face.regular),
+                arabic_bold: decode_arabic(&arabic_face.bold),
+            },
+            core_fallback_fonts: data.fallback_fonts,
             fallback_fonts: more.fallback_fonts,
             letters: arabic.letters,
             lam_alefs: arabic.lam_alefs,
-        }
-    }
-
-    /// The face text in `font` is measured with: its own, or the one it is made with the same widths
-    /// as, or the most similar one the table holds.
-    fn face_of(&self, font: &Font) -> &Face {
-        let name = font.face();
-        let exact = alias(&self.same_width_faces, name)
-            .or_else(|| {
-                self.faces
-                    .iter()
-                    .find(|face| face.name.eq_ignore_ascii_case(name))
-                    .map(|face| face.name.clone())
-            })
-            .or_else(|| alias(&self.similar_fonts, name))
-            .unwrap_or_else(|| "Arial".to_string());
-        self.faces
-            .iter()
-            .find(|face| face.name == exact)
-            .unwrap_or(&self.faces[0])
-    }
-
-    /// The decoded face style text is drawn in.
-    fn decoded(&self, font: &Font) -> &Decoded {
-        let face = self.face_of(font);
-        match (font.bold, font.italic) {
-            (true, true) => &face.bold_italic,
-            (true, false) => &face.bold,
-            (false, true) => &face.italic,
-            (false, false) => &face.regular,
-        }
-    }
-
-    /// The supplementary face of the font, when the table holds one.
-    fn more_of(&self, font: &Font) -> Option<&MoreDecoded> {
-        self.face_of(font).more.as_ref()?.class(font)
-    }
-
-    /// The Arabic table of the face text is drawn in, plain or bold and never italic.
-    fn arabic_of(&self, font: &Font) -> Option<&[Option<f64>]> {
-        if font.italic {
-            return None;
-        }
-        let face = self.face_of(font);
-        if font.bold {
-            face.arabic_bold.as_deref()
-        } else {
-            face.arabic_regular.as_deref()
         }
     }
 }
 
 impl MoreStyles {
     /// The supplementary tables a face states, decoded once.
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "a decoded width is a small whole number of thousandths of an em, exactly representable"
-    )]
     fn of(face: &MoreFace) -> Self {
         let class = |class: &MoreClass| MoreDecoded {
-            widths: decode_tokens(&class.widths, 3, |token| {
-                (digit(token.as_bytes()[0]) as f64 * 4096.0
-                    + two_digits(token.as_bytes(), 1) as f64)
-                    / 10.0
-            }),
-            fonts: decode_tokens(&class.fonts, 1, |token| {
-                if token == "-" {
-                    usize::MAX
-                } else {
-                    digit(token.as_bytes()[0])
-                }
-            })
-            .into_iter()
-            .map(|font| font.filter(|at| *at != usize::MAX))
-            .collect(),
+            widths: decode_tokens(&class.widths, 3, tenths),
+            fonts: decode_tokens(&class.fonts, 1, |token| digit(token.as_bytes()[0])),
         };
         Self {
             regular: class(&face.classes.regular),
-            bold: face.classes.bold.as_ref().map(class),
-            italic: face.classes.italic.as_ref().map(class),
-            bold_italic: face.classes.bold_italic.as_ref().map(class),
+            bold: class(&face.classes.bold),
         }
     }
 }
 
 /// An Arabic table, decoded: three base-64 digits a tenth of a thousandth of an em.
-#[expect(
-    clippy::cast_precision_loss,
-    reason = "a decoded width is a small whole number of thousandths of an em, exactly representable"
-)]
 fn decode_arabic(encoded: &str) -> Vec<Option<f64>> {
-    decode_tokens(encoded, 3, |token| {
-        (digit(token.as_bytes()[0]) as f64 * 4096.0 + two_digits(token.as_bytes(), 1) as f64) / 10.0
-    })
-}
-
-/// The face a pattern names, when the font matches it.
-fn alias(aliases: &[Alias], name: &str) -> Option<String> {
-    aliases
-        .iter()
-        .find(|alias| matches(&alias.pattern, name))
-        .map(|alias| alias.face.clone())
-}
-
-/// Whether `name` matches one of the reference's own patterns. The patterns are regular expressions
-/// over the face's name, and each one the data states is evaluated here rather than by a
-/// regular-expression engine the crate does not hold for this one use. A pattern the data states and
-/// this function does not know is a defect in the data, so it panics rather than measuring as the
-/// fallback face.
-fn matches(pattern: &str, name: &str) -> bool {
-    let name = name.to_lowercase();
-    match pattern {
-        "^carlito$" => name == "carlito",
-        "^caladea$" => name == "caladea",
-        "^(liberation sans|arimo|helvetica)$" => {
-            matches!(name.as_str(), "liberation sans" | "arimo" | "helvetica")
-        }
-        "^(liberation serif|tinos)$" => matches!(name.as_str(), "liberation serif" | "tinos"),
-        "^(liberation mono|cousine)$" => matches!(name.as_str(), "liberation mono" | "cousine"),
-        "^segoe ui$" => name == "segoe ui",
-        "mono|courier|code|typewriter" => ["mono", "courier", "code", "typewriter"]
-            .iter()
-            .any(|needle| name.contains(needle)),
-        // `times|garamond|palatino|(?<!sans[ -]?)serif|roman`
-        "times|garamond|palatino|(?<!sans[ -]?)serif|roman" => {
-            ["times", "garamond", "palatino", "roman"]
-                .iter()
-                .any(|needle| name.contains(needle))
-                || match name.find("serif") {
-                    None => false,
-                    // The lookbehind excludes "sans serif" and "sans-serif".
-                    Some(at) => !name[..at].ends_with("sans ") && !name[..at].ends_with("sans-"),
-                }
-        }
-        other => {
-            panic!("the width data states an alias pattern the port does not evaluate: {other}")
-        }
-    }
+    decode_tokens(encoded, 3, tenths)
 }
 
 /// The value of one base-64 digit of a width string. The data states base-64 digits and nothing else,
@@ -629,126 +426,120 @@ fn decode_tokens<T: Clone>(encoded: &str, size: usize, read: impl Fn(&str) -> T)
     values
 }
 
-/// Read a core face's widths, with the fallback face each character takes its width from.
+/// Read a core face's widths: two base-64 digits a thousandth of an em.
 #[expect(
     clippy::cast_precision_loss,
     reason = "a decoded width is a small whole number of thousandths of an em, exactly representable"
 )]
-fn decode(encoded: &str, characters: &[u32], index: &HashMap<u32, usize>) -> Decoded {
-    let bytes = encoded.as_bytes();
-    let widths: Vec<Option<f64>> = Vec::new();
-    let fallbacks: Vec<Option<usize>> = Vec::new();
-    let mut decoded = Decoded { widths, fallbacks };
-    let mut at = 0;
-    let mut token = 0;
-    while at < bytes.len() {
-        let mut count = 1;
-        if bytes[at] == b'*' {
-            count = two_digits(bytes, at + 1);
-            at += 3;
-        } else {
-            token = at;
-            at += if bytes[token] == b'=' || bytes[token] == b'!' {
-                1
-            } else {
-                2
-            };
-        }
-        for _ in 0..count {
-            let width = match bytes[token] {
-                b'!' | b'~' => None,
-                b'=' => {
-                    // The width of the character's NFD base in the same face.
-                    let code = *characters.get(decoded.widths.len()).unwrap_or(&0);
-                    index
-                        .get(&nfd_base(code))
-                        .and_then(|at| decoded.widths.get(*at).copied().flatten())
-                }
-                _ => Some(two_digits(bytes, token) as f64),
-            };
-            decoded.widths.push(width);
-            decoded.fallbacks.push(
-                (bytes[token] == b'~').then(|| digit(*bytes.get(token + 1).unwrap_or(&b'0'))),
-            );
-        }
-    }
-    decoded
+fn decode(encoded: &str) -> Vec<Option<f64>> {
+    decode_tokens(encoded, 2, |token| two_digits(token.as_bytes(), 0) as f64)
 }
 
-/// The code point of a character's canonical decomposition, or the character itself.
-fn nfd_base(code: u32) -> u32 {
-    static NFD: LazyLock<icu_normalizer::DecomposingNormalizerBorrowed<'static>> =
-        LazyLock::new(icu_normalizer::DecomposingNormalizer::new_nfd);
-    let Some(character) = char::from_u32(code) else {
-        return code;
-    };
-    NFD.normalize(character.encode_utf8(&mut [0; 4]))
-        .chars()
-        .next()
-        .map_or(code, |base| base as u32)
+/// A three-digit token's width: tenths of a thousandth of an em, read as thousandths.
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "a decoded width is a small whole number of thousandths of an em, exactly representable"
+)]
+fn tenths(token: &str) -> f64 {
+    (digit(token.as_bytes()[0]) as f64 * 4096.0 + two_digits(token.as_bytes(), 1) as f64) / 10.0
 }
 
-/// A character's width in thousandths of an em, from the tables.
-fn character_width(face: &Decoded, more: Option<&MoreDecoded>, character: char) -> f64 {
+/// The number a table states for `character` in the weight `bold`, in thousandths of an em, with no
+/// rule applied: the core table's, else the supplementary table's.
+fn stated_by_table(face: &Face, bold: bool, more: &MoreDecoded, character: char) -> Option<f64> {
     let code = character as u32;
-    if takes_no_room(character) {
-        return 0.0;
-    }
-    if let Some(at) = WIDTHS.index.get(&code) {
-        if let Some(width) = face.widths.get(*at).copied().flatten() {
-            return width;
-        }
-        // A width Word draws in another face of the table.
-        if let Some(fallback) = face.fallbacks.get(*at).copied().flatten() {
-            let other = &WIDTHS.fallback_faces[fallback];
-            let font = Font {
-                name: Some(other.font.clone()),
-                bold: other.bold,
-                italic: other.italic,
-                scale: 100.0,
-                ..Font::default()
-            };
-            let other = WIDTHS.decoded(&font);
-            if let Some(width) = other.widths.get(*at).copied().flatten() {
-                return width;
-            }
-        }
-    }
-    if let Some(at) = WIDTHS.more_index.get(&code)
-        && let Some(width) = more.and_then(|more| more.widths.get(*at).copied().flatten())
+    if let Some(at) = WIDTHS.index.get(&code)
+        && let Some(width) = face.regular_or_bold(bold).get(*at).copied().flatten()
     {
-        return width;
+        return Some(width);
     }
+    WIDTHS
+        .more_index
+        .get(&code)
+        .and_then(|at| more.widths.get(*at).copied().flatten())
+}
+
+/// A character's width in thousandths of an em, or `None` when nothing measures it.
+///
+/// The order is the rule: a character that takes no room is zero, then the tables' stated numbers,
+/// and a wide or half-width form is an em or half an em. A character none of those answer is not
+/// given an average width: it has no width here.
+fn stated_width(face: &Face, bold: bool, more: &MoreDecoded, character: char) -> Option<f64> {
+    if takes_no_room(character) {
+        return Some(0.0);
+    }
+    if let Some(width) = stated_by_table(face, bold, more, character) {
+        return Some(width);
+    }
+    let code = character as u32;
     if is_wide(code) {
-        return THOUSANDTHS;
+        return Some(THOUSANDTHS);
     }
     if is_half_width(code) {
-        return 500.0;
+        return Some(500.0);
     }
-    // The average width of the face's lowercase letters, which is how the reference measures a
-    // character no table states.
-    average_letter(face)
+    None
 }
 
-/// The average width of a face's lowercase letters, in thousandths of an em.
-#[expect(
-    clippy::cast_precision_loss,
-    reason = "a decoded width is a small whole number of thousandths of an em, exactly representable"
-)]
-fn average_letter(face: &Decoded) -> f64 {
-    let letters: Vec<f64> = ('a'..='z')
-        .filter_map(|letter| {
+/// The fallback face that measured `character`'s width in the weight `bold`, or `None` for one the
+/// core face draws itself or that nothing states a width for: a core-range character the face cannot
+/// draw is measured in one of the core table's fallbacks, and a supplementary one in the
+/// supplementary table's.
+fn fallback_font(character: char, bold: bool) -> Option<&'static FallbackFont> {
+    let code = character as u32;
+    WIDTHS
+        .index
+        .get(&code)
+        .and_then(|at| WIDTHS.face.core_fonts.get(*at).copied().flatten())
+        .and_then(|at| WIDTHS.core_fallback_fonts.get(at))
+        .or_else(|| {
             WIDTHS
-                .index
-                .get(&(letter as u32))
-                .and_then(|at| face.widths.get(*at).copied().flatten())
+                .more_index
+                .get(&code)
+                .and_then(|at| {
+                    WIDTHS
+                        .face
+                        .more
+                        .class(bold)
+                        .fonts
+                        .get(*at)
+                        .copied()
+                        .flatten()
+                })
+                .and_then(|at| WIDTHS.fallback_fonts.get(at))
         })
-        .collect();
-    if letters.is_empty() {
-        500.0
+}
+
+/// The number the width tables state for `character` in the weight `bold`, in thousandths of an em,
+/// with no rule applied: what the crate's tests hold the moves record's headings to.
+#[cfg(any(test, feature = "test-support"))]
+#[must_use]
+pub(crate) fn table_width(character: char, bold: bool) -> Option<f64> {
+    stated_by_table(&WIDTHS.face, bold, WIDTHS.face.more.class(bold), character)
+}
+
+/// The number the Arabic table states for `character` in the joined `form` — isolated, final,
+/// initial or medial, in that order — in the weight `bold`, in thousandths of an em: what the crate's
+/// tests hold the moves record's Arabic heading to.
+#[cfg(any(test, feature = "test-support"))]
+#[must_use]
+pub(crate) fn arabic_width(character: char, form: usize, bold: bool) -> Option<f64> {
+    let letter = WIDTHS
+        .letters
+        .chars()
+        .position(|letter| letter == character)?;
+    let table = if bold {
+        &WIDTHS.face.arabic_bold
     } else {
-        letters.iter().sum::<f64>() / letters.len() as f64
-    }
+        &WIDTHS.face.arabic_regular
+    };
+    table.get(form_index(letter, form)).copied().flatten()
+}
+
+/// The position of `letter`'s `form` in the Arabic table: four joined forms per letter, in the order
+/// isolated, final, initial and medial.
+fn form_index(letter: usize, form: usize) -> usize {
+    letter * 4 + form
 }
 
 /// The width of a character of a monospaced East Asian face, in thousandths of an em: an em for
@@ -787,13 +578,6 @@ fn is_wide(code: u32) -> bool {
 /// Whether a character is a half-width form of a CJK one.
 fn is_half_width(code: u32) -> bool {
     (65377..=65500).contains(&code)
-}
-
-/// Whether a character takes no room of its own: a mark, an enclosing mark or a format character.
-fn takes_no_room(character: char) -> bool {
-    matches!(character as u32, 0x0300..=0x036F)
-        || matches!(character, '\u{20D0}'..='\u{20FF}' | '\u{FE00}'..='\u{FE0F}')
-        || matches!(character, '\u{200B}'..='\u{200F}' | '\u{2060}'..='\u{2064}')
 }
 
 // ── Arabic ───────────────────────────────────────────────────────────────────────────────────────
@@ -847,7 +631,9 @@ fn joined_widths(characters: &[char], arabic: &[Option<f64>]) -> HashMap<usize, 
             at as usize
         }
     };
-    let width = |at: usize| arabic.get(at).copied().flatten().unwrap_or_default();
+    // A joined form the table states no number for is left to the letter's own width: nothing here
+    // invents one.
+    let width = |at: usize| arabic.get(at).copied().flatten();
     let mut widths = HashMap::new();
     let ligatures = WIDTHS.letters.chars().count() * 4;
     for (index, character) in characters.iter().enumerate() {
@@ -855,10 +641,9 @@ fn joined_widths(characters: &[char], arabic: &[Option<f64>]) -> HashMap<usize, 
             continue;
         }
         if *character == '\u{0640}' {
-            widths.insert(
-                index,
-                width(ligatures + WIDTHS.lam_alefs.chars().count() * 2),
-            );
+            if let Some(width) = width(ligatures + WIDTHS.lam_alefs.chars().count() * 2) {
+                widths.insert(index, width);
+            }
             continue;
         }
         let joining = joinings[index];
@@ -872,11 +657,11 @@ fn joined_widths(characters: &[char], arabic: &[Option<f64>]) -> HashMap<usize, 
             .and_then(|next| WIDTHS.lam_alefs.chars().position(|c| c == next))
             .unwrap_or(usize::MAX);
         if *character == '\u{0644}' && alef != usize::MAX {
-            widths.insert(
-                index,
-                width(ligatures + alef * 2 + usize::from(joins_before)),
-            );
-            widths.insert(after, 0.0);
+            // The alef is drawn inside the ligature, so it takes no room of its own.
+            if let Some(width) = width(ligatures + alef * 2 + usize::from(joins_before)) {
+                widths.insert(index, width);
+                widths.insert(after, 0.0);
+            }
             continue;
         }
         if widths.contains_key(&index) {
@@ -894,33 +679,36 @@ fn joined_widths(characters: &[char], arabic: &[Option<f64>]) -> HashMap<usize, 
             (false, true) => 2,
             (false, false) => 0,
         };
-        let letter = WIDTHS
-            .letters
-            .chars()
-            .position(|c| c == *character)
-            .unwrap_or_default();
-        widths.insert(index, width(letter * 4 + form));
+        let Some(letter) = WIDTHS.letters.chars().position(|c| c == *character) else {
+            continue;
+        };
+        if let Some(width) = width(form_index(letter, form)) {
+            widths.insert(index, width);
+        }
     }
     widths
 }
 
 // ── the measurer ─────────────────────────────────────────────────────────────────────────────────
 
-/// How wide `text` is in `font`, in points. A tab moves to the next whole tab stop, counted from the
-/// start of the line.
-pub(crate) fn measure_text_width(text: &str, font: &Font, start: f64) -> f64 {
-    let face = WIDTHS.decoded(font);
-    let more = WIDTHS.more_of(font);
-    let arabic = WIDTHS.arabic_of(font);
+/// How wide `text` is in `font`, in points, or `None` when a character of it has no stated width: the
+/// layout stops rather than measuring it at a width nothing states. A tab moves to the next whole tab
+/// stop, counted from the start of the line.
+pub(crate) fn measure_text_width(text: &str, font: &Font, start: f64) -> Option<f64> {
+    let face = &WIDTHS.face;
+    let more = face.more.class(font.bold);
+    let arabic = if font.bold {
+        &face.arabic_bold
+    } else {
+        &face.arabic_regular
+    };
     let size = font.size();
     let scale = font.scale_fraction();
     let characters: Vec<char> = text.chars().collect();
-    let joined = arabic.and_then(|arabic| {
-        characters
-            .iter()
-            .any(|character| is_joined_letter(*character))
-            .then(|| joined_widths(&characters, arabic))
-    });
+    let joined = characters
+        .iter()
+        .any(|character| is_joined_letter(*character))
+        .then(|| joined_widths(&characters, arabic));
     let mut position = start;
     for (index, character) in characters.iter().enumerate() {
         if *character == '\t' {
@@ -935,11 +723,11 @@ pub(crate) fn measure_text_width(text: &str, font: &Font, start: f64) -> f64 {
             joined
                 .as_ref()
                 .and_then(|joined| joined.get(&index).copied())
-                .unwrap_or_else(|| character_width(face, more, *character))
+                .or_else(|| stated_width(face, font.bold, more, *character))?
         };
         position += width * size * scale / 100_000.0 + font.character_spacing;
     }
-    position - start
+    Some(position - start)
 }
 
 /// How tall a line of `font` is, in points.
@@ -947,7 +735,7 @@ pub(crate) fn measure_line_height(font: &Font) -> f64 {
     if let Some(face) = east_asian_face(font.face()) {
         return face.line_height * font.size() / THOUSANDTHS;
     }
-    WIDTHS.face_of(font).line_height * font.size() / THOUSANDTHS
+    WIDTHS.face.line_height * font.size() / THOUSANDTHS
 }
 
 /// How far a line of `font` goes below its baseline, in points.
@@ -955,56 +743,14 @@ pub(crate) fn measure_descent(font: &Font) -> f64 {
     if let Some(face) = east_asian_face(font.face()) {
         return face.descent * font.size() / THOUSANDTHS;
     }
-    WIDTHS.face_of(font).descent * font.size() / THOUSANDTHS
+    WIDTHS.face.descent * font.size() / THOUSANDTHS
 }
 
-/// The first character of `text` whose width in its font is not known, so is not what Word lays out.
-pub(crate) fn unknown_character(text: &str, font: &Font) -> Option<char> {
-    if font.monospaced {
-        // A monospaced East Asian face draws every character it is given, so only a private-use
-        // character is one Word draws elsewhere.
-        return text.chars().find(|character| {
-            let code = *character as u32;
-            (0xE000..=0xF8FF).contains(&code)
-        });
-    }
-    let face = WIDTHS.decoded(font);
-    let more = WIDTHS.more_of(font);
-    let joined = WIDTHS.arabic_of(font).is_some() && font.character_spacing == 0.0;
-    text.chars().find(|character| {
-        let code = *character as u32;
-        let index = WIDTHS.index.get(&code);
-        let more_index = WIDTHS.more_index.get(&code);
-        if is_joined_letter(*character) {
-            return !joined;
-        }
-        if index.is_none() && more_index.is_none() {
-            return false;
-        }
-        match index {
-            None => more
-                .and_then(|more| more.widths.get(more_index.copied().unwrap_or_default()))
-                .copied()
-                .flatten()
-                .is_none(),
-            Some(at) => face.widths.get(*at).copied().flatten().is_none(),
-        }
-    })
-}
-
-/// Whether the tables measure text in this font as another font, because they do not hold its own
-/// widths. The layout stops there rather than guessing, as the reference does.
+/// Whether the tables hold no widths for this face at all, so the layout stops rather than measuring
+/// the run in a face the engine does not carry.
 pub(crate) fn unknown_font(font: &Font) -> bool {
     let name = font.face();
-    if is_east_asian_font(name) {
-        return false;
-    }
-    let exact = alias(&WIDTHS.same_width_faces, name).is_some()
-        || WIDTHS
-            .faces
-            .iter()
-            .any(|face| face.name.eq_ignore_ascii_case(name));
-    !exact
+    !(name.eq_ignore_ascii_case(&WIDTHS.face.name) || east_asian_face(name).is_some())
 }
 
 /// The line height of a run of text in `font`, where characters Word draws in another face make the
@@ -1014,8 +760,6 @@ pub(crate) fn measure_text_height(text: &str, font: &Font) -> Option<f64> {
         // A monospaced East Asian face's line is its own, whatever the text.
         return None;
     }
-    let face = WIDTHS.decoded(font);
-    let more = WIDTHS.more_of(font);
     let size = font.size();
     let own = (
         measure_line_height(font) - measure_descent(font),
@@ -1027,43 +771,29 @@ pub(crate) fn measure_text_height(text: &str, font: &Font) -> Option<f64> {
         if character.is_whitespace() || takes_no_room(character) {
             continue;
         }
-        let code = character as u32;
-        let height = WIDTHS
-            .index
-            .get(&code)
-            .and_then(|at| face.fallbacks.get(*at).copied().flatten())
-            .map(|fallback| {
-                let font = &WIDTHS.fallback_faces[fallback];
-                let other = WIDTHS
-                    .faces
-                    .iter()
-                    .find(|face| face.name.eq_ignore_ascii_case(&font.font))
-                    .unwrap_or(&WIDTHS.faces[0]);
-                (
-                    (other.line_height - other.descent) * size / THOUSANDTHS,
-                    other.descent * size / THOUSANDTHS,
-                )
-            })
-            .or_else(|| {
-                WIDTHS
-                    .more_index
-                    .get(&code)
-                    .and_then(|at| more?.fonts.get(*at).copied().flatten())
-                    .and_then(|at| WIDTHS.fallback_fonts.get(at))
-                    .map(|font| {
-                        (
-                            font.ascent * size / THOUSANDTHS,
-                            font.descent * size / THOUSANDTHS,
-                        )
-                    })
-            })
-            .unwrap_or(own);
+        // The face that measured the character's width is the face the line is as tall as.
+        let height = fallback_font(character, font.bold).map_or(own, |font| {
+            (
+                (font.ascent + font.gap) * size / THOUSANDTHS,
+                font.descent * size / THOUSANDTHS,
+            )
+        });
         if height.0 > tallest.0 || height.1 > tallest.1 {
             other = true;
             tallest = (tallest.0.max(height.0), tallest.1.max(height.1));
         }
     }
     other.then_some(tallest.0 + tallest.1)
+}
+
+/// Whether the layout states a width for `character` in the weight `bold`: a table's, or one of the
+/// rules' (a wide form, a half-width one, or no room at all). A character it does not is one that
+/// stops the layout.
+#[cfg(any(test, feature = "test-support"))]
+#[must_use]
+pub(crate) fn states_width(character: char, bold: bool) -> bool {
+    let face = &WIDTHS.face;
+    stated_width(face, bold, face.more.class(bold), character).is_some()
 }
 
 #[cfg(test)]
@@ -1075,7 +805,8 @@ mod tests {
         // The reference's own measurement of a created document's text: Times New Roman at ten
         // points, because neither the run nor the style chain names a font.
         let font = Font::default();
-        assert!((measure_text_width("Hello world", &font, 0.0) - 48.05).abs() < 1e-9);
+        let width = measure_text_width("Hello world", &font, 0.0).expect("a stated width");
+        assert!((width - 48.05).abs() < 1e-9);
         assert!((measure_line_height(&font) - 11.499_023_437_5).abs() < 1e-9);
     }
 
@@ -1086,8 +817,8 @@ mod tests {
         // document's runs are measured in — Times New Roman, because a created run names no font —
         // and it has an Arabic table, so the join is what the measurer sees.
         let font = Font::default();
-        let joined = measure_text_width("بب", &font, 0.0);
-        let separate = measure_text_width("ب", &font, 0.0) * 2.0;
+        let joined = measure_text_width("بب", &font, 0.0).expect("a stated width");
+        let separate = measure_text_width("ب", &font, 0.0).expect("a stated width") * 2.0;
         assert!(
             joined < separate,
             "{joined} is not narrower than {separate}"
@@ -1098,19 +829,44 @@ mod tests {
     fn a_tab_moves_to_the_next_whole_stop() {
         // The tab stop the layout data states, not a literal: 36 points by default.
         let font = Font::default();
-        let from_zero = measure_text_width("\t", &font, 0.0);
+        let from_zero = measure_text_width("\t", &font, 0.0).expect("a tab is a stated stop");
         assert!((from_zero - tab_stop()).abs() < 1e-9, "{from_zero}");
-        let from_ten = measure_text_width("\t", &font, 10.0);
+        let from_ten = measure_text_width("\t", &font, 10.0).expect("a tab is a stated stop");
         assert!((from_ten - (tab_stop() - 10.0)).abs() < 1e-9, "{from_ten}");
     }
 
     #[test]
-    fn a_character_the_face_does_not_state_is_reported() {
-        // U+2207 (nabla) is outside every table, so the layout stops there rather than guessing.
-        assert_eq!(
-            unknown_character("\u{2207}", &Font::default()),
-            Some('\u{2207}')
-        );
-        assert_eq!(unknown_character("Hello", &Font::default()), None);
+    fn a_character_nothing_measures_is_not_measured() {
+        // U+2186 has no glyph in any program the tables were measured from, so it has no stated
+        // width: the layout stops rather than taking an average one.
+        let font = Font::default();
+        assert_eq!(measure_text_width("\u{2186}", &font, 0.0), None);
+        assert!(measure_text_width("Hello", &font, 0.0).is_some());
+    }
+
+    #[test]
+    fn a_character_that_takes_no_room_gains_no_width() {
+        // A direction control and a deprecated formatting character are default ignorables: the font
+        // layer's rule makes them occupy no space, so they add no gap and are not a stop.
+        let font = Font::default();
+        let plain = measure_text_width("ab", &font, 0.0).expect("a stated width");
+        for invisible in ['\u{200E}', '\u{206A}'] {
+            let alone = invisible.to_string();
+            let width = measure_text_width(&alone, &font, 0.0).expect("a stated width");
+            assert!(width.abs() < 1e-9, "{invisible:?} takes {width}");
+            let between = format!("a{invisible}b");
+            let width = measure_text_width(&between, &font, 0.0).expect("a stated width");
+            assert!((width - plain).abs() < 1e-9, "{invisible:?} adds {width}");
+        }
+    }
+
+    #[test]
+    fn a_face_the_engine_does_not_carry_is_unknown() {
+        let calibri = Font {
+            name: Some("Calibri".to_string()),
+            ..Font::default()
+        };
+        assert!(unknown_font(&calibri));
+        assert!(!unknown_font(&Font::default()));
     }
 }

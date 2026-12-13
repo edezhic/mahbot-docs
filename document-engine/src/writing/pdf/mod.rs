@@ -908,20 +908,17 @@ mod tests {
             Object::Reference(id) => document.get_object(*id),
             other => Ok(other),
         };
-        resolved
-            .and_then(Object::as_array)
-            .map(|array| {
-                array
-                    .iter()
-                    .filter_map(|entry| match entry {
-                        Object::Reference(id) => document.get_dictionary(*id).ok(),
-                        Object::Dictionary(dictionary) => Some(dictionary),
-                        _ => None,
-                    })
-                    .cloned()
-                    .collect()
-            })
-            .unwrap_or_default()
+        resolved.and_then(Object::as_array).map_or_default(|array| {
+            array
+                .iter()
+                .filter_map(|entry| match entry {
+                    Object::Reference(id) => document.get_dictionary(*id).ok(),
+                    Object::Dictionary(dictionary) => Some(dictionary),
+                    _ => None,
+                })
+                .cloned()
+                .collect()
+        })
     }
 
     /// The bytes of the stream an annotation's `/FS /EF /F` names, if it has one.

@@ -8,8 +8,10 @@ the faces the document and the machine supply have been tried — `src/font/set.
 of that order. `assets/docgen/NotoSans-Regular.ttf` is the product's own copy of the same bytes: it stays
 because the product's source copy, `src/docgen.rs`, embeds it at that path and that copy may not be
 edited. The gate compares the two by digest, so the product and the engine still carry the same bytes.
-Each copy carries its licence beside it (`NotoSans-LICENSE.txt` beside the text faces,
-`NotoSansMath-LICENSE.txt` beside the math one).
+Each copy carries its licence beside it (`NotoSans-LICENSE.txt` beside the Noto Sans faces,
+`NotoSansMath-LICENSE.txt` beside the math one, `DejaVu-LICENSE.txt` beside DejaVu Sans), and the
+programs the layout's width tables are measured from are recorded, with their licences and notice
+files, in `assets/docx-layout/sources.json`.
 
 ## The sections
 
@@ -485,15 +487,18 @@ limit or a mark and fails on a match. It reads:
   a bound the engine enforces), stopping at a `#[cfg(test)]` module. The function library is still
   scanned for the engine's own `formula_*` bounds, so a bound hard-coded there is not invisible;
 - the layout data files under `assets/docx-layout/` — `widths.json`, `more_widths.json`,
-  `arabic_widths.json`, `unicode.json`, `east_asian.json`, `constants.json` and `modules.json` — as
-  data: a value is a finding when it equals a vocabulary bound **in the same unit** *and* the
-  quantity the data states for it names the same thing the bound's key does. A numeral that
-  coincides with a bound of another quantity or another unit is not a restatement (a width in
-  thousandths of an em is not a page count in pages, a pass cap is not a raster scale, and a
-  module's version number is not a bound at all). The source scan keeps its reviewed
-  `EXEMPTIONS` entries, each stating what its number counts as well as why it is exempt, and a test
-  holds each of them to the same rule: a quantity that names the colliding bound's quantity would
-  fail it. The entry is the one home of both the exemption and its quantity;
+  `arabic_widths.json`, `unicode.json`, `east_asian.json`, `constants.json` and `modules.json` — and
+  the records that ship with them: `sources.json`, whose numbers are counts of programs and code
+  points rather than a width or a metric, and `moves.json`, whose numbers are the widths and line
+  metrics that moved and the code points a group ranges over — as data: a value is a finding
+  when it equals a vocabulary bound **in the same unit** *and* the quantity the data states for it
+  names the same thing the bound's key does. A numeral that coincides with a bound of another
+  quantity or another unit is not a restatement (a width in thousandths of an em is not a page count
+  in pages, a pass cap is not a raster scale, and a module's version number is not a bound at all).
+  The source scan keeps its reviewed `EXEMPTIONS` entries, each stating what its number counts as
+  well as why it is exempt, and a test holds each of them to the same rule: a quantity that names the
+  colliding bound's quantity would fail it. The entry is the one home of both the exemption and its
+  quantity;
 - a string literal's value — normal, byte or raw, with escapes decoded where they apply — compared
   exactly with a mark; a one-word mark included;
 - a decimal numeric literal in code whose value is one of the vocabulary's bounds — every entry of

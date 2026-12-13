@@ -1,9 +1,9 @@
-//! How a hidden mode is reached: the argument shapes both development-only test targets — the gate
-//! and the oracle — select one of their modes by, and the opt-in a mode that rewrites a committed
-//! record requires.
+//! How a hidden mode is reached: the argument shapes the development-only test targets — the gate,
+//! the oracle and the measurer — select one of their modes by, and the opt-in a mode that rewrites a
+//! committed record requires.
 //!
-//! A test target has one root, so each of the two targets declares this module beside its own root
-//! and gets the same shapes rather than a copy that drifts.
+//! A test target has one root, so each target declares this module beside its own root and gets the
+//! same shapes rather than a copy that drifts.
 
 use std::io::Write as _;
 
@@ -73,8 +73,7 @@ pub(crate) const RECORD_ENV: &str = "DOCUMENT_ENGINE_RECORD";
 /// Whether the caller deliberately asked to rewrite a committed record.
 ///
 /// `--ignored` reaches every hidden mode, so a routine `cargo test -- --ignored` must not rewrite a
-/// 35 MB baseline or a committed record: the variable is the difference between reaching the mode
-/// and meaning it.
+/// committed record: the variable is the difference between reaching the mode and meaning it.
 pub(crate) fn recording_permitted() -> bool {
     permitted(std::env::var_os(RECORD_ENV).as_deref())
 }

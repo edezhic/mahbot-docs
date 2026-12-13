@@ -173,8 +173,8 @@ fn body_rows(rows: usize) -> Vec<Value> {
 // ── another case's own text ────────────────────────────────────────────────────────────────────
 
 /// The `docx/create@arabic_document` case's paragraph text: one sentence, with its trailing space,
-/// repeated 58 times — long enough that the joined letters take one page and the same letters drawn
-/// unjoined take two.
+/// repeated 58 times — long enough that the joined letters take two pages and the same letters drawn
+/// unjoined take three.
 ///
 /// The recorded case and the crate-side proof
 /// (`tests/docx_layout.rs::the_arabic_case_text_takes_another_page_count_when_it_is_not_joined`)

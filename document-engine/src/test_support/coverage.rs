@@ -2281,17 +2281,17 @@ pub const WRITING_WITNESSES: &[WritingWitness] = &[
     },
     WritingWitness {
         mark: "note_contents_gap_one",
-        case: "docx/create@nabla_stop_one_gap",
+        case: "docx/create@unstated_stop_one_gap",
         witness: "[the table of contents has one entry with no page number — the writer could not work out the page it starts on]",
     },
     WritingWitness {
         mark: "note_contents_gaps",
-        case: "docx/create@nabla_stop_two_gaps",
+        case: "docx/create@unstated_stop_two_gaps",
         witness: "[the table of contents has 2 entries with no page number — the writer could not work out the pages they start on]",
     },
     WritingWitness {
         mark: "note_page_count_gap",
-        case: "docx/create@nabla_stop_one_gap",
+        case: "docx/create@unstated_stop_one_gap",
         witness: "[the page count a header or a footer states could not be worked out — {pages} is left blank rather than filled with a number that may be wrong]",
     },
     WritingWitness {

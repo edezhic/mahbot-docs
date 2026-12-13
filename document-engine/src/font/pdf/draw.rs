@@ -815,10 +815,7 @@ pub(crate) fn page_picture(
     )?;
     let mut findings = planned.notes;
     findings.extend(planned.losses);
-    let limits = answers
-        .lock()
-        .map(|answers| answers.limits())
-        .unwrap_or_default();
+    let limits = answers.lock().map_or_default(|answers| answers.limits());
     Some((picture, PictureLines { findings, limits }))
 }
 

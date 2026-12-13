@@ -89,6 +89,70 @@ fn text(parts: &[(String, Vec<u8>)], name: &str) -> String {
         .unwrap_or_else(|| panic!("{name} is not in the package"))
 }
 
+/// The data's tables, one of which the moves record names for each group.
+const TABLES: [&str; 4] = [
+    "widths.json",
+    "more_widths.json",
+    "arabic_widths.json",
+    "east_asian.json",
+];
+
+/// The East Asian fallback's line metrics, which one group's record states the retired numbers of.
+fn east_asian() -> Value {
+    serde_json::from_str(include_str!("../assets/docx-layout/east_asian.json"))
+        .expect("the East Asian table is JSON")
+}
+
+/// The moves record: what moved when the layout data became this project's own measurement.
+fn moves() -> Value {
+    serde_json::from_str(include_str!("../assets/docx-layout/moves.json"))
+        .expect("the moves record is JSON")
+}
+
+/// The code points one heading of the moves record ranges over.
+fn moves_codes(block: &Value) -> Vec<char> {
+    block["ranges"]
+        .as_array()
+        .map(|ranges| {
+            ranges
+                .iter()
+                .flat_map(|range| {
+                    document_engine::test_support::docx_layout_moves_codes(
+                        range.as_str().expect("a range is a string"),
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The one code point a sample names.
+fn moves_code(text: &str) -> char {
+    document_engine::test_support::docx_layout_moves_codes(text)[0]
+}
+
+/// The retired number a sample states. A sample of a rule's code point or of a line metric must state
+/// a number: only a `moved` sample may state `null`, for a code point the retired table stated none for.
+fn retired(sample: &Value, script: &str) -> f64 {
+    sample["was"].as_f64().unwrap_or_else(|| {
+        panic!(
+            "{script}: {}'s sample states no retired number",
+            sample["code_point"].as_str().unwrap_or("a metric")
+        )
+    })
+}
+
+/// The number a table states for a character in the weight a sample names: the Arabic table's isolated
+/// form, or the width table's. No rule is applied, which is what makes it the number the record's
+/// retired `was` is compared with.
+fn committed_width(table: &str, character: char, bold: bool) -> Option<f64> {
+    if table == "arabic_widths.json" {
+        document_engine::test_support::docx_layout_arabic_width(character, 0, bold)
+    } else {
+        document_engine::test_support::docx_layout_table_width(character, bold)
+    }
+}
+
 #[test]
 fn the_fixture_parts_are_read_as_the_document_they_are() {
     // The document model the layout reads: the fixture is one of every shape a created document can
@@ -367,7 +431,7 @@ fn the_fixture_builder_and_the_writer_produce_the_same_parts() {
 #[test]
 fn the_arabic_case_text_takes_another_page_count_when_it_is_not_joined() {
     // The corpus's `arabic_document` case: a level-1 heading and a long Arabic paragraph, recorded at
-    // NUMPAGES = 1. The measurer's own seam (the crate's `text.rs` test
+    // NUMPAGES = 2. The measurer's own seam (the crate's `text.rs` test
     // `a_joined_arabic_run_is_narrower_than_its_letters_alone`) proves the joined advance differs;
     // this proves the page count does, through the layout itself. The heading and the paragraph are
     // the case's own, read from the module that states them.
@@ -393,8 +457,218 @@ fn the_arabic_case_text_takes_another_page_count_when_it_is_not_joined() {
     };
     let joined = parts(case(&text));
     let unjoined = parts(case(&unjoined));
-    assert_eq!(pages_of(docx_layout(&joined)), Some(1));
-    assert_eq!(pages_of(docx_layout(&unjoined)), Some(2));
+    assert_eq!(pages_of(docx_layout(&joined)), Some(2));
+    assert_eq!(pages_of(docx_layout(&unjoined)), Some(3));
+}
+
+#[test]
+fn the_moves_record_states_what_moved() {
+    // A code point filed under the wrong heading, or a sample whose number the tables still state,
+    // fails here.
+    let data = moves();
+    for group in data["groups"]
+        .as_array()
+        .expect("the record states its groups")
+    {
+        let table = group["table"].as_str().expect("a table");
+        let script = group["script"].as_str().expect("a script");
+        assert!(
+            TABLES.contains(&table),
+            "{script}: {table} is not one of the data's tables"
+        );
+        assert!(group["document"].is_string(), "{script} names no document");
+        if !moves_codes(&group["stopped"]).is_empty() {
+            assert!(
+                group["stopped"]["reason"]
+                    .as_str()
+                    .is_some_and(|reason| !reason.is_empty()),
+                "{script}: the stopped code points state no reason"
+            );
+        }
+        let mut filed: Vec<char> = Vec::new();
+        for heading in ["moved", "takes_no_room", "stopped"] {
+            let codes = moves_codes(&group[heading]);
+            for character in &codes {
+                assert!(
+                    !filed.contains(character),
+                    "{script}: {character:?} is filed under two headings"
+                );
+            }
+            filed.extend(codes);
+        }
+        // A moved code point is one the tables now state a number for, in both weights: a character
+        // nothing states would stop the layout instead.
+        for character in moves_codes(&group["moved"]) {
+            for bold in [false, true] {
+                assert!(
+                    committed_width(table, character, bold).is_some(),
+                    "{script}: {character:?} is recorded as moved and no table states a width for it"
+                );
+            }
+        }
+        for character in moves_codes(&group["takes_no_room"]) {
+            assert!(
+                document_engine::test_support::docx_layout_takes_no_room(character),
+                "{script}: {character:?} is recorded as taking no room and the rule gives it room"
+            );
+            for bold in [false, true] {
+                assert!(
+                    committed_width(table, character, bold).is_none(),
+                    "{script}: {character:?} is recorded as taking no room and a table states one"
+                );
+            }
+        }
+        for sample in group["takes_no_room"]["samples"]
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            retired(sample, script);
+        }
+        for character in moves_codes(&group["stopped"]) {
+            assert!(
+                !document_engine::test_support::docx_layout_takes_no_room(character),
+                "{script}: {character:?} is recorded as stopping and the rule gives it no room"
+            );
+            for bold in [false, true] {
+                assert!(
+                    !document_engine::test_support::docx_layout_states_width(character, bold),
+                    "{script}: {character:?} is recorded as stopping and the layout measures it"
+                );
+            }
+        }
+        for sample in group["stopped"]["samples"].as_array().into_iter().flatten() {
+            retired(sample, script);
+        }
+        // A moved sample is a code point whose number moved: its retired number is not one the tables
+        // state. The other two headings have no number to compare — the rule gives the code point no
+        // room, or nothing measures it — so their samples state only what the retired table said.
+        for sample in group["moved"]["samples"].as_array().into_iter().flatten() {
+            let character = moves_code(sample["code_point"].as_str().expect("a code point"));
+            // A sample states the regular weight's number unless it says otherwise: the one move the
+            // bold class alone carries is recorded that way.
+            let bold = sample["weight"].as_str() == Some("bold");
+            let stated = committed_width(table, character, bold);
+            assert!(
+                stated.is_some(),
+                "{script}: {character:?} is sampled as moved and no table states a width for it"
+            );
+            // A moved sample states a number, or `null` for a code point the retired table stated none
+            // for; a missing key is neither.
+            assert!(
+                sample
+                    .get("was")
+                    .is_some_and(|was| was.is_null() || was.is_number()),
+                "{script}: {character:?}'s sample states no retired number"
+            );
+            assert_ne!(
+                sample["was"].as_f64(),
+                stated,
+                "{script}: {character:?}'s sample states a number that did not move"
+            );
+        }
+        // A line metric moves like a width does, and is the one number here that is not a code point.
+        for (metric, sample) in group["moved_metrics"].as_object().into_iter().flatten() {
+            assert_eq!(
+                table, "east_asian.json",
+                "{script}: {metric} is a line metric of another table"
+            );
+            let stated = east_asian()["faces"][0][match metric.as_str() {
+                "line_height" => "lineHeight",
+                "descent" => "descent",
+                other => panic!("{script}: east_asian.json states no metric {other}"),
+            }]
+            .as_f64()
+            .unwrap_or_else(|| panic!("{script}: east_asian.json states no number for {metric}"));
+            assert_ne!(
+                retired(sample, script),
+                stated,
+                "{script}: {metric}'s sample states a number that did not move"
+            );
+        }
+    }
+}
+
+#[test]
+fn every_code_point_a_width_table_does_not_measure_is_filed() {
+    // A width table states a width for every code point of its ranges except the ones the rule gives
+    // no room — a mark, a default ignorable, a code point that is not a character — and the ones it
+    // leaves to stop the layout. The rule itself is one home, in the font layer; this holds the
+    // record to it.
+    let data = moves();
+    let mut no_room = BTreeSet::new();
+    let mut stopped = BTreeSet::new();
+    for group in data["groups"]
+        .as_array()
+        .expect("the record states its groups")
+    {
+        no_room.extend(moves_codes(&group["takes_no_room"]));
+        stopped.extend(moves_codes(&group["stopped"]));
+    }
+    for table in [
+        include_str!("../assets/docx-layout/widths.json"),
+        include_str!("../assets/docx-layout/more_widths.json"),
+    ] {
+        let table: Value = serde_json::from_str(table).expect("a width table is JSON");
+        for range in table["ranges"].as_array().expect("the ranges") {
+            let pair = range.as_array().expect("a range is a pair");
+            let first = u32::try_from(pair[0].as_u64().expect("a first")).expect("a code point");
+            let last = u32::try_from(pair[1].as_u64().expect("a last")).expect("a code point");
+            for character in (first..=last).filter_map(char::from_u32) {
+                if !document_engine::test_support::docx_layout_states_width(character, false)
+                    && !document_engine::test_support::docx_layout_states_width(character, true)
+                {
+                    assert!(
+                        stopped.contains(&character),
+                        "{character:?} stops the layout and the record does not say so"
+                    );
+                } else if document_engine::test_support::docx_layout_takes_no_room(character) {
+                    assert!(
+                        no_room.contains(&character),
+                        "{character:?} takes no room by rule and the record does not say so"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_stop_in_the_footer_blanks_every_number_not_only_the_later_ones() {
+    // The header and the footer are laid out before anything is placed, so a character nothing
+    // measures in one of them answers the document with no numbers at all, where the same character
+    // in the body keeps the numbers placed before it.
+    let Value::Array(mut blocks) = contents_of(3, 1) else {
+        panic!("a contents block and its headings are an array of blocks");
+    };
+    blocks.push(json!({ "type": "paragraph", "text": "\u{e000}" }));
+    let body = numbers_of(Value::Array(blocks));
+    assert_eq!(body.bookmark_numbers.len(), 3);
+    assert_eq!(body.page_count, None);
+    let footed = docx_layout(&parts(document(contents_of(3, 1), "Page {pages} \u{e000}")));
+    assert_eq!(settled(footed), Estimate::default());
+}
+
+#[test]
+fn a_tab_and_a_line_break_in_a_run_s_text_are_shown_rather_than_stopping_the_layout() {
+    // A created document's text is arbitrary, so it can hold a tab or a line break. Word shows a tab
+    // at the next tab stop and a line break inside `<w:t>` as a space, so neither is a character the
+    // measurer has to know; a private-use character is, so it blanks the page count instead.
+    let with = |text: &str| {
+        json!({
+            "format": "docx",
+            "content": [{ "type": "paragraph", "text": text }],
+            "footer": "Page {pages}",
+        })
+    };
+    for text in ["one\ttwo", "one\ntwo", "one\r\ntwo"] {
+        assert_eq!(
+            pages_of(docx_layout(&parts(with(text)))),
+            Some(1),
+            "{text:?}"
+        );
+    }
+    assert_eq!(pages_of(docx_layout(&parts(with("one\u{e000}two")))), None);
 }
 
 #[test]

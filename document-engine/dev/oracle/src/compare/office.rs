@@ -1,8 +1,8 @@
 //! The Office comparison: the engine's own pages against the committed record, and a workbook's own
 //! computed values against the values the record holds.
 //!
-//! Every document the corpus declares is produced — by the engine's writer, or by the builder a
-//! direct document names — rendered by
+//! Every document the run names — the whole corpus by default — is produced by the engine's writer,
+//! or by the builder a direct document names, rendered by
 //! [`document_engine::render`], and compared page by page with the entry the record holds for it. A
 //! workbook is also compared cell by cell ([`super::cells`]), because a page draws a formatted
 //! display and a cell's own answer is not a display. Nothing outside the workspace is needed: the
@@ -70,7 +70,7 @@ use crate::oracle::compare::cases::Class;
 use crate::oracle::compare::cells::CellOutcome;
 use crate::oracle::compare::metric::{
     Attribution, Cause, Divergence, DivergenceKind, DocumentOutcome, MechanismFailure,
-    MechanismKind, NotCompared, OfficeTolerances, PageOutcome, PageState, key,
+    MechanismKind, NotCompared, OfficeTolerances, PageOutcome, PageState, Stated, StatedKind, key,
 };
 use crate::oracle::corpus::{self, Document};
 use crate::oracle::record::{DocumentRecord, LineRecord, PageRecord, Record};
@@ -308,7 +308,8 @@ pub struct Judged {
     pub not_compared: Option<String>,
 }
 
-/// Compare every corpus document against the record at `root`.
+/// Compare the named corpus documents against the record at `root` — every document the corpus
+/// declares when `documents` is empty.
 ///
 /// Each document is produced in a temporary area that is removed when the call ends — by the writer,
 /// or by the builder a direct document names — and the record is read from its committed home. A
@@ -333,13 +334,18 @@ pub struct Judged {
 /// # Errors
 ///
 /// The record was produced under another identity ([`Error::Refused`]); the temporary area cannot be
-/// created, the corpus's assets cannot be written, or the engine's writer does not produce a
-/// document the corpus declares ([`Error::Failed`]). A render the engine refuses is a mechanism
-/// failure in the document's outcome, not an error of the run.
-pub fn run(tolerances: &OfficeTolerances, root: &std::path::Path) -> Result<Judged, Error> {
+/// created, the corpus's assets cannot be written, or the engine's writer does not produce a document
+/// the corpus declares ([`Error::Failed`]). A render the engine refuses is a mechanism failure in the
+/// document's outcome, not an error of the run.
+pub fn run(
+    tolerances: &OfficeTolerances,
+    root: &std::path::Path,
+    documents: &[String],
+) -> Result<Judged, Error> {
     let temp = TempArea::new("office").map_err(Error::Failed)?;
     let assets =
         Assets::write(&temp.path().join("assets"), corpus::ASSETS).map_err(Error::Failed)?;
+    let wanted: BTreeSet<&str> = documents.iter().map(String::as_str).collect();
     // The ambient state is checked from the identity alone, before any document is read: a record
     // grouped by other numbers means something else, whatever its documents do.
     let (record, pages_absence) = match Record::identity(root) {
@@ -366,7 +372,10 @@ pub fn run(tolerances: &OfficeTolerances, root: &std::path::Path) -> Result<Judg
     };
     let mut outcomes = Vec::with_capacity(corpus::documents().len());
     let mut cells = Vec::new();
-    for document in corpus::documents() {
+    for document in corpus::documents()
+        .iter()
+        .filter(|document| wanted.is_empty() || wanted.contains(document.id))
+    {
         let built = engine::build(document, temp.path(), &assets).map_err(|error| {
             Error::Failed(format!(
                 "the engine's writer did not produce {}: {error}",
@@ -561,6 +570,40 @@ pub fn compare_entry(
             divergence.kind,
             &divergence.sub,
         );
+    }
+    let unexplained_text = outcome.divergences.iter().any(|divergence| {
+        divergence.kind == DivergenceKind::Text && divergence.cause == Cause::Unexplained
+    });
+    // The reference lays every document at the taller line height; the witness documents are the
+    // ones the report states it for.
+    if unexplained_text && corpus::is_witness(document.id) {
+        let substituted: Vec<&str> = entry
+            .faces
+            .not_metric_compatible
+            .iter()
+            .map(|face| face.face.as_str())
+            .collect();
+        let script = if substituted.is_empty() {
+            String::new()
+        } else {
+            format!(
+                " A line of script text is drawn in a face the reference substituted on this machine \
+                 ({}), whose height and advances differ, so such a line can sit much further and \
+                 break elsewhere.",
+                substituted.join(", ")
+            )
+        };
+        outcome.stated.push(Stated {
+            page: None,
+            kind: StatedKind::LineHeight,
+            detail: format!(
+                "the reference's line height is taller than the engine's: it uses the face's full \
+                 height, the line gap included, while the engine's renderer uses the face's ascent \
+                 and descent, so each line sits progressively further from the record's.{script} \
+                 Nearly every divergence above is that difference; one that is not a line's \
+                 placement, a line's break or a page's count is not explained by it"
+            ),
+        });
     }
     outcome
 }

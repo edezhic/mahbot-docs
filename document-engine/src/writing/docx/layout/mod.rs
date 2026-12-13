@@ -6,9 +6,10 @@
 //! in a targeted lint expectation rather than in a blanket allowance.
 //!
 //! A created document is given an estimate of its own pages only when it carries a table of contents
-//! or a `{pages}` token. The pass lays the document out as Word does — measuring text with the widths
-//! the fonts Word documents use most have, breaking lines at the column's own width, and paginating
-//! between them — and answers the page each bookmark starts on and how many pages the document has.
+//! or a `{pages}` token. The pass lays the document out as Word does — measuring text with this
+//! project's own measurement of the freely licensed programs `assets/docx-layout/sources.json`
+//! records, breaking lines at the column's own width, and paginating between them — and answers the
+//! page each bookmark starts on and how many pages the document has.
 //! A table's columns are sized as the reference sizes them: each as wide as the content of its cells,
 //! then widened or narrowed to the width the table gives itself, less half its borders.
 //!
@@ -42,8 +43,10 @@
 //! bundles thirty source modules. The disposition table in [`disposition`] states, one row per module
 //! the pass reaches, what this port does with it, and names the probe beside the data that the row's
 //! exclusion rests on. The library's exact version is named there, and an upgrade of it is a separate
-//! deliberate change that re-derives the width data, the layout constants and the module list — not
-//! something a dependency bump may do silently.
+//! deliberate change that re-derives the layout constants and the module list — not something a
+//! dependency bump may do silently. The width tables are not the library's: they are this project's
+//! own measurement of the programs `assets/docx-layout/sources.json` records, which an upgrade of the
+//! library leaves alone.
 
 pub(crate) mod breaks;
 pub(crate) mod constants;

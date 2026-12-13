@@ -78,9 +78,12 @@ was invoked — and a summary's absence stays the signal that a run was cut shor
 The `bun` toolchain the kit needed has retired with it. The derivation and probe scripts the harness
 tree carried retired too — `parity/scripts/derive-docx-layout-data.mjs`, which drove the `docx`
 package the kit pinned, and `parity/scripts/probe-pdf-bounds.mjs`, which drove the kit itself: the
-layout data, the captured parts and the three caps those probes measured are frozen expectations now,
+captured parts and the three caps those probes measured are frozen expectations now,
 so nothing re-derives them, and a change to any is a deliberate replacement rather than a re-capture.
-The hand-written probes under `assets/docx-layout/probes/` remain documentation, not part of a run.
+The layout's width tables are not frozen that way: `dev/measure` measures them from the freely
+licensed programs `assets/docx-layout/sources.json` records, and its ordinary test holds the committed
+bytes to what those programs measure. The hand-written probes under `assets/docx-layout/probes/`
+remain documentation, not part of a run.
 
 The root workspace holds one member: `document-engine`, the engine crate the harness is a
 development-only target of. `cargo test -p document-engine` runs the crate's own suite (including its
@@ -93,7 +96,10 @@ workbook's cells against the record's cell values, and the PDF pages against PDF
 ordinary run compares all four families on a machine whose faces match the record's; only the PDF
 half is skipped, with a stated reason, on a machine without PDFium, and only the Office half is
 reported as not compared, with a stated reason, on a machine whose faces differ. It is a report, not
-a gate.
+a gate. The third target, `dev/measure.rs`, is the instrument the Word layout data is measured with:
+its hidden `write` mode rewrites the tables and their record from the font programs, and its
+ordinary test recomputes the tables it can measure and compares them with what is committed, naming
+the two it skipped without the fetched program.
 
 The harness needs no external runtime: it drives the crate's own writer and reader, and the
 product's reader sources compiled in. A pass — 910 cases and 122 readings — is bounded by the run
@@ -114,14 +120,15 @@ The baseline is a record of the engine's own writer and reader: a behaviour chan
 re-recording and reviewing the difference, not by matching another implementation. `record_baseline`
 loads the baseline on disk, prints how many cases and readings were added, removed and changed and
 whether either identity or the face set moved, and only then writes the file. This baseline was
-recorded on this machine; another machine with another build digest is a deliberate re-record of its
-own, and a differing identity is a printed note rather than a verdict failure. The strict identity
-check a run against the kit once had is gone with it: there is no second build a run could be
-required to match, so the identity is **provenance** — it says which build recorded the file, and
-nothing more. It is computed when this target runs, from the working tree, and the crate has no
-build script: an ordinary `cargo build` digests no source, reads no lockfile and spawns no compiler,
-so a consumer of the crate pays nothing for the identity. The product reader's own identity is
-printed beside a run as provenance too; the baseline records the engine's identity for both roles.
+recorded on this machine; the build digest is machine-independent, so another machine with the same
+sources has the same identity; a differing identity is a printed note rather than a verdict failure.
+The strict identity check a run against the kit once had is gone with it: there is no second build a
+run could be required to match, so the identity is **provenance** — it says which build recorded
+the file, and nothing more. It is computed when this target runs, from the working tree, and the
+crate has no build script: an ordinary `cargo build` digests no source, reads no lockfile and
+spawns no compiler, so a consumer of the crate pays nothing for the identity. The product reader's
+own identity is printed beside a run as provenance too; the baseline records the engine's identity
+for both roles.
 
 The baseline also records the digest of the **face set** the run drew with. The writer draws a
 character its own face cannot in a face the machine installs, so a case that draws such a character
@@ -171,7 +178,8 @@ readings whose page picture was drawn with them, are reported as not compared.
 | `dev/canonical/` | The canonical model, one module per format; each states what it compares, normalises, does not compare and refuses, and the diff. |
 | `dev/pptx_capture.rs`, `dev/docx_capture.rs`, `dev/notices.rs` | The created deck's and created Word document's frozen parts: the archive readers the tests use, the sets the crate ships, and the one home of the licence notices' names, which the crate's identity and the archive comparison both read so they cannot disagree about what is a part. |
 | `dev/crate_identity.rs`, `dev/codecs.rs` | The one rule that digests a build: the engine's own identity over `src/`, `vocabulary.json`, the font, the captured parts and the layout data, the product reader's over its sources and the host, and the codec list read from the lockfile. Computed when a target runs, so an ordinary build digests nothing. |
-| `dev/modes.rs` | How a hidden mode is reached — the argument prefix and the re-invocation command — shared by this target and the oracle's, plus the opt-in the two destructive modes require. |
+| `dev/modes.rs` | How a hidden mode is reached — the argument prefix and the re-invocation command — shared by the gate, the oracle and the measurer, plus the opt-in the destructive modes require. |
+| `dev/measure.rs`, `dev/measure/` | The instrument the Word layout data is measured with: the tables, their record, `fetch-cjk.sh` for the one program the repository does not carry, and the ordinary tests that hold the committed bytes to what the programs state and the record's counts to the tables. |
 | `dev/harness.rs` | Runs a corpus against an engine, compares, and produces verdicts. `run()` is the in-process path (the recorder and the fake-engine tests); `readings()` is the readings-only path the product-reader replay uses; `supervise()` is the gate's, one child per case. |
 | `dev/supervisor.rs` | The supervised seam: the child protocol, the per-case bounds and their defaults, the poller, the descendant walk and its teardown, the signal flag, the claim that proves a root's owner alive, and the leftover-root sweep. `dev/README.md` is the one statement of what is bounded and what is not. |
 | `dev/cli.rs` | The gate, and the same test binary's hidden `child` mode. |
@@ -184,7 +192,7 @@ readings whose page picture was drawn with them, are reported as not compared.
 | `dev/tests/teeth.rs` | The comparison has teeth: a reading or a produced case altered in a field its sample populates — a picture dropped, a note or a loss reworded, an output renamed, a produced file's content changed, a status flipped — fails it, and so does a detection answer changed for one input. |
 | `dev/tests/declared.rs` | The declared reading divergences: a difference a declaration names passes and is listed with its reason and its field-level difference, a difference outside the named fields fails, a detection difference and a reader failure are never forgiven, the engine's own comparison forgives nothing, a declared document is compared past the difference cap, a declaration whose readings agree, whose document the record does not hold or whose document the corpus no longer reads is stale, and the committed file is checked and held to the corpus. |
 | `dev/tests/pptx_create_parts.rs`, `dev/tests/pptx_create.rs` | What the model cannot see about a created deck: the shipped parts are pinned by digest and are exactly the crate's captured set, the core properties carry the engine's own name where the library stated its, two stamps and the library's revision, the application properties state the frozen slide count, notes count, titles, format string, and the engine's own application and company, the archive states exactly the frozen entry set, a `.jpg` and a `.jpeg` source both arrive as a `.jpeg` media part, and a created deck is one the crate's own editor can open. Permanent and outside the baseline. |
-| `dev/tests/docx_create_parts.rs`, `dev/tests/docx_create_entries.rs`, `dev/tests/docx_assets_identity.rs` | What the model cannot see about a created Word document: the shipped parts and fragments are pinned by digest, the archive states exactly the frozen entry list as a set — folder entries included — and the crate's identity covers the captured parts and the layout data but leaves out the notices, the README and the probes. Permanent and outside the baseline. |
+| `dev/tests/docx_create_parts.rs`, `dev/tests/docx_create_entries.rs`, `dev/tests/docx_assets_identity.rs` | What the model cannot see about a created Word document: the shipped parts and fragments are pinned by digest, the archive states exactly the frozen entry list as a set — folder entries included — and the crate's identity covers the captured parts and the layout data but leaves out the notices, the README, the records and the probes. Permanent and outside the baseline. |
 | `dev/tests/pdf_create_shapes.rs` | What the PDF model cannot see about a created document: the description entries it drops — `/Producer`, `/Creator`, the two dates, a key the rules do not name, a date it does not validate and an entry cleared with an empty string — pinned as frozen values. The mark-by-mark drawing comparison retired with the kit; the graphics state a painted path is drawn under is pinned by the engine's own `tests/pdf_text_drawing.rs` instead. Permanent and outside the baseline. |
 | `dev/baseline/baseline.json` | The recorded engine baseline (canonical documents, tens of megabytes — it grows with the corpus). |
 | `dev/declared.rs`, `dev/baseline/declared-readings.json` | The declared reading divergences: the differences between the record and the product reader's answer that a person has declared deliberate, the field each lies in and the reason, and the replay that judges the readings under them. |
@@ -1016,18 +1024,20 @@ printed; a failure or a stale declaration anywhere fails the run with exit `1`.
 `dev/baseline/baseline.json` is recorded from the engine's own writer and reader and kept with
 their identity: one build digest over every Rust source in `document-engine/src`, its
 `vocabulary.json`, its font, the parts a created deck is captured from (`assets/pptx-create/`), the
-parts and fragments a created Word document is built from (`assets/docx-create/`) and the layout data
-it is measured with (`assets/docx-layout/`), each recorded as its own component under
-`pptx-create:`, `docx-create:` and `docx-layout:` respectively, so the two are one crate and one
-digest and a replaced part moves both. A licence notice, the layout's `README.md` and its probes are
-documentation rather than bytes the writer produces or the layout reads, so they are left out of the
-identity. Every engine identity also records a `codecs` digest over the resolved versions
-of the JPEG encoder and decoder, the PDF parser and object model, rasterizer and image decoders, the
+parts and fragments a created Word document is built from (`assets/docx-create/`), the layout data it
+is measured with (`assets/docx-layout/`), the faces the page view draws with (`assets/fonts/`) and the
+line-break prohibitions the breaker reads (`assets/linebreak/`), each recorded as its own component
+under `pptx-create:`, `docx-create:`, `docx-layout:`, `fonts:` and `linebreak:` respectively, so the
+two are one crate and one digest and a replaced part moves both. A licence notice, the layout's
+`README.md`, its records and its probes are documentation rather than bytes the writer produces or the
+layout reads, so they are left out of the identity. Every engine identity also records a `codecs`
+digest over the resolved versions of the JPEG encoder and decoder, the PDF parser and object model,
+rasterizer and image decoders, the
 font program parser and glyph rasterizer the renderer draws a glyph with (`hayro-font`, the OpenType
 type layer `font-types` under it, `ab_glyph_rasterizer`, `glifo` and the `fearless_simd` kernel
 dispatch under them), the resampler and its filter math (`pic-scale`, `pxfm`), the legacy and OOXML
 parsers, the ZIP/deflate layer, and the link parser (`url` 2.5.8) with the internationalisation
-crates under it — `idna` 1.1.0, `idna_adapter` 1.2.2, `icu_normalizer` 2.2.0, `icu_properties` 2.2.0
+crates under it — `idna` 1.1.0, `idna_adapter` 1.2.2, `icu_normalizer` 2.4.0, `icu_properties` 2.4.0
 and `zerotrie` 0.2.5 — which decide the UTS-46 mapping behind a compared link target; all are read
 from `Cargo.lock`. Every codec a manifest names is pinned exactly, and every resolved copy — direct
 or transitive — is recorded, so a codec bump changes the identity rather than silently changing

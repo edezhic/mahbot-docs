@@ -637,6 +637,67 @@ fn the_committed_record_covers_every_declared_document() {
     }
 }
 
+/// Whether a document's chain holds a contents block.
+fn has_contents(value: &serde_json::Value) -> bool {
+    match value {
+        serde_json::Value::Object(object) => {
+            object.get("type").and_then(serde_json::Value::as_str) == Some("contents")
+                || object.values().any(has_contents)
+        }
+        serde_json::Value::Array(array) => array.iter().any(has_contents),
+        _ => false,
+    }
+}
+
+#[test]
+fn a_document_s_declarations_are_borne_out_by_its_pages() {
+    // A declaration says what the reference's export left out. Two of them are visible in the record
+    // itself, so a re-record cannot drift from them: a document holds a replacement character exactly
+    // when it declares a glyph loss — the export lost the text, or the face it substituted had no
+    // glyph — and holds a contents block exactly when it declares the reference leaves its numbers
+    // cached.
+    let record = Record::load(&crate::oracle::run::record_root())
+        .expect("the committed record must be readable");
+    for document in corpus::documents() {
+        let entry = &record.documents[document.id];
+        let replacement = entry
+            .pages
+            .pages
+            .iter()
+            .any(|page| page.lines.iter().any(|line| line.text.contains('\u{FFFD}')));
+        let declares_lossy = document.not_shown.contains(&corpus::EXPORT_TEXT_LOSSY)
+            || document.not_shown.contains(&corpus::SUBSTITUTED_NO_GLYPH);
+        assert_eq!(
+            replacement,
+            declares_lossy,
+            "{}: the record's pages {} a replacement character and the document {} a glyph loss",
+            document.id,
+            if replacement { "hold" } else { "hold no" },
+            if declares_lossy {
+                "declares"
+            } else {
+                "declares no"
+            },
+        );
+        let contents = entry.chain.iter().any(|step| has_contents(&step.values));
+        let declares_contents = document
+            .not_shown
+            .contains(&corpus::CONTENTS_NUMBERS_NOT_SHOWN);
+        assert_eq!(
+            contents,
+            declares_contents,
+            "{}: the document {} a contents block and {} the reference leaves its numbers cached",
+            document.id,
+            if contents { "holds" } else { "holds no" },
+            if declares_contents {
+                "declares"
+            } else {
+                "does not declare"
+            },
+        );
+    }
+}
+
 #[test]
 fn the_committed_record_is_bound_to_the_engine_output() {
     // The corpus builders need no reference: a writer change that the kept pages still describe is

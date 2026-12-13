@@ -784,15 +784,34 @@ mod tests {
     #[cfg(unix)]
     fn a_descendant_holding_stderr_does_not_hold_the_run() {
         let area = crate::oracle::TempArea::new("pdfium").unwrap();
-        let helper = helper(&area, "sleep 5 & exit 0");
-        let started = Instant::now();
-        let run = run(&helper, &job(&area.path().join("out"))).unwrap();
-        assert!(matches!(run, Run::Aborted(_)));
-        assert!(
-            started.elapsed() < Duration::from_secs(4),
-            "the run waited for the descendant: {:?}",
-            started.elapsed()
+        let pid_file = area.path().join("descendant.pid");
+        let helper = helper(
+            &area,
+            &format!("sleep 600 & echo $! > '{}'; exit 0", pid_file.display()),
         );
+        let run = run(&helper, &job(&area.path().join("out")));
+        // The descendant outlives the run only if the run did not wait for it. Read its pid and stop
+        // it before asserting, so a failed assertion leaves neither it nor the reader blocked on its
+        // stderr behind; a pid whose process is already gone is not killed.
+        let pid = std::fs::read_to_string(&pid_file)
+            .ok()
+            .and_then(|text| text.trim().parse::<libc::pid_t>().ok())
+            .filter(|&pid| pid > 0);
+        // SAFETY: signal 0 only asks whether the process exists.
+        let alive = pid.is_some_and(|pid| unsafe { libc::kill(pid, 0) } == 0);
+        if let Some(pid) = pid.filter(|_| alive) {
+            // SAFETY: the pid was just confirmed to name a live process.
+            unsafe { libc::kill(pid, libc::SIGKILL) };
+        }
+        match run {
+            Ok(Run::Aborted(_)) => {}
+            Ok(Run::Answered(_)) => panic!("the helper answered instead of being aborted"),
+            Ok(Run::Mismatched(reason)) => {
+                panic!("the helper answered in an unknown shape: {reason}")
+            }
+            Err(error) => panic!("the helper could not be run: {error}"),
+        }
+        assert!(alive, "the run waited for the descendant");
     }
 
     #[test]

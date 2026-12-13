@@ -77,17 +77,14 @@ struct Frame<'a> {
 impl<'a> Frame<'a> {
     fn new(dict: &Dict<'a>) -> Self {
         Self {
-            kids: dict
-                .get::<Array<'a>>(b"Kids")
-                .map(|kids| {
-                    kids.raw_iter()
-                        .map(|kid| match kid {
-                            MaybeRef::Ref(reference) => Kid::Ref(reference),
-                            MaybeRef::NotRef(object) => Kid::Direct(object),
-                        })
-                        .collect()
-                })
-                .unwrap_or_default(),
+            kids: dict.get::<Array<'a>>(b"Kids").map_or_default(|kids| {
+                kids.raw_iter()
+                    .map(|kid| match kid {
+                        MaybeRef::Ref(reference) => Kid::Ref(reference),
+                        MaybeRef::NotRef(object) => Kid::Direct(object),
+                    })
+                    .collect()
+            }),
             next: 0,
             resources: dict.get::<Dict<'a>>(b"Resources"),
         }

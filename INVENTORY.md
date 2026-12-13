@@ -100,7 +100,7 @@ place. Document code inside them:
 ## Things that are not here on purpose
 
 - No binary sample documents: every test document is synthesized in code. Captured XML text parts
-  live under `document-engine/assets/docx-create/`, derived JSON data under
+  live under `document-engine/assets/docx-create/`, the Word layout's measured JSON data under
   `document-engine/assets/docx-layout/`, and the font programs the engine carries under
   `document-engine/assets/fonts/` — the exception, because a face is an asset and not a document;
   none of them is a sample document.
@@ -437,17 +437,29 @@ document most often needs (see below); `linebreak/` — the line-start and line-
 breaker applies, read as data; `pptx-create/` — the parts a created deck does not vary in,
 captured from the kit's own output before it retired and written exactly as captured;
 `docx-create/` — the same for a created Word document, plus the fragments its footnotes, numbering
-and content-types parts are built around; and `docx-layout/` — the pinned `docx` library's width,
-supplementary, Arabic and East Asian face tables, its character-class ranges, the layout constants
-the port reads, its module list, the probe scripts its exclusions rest on, and its licence. These
-bytes are frozen expectations now: nothing re-derives them, so a change to either captured-part
-directory or to the layout data is a deliberate replacement. Their line endings differ part by
-part, so the root `.gitattributes` pins the two captured-part directories with rules scoped to
-those directories alone rather than a blanket setting. Notices ship beside the data they
-cover: `pptxgenjs-LICENSE.txt` for the deck's captured parts (the output of `pptxgenjs` 4.0.1,
-which ships under the MIT licence), `docx-create/NOTICE` for the Word parts the same library writes,
-`docx-layout/LICENSE` for its 9.12.0 tables — whose provenance and unresolved licence question are
-`docx-layout/README.md`'s — and `linebreak/NOTICE` for the prohibitions composed in this project.
+and content-types parts are built around; and `docx-layout/` — the width, supplementary, Arabic and
+East Asian tables the Word layout measures with, which are this project's own measurement of the
+freely licensed font programs `docx-layout/sources.json` records, cut to what a created document
+reaches; the character-class ranges, the layout constants the port reads and the module list, which
+are still derived from the pinned `docx` 9.12.0; the probe scripts its exclusions rest on; the record
+that states the programs and the command that reproduces the numbers, and the record of what moved and
+which document witnesses each move, beside the reasons the reference and the engine disagree on one;
+and the package's licence, which covers the three derived files.
+Nothing re-derives the two captured-part directories or the layout's `constants.json`, `modules.json`
+and `unicode.json`, so a change to any of them is a deliberate replacement. The layout's width tables
+are not frozen that way: `dev/measure` measures them from the programs the record names, and the
+instrument's ordinary test holds the committed bytes to what those programs measure. The measuring
+programs are the crate's own carried faces and the two Liberation Serif weights in
+`dev/measure/fonts/`; the one the repository does not carry is fetched by `dev/measure/fetch-cjk.sh`,
+which checks the size and digest `sources.json` states. The captured
+parts' line endings differ part by part, so the root `.gitattributes` pins the two captured-part
+directories with rules scoped to those directories alone rather than a blanket setting, and pins the
+layout data's JSON, whose bytes the measurer's test compares with what the programs state. Notices
+ship beside the data they cover: `pptxgenjs-LICENSE.txt` for the deck's captured parts (the output of
+`pptxgenjs` 4.0.1, which ships under the MIT licence), `docx-create/NOTICE` for the Word parts the
+same library writes, `docx-layout/LICENSE` for the three files still derived from its 9.12.0 tables —
+whose licence position `docx-layout/README.md` states — and `linebreak/NOTICE` for the prohibitions
+composed in this project.
 
 The carried faces, and what they are for. `assets/NotoSans-Regular.ttf` is the writer's own face and
 draws Latin, Greek and Cyrillic; `assets/fonts/` holds one Noto Sans program each for Arabic, Hebrew,
@@ -470,14 +482,20 @@ build identity digests them beside the programs because both are bytes the crate
 is an asset and not a sample document, and the `.gitattributes` rules that pin the captured-part
 directories are scoped to them alone so these programs keep their own bytes.
 
-The width data's provenance, exactly as established: the pinned package's own width rules name the
-open, metric-compatible faces that measure exactly as the core tables' faces — Carlito, Caladea,
-Liberation Sans, Liberation Serif and Liberation Mono, with Arimo, Tinos and Cousine as their
-aliases — and the data states no source for the core tables themselves. The package states that its
-Arabic and supplementary width tables were generated from the proprietary application's own PDFs, so
-those parts are derived from another vendor's application and fonts, and the package's licence cannot
-convey rights its author did not hold. That part ships with its licence position unresolved, and
-`document-engine/assets/docx-layout/README.md` travels with the data and states the same.
+The width data's provenance, exactly as established: the tables are this project's own measurement of
+the freely licensed programs `document-engine/assets/docx-layout/sources.json` records, cut to what a
+created Word document reaches. The core table and the line metrics come from Liberation Serif 2.1.5 in
+two weights — the open program metric-compatible with Times New Roman, the family a created document
+is measured in — the supplementary table from the Noto Sans and DejaVu Sans programs the crate
+carries, the Arabic table from Noto Sans Arabic, and the East Asian fallback's line metrics from Noto
+Sans Mono CJK JP, which is fetched by digest and never shipped. Every program is under the SIL Open
+Font License 1.1 except DejaVu Sans, which is under the Bitstream Vera Fonts Copyright with its Arev
+glyphs in the public domain, and the record states each one's version, digest, licence and notice
+file, so the licence position is settled: no number in the width tables is taken from another
+vendor's application or its fonts. The three files still derived from the package —
+`constants.json`, `modules.json` and `unicode.json` — ship under the package's own `LICENSE`
+beside them. `document-engine/assets/docx-layout/README.md` travels with the data and is the
+statement of all this.
 
 ## `document-engine/dev/oracle/` — the development oracle (new work, not copied from the product)
 
@@ -504,12 +522,13 @@ It was a package of its own with its own resolution; it is a development-only te
 crate now, so it shares the one lockfile and reads the engine's identity from the crate's own
 `crate_identity` module when its comparison runs. It is a **report, not a gate**: a divergence is
 reviewed by a person, not by an exit code, and where the outside program is absent the mode says so
-and passes. Its corpus is declared in `dev/oracle/src/corpus.rs` and generated in code — sixteen
-documents and nine operations over the three Office families — and its record lives under
-`dev/oracle/record/`: per document, the PDF the reference produced and `document.json`, the canonical
-description of its pages; once for the whole record, `identity.json` (the reference's version and
-build, the invocation, the pinned locale and paper, and the font set with the digest of every face a
-page drew a glyph in) and `fonts.conf`, the font configuration the reference was given.
+and passes. Its corpus is declared in `dev/oracle/src/corpus.rs` and generated in code — every
+document the corpus declares and every operation it drives, over the three Office families — and
+its record lives under `dev/oracle/record/`: per document, the PDF the reference produced and
+`document.json`, the canonical description of its pages; once for the whole record, `identity.json`
+(the reference's version and build, the invocation, the pinned locale and paper, and the font set
+with the digest of every face a page drew a glyph in) and `fonts.conf`, the font configuration the
+reference was given.
 
 Four properties are worth stating here because they are what makes the record usable:
 
@@ -555,7 +574,7 @@ applied by each library's own page model, and the fixed set carries no cropped o
 those two are stated rather than exercised. Form widgets cannot be matched by the minimal binding and
 a page carrying one states the difference and suppresses the pixel comparison.
 
-The Office half needs no fixed set of its own: it compares the record's sixteen documents against the
+The Office half needs no fixed set of its own: it compares every document the record holds against the
 engine's renderer — page by page for the documents that claim a layout (page count, each page's size
 in points, every line's text, position and size, every picture's box, and whether a page drew text),
 and cell by cell for the seven formula workbooks the corpus builds and for the workbook the writer

@@ -429,9 +429,11 @@ fn create_cases() -> Vec<Case> {
             ],
         )
         .named("repeated_picture"),
-        // The layout stops at a character whose width the measuring face does not state — the nabla
-        // is the symbol that actually stops it — and a stop blanks only what follows it. The heading
-        // before the stop keeps its number; the one after it has none, and the answer says so.
+        // A character no table states a width for stops the layout, and a stop blanks only what
+        // follows it. The heading before the stop keeps its number; the one after it has none, and
+        // the answer says so. The character is ↆ, the early Roman numeral fifty — one of the few
+        // printable symbols the tables state no width for, because none of the programs they measure
+        // draws a glyph for it.
         produced(
             Family::Docx,
             "create",
@@ -443,13 +445,13 @@ fn create_cases() -> Vec<Case> {
                 "content": [
                     { "type": "contents" },
                     { "type": "heading", "level": 1, "text": "Before" },
-                    { "type": "paragraph", "text": "∇" },
+                    { "type": "paragraph", "text": "ↆ" },
                     { "type": "heading", "level": 1, "text": "After" },
                 ],
                 "footer": "{pages}",
-                "output": "$out/nabla-one.docx",
+                "output": "$out/unstated-one.docx",
             }),
-            vec!["nabla-one.docx"],
+            vec!["unstated-one.docx"],
             vec![
                 // The entry before the stop keeps its number; the one after it is blank.
                 Effect::FieldValue {
@@ -468,7 +470,7 @@ fn create_cases() -> Vec<Case> {
                 },
             ],
         )
-        .named("nabla_stop_one_gap"),
+        .named("unstated_stop_one_gap"),
         produced(
             Family::Docx,
             "create",
@@ -480,14 +482,14 @@ fn create_cases() -> Vec<Case> {
                 "content": [
                     { "type": "contents" },
                     { "type": "heading", "level": 1, "text": "Before" },
-                    { "type": "paragraph", "text": "∇" },
+                    { "type": "paragraph", "text": "ↆ" },
                     { "type": "heading", "level": 1, "text": "After one" },
                     { "type": "heading", "level": 1, "text": "After two" },
                 ],
                 "footer": "{pages}",
-                "output": "$out/nabla-two.docx",
+                "output": "$out/unstated-two.docx",
             }),
-            vec!["nabla-two.docx"],
+            vec!["unstated-two.docx"],
             vec![
                 Effect::ElementCount {
                     output: None,
@@ -517,7 +519,7 @@ fn create_cases() -> Vec<Case> {
                 },
             ],
         )
-        .named("nabla_stop_two_gaps"),
+        .named("unstated_stop_two_gaps"),
         // ── create: the Word family ──────────────────────────────────────────────────────────────
         //
         // The Word arm is the one `create` family that runs no Word-only scan — it is the family
@@ -1025,8 +1027,8 @@ fn create_cases() -> Vec<Case> {
         )
         .named("cjk_document"),
         // An Arabic paragraph and a heading over it: the layout measures right-to-left text the
-        // same way, and the count is the one page the joined letters take. The text is chosen so a
-        // measurement without joining lands on two: the crate-side test
+        // same way, and the count is the two pages the joined letters take. The text is chosen so a
+        // measurement without joining lands on three: the crate-side test
         // `the_arabic_case_text_takes_another_page_count_when_it_is_not_joined` in
         // `document-engine/tests/docx_layout.rs` proves the page count through the layout's own
         // pagination, so this recorded count is not vacuous. Both read the heading and the paragraph
@@ -1052,7 +1054,7 @@ fn create_cases() -> Vec<Case> {
                     output: None,
                     part: "word/footer1.xml",
                     instruction: "NUMPAGES",
-                    value: Some("1"),
+                    value: Some("2"),
                 },
                 Effect::Text {
                     output: None,

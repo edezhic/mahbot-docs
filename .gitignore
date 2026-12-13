@@ -11,3 +11,6 @@ target/
 
 # A recording interrupted between writing the sibling file and renaming it over the baseline.
 /document-engine/dev/baseline/*.tmp
+
+# A measurement interrupted between writing the layout data's sibling file and renaming it over it.
+/document-engine/assets/docx-layout/*.tmp

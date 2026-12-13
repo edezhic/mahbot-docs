@@ -16,8 +16,6 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use document_engine::vocabulary::Family;
-
 use crate::oracle::compare::metric::{Cause, Occurrences};
 use crate::oracle::compare::words::named_readable;
 
@@ -114,32 +112,34 @@ impl Decisions {
         Ok((decisions, digest))
     }
 
-    /// The decisions that attach to this run's divergences, and the ones that no longer do, leaving
-    /// out the decisions of every family in `unjudged`.
+    /// The decisions that attach to this run's divergences, and the ones that no longer do.
     ///
     /// A decision applies when its key occurs exactly as many times as it states and every
     /// divergence at it has the cause it states. A key that no longer occurs, one that occurs a
     /// different number of times, and one whose cause is not the decision's are stale: the page it
     /// was reviewed on is not the page this run holds.
     ///
-    /// A decision for a family this run did not judge is not checked at all: a family reported as
-    /// not compared has no divergences to attach one to, and its absence is the stated reason rather
-    /// than a stale judgement. Such a decision is neither used nor stale.
+    /// A decision for a document this run did not compare is not checked at all: nothing about that
+    /// document was judged, so its absence is the stated reason rather than a stale judgement. Such
+    /// a decision is neither used nor stale. One whose document the corpus does not declare is stale
+    /// whatever the run compared, because the document it was reviewed on no longer exists.
     #[must_use]
-    pub fn check_without(
+    pub fn check(
         &self,
         counts: &BTreeMap<String, Occurrences>,
-        unjudged: &[Family],
+        documents: &BTreeSet<&str>,
     ) -> (Vec<Decision>, Vec<String>) {
         let mut used = Vec::new();
         let mut stale = Vec::new();
         for decision in &self.decisions {
-            if unjudged.iter().any(|family| {
-                decision
-                    .key
-                    .strip_prefix(family.as_str())
-                    .is_some_and(|rest| rest.starts_with('/'))
-            }) {
+            let document = document_of(&decision.key);
+            if !documents.contains(document.as_str()) {
+                if !crate::oracle::compare::declared(&document) {
+                    stale.push(format!(
+                        "{} (no run declares such a document)",
+                        decision.key
+                    ));
+                }
                 continue;
             }
             let Some(occurrences) = counts.get(&decision.key) else {
@@ -176,4 +176,13 @@ impl Decisions {
         stale.sort();
         (used, stale)
     }
+}
+
+/// The document a decision's key names: `<family>/<document>/<page|document>/…`.
+fn document_of(key: &str) -> String {
+    let mut segments = key.splitn(3, '/');
+    let (Some(family), Some(document)) = (segments.next(), segments.next()) else {
+        return String::new();
+    };
+    format!("{family}/{document}")
 }

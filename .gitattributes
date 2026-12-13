@@ -14,6 +14,18 @@
 /document-engine/assets/fonts/**/*.otf -text
 /document-engine/assets/linebreak/kinsoku.json -text
 
+# The measuring programs of the Word layout data are font programs too, and the data's record states
+# each one's digest: a line-ending conversion would corrupt the program and refuse the measurement.
+/document-engine/dev/measure/fonts/*.ttf -text
+
+# The Word layout data is this project's own measurement: the measurer's test compares each table byte
+# for byte with what the programs state, so a line-ending conversion would fail that comparison and
+# move the build identity the baseline records. `moves.json` is skipped only by that byte-for-byte
+# comparison and the build identity: the crate's own `tests/docx_layout.rs` reads it and holds its
+# samples to the tables. It is pinned with the rest because the numbers it states are reviewed bytes
+# too.
+/document-engine/assets/docx-layout/*.json -text
+
 # The oracle's kept PDFs are the outside reference's own output, stored and written exactly as it
 # produced them: a line-ending conversion would change the digest that says a second run reproduces
 # the file, and the pages a reviewer reads.

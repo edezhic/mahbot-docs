@@ -1,389 +1,1217 @@
 {
+  "ranges": [
+    [
+      1280,
+      1327
+    ],
+    [
+      1329,
+      1366
+    ],
+    [
+      1369,
+      1418
+    ],
+    [
+      1421,
+      1423
+    ],
+    [
+      1470,
+      1470
+    ],
+    [
+      1472,
+      1472
+    ],
+    [
+      1475,
+      1475
+    ],
+    [
+      1478,
+      1478
+    ],
+    [
+      1488,
+      1514
+    ],
+    [
+      1519,
+      1524
+    ],
+    [
+      1536,
+      1551
+    ],
+    [
+      1563,
+      1563
+    ],
+    [
+      1566,
+      1610
+    ],
+    [
+      1632,
+      1647
+    ],
+    [
+      1649,
+      1749
+    ],
+    [
+      1757,
+      1758
+    ],
+    [
+      1765,
+      1766
+    ],
+    [
+      1769,
+      1769
+    ],
+    [
+      1774,
+      1791
+    ],
+    [
+      1872,
+      1919
+    ],
+    [
+      1984,
+      2023
+    ],
+    [
+      2036,
+      2037
+    ],
+    [
+      2040,
+      2042
+    ],
+    [
+      2208,
+      2228
+    ],
+    [
+      2230,
+      2238
+    ],
+    [
+      2274,
+      2274
+    ],
+    [
+      2307,
+      2361
+    ],
+    [
+      2363,
+      2363
+    ],
+    [
+      2365,
+      2368
+    ],
+    [
+      2377,
+      2380
+    ],
+    [
+      2382,
+      2384
+    ],
+    [
+      2392,
+      2401
+    ],
+    [
+      2404,
+      2431
+    ],
+    [
+      3585,
+      3632
+    ],
+    [
+      3634,
+      3635
+    ],
+    [
+      3647,
+      3654
+    ],
+    [
+      3663,
+      3675
+    ],
+    [
+      3713,
+      3714
+    ],
+    [
+      3716,
+      3716
+    ],
+    [
+      3719,
+      3720
+    ],
+    [
+      3722,
+      3722
+    ],
+    [
+      3725,
+      3725
+    ],
+    [
+      3732,
+      3735
+    ],
+    [
+      3737,
+      3743
+    ],
+    [
+      3745,
+      3747
+    ],
+    [
+      3749,
+      3749
+    ],
+    [
+      3751,
+      3751
+    ],
+    [
+      3754,
+      3755
+    ],
+    [
+      3757,
+      3760
+    ],
+    [
+      3762,
+      3763
+    ],
+    [
+      3773,
+      3773
+    ],
+    [
+      3776,
+      3780
+    ],
+    [
+      3782,
+      3782
+    ],
+    [
+      3792,
+      3801
+    ],
+    [
+      3804,
+      3805
+    ],
+    [
+      4256,
+      4293
+    ],
+    [
+      4295,
+      4295
+    ],
+    [
+      4301,
+      4301
+    ],
+    [
+      4304,
+      4351
+    ],
+    [
+      4608,
+      4680
+    ],
+    [
+      4682,
+      4685
+    ],
+    [
+      4688,
+      4694
+    ],
+    [
+      4696,
+      4696
+    ],
+    [
+      4698,
+      4701
+    ],
+    [
+      4704,
+      4744
+    ],
+    [
+      4746,
+      4749
+    ],
+    [
+      4752,
+      4784
+    ],
+    [
+      4786,
+      4789
+    ],
+    [
+      4792,
+      4798
+    ],
+    [
+      4800,
+      4800
+    ],
+    [
+      4802,
+      4805
+    ],
+    [
+      4808,
+      4822
+    ],
+    [
+      4824,
+      4880
+    ],
+    [
+      4882,
+      4885
+    ],
+    [
+      4888,
+      4954
+    ],
+    [
+      4960,
+      4988
+    ],
+    [
+      4992,
+      5017
+    ],
+    [
+      5121,
+      5127
+    ],
+    [
+      5129,
+      5147
+    ],
+    [
+      5149,
+      5173
+    ],
+    [
+      5175,
+      5194
+    ],
+    [
+      5196,
+      5202
+    ],
+    [
+      5204,
+      5309
+    ],
+    [
+      5312,
+      5354
+    ],
+    [
+      5356,
+      5383
+    ],
+    [
+      5392,
+      5438
+    ],
+    [
+      5440,
+      5456
+    ],
+    [
+      5458,
+      5482
+    ],
+    [
+      5492,
+      5509
+    ],
+    [
+      5514,
+      5526
+    ],
+    [
+      5536,
+      5551
+    ],
+    [
+      5598,
+      5598
+    ],
+    [
+      5601,
+      5601
+    ],
+    [
+      5702,
+      5703
+    ],
+    [
+      5742,
+      5750
+    ],
+    [
+      5760,
+      5788
+    ],
+    [
+      7296,
+      7304
+    ],
+    [
+      7312,
+      7354
+    ],
+    [
+      7357,
+      7359
+    ],
+    [
+      7379,
+      7379
+    ],
+    [
+      7393,
+      7393
+    ],
+    [
+      7401,
+      7404
+    ],
+    [
+      7406,
+      7411
+    ],
+    [
+      7413,
+      7414
+    ],
+    [
+      7424,
+      7615
+    ],
+    [
+      7936,
+      7957
+    ],
+    [
+      7960,
+      7965
+    ],
+    [
+      7968,
+      8005
+    ],
+    [
+      8008,
+      8013
+    ],
+    [
+      8016,
+      8023
+    ],
+    [
+      8025,
+      8025
+    ],
+    [
+      8027,
+      8027
+    ],
+    [
+      8029,
+      8029
+    ],
+    [
+      8031,
+      8061
+    ],
+    [
+      8064,
+      8116
+    ],
+    [
+      8118,
+      8132
+    ],
+    [
+      8134,
+      8147
+    ],
+    [
+      8150,
+      8155
+    ],
+    [
+      8157,
+      8175
+    ],
+    [
+      8178,
+      8180
+    ],
+    [
+      8182,
+      8190
+    ],
+    [
+      8960,
+      8979
+    ],
+    [
+      8983,
+      8985
+    ],
+    [
+      8988,
+      9000
+    ],
+    [
+      9003,
+      9004
+    ],
+    [
+      9010,
+      9010
+    ],
+    [
+      9014,
+      9082
+    ],
+    [
+      9084,
+      9085
+    ],
+    [
+      9095,
+      9095
+    ],
+    [
+      9108,
+      9109
+    ],
+    [
+      9115,
+      9145
+    ],
+    [
+      9166,
+      9168
+    ],
+    [
+      9180,
+      9192
+    ],
+    [
+      9250,
+      9251
+    ],
+    [
+      9312,
+      9321
+    ],
+    [
+      9332,
+      9333
+    ],
+    [
+      9472,
+      9884
+    ],
+    [
+      9886,
+      9912
+    ],
+    [
+      9920,
+      9923
+    ],
+    [
+      9954,
+      9954
+    ],
+    [
+      9985,
+      9988
+    ],
+    [
+      9990,
+      9993
+    ],
+    [
+      9996,
+      10023
+    ],
+    [
+      10025,
+      10059
+    ],
+    [
+      10061,
+      10061
+    ],
+    [
+      10063,
+      10066
+    ],
+    [
+      10070,
+      10070
+    ],
+    [
+      10072,
+      10078
+    ],
+    [
+      10081,
+      10132
+    ],
+    [
+      10136,
+      10159
+    ],
+    [
+      10161,
+      10174
+    ],
+    [
+      10176,
+      11084
+    ],
+    [
+      11088,
+      11092
+    ],
+    [
+      11262,
+      11262
+    ],
+    [
+      11360,
+      11391
+    ],
+    [
+      11520,
+      11557
+    ],
+    [
+      11559,
+      11559
+    ],
+    [
+      11565,
+      11565
+    ],
+    [
+      11568,
+      11621
+    ],
+    [
+      11631,
+      11631
+    ],
+    [
+      11648,
+      11670
+    ],
+    [
+      11680,
+      11686
+    ],
+    [
+      11688,
+      11694
+    ],
+    [
+      11696,
+      11702
+    ],
+    [
+      11704,
+      11710
+    ],
+    [
+      11712,
+      11718
+    ],
+    [
+      11720,
+      11726
+    ],
+    [
+      11728,
+      11734
+    ],
+    [
+      11736,
+      11742
+    ],
+    [
+      11776,
+      11858
+    ],
+    [
+      12306,
+      12306
+    ],
+    [
+      12336,
+      12336
+    ],
+    [
+      19904,
+      19967
+    ],
+    [
+      42192,
+      42239
+    ],
+    [
+      42560,
+      42606
+    ],
+    [
+      42611,
+      42611
+    ],
+    [
+      42622,
+      42653
+    ],
+    [
+      42752,
+      42943
+    ],
+    [
+      42946,
+      42954
+    ],
+    [
+      42997,
+      43007
+    ],
+    [
+      43056,
+      43065
+    ],
+    [
+      43250,
+      43262
+    ],
+    [
+      43310,
+      43310
+    ],
+    [
+      43777,
+      43782
+    ],
+    [
+      43785,
+      43790
+    ],
+    [
+      43793,
+      43798
+    ],
+    [
+      43808,
+      43814
+    ],
+    [
+      43816,
+      43822
+    ],
+    [
+      43824,
+      43883
+    ],
+    [
+      64256,
+      64262
+    ],
+    [
+      64275,
+      64279
+    ],
+    [
+      64285,
+      64285
+    ],
+    [
+      64287,
+      64310
+    ],
+    [
+      64312,
+      64316
+    ],
+    [
+      64318,
+      64318
+    ],
+    [
+      64320,
+      64321
+    ],
+    [
+      64323,
+      64324
+    ],
+    [
+      64326,
+      64449
+    ],
+    [
+      64467,
+      64831
+    ],
+    [
+      64848,
+      64911
+    ],
+    [
+      64914,
+      64967
+    ],
+    [
+      65008,
+      65021
+    ],
+    [
+      65136,
+      65140
+    ],
+    [
+      65142,
+      65276
+    ],
+    [
+      65371,
+      65371
+    ],
+    [
+      65373,
+      65373
+    ],
+    [
+      65529,
+      65533
+    ],
+    [
+      66304,
+      66334
+    ],
+    [
+      66336,
+      66339
+    ],
+    [
+      72448,
+      72457
+    ],
+    [
+      119552,
+      119638
+    ],
+    [
+      119808,
+      119892
+    ],
+    [
+      119894,
+      119964
+    ],
+    [
+      119966,
+      119967
+    ],
+    [
+      119970,
+      119970
+    ],
+    [
+      119973,
+      119974
+    ],
+    [
+      119977,
+      119980
+    ],
+    [
+      119982,
+      119993
+    ],
+    [
+      119995,
+      119995
+    ],
+    [
+      119997,
+      120003
+    ],
+    [
+      120005,
+      120069
+    ],
+    [
+      120071,
+      120074
+    ],
+    [
+      120077,
+      120084
+    ],
+    [
+      120086,
+      120092
+    ],
+    [
+      120094,
+      120121
+    ],
+    [
+      120123,
+      120126
+    ],
+    [
+      120128,
+      120132
+    ],
+    [
+      120134,
+      120134
+    ],
+    [
+      120138,
+      120144
+    ],
+    [
+      120146,
+      120485
+    ],
+    [
+      120488,
+      120779
+    ],
+    [
+      120782,
+      120831
+    ],
+    [
+      124896,
+      124902
+    ],
+    [
+      124904,
+      124907
+    ],
+    [
+      124909,
+      124910
+    ],
+    [
+      124912,
+      124926
+    ],
+    [
+      126464,
+      126467
+    ],
+    [
+      126469,
+      126495
+    ],
+    [
+      126497,
+      126498
+    ],
+    [
+      126500,
+      126500
+    ],
+    [
+      126503,
+      126503
+    ],
+    [
+      126505,
+      126514
+    ],
+    [
+      126516,
+      126519
+    ],
+    [
+      126521,
+      126521
+    ],
+    [
+      126523,
+      126523
+    ],
+    [
+      126530,
+      126530
+    ],
+    [
+      126535,
+      126535
+    ],
+    [
+      126537,
+      126537
+    ],
+    [
+      126539,
+      126539
+    ],
+    [
+      126541,
+      126543
+    ],
+    [
+      126545,
+      126546
+    ],
+    [
+      126548,
+      126548
+    ],
+    [
+      126551,
+      126551
+    ],
+    [
+      126553,
+      126553
+    ],
+    [
+      126555,
+      126555
+    ],
+    [
+      126557,
+      126557
+    ],
+    [
+      126559,
+      126559
+    ],
+    [
+      126561,
+      126562
+    ],
+    [
+      126564,
+      126564
+    ],
+    [
+      126567,
+      126570
+    ],
+    [
+      126572,
+      126578
+    ],
+    [
+      126580,
+      126583
+    ],
+    [
+      126585,
+      126588
+    ],
+    [
+      126590,
+      126590
+    ],
+    [
+      126592,
+      126601
+    ],
+    [
+      126603,
+      126619
+    ],
+    [
+      126625,
+      126627
+    ],
+    [
+      126629,
+      126633
+    ],
+    [
+      126635,
+      126651
+    ],
+    [
+      126704,
+      126705
+    ],
+    [
+      127024,
+      127123
+    ],
+    [
+      127136,
+      127150
+    ],
+    [
+      127153,
+      127166
+    ],
+    [
+      127169,
+      127183
+    ],
+    [
+      127185,
+      127199
+    ],
+    [
+      127761,
+      127768
+    ],
+    [
+      128045,
+      128046
+    ],
+    [
+      128049,
+      128049
+    ],
+    [
+      128053,
+      128053
+    ],
+    [
+      128512,
+      128547
+    ],
+    [
+      128549,
+      128555
+    ],
+    [
+      128557,
+      128576
+    ],
+    [
+      128579,
+      128579
+    ],
+    [
+      128896,
+      128984
+    ]
+  ],
   "faces": [
-    {
-      "name": "Calibri",
-      "classes": {
-        "regular": {
-          "widths": "!000*0I0LR0000Au0000000FQ0000000V0000!*071jT1d80VC15w1p20Aa0Jp1q71mx0Aa15B1ak13M1rp1qK0Aa0V01oL1hU1h61ky13W1bS1jT15B1Im1uy!*0418q*020C/11o!*0a1fm*0j11a1vH1hu*09!1t01vM1Ck1w91w91F81cW1mV1wV1x+1Hw26G2201x31x31mV1+r28h25j1w91w91rp1LS1kp1vD1yr1yr1yK1yK1KE1J61x31tE1qv1341oB1wi1x31bN1w91Qh1u/1EH1LJ1t01t01iE1630001bN1bN000*06!*031fc0PU1su1cW1531fV1bN1d/000*071u51u51yK1H21Hw1Ox1Ox1AY1UX1UX1LJ1Iq2Cq!*0z1e82sg1e82sg1e8*0a2sg1e8*022sg1e8*022sg1e8*022sg*021e81e82sg1e81e82sg*021e81e82sg1e81e82sg2sg1e81e82sg2sg1e81e82sg2sg1e81e82sg2sg1e81e82sg2sg1e81e82sg1e81e82sg1e8*072sg1e8*031KJ*0s1e8*032sg*021e8*0b1KJ23/2iz2iz1KJ2iz*021KJ2011JA1r11KJ0S10zu0h11KJ*021NW2iz*0b1uo1uo26B*070Tk0Tk2sg2dy2sg*032qG1N426B26B2sg26B*022qG26B2qG26B*022sg26B*022qG26B*041fQ1lW1sS26B26B1uo26B*071uo1uo26B*0b0Tk26B*072Ll26B*0a2sg*0326B2sg*0422a22a1ds1W523I1T21T21fm1C52sg2sg26B2sg26B1Lz2sg2sg1RU1RU2sg2da24S*022sg24S1e82sg1ND2sg2sg1aS1fG2sg1uy1vi25x2sg1RU1RZ1SJ2sg2sg2cj*072sg*0323I1pc1pc1m42sg1m42sg1Ua1jE1KX20O1nw2sg*0o1GZ1GZ2sg1GZ2sg2sg1GZ2sg0Zh1iX2352dD16w10l13n1vi1vi2bI29q*072sg1/r1/r2sg2sg1RZ*0523I*032cj*051Mt1Mt2sg*051jk2sg1q22sg2sg1/v2sg*031YV28v28v1Iq1Iq2sg1m423S2sg2sg1au1CX2hA2Ge2sg2sg1m4*032nC1m41m41GV*032sg*0U26B2sg*08!2sg*022BO2sg27m1/v2sg*0a1R22sg1/F2sg1/F1/F27d*032sg1GB1KX2a62sg2aO*031/v1/v2sg1/v*0622D2aO2aO2sg2sg2aO*0e2sg2aO2aO2sg2aO*032sg1/m2sg2af*032sg*022aO2sg0CW0N415m0Lo0Lo1hq1hq0Lo1hq1oi1cW2sg2sg1Hn1Rc2d50La0La0MM0MM0L/0L/1g21g21441440La0La0Uf0Uf3fx*091/v*0j2sg*031SJ2sg1SJ26Q2sg*052l/2l/2sg*021uR2sg*041Tg1Tg2sg*021/v2sg*0c",
-          "fonts": "-*230*0b-1*0L-11-*0b1*06-*071*0c-*0A2-2*08-2*02-2*02-2*02-2*0O3*034*0s3*0i453343*0243*0243*024*033*0b4-3*07--453*03453363*024343*0263*0243*04-*0233-3*07443*0b-3*0j6*0336*043*08633633663363*0363363663363*0263*02663*076*023*046363*046*0b3*0a66336366363*0h633663*0h6*05363663*02663*04633663*03663*0a663*04663363*0466363663*0j663*046*0536*0333633-36336336*053633636363*0563*0263*0563*09663*0e63363*036363*036*02363*0a663*0g-*093*0k6*023*0863*0d63*0d6"
-        },
-        "bold": {
-          "widths": "!000*0I0LR0000Ct0000000H70000000Wj000!*071lS1dM0Xd16w1pP0C/0Mj1rb1ow0C/15K1ap14n1sp1sb0C/0Wj1rA1ka1j01l/18b1eV1nr15K1MW1vW!*041e3*020Ej13/!*0a1fm*0j11a1vH1hu*09!1Gi1Jh1Ma1Hr1Hr1On1k/1ws1E+1Qh1Uu2jY2ly1IT1IT1uo23I2tk2wD1Hr1Hr1Gi1NM1tj1G81Gr1Gr1O41O41Z81Z81IT1ER1DX1i11Gi1Av1IT1iY1Hw1KE1Av1KX20q1yU1yU1n+1ap0001iY1iY000*06!*031fc0RA1yB1b91b91hU1iX1kS000*071wC1yK1LS1Vp1Ku1VS1VS1Gr2mX1UX24H1VS2z8!*0z1e82vj1e82vj1hb*071e81hb1hb2vj1e81hb1hb2vj1e81hb1hb2vj1e81hb1hb2vj*021hb1hb2vj1hb1hb2vj*021hb1hb2vj1hb1hb2vj2vj1hb1hb2vj2vj1hb1hb2vj2vj1hb1hb2vj2vj1hb1hb2vj2vj1hb1hb2vj1hb1hb2vj1hb*072vj1hg*031KJ*0s1hg*032vo*021hg*0b1KJ2782lI2lI1KJ2lI*021KJ23a1MI1ua1KJ0V90CD0k91KJ*021NW2lI*0b1uo1uo29K*070Tk0Tk2sg2gG2vo*032qG1Qd29K29K2vo29K*022qG29K2qG29K*022vo29K*022qG29K*041jp1lW1sS29K29K1uo29K*071uo1uo29K*0b0Tk29K*072Ot29K*0a2vo*0329K2vo*0425j25j1gA1Zd26Q1W91W91iu1Fd2vo2vo29K2vo29K1OH2vo2vo1V11V12vo2gh27Z*022vo27Z1hg2vo1QK2vo2vo1d/1iO2vo1xG1yr28F2vo1V11V61VS2vo2vo2fs*072vo*0326Q1sk1sk1pc2vo1pc2vo1Xj1mM1O423W1qF2vo*0o1K61K62vo1K62vo2vo1K62vo10p1m426d2gL19E13s16w1yr1yr2eR2cy*072vo22y22y2vo2vo1V6*0526Q*032fs*051PC1PC2vo*051ms2vo1ta2vo2vo22D2vo*032012bE2bE1Lz1Lz2vo1pc26+2vo2vo1dB1G32kJ2Jm2vo2vo1pc*032qL1pc1pc1K1*032vo*0U29K2vo*08!2vo*022EX2vo2au22D2vo*0a1Ua2vo22N2vo22N22N2ak*032vo1JK1O42de2vo2dW*0322D22D2vo22D*0625M2dW2dW2vo2vo2dW*0e2vo2dW2dW2vo2dW*032vo22t2vo2do*032vo*022dW2vo0G20Qc18v0Ox0Ox1ky1ky0Ox1ky1rp1g22vo2vo1Ku1Uk2gc0Oi0Oi0PU0PU0P80P81ja1ja17c17c0Oi0Oi0Xn0Xn3fx*0922D*0j2vo*031VS2vo1VS29Y2vo*052p82p82vo*021x+2vo*041Wo1Wo2vo*0222D2vo*0c",
-          "fonts": "-*230*0b-1*0L-11-*0b1*06-*071*0c-*0A2-2*08-2*02-2*02-2*02-2*0O3*034*0s3*0i453343*0243*0243*024*033*0b4-3*07--453*03453363*024343*0263*0243*04-*0233-3*07443*0b-3*0j6*0336*043*08633633663363*0363363663363*0263*02663*076*023*046363*046*0b3*0a66336366363*0h633663*0h6*05363663*02663*04633663*03663*0a663*04663363*0466363663*0j663*046*0536*0333633-36336336*053633636363*0563*0263*0563*09663*0e63363*036363*036*02363*0a663*0g-*093*0k6*023*0863*0d63*0d6"
-        },
-        "italic": {
-          "widths": "!000*0I0LR0000Au0000000FQ0000000V0000!*071j51d80VC15w1p20Aa0Jp1q71mx0Aa15B1ak13M1rp1qK0Aa0V01oL1hU1h61ky13W1az1jT15B1Im1uy!*0418q*020C/11o!*0u11a1vH1hu*09!1t01vM1Ck1w91w91F81cW1mV1wV1x+1Hw26G2201x31x31mV1+r28h25j1w91w91rp1LS1kp1vD1yr1yr1yK1yK1KE1J61x31tE1qv1341oB1wi1x31bN1w91Qh1u/1EH1LJ1t01t01iE1630001bN1bN000*06!*031k/0PU1su1cW1531fV1bN1d/000*071u51u51yK1H21Hw1Ox1Ox1AY1UX1UX1LJ1Iq2Cq!*0z1e82sg1e82sg1e8*0a2sg1e8*022sg1e8*022sg1e8*022sg*021e81e82sg1e81e82sg*021e81e82sg1e81e82sg2sg1e81e82sg2sg1e81e82sg2sg1e81e82sg2sg1e81e82sg2sg1e81e82sg1e81e82sg1e8*072sg1e8*031KJ*0s1e8*032sg*021e8*0b1KJ23/2iz2iz1KJ2iz*021KJ2011JA1r11KJ0S10zu0h11KJ*021NW2iz*0b1uo1uo26B*070Tk0Tk2sg2dy2sg*032qG1N426B26B!26B*022qG26B2qG26B*02!26B*022qG26B*041fQ1lW1sS26B26B1uo26B*071uo1uo26B*0b0Tk26B*072Ll26B*0a!*0326B!*0422a22a1ds1W523I1T21T21fm1C5!2sg26B!26B1Lz!!1RU1RU!2da24S*02!24S1e8!1ND!!1aS1fG!1uy1vi25x!1RU1RZ1SJ!!2cj*07!*022sg23I1pc1pc1m42sg1m42sg1Ua1jE1KX20O1nw!*0b2sg*0a!!1GZ1GZ!1GZ!!1GZ!0Zh1iX2352dD16w10l13n1vi1vi2bI29q*07!1/r1/r!!1RZ*0523I*032cj*051Mt1Mt!*022sg!!1jk!1q2!!1/v2sg2sg!!1YV28v28v1Iq1Iq!1m423S!!1au1CX2hA2Ge!!1m4*032nC1m41m41GV*03!!2sg*04!!2sg2sg!2sg*04!!2sg!2sg!!2sg*0j!!2sg*04!*0526B!*032sg2sg!2sg2sg!2sg!2sg2BO!27m1/v!*052sg!2sg2sg!1R2!1/F!1/F1/F27d*03!1GB1KX2a6!2aO*031/v1/v!1/v*0622D2aO2aO!!2aO*0e!2aO2aO!2aO*03!1/m!2af*03!*022aO!0CW0N415m0Lo0Lo1hq1hq0Lo1hq1oi1cW!!1Hn1Rc2d50La0La0MM0MM0L/0L/1g21g21441440La0La0Uf0Uf3fx*091/v*0j2sg!*021SJ2sg1SJ26Q2sg*04!2l/2l/2sg*021uR2sg*041Tg1Tg2sg!2sg1/v2sg*0b!",
-          "fonts": "-*230*0b-1*0L-11-*0b1*06-*071*0c-*0A2-2*08-2*02-2*02-2*02-2*0O3*034*0s3*0i453343*0243*0243*024*033*0b4-3*07--453*034533-3*024343*02-3*0243*04-*0233-3*07443*0b-3*0j-*033-*043*08-33-33--33-3*03-33-3--33-3*02-3*02--3*07-*023*046363*04-*0b3*0a--33-3--3-3*0h-33--3*0h-*026--3-3--3*02--3*04-33--3*03--3*0a--3*04--33-3*04--3-3--3*0j--3*04-*053-*0333-33-3-33-33-*053-33-3-3-3*05-3*02-3*05-3*09--3*0e-33-3*03-3-3*03-*023-3*0a--3*0g-*093*0k-*023*08-3*0d-3*0d-"
-        },
-        "bold_italic": {
-          "widths": "!000*0I0LR0000Ct0000000H70000000Wj000!*071kN1dM0Xd16w1pP0C/0Mj1rb1ow0C/15K1ap14n1sp1sb0C/0Wj1rA1ka1j01l/18b1d31nr15K1MW1vW!*041e3*020Ej13/!*0u11a1vH1hu*09!1Gi1Jh1Ma1Hr1Hr1On1k/1ws1E+1Qh1Uu2jY2ly1IT1IT1uo23I2tk2wD1Hr1Hr1Gi1NM1tj1G81Gr1Gr1O41O41Z81Z81IT1ER1DX1i11Gi1Av1IT1iY1Hw1KE1Av1KX20q1yU1yU1n+1ap0001iY1iY000*06!*031fc0RA1yB1b91b91hU1iX1kS000*071wC1yK1LS1Vp1Ku1VS1VS1Gr2mX1UX24H1VS2z8!*0z1e82vj1e82vj1hb*071e81hb1hb2vj1e81hb1hb2vj1e81hb1hb2vj1e81hb1hb2vj*021hb1hb2vj1hb1hb2vj*021hb1hb2vj1hb1hb2vj2vj1hb1hb2vj2vj1hb1hb2vj2vj1hb1hb2vj2vj1hb1hb2vj2vj1hb1hb2vj1hb1hb2vj1hb*072vj1hg*031KJ*0s1hg*032vo*021hg*0b1KJ2782lI2lI1KJ2lI*021KJ23a1MI1ua1KJ0V90CD0k91KJ*021NW2lI*0b1uo1uo29K*070Tk0Tk2sg2gG2vo*032qG1Qd29K29K!29K*022qG29K2qG29K*02!29K*022qG29K*041jp1lW1sS29K29K1uo29K*071uo1uo29K*0b0Tk29K*072Ot29K*0a!*0329K!*0425j25j1gA1Zd26Q1W91W91iu1Fd!2vo29K!29K1OH!!1V11V1!2gh27Z*02!27Z1hg!1QK!!1d/1iO!1xG1yr28F!1V11V61VS!!2fs*07!*022vo26Q1sk1sk1pc2vo1pc2vo1Xj1mM1O423W1qF!*0b2vo*0a!!1K61K6!1K6!!1K6!10p1m426d2gL19E13s16w1yr1yr2eR2cy*07!22y22y!!1V6*0526Q*032fs*051PC1PC!*022vo!!1ms!1ta!!22D2vo2vo!!2012bE2bE1Lz1Lz!1pc26+!!1dB1G32kJ2Jm!!1pc*032qL1pc1pc1K1*03!!2vo*04!!2vo2vo!2vo*04!!2vo!2vo!!2vo*0j!!2vo*04!*0529K!*032vo2vo!2vo2vo!2vo!2vo2EX!2au22D!*052vo!2vo2vo!1Ua!22N!22N22N2ak*03!1JK1O42de!2dW*0322D22D!22D*0625M2dW2dW!!2dW*0e!2dW2dW!2dW*03!22t!2do*03!*022dW!0G20Qc18v0Ox0Ox1ky1ky0Ox1ky1rp1g2!!1Ku1Uk2gc0Oi0Oi0PU0PU0P80P81ja1ja17c17c0Oi0Oi0Xn0Xn3fx*0922D*0j2vo!*021VS2vo1VS29Y2vo*04!2p82p82vo*021x+2vo*041Wo1Wo2vo!2vo22D2vo*0b!",
-          "fonts": "-*230*0b-1*0L-11-*0b1*06-*071*0c-*0A2-2*08-2*02-2*02-2*02-2*0O3*034*0s3*0i453343*0243*0243*024*033*0b4-3*07--453*034533-3*024343*02-3*0243*04-*0233-3*07443*0b-3*0j-*033-*043*08-33-33--33-3*03-33-3--33-3*02-3*02--3*07-*023*046363*04-*0b3*0a--33-3--3-3*0h-33--3*0h-*026--3-3--3*02--3*04-33--3*03--3*0a--3*04--33-3*04--3-3--3*0j--3*04-*053-*0333-33-3-33-33-*053-33-3-3-3*05-3*02-3*05-3*09--3*0e-33-3*03-3-3*03-*023-3*0a--3*0g-*093*0k-*023*08-3*0d-3*0d-"
-        }
-      }
-    },
-    {
-      "name": "Cambria",
-      "classes": {
-        "regular": {
-          "widths": "!000*0I0TD0000Ju0000000Hq0000000LD000!*071be1770Qr11t19E0HA0IK1au1ak0FG16G13C13s1fh1bS0GU0LD1af16Z16Z14Q1bo17U1a119f1vn1e8!*041n31le1jk0wG0W4!*0a1ib*0j!*0c0ZU0+c16Z0+c0+v1bC0Nd0Tu12U0/i14L1f51hz11D12r0X31hU1hq1jr0+v0+F0ZK16k0Xn17U16k16k0Z70Z718x18x10J11D0RC0Rs0ZK0ZK10S0Tk0YX14V14M18+1770ZA0V+0+v0TX0000Iy0Iy000*06!*031mx0qf0WW0Rs0LP0RM0JE12r000*0712U0+R0/81oN1fJ1g01ix12K1jL1es0/L19B1/v!*0z1C12sg1C12sg1e8*071C01e81e82sg1C01e81e82sg1C01e81e82sg1C11e81e82sg1C12sg1e81e82sg1e81e82sg1C02sg1e81e82sg1e81e82sg1G31e81e82sg2sg1e81e82sg1G31e81e82sg2sg1e81e82sg2sg1e81e82sg1e81e82sg1e8*072sg1e8*031KJ*0s1e8*032sg*021e8*0b1KJ23/2iz2iz1KJ2iz*0223/2011JA1r11KJ0S10zu0h11KJ1KJ23/1NW2iz*0b1uo1uo26B*072sg*022dy2sg*032qG1N426B26B2sg26B*022qG26B2qG26B*022sg26B*022qG26B*041kf1tS1iY26B26B1uo26B*071uo1uo26B*0b0Tp26B*072Ll26B*0a2sg*0326B2sg*0422a22a1ds1W523I1T21T21fm1C52sg2sg26B2sg26B1Lz2sg2sg1RU1RU2sg2da24S*022sg24S1e82sg1ND2sg2sg1aS1fG2sg1uy1vi25x2sg1RU1RZ1SJ2sg2sg2cj*072sg*0323I1pc1pc1m42sg1m42sg1Ua1jE1KX20O1nw2sg*0n1pr1tS1GZ2sg1GZ2sg2sg1GZ2sg0Zh1iX2352dD16w10l13n1vi1vi2bI29q*072sg1/r1/r2sg2sg1RZ*0523I*032cj*051Mt1Mt2sg*051jk2sg1q22sg2sg1/v2sg*031YV28v28v1Iq1Iq2sg1m423S2sg2sg1au1CX2hA2Ge2sg2sg1m4*032nC1m41m41GV*032sg*0U26B2sg*08!2sg*022BO2sg27m1/v2sg*0a1R22sg1/F2sg1/F1/F27d*032sg1GB1KX2a62sg2aO*031/v1/v2sg1/v*0622D2aO2aO2sg2sg2aO*0e2sg2aO2aO2sg2aO*032sg1/m2sg2af*032sg*022aO2sg0CW0N415m0Lo0Lo1hq1hq0Lo1hq1oi1cW2sg2sg1Hn1Rc2d50La0La0MM0MM0L/0L/1g21g21441440La0La0Uf0Uf2XR*022XW2XR*051/v*0j2sg*031SJ2sg1SJ26Q2sg*052l/2l/2sg*021uR2sg*041Tg1Tg2sg*021/v2sg*0c",
-          "fonts": "-*0J7-7--7--7-*087*0q-*047*04-*0a7*0j-*0c8*0L-88-*0b8*06-*078*0c-*0A9-9*08-9*02-9*02-9*02-9*02-9*06-9*06-9*06-9*0m3*037*0s3*0i7-3373*02-3*0273*0277-73*0b773*0766753*03753363*027373*0263*0273*04-*023373*07773*0b73*0j6*0336*043*08633633663363*0363363663363*0263*02663*076*023*046363*046*0b3*0a6--36366363*0h633663*0h6*05363663*02663*04633663*03663*0a663*04663363*0466363663*0j663*046*0536*0333633-36336336*053633636363*0563*0263*0563*09663*0e63363*036363*036*02363*0a663*0g-*093*0k6*023*0863*0d63*0d6"
-        },
-        "bold": {
-          "widths": "!000*0I0UN0000Q20000000Q20000000Nn000!*071il17J0Vj18A1g20KE0NC1eQ1iJ0My17v15K13/1fV1jk0OV0Nn1aI1fh1c/17q1od1gr1bt18v1HB1gZ!*041te1v91x30DV17U!*0a1nM*0j!*0c0XS10S16N0/811t1d/0OE0Xn12A0+/19r1in1l915p16a0Yk1ib1nH1kS10d11k0+c15T0XS17U15315p10J10J1db1db13H13/0VR0SA0Yu0XS14i0Uh11a15311D18b1oN0XS0Wt14M0SJ0000Io0Io000*06!*031sz0rd0TD0De0Af0Ju0KV0QP000*070TN0Xn0TX1iH1dR1dx1fo0TD1gt1eB0YE1cK20i!*0z1C12vj1C12vj1hb*071C01hb1hb2vj1C01hb1hb2vj1C01hb1hb2vj1C11hb1hb2vj!2vj1hb1hb2vj1hb1hb2vj!2vj1hb1hb2vj1hb1hb2vj!1hb1hb2vj2vj1hb1hb2vj!1hb1hb2vj2vj1hb1hb2vj2vj1hb1hb2vj1hb1hb2vj1hb*072vj1hg*031KJ*0s1hg*032vo*021hg*0b1KJ!2lI2lI1KJ2lI*02!23a1MI1ua1KJ0V90CD0k91KJ1KJ!1NW2lI*0b1uo1uo29K*072vo2vo2sg2gG2vo*032qG1Qd29K29K2vo29K*022qG29K2qG29K*022vo29K*022qG29K*041ni1tS1iY29K29K1uo29K*071uo1uo29K*0b0Tp29K*072Ot29K*0a2vo*0329K2vo*0425j25j1gA1Zd26Q1W91W91iu1Fd2vo2vo29K2vo29K1OH2vo2vo1V11V12vo2gh27Z*022vo27Z1hg2vo1QK2vo2vo1d/1iO2vo1xG1yr28F2vo1V11V61VS2vo2vo2fs*072vo*0326Q1sk1sk1pc2vo1pc2vo1Xj1mM1O423W1qF2vo*0o!1K62vo1K62vo2vo1K62vo10p1m426d2gL19E13s16w1yr1yr2eR2cy*072vo22y22y2vo2vo1V6*0526Q*032fs*051PC1PC2vo*051ms2vo1ta2vo2vo22D2vo*032012bE2bE1Lz1Lz2vo1pc26+2vo2vo1dB1G32kJ2Jm2vo2vo1pc*032qL1pc1pc1K1*032vo*0U29K2vo*08!2vo*022EX2vo2au22D2vo*0a1Ua2vo22N2vo22N22N2ak*032vo1JK1O42de2vo2dW*0322D22D2vo22D*0625M2dW2dW2vo2vo2dW*0e2vo2dW2dW2vo2dW*032vo22t2vo2do*032vo*022dW2vo0G20Qc18v0Ox0Ox1ky1ky0Ox1ky1rp1g22vo2vo1Ku1Uk2gc0Oi0Oi0PU0PU0P80P81ja1ja17c17c0Oi0Oi0Xn0Xn2XD*0922D*0j2vo*031VS2vo1VS29Y2vo*052p82p82vo*021x+2vo*041Wo1Wo2vo*0222D2vo*0c",
-          "fonts": "-*0J7-7--7--7-*087*0q-*047*04-*0a7*0j-*0ca*0L-aa-*0ba*06-*07a*0c-*0A9-9*08-9*02-9*02-9*02-9*02-9*06-9*06-9*06-9*0m3*037*0s3*0i7-3373*02-3*0273*0277-73*0b773*0766753*03753363*027373*0263*0273*04-*023373*07773*0b73*0j6*0336*043*08633633663363*0363363663363*0263*02663*076*023*046363*046*0b3*0a66-36366363*0h633663*0h6*05363663*02663*04633663*03663*0a663*04663363*0466363663*0j663*046*0536*0333633-36336336*053633636363*0563*0263*0563*09663*0e63363*036363*036*02363*0a663*0g-*093*0k6*023*0863*0d63*0d6"
-        },
-        "italic": {
-          "widths": "!000*0I0VW0000Q20000000Q20000000LD000!*071aI14i0O911f1ak0Fd0DH19z1aI0BN14n10b13919T19u0DV0HF18714C13i12/15B16815r15+1wQ1a6!*041iq1e+1by0tM0Vt!*0H0ZU0+c16Z0+c0+v1bC0Nd0Tu12U0/i14L1f51hz11D12r0X31hU1hq1jr0+v0+F0ZA16k0Xn17U16k16k0Z70YX18x18x10J11D0RC0Rs0ZK0ZK10S0Tk0YX14V14M18+1770ZA0V+0+v0TX0000Iy0Iy000*06!*031iz0qf0WW0Rs0LP0RM0JE12r000*0712U0+R0/81oN1fJ1g01ix12K1jL1es0/L19B1/v!*0z1C12sg1C12sg1e8*071C01e81e82sg1C01e81e82sg1C01e81e82sg1C11e81e82sg!2sg1e81e82sg1e81e82sg!2sg1e81e82sg1e81e82sg!1e81e82sg2sg1e81e82sg!1e81e82sg2sg1e81e82sg2sg1e81e82sg1e81e82sg1e8*072sg1e8*031KJ*0s1e8*032sg*021e8*0b1KJ!2iz2iz1KJ2iz*02!2011JA1r11KJ0S10zu0h11KJ1KJ!1NW2iz*0b1uo1uo26B*07!!2sg2dy2sg*032qG1N426B26B!26B*022qG26B2qG26B*02!26B*022qG26B*041kf1tS1iY26B26B1uo26B*071uo1uo26B*0b0Tp26B*072Ll26B*0a!*0326B!*0422a22a1ds1W523I1T21T21fm1C5!2sg26B!26B1Lz!!1RU1RU!2da24S*02!24S1e8!1ND!!1aS1fG!1uy1vi25x!1RU1RZ1SJ!!2cj*07!*022sg23I1pc1pc1m42sg1m42sg1Ua1jE1KX20O1nw!*0b2sg*0a!*021GZ!1GZ!!1GZ!0Zh1iX2352dD16w10l13n1vi1vi2bI29q*07!1/r1/r!!1RZ*0523I*032cj*051Mt1Mt!*022sg!!1jk!1q2!!1/v2sg2sg!!1YV28v28v1Iq1Iq!1m423S!!1au1CX2hA2Ge!!1m4*032nC1m41m41GV*03!!2sg*04!!2sg2sg!2sg*04!!2sg!2sg!!2sg*0j!!2sg*04!*0526B!*032sg2sg!2sg2sg!2sg!2sg2BO!27m1/v!*052sg!2sg2sg!1R2!1/F!1/F1/F27d*03!1GB1KX2a6!2aO*031/v1/v!1/v*0622D2aO2aO!!2aO*0e!2aO2aO!2aO*03!1/m!2af*03!*022aO!0CW0N415m0Lo0Lo1hq1hq0Lo1hq1oi1cW!!1Hn1Rc2d50La0La0MM0MM0L/0L/1g21g21441440La0La0Uf0Uf2Y02XR2XR2XW*022Y52XW2XR2XW1/v*0j2sg!*021SJ2sg1SJ26Q2sg*04!2l/2l/2sg*021uR2sg*041Tg1Tg2sg!2sg1/v2sg*0b!",
-          "fonts": "-*0J7-7--7--7-*087*0q-*047*04-*0Hc*0L-cc-*0bc*06-*07c*0c-*0A9-9*08-9*02-9*02-9*02-9*02-9*06-9*06-9*06-9*0m3*037*0s3*0i7-3373*02-3*0273*0277-73*0b773*07--753*037533-3*027373*02-3*0273*04-*023373*07773*0b73*0j-*033-*043*08-33-33--33-3*03-33-3--33-3*02-3*02--3*07-*023*046363*04-*0b3*0a-*023-3--3-3*0h-33--3*0h-*026--3-3--3*02--3*04-33--3*03--3*0a--3*04--33-3*04--3-3--3*0j--3*04-*053-*0333-33-3-33-33-*053-33-3-3-3*05-3*02-3*05-3*09--3*0e-33-3*03-3-3*03-*023-3*0a--3*0g-*093*0k-*023*08-3*0d-3*0d-"
-        },
-        "bold_italic": {
-          "widths": "!000*0I0WC0000Q20000000Q20000000Od000!*071gU1910W+14C1g20Me0Oi1f+1gA0HP15V14Q15h1be1ib0LD0Od17g1fm1ce16U1m41c516U19f1FM1eG!*041ws1s11nC0zE13C!*0H0XS10S16N0/811t1d/0OE0Xn12A0+/19r1in1l915p16a0UL1ib1nH1kS10d11k0+c15T0XS17U15315p10J10J1db1cq13H13/0VR0SA0Yu0XS14i0Uh11a15311D18b1oN0XS0Wt14M0SJ0000Io0Io000*06!*031pw0rd0TD0De0Af0Ju0KV0QP000*070TN0Xn0TX1iH1dR1dx1fo0TD1gt1eB0YE1cK20i!*0z1C12vj1C12vj1hb*071C01hb1hb2vj1C01hb1hb2vj1C01hb1hb2vj1C11hb1hb2vj!2vj1hb1hb2vj1hb1hb2vj!2vj1hb1hb2vj1hb1hb2vj!1hb1hb2vj2vj1hb1hb2vj!1hb1hb2vj2vj1hb1hb2vj2vj1hb1hb2vj1hb1hb2vj1hb*072vj1hg*031KJ*0s1hg*032vo*021hg*0b1KJ!2lI2lI1KJ2lI*02!23a1MI1ua1KJ0V90CD0k91KJ1KJ!1NW2lI*0b1uo1uo29K*07!!2sg2gG2vo*032qG1Qd29K29K!29K*022qG29K2qG29K*02!29K*022qG29K*041ni1tS1iY29K29K1uo29K*071uo1uo29K*0b0Tp29K*072Ot29K*0a!*0329K!*0425j25j1gA1Zd26Q1W91W91iu1Fd!2vo29K!29K1OH!!1V11V1!2gh27Z*02!27Z1hg!1QK!!1d/1iO!1xG1yr28F!1V11V61VS!!2fs*07!*022vo26Q1sk1sk1pc2vo1pc2vo1Xj1mM1O423W1qF!*0b2vo*0a!*021K6!1K6!!1K6!10p1m426d2gL19E13s16w1yr1yr2eR2cy*07!22y22y!!1V6*0526Q*032fs*051PC1PC!*022vo!!1ms!1ta!!22D2vo2vo!!2012bE2bE1Lz1Lz!1pc26+!!1dB1G32kJ2Jm!!1pc*032qL1pc1pc1K1*03!!2vo*04!!2vo2vo!2vo*04!!2vo!2vo!!2vo*0j!!2vo*04!*0529K!*032vo2vo!2vo2vo!2vo!2vo2EX!2au22D!*052vo!2vo2vo!1Ua!22N!22N22N2ak*03!1JK1O42de!2dW*0322D22D!22D*0625M2dW2dW!!2dW*0e!2dW2dW!2dW*03!22t!2do*03!*022dW!0G20Qc18v0Ox0Ox1ky1ky0Ox1ky1rp1g2!!1Ku1Uk2gc0Oi0Oi0PU0PU0P80P81ja1ja17c17c0Oi0Oi0Xn0Xn2XD*0922D*0j2vo!*021VS2vo1VS29Y2vo*04!2p82p82vo*021x+2vo*041Wo1Wo2vo!2vo22D2vo*0b!",
-          "fonts": "-*0J7-7--7--7-*087*0q-*047*04-*0Hd*0L-dd-*0bd*06-*07d*0c-*0A9-9*08-9*02-9*02-9*02-9*02-9*06-9*06-9*06-9*0m3*037*0s3*0i7-3373*02-3*0273*0277-73*0b773*07--753*037533-3*027373*02-3*0273*04-*023373*07773*0b73*0j-*033-*043*08-33-33--33-3*03-33-3--33-3*02-3*02--3*07-*023*046363*04-*0b3*0a-*023-3--3-3*0h-33--3*0h-*026--3-3--3*02--3*04-33--3*03--3*0a--3*04--33-3*04--3-3--3*0j--3*04-*053-*0333-33-3-33-33-*053-33-3-3-3*05-3*02-3*05-3*09--3*0e-33-3*03-3-3*03-*023-3*0a--3*0g-*093*0k-*023*08-3*0d-3*0d-"
-        }
-      }
-    },
-    {
-      "name": "Arial",
-      "classes": {
-        "regular": {
-          "widths": "!000*0I0XQ0000GZ0000000Hq0000000T5000!*071n+1kI0+m1fr1u50Cy0XL1tz1sb0Cy1fA18218l1tz1tX0Cy0T51pL1iJ1ow1lo1871aN1lW1fA1Iv1Aq!*041d41d41d30AT11a!*0a1ib*0j11a1vH1hu*09!1t01vM1Ck1w91w91F81cW1mV1wV1x+1Hw26G2201x31x31mV1+r28h25j1w91w91rp1LS1kp1vD1yr1yr1yK1yK1KE1J61x31tE1qv1341oB1wi1x31bN1w91Qh1u/1EH1LJ1t01t01iE1630001bN1bN000*06!*031s10PU1su1cW1531fV1bN1d/000*071u51u51yK1H21Hw1Ox1Ox1AY1UX1UX1LJ1Iq2Cq!*0z1KJ2sg1xG2sg1e8*071KJ1e81e82sg1KJ1e81e82sg1KJ1e81e82sg1KJ1e81e82sg1KJ2sg1e81e82sg1e81e82sg1KJ2sg1e81e82sg1e81e82sg1KJ1e81e82sg2sg1e81e82sg1KJ1e81e82sg2sg1e81e82sg1KJ1e81e82sg1e81e82sg1e8*072sg1e8*031KJ*0s1e8*032sg*021e8*0b1KJ23/2iz2iz1KJ2iz*021KJ2011JA1r11KJ0S10zu0h11KJ*021NW2iz*0b1uo1uo26B*070Tp0Tp2sg2dy2sg*032qG1N426B26B2sg26B*022qG26B2qG26B*022sg26B*022qG26B*041dd1uo1sS26B26B1uo26B*071uo1uo26B*0b0Tp26B*072Ll26B*0a2sg*0326B2sg*0422a22a1ds1W523I1T21T21fm1C52sg2sg26B2sg26B1Lz2sg2sg1RU1RU2sg2da24S*022sg24S1e82sg1ND2sg2sg1aS1fG2sg1uy1vi25x2sg1RU1RZ1SJ2sg2sg2cj*072sg2sg2vy2Ar2fd1pc1pc1m41Rc1m41Rc1Ua1jE1KX20O1nw2sg*0n1j11GZ1GZ1Cz1GZ1sO1fL1GZ2sg0Zh1e81Rc2dD16w10l1e81vi1vi2bI29q*072sg1/r1/r2sg2sg1RZ*0523I*032cj*051Mt1Mt2sg*051jk2sg1q22sg2sg1/v2sg*031YV28v28v1Iq1Iq2sg1m423S2sg2sg1au1CX2hA2Ge2sg2sg1m4*032nC1m41m41GV*032sg*0U26B2sg*08!2sg*022BO2sg27m1/v2sg*0a1R22sg1/F2sg1/F1/F27d*032sg1GB1KX2a62sg2aO*031/v1/v2sg1/v*0622D2aO2aO2sg2sg2aO*0e2sg2aO2aO2sg2aO*032sg1/m2sg2af*032sg*022aO2sg0CW0N415m0Lo0Lo1hq1hq0Lo1hq1oi1cW2sg2sg1Hn1Rc2d50La0La0MM0MM0L/0L/1g21g21441440La0La0Uf0Uf2XR*022XW2XR*051/v*0j2sg*031SJ2sg1SJ26Q2sg*052l/2l/2sg*021uR2sg*041Tg1Tg2sg*021/v2sg*0c",
-          "fonts": "-*230*0b-1*0L-11-*0a1*07-*071*0c-*0A2-2*08-2*02-2*02-2*02-2*02-2*06-2*06-2*06-2*06-2*0e3*03-*0s3*0i-533-3*02-3*02-3*02-*033*0b--3*07-*0253*03-53363*02-3-3*0263*02-3*04-*0233-3*07--3*0b-3*0j6*0336*043*08633633663363*0363363663363*0263*02663*0766-*023*02-3-3*046*0b3*0a6-33-3--363--3*02-3*0a633663*0h6*05363663*02663*04633663*03663*0a663*04663363*0466363663*0j663*046*0536*0333633-36336336*053633636363*0563*0263*0563*09663*0e63363*036363*036*02363*0a663*0g5*093*0k6*023*0863*0d63*0d6"
-        },
-        "bold": {
-          "widths": "!000*0I15Q0000KN0000000Q20000000Yi000!*071r11pZ17l1lW1v/0GG10z1wd1xV0GG1hu1cH1dx1vt1yr0GG0Yi1vR1kW1sN1rK1e31f+1pw1hu1LJ1Fd!*041lj*020Hc1eQ!*0a1nM*0j11a1vH1hu*09!1Gi1Jh1Ma1Hr1Hr1On1k/1ws1E+1Qh1Uu2jY2ly1IT1IT1uo23I2tk2wD1Hr1Hr1Gi1NM1tj1G81Gr1Gr1O41O41Z81Z81IT1ER1DX1i11Gi1Av1IT1iY1Hw1KE1Av1KX20q1yU1yU1n+1ap0001iY1iY000*06!*031Hc0RA1yB1b91b91hU1iX1kS000*071wC1yK1LS1Vp1Ku1VS1VS1Gr2mX1UX24H1VS2z8!*0z1KJ2vj1xG2vj1hb*071KJ1hb1hb2vj1KJ1hb1hb2vj1KJ1hb1hb2vj1KJ1hb1hb2vj1KJ2vj1hb1hb2vj1hb1hb2vj1KJ2vj1hb1hb2vj1hb1hb2vj1KJ1hb1hb2vj2vj1hb1hb2vj1KJ1hb1hb2vj2vj1hb1hb2vj1KJ1hb1hb2vj1hb1hb2vj1hb*072vj1hg*031KJ*0s1hg*032vo*021hg*0b1KJ2782lI2lI1KJ2lI*021KJ23a1MI1ua1KJ0V90CD0k91KJ*021NW2lI*0b1uo1uo29K*070Tp0Tp2sg2gG2vo*032qG1Qd29K29K2vo29K*022qG29K2qG29K*022vo29K*022qG29K*041dd1uo1sS29K29K1uo29K*071uo1uo29K*0b0Tp29K*072Ot29K*0a2vo*0329K2vo*0425j25j1gA1Zd26Q1W91W91iu1Fd2vo2vo29K2vo29K1OH2vo2vo1V11V12vo2gh27Z*022vo27Z1hg2vo1QK2vo2vo1d/1iO2vo1xG1yr28F2vo1V11V61VS2vo2vo2fs*072vo2vo2vy2Ar2fd1sk1sk1pc1Rc1pc1Rc1Xj1mM1O423W1qF2vo*0n1j11K61K61Cz1K61sO1fL1K62vo10p1e81Rc2gL19E13s1e81yr1yr2eR2cy*072vo22y22y2vo2vo1V6*0526Q*032fs*051PC1PC2vo*051ms2vo1ta2vo2vo22D2vo*032012bE2bE1Lz1Lz2vo1pc26+2vo2vo1dB1G32kJ2Jm2vo2vo1pc*032qL1pc1pc1K1*032vo*0U29K2vo*08!2vo*022EX2vo2au22D2vo*0a1Ua2vo22N2vo22N22N2ak*032vo1JK1O42de2vo2dW*0322D22D2vo22D*0625M2dW2dW2vo2vo2dW*0e2vo2dW2dW2vo2dW*032vo22t2vo2do*032vo*022dW2vo0G20Qc18v0Ox0Ox1ky1ky0Ox1ky1rp1g22vo2vo1Ku1Uk2gc0Oi0Oi0PU0PU0P80P81ja1ja17c17c0Oi0Oi0Xn0Xn2++*022/32++*0522D*0j2vo*031VS2vo1VS29Y2vo*052p82p82vo*021x+2vo*041Wo1Wo2vo*0222D2vo*0c",
-          "fonts": "-*230*0b-1*0L-11-*0a1*07-*071*0c-*0A2-2*08-2*02-2*02-2*02-2*02-2*06-2*06-2*06-2*06-2*0e3*03-*0s3*0i-533-3*02-3*02-3*02-*033*0b--3*07-*0253*03-53363*02-3-3*0263*02-3*04-*0233-3*07--3*0b-3*0j6*0336*043*08633633663363*0363363663363*0263*02663*0766-*023*02-3-3*046*0b3*0a6-33-3--363--3*02-3*0a633663*0h6*05363663*02663*04633663*03663*0a663*04663363*0466363663*0j663*046*0536*0333633-36336336*053633636363*0563*0263*0563*09663*0e63363*036363*036*02363*0a663*0g5*093*0k6*023*0863*0d63*0d6"
-        },
-        "italic": {
-          "widths": "!000*0I0XQ0000GZ0000000Hq0000000T5000!*071n+1kI0+m1fr1u50Cy0XL1tz1sb0Cy1fA18218l1tz1tX0Cy0T51pL1iJ1ow1lo1871aN1lW1fA1Iv1Aq!*041d41d41d30AT11a!*0u11a1vH1hu*09!1t01vM1Ck1w91w91F81cW1mV1wV1x+1Hw26G2201x31x31mV1+r28h25j1w91w91rp1LS1kp1vD1yr1yr1yK1yK1KE1J61x31tE1qv1341oB1wi1x31bN1w91Qh1u/1EH1LJ1t01t01iE1630001bN1bN000*06!*031s10PU1su1cW1531fV1bN1d/000*071u51u51yK1H21Hw1Ox1Ox1AY1UX1UX1LJ1Iq2Cq!*0z1KJ2sg1xG2sg1e8*071KJ1e81e82sg1KJ1e81e82sg1KJ1e81e82sg1KJ1e81e82sg1KJ2sg1e81e82sg1e81e82sg1KJ2sg1e81e82sg1e81e82sg1KJ1e81e82sg2sg1e81e82sg1KJ1e81e82sg2sg1e81e82sg1KJ1e81e82sg1e81e82sg1e8*072sg1e8*031KJ*0s1e8*032sg*021e8*0b1KJ23/2iz2iz1KJ2iz*021KJ2011JA1r11KJ0S10zu0h11KJ*021NW2iz*0b1uo1uo26B*070Tp0Tp2sg2dy2sg*032qG1N426B26B!26B*022qG26B2qG26B*02!26B*022qG26B*041dd1uo1sS26B26B1uo26B*071uo1uo26B*0b0Tp26B*072Ll26B*0a!*0326B!*0422a22a1ds1W523I1T21T21fm1C5!2sg26B!26B1Lz!!1RU1RU!2da24S*02!24S1e8!1ND!!1aS1fG!1uy1vi25x!1RU1RZ1SJ!!2cj*07!!2vy2Ar2fd1pc1pc1m41Rc1m41Rc1Ua1jE1KX20O1nw!*0b2sg*0a!1j11GZ1GZ1Cz1GZ1sO1fL1GZ!0Zh1e81Rc2dD16w10l1e81vi1vi2bI29q*07!1/r1/r!!1RZ*0523I*032cj*051Mt1Mt!*022sg!!1jk!1q2!!1/v2sg2sg!!1YV28v28v1Iq1Iq!1m423S!!1au1CX2hA2Ge!!1m4*032nC1m41m41GV*03!!2sg*04!!2sg2sg!2sg*04!!2sg!2sg!!2sg*0j!!2sg*04!*0526B!*032sg2sg!2sg2sg!2sg!2sg2BO!27m1/v!*052sg!2sg2sg!1R2!1/F!1/F1/F27d*03!1GB1KX2a6!2aO*031/v1/v!1/v*0622D2aO2aO!!2aO*0e!2aO2aO!2aO*03!1/m!2af*03!*022aO!0CW0N415m0Lo0Lo1hq1hq0Lo1hq1oi1cW!!1Hn1Rc2d50La0La0MM0MM0L/0L/1g21g21441440La0La0Uf0Uf2XR*022XW2XR*051/v*0j2sg!*021SJ2sg1SJ26Q2sg*04!2l/2l/2sg*021uR2sg*041Tg1Tg2sg!2sg1/v2sg*0b!",
-          "fonts": "-*230*0b-1*0L-11-*0a1*07-*071*0c-*0A2-2*08-2*02-2*02-2*02-2*02-2*06-2*06-2*06-2*06-2*0e3*03-*0s3*0i-533-3*02-3*02-3*02-*033*0b--3*07-*0253*03-533-3*02-3-3*02-3*02-3*04-*0233-3*07--3*0b-3*0j-*033-*043*08-33-33--33-3*03-33-3--33-3*02-3*02--3*07-*043*02-3-3*04-*0b3*0a--33-3--3-3--3*02-3*0a-33--3*0h-*026--3-3--3*02--3*04-33--3*03--3*0a--3*04--33-3*04--3-3--3*0j--3*04-*053-*0333-33-3-33-33-*053-33-3-3-3*05-3*02-3*05-3*09--3*0e-33-3*03-3-3*03-*023-3*0a--3*0g5*093*0k-*023*08-3*0d-3*0d-"
-        },
-        "bold_italic": {
-          "widths": "!000*0I15Q0000KN0000000Q20000000Yi000!*071r11pZ17l1lW1v/0GG10z1wd1xV0GG1hu1cH1dx1vt1yr0GG0Yi1vR1kW1sN1rK1e31f+1pw1hu1LJ1Fd!*041lj*020Hc1eQ!*0u11a1vH1hu*09!1Gi1Jh1Ma1Hr1Hr1On1k/1ws1E+1Qh1Uu2jY2ly1IT1IT1uo23I2tk2wD1Hr1Hr1Gi1NM1tj1G81Gr1Gr1O41O41Z81Z81IT1ER1DX1i11Gi1Av1IT1iY1Hw1KE1Av1KX20q1yU1yU1n+1ap0001iY1iY000*06!*031Hc0RA1yB1b91b91hU1iX1kS000*071wC1yK1LS1Vp1Ku1VS1VS1Gr2mX1UX24H1VS2z8!*0z1KJ2vj1xG2vj1hb*071KJ1hb1hb2vj1KJ1hb1hb2vj1KJ1hb1hb2vj1KJ1hb1hb2vj1KJ2vj1hb1hb2vj1hb1hb2vj1KJ2vj1hb1hb2vj1hb1hb2vj1KJ1hb1hb2vj2vj1hb1hb2vj1KJ1hb1hb2vj2vj1hb1hb2vj1KJ1hb1hb2vj1hb1hb2vj1hb*072vj1hg*031KJ*0s1hg*032vo*021hg*0b1KJ2782lI2lI1KJ2lI*021KJ23a1MI1ua1KJ0V90CD0k91KJ*021NW2lI*0b1uo1uo29K*070Tp0Tp2sg2gG2vo*032qG1Qd29K29K!29K*022qG29K2qG29K*02!29K*022qG29K*041dd1uo1sS29K29K1uo29K*071uo1uo29K*0b0Tp29K*072Ot29K*0a!*0329K!*0425j25j1gA1Zd26Q1W91W91iu1Fd!2vo29K!29K1OH!!1V11V1!2gh27Z*02!27Z1hg!1QK!!1d/1iO!1xG1yr28F!1V11V61VS!!2fs*07!!2vy2Ar2fd1sk1sk1pc1Rc1pc1Rc1Xj1mM1O423W1qF!*0b2vo*0a!1j11K61K61Cz1K61sO1fL1K6!10p1e81Rc2gL19E13s1e81yr1yr2eR2cy*07!22y22y!!1V6*0526Q*032fs*051PC1PC!*022vo!!1ms!1ta!!22D2vo2vo!!2012bE2bE1Lz1Lz!1pc26+!!1dB1G32kJ2Jm!!1pc*032qL1pc1pc1K1*03!!2vo*04!!2vo2vo!2vo*04!!2vo!2vo!!2vo*0j!!2vo*04!*0529K!*032vo2vo!2vo2vo!2vo!2vo2EX!2au22D!*052vo!2vo2vo!1Ua!22N!22N22N2ak*03!1JK1O42de!2dW*0322D22D!22D*0625M2dW2dW!!2dW*0e!2dW2dW!2dW*03!22t!2do*03!*022dW!0G20Qc18v0Ox0Ox1ky1ky0Ox1ky1rp1g2!!1Ku1Uk2gc0Oi0Oi0PU0PU0P80P81ja1ja17c17c0Oi0Oi0Xn0Xn2++*022/32++*0522D*0j2vo!*021VS2vo1VS29Y2vo*04!2p82p82vo*021x+2vo*041Wo1Wo2vo!2vo22D2vo*0b!",
-          "fonts": "-*230*0b-1*0L-11-*0a1*07-*071*0c-*0A2-2*08-2*02-2*02-2*02-2*02-2*06-2*06-2*06-2*06-2*0e3*03-*0s3*0i-533-3*02-3*02-3*02-*033*0b--3*07-*0253*03-533-3*02-3-3*02-3*02-3*04-*0233-3*07--3*0b-3*0j-*033-*043*08-33-33--33-3*03-33-3--33-3*02-3*02--3*07-*043*02-3-3*04-*0b3*0a--33-3--3-3--3*02-3*0a-33--3*0h-*026--3-3--3*02--3*04-33--3*03--3*0a--3*04--33-3*04--3-3--3*0j--3*04-*053-*0333-33-3-33-33-*053-33-3-3-3*05-3*02-3*05-3*09--3*0e-33-3*03-3-3*03-*023-3*0a--3*0g5*093*0k-*023*08-3*0d-3*0d-"
-        }
-      }
-    },
     {
       "name": "Times New Roman",
       "classes": {
         "regular": {
-          "widths": "!000*0I0TD0000Ju0000000Hq0000000LD000!*071be1770Qr11t19E0HA0IK1au1ak0FG16G13C13s1fh1bS0GU0LD1af16Z16Z14Q1bo17U1a119f1vn1e8!*041n31le1jk0wG0W4!*0a1ib*0j!*0c0ZU0+c16Z0+c0+v1bC0Nd0Tu12U0/i14L1f51hz11D12r0X31hU1hq1jr0+v0+F0ZK16k0Xn17U16k16k0Z70Z718x18x10J11D0RC0Rs0ZK0ZK10S0Tk0YX14V14M18+1770ZA0V+0+v0TX0000Iy0Iy000*06!*0314O0qf0WW0Rs0LP0RM0JE12r000*0712U0+R0/81oN1fJ1g01ix12K1jL1es0/L19B1/v!*0z1KJ2sg1KJ2sg1e8*071KJ1e81e82sg1KJ1e81e82sg1KJ1e81e82sg1KJ1e81e82sg1KJ2sg1e81e82sg1e81e82sg1KJ2sg1e81e82sg1e81e82sg1KJ1e81e82sg2sg1e81e82sg1KJ1e81e82sg2sg1e81e82sg1KJ1e81e82sg1e81e82sg1e8*072sg1e8*031KJ*0s1e8*032sg*021e8*0b1KJ23/2iz2iz1KJ2iz*021KJ2011JA1r11KJ0S10zu0h11KJ*021NW2iz*0b1uo1uo26B*070Tp0Tp2sg2dy2sg*032qG1N426B26B2sg26B*022qG26B2qG26B*022sg26B*022qG26B*041dd1uo1sS26B26B1uo26B*071uo1uo26B*0b0Tp26B*072Ll26B*0a2sg*0326B2sg*0422a22a1ds1W523I1T21T21fm1C52sg2sg26B2sg26B1Lz2sg2sg1RU1RU2sg2da24S*022sg24S1e82sg1ND2sg2sg1aS1fG2sg1uy1vi25x2sg1RU1RZ1SJ2sg2sg2cj*072sg2sg2vy2Ar2fd1pc1pc1m41Rc1m41Rc1Ua1jE1KX20O1nw2sg*0n1j11GZ1GZ1Cz1GZ1sO1fL1GZ2sg0Zh1e81Rc2dD16w10l1e81vi1vi2bI29q*072sg1/r1/r2sg2sg1RZ*0523I*032cj*051Mt1Mt2sg*051jk2sg1q22sg2sg1/v2sg*031YV28v28v1Iq1Iq2sg1m423S2sg2sg1au1CX2hA2Ge2sg2sg1m4*032nC1m41m41GV*032sg*0U26B2sg*08!2sg*022BO2sg27m1/v2sg*0a1R22sg1/F2sg1/F1/F27d*032sg1GB1KX2a62sg2aO*031/v1/v2sg1/v*0622D2aO2aO2sg2sg2aO*0e2sg2aO2aO2sg2aO*032sg1/m2sg2af*032sg*022aO2sg0CW0N415m0Lo0Lo1hq1hq0Lo1hq1oi1cW2sg2sg1Hn1Rc2d50La0La0MM0MM0L/0L/1g21g21441440La0La0Uf0Uf2XR*022XW2XR*051/v*0j2sg*031SJ2sg1SJ26Q2sg*052l/2l/2sg*021uR2sg*041Tg1Tg2sg*021/v2sg*0c",
-          "fonts": "-*2g8*0L-88-*0a8*07-*078*0c-*0A9-9*08-9*02-9*02-9*02-9*02-9*06-9*06-9*06-9*06-9*0e3*03-*0s3*0i-533-3*02-3*02-3*02-*033*0b--3*07-*0253*03-53363*02-3-3*0263*02-3*04-*0233-3*07--3*0b-3*0j6*0336*043*08633633663363*0363363663363*0263*02663*0766-*023*02-3-3*046*0b3*0a6-33-3--363--3*02-3*0a633663*0h6*05363663*02663*04633663*03663*0a663*04663363*0466363663*0j663*046*0536*0333633-36336336*053633636363*0563*0263*0563*09663*0e63363*036363*036*02363*0a663*0g5*093*0k6*023*0863*0d63*0d6"
+          "widths": "1Hc1s62tb2ca2oi27P1G31rY2Du2ly2JU2n91V51D51UN1L51v/1kt1Rw1zU2SF2rh2bI2732xd2q21W/1zc2qw1/P1KY1uo2ES2dt2EX2ex1XW1GG1NW1Ak1Oo1xQ3re2RU1Ii1s+1Lq1rA21S1IM1Ss1To1IM1EI1yi1IM1+K1Ty1JI10o1/+1L61KO1pS1Bq1To1Hw1ZE1x+1y81Cc1Ni1z41XW1Ak1ZO1Ni1W+1pe1Fa1Eo1ts1Z01wq1Vg1Je0w+*020Ju0w+15410S2fM*011ti1zS1Aa1ti1tM1a41ti1Eo1va1ti0Fq2fM1s21ti1nQ1tC*011q01u40Fq1tC10I1ti0RM2fM1gO1wK1ti1ts2hu1ti1tC0Oa2hu1ti1rg1A01ys0HM0DI14W1/G*011Oo0OE1i20Cs0+21yM1po0Ws1kI1x+0L20PA1Ds1z40K61la1gu1hA1GU1D80Pq0Xe1Au1sG1wU1tW1iG1mU1x+1hK1O41H21yW1s21u41tC0t40V22Os3fw2Fe3co59e2/A1xc*012Ji1Bq22a15S0Pg0V22dg1hq0RM0Ja13Q1SM10e0AK*0115S0Bc1SM0Bc2ra0/i2ra*011zS*021ay*010Vm*012YW*013c4*011X8*011fe*01292*011SM*020Gc2pC1UY29Q1IC1bE1H20/i15S1SM*010K60HM1c61r61aI1j81eM1qk1q01cK19W0Ci*011dQ2ra1UY0AK*010Bc0uu0+G15S1ti24+2ra*071zS*011C+1zS*011C+*011ay*080YY0Vm*072YW*023c4*011X81fe2pC*051UY*012922v429229Q*02292*051IC*031H2*041F01C+0/i*0315S*071SM2by1SM15S1SM*012jc*010KK0/i3m42s60si0SS1v01ay0Vm0K60HM1c61r61cU1la12q1qk1q01cK2YW3c41fe10e1bE1F02ra*061zS1C+1ay*010VQ2YW1fe*022pC*01292*021bE*011H2*021KY0Vm*012YW1C+*012YW0Vm1zS0No*011SM*0215S*012jc*011C+2YW*0129Q1zq*090Hq1ph12e1su1Ca*011sO1Ca21u14s*011ni1vC0SJ2lS19T1Wo1Ca1xG1OH1iO1N919T1xG1sO1iO*011hF1sO*010M/*011nx*010Uo2ra*011zS1X82pC1UY1KY1bE1SM*011cq15S1oC0B21ay3c42gI19M0Vm1fe29Q2ra*020Vm1SM2pC1UY1H22ra3m40vA1To*012vI1cK*011lE1WG25i1Je1mq*032vS*031U01/Q1n+1sm1zy1ze1Jy1PY1S81PY1eM1qO1jC1n+1M+1p41zS1i+1w61mK*011oM1Uu1pe1JS1ts1qE0/W*011FY1SM*011mU1Gg1qk1FE1i+0Eu18+0Eu*060GG0Eu2ew1U01/Q1n+1PY1jC1n+1Uu1qE25i1Je0Xe1tC1hg*0912A0Ny1To*012vS*011To*011mK1Q61qO1o81Q619i1ky1pe1tM1lu1lO1vY1x21ts1jW1j81uo1lY1mU2dA2e21ue*011lu1xQ2d62e21wg1zo1u41va1l01vO1uo1uy1Bg1BU1IC1GA1ue1vY1sQ1cg1u41pe1ue1cU1y81A01po1rK1Eo1pI1nw1h60QQ0/s*011rg0K61oM0M80Ja0Lw0/s1s+*011p41la1vO1nm1ke1ko1hg1Mw1oi1eM1TS28g1EM1GQ1Hw1bo1y71GQ1Hr1EC1Ag1AO1Cp1CX1xG*011Qr1TO1Hh*011JF1Hr1GQ1Bu1yP1JT1/Y1yU1GQ1X41yP1kf*011DD0WC1CI17U1ly1cM1Fi1zq1A6*011EM1xG*011JT1EM1Fi1FM2wH*011yC1Vq1PO1Te1Ak20W1YS2eQ1bk1JS2sK1Rc1KY27025i1Pu2f81yM1wg1VU20C1wg1P01G61Jo1H21K02aM1uI1q01IC1BK2kW1Is1w61Ey1Jo23q1q01po1lO1uI1t829G1rU1qO1wK29G1pI1os2Ga1uy*011ZE1q01wU1Zk1uy1U01uo26e1rU1ZE1t81uy1s+1Ds1uy*011rA1uy1oC*011Ee1rg1qO1pe1Ds2gI1mq1t81uI1bY1ji0Tk1mq1rg1uI1wA1Qq1fo1gE1iw1Ns1UY2cE1sc1Ee1RG1oW1UE1DM27O1Hm1Si27u2ai1Si2ha1Si*012bS2lS2Hq2lS2bo2lo28g*012bo22k2ma24m22k25W2i622k*011jM1w61pI1DM1va1fI1uS1DM1wA1LU1Qg1wA1UY1wA*011IW1wA1Q61P01wA1UY1z41wA1IW1BK*021A01BK*031VU2kM1BK*012j21BK*021DW1BK1QU1zI1Mc2kM1BK*012j21wA1PE1Pk1vk1UY1PY1vk1IW1wA1Ua1P01v01UY1Oe1v01IW1tW*021wA1uo1tW*021w6*021wK1tW1Oo1z41v01mA1D81Fa1pe1Jo1qk1M+*011+61/G1Ak1Jo1Ww11u1ic1im1fS18w1cg1uS1tW1oi1Ka*011nm1sc1ke1Fk1tW1mq1Hc1LK1lu1PY1mq1j81wU1Bg1Uu*011zS1ZE1Bg*011O42oG2cO1GA1Ye2be20C2k82j+1/+2o+20s1/+2NQ2CU2642om2wa1Si24+1Gg*022861Gg26I1ts1QA1Bq1nm1HQ1ts1gO1lO1FE1FO1lO1Ka1FE1lO1wK1Zu*0322021o1Zu*0119i1fS1AY1bu1Au1Ku1yM1Qg1tW24+25i1M21Ni1L61Hw1LU1tW22O22Y1LK1IC1Jo1Hw1Qq1tW24w23A1IM1UO1Hc1Hw1/Q1pe1Je*011rq1NC1Rm1pe1tC2362201pe1NC1/+1ue1L61Ku1uy1PY1T41zI1MQ2om2G02Fy2le2MK2r02le2uC2Hq2GY2HK2Hq34U2NG2Hq2Fo1m61Oe1Mc1ke1PO1BU1kI1Gq1m61L61MQ1ky1PO1Ak1la1Ka1ts1OS1lY1bE1lO1ts1gO1u41DC1va1AY1x+1Pk1xQ1Cc1Ak1tW*021vu1uo1tW1ES1tW1BK2tw1Gq1Oy0FU1f40Yk*021qk0FU1xQ1n+*061tC1n+1mq1ts1n+1ts1n+1yM1n+1V61n+*011yi3a22Sw2jG34q2hE2aC1UY2D223U1+624m2081RQ1NC1tW2bo0FU1bu0FU*011bu1Ye0Zg2ha*0111a1GV*031Ua*0522u22p22u22p22u22p2n42tk2n42tk1Ua2n42tk2n42tk1Ua0D/1kS129*010YQ*010Zr0YQ18O0Yd0D/0YQ*022Gi2d/2kX2Kv1GV*031NW*0522u1GV22u22p22u22p2n42tk2n42tk2n42tk2n42tk1NW1fr0t/1On*031O4*052fV2aT2fV2aT2fV2aT2gZ2cI2gZ2cI2k12cI2k12cI2k113R296*0127h2b51yc*0826n1Up1/l1/v1/l1/v26n1Up26n1Up1/l1/v1/l1/v1/l0/z*011Rh1V51Rh1V51yc*0826n1Up1/l1/v1/l1/v26n1Up26n1Up1/l1/v1/l1/v1/l13W*011vj1n3*021vj*021n3*011R21U61QB1Tl1QB1Tl1R21U61R21U61QB1Tl1QB1Tl1QB0Yh1fr0Yh254*082D52xH2Bv2542Bv254*011tN16K1tN254*082D52xH2Bv2wW2Bv2wW2D52xH2D52xH2Fe2wW2Fe2wW1tN1NW1ue*0822p1RP1XM1Uu1XM1Uu22p1RP22p1RP1XM1Uu1XM1Uu1XM11p11I11p1Lf*022bk*032e928h2e928h2e928h2O92HQ2O92HQ2O92HQ2O92HQ1A61x+*0823W1W01/v1/U1/v1/U23W1W023W1W01/v1/U1/v1/U1/v11p0YQ1bI2f3*051ue*0522p1RP11p1NW1GV*031Nt*032gm2tk1fr1On*051O4*032k12cI1fr21O*061o31Rw1bI2zB*0620Y21O*0334N*022sA*0134N*011Jl2DE254*051tN1Av*0611p1yc1Uk1TT19b*0115m2zB3cE3/3*013mS*013/3*011az1c/1Lf2hw2PM3m01c/1Lf2hw2PH3m01dQ1Mf2iF2R33nt1c/1Lf2hh2PC3m01dQ1RA1Xe2Ye2PH1GL1fh1fc1nc1qO17g1vk0YY2ck1yW1z41tM1u41x+1w62go1xc1vu1BK2o21zo1s+2OC1z4*012cE1uS1BU2421zo1+A1xG2eQ1wA24c1xG1zy1wA1Jo1zo1zy1xw1zo1ti1ts1JS1xQ1vu1sQ1JS20C1r61xG1w61m61r61xQ1Cw0GQ0ZU1YI1QU1Rm21o1ke17U1kS1eC1gk1kI1hA1y81su1M52pr1rz1lW1uy*011cH1kt0Hq0ZF1qv1r61RU1Bz1vC1lW1GV*022vR1m61vC*011hY1u0*011r11pK1P82k61zF1su1/P1i11ib12A1eW1r61su1o81hY1sf1zU13j1vR13x1261bN0+b*011ce1a00s/*0110z0SO1kX19E*011ds14H0Xn14n0Y81811xi0Zc*010/l1sm12W0/l11a*010Uk0Ua0/l0rX12y1xm0/T10E0VR10E*0112W0K50/g19p1xm11a0Pg0+P0We0Yd10X0US0rX0Es0/g11a0+P0We10k10X0US2hk1w6*010RM2i61wA1w610y0S41aS0Uq19s1zc1a01rA2o+0W40S41Ee1t81uy1w6*010RM1VU1js0Hq2i61wA1w610y1aS12g1fo1iG19s1nG1w6*011o81d21cA1Bq0Ek1b00Ek1wA1cA0/l0VR*0110E0Uk0Kk0Ap0/l0/g0EQ0C/0EL0EQ0AE0C/0AJ0WR1xm*0110a1aX0/T10E*010Uk0IO0K51fm11p0Ut0/v11a0Ve14d0Ve0Zh10E1D0*071GV*01296*011Ua1Zd1KE1Q31kt*051L5*012mW2oi2co2gZ1z2*0722N22y2FH2G92wt2Ac2hU2jY0QU*070Xn0Ws1zc*011p71tI1ct1c/1vC*051ZG24x2H32HQ2iF2nC1qq*071Wt2rU2ua2cf22S*071Zm23N2Ge2H82jO2nW2f+2kN1D0*011kt1lH1z21Cf0QU*011vC*011qq*0122S*011D0*071GV*01296*011Ua1Zd1KE1Q31z2*0722N22y2FH2G92wt2Ac2hU2jY22S*071Zm23N2Ge2H82jO2nW2f+2kN1D0*061GV*011LX1Ic1GV1e8*041z2*011Cf1z2*011ZL1QB2hr2871Rw1e8*020QU*050K5*011af0/O1e8*021qq*031zc*011qq*011vs*0124420T1H31e8*0222S*042j11+Z2g82111Tq1e8*011pe1u51LU22X*011nw*011cj132*031+m*031po1gE23U*0120C2sg1po154*0319M*012kC*012Q3*013sZ2Q33xy3sZ1X828g1S81eM1NM*041F01UE1ke*011NM*031K0*011NM*011F01S81iQ1NM*011S81Je1NM1S81iQ1NM*011S81Je1NM14M1iQ26I14M1F01IM1NM1UE1NM1S81tM1hU14s1F01GA1Eo1S81po0RM1S8*0214M1NM*011S8*010S41uy1Wc1w61dm0S41Wc1w62jm1Sl2Q321o1NM0Ou*050SS*050Vw*0619M2sg0Wi*012Wq*011Ds*011To27k*021R22jE1e81Ds*052uM1S82wa3ls2wa26I1zq1Ds1IC2c5*092sg*0122Y1u5*0413G1u5*0422Y1u5*0222Y1u5*0222Y1u5*0222Y1u5*0S22Y1u5*0v1tM*011u5*0322Y1u5*072sg1Ua*022sg1Ua*022sg1Ua*022sg1Ua*022sg*031Ua*0b1/w*0122Y1/w22Y*051es*0122Y*020++2iA*012dK*0118c*012dK1YS18c*0122Y*012dK*0118c*012dK1YS18c*0122Y*012iA*0222Y1qE22Y1CQ22Y*0a0Jk22Y*0c0Jk22Y*042dK*022h022Y*0a1yM*011os*0122Y2c52sg2c5*021Z0*011pw2c027Y2aO*011EW2uf32E33p2c5*021ja2c5*081v92c51v92c51EI2c5*011Ex1QB1Bu1Wt1l92c5*021L02c5*0b2yV*011Yo36s1nG*011vW1gY1Os1wq2c5*0s1NM1PE1uy28U1NM1PE1uI28U2c50Ms16u1B6*010Se0TO1mq1QU1TE2c5*0b1Yo2c51VA*051Yo*032c5*0a1ky2c5*091JJ2sY2Ge2TA1wq22X*031rA*011iw22X*0223S22X1gY1Os*0224M1Os*0122X*031Os22X*0e1VU22X*0b1FE22X*0722022X*0a1Xs22X*011Z022X*021PY22X*0d2c5*0522X*020On*011k5*0122X*0g0GQ*0122X*012c5*0922X*0n2tc22X*0x1BU27E1S81Je*010+c*011LA2t+*010Uq25C0YO25C1S8*0126I1Lq1GU1BU*012iU*012Oi1R+*013cy*012gy28U*010XS1qE1Zk292*0316a*01104*011qO*010X4*010PA*012oQ*0139q*012RK3Ps*0146c3Ps*0146c3Ps*0346m1Os*3/2z82OM2u8*0135c2u8*021iQ*012eQ*012ew*012Cq*012ps2Cq1iQ*012vI*0134U*022vI*032A4*0324G*011Q6*0329w29m29w29m29w*0129m*0129w*032Gu1+U*012as*011Mm*013fG*032qS*012Mq*012u8*052MA1I82u8*011iG*012u81py2u81m62u82z81iG*012u8*011iG*012u8*011iG*012u8*011iG*012u82142u82142u8*07214*012sg2u8*041po2JM1po1V62JM1V62be*011Je*0128q0/s0WM1hA*010++*010OO*010R8*010Pq*050/C*011qu*011yC*010Q+*010z00JY1BU*041po1xw1BU*031wU*011BU*031Xi*0322Y*042EM22E*0422Y22E*052Fo2vS1S8*042ki27E*022ma1ZE2lo*011Pu*041T4*010Io*0116Y*012hk*022eQ1To1po2421HG*011po20s1uS2k8*0129c1qE1Ww*011zI*011YI*011Te*012fi0++*011ke11Y*011Qg2f817g*011vk*012B0*021Uk*032Ic*012B025827E4xy22E*0f2Ae2nq15y2RU0Oa1po*041wq1po*041Rc*011nQ1kS*011po1Ee1Pu*012h0*0122E26I*021po*010Ok1/G1GU*041AE1eM*031Zk*011Uk1+U1PE*011Uk1LA*031Ww*011Lq*021LA*011QU*011LA*021po1LA*011Uu*011po*011Qq*011po*091WQ28g3bs1po*011Ey*011py*011po*0a1py1po*0n1YI*0128q1GK2Im1SM*031Gq*031po*0c23q*011Je*011G6*071Je*011G6*032AS*011G6*073fG*011GU1GA*011uo1rq1bu1S8*011RQ1S822E1S822E*011S8*041po*0113m0WM*0119M1po1py1lu1OS0yI2h0*011po*011Vq1lu1sc0Ya*011IM*032mO22X*082u8*031Jo*032iA*031/w2h02sg0Rs0Io28g*01214*012ng2h01zI24m1fI*010Vm0No*0129c*011mK*012u8*012RK46m2z82OM2u834K2CA2vI*0134K*022u82Lu2u8*022JM*012wk*012u8*051K01a4*01292*011BU1n30Hq1n31ue1IA1vM0Zh1Rw1z21Cu1qv1H31i11W526Q1GV1W51OM2Mf2me1su1Cf1oL1D51EI10J1vC1cH0rk13j1zc1H31Ii1BA1BU1uI1wA2hY1IC2hk15o1yW2hY1vk1vO2i61JS1K02hO1wU1w62i62gI1ae1wA1wU*011wq*012h02hY1vO1wq1nc2jc1qu1ue1wU1s+2h01ji19s1B12aJ*011GB1GQ1zh1nL1GV*011yK*011GG28F1H31cH1H32aJ*010KX1x+1Rw1Cu1ip1H31AJ1yK1ew2kS1VD1QU1w+0K51VD0K51Rw1yU2aJ*011Rw0O31R22aJ*011J61TY1H31J61xd1GV1Rw1yK1X91oB1X91gv2ow2as1Ua1P0*011PY1xm1z41xm1Fk1q01FO1R21R+1Uk2F42+Y1IM1SM2ck22u1PY1+U1UO2em28q1WQ2hE1Qg1Uk1w6*021wK1tW1Oo1z41Zu*0322021o1Zu2/62+O2ZS2+u3nE34U2+01BK*021ys1BK1PO1BK1Ak1Uu*011Ak1ZE1CQ1Cm1/Q2gy2jG20M2oc20M20s1pe1Ii1H+1pe1NC1PO1pe1e8*0d2yQ2sg*020Mi1Di1Rc*011pe0QQ1iY1Rc0Ok1po1e8*011pe22X1m6*010YZ*032sg*011fo*01208*0121y20i1iY1qa1po0FU*0413+14W19i1g04I06XM0000Ea0TY1KO0NI0Ms12A2sg0PA0Z6*030FU0W81g00FU1hU0FU0QQ1fy*011po1S82tc2c5*0/1Hc1ue*011Uk1vs*011V51Cu*011fZ1J61JT1H31pU*0126Q1QU1n31zc1IA*011GV*011Rw1V51fZ2qw1H31vs1Hc1GV*011yK*010K51W/1On*011n31TT0KS*011ta*010KS*011rT*011qa19M1qa19M1zc1hq0Tf0QU1OI1xm1Vq19i2Ul2wC1D81Fa2wM2dD23K1/G2EI23y2oC23I1BK1i+1Pa1vO2nU21I1Fu1ky1PO1yM2BY2es2CE2cN2U62tu1W/1vC25H1Lk3kb2va29l1lu1qk*011H+1qO1lu1aI2SG2qe2Dw2lo24Q1NC1We1G+1vs1r11Ns1yi1lk1cg25s1R+1H71z22xK2ck3kb2va1Wc1uy16E0Yk0S4*071d4*0e0Mi0TO0Uq0S40VH*010Ds*0214s*010Yd0TE19J*011Rw1z229b1KT1v/1kt1mK1i+1xc1sc1cH1hq33f2pV2X/2qF2Ot2pi2nM1/P2nM1/P2lS1/P1JT1lR1Cu1r61wK1js1wK1js1Gi0Zh1qT12I1+21K12ig1Fk3kb2va1ue1zc1OH1V025827Y1W/1zc2lI1Rm1rA1a41AE1qk1uI1eC2g41Vg1lE1fI1uy1zc1uy1zc1po1hg1mq1fS1f41a41ts1rK0XI1XM14s2Iw1Z01es1RQ1Ka1ic1Vq1tC1c610S1s+*011rA1n30Hq1OW1z21c610S1xw1cA11k0QF0WM0+F0GZ1H71c90Mi1UJ1E91w61b0*011wA1MG22a1hq0PK1P01sm1N81tM1P01sm1V51zc1Cu1qv1QU1z21IA10f1zc1hq1Z81rU1P01va0PK1yM1wK1mU0Ja1AY1A01yC2wk2dg1Oe1wA1iQ1oM0Z60Ek1Qg1qu2Ba2be1yM1lO1po1O41w61lO1aS1ji18w1/c1q71AE2e+1pU1ue26Q0K52Xo0B214i1zy1xc*0217U1fy0L+0QG1cA*051O41F00001IM1Ye1va1mq1cA1LU1Qg1wA1UY1wA*0122O22Y1DW1IC1Jo1Hw1F01M+1lO1R+1Lq1lO2Hq2GY2Iw2HA35c2NQ2Hq1nm1Ns1LK1nm1QA1C+1nm1w62cu10S1os1Wm0RM1vk11O0X40Zq2g41wq*0117K*011qu2jQ2m0*012iK*011xm1lk0OY1sw1bk1D814C1yM0TY1wq*012g4*011FY1m61r61nm1xQ1iQ1xQ1iQ1wq1rg0+G0GQ0Cs14W2hO20s26e2qI1w61vu2m01SC10y1eC0KU*011HG1yr*012n4*011Hc26w2WK2+k2ZS2Vu3KC0LQ1vE1qY1SW1Fk1YS1G61AE1Y41FY23U1oW1O4*031yM*021po0Ws1kI1x+0L20PA1z40K61la1gu1hA1D80Xe1Au1wU1tW1mU1x+1hK1O41H20L21oi1gu1tW1Au0AK0Ja2ra2GO0G20RC2ra2GO0KK0Wi2ra2GO0KK0Wi2ra2GO0G20RC2ra2GO0KK0Wi2ra2GO0Tu0RC2pC2HA15S1dm2pC2HA15S1dm1zS1Bq1s21zy1C+1Mm1s21zy1C+1Mm1s21zy1C+1Mm1s21zy1ay1j81ay1j81ay1j81ay1j80Vm0ZU0YY0ZU2922om10o1fo2922om10o1fo2922om10o1fo2922om10o1fo1H21O41H21O40Tu0RC0/i1bY0/i1aS0G214s1F01vY1pI1fe2jc1lO2jc1lO000*090EO000*020L200029Q2g410o1fo15S19M15S19M15S19M1ti15S19M15S19M15S19M1SM1P00G20RC0G20RC1nw1z41R+21y1PO1/m1PO1/m1PO1/m1PO1/m2t22EC1vE2t22EC1vE1SM1P00KK0Wi2fs*0121S2t2*012fs*0221S2t2*012k8*0226y2xK*012k826y2xK*0131s2PS31s2PS31s*012PS3vW*023ik3Ow3AW3Ow*023AW3fc31C*012Q02Cq2Q02Cq2Hg*022tG2US*012Hg2tG2US*011JS2BO*022Os2oc2Po*012e2*0220s2rE*012Ts*022FS352*012fs*0221S2t2*012/62Nw3cI*012k8*0226y2xK*011ay0Vm1SM0X40SS0Ou0OE0SS0Ou1Pu*012dq2DG2EC*011Pu*012dq2DG2EC*011Ua*012i62Im2Ji*011Ua*012i62Im2Ji*0130m*031YS31s2Dc32o*0126I2xU*0127O2O81Pu*012dq2DG2EC*011P01Ua*012i62Im2Ji*012dA*0224m1Vg2dA*0224m1Vg2ig*022921ZY2922/A2Sm2/A2Sm2/A2Sm3u2*023kQ3ME*013Dq3ME*023Dq3dk3462O82EW2O82EW2Fo*022wa2Fo2wa2zW*021Lg2qI2ca*0222Y1TS2RA*022Im2dA*0224m1Vg2Ze2Q01pI2ig*022921ZY2fW24Q2fW24Q2kC29w2kC29w3v83k23v83k21+g2FI29c2fW24Q2kC29w0Gc*023sO*0131C*033Jw*033f2*05406*033vW*023ik2Uo*013a+*013xY*0134q*033TQ*033my*0547i*033Ge*023sE32I*013ia*013u2*023kQ39K*013463Em*0539g*0110e0Bc132*013IA43e3RO3IA*044zg4pU4MS*0151A*015rm54y4Um*014SY4L85te5ka56q50a4Um5rm54y4Um4SY4L85GQ5fE5aY4KG4DE4uq4Yg4cM43y43e4uK43y4uK*0148I43I4d43/u3Ge45q*013LI3TQ3Ge3Cu3KC3Cu4p64fU4MS4p64fU4p64fU4p64ny4ek3DU4c83MY3DU4c842W*013Iq3zm4c84gQ*0347C*014MS4W44MS5rm5GQ5rm5GQ45q3Yc4gQ*0147C4DE4qG4c843I3Cu4uK4sI3N64MS3Cu41w3Ge3+y4W4*014MS4qG4c83R04cs51K5rm4c84hM3aw38E3p25z05Bc5Gc3/05724K+2IG2v42XwhE80Lw0Gc0Wi0FA0Lw*010Gc0LG0Gc0JY0Gc0Ou0Gc0AK0Gc10e0AK0Ja0AK0Ja15S19M0Bc0Ju1SM1P00G20RC0Bc0Ju2ra2GO0G20RC0/i1bY2ra2GO0KK0Wi2ra2GO0KK0Wi1zS1Bq1s21zy1zS1Bq1s21zy1zS1Bq1s21zy1ay1j81ay1j80Vm0ZU0Vm0ZU2YW36i1Ww24Q2YW36i1Ww24Q3c43jg2d62ki3c43jg2d62ki1X821S1FO1KY1X821S1FO1KY1fe1i+1eC1hq1fe1i+1eC1hq2pC2HA15S1dm1UY1+g15S1dm29Q2g410o1fo1IC1O40EE0KU1bE1nQ1i21qk1H21O40G20RC0/i1bY1pI1fe15S19M1SM1P01SM1P00KK0Wi1Ds1G61qY1tC1qY1tC1qY1tC2sg*01000*032we1Sg1uW1nV1tS1lM*0114H1xG2d90Ig1zA1lo3uY29J2gm2d91Hc27G1rz1uM14+1IP1zv1Hc1GQ1+w1ip1n8*0114H1Sg0Ig1Sg1Hc1/P1jM*011iw*011M2*011ic1NM*011hU2c5*1m1HQ1F01zy1PE1nw1lO1N81Ty0YO12q1DM1oi2jm1/21Yo1y81Yo1D81m61qu1S81BA2n61Ee1xw1qu1uo1yW1gk1yW1sm0Yu1yW1CG0LG0YO1wU0LG2ps1CG1wK1yW*0116Y1dG13Q1CG1oW25M1qk1oW1cg1wK1tM1rK1Ee1gk1ay1FY1Gg0RM16a1nQ1aI23q1Ku1MG1oC1MG1py1eW1ei1FO1mg25M1qu1fy1ky1oM1qu16O1qu1d+16k1qu0Ek0/81dm0Ek28K1qu1n+1x21qu0+c13w0PU1qu18+1M+1hg1qO17U1Hw1wU1vE1FO1kI1i+1HQ1Jo10o1fo1vO1gY29w1R+1O41vk1O41va1iQ1i+1H+1sc2bI1DC1o81os1sQ1s+1bu1sQ1n21e81sQ1uo0Kq15I1oM0Kq2dq1uo1rq1Bg1sQ11O19W1041uo1g01X81qE1v01aI2rO2202421Rc23g2M62zi1V62le1WG2nA2i62xK1/m2PI2nA29w1Rc1im17K0Vm1tM1h61k40OO0OE19W0+w1Wc1qa1hU1i+0Ya0RC12A1kI18Q1Ka0ZU1n216Y2tQ2b423g24Q1Cm2ai1Qq2I+1WG25M2Sm27a2PI2A41WG2mO1Ye2i62pW2jG2A420W2S22pW2bS1SM1iG1b00Yk1uo10e1ji1fy1oC0RM*011kS11O1Za1qa15S1ky1hg1040SI1541sc19M1Ss16O1qa14i1HQ1/m1Zu1zy1zS1Oy1qu1MQ1lu2ru1T41Vg1GK1+K1RQ1BU1y81ZO2xK1xQ1Oo16Y0+c0LG10e0Q20Qc12g0++0Ea0AA0+c0Gc1Fu18w0ZA13w0+m0OO0+m0FA17A12g1uy0+w1100Lc1K01F01Oo1nG1ic1Ku0P610I1DW1jM2fi1SC1iG1s21Cc1Eo2hu1HG1AE1kS1DC18w1DC1ke0Uq1G61BK0Ou0TE1vO0Ou2pi1ze1qO1DC*0111Y1dw0Xe1BK1F02lo1xw1F01hA1+624c1QK1+g1Rc1Q61Wc1XC1w61Di21y1xw2Qk2dA1UE1Rc2ig2hu1/G1Je1Jo26I2Hg1LA1ZY1sm1fI17q0Wi1cg0ZU0++1c618Q0So0Jk1cq0QG1Xi1mA17q1fy19s0ZU18c0S41mq1aI1K01bY1ay0Q+1zS1BA1yM1O41mU1h61NM1PO0Q+0V+1wK1hU2dK1SM1W21uy1W21xc1lO1mU1Oe1tM2hk1rA1os1po1nG1vY1b01w61o80RM1w61wA0Ek0Q21js0Ek2i61wA1uy1vY1w610y1aS0Uq1wA1fo1WQ1iG1fI19s1HQ1F01zy1PE1nw1lO1N81Ty0YO12q1DM1oi2jm1/21Yo1y81Yo1D81m61qu1S81BA2n61Ee1xw1qu1uo1yW1gk1yW1sm0Yu1yW1CG0LG0YO1wU0LG2ps1CG1wK1yW*0116Y1dG13Q1CG1oW25M1qk1oW1cg1wK1tM1rK1Ee1gk1ay1FY1Gg0RM16a1nQ1aI23q1Ku1MG1oC1MG1py1eW1ei1FO1mg25M1qu1fy1ky1oM1qu16O1qu1d+16k1qu*010Ek0/81dm0Ek28K1qu1n+1x21qu0+c13w0PU1qu18+1M+1hg1qO17U1Hw1wU1vE1FO1kI1i+1HQ1Jo10o1fo1vO1gY29w1R+1O41vk1O41va1iQ1i+1H+1sc2bI1DC1o81os1sQ1s+1bu1sQ1n21e81sQ1uo0Kq15I1oM0Kq2dq1uo1rq1Bg1sQ11O19W1041uo1g01X81qE1v01aI1Gg*0P0Ek0/81Hc1K01rA1IW1C21tW1Q61Xi0L+1OI1Cm28g1PO1wA1Xi1M+1Ee1Xi1rA1sQ1Hc1Q61FE1+A1Ua1IW1w61tW1ky1sm1hK1fe1ue1s+0Gw1pS1h61sc1iQ1g01v01D81vk1lY1zy14M1qO1Lq1qu1QU1TI1o81m61sm1Di1QK1o81TI1wK1tM1ay1zy1gk1ky1Gg1MG0RM1nQ1x223q1Ku1lu1MG1GA1oC1PY1ky1ei1fy22k1qu1/c1JI1zy1n+1wA1ay1mg1260+c1qu1jC0LQ1ae1os1ys12K18m1n+1rA1s+19s1mU1041po1GK1Ak1Is1VK1qY16O1qO1DM1FY1u421S1Mm1Je1oC1Oe1vu1xc1NM1WG0Mi1x+1yC28U1NW1xw1WG1Oo1DC1WG1w61os1nm1MQ1wg24+1Zk1Oe1va1DC1eW1sQ1hU1bE1ue1sG0FA1hq1jW1Di1aS1iw1wg1Aa1Di1hK1B616u1rA1K01vk1P01SC1o81pI1rg1Hm1Mm1pe1SC1Hc1K01rA1IW1C21tW1Q61Xi0L+1OI1Cm28g1PO1wA1Xi1M+1Ee1Xi1rA1sQ1Hc1Q61FE1+A1Ua1IW1w61tW1ky1sm1hK1fe1ue1s+0Gw1pS1h61sc1iQ1g01v01D81vk1lY1zy14M1qO1Lq1qu1QU1TI1o81m61sm1Di1QK1o81TI1Mm1Je1oC1Oe1vu1xc1NM1WG0Mi1x+1yC28U1NW1xw1WG1Oo1DC1WG1w61os1nm1MQ1wg24+1Zk1Oe1va1DC1eW1sQ1hU1bE1ue1sG0FA1hq1jW1Di1aS1iw1wg1Aa1Di1hK1B616u1rA1K01vk1P01SC1o81pI1rg1Hm1Mm1pe1SC1mq1lE1po*091sw*091po*0j1tM*091Si27u2ai1Si2ha1+61Si2GE2y22Ba2GE2QO2QE2oG*022o2*012ps2u82mk2dA2gI2DG1Za1YS1O4*010Bc2ui1G614C1541101G61/21/c2cO1LK1hU1Ka3021CG2tw3f+1YS1103022ui*011G61dG3f+20C1CG2ui1Ka2tw1YS1eC1Uu1JI1Uu1eC1rK17g1R21eC2v41Si1xw2Os1xw2v41eC*011Uu2Os1Si1Uk*012fM2cY2bo3eK1Rc3rI2j23eK1Uk3rI1Rc2c02j21nw29w27a29w2ng1nw1IW1/w1nw2D+1Y41Pk2WA1Pk2D+1nw*0129w2WA2ng1Y41nw1Pk0+22wE1OS1lu1+A1qa1qu1OS2uM1/Q1Ni1hU1KY30+1OS2vS3gW1ZY1qu30+2wE*011OS1lu3gW2uM1OS2xq1JI1fI18w14C1JI22k22E1Mw1l01Ni33a1Ey2wE3j61/+14C33a2xq*011JI1fI3j622k1G637y3CO3l6*0N1/l*0N2vR*0q2x92vR*0u2yV*072y+2UY2yV2QH2yV*012SB2yV*0D2SB2yV*053WE2yV*032SB2yV*071cA29w1cA29w0So22Y*060I411Y1/w*080QQ14s1k42iA*020HM0Xo1b01qE1Jo*091tM1Jo*0j1Z0*0k2h0*03",
+          "fonts": "8*0B9*094*1q1*0A0*3V8*0I0*0u3*1E2*168*0N5*1n6*5Y8*6M9*085*0J3*0d8*0k98*0d9*018*0898*0l78*0k98*0d9*0b8*019*018989*0689*0k8*4d7878*017*0187*038*037*0487*088*057*178*017*0x87*0c87*018*097*028*0478*0478*0278*0278*0278*0S78*0v7*018*0378*0778*0278*0278*0278*027*038*0b7*0H07*0O8*047*018*0178*0m78*0o7*0387878*0s7*0787*068*0d787*098*0p78*037*028*0478*0p78*0b78*0778*0a78*0178*0278*0H7*018*0z78*0x7*0/8*3/7*848*087*148*0n98*065*0D8*0S6*1e9*0n89*0589*018*039*0789*0h09*0g7*018*1L9*038*039*038*019*018*019*018*039*098*0c9*0c8*039*058*019*018*019*0b8*0e9*038*049*018*099*038*0h9*038*059*018*059*018*019*0b8*039*0n8*039*048*0598*019*0d8*0a9*0w8*073*0m96*0v9*0X8*064*041*0I0*bK7*018*0D3*098*1m7*fz6*0r7*2e8*3G7*1o"
         },
         "bold": {
-          "widths": "!000*0I0UN0000Q20000000Q20000000Nn000!*071il17J0Vj18A1g20KE0NC1eQ1iJ0My17v15K13/1fV1jk0OV0Nn1aI1fh1c/17q1od1gr1bt18v1HB1gZ!*041te1v91x30DV17U!*0a1nM*0j!*0c0XS10S16N0/811t1d/0OE0Xn12A0+/19r1in1l915p16a0Yk1ib1nH1kS10d11k0+c15T0XS17U15315p10J10J1db1db13H13/0VR0SA0Yu0XS14i0Uh11a15311D18b1oN0XS0Wt14M0SJ0000Io0Io000*06!*0314O0rd0TD0De0Af0Ju0KV0QP000*070TN0Xn0TX1iH1dR1dx1fo0TD1gt1eB0YE1cK20i!*0z1KJ2vj1KJ2vj1hb*071KJ1hb1hb2vj1KJ1hb1hb2vj1KJ1hb1hb2vj1KJ1hb1hb2vj1KJ2vj1hb1hb2vj1hb1hb2vj1KJ2vj1hb1hb2vj1hb1hb2vj1KJ1hb1hb2vj2vj1hb1hb2vj1KJ1hb1hb2vj2vj1hb1hb2vj1KJ1hb1hb2vj1hb1hb2vj1hb*072vj1hg*031KJ*0s1hg*032vo*021hg*0b1KJ2782lI2lI1KJ2lI*021KJ23a1MI1ua1KJ0V90CD0k91KJ*021NW2lI*0b1uo1uo29K*070Tp0Tp2sg2gG2vo*032qG1Qd29K29K2vo29K*022qG29K2qG29K*022vo29K*022qG29K*041dd1uo1sS29K29K1uo29K*071uo1uo29K*0b0Tp29K*072Ot29K*0a2vo*0329K2vo*0425j25j1gA1Zd26Q1W91W91iu1Fd2vo2vo29K2vo29K1OH2vo2vo1V11V12vo2gh27Z*022vo27Z1hg2vo1QK2vo2vo1d/1iO2vo1xG1yr28F2vo1V11V61VS2vo2vo2fs*072vo2vo2vy2Ar2fd1sk1sk1pc1Rc1pc1Rc1Xj1mM1O423W1qF2vo*0n1j11K61K61Cz1K61sO1fL1K62vo10p1e81Rc2gL19E13s1e81yr1yr2eR2cy*072vo22y22y2vo2vo1V6*0526Q*032fs*051PC1PC2vo*051ms2vo1ta2vo2vo22D2vo*032012bE2bE1Lz1Lz2vo1pc26+2vo2vo1dB1G32kJ2Jm2vo2vo1pc*032qL1pc1pc1K1*032vo*0U29K2vo*08!2vo*022EX2vo2au22D2vo*0a1Ua2vo22N2vo22N22N2ak*032vo1JK1O42de2vo2dW*0322D22D2vo22D*0625M2dW2dW2vo2vo2dW*0e2vo2dW2dW2vo2dW*032vo22t2vo2do*032vo*022dW2vo0G20Qc18v0Ox0Ox1ky1ky0Ox1ky1rp1g22vo2vo1Ku1Uk2gc0Oi0Oi0PU0PU0P80P81ja1ja17c17c0Oi0Oi0Xn0Xn2++*022/32++*0522D*0j2vo*031VS2vo1VS29Y2vo*052p82p82vo*021x+2vo*041Wo1Wo2vo*0222D2vo*0c",
-          "fonts": "-*2ga*0L-aa-*0aa*07-*07a*0c-*0A9-9*08-9*02-9*02-9*02-9*02-9*06-9*06-9*06-9*06-9*0e3*03-*0s3*0i-533-3*02-3*02-3*02-*033*0b--3*07-*0253*03-53363*02-3-3*0263*02-3*04-*0233-3*07--3*0b-3*0j6*0336*043*08633633663363*0363363663363*0263*02663*0766-*023*02-3-3*046*0b3*0a6-33-3--363--3*02-3*0a633663*0h6*05363663*02663*04633663*03663*0a663*04663363*0466363663*0j663*046*0536*0333633-36336336*053633636363*0563*0263*0563*09663*0e63363*036363*036*02363*0a663*0g5*093*0k6*023*0863*0d63*0d6"
-        },
-        "italic": {
-          "widths": "!000*0I0VW0000Q20000000Q20000000LD000!*071aI14i0O911f1ak0Fd0DH19z1aI0BN14n10b13919T19u0DV0HF18714C13i12/15B16815r15+1wQ1a6!*041iq1e+1by0tM0Vt!*0H0ZU0+c16Z0+c0+v1bC0Nd0Tu12U0/i14L1f51hz11D12r0X31hU1hq1jr0+v0+F0ZA16k0Xn17U16k16k0Z70YX18x18x10J11D0RC0Rs0ZK0ZK10S0Tk0YX14V14M18+1770ZA0V+0+v0TX0000Iy0Iy000*06!*0314M0qf0WW0Rs0LP0RM0JE12r000*0712U0+R0/81oN1fJ1g01ix12K1jL1es0/L19B1/v!*0z1KJ2sg1wd2sg1e8*071KJ1e81e82sg1KJ1e81e82sg1KJ1e81e82sg1KJ1e81e82sg1KJ2sg1e81e82sg1e81e82sg1KJ2sg1e81e82sg1e81e82sg1KJ1e81e82sg2sg1e81e82sg1KJ1e81e82sg2sg1e81e82sg1KJ1e81e82sg1e81e82sg1e8*072sg1e8*031KJ*0s1e8*032sg*021e8*0b1KJ23/2iz2iz1KJ2iz*021KJ2011JA1r11KJ0S10zu0h11KJ*021NW2iz*0b1uo1uo26B*070Tp0Tp2sg2dy2sg*032qG1N426B26B!26B*022qG26B2qG26B*02!26B*022qG26B*041dd1uo1sS26B26B1uo26B*071uo1uo26B*0b0Tp26B*072Ll26B*0a!*0326B!*0422a22a1ds1W523I1T21T21fm1C5!2sg26B!26B1Lz!!1RU1RU!2da24S*02!24S1e8!1ND!!1aS1fG!1uy1vi25x!1RU1RZ1SJ!!2cj*07!!2vy2Ar2fd1pc1pc1m41Rc1m41Rc1Ua1jE1KX20O1nw!*0b2sg*0a!1j11GZ1GZ1Cz1GZ1sO1fL1GZ!0Zh1e81Rc2dD16w10l1e81vi1vi2bI29q*07!1/r1/r!!1RZ*0523I*032cj*051Mt1Mt!*022sg!!1jk!1q2!!1/v2sg2sg!!1YV28v28v1Iq1Iq!1m423S!!1au1CX2hA2Ge!!1m4*032nC1m41m41GV*03!!2sg*04!!2sg2sg!2sg*04!!2sg!2sg!!2sg*0j!!2sg*04!*0526B!*032sg2sg!2sg2sg!2sg!2sg2BO!27m1/v!*052sg!2sg2sg!1R2!1/F!1/F1/F27d*03!1GB1KX2a6!2aO*031/v1/v!1/v*0622D2aO2aO!!2aO*0e!2aO2aO!2aO*03!1/m!2af*03!*022aO!0CW0N415m0Lo0Lo1hq1hq0Lo1hq1oi1cW!!1Hn1Rc2d50La0La0MM0MM0L/0L/1g21g21441440La0La0Uf0Uf2XR*022XW2XR*051/v*0j2sg!*021SJ2sg1SJ26Q2sg*04!2l/2l/2sg*021uR2sg*041Tg1Tg2sg!2sg1/v2sg*0b!",
-          "fonts": "-*2gc*0L-cc-*0ac*07-*07c*0c-*0A9-9*08-9*02-9*02-9*02-9*02-9*06-9*06-9*06-9*06-9*0e3*03-*0s3*0i-533-3*02-3*02-3*02-*033*0b--3*07-*0253*03-533-3*02-3-3*02-3*02-3*04-*0233-3*07--3*0b-3*0j-*033-*043*08-33-33--33-3*03-33-3--33-3*02-3*02--3*07-*043*02-3-3*04-*0b3*0a--33-3--3-3--3*02-3*0a-33--3*0h-*026--3-3--3*02--3*04-33--3*03--3*0a--3*04--33-3*04--3-3--3*0j--3*04-*053-*0333-33-3-33-33-*053-33-3-3-3*05-3*02-3*05-3*09--3*0e-33-3*03-3-3*03-*023-3*0a--3*0g5*093*0k-*023*08-3*0d-3*0d-"
-        },
-        "bold_italic": {
-          "widths": "!000*0I0WC0000Q20000000Q20000000Od000!*071gU1910W+14C1g20Me0Oi1f+1gA0HO15V14Q15h1be1ib0LD0Od17g1fm1ce16U1m41c516U19f1FM1eG!*041ws1s11nC0zE13C!*0H0XS10S16N0/811t1d/0OE0Xn12A0+/19r1in1l915p16a0UL1ib1nH1kS10d11k0+c15T0XS17U15315p10J10J1db1cq13H13/0VR0SA0Yu0XS14i0Uh11a15311D18b1oN0XS0Wt14M0SJ0000Io0Io000*06!*031600rd0TD0De0Af0Ju0KV0QP000*070TN0Xn0TX1iH1dR1dx1fo0TD1gt1eB0YE1cK20i!*0z1KJ2vj1wd2vj1hb*071KJ1hb1hb2vj1KJ1hb1hb2vj1KJ1hb1hb2vj1KJ1hb1hb2vj1KJ2vj1hb1hb2vj1hb1hb2vj1KJ2vj1hb1hb2vj1hb1hb2vj1KJ1hb1hb2vj2vj1hb1hb2vj1KJ1hb1hb2vj2vj1hb1hb2vj1KJ1hb1hb2vj1hb1hb2vj1hb*072vj1hg*031KJ*0s1hg*032vo*021hg*0b1KJ2782lI2lI1KJ2lI*021KJ23a1MI1ua1KJ0V90CD0k91KJ*021NW2lI*0b1uo1uo29K*070Tp0Tp2sg2gG2vo*032qG1Qd29K29K!29K*022qG29K2qG29K*02!29K*022qG29K*041dd1uo1sS29K29K1uo29K*071uo1uo29K*0b0Tp29K*072Ot29K*0a!*0329K!*0425j25j1gA1Zd26Q1W91W91iu1Fd!2vo29K!29K1OH!!1V11V1!2gh27Z*02!27Z1hg!1QK!!1d/1iO!1xG1yr28F!1V11V61VS!!2fs*07!!2vy2Ar2fd1sk1sk1pc1Rc1pc1Rc1Xj1mM1O423W1qF!*0b2vo*0a!1j11K61K61Cz1K61sO1fL1K6!10p1e81Rc2gL19E13s1e81yr1yr2eR2cy*07!22y22y!!1V6*0526Q*032fs*051PC1PC!*022vo!!1ms!1ta!!22D2vo2vo!!2012bE2bE1Lz1Lz!1pc26+!!1dB1G32kJ2Jm!!1pc*032qL1pc1pc1K1*03!!2vo*04!!2vo2vo!2vo*04!!2vo!2vo!!2vo*0j!!2vo*04!*0529K!*032vo2vo!2vo2vo!2vo!2vo2EX!2au22D!*052vo!2vo2vo!1Ua!22N!22N22N2ak*03!1JK1O42de!2dW*0322D22D!22D*0625M2dW2dW!!2dW*0e!2dW2dW!2dW*03!22t!2do*03!*022dW!0G20Qc18v0Ox0Ox1ky1ky0Ox1ky1rp1g2!!1Ku1Uk2gc0Oi0Oi0PU0PU0P80P81ja1ja17c17c0Oi0Oi0Xn0Xn2++*022/32++*0522D*0j2vo!*021VS2vo1VS29Y2vo*04!2p82p82vo*021x+2vo*041Wo1Wo2vo!2vo22D2vo*0b!",
-          "fonts": "-*2gd*0L-dd-*0ad*07-*07d*0c-*0A9-9*08-9*02-9*02-9*02-9*02-9*06-9*06-9*06-9*06-9*0e3*03-*0s3*0i-533-3*02-3*02-3*02-*033*0b--3*07-*0253*03-533-3*02-3-3*02-3*02-3*04-*0233-3*07--3*0b-3*0j-*033-*043*08-33-33--33-3*03-33-3--33-3*02-3*02--3*07-*043*02-3-3*04-*0b3*0a--33-3--3-3--3*02-3*0a-33--3*0h-*026--3-3--3*02--3*04-33--3*03--3*0a--3*04--33-3*04--3-3--3*0j--3*04-*053-*0333-33-3-33-33-*053-33-3-3-3*05-3*02-3*05-3*09--3*0e-33-3*03-3-3*03-*023-3*0a--3*0g5*093*0k-*023*08-3*0d-3*0d-"
-        }
-      }
-    },
-    {
-      "name": "Courier New",
-      "classes": {
-        "regular": {
-          "widths": "!000*0I1tN0001tN0000001tN0000001tN000!*071tN*0q!*041tN*04!*0a1tN*0j11a1vH1hu*09!1t01vM1Ck1w91w91F81cW1mV1wV1x+1Hw26G2201x31x31mV1+r28g25j1w91w91rp1LS1kp1vD1yr1yr1yK1yK1KE1J61x31tE1qv1341oB1wi1x31bN1w91Qh1u/1EH1LJ1t01t01iE1630001bN1bN000*06!*031s10PU1su1cW1531fV1bN1d/000*071u51u51yK1H21Hw1Ox1Ox1AY1UX1UX1LJ1Iq2Cq!*0z1tN2sg1tN2sg1e8*071tN1e81e82sg1tN1e81e82sg1tN1e81e82sg1tN1e81e82sg1tN2sg1e81e82sg1e81e82sg1tN2sg1e81e82sg1e81e82sg1tN1e81e82sg2sg1e81e82sg1tN1e81e82sg2sg1e81e82sg1tN1e81e82sg1e81e82sg1e8*072sg1e8*031tN*0s1e8*032sg*021e8*0b1tN23/2iz2iz1tN2iz*021tN2011JA1r11tN0S10zu0h11tN*032iz*0b1tN1tN26B*071tN*022dy2sg*031tN1N426B26B2sg26B*021tN26B1tN26B*022sg26B*021tN26B*041tN*0226B26B1tN26B*071tN1tN26B*0b1tN26B*072Ll26B*0a2sg*0326B2sg*0422a22a1ds1W523I1T21T21fm1C52sg2sg26B2sg26B1Lz2sg2sg1RU1RU2sg2da24S*022sg24S1e82sg1ND2sg2sg1aS1fG2sg1uy1vi25x2sg1RU1RZ1SJ2sg2sg2cj*072sg2sg1tN*021pc1pc1m41tN1m41tN1Ua1jE1KX20O1nw2sg*0n1tN1GZ1GZ1tN1GZ1tN1tN1GZ2sg0Zh1tN1tN2dD16w10l1tN1vi1vi2bI29q*072sg1/r1/r2sg2sg1RZ*0523I*032cj*051Mt1Mt2sg*051jk2sg1q22sg2sg1/v2sg*031YV28v28v1Iq1Iq2sg1m423S2sg2sg1au1CX2hA2Ge2sg2sg1m4*032nC1m41m41GV*032sg*0U26B2sg*08!2sg*022BO2sg27m1/v2sg*0a1R22sg1/F2sg1/F1/F27d*032sg1GB1KX2a62sg2aO*031/v1/v2sg1/v*0622D2aO2aO2sg2sg2aO*0e2sg2aO2aO2sg2aO*032sg1/m2sg2af*032sg*022aO2sg0CW0N415m0Lo0Lo1hq1hq0Lo1hq1oi1cW2sg2sg1Hn1Rc2d50La0La0MM0MM0L/0L/1g21g21441440La0La0Uf0Uf2XR*022XW2XR*051/v*0j2sg*031SJ2sg1SJ26Q2sg*052l/2l/2sg*021uR2sg*041Tg1Tg2sg*021/v2sg*0c",
-          "fonts": "-*230*0b-1*0L-11-*0a1*07-*071*0c-*0A9-9*08-9*02-9*02-9*02-9*02-9*06-9*06-9*06-9*06-9*0e3*03-*0s3*0i-533-3*02-3*02-3*02-*033*0b--3*07-*0253*03-53363*02-3-3*0263*02-3*04-*0233-3*07--3*0b-3*0j6*0336*043*08633633663363*0363363663363*0263*02663*0766-*023*02-3-3*046*0b3*0a6-33-3--363--3*02-3*0a633663*0h6*05363663*02663*04633663*03663*0a663*04663363*0466363663*0j663*046*0536*0333633-36336336*053633636363*0563*0263*0563*09663*0e63363*036363*036*02363*0a663*0g5*093*0k6*023*0863*0d63*0d6"
-        },
-        "bold": {
-          "widths": "!000*0I1tN0001tN0000001tN0000001tN000!*071tN*0q!*041tN*04!*0a1tN*0j11a1vH1hu*09!1Gi1Jh1Ma1Hr1Hr1On1k/1ws1E+1Qh1Uu2jY2ly1IT1IT1uo23I2tk2wD1Hr1Hr1Gi1NM1tj1G81Gr1Gr1O41O41Z81Z81IT1ER1DX1i11Gi1Av1IT1iX1Hw1KE1Av1KX20q1yU1yU1n+1ap0001iY1iY000*06!*031Hc0RA1yB1b91b91hU1iX1kS000*071wC1yK1LS1Vp1Ku1VS1VS1Gr2mX1UX24H1VS2z8!*0z1tN2vj1tN2vj1hb*071tN1hb1hb2vj1tN1hb1hb2vj1tN1hb1hb2vj1tN1hb1hb2vj1tN2vj1hb1hb2vj1hb1hb2vj1tN2vj1hb1hb2vj1hb1hb2vj1tN1hb1hb2vj2vj1hb1hb2vj1tN1hb1hb2vj2vj1hb1hb2vj1tN1hb1hb2vj1hb1hb2vj1hb*072vj1hg*031tN*0s1hg*032vo*021hg*0b1tN2782lI2lI1tN2lI*021tN23a1MI1ua1tN0V90CD0k91tN*032lI*0b1tN1tN29K*071tN*022gG2vo*031tN1Qd29K29K2vo29K*021tN29K1tN29K*022vo29K*021tN29K*041tN*0229K29K1tN29K*071tN1tN29K*0b1tN29K*072Ot29K*0a2vo*0329K2vo*0425j25j1gA1Zd26Q1W91W91iu1Fd2vo2vo29K2vo29K1OH2vo2vo1V11V12vo2gh27Z*022vo27Z1hg2vo1QK2vo2vo1d/1iO2vo1xG1yr28F2vo1V11V61VS2vo2vo2fs*072vo2vo1tN*021sk1sk1pc1tN1pc1tN1Xj1mM1O423W1qF2vo*0n1tN1K61K61tN1K61tN1tN1K62vo10p1tN1tN2gL19E13s1tN1yr1yr2eR2cy*072vo22y22y2vo2vo1V6*0526Q*032fs*051PC1PC2vo*051ms2vo1ta2vo2vo22D2vo*032012bE2bE1Lz1Lz2vo1pc26+2vo2vo1dB1G32kJ2Jm2vo2vo1pc*032qL1pc1pc1K1*032vo*0U29K2vo*08!2vo*022EX2vo2au22D2vo*0a1Ua2vo22N2vo22N22N2ak*032vo1JK1O42de2vo2dW*0322D22D2vo22D*0625M2dW2dW2vo2vo2dW*0e2vo2dW2dW2vo2dW*032vo22t2vo2do*032vo*022dW2vo0G20Qc18v0Ox0Ox1ky1ky0Ox1ky1rp1g22vo2vo1Ku1Uk2gc0Oi0Oi0PU0PU0P80P81ja1ja17c17c0Oi0Oi0Xn0Xn2++*022/32++*0522D*0j2vo*031VS2vo1VS29Y2vo*052p82p82vo*021x+2vo*041Wo1Wo2vo*0222D2vo*0c",
-          "fonts": "-*230*0b-1*0L-11-*0a1*07-*071*0c-*0A9-9*08-9*02-9*02-9*02-9*02-9*06-9*06-9*06-9*06-9*0e3*03-*0s3*0i-533-3*02-3*02-3*02-*033*0b--3*07-*0253*03-53363*02-3-3*0263*02-3*04-*0233-3*07--3*0b-3*0j6*0336*043*08633633663363*0363363663363*0263*02663*0766-*023*02-3-3*046*0b3*0a6-33-3--363--3*02-3*0a633663*0h6*05363663*02663*04633663*03663*0a663*04663363*0466363663*0j663*046*0536*0333633-36336336*053633636363*0563*0263*0563*09663*0e63363*036363*036*02363*0a663*0g5*093*0k6*023*0863*0d63*0d6"
-        },
-        "italic": {
-          "widths": "!000*0I1tN0001tN0000001tN000*03!*071tN*0q!*041tN*04!*0u11a1vH1hu*09!1t01vM1Ck1w91w91F81cW1mV1wV1x+1Hw26G2201x31x31mV1+r28g25j1w91w91rp1LS1kp1vD1yr1yr1yK1yK1KE1J61x31tE1qv1341oB1wi1x31bN1w91Qh1u/1EH1LJ1t01t01iE1630001bN1bN000*06!*031s10PU1su1cW1531fV1bN1d/000*071u51u51yK1H21Hw1Ox1Ox1AY1UX1UX1LJ1Iq2Cq!*0z1tN2sg1tN2sg1e8*071tN1e81e82sg1tN1e81e82sg1tN1e81e82sg1tN1e81e82sg1tN2sg1e81e82sg1e81e82sg1tN2sg1e81e82sg1e81e82sg1tN1e81e82sg2sg1e81e82sg1tN1e81e82sg2sg1e81e82sg1tN1e81e82sg1e81e82sg1e8*072sg1e8*031tN*0s1e8*032sg*021e8*0b1tN23/2iz2iz1tN2iz*021tN2011JA1r11tN0S10zu0h11tN*032iz*0b1tN1tN26B*071tN*022dy2sg*031tN1N426B26B!26B*021tN26B1tN26B*02!26B*021tN26B*041tN*0226B26B1tN26B*071tN1tN26B*0b1tN26B*072Ll26B*0a!*0326B!*0422a22a1ds1W523I1T21T21fm1C5!2sg26B!26B1Lz!!1RU1RU!2da24S*02!24S1e8!1ND!!1aS1fG!1uy1vi25x!1RU1RZ1SJ!!2cj*07!!1tN*021pc1pc1m41tN1m41tN1Ua1jE1KX20O1nw!*0b2sg*0a!1tN1GZ1GZ1tN1GZ1tN1tN1GZ!0Zh1tN1tN2dD16w10l1tN1vi1vi2bI29q*07!1/r1/r!!1RZ*0523I*032cj*051Mt1Mt!*022sg!!1jk!1q2!!1/v2sg2sg!!1YV28v28v1Iq1Iq!1m423S!!1au1CX2hA2Ge!!1m4*032nC1m41m41GV*03!!2sg*04!!2sg2sg!2sg*04!!2sg!2sg!!2sg*0j!!2sg*04!*0526B!*032sg2sg!2sg2sg!2sg!2sg2BO!27m1/v!*052sg!2sg2sg!1R2!1/F!1/F1/F27d*03!1GB1KX2a6!2aO*031/v1/v!1/v*0622D2aO2aO!!2aO*0e!2aO2aO!2aO*03!1/m!2af*03!*022aO!0CW0N415m0Lo0Lo1hq1hq0Lo1hq1oi1cW!!1Hn1Rc2d50La0La0MM0MM0L/0L/1g21g21441440La0La0Uf0Uf2XR*022XW2XR*051/v*0j2sg!*021SJ2sg1SJ26Q2sg*04!2l/2l/2sg*021uR2sg*041Tg1Tg2sg!2sg1/v2sg*0b!",
-          "fonts": "-*230*0b-1*0L-11-*0a1*07-*071*0c-*0A9-9*08-9*02-9*02-9*02-9*02-9*06-9*06-9*06-9*06-9*0e3*03-*0s3*0i-533-3*02-3*02-3*02-*033*0b--3*07-*0253*03-533-3*02-3-3*02-3*02-3*04-*0233-3*07--3*0b-3*0j-*033-*043*08-33-33--33-3*03-33-3--33-3*02-3*02--3*07-*043*02-3-3*04-*0b3*0a--33-3--3-3--3*02-3*0a-33--3*0h-*026--3-3--3*02--3*04-33--3*03--3*0a--3*04--33-3*04--3-3--3*0j--3*04-*053-*0333-33-3-33-33-*053-33-3-3-3*05-3*02-3*05-3*09--3*0e-33-3*03-3-3*03-*023-3*0a--3*0g5*093*0k-*023*08-3*0d-3*0d-"
-        },
-        "bold_italic": {
-          "widths": "!000*0I1tN0001tN0000001tN000*03!*071tN*0q!*041tN*04!*0u11a1vH1hu*09!1Gi1Jh1Ma1Hr1Hr1On1k/1ws1E+1Qh1Uu2jY2ly1IT1IT1uo23I2tk2wD1Hr1Hr1Gi1NM1tj1G81Gr1Gr1O41O41Z81Z81IT1ER1DX1i11Gi1Av1IT1iX1Hw1KE1Av1KX20q1yU1yU1n+1ap0001iY1iY000*06!*031Hc0RA1yB1b91b91hU1iX1kS000*071wC1yK1LS1Vp1Ku1VS1VS1Gr2mX1UX24H1VS2z8!*0z1tN2vj1tN2vj1hb*071tN1hb1hb2vj1tN1hb1hb2vj1tN1hb1hb2vj1tN1hb1hb2vj1tN2vj1hb1hb2vj1hb1hb2vj1tN2vj1hb1hb2vj1hb1hb2vj1tN1hb1hb2vj2vj1hb1hb2vj1tN1hb1hb2vj2vj1hb1hb2vj1tN1hb1hb2vj1hb1hb2vj1hb*072vj1hg*031tN*0s1hg*032vo*021hg*0b1tN2782lI2lI1tN2lI*021tN23a1MI1ua1tN0V90CD0k91tN*032lI*0b1tN1tN29K*071tN*022gG2vo*031tN1Qd29K29K!29K*021tN29K1tN29K*02!29K*021tN29K*041tN*0229K29K1tN29K*071tN1tN29K*0b1tN29K*072Ot29K*0a!*0329K!*0425j25j1gA1Zd26Q1W91W91iu1Fd!2vo29K!29K1OH!!1V11V1!2gh27Z*02!27Z1hg!1QK!!1d/1iO!1xG1yr28F!1V11V61VS!!2fs*07!!1tN*021sk1sk1pc1tN1pc1tN1Xj1mM1O423W1qF!*0b2vo*0a!1tN1K61K61tN1K61tN1tN1K6!10p1tN1tN2gL19E13s1tN1yr1yr2eR2cy*07!22y22y!!1V6*0526Q*032fs*051PC1PC!*022vo!!1ms!1ta!!22D2vo2vo!!2012bE2bE1Lz1Lz!1pc26+!!1dB1G32kJ2Jm!!1pc*032qL1pc1pc1K1*03!!2vo*04!!2vo2vo!2vo*04!!2vo!2vo!!2vo*0j!!2vo*04!*0529K!*032vo2vo!2vo2vo!2vo!2vo2EX!2au22D!*052vo!2vo2vo!1Ua!22N!22N22N2ak*03!1JK1O42de!2dW*0322D22D!22D*0625M2dW2dW!!2dW*0e!2dW2dW!2dW*03!22t!2do*03!*022dW!0G20Qc18v0Ox0Ox1ky1ky0Ox1ky1rp1g2!!1Ku1Uk2gc0Oi0Oi0PU0PU0P80P81ja1ja17c17c0Oi0Oi0Xn0Xn2++*022/32++*0522D*0j2vo!*021VS2vo1VS29Y2vo*04!2p82p82vo*021x+2vo*041Wo1Wo2vo!2vo22D2vo*0b!",
-          "fonts": "-*230*0b-1*0L-11-*0a1*07-*071*0c-*0A9-9*08-9*02-9*02-9*02-9*02-9*06-9*06-9*06-9*06-9*0e3*03-*0s3*0i-533-3*02-3*02-3*02-*033*0b--3*07-*0253*03-533-3*02-3-3*02-3*02-3*04-*0233-3*07--3*0b-3*0j-*033-*043*08-33-33--33-3*03-33-3--33-3*02-3*02--3*07-*043*02-3-3*04-*0b3*0a--33-3--3-3--3*02-3*0a-33--3*0h-*026--3-3--3*02--3*04-33--3*03--3*0a--3*04--33-3*04--3-3--3*0j--3*04-*053-*0333-33-3-33-33-*053-33-3-3-3*05-3*02-3*05-3*09--3*0e-33-3*03-3-3*03-*023-3*0a--3*0g5*093*0k-*023*08-3*0d-3*0d-"
-        }
-      }
-    },
-    {
-      "name": "Calibri Light",
-      "classes": {
-        "regular": {
-          "widths": "!000*0I0LR0000zl0000000F30000000Uf000!*071iO1cR0UN14+1oB0yF0HP1pw1ls0yF15r1af13n1qT1pZ0yF0Uf1n81gF1g71jO11y1aa1hZ15r1FR1tN!*0415h*020Ce0/Y!*0a1fm*0j11a1vH1hu*09!1t01vM1Ck1w91w91F81cW1mV1wV1x+1Hw26G2201x31x31mV1+r28h25j1w91w91rp1LS1kp1vD1yr1yr1yK1yK1KE1J61x31tE1qv1341oB1wi1x31bN1w91Qh1u/1EH1LJ1t01t01iE1630001bN1bN000*06!*031pL0PU1su1cW1531fV1bN1d/000*071u51u51yK1H21Hw1Ox1Ox1AY1UX1UX1LJ1Iq2Cq!*0z1e82sg1e82sg1e8*0a2sg1e8*022sg1e8*022sg1e8*022sg*021e81e82sg1e81e82sg*021e81e82sg1e81e82sg2sg1e81e82sg2sg1e81e82sg2sg1e81e82sg2sg1e81e82sg2sg1e81e82sg1e81e82sg1e8*072sg1e8*031KJ*0s1e8*032sg*021e8*0b1KJ23/2iz2iz1KJ2iz*021KJ2011JA1r11KJ0S10zu0h11KJ*021NW2iz*0b1uo1uo26B*0711k11k2sg2dy2sg*032qG1N426B26B2sg26B*022qG26B2qG26B*022sg26B*022qG26B*041dR1lW1sS26B26B1uo26B*071uo1uo26B*0b11k26B*072Ll26B*0a2sg*0326B2sg*0422a22a1ds1W523I1T21T21fm1C52sg2sg26B2sg26B1Lz2sg2sg1RU1RU2sg2da24S*022sg24S1e82sg1ND2sg2sg1aS1fG2sg1uy1vi25x2sg1RU1RZ1SJ2sg2sg2cj*072sg*0323I1pc1pc1m42sg1m42sg1Ua1jE1KX20O1nw2sg*0o1GZ1GZ2sg1GZ2sg2sg1GZ2sg0Zh1iX2352dD16w10l13n1vi1vi2bI29q*072sg1/r1/r2sg2sg1RZ*0523I*032cj*051Mt1Mt2sg*051jk2sg1q22sg2sg1/v2sg*031YV28v28v1Iq1Iq2sg1m423S2sg2sg1au1CX2hA2Ge2sg2sg1m4*032nC1m41m41GV*032sg*0U26B2sg*08!2sg*022BO2sg27m1/v2sg*0a1R22sg1/F2sg1/F1/F27d*032sg1GB1KX2a62sg2aO*031/v1/v2sg1/v*0622D2aO2aO2sg2sg2aO*0e2sg2aO2aO2sg2aO*032sg1/m2sg2af*032sg*022aO2sg0CW0N415m0Lo0Lo1hq1hq0Lo1hq1oi1cW2sg2sg1Hn1Rc2d50La0La0MM0MM0L/0L/1g21g21441440La0La0Uf0Uf3fx*091/v*0j2sg*031SJ2sg1SJ26Q2sg*052l/2l/2sg*021uR2sg*041Tg1Tg2sg*021/v2sg*0c",
-          "fonts": "-*230*0b-1*0L-11-*0b1*06-*071*0c-*0A2-2*08-2*02-2*02-2*02-2*0O3*034*0s3*0i453343*0243*0243*024*033*0b4-3*07--453*03453363*024343*0263*0243*04-*0233-3*07443*0b-3*0j6*0336*043*08633633663363*0363363663363*0263*02663*076*023*046363*046*0b3*0a66336366363*0h633663*0h6*05363663*02663*04633663*03663*0a663*04663363*0466363663*0j663*046*0536*0333633-36336336*053633636363*0563*0263*0563*09663*0e63363*036363*036*02363*0a663*0g-*093*0k6*023*0863*0d63*0d6"
-        },
-        "bold": {
-          "widths": "!000*0I0O+0000Ct0000000Ib0000000Xn000!*071lW1f+0XV1871rK0BN0KX1sE1oB0BN18A1dn16w1u01t50BN0Xn1qh1jO1jf1mV14H1di1l418A1IY1wV!*0418q*020Fm134!*0a1iu*0j11a1vH1hu*09!1Gi1Jh1Ma1Hr1Hr1On1k/1ws1E+1Qh1Uu2jY2ly1IT1IT1uo23I2tk2wD1Hr1Hr1Gi1NM1tj1G81Gr1Gr1O41O41Z81Z81IT1ER1DX1i11Gi1Av1IT1iY1Hw1KE1Av1KX20q1yU1yU1n+1ap0001iY1iY000*06!*031sS0RA1yB1b91b91hU1iX1kS000*071wC1yK1LS1Vp1Ku1VS1VS1Gr2mX1UX24H1VS2z8!*0z1hg2vj1hg2vj1hb*071hg1hb1hb2vj1hg1hb1hb2vj1hg1hb1hb2vj1hg1hb1hb2vj*021hb1hb2vj1hb1hb2vj*021hb1hb2vj1hb1hb2vj2vj1hb1hb2vj2vj1hb1hb2vj2vj1hb1hb2vj2vj1hb1hb2vj2vj1hb1hb2vj1hb1hb2vj1hb*072vj1hg*031KJ*0s1hg*032vo*021hg*0b1KJ2782lI2lI1KJ2lI*021KJ23a1MI1ua1KJ0V90CD0k91KJ*021NW2lI*0b1uo1xx29K*0714s14s2sg2gG2vo*032qG1Qd29K29K2vo29K*022qG29K2qG29K*022vo29K*022qG29K*041gZ1p21v/29K29K1xx29K*071uo1uo29K*0b14s29K*072Ot29K*0a2vo*0329K2vo*0425j25j1gA1Zd26Q1W91W91iu1Fd2vo2vo29K2vo29K1OH2vo2vo1V11V12vo2gh27Z*022vo27Z1hg2vo1QK2vo2vo1d/1iO2vo1xG1yr28F2vo1V11V61VS2vo2vo2fs*072vo*0326Q1sk1sk1pc2vo1pc2vo1Xj1mM1O423W1qF2vo*0o1K61K62vo1K62vo2vo1K62vo10p1m426d2gL19E13s16w1yr1yr2eR2cy*072vo22y22y2vo2vo1V6*0526Q*032fs*051PC1PC2vo*051ms2vo1ta2vo2vo22D2vo*032012bE2bE1Lz1Lz2vo1pc26+2vo2vo1dB1G32kJ2Jm2vo2vo1pc*032qL1pc1pc1K1*032vo*0U29K2vo*08!2vo*022EX2vo2au22D2vo*0a1Ua2vo22N2vo22N22N2ak*032vo1JK1O42de2vo2dW*0322D22D2vo22D*0625M2dW2dW2vo2vo2dW*0e2vo2dW2dW2vo2dW*032vo22t2vo2do*032vo*022dW2vo0G20Qc18v0Ox0Ox1ky1ky0Ox1ky1rp1g22vo2vo1Ku1Uk2gc0Oi0Oi0PU0PU0P80P81ja1ja17c17c0Oi0Oi0Xn0Xn3iF*0922D*0j2vo*031VS2vo1VS29Y2vo*052p82p82vo*021x+2vo*041Wo1Wo2vo*0222D2vo*0c",
-          "fonts": "-*230*0b-1*0L-11-*0b1*06-*071*0c-*0A2-2*08-2*02-2*02-2*02-2*0O3*034*0s3*0i453343*0243*0243*024*033*0b4-3*07--453*03453363*024343*0263*0243*04-*0233-3*07443*0b-3*0j6*0336*043*08633633663363*0363363663363*0263*02663*076*023*046363*046*0b3*0a66336366363*0h633663*0h6*05363663*02663*04633663*03663*0a663*04663363*0466363663*0j663*046*0536*0333633-36336336*053633636363*0563*0263*0563*09663*0e63363*036363*036*02363*0a663*0g-*093*0k6*023*0863*0d63*0d6"
-        }
-      }
-    },
-    {
-      "name": "Aptos",
-      "classes": {
-        "regular": {
-          "widths": "!000*0I0XQ0000GZ0000000Hq0000000T5000!*071n+1kI0+m1fr1u50Cy0XL1tz1sb0Cy1fA18218l1tz1tX0Cy0T51pL1iJ1ow1lo1871aN1lW1fA1Iv1Aq!*041d41d41d30AT11a!*0a1ib*0j11a1vH1hu*09!1t01vM1Ck1w91w91F81cW1mV1wV1x+1Hw26G2201x31x31mV1+r28h25j1w91w91rp1LS1kp1vD1yr1yr1yK1yK1KE1J61x31tE1qv1341oB1wi1x31bN1w91Qh1u/1EH1LJ1t01t01iE1630001bN1bN000*06!*031jt0PU1su1cW1531fV1bN1d/000*071u51u51yK1H21Hw1Ox1Ox1AY1UX1UX1LJ1Iq2Cq!*0z1e82sg1e82sg1e8*0a2sg1e8*022sg1e8*022sg1e8*022sg*021e81e82sg1e81e82sg*021e81e82sg1e81e82sg2sg1e81e82sg2sg1e81e82sg2sg1e81e82sg2sg1e81e82sg2sg1e81e82sg1e81e82sg1e8*072sg1e8*031KJ*0s1e8*032sg*021e8*0b1KJ23/2iz2iz1KJ2iz*021KJ2011JA1r11KJ0S10zu0h11KJ*021NW2iz*0b1uo1Rc26B*0719p19p2sg2dy2sg*032qG1N426B26B2sg26B*022qG26B2qG26B*022sg26B*022qG26B*0415m1R21R226B26B1R226B*071uo1uo26B*0b19p26B*072Ll26B*0a2sg*0326B2sg*0422a22a1ds1W523I1T21T21fm1C52sg2sg1Rc1Rc26B1Lz2sg2sg1RU1RU2sg2da24S*022sg24S1e82sg1ND2sg2sg1aS1fG2sg1uy1vi25x2sg1RU1RZ1SJ2sg2sg2cj*072sg*0323I1pc1pc1m42sg1m42sg1Ua1jE1KX20O1nw2sg*0o1GZ1GZ2sg1GZ2sg2sg1GZ2sg0Zh1iX2352dD16w10l13n1vi1vi2bI29q*072sg1/r1/r2sg2sg1RZ*0523I*032cj*051Mt1Mt2sg*051jk2sg1q22sg2sg1/v2sg*031YV28v28v1Iq1Iq2sg1m423S2sg2sg1au1CX2hA2Ge2sg2sg1m4*032nC1m41m41GV*032sg*0U26B2sg*08!2sg*022BO2sg27m1/v2sg*0a1R22sg1/F2sg1/F1/F27d*032sg1GB1KX2a62sg2aO*031/v1/v2sg1/v*0622D2aO2aO2sg2sg2aO*0e2sg2aO2aO2sg2aO*032sg1/m2sg2af*032sg*022aO2sg0CW0N415m0Lo0Lo1hq1hq0Lo1hq1oi1cW2sg2sg1Hn1Ua2d50La0La0MM0MM0L/0L/1g21g21441440La0La0Uf0Uf1R2*091/v*0j2sg*031SJ2sg1SJ26Q2sg*052l/2l/2sg*021uR2sg*041Tg1Tg2sg*021/v2sg*0c",
-          "fonts": "-*0J4-4--4--4-*084*0q-*044*04-*0a4*0j0*0b-1*0L-11-*0b1*06-*071*0c-*0A2-2*08-2*02-2*02-2*02-2*0O3*034*0s3*0i453343*0243*0243*024*033*0b4-3*07--453*03453363*024343*0263*0243*04-*0233-3*07443*0b-3*0j6*0336*043*0863--33663363*0363363663363*0263*02663*076*023*046363*046*0b3*0a66336366363*0h633663*0h6*05363663*02663*04633663*03663*0a663*04663363*0466363663*0j663*046*0536*0333633-36336336*0536336-6363*0563*0263*0563*09663*0e63363*036363*036*02363*0a663-3*0e-*093*0k6*023*0863*0d63*0d6"
-        },
-        "bold": {
-          "widths": "!000*0I15Q0000KN0000000Q20000000Yi000!*071r11pZ17l1lW1v/0GG10z1wd1xV0GG1hu1cH1dx1vt1yr0GG0Yi1vR1kW1sN1rK1e31f+1pw1hu1LJ1Fd!*041lj*020Hc1eQ!*0a1nM*0j11a1vH1hu*09!1Gi1Jh1Ma1Hr1Hr1On1k/1ws1E+1Qh1Uu2jY2ly1IT1IT1uo23I2tk2wD1Hr1Hr1Gi1NM1tj1G81Gr1Gr1O41O41Z81Z81IT1ER1DX1i11Gi1Av1IT1iY1Hw1KE1Av1KX20q1yU1yU1n+1ap0001iY1iY000*06!*031jt0RA1yB1b91b91hU1iX1kS000*071wC1yK1LS1Vp1Ku1VS1VS1Gr2mX1UX24H1VS2z8!*0z1e82vj1e82vj1hb*071e81hb1hb2vj1e81hb1hb2vj1e81hb1hb2vj1e81hb1hb2vj*021hb1hb2vj1hb1hb2vj*021hb1hb2vj1hb1hb2vj2vj1hb1hb2vj2vj1hb1hb2vj2vj1hb1hb2vj2vj1hb1hb2vj2vj1hb1hb2vj1hb1hb2vj1hb*072vj1hg*031KJ*0s1hg*032vo*021hg*0b1KJ2782lI2lI1KJ2lI*021KJ23a1MI1ua1KJ0V90CD0k91KJ*021NW2lI*0b1uo1Rc29K*071ce1ce2sg2gG2vo*032qG1Qd29K29K2vo29K*022qG29K2qG29K*022vo29K*022qG29K*041bo1R21R229K29K1R229K*071uo1uo29K*0b1ce29K*072Ot29K*0a2vo*0329K2vo*0425j25j1gA1Zd26Q1W91W91iu1Fd2vo2vo1Rc1Rc29K1OH2vo2vo1V11V12vo2gh27Z*022vo27Z1hg2vo1QK2vo2vo1d/1iO2vo1xG1yr28F2vo1V11V61VS2vo2vo2fs*072vo*0326Q1sk1sk1pc2vo1pc2vo1Xj1mM1O423W1qF2vo*0o1K61K62vo1K62vo2vo1K62vo10p1m426d2gL19E13s16w1yr1yr2eR2cy*072vo22y22y2vo2vo1V6*0526Q*032fs*051PC1PC2vo*051ms2vo1ta2vo2vo22D2vo*032012bE2bE1Lz1Lz2vo1pc26+2vo2vo1dB1G32kJ2Jm2vo2vo1pc*032qL1pc1pc1K1*032vo*0U29K2vo*08!2vo*022EX2vo2au22D2vo*0a1R22vo22N2vo22N22N2ak*032vo1JK1O42de2vo2dW*0322D22D2vo22D*0625M2dW2dW2vo2vo2dW*0e2vo2dW2dW2vo2dW*032vo22t2vo2do*032vo*022dW2vo0G20Qc18v0Ox0Ox1ky1ky0Ox1ky1rp1g22vo2vo1Ku1S22gc0Oi0Oi0PU0PU0P80P81ja1ja17c17c0Oi0Oi0Xn0Xn1R2*0922D*0j2vo*031VS2vo1VS29Y2vo*052p82p82vo*021x+2vo*041Wo1Wo2vo*0222D2vo*0c",
-          "fonts": "-*0J4-4--4--4-*084*0q-*044*04-*0a4*0j0*0b-1*0L-11-*0b1*06-*071*0c-*0A2-2*08-2*02-2*02-2*02-2*0O3*034*0s3*0i453343*0243*0243*024*033*0b4-3*07--453*03453363*024343*0263*0243*04-*0233-3*07443*0b-3*0j6*0336*043*0863--33663363*0363363663363*0263*02663*076*023*046363*046*0b3*0a66336366363*0h633663*0h6*05363663*02663*04633663*03663*0a663*04663363*0466363663*0j663*046*0536*0333633-36336336*0536336-6363*0563*0263*0563*09663*0e63363*036363*036*02363*0a663-3*0e-*093*0k6*023*0863*0d63*0d6"
-        }
-      }
-    },
-    {
-      "name": "Aptos Narrow",
-      "classes": {
-        "regular": {
-          "widths": "!000*0I0XQ0000GZ0000000Hq0000000T5000!*071n+1kI0+m1fr1u50Cy0XL1tz1sb0Cy1fA18218l1tz1tX0Cy0T51pL1iJ1ow1lo1871aN1lW1fA1Iv1Aq!*041d41d41d30AT11a!*0a1ib*0j11a1vH1hu*09!1t01vM1Ck1w91w91F81cW1mV1wV1x+1Hw26G2201x31x31mV1+r28h25j1w91w91rp1LS1kp1vD1yr1yr1yK1yK1KE1J61x31tE1qv1341oB1wi1x31bN1w91Qh1u/1EH1LJ1t01t01iE1630001bN1bN000*06!*031fc0PU1su1cW1531fV1bN1d/000*071u51u51yK1H21Hw1Ox1Ox1AY1UX1UX1LJ1Iq2Cq!*0z1e82sg1e82sg1e8*0a2sg1e8*022sg1e8*022sg1e8*022sg*021e81e82sg1e81e82sg*021e81e82sg1e81e82sg2sg1e81e82sg2sg1e81e82sg2sg1e81e82sg2sg1e81e82sg2sg1e81e82sg1e81e82sg1e8*072sg1e8*031KJ*0s1e8*032sg*021e8*0b1KJ23/2iz2iz1KJ2iz*021KJ2011JA1r11KJ0S10zu0h11KJ*021NW2iz*0b1uo1Rc26B*071by1by2sg2dy2sg*032qG1N426B26B2sg26B*022qG26B2qG26B*022sg26B*022qG26B*0414Q1R21R226B26B1R226B*071uo1uo26B*0b1by26B*072Ll26B*0a2sg*0326B2sg*0422a22a1ds1W523I1T21T21fm1C52sg2sg1Rc1Rc26B1Lz2sg2sg1RU1RU2sg2da24S*022sg24S1e82sg1ND2sg2sg1aS1fG2sg1uy1vi25x2sg1RU1RZ1SJ2sg2sg2cj*072sg*0323I1pc1pc1m42sg1m42sg1Ua1jE1KX20O1nw2sg*0o1GZ1GZ2sg1GZ2sg2sg1GZ2sg0Zh1iX2352dD16w10l13n1vi1vi2bI29q*072sg1/r1/r2sg2sg1RZ*0523I*032cj*051Mt1Mt2sg*051jk2sg1q22sg2sg1/v2sg*031YV28v28v1Iq1Iq2sg1m423S2sg2sg1au1CX2hA2Ge2sg2sg1m4*032nC1m41m41GV*032sg*0U26B2sg*08!2sg*022BO2sg27m1/v2sg*0a1R22sg1/F2sg1/F1/F27d*032sg1GB1KX2a62sg2aO*031/v1/v2sg1/v*0622D2aO2aO2sg2sg2aO*0e2sg2aO2aO2sg2aO*032sg1/m2sg2af*032sg*022aO2sg0CW0N415m0Lo0Lo1hq1hq0Lo1hq1oi1cW2sg2sg1Hn1Uk2d50La0La0MM0MM0L/0L/1g21g21441440La0La0Uf0Uf1R2*091/v*0j2sg*031SJ2sg1SJ26Q2sg*052l/2l/2sg*021uR2sg*041Tg1Tg2sg*021/v2sg*0c",
-          "fonts": "-*0J4-4--4--4-*084*0q-*044*04-*0a4*0j0*0b-1*0L-11-*0b1*06-*071*0c-*0A2-2*08-2*02-2*02-2*02-2*0O3*034*0s3*0i453343*0243*0243*024*033*0b4-3*07--453*03453363*024343*0263*0243*04-*0233-3*07443*0b-3*0j6*0336*043*0863--33663363*0363363663363*0263*02663*076*023*046363*046*0b3*0a66336366363*0h633663*0h6*05363663*02663*04633663*03663*0a663*04663363*0466363663*0j663*046*0536*0333633-36336336*0536336-6363*0563*0263*0563*09663*0e63363*036363*036*02363*0a663-3*0e-*093*0k6*023*0863*0d63*0d6"
-        },
-        "bold": {
-          "widths": "!000*0I15Q0000KN0000000Q20000000Yi000!*071r11pZ17l1lW1v/0GG10z1wd1xV0GG1hu1cH1dx1vt1yr0GG0Yi1vR1kW1sN1rK1e31f+1pw1hu1LJ1Fd!*041lj*020Hc1eQ!*0a1nM*0j11a1vH1hu*09!1Gi1Jh1Ma1Hr1Hr1On1k/1ws1E+1Qh1Uu2jY2ly1IT1IT1uo23I2tk2wD1Hr1Hr1Gi1NM1tj1G81Gr1Gr1O41O41Z81Z81IT1ER1DX1i11Gi1Av1IT1iY1Hw1KE1Av1KX20q1yU1yU1n+1ap0001iY1iY000*06!*031fc0RA1yB1b91b91hU1iX1kS000*071wC1yK1LS1Vp1Ku1VS1VS1Gr2mX1UX24H1VS2z8!*0z1e82vj1e82vj1hb*071e81hb1hb2vj1e81hb1hb2vj1e81hb1hb2vj1e81hb1hb2vj*021hb1hb2vj1hb1hb2vj*021hb1hb2vj1hb1hb2vj2vj1hb1hb2vj2vj1hb1hb2vj2vj1hb1hb2vj2vj1hb1hb2vj2vj1hb1hb2vj1hb1hb2vj1hb*072vj1hg*031KJ*0s1hg*032vo*021hg*0b1KJ2782lI2lI1KJ2lI*021KJ23a1MI1ua1KJ0V90CD0k91KJ*021NW2lI*0b1uo1Rc29K*071d91dd2sg2gG2vo*032qG1Qd29K29K2vo29K*022qG29K2qG29K*022vo29K*022qG29K*0419z1R21R229K29K1R229K*071uo1uo29K*0b1d829K*072Ot29K*0a2vo*0329K2vo*0425j25j1gA1Zd26Q1W91W91iu1Fd2vo2vo1Rc1Rc29K1OH2vo2vo1V11V12vo2gh27Z*022vo27Z1hg2vo1QK2vo2vo1d/1iO2vo1xG1yr28F2vo1V11V61VS2vo2vo2fs*072vo*0326Q1sk1sk1pc2vo1pc2vo1Xj1mM1O423W1qF2vo*0o1K61K62vo1K62vo2vo1K62vo10p1m426d2gL19E13s16w1yr1yr2eR2cy*072vo22y22y2vo2vo1V6*0526Q*032fs*051PC1PC2vo*051ms2vo1ta2vo2vo22D2vo*032012bE2bE1Lz1Lz2vo1pc26+2vo2vo1dB1G32kJ2Jm2vo2vo1pc*032qL1pc1pc1K1*032vo*0U29K2vo*08!2vo*022EX2vo2au22D2vo*0a1R22vo22N2vo22N22N2ak*032vo1JK1O42de2vo2dW*0322D22D2vo22D*0625M2dW2dW2vo2vo2dW*0e2vo2dW2dW2vo2dW*032vo22t2vo2do*032vo*022dW2vo0G20Qc18v0Ox0Ox1ky1ky0Ox1ky1rp1g22vo2vo1Ku1Sq2gc0Oi0Oi0PU0PU0P80P81ja1ja17c17c0Oi0Oi0Xn0Xn1R2*0922D*0j2vo*031VS2vo1VS29Y2vo*052p82p82vo*021x+2vo*041Wo1Wo2vo*0222D2vo*0c",
-          "fonts": "-*0J4-4--4--4-*084*0q-*044*04-*0a4*0j0*0b-1*0L-11-*0b1*06-*071*0c-*0A2-2*08-2*02-2*02-2*02-2*0O3*034*0s3*0i453343*0243*0243*024*033*0b4-3*07--453*03453363*024343*0263*0243*04-*0233-3*07443*0b-3*0j6*0336*043*0863--33663363*0363363663363*0263*02663*076*023*046363*046*0b3*0a66336366363*0h633663*0h6*05363663*02663*04633663*03663*0a663*04663363*0466363663*0j663*046*0536*0333633-36336336*0536336-6363*0563*0263*0563*09663*0e63363*036363*036*02363*0a663-3*0e-*093*0k6*023*0863*0d63*0d6"
-        }
-      }
-    },
-    {
-      "name": "Trebuchet MS",
-      "classes": {
-        "regular": {
-          "widths": "!000*0I0XQ0000GZ0000000Hq0000000T5000!*071n+1kI0+m1fr1u50Cy0XL1tz1sb0Cy1fA18218l1tz1tX0Cy0T51pL1iJ1ow1lo1871aN1lW1fA1Iv1Aq!*041d41d41d30AT11a!*0a1ib*0j11a1vH1hu*09!1t01vM1Ck1w91w91F81cW1mV1wV1x+1Hw26G2201x31x31mV1+r28h25j1w91w91rp1LS1kp1vD1yr1yr1yK1yK1KE1J61x31tE1qv1341oB1wi1x31bN1w91Qh1u/1EH1LJ1t01t01iE1630001bN1bN000*06!*031s10PU1su1cW1531fV1bN1d/000*071u51u51yK1H21Hw1Ox1Ox1AY1UX1UX1LJ1Iq2Cq!*0z1KJ2sg*021e8*072sg1e81e82sg2sg1e81e82sg2sg1e81e82sg2sg1e81e82sg*021e81e82sg1e81e82sg*021e81e82sg1e81e82sg2sg1e81e82sg2sg1e81e82sg2sg1e81e82sg2sg1e81e82sg2sg1e81e82sg1e81e82sg1e8*072sg1e8*031KJ*0s1e8*032sg*021e8*0b1KJ23/2iz2iz1KJ2iz*021KJ2011JA1r11KJ0S10zu0h11KJ*021NW2iz*0b1uo1uo26B*070Tp0Tp2sg2dy2sg*032qG1N426B26B2sg26B*022qG26B2qG26B*022sg26B*022qG26B*041dd1uo1sS26B26B1uo26B*071uo1uo26B*0b0Tp26B*072Ll26B*0a2sg*0326B2sg*0422a22a1ds1W523I1T21T21fm1C52sg2sg26B2sg26B1Lz2sg2sg1RU1RU2sg2da24S*022sg24S1e82sg1ND2sg2sg1aS1fG2sg1uy1vi25x2sg1RU1RZ1SJ2sg2sg2cj*072sg*0323I1pc1pc1m42sg1m42sg1Ua1jE1KX20O1nw2sg*0o1GZ1GZ2sg1GZ2sg2sg1GZ2sg0Zh1iX2352dD16w10l13n1vi1vi2bI29q*072sg1/r1/r2sg2sg1RZ*0523I*032cj*051Mt1Mt2sg*051jk2sg1q22sg2sg1/v2sg*031YV28v28v1Iq1Iq2sg1m423S2sg2sg1au1CX2hA2Ge2sg2sg1m4*032nC1m41m41GV*032sg*0U26B2sg*08!2sg*022BO2sg27m1/v2sg*0a1R22sg1/F2sg1/F1/F27d*032sg1GB1KX2a62sg2aO*031/v1/v2sg1/v*0622D2aO2aO2sg2sg2aO*0e2sg2aO2aO2sg2aO*032sg1/m2sg2af*032sg*022aO2sg0CW0N415m0Lo0Lo1hq1hq0Lo1hq1oi1cW2sg2sg1Hn1Rc2d50La0La0MM0MM0L/0L/1g21g21441440La0La0Uf0Uf2XR*022XW2XR*051/v*0j2sg*031SJ2sg1SJ26Q2sg*052l/2l/2sg*021uR2sg*041Tg1Tg2sg*021/v2sg*0c",
-          "fonts": "-*0J4-4--4--4-*084*0q-*044*04-*0a4*0j0*0b-1*0L-11-*0a1*07-*071*0c-*0z42*1a3*034*0s3*0i453343*0243*0243*024*033*0b4-3*07--453*03453363*024343*0263*0243*04-4433-3*07443*0b-3*0j6*0336*043*08633633663363*0363363663363*0263*02663*076*023*046363*046*0b3*0a66336366363*0h633663*0h6*05363663*02663*04633663*03663*0a663*04663363*0466363663*0j663*046*0536*0333633-36336336*053633636363*0563*0263*0563*09663*0e63363*036363*036*02363*0a663*0g5*093*0k6*023*0863*0d63*0d6"
-        },
-        "bold": {
-          "widths": "!000*0I15Q0000KN0000000Q20000000Yi000!*071r11pZ17l1lW1v/0GG10z1wd1xV0GG1hu1cH1dx1vt1yr0GG0Yi1vR1kW1sN1rK1e31f+1pw1hu1LJ1Fd!*041lj*020Hc1eQ!*0a1nM*0j11a1vH1hu*09!1Gi1Jh1Ma1Hr1Hr1On1k/1ws1E+1Qh1Uu2jY2ly1IT1IT1uo23I2tk2wD1Hr1Hr1Gi1NM1tj1G81Gr1Gr1O41O41Z81Z81IT1ER1DX1i11Gi1Av1IT1iY1Hw1KE1Av1KX20q1yU1yU1n+1ap0001iY1iY000*06!*031Hc0RA1yB1b91b91hU1iX1kS000*071wC1yK1LS1Vp1Ku1VS1VS1Gr2mX1UX24H1VS2z8!*0z1KJ2vj*021hb*072vj1hb1hb2vj2vj1hb1hb2vj2vj1hb1hb2vj2vj1hb1hb2vj*021hb1hb2vj1hb1hb2vj*021hb1hb2vj1hb1hb2vj2vj1hb1hb2vj2vj1hb1hb2vj2vj1hb1hb2vj2vj1hb1hb2vj2vj1hb1hb2vj1hb1hb2vj1hb*072vj1hg*031KJ*0s1hg*032vo*021hg*0b1KJ2782lI2lI1KJ2lI*021KJ23a1MI1ua1KJ0V90CD0k91KJ*021NW2lI*0b1uo1uo29K*070Tp0Tp2sg2gG2vo*032qG1Qd29K29K2vo29K*022qG29K2qG29K*022vo29K*022qG29K*041tN1uo1sS29K29K1uo29K*071uo1uo29K*0b0Tp29K*072Ot29K*0a2vo*0329K2vo*0425j25j1gA1Zd26Q1W91W91iu1Fd2vo2vo29K2vo29K1OH2vo2vo1V11V12vo2gh27Z*022vo27Z1hg2vo1QK2vo2vo1d/1iO2vo1xG1yr28F2vo1V11V61VS2vo2vo2fs*072vo*0326Q1sk1sk1pc2vo1pc2vo1Xj1mM1O423W1qF2vo*0o1K61K62vo1K62vo2vo1K62vo10p1m426d2gL19E13s16w1yr1yr2eR2cy*072vo22y22y2vo2vo1V6*0526Q*032fs*051PC1PC2vo*051ms2vo1ta2vo2vo22D2vo*032012bE2bE1Lz1Lz2vo1pc26+2vo2vo1dB1G32kJ2Jm2vo2vo1pc*032qL1pc1pc1K1*032vo*0U29K2vo*08!2vo*022EX2vo2au22D2vo*0a1Ua2vo22N2vo22N22N2ak*032vo1JK1O42de2vo2dW*0322D22D2vo22D*0625M2dW2dW2vo2vo2dW*0e2vo2dW2dW2vo2dW*032vo22t2vo2do*032vo*022dW2vo0G20Qc18v0Ox0Ox1ky1ky0Ox1ky1rp1g22vo2vo1Ku1Uk2gc0Oi0Oi0PU0PU0P80P81ja1ja17c17c0Oi0Oi0Xn0Xn2++*022/32++*0522D*0j2vo*031VS2vo1VS29Y2vo*052p82p82vo*021x+2vo*041Wo1Wo2vo*0222D2vo*0c",
-          "fonts": "-*0J4-4--4--4-*084*0q-*044*04-*0a4*0j0*0b-1*0L-11-*0a1*07-*071*0c-*0z42*1a3*034*0s3*0i453343*0243*0243*024*033*0b4-3*07--453*03453363*024343*0263*0243*04-4433-3*07443*0b-3*0j6*0336*043*08633633663363*0363363663363*0263*02663*076*023*046363*046*0b3*0a66336366363*0h633663*0h6*05363663*02663*04633663*03663*0a663*04663363*0466363663*0j663*046*0536*0333633-36336336*053633636363*0563*0263*0563*09663*0e63363*036363*036*02363*0a663*0g5*093*0k6*023*0863*0d63*0d6"
-        }
-      }
-    },
-    {
-      "name": "Georgia",
-      "classes": {
-        "regular": {
-          "widths": "!000*0I!000!000000!000000!000!*1o0ZU0+c16Z0+c0+v1bC0Nd0Tu12U0/i14L1f51hz11D12r0X31hU1hq1jr0+v0+F0ZK16k0Xn17U16k16k0Z70Z718x18x10J11D0RC0Rs0ZK0ZK10S0Tk0YX14V14M18+1770ZA0V+0+v0TX0000Iy0Iy000*06!*0314O0qf0WW0Rs0LP0RM0JE12r000*0712U0+R0/81oN1fJ1g01ix12K1jL1es0/L19B1/v!*0z1KJ2sg1KJ2sg1e8*071KJ1e81e82sg1KJ1e81e82sg1KJ1e81e82sg1KJ1e81e82sg*021e81e82sg1e81e82sg*021e81e82sg1e81e82sg2sg1e81e82sg2sg1e81e82sg2sg1e81e82sg2sg1e81e82sg2sg1e81e82sg1e81e82sg1e8*072sg1e8*03!*0s1e8*032sg*021e8*0b!23/2iz2iz!2iz*02!2011JA1r1!0S10zu0h1!*032iz*0b!1uo26B*070Tp0Tp!2dy2sg*03!1N426B26B2sg26B*02!26B!26B*022sg26B*02!26B*041nM!!26B26B1uo26B*07!!26B*0b0Tp26B*072Ll26B*0a2sg*0326B2sg*0422a22a1ds1W523I1T21T21fm1C52sg2sg26B2sg26B1Lz2sg2sg1RU1RU2sg2da24S*022sg24S1e82sg1ND2sg2sg1aS1fG2sg1uy1vi25x2sg1RU1RZ1SJ2sg2sg2cj*072sg*0323I1pc1pc1m42sg1m42sg1Ua1jE1KX20O1nw2sg*0o1GZ1GZ2sg1GZ2sg2sg1GZ2sg0Zh1e82352dD16w10l13n1vi1vi2bI29q*072sg1/r1/r2sg2sg1RZ*0523I*032cj*051Mt1Mt2sg*051jk2sg1q22sg2sg1/v2sg*031YV28v28v1Iq1Iq2sg1m423S2sg2sg1au1CX2hA2Ge2sg2sg1m4*032nC1m41m41GV*032sg*0U26B2sg*08!2sg*022BO2sg27m1/v2sg*0a1R22sg1/F2sg1/F1/F27d*032sg1GB1KX2a62sg2aO*031/v1/v2sg1/v*0622D2aO2aO2sg2sg2aO*0e2sg2aO2aO2sg2aO*032sg1/m2sg2af*032sg*022aO2sg0CW0N415m0Lo0Lo1hq1hq0Lo1hq1oi1cW2sg2sg1Hn1Rc2d50La0La0MM0MM0L/0L/1g21g21441440La0La0Uf0Uf2XR*022XW2XR*051/v*0j2sg*031SJ2sg1SJ26Q2sg*052l/2l/2sg*021uR2sg*041Tg1Tg2sg*021/v2sg*0c",
-          "fonts": "-*2g8*0L-88-*0a8*07-*078*0c-*0A9-9*08-9*02-9*02-9*02-9*0O3*03-*0s3*0i-533-3*02-3*02-3*02-*033*0b--3*07-*0253*03-53363*02-3-3*0263*02-3*04-*0233-3*07--3*0b-3*0j6*0336*043*08633633663363*0363363663363*0263*02663*076*023*046363*046*0b3*0a66336366363-3*0f633663*0h6*05363663*02663*04633663*03663*0a663*04663363*0466363663*0j663*046*0536*0333633-36336336*053633636363*0563*0263*0563*09663*0e63363*036363*036*02363*0a663*0g5*093*0k6*023*0863*0d63*0d6"
-        },
-        "bold": {
-          "widths": "!000*0I!000!000000!000000!000!*1o0XS10S16N0/811t1d/0OE0Xn12A0+/19r1in1l915p16a0Yk1ib1nH1kS10d11k0+c15T0XS17U15315p10J10J1db1db13H13/0VR0SA0Yu0XS14i0Uh11a15311D18b1oN0XS0Wt14M0SJ0000Io0Io000*06!*0314O0rd0TD0De0Af0Ju0KV0QP000*070TN0Xn0TX1iH1dR1dx1fo0TD1gt1eB0YE1cK20i!*0z1KJ2vj1KJ2vj1hb*071KJ1hb1hb2vj1KJ1hb1hb2vj1KJ1hb1hb2vj1KJ1hb1hb2vj*021hb1hb2vj1hb1hb2vj*021hb1hb2vj1hb1hb2vj2vj1hb1hb2vj2vj1hb1hb2vj2vj1hb1hb2vj2vj1hb1hb2vj2vj1hb1hb2vj1hb1hb2vj1hb*072vj1hg*03!*0s1hg*032vo*021hg*0b!2782lI2lI!2lI*02!23a1MI1ua!0V90CD0k9!*032lI*0b!1uo29K*070Tp0Tp!2gG2vo*03!1Qd29K29K2vo29K*02!29K!29K*022vo29K*02!29K*041Ma!!29K29K1uo29K*07!!29K*0b0Tp29K*072Ot29K*0a2vo*0329K2vo*0425j25j1gA1Zd26Q1W91W91iu1Fd2vo2vo29K2vo29K1OH2vo2vo1V11V12vo2gh27Z*022vo27Z1hg2vo1QK2vo2vo1d/1iO2vo1xG1yr28F2vo1V11V61VS2vo2vo2fs*072vo*0326Q1sk1sk1pc2vo1pc2vo1Xj1mM1O423W1qF2vo*0o1K61K62vo1K62vo2vo1K62vo10p1e826d2gL19E13s16w1yr1yr2eR2cy*072vo22y22y2vo2vo1V6*0526Q*032fs*051PC1PC2vo*051ms2vo1ta2vo2vo22D2vo*032012bE2bE1Lz1Lz2vo1pc26+2vo2vo1dB1G32kJ2Jm2vo2vo1pc*032qL1pc1pc1K1*032vo*0U29K2vo*08!2vo*022EX2vo2au22D2vo*0a1Ua2vo22N2vo22N22N2ak*032vo1JK1O42de2vo2dW*0322D22D2vo22D*0625M2dW2dW2vo2vo2dW*0e2vo2dW2dW2vo2dW*032vo22t2vo2do*032vo*022dW2vo0G20Qc18v0Ox0Ox1ky1ky0Ox1ky1rp1g22vo2vo1Ku1Uk2gc0Oi0Oi0PU0PU0P80P81ja1ja17c17c0Oi0Oi0Xn0Xn2++*022/32++*0522D*0j2vo*031VS2vo1VS29Y2vo*052p82p82vo*021x+2vo*041Wo1Wo2vo*0222D2vo*0c",
-          "fonts": "-*2ga*0L-aa-*0aa*07-*07a*0c-*0A9-9*08-9*02-9*02-9*02-9*0O3*03-*0s3*0i-533-3*02-3*02-3*02-*033*0b--3*07-*0253*03-53363*02-3-3*0263*02-3*04-*0233-3*07--3*0b-3*0j6*0336*043*08633633663363*0363363663363*0263*02663*076*023*046363*046*0b3*0a66336366363-3*0f633663*0h6*05363663*02663*04633663*03663*0a663*04663363*0466363663*0j663*046*0536*0333633-36336336*053633636363*0563*0263*0563*09663*0e63363*036363*036*02363*0a663*0g5*093*0k6*023*0863*0d63*0d6"
-        }
-      }
-    },
-    {
-      "name": "Verdana",
-      "classes": {
-        "regular": {
-          "widths": "!000*0I0XQ0000GZ0000000Hq0000000T5000!*071n+1kI0+m1fr1u50Cy0XL1tz1sb0Cy1fA18218l1tz1tX0Cy0T51pL1iJ1ow1lo1871aN1lW1fA1Iv1Aq!*041d41d41d30AT11a!*0a1ib*0j11a1vH1hu*09!1t01vM1Ck1w91w91F81cW1mV1wV1x+1Hw26G2201x31x31mV1+r28h25j1w91w91rp1LS1kp1vD1yr1yr1yK1yK1KE1J61x31tE1qv1341oB1wi1x31bN1w91Qh1u/1EH1LJ1t01t01iE1630001bN1bN000*06!*031H70PU1su1cW1531fV1bN1d/000*071u51u51yK1H21Hw1Ox1Ox1AY1UX1UX1LJ1Iq2Cq!*0z1KJ2sg1KJ2sg1e8*071KJ1e81e82sg1KJ1e81e82sg1KJ1e81e82sg1KJ1e81e82sg*021e81e82sg1e81e82sg*021e81e82sg1e81e82sg2sg1e81e82sg2sg1e81e82sg2sg1e81e82sg2sg1e81e82sg2sg1e81e82sg1e81e82sg1e8*072sg1e8*031KJ*0s1e8*032sg*021e8*0b1KJ23/2iz2iz1KJ2iz*021KJ2011JA1r11KJ0S10zu0h11KJ*021NW2iz*0b1uo1uo26B*070Tp0Tp2sg2dy2sg*032qG1N426B26B2sg26B*022qG26B2qG26B*022sg26B*022qG26B*041/U1uo1sS26B26B1uo26B*071uo1uo26B*0b0Tp26B*072Ll26B*0a2sg*0326B2sg*0422a22a1ds1W523I1T21T21fm1C52sg2sg26B2sg26B1Lz2sg2sg1RU1RU2sg2da24S*022sg24S1e82sg1ND2sg2sg1aS1fG2sg1uy1vi25x2sg1RU1RZ1SJ2sg2sg2cj*072sg*0323I1pc1pc1m42sg1m42sg1Ua1jE1KX20O1nw2sg*0o1GZ1GZ2sg1GZ2sg2sg1GZ2sg0Zh1e82352dD16w10l13n1vi1vi2bI29q*072sg1/r1/r2sg2sg1RZ*0523I*032cj*051Mt1Mt2sg*051jk2sg1q22sg2sg1/v2sg*031YV28v28v1Iq1Iq2sg1m423S2sg2sg1au1CX2hA2Ge2sg2sg1m4*032nC1m41m41GV*032sg*0U26B2sg*08!2sg*022BO2sg27m1/v2sg*0a1R22sg1/F2sg1/F1/F27d*032sg1GB1KX2a62sg2aO*031/v1/v2sg1/v*0622D2aO2aO2sg2sg2aO*0e2sg2aO2aO2sg2aO*032sg1/m2sg2af*032sg*022aO2sg0CW0N415m0Lo0Lo1hq1hq0Lo1hq1oi1cW2sg2sg1Hn1Rc2d50La0La0MM0MM0L/0L/1g21g21441440La0La0Uf0Uf2XR*022XW2XR*051/v*0j2sg*031SJ2sg1SJ26Q2sg*052l/2l/2sg*021uR2sg*041Tg1Tg2sg*021/v2sg*0c",
-          "fonts": "-*0J4-4--4--4-*084*0q-*044*04-*0a4*0j0*0b-1*0L-11-*0b1*06-*071*0c-*0A2-2*08-2*02-2*02-2*02-2*0O3*034*0s3*0i453343*0243*0243*024*033*0b4-3*07--453*03453363*024343*0263*0243*04-4433-3*07443*0b-3*0j6*0336*043*08633633663363*0363363663363*0263*02663*076*023*046363*046*0b3*0a66336366363-3*0f633663*0h6*05363663*02663*04633663*03663*0a663*04663363*0466363663*0j663*046*0536*0333633-36336336*053633636363*0563*0263*0563*09663*0e63363*036363*036*02363*0a663*0g5*093*0k6*023*0863*0d63*0d6"
-        },
-        "bold": {
-          "widths": "!000*0I15Q0000KN0000000Q20000000Yi000!*071r11pZ17l1lW1v/0GG10z1wd1xV0GG1hu1cH1dx1vt1yr0GG0Yi1vR1kW1sN1rK1e31f+1pw1hu1LJ1Fd!*041lj*020Hc1eQ!*0a1nM*0j11a1vH1hu*09!1Gi1Jh1Ma1Hr1Hr1On1k/1ws1E+1Qh1Uu2jY2ly1IT1IT1uo23I2tk2wD1Hr1Hr1Gi1NM1tj1G81Gr1Gr1O41O41Z81Z81IT1ER1DX1i11Gi1Av1IT1iY1Hw1KE1Av1KX20q1yU1yU1n+1ap0001iY1iY000*06!*031T20RA1yB1b91b91hU1iX1kS000*071wC1yK1LS1Vp1Ku1VS1VS1Gr2mX1UX24H1VS2z8!*0z1KJ2vj1KJ2vj1hb*071KJ1hb1hb2vj1KJ1hb1hb2vj1KJ1hb1hb2vj1KJ1hb1hb2vj*021hb1hb2vj1hb1hb2vj*021hb1hb2vj1hb1hb2vj2vj1hb1hb2vj2vj1hb1hb2vj2vj1hb1hb2vj2vj1hb1hb2vj2vj1hb1hb2vj1hb1hb2vj1hb*072vj1hg*031KJ*0s1hg*032vo*021hg*0b1KJ2782lI2lI1KJ2lI*021KJ23a1MI1ua1KJ0V90CD0k91KJ*021NW2lI*0b1uo1uo29K*070Tp0Tp2sg2gG2vo*032qG1Qc29K29K2vo29K*022qG29K2qG29K*022vo29K*022qG29K*0427w1uo1sS29K29K1uo29K*071uo1uo29K*0b0Tp29K*072Ot29K*0a2vo*0329K2vo*0425j25j1gA1Zd26Q1W91W91iu1Fd2vo2vo29K2vo29K1OH2vo2vo1V11V12vo2gh27Z*022vo27Z1hg2vo1QK2vo2vo1d/1iO2vo1xG1yr28F2vo1V11V61VS2vo2vo2fs*072vo*0326Q1sk1sk1pc2vo1pc2vo1Xj1mM1O423W1qF2vo*0o1K61K62vo1K62vo2vo1K62vo10p1e826d2gL19E13s16w1yr1yr2eR2cy*072vo22y22y2vo2vo1V6*0526Q*032fs*051PC1PC2vo*051ms2vo1ta2vo2vo22D2vo*032012bE2bE1Lz1Lz2vo1pc26+2vo2vo1dB1G32kJ2Jm2vo2vo1pc*032qL1pc1pc1K1*032vo*0U29K2vo*08!2vo*022EX2vo2au22D2vo*0a1Ua2vo22N2vo22N22N2ak*032vo1JK1O42de2vo2dW*0322D22D2vo22D*0625M2dW2dW2vo2vo2dW*0e2vo2dW2dW2vo2dW*032vo22t2vo2do*032vo*022dW2vo0G20Qc18v0Ox0Ox1ky1ky0Ox1ky1rp1g22vo2vo1Ku1Uk2gc0Oi0Oi0PU0PU0P80P81ja1ja17c17c0Oi0Oi0Xn0Xn2++*022/32++*0522D*0j2vo*031VS2vo1VS29Y2vo*052p82p82vo*021x+2vo*041Wo1Wo2vo*0222D2vo*0c",
-          "fonts": "-*0J4-4--4--4-*084*0q-*044*04-*0a4*0j0*0b-1*0L-11-*0b1*06-*071*0c-*0A2-2*08-2*02-2*02-2*02-2*0O3*034*0s3*0i453343*0243*0243*024*033*0b4-3*07--453*03453363*024343*0263*0243*04-4433-3*07443*0b-3*0j6*0336*043*08633633663363*0363363663363*0263*02663*076*023*046363*046*0b3*0a66336366363-3*0f633663*0h6*05363663*02663*04633663*03663*0a663*04663363*0466363663*0j663*046*0536*0333633-36336336*053633636363*0563*0263*0563*09663*0e63363*036363*036*02363*0a663*0g5*093*0k6*023*0863*0d63*0d6"
-        }
-      }
-    },
-    {
-      "name": "Tahoma",
-      "classes": {
-        "regular": {
-          "widths": "!000*0I0XQ0000zl0000000Tf0000000+F000!*071F81zZ19z1tS1GZ0GQ0MI1GZ1Jh0GQ1x3*021GZ1GZ0Uy0+F1O91Bl1Du1BT1ap1sp1FR1oZ1/r1KO!*041lD*020w+0+K!*0a1pl*0j11a1vH1hu*09!1t01vM1Ck1w91w91F81cW1mV1wV1x+1Hw26G2201x31x31mV1+r28h25j1w91w91rp1LS1kp1vD1yr1yr1yK1yK1KE1J61x31tE1qv1341oB1wi1x31bN1w91Qh1u/1EH1LJ1t01t01iE1630001bN1bN000*06!*031s10PU1su1cW1531fV1bN1d/000*071u51u51yK1H21Hw1Ox1Ox1AY1UX1UX1LJ1Iq2Cq!*0z1KJ2sg1KJ2sg1e8*071KJ1e81e82sg1KJ1e81e82sg1KJ1e81e82sg1KJ1e81e82sg1KJ2sg1e81e82sg1e81e82sg1KJ2sg1e81e82sg1e81e82sg1KJ1e81e82sg2sg1e81e82sg1KJ1e81e82sg2sg1e81e82sg1KJ1e81e82sg1e81e82sg1e8*072sg1e8*031KJ*0s1e8*032sg*021e8*0b1KJ23/2iz2iz1KJ2iz*021KJ2011JA1r11KJ0S10zu0h11KJ*021NW2iz*0b1uo1uo26B*070Tp0Tp2sg2dy2sg*032qG1N426B26B2sg26B*022qG26B2qG26B*022sg26B*022qG26B*041NI1uo1sS26B26B1uo26B*071uo1uo26B*0b0Tp26B*072Ll26B*0a2sg*0326B2sg*0422a22a1ds1W523I1T21T21fm1C52sg2sg26B2sg26B1Lz2sg2sg1RU1RU2sg2da24S*022sg24S1e82sg1ND2sg2sg1aS1fG2sg1uy1vi25x2sg1RU1RZ1SJ2sg2sg2cj*072sg2sg2vy2Ar2fd1pc1pc1m41Rc1m41Rc1Ua1jE1KX20O1nw2sg*0n1j11NI1GZ1Cz1GZ1sO1fL1GZ2sg0Zh1e81Rc2dD16w10l1mV1vi1vi2bI29q*072sg1/r1/r2sg2sg1RZ*0523I*032cj*051Mt1Mt2sg*051jk2sg1q22sg2sg1/v2sg*031YV28v28v1Iq1Iq2sg1m423S2sg2sg1au1CX2hA2Ge2sg2sg1m4*032nC1m41m41GV*032sg*0U26B2sg*08!2sg*022BO2sg27m1/v2sg*0a1R22sg1/F2sg1/F1/F27d*032sg1GB1KX2a62sg2aO*031/v1/v2sg1/v*0622D2aO2aO2sg2sg2aO*0e2sg2aO2aO2sg2aO*032sg1/m2sg2af*032sg*022aO2sg0CW0N415m0Lo0Lo1hq1hq0Lo1hq1oi1cW2sg2sg1Hn1Rc2d50La0La0MM0MM0L/0L/1g21g21441440La0La0Uf0Uf2XR*022XW2XR*051/v*0j2sg*031SJ2sg1SJ26Q2sg*052l/2l/2sg*021uR2sg*041Tg1Tg2sg*021/v2sg*0c",
-          "fonts": "-*230*0b-*202-2*08-2*02-2*02-2*02-2*02-2*06-2*06-2*06-2*06-2*0e3*03-*0s3*0i-533-3*02-3*02-3*02-*033*0b--3*07-*0253*03-53363*02-3-3*0263*02-3*04-*0233-3*07--3*0b-3*0j6*0336*043*08633633663363*0363363663363*0263*02663*0766-*023*02-3-3*046*0b3*0a6--3-3--363--3*02-3*0a633663*0h6*05363663*02663*04633663*03663*0a663*04663363*0466363663*0j663*046*0536*0333633-36336336*053633636363*0563*0263*0563*09663*0e63363*036363*036*02363*0a663*0g5*093*0k6*023*0863*0d63*0d6"
-        },
-        "bold": {
-          "widths": "!000*0I13C0000LD0000000UN0000001bC000!*071Tl1J61kD1C/1Tl0U00Wx1Tl1UI0RJ1FH1F31BY1Tl1Tl1201bC1Y81NR1IT1GL1oG1Eo1LX1Bf25x1Z8!*041M01Ku1IY0H21ct!*0a1vD*021zr*061vD*021zr*0611a1vH1hu*09!1Gi1Jh1Ma1Hr1Hr1On1k/1ws1E+1Qh1Uu2jY2ly1IT1IT1uo23I2tk2wD1Hr1Hr1Gi1NM1tj1G81Gr1Gr1O41O41Z81Z81IT1ER1DX1i11Gi1Av1IT1iY1Hw1KE1Av1KX20q1yU1yU1n+1ap0001iY1iY000*06!*031Hc0RA1yB1b91b91hU1iX1kS000*071wC1yK1LS1Vp1Ku1VS1VS1Gr2mX1UX24H1VS2z8!*0z1KJ2vj1KJ2vj1hb*071KJ1hb1hb2vj1KJ1hb1hb2vj1KJ1hb1hb2vj1KJ1hb1hb2vj1KJ2vj1hb1hb2vj1hb1hb2vj1KJ2vj1hb1hb2vj1hb1hb2vj1KJ1hb1hb2vj2vj1hb1hb2vj1KJ1hb1hb2vj2vj1hb1hb2vj1KJ1hb1hb2vj1hb1hb2vj1hb*072vj1hg*031KJ*0s1hg*032vo*021hg*0b1KJ2782lI2lI1KJ2lI*021KJ23a1MI1ua1KJ0V90CD0k91KJ*021NW2lI*0b1uo1uo29K*070Tp0Tp2sg2gG2vo*032qG1Qd29K29K2vo29K*022qG29K2qG29K*022vo29K*022qG29K*041/U1uo1sS29K29K1uo29K*071uo1uo29K*0b0Tp29K*072Ot29K*0a2vo*0329K2vo*0425j25j1gA1Zd26Q1W91W91iu1Fd2vo2vo29K2vo29K1OH2vo2vo1V11V12vo2gh27Z*022vo27Z1hg2vo1QK2vo2vo1d/1iO2vo1xG1yr28F2vo1V11V61VS2vo2vo2fs*072vo2vo2vy2Ar2fd1sk1sk1pc1Rc1pc1Rc1Xj1mM1O423W1qF2vo*0n1j11/U1K61Cz1K61sO1fL1K62vo10p1e81Rc2gL19E13s1mV1yr1yr2eR2cy*072vo22y22y2vo2vo1V6*0526Q*032fs*051PC1PC2vo*051ms2vo1ta2vo2vo22D2vo*032012bE2bE1Lz1Lz2vo1pc26+2vo2vo1dB1G32kJ2Jm2vo2vo1pc*032qL1pc1pc1K1*032vo*0U29K2vo*08!2vo*022EX2vo2au22D2vo*0a1Ua2vo22N2vo22N22N2ak*032vo1JK1O42de2vo2dW*0322D22D2vo22D*0625M2dW2dW2vo2vo2dW*0e2vo2dW2dW2vo2dW*032vo22t2vo2do*032vo*022dW2vo0G20Qc18v0Ox0Ox1ky1ky0Ox1ky1rp1g22vo2vo1Ku1Uk2gc0Oi0Oi0PU0PU0P80P81ja1ja17c17c0Oi0Oi0Xn0Xn2++*022/32++*0522D*0j2vo*031VS2vo1VS29Y2vo*052p82p82vo*021x+2vo*041Wo1Wo2vo*0222D2vo*0c",
-          "fonts": "-*230*0b-*202-2*08-2*02-2*02-2*02-2*02-2*06-2*06-2*06-2*06-2*0e3*03-*0s3*0i-533-3*02-3*02-3*02-*033*0b--3*07-*0253*03-53363*02-3-3*0263*02-3*04-*0233-3*07--3*0b-3*0j6*0336*043*08633633663363*0363363663363*0263*02663*0766-*023*02-3-3*046*0b3*0a6--3-3--363--3*02-3*0a633663*0h6*05363663*02663*04633663*03663*0a663*04663363*0466363663*0j663*046*0536*0333633-36336336*053633636363*0563*0263*0563*09663*0e63363*036363*036*02363*0a663*0g5*093*0k6*023*0863*0d63*0d6"
-        }
-      }
-    },
-    {
-      "name": "Century Gothic",
-      "classes": {
-        "regular": {
-          "widths": "!000*0I0XQ0000GZ0000000Hq0000000T5000!*071n+1kI0+m1fr1u50Cy0XL1tz1sb0Cy1fA18218l1tz1tX0Cy0T51pL1iJ1ow1lo1871aN1lW1fA1Iv1Aq!*041d41d41d30AT11a!*0a1ib*0j11a1vH1hu*09!1t01vM1Ck1w91w91F81cW1mV1wV1x+1Hw26G2201x31x31mV1+r28h25j1w91w91rp1LS1kp1vD1yr1yr1yK1yK1KE1J61x31tE1qv1341oB1wi1x31bN1w91Qh1u/1EH1LJ1t01t01iE1630001bN1bN000*06!*031s10PU1su1cW1531fV1bN1d/000*071u51u51yK1H21Hw1Ox1Ox1AY1UX1UX1LJ1Iq2Cq!*0z1Lp2sg1Lp2sg1e8*071Lp1e81e82sg1Lp1e81e82sg1Lp1e81e82sg1Lp1e81e82sg1Lp2sg1e81e82sg1e81e82sg1Lp2sg1e81e82sg1e81e82sg1Lp1e81e82sg2sg1e81e82sg1Lp1e81e82sg2sg1e81e82sg1Lp1e81e82sg1e81e82sg1e8*072sg1e8*031Lp*0s1e8*032sg*021e8*0b1Lp23/2iz2iz1Lp2iz*021Lp2011JA1r11Lp0S10zu0h11Lp*021O42iz*0b1uo1uo26B*070Tp0Tp2sg2dy2sg*032qG1N426B26B2sg26B*022qG26B2qG26B*022sg26B*022qG26B*041dd1tN1sS26B26B1uo26B*071tN1tN26B*0b0Tp26B*072Ll26B*0a2sg*0326B2sg*0422a22a1ds1W523I1T21T21fm1C52sg2sg26B2sg26B1Lz2sg2sg1RU1RU2sg2da24S*022sg24S1e82sg1ND2sg2sg1aS1fG2sg1uy1vi25x2sg1RU1RZ1SJ2sg2sg2cj*072sg2sg2vy2Ar2fi1pc1pc1m41mj1m41Ee1Ua1jE1KX20O1nw2sg*0n1jk1GZ1GZ1Dj1GZ1sk1fc1GZ2sg0Zh1Uu2sg2dD16w10l13n1vi1vi2bI29q*072sg1/r1/r2sg2sg1RZ*0523I*032cj*051Mt1Mt2sg*051jk2sg1q22sg2sg1/v2sg*031YV28v28v1Iq1Iq2sg1m423S2sg2sg1au1CX2hA2Ge2sg2sg1m4*032nC1m41m41GV*032sg*0U26B2sg*08!2sg*022BO2sg27m1/v2sg*0a1R22sg1/F2sg1/F1/F27d*032sg1GB1KX2a62sg2aO*031/v1/v2sg1/v*0622D2aO2aO2sg2sg2aO*0e2sg2aO2aO2sg2aO*032sg1/m2sg2af*032sg*022aO2sg0CW0N415m0Lo0Lo1hq1hq0Lo1hq1oi1cW2sg2sg1Hn1Rc2d50La0La0MM0MM0L/0L/1g21g21441440La0La0Uf0Uf2XR*022XW2XR*051/v*0j2sg*031SJ2sg1SJ26Q2sg*052l/2l/2sg*021uR2sg*041Tg1Tg2sg*021/v2sg*0c",
-          "fonts": "-*0J4-4--4--4-*084*0q-*044*04-*0a4*0j0*0b-1*0L-11-*0a1*07-*071*0c-*0A2-2*08-2*02-2*02-2*02-2*02-2*06-2*06-2*06-2*06-2*0e3*03-*0s3*0i-533-3*02-3*02-3*02-*033*0b--3*07-*0253*03-53363*02-3-3*0263*02-3*04--433-3*07--3*0b-3*0j6*0336*043*08633633663363*0363363663363*0263*02663*0766-*023*02-3-3*046*0b3*0a6-33-3--363--3*0e633663*0h6*05363663*02663*04633663*03663*0a663*04663363*0466363663*0j663*046*0536*0333633-36336336*053633636363*0563*0263*0563*09663*0e63363*036363*036*02363*0a663*0g5*093*0k6*023*0863*0d63*0d6"
-        },
-        "bold": {
-          "widths": "!000*0I15Q0000KN0000000Q20000000Yi000!*071r11pZ17l1lW1v/0GG10z1wd1xV0GG1hu1cH1dx1vt1yr0GG0Yi1vR1kW1sN1rK1e31f+1pw1hu1LJ1Fd!*041lj*020Hc1eQ!*0a1nM*0j11a1vH1hu*09!1Gi1Jh1Ma1Hr1Hr1On1k/1ws1E+1Qh1Uu2jY2ly1IT1IT1uo23I2tk2wD1Hr1Hr1Gi1NM1tj1G81Gr1Gr1O41O41Z81Z81IT1ER1DX1i11Gi1Av1IT1iY1Hw1KE1Av1KX20q1yU1yU1n+1ap0001iY1iY000*06!*031Hc0RA1yB1b91b91hU1iX1kS000*071wC1yK1LS1Vp1Ku1VS1VS1Gr2mX1UX24H1VS2z8!*0z1Lp2vj1wV2vj1hb*071Lp1hb1hb2vj1Lp1hb1hb2vj1Lp1hb1hb2vj1Lp1hb1hb2vj1Lp2vj1hb1hb2vj1hb1hb2vj1Lp2vj1hb1hb2vj1hb1hb2vj1Lp1hb1hb2vj2vj1hb1hb2vj1Lp1hb1hb2vj2vj1hb1hb2vj1Lp1hb1hb2vj1hb1hb2vj1hb*072vj1hg*031Lp*0s1hg*032vo*021hg*0b1Lp2782lI2lI1Lp2lI*021Lp23a1MI1ua1Lp0V90CD0k91Lp*021O42lI*0b1uo1uo29K*070Tp0Tp2sg2gG2vo*032qG1Qd29K29K2vo29K*022qG29K2qG29K*022vo29K*022qG29K*041dd1tN1sS29K29K1uo29K*071tN1tN29K*0b0Tp29K*072Ot29K*0a2vo*0329K2vo*0425j25j1gA1Zd26Q1W91W91iu1Fd2vo2vo29K2vo29K1OH2vo2vo1V11V12vo2gh27Z*022vo27Z1hg2vo1QK2vo2vo1d/1iO2vo1xG1yr28F2vo1V11V61VS2vo2vo2fs*072vo2vo2vy2Ar2fi1sk1sk1pc1mj1pc1Ee1Xj1mM1O423W1qF2vo*0n1jk1K61K61Dj1K61sk1fc1K62vo10p1Uu2sg2gL19E13s16w1yr1yr2eR2cy*072vo22y22y2vo2vo1V6*0526Q*032fs*051PC1PC2vo*051ms2vo1ta2vo2vo22D2vo*032012bE2bE1Lz1Lz2vo1pc26+2vo2vo1dB1G32kJ2Jm2vo2vo1pc*032qL1pc1pc1K1*032vo*0U29K2vo*08!2vo*022EX2vo2au22D2vo*0a1Ua2vo22N2vo22N22N2ak*032vo1JK1O42de2vo2dW*0322D22D2vo22D*0625M2dW2dW2vo2vo2dW*0e2vo2dW2dW2vo2dW*032vo22t2vo2do*032vo*022dW2vo0G20Qc18v0Ox0Ox1ky1ky0Ox1ky1rp1g22vo2vo1Ku1Uk2gc0Oi0Oi0PU0PU0P80P81ja1ja17c17c0Oi0Oi0Xn0Xn2++*022/32++*0522D*0j2vo*031VS2vo1VS29Y2vo*052p82p82vo*021x+2vo*041Wo1Wo2vo*0222D2vo*0c",
-          "fonts": "-*0J4-4--4--4-*084*0q-*044*04-*0a4*0j0*0b-1*0L-11-*0a1*07-*071*0c-*0A2-2*08-2*02-2*02-2*02-2*02-2*06-2*06-2*06-2*06-2*0e3*03-*0s3*0i-533-3*02-3*02-3*02-*033*0b--3*07-*0253*03-53363*02-3-3*0263*02-3*04--433-3*07--3*0b-3*0j6*0336*043*08633633663363*0363363663363*0263*02663*0766-*023*02-3-3*046*0b3*0a6-33-3--363--3*0e633663*0h6*05363663*02663*04633663*03663*0a663*04663363*0466363663*0j663*046*0536*0333633-36336336*053633636363*0563*0263*0563*09663*0e63363*036363*036*02363*0a663*0g5*093*0k6*023*0863*0d63*0d6"
-        }
-      }
-    },
-    {
-      "name": "Consolas",
-      "classes": {
-        "regular": {
-          "widths": "!000*0I1tN0001tN0000001tN0000001tN000!*071tN*0q!*041tN*04!*0a1tN*0j11a1vH1hu*09!1t01vM1Ck1w91w91F81cW1mV1wV1x+1Hw26G2201x31x31mV1+r28g25j1w91w91rp1LS1kp1vD1yr1yr1yK1yK1KE1J61x31tE1qv1341oB1wi1x31bN1w91Qh1u/1EH1LJ1t01t01iE1630001bN1bN000*06!*031lW0PU1su1cW1531fV1bN1d/000*071u51u51yK1H21Hw1Ox1Ox1AY1UX1UX1LJ1Iq2Cq!*0z1lW2sg1lW2sg1e8*071lW1e81e82sg1lW1e81e82sg1lW1e81e82sg1lW1e81e82sg1lW2sg1e81e82sg1e81e82sg1lW2sg1e81e82sg1e81e82sg1lW1e81e82sg2sg1e81e82sg1lW1e81e82sg2sg1e81e82sg1lW1e81e82sg1e81e82sg1e8*072sg1e8*031lW*0s1e8*032sg*021e8*0b1lW23/2iz2iz1lW2iz*021lW2011JA1r11lW0S10zu0h11lW*032iz*0b1lW1lW26B*071lW*022dy2sg*031lW1N41lW26B2sg26B1lW26B1lW26B1lW26B1lW26B2sg26B1lW26B1lW26B*041lW*0226B26B1lW26B*071lW1lW26B*0b1lW26B*072Ll26B*0a2sg*0326B2sg*0422a22a1ds1W523I1T21T21fm1C52sg2sg26B2sg26B1Lz2sg2sg1RU1RU2sg2da24S*022sg24S1e82sg1ND2sg2sg1aS1fG2sg1uy1vi25x2sg1RU1RZ1SJ2sg2sg2cj*072sg2sg1lW*021pc1pc1m41lW1m41lW1Ua1jE1KX20O1nw2sg*0n1lW1GZ1GZ1lW1GZ1lW1lW1GZ2sg0Zh1lW1lW2dD16w10l13n1vi1vi2bI29q*072sg1/r1/r2sg2sg1RZ*0523I*032cj*051Mt1Mt2sg*051jk2sg1q22sg2sg1/v2sg*031YV28v28v1Iq1Iq2sg1m423S2sg2sg1au1CX2hA2Ge2sg2sg1m4*032nC1m41m41GV*032sg*0U26B2sg*08!2sg*022BO2sg27m1/v2sg*0a1R22sg1/F2sg1/F1/F27d*032sg1GB1KX2a62sg2aO*031/v1/v2sg1/v*0622D2aO2aO2sg2sg2aO1lW2aO*0c2sg2aO2aO2sg2aO*032sg1/m2sg2af*032sg*022aO2sg0CW0N415m0Lo0Lo1hq1hq0Lo1hq1oi1cW2sg2sg1Hn1Rc2d50La0La0MM0MM0L/0L/1g21g21441440La0La0Uf0Uf1lW*091/v*0j2sg*031SJ2sg1SJ26Q2sg*052l/2l/2sg*021uR2sg*041Tg1Tg2sg*021/v2sg*0c",
-          "fonts": "-*0Jb-b--b--b-*08b*0q-*04b*04-*0ab*0j0*0b-1*0L-11-*0b1*06-*071*0c-*0A9-9*08-9*02-9*02-9*02-9*02-9*06-9*06-9*06-9*06-9*0e3*03-*0s3*0i-533-3*02-3*02-3*02-*033*0b--3*07-*0253*03-5-363-3-3-3-363-3-3*04-*0233-3*07--3*0b-3*0j6*0336*043*08633633663363*0363363663363*0263*02663*0766-*023*02-3-3*046*0b3*0a6-33-3--363--3*0e633663*0h6*05363663*02663*04633663*03663*0a663*04663363*0466363663*0j663*046*0536*0333633-36336336*053633636363*0563*0263*0563*09663-3*0c63363*036363*036*02363*0a663*0g-*093*0k6*023*0863*0d63*0d6"
-        },
-        "bold": {
-          "widths": "!000*0I1tN0001tN0000001tN0000001tN000!*071tN*0q!*041tN*04!*0a1tN*0j11a1vH1hu*09!1Gi1Jh1Ma1Hr1Hr1On1k/1ws1E+1Qh1Uu2jY2ly1IT1IT1uo23I2tk2wD1Hr1Hr1Gi1NM1tj1G81Gr1Gr1O41O41Z81Z81IT1ER1DX1i11Gi1Av1IT1iX1Hw1KE1Av1KX20q1yU1yU1n+1ap0001iY1iY000*06!*031lW0RA1yB1b91b91hU1iX1kS000*071wC1yK1LS1Vp1Ku1VS1VS1Gr2mX1UX24H1VS2z8!*0z1lW2vj1lW2vj1hb*071lW1hb1hb2vj1lW1hb1hb2vj1lW1hb1hb2vj1lW1hb1hb2vj1lW2vj1hb1hb2vj1hb1hb2vj1lW2vj1hb1hb2vj1hb1hb2vj1lW1hb1hb2vj2vj1hb1hb2vj1lW1hb1hb2vj2vj1hb1hb2vj1lW1hb1hb2vj1hb1hb2vj1hb*072vj1hg*031lW*0s1hg*032vo*021hg*0b1lW2782lI2lI1lW2lI*021lW23a1MI1ua1lW0V90CD0k91lW*032lI*0b1lW1lW29K*071lW*022gG2vo*031lW1Qd1lW29K2vo29K1lW29K1lW29K1lW29K1lW29K2vo29K1lW29K1lW29K*041lW*0229K29K1lW29K*071lW1lW29K*0b1lW29K*072Ot29K*0a2vo*0329K2vo*0425j25j1gA1Zd26Q1W91W91iu1Fd2vo2vo29K2vo29K1OH2vo2vo1V11V12vo2gh27Z*022vo27Z1hg2vo1QK2vo2vo1d/1iO2vo1xG1yr28F2vo1V11V61VS2vo2vo2fs*072vo2vo1lW*021sk1sk1pc1lW1pc1lW1Xj1mM1O423W1qF2vo*0n1lW1K61K61lW1K61lW1lW1K62vo10p1lW1lW2gL19E13s16w1yr1yr2eR2cy*072vo22y22y2vo2vo1V6*0526Q*032fs*051PC1PC2vo*051ms2vo1ta2vo2vo22D2vo*032012bE2bE1Lz1Lz2vo1pc26+2vo2vo1dB1G32kJ2Jm2vo2vo1pc*032qL1pc1pc1K1*032vo*0U29K2vo*08!2vo*022EX2vo2au22D2vo*0a1Ua2vo22N2vo22N22N2ak*032vo1JK1O42de2vo2dW*0322D22D2vo22D*0625M2dW2dW2vo2vo2dW1lW2dW*0c2vo2dW2dW2vo2dW*032vo22t2vo2do*032vo*022dW2vo0G20Qc18v0Ox0Ox1ky1ky0Ox1ky1rp1g22vo2vo1Ku1Uk2gc0Oi0Oi0PU0PU0P80P81ja1ja17c17c0Oi0Oi0Xn0Xn1lW*0922D*0j2vo*031VS2vo1VS29Y2vo*052p82p82vo*021x+2vo*041Wo1Wo2vo*0222D2vo*0c",
-          "fonts": "-*0Jb-b--b--b-*08b*0q-*04b*04-*0ab*0j0*0b-1*0L-11-*0b1*06-*071*0c-*0A9-9*08-9*02-9*02-9*02-9*02-9*06-9*06-9*06-9*06-9*0e3*03-*0s3*0i-533-3*02-3*02-3*02-*033*0b--3*07-*0253*03-5-363-3-3-3-363-3-3*04-*0233-3*07--3*0b-3*0j6*0336*043*08633633663363*0363363663363*0263*02663*0766-*023*02-3-3*046*0b3*0a6-33-3--363--3*0e633663*0h6*05363663*02663*04633663*03663*0a663*04663363*0466363663*0j663*046*0536*0333633-36336336*053633636363*0563*0263*0563*09663-3*0c63363*036363*036*02363*0a663*0g-*093*0k6*023*0863*0d63*0d6"
-        }
-      }
-    },
-    {
-      "name": "Candara",
-      "classes": {
-        "regular": {
-          "widths": "!000*0I0XQ0000GZ0000000Hq0000000T5000!*071n+1kI0+m1fr1u50Cy0XL1tz1sb0Cy1fA18218l1tz1tX0Cy0T51pL1iJ1ow1lo1871aN1lW1fA1Iv1Aq!*041d41d41d30AT11a!*0a1ib*0j11a1vH1hu*09!1t01vM1Ck1w91w91F81cW1mV1wV1x+1Hw26G2201x31x31mV1+r28h25j1w91w91rp1LS1kp1vD1yr1yr1yK1yK1KE1J61x31tE1qv1341oB1wi1x31bN1w91Qh1u/1EH1LJ1t01t01iE1630001bN1bN000*06!*031s10PU1su1cW1531fV1bN1d/000*071u51u51yK1H21Hw1Ox1Ox1AY1UX1UX1LJ1Iq2Cq!*0z1KJ2sg*021e8*072sg1e81e82sg2sg1e81e82sg2sg1e81e82sg2sg1e81e82sg*021e81e82sg1e81e82sg*021e81e82sg1e81e82sg2sg1e81e82sg2sg1e81e82sg2sg1e81e82sg2sg1e81e82sg2sg1e81e82sg1e81e82sg1e8*072sg1e8*031KJ*0s1e8*032sg*021e8*0b1KJ23/2iz2iz1KJ2iz*021KJ2011JA1r11KJ0S10zu0h11KJ*021NW2iz*0b1uo1uo26B*072sg*022dy2sg*032qG1N426B26B2sg26B*022qG26B2qG26B*022sg26B*022qG26B*041eQ1lW1sS26B26B1uo26B*071uo1uo26B*0b0Tp26B*072Ll26B*0a2sg*0326B2sg*0422a22a1ds1W523I1T21T21fm1C52sg2sg26B2sg26B1Lz2sg2sg1RU1RU2sg2da24S*022sg24S1e82sg1ND2sg2sg1aS1fG2sg1uy1vi25x2sg1RU1RZ1SJ2sg2sg2cj*072sg*0323I1pc1pc1m42sg1m42sg1Ua1jE1KX20O1nw2sg*0o1GZ1GZ2sg1GZ2sg2sg1GZ2sg0Zh1iX2352dD16w10l13n1vi1vi2bI29q*072sg1/r1/r2sg2sg1RZ*0523I*032cj*051Mt1Mt2sg*051jk2sg1q22sg2sg1/v2sg*031YV28v28v1Iq1Iq2sg1m423S2sg2sg1au1CX2hA2Ge2sg2sg1m4*032nC1m41m41GV*032sg*0U26B2sg*08!2sg*022BO2sg27m1/v2sg*0a1R22sg1/F2sg1/F1/F27d*032sg1GB1KX2a62sg2aO*031/v1/v2sg1/v*0622D2aO2aO2sg2sg2aO*0e2sg2aO2aO2sg2aO*032sg1/m2sg2af*032sg*022aO2sg0CW0N415m0Lo0Lo1hq1hq0Lo1hq1oi1cW2sg2sg1Hn1Rc2d50La0La0MM0MM0L/0L/1g21g21441440La0La0Uf0Uf2ap*091/v*0j2sg*031SJ2sg1SJ26Q2sg*052l/2l/2sg*021uR2sg*041Tg1Tg2sg*021/v2sg*0c",
-          "fonts": "-*0J4-4--4--4-*084*0q-*044*04-*0a4*0j0*0b-1*0L-11-*0a1*07-*071*0c-*0z42*1a3*034*0s3*0i453343*0243*0243*024*033*0b443*0766453*03453363*024343*0263*0243*04--43343*07443*0b43*0j6*0336*043*08633633663363*0363363663363*0263*02663*076*023*046363*046*0b3*0a66336366363*0h633663*0h6*05363663*02663*04633663*03663*0a663*04663363*0466363663*0j663*046*0536*0333633-36336336*053633636363*0563*0263*0563*09663*0e63363*036363*036*02363*0a663*0g-*093*0k6*023*0863*0d63*0d6"
-        },
-        "bold": {
-          "widths": "!000*0I15Q0000KN0000000Q20000000Yi000!*071r11pZ17l1lW1v/0GG10z1wd1xV0GG1hu1cH1dx1vt1yr0GG0Yi1vR1kW1sN1rK1e31f+1pw1hu1LJ1Fd!*041lj*020Hc1eQ!*0a1nM*0j11a1vH1hu*09!1Gi1Jh1Ma1Hr1Hr1On1k/1ws1E+1Qh1Uu2jY2ly1IT1IT1uo23I2tk2wD1Hr1Hr1Gi1NM1tj1G81Gr1Gr1O41O41Z81Z81IT1ER1DX1i11Gi1Av1IT1iY1Hw1KE1Av1KX20q1yU1yU1n+1ap0001iY1iY000*06!*031Hc0RA1yB1b91b91hU1iX1kS000*071wC1yK1LS1Vp1Ku1VS1VS1Gr2mX1UX24H1VS2z8!*0z1KJ2vj*021hb*072vj1hb1hb2vj2vj1hb1hb2vj2vj1hb1hb2vj2vj1hb1hb2vj*021hb1hb2vj1hb1hb2vj*021hb1hb2vj1hb1hb2vj2vj1hb1hb2vj2vj1hb1hb2vj2vj1hb1hb2vj2vj1hb1hb2vj2vj1hb1hb2vj1hb1hb2vj1hb*072vj1hg*031KJ*0s1hg*032vo*021hg*0b1KJ2782lI2lI1KJ2lI*021KJ23a1MI1ua1KJ0V90CD0k91KJ*021NW2lI*0b1uo1uo29K*072vo2vo2sg2gG2vo*032qG1Qc29K29K2vo29K*022qG29K2qG29K*022vo29K*022qG29K*041eQ1lW1sS29K29K1uo29K*071uo1uo29K*0b0Tp29K*072Ot29K*0a2vo*0329K2vo*0425j25j1gA1Zd26Q1W91W91iu1Fd2vo2vo29K2vo29K1OH2vo2vo1V11V12vo2gh27Z*022vo27Z1hg2vo1QK2vo2vo1d/1iO2vo1xG1yr28F2vo1V11V61VS2vo2vo2fs*072vo*0326Q1sk1sk1pc2vo1pc2vo1Xj1mM1O423W1qF2vo*0o1K61K62vo1K62vo2vo1K62vo10p1m426d2gL19E13s16w1yr1yr2eR2cy*072vo22y22y2vo2vo1V6*0526Q*032fs*051PC1PC2vo*051ms2vo1ta2vo2vo22D2vo*032012bE2bE1Lz1Lz2vo1pc26+2vo2vo1dB1G32kJ2Jm2vo2vo1pc*032qL1pc1pc1K1*032vo*0U29K2vo*08!2vo*022EX2vo2au22D2vo*0a1Ua2vo22N2vo22N22N2ak*032vo1JK1O42de2vo2dW*0322D22D2vo22D*0625M2dW2dW2vo2vo2dW*0e2vo2dW2dW2vo2dW*032vo22t2vo2do*032vo*022dW2vo0G20Qc18v0Ox0Ox1ky1ky0Ox1ky1rp1g22vo2vo1Ku1Uk2gc0Oi0Oi0PU0PU0P80P81ja1ja17c17c0Oi0Oi0Xn0Xn2ap*0922D*0j2vo*031VS2vo1VS29Y2vo*052p82p82vo*021x+2vo*041Wo1Wo2vo*0222D2vo*0c",
-          "fonts": "-*0J4-4--4--4-*084*0q-*044*04-*0a4*0j0*0b-1*0L-11-*0a1*07-*071*0c-*0z42*1a3*034*0s3*0i453343*0243*0243*024*033*0b443*0766453*03453363*024343*0263*0243*04--43343*07443*0b43*0j6*0336*043*08633633663363*0363363663363*0263*02663*076*023*046363*046*0b3*0a66336366363*0h633663*0h6*05363663*02663*04633663*03663*0a663*04663363*0466363663*0j663*046*0536*0333633-36336336*053633636363*0563*0263*0563*09663*0e63363*036363*036*02363*0a663*0g-*093*0k6*023*0863*0d63*0d6"
-        }
-      }
-    },
-    {
-      "name": "Corbel",
-      "classes": {
-        "regular": {
-          "widths": "!000*0I0XQ0000GZ0000000Hq0000000T5000!*071n+1kI0+m1fr1u50Cy0XL1tz1sb0Cy1fA18218l1tz1tX0Cy0T51pL1iJ1ow1lo1871aN1lW1fA1Iv1Aq!*041d41d41d30AT11a!*0a1ib*0j11a1vH1hu*09!1t01vM1Ck1w91w91F81cW1mV1wV1x+1Hw26G2201x31x31mV1+r28h25j1w91w91rp1LS1kp1vD1yr1yr1yK1yK1KE1J61x31tE1qv1341oB1wi1x31bN1w91Qh1u/1EH1LJ1t01t01iE1630001bN1bN000*06!*031s10PU1su1cW1531fV1bN1d/000*071u51u51yK1H21Hw1Ox1Ox1AY1UX1UX1LJ1Iq2Cq!*0z1KJ2sg*021e8*072sg1e81e82sg2sg1e81e82sg2sg1e81e82sg2sg1e81e82sg*021e81e82sg1e81e82sg*021e81e82sg1e81e82sg2sg1e81e82sg2sg1e81e82sg2sg1e81e82sg2sg1e81e82sg2sg1e81e82sg1e81e82sg1e8*072sg1e8*031KJ*0s1e8*032sg*021e8*0b1KJ23/2iz2iz1KJ2iz*021KJ2011JA1r11KJ0S10zu0h11KJ*021NW2iz*0b1uo1uo26B*072sg*022dy2sg*032qG1N426B26B2sg26B*022qG26B2qG26B*022sg26B*022qG26B*041g71lW1sS26B26B1uo26B*071uo1uo26B*0b0Tp26B*072Ll26B*0a2sg*0326B2sg*0422a22a1ds1W523I1T21T21fm1C52sg2sg26B2sg26B1Lz2sg2sg1RU1RU2sg2da24S*022sg24S1e82sg1ND2sg2sg1aS1fG2sg1uy1vi25x2sg1RU1RZ1SJ2sg2sg2cj*072sg*0323I1pc1pc1m42sg1m42sg1Ua1jE1KX20O1nw2sg*0o1GZ1GZ2sg1GZ2sg2sg1GZ2sg0Zh1iX2352dD16w10l13n1vi1vi2bI29q*072sg1/r1/r2sg2sg1RZ*0523I*032cj*051Mt1Mt2sg*051jk2sg1q22sg2sg1/v2sg*031YV28v28v1Iq1Iq2sg1m423S2sg2sg1au1CX2hA2Ge2sg2sg1m4*032nC1m41m41GV*032sg*0U26B2sg*08!2sg*022BO2sg27m1/v2sg*0a1R22sg1/F2sg1/F1/F27d*032sg1GB1KX2a62sg2aO*031/v1/v2sg1/v*0622D2aO2aO2sg2sg2aO*0e2sg2aO2aO2sg2aO*032sg1/m2sg2af*032sg*022aO2sg0CW0N415m0Lo0Lo1hq1hq0Lo1hq1oi1cW2sg2sg1Hn1Rc2d50La0La0MM0MM0L/0L/1g21g21441440La0La0Uf0Uf2lf*091/v*0j2sg*031SJ2sg1SJ26Q2sg*052l/2l/2sg*021uR2sg*041Tg1Tg2sg*021/v2sg*0c",
-          "fonts": "-*0J4-4--4--4-*084*0q-*044*04-*0a4*0j0*0b-1*0L-11-*0a1*07-*071*0c-*0z42*1a3*034*0s3*0i453343*0243*0243*024*033*0b443*0766453*03453363*024343*0263*0243*04--43343*07443*0b43*0j6*0336*043*08633633663363*0363363663363*0263*02663*076*023*046363*046*0b3*0a66336366363*0h633663*0h6*05363663*02663*04633663*03663*0a663*04663363*0466363663*0j663*046*0536*0333633-36336336*053633636363*0563*0263*0563*09663*0e63363*036363*036*02363*0a663*0g-*093*0k6*023*0863*0d63*0d6"
-        },
-        "bold": {
-          "widths": "!000*0I15Q0000KN0000000Q20000000Yi000!*071r11pZ17l1lW1v/0GG10z1wd1xV0GG1hu1cH1dx1vt1yr0GG0Yi1vR1kW1sN1rK1e31f+1pw1hu1LJ1Fd!*041lj*020Hc1eQ!*0a1nM*0j11a1vH1hu*09!1Gi1Jh1Ma1Hr1Hr1On1k/1ws1E+1Qh1Uu2jY2ly1IT1IT1uo23I2tk2wD1Hr1Hr1Gi1NM1tj1G81Gr1Gr1O41O41Z81Z81IT1ER1DX1i11Gi1Av1IT1iY1Hw1KE1Av1KX20q1yU1yU1n+1ap0001iY1iY000*06!*031Hc0RA1yB1b91b91hU1iX1kS000*071wC1yK1LS1Vp1Ku1VS1VS1Gr2mX1UX24H1VS2z8!*0z1KJ2vj*021hb*072vj1hb1hb2vj2vj1hb1hb2vj2vj1hb1hb2vj2vj1hb1hb2vj*021hb1hb2vj1hb1hb2vj*021hb1hb2vj1hb1hb2vj2vj1hb1hb2vj2vj1hb1hb2vj2vj1hb1hb2vj2vj1hb1hb2vj2vj1hb1hb2vj1hb1hb2vj1hb*072vj1hg*031KJ*0s1hg*032vo*021hg*0b1KJ2782lI2lI1KJ2lI*021KJ23a1MI1ua1KJ0V90CD0k91KJ*021NW2lI*0b1uo1uo29K*072vo2vo2sg2gG2vo*032qG1Qc29K29K2vo29K*022qG29K2qG29K*022vo29K*022qG29K*041iq1lW1sS29K29K1uo29K*071uo1uo29K*0b0Tp29K*072Ot29K*0a2vo*0329K2vo*0425j25j1gA1Zd26Q1W91W91iu1Fd2vo2vo29K2vo29K1OH2vo2vo1V11V12vo2gh27Z*022vo27Z1hg2vo1QK2vo2vo1d/1iO2vo1xG1yr28F2vo1V11V61VS2vo2vo2fs*072vo*0326Q1sk1sk1pc2vo1pc2vo1Xj1mM1O423W1qF2vo*0o1K61K62vo1K62vo2vo1K62vo10p1m426d2gL19E13s16w1yr1yr2eR2cy*072vo22y22y2vo2vo1V6*0526Q*032fs*051PC1PC2vo*051ms2vo1ta2vo2vo22D2vo*032012bE2bE1Lz1Lz2vo1pc26+2vo2vo1dB1G32kJ2Jm2vo2vo1pc*032qL1pc1pc1K1*032vo*0U29K2vo*08!2vo*022EX2vo2au22D2vo*0a1Ua2vo22N2vo22N22N2ak*032vo1JK1O42de2vo2dW*0322D22D2vo22D*0625M2dW2dW2vo2vo2dW*0e2vo2dW2dW2vo2dW*032vo22t2vo2do*032vo*022dW2vo0G20Qc18v0Ox0Ox1ky1ky0Ox1ky1rp1g22vo2vo1Ku1Uk2gc0Oi0Oi0PU0PU0P80P81ja1ja17c17c0Oi0Oi0Xn0Xn2lf*0922D*0j2vo*031VS2vo1VS29Y2vo*052p82p82vo*021x+2vo*041Wo1Wo2vo*0222D2vo*0c",
-          "fonts": "-*0J4-4--4--4-*084*0q-*044*04-*0a4*0j0*0b-1*0L-11-*0a1*07-*071*0c-*0z42*1a3*034*0s3*0i453343*0243*0243*024*033*0b443*0766453*03453363*024343*0263*0243*04--43343*07443*0b43*0j6*0336*043*08633633663363*0363363663363*0263*02663*076*023*046363*046*0b3*0a66336366363*0h633663*0h6*05363663*02663*04633663*03663*0a663*04663363*0466363663*0j663*046*0536*0333633-36336336*053633636363*0563*0263*0563*09663*0e63363*036363*036*02363*0a663*0g-*093*0k6*023*0863*0d63*0d6"
-        }
-      }
-    },
-    {
-      "name": "Constantia",
-      "classes": {
-        "regular": {
-          "widths": "!000*0I0TD0000Ju0000000Hq0000000LD000!*071be1770Qr11t19E0HA0IK1au1ak0FG16G13C13s1fh1bS0GU0LD1af16Z16Z14Q1bo17U1a119f1vn1e8!*041n31le1jk0wG0W4!*0a1ib*0j!*0c0ZU0+c16Z0+c0+v1bC0Nd0Tu12U0/i14L1f51hz11D12r0X31hU1hq1jr0+v0+F0ZK16k0Xn17U16k16k0Z70Z718x18x10J11D0RC0Rs0ZK0ZK10S0Tk0YX14V14L18+1770ZA0V+0+v0TX0000Iy0Iy000*06!*0314O0qf0WW0Rs0LP0RM0JE12r000*0712U0+R0/81oN1fJ1g01ix12K1jL1es0/L19B1/v!*0z1KJ2sg*021e8*072sg1e81e82sg2sg1e81e82sg2sg1e81e82sg2sg1e81e82sg*021e81e82sg1e81e82sg*021e81e82sg1e81e82sg2sg1e81e82sg2sg1e81e82sg2sg1e81e82sg2sg1e81e82sg2sg1e81e82sg1e81e82sg1e8*072sg1e8*031KJ*0s1e8*032sg*021e8*0b1KJ23/2iz2iz1KJ2iz*021KJ2011JA1r11KJ0S10zu0h11KJ*021NW2iz*0b1uo1uo26B*072sg*022dy2sg*032qG1N426B26B2sg26B*022qG26B2qG26B*022sg26B*022qG26B*041hU1tS1sS26B26B1uo26B*071uo1uo26B*0b0Tp26B*072Ll26B*0a2sg*0326B2sg*0422a22a1ds1W523I1T21T21fm1C52sg2sg26B2sg26B1Lz2sg2sg1RU1RU2sg2da24S*022sg24S1e82sg1ND2sg2sg1aS1fG2sg1uy1vi25x2sg1RU1RZ1SJ2sg2sg2cj*072sg*0323I1pc1pc1m42sg1m42sg1Ua1jE1KX20O1nw2sg*0o1GZ1GZ2sg1GZ2sg2sg1GZ2sg0Zh1iX2352dD16w10l13n1vi1vi2bI29q*072sg1/r1/r2sg2sg1RZ*0523I*032cj*051Mt1Mt2sg*051jk2sg1q22sg2sg1/v2sg*031YV28v28v1Iq1Iq2sg1m423S2sg2sg1au1CX2hA2Ge2sg2sg1m4*032nC1m41m41GV*032sg*0U26B2sg*08!2sg*022BO2sg27m1/v2sg*0a1R22sg1/F2sg1/F1/F27d*032sg1GB1KX2a62sg2aO*031/v1/v2sg1/v*0622D2aO2aO2sg2sg2aO*0e2sg2aO2aO2sg2aO*032sg1/m2sg2af*032sg*022aO2sg0CW0N415m0Lo0Lo1hq1hq0Lo1hq1oi1cW2sg2sg1Hn1Rc2d50La0La0MM0MM0L/0L/1g21g21441440La0La0Uf0Uf2XD*091/v*0j2sg*031SJ2sg1SJ26Q2sg*052l/2l/2sg*021uR2sg*041Tg1Tg2sg*021/v2sg*0c",
-          "fonts": "-*0J7-7--7--7-*087*0q-*047*04-*0a7*0j-*0c8*0L-88-*0a8*07-*078*0c-*0z79*1a3*037*0s3*0i753373*0273*0273*027*033*0b773*0766753*03753363*027373*0263*0273*04--73373*07773*0b73*0j6*0336*043*08633633663363*0363363663363*0263*02663*076*023*046363*046*0b3*0a66336366363*0h633663*0h6*05363663*02663*04633663*03663*0a663*04663363*0466363663*0j663*046*0536*0333633-36336336*053633636363*0563*0263*0563*09663*0e63363*036363*036*02363*0a663*0g-*093*0k6*023*0863*0d63*0d6"
-        },
-        "bold": {
-          "widths": "!000*0I0UN0000Q20000000Q20000000Nn000!*071il17J0Vj18A1g20KE0NC1eQ1iJ0My17v15K13/1fV1jk0OV0Nn1aI1fh1c/17q1od1gr1bt18v1HB1gZ!*041te1v91x30DV17U!*0a1nM*0j!*0c0XS10S16N0/811t1d/0OE0Xn12A0+/19r1in1l915p16a0Yk1ib1nH1kS10d11k0+c15T0XS17U15315p10J10J1db1db13H13/0VR0SA0Yu0XS14i0Uh11a15311D18b1oN0XS0Wt14M0SJ0000Io0Io000*06!*0314O0rd0TD0De0Af0Ju0KV0QP000*070TN0Xn0TX1iH1dR1dx1fo0TD1gt1eB0YE1cK20i!*0z1KJ2vj*021hb*072vj1hb1hb2vj2vj1hb1hb2vj2vj1hb1hb2vj2vj1hb1hb2vj*021hb1hb2vj1hb1hb2vj*021hb1hb2vj1hb1hb2vj2vj1hb1hb2vj2vj1hb1hb2vj2vj1hb1hb2vj2vj1hb1hb2vj2vj1hb1hb2vj1hb1hb2vj1hb*072vj1hg*031KJ*0s1hg*032vo*021hg*0b1KJ2782lI2lI1KJ2lI*021KJ23a1MI1ua1KJ0V90CD0k91KJ*021NW2lI*0b1uo1uo29K*072vo2vo2sg2gG2vo*032qG1Qc29K29K2vo29K*022qG29K2qG29K*022vo29K*022qG29K*041hU1tS1sS29K29K1uo29K*071uo1uo29K*0b0Tp29K*072Ot29K*0a2vo*0329K2vo*0425j25j1gA1Zd26Q1W91W91iu1Fd2vo2vo29K2vo29K1OH2vo2vo1V11V12vo2gh27Z*022vo27Z1hg2vo1QK2vo2vo1d/1iO2vo1xG1yr28F2vo1V11V61VS2vo2vo2fs*072vo*0326Q1sk1sk1pc2vo1pc2vo1Xj1mM1O423W1qF2vo*0o1K61K62vo1K62vo2vo1K62vo10p1m426d2gL19E13s16w1yr1yr2eR2cy*072vo22y22y2vo2vo1V6*0526Q*032fs*051PC1PC2vo*051ms2vo1ta2vo2vo22D2vo*032012bE2bE1Lz1Lz2vo1pc26+2vo2vo1dB1G32kJ2Jm2vo2vo1pc*032qL1pc1pc1K1*032vo*0U29K2vo*08!2vo*022EX2vo2au22D2vo*0a1Ua2vo22N2vo22N22N2ak*032vo1JK1O42de2vo2dW*0322D22D2vo22D*0625M2dW2dW2vo2vo2dW*0e2vo2dW2dW2vo2dW*032vo22t2vo2do*032vo*022dW2vo0G20Qc18v0Ox0Ox1ky1ky0Ox1ky1rp1g22vo2vo1Ku1Uk2gc0Oi0Oi0PU0PU0P80P81ja1ja17c17c0Oi0Oi0Xn0Xn2XD*0922D*0j2vo*031VS2vo1VS29Y2vo*052p82p82vo*021x+2vo*041Wo1Wo2vo*0222D2vo*0c",
-          "fonts": "-*0J7-7--7--7-*087*0q-*047*04-*0a7*0j-*0ca*0L-aa-*0aa*07-*07a*0c-*0z79*1a3*037*0s3*0i753373*0273*0273*027*033*0b773*0766753*03753363*027373*0263*0273*04--73373*07773*0b73*0j6*0336*043*08633633663363*0363363663363*0263*02663*076*023*046363*046*0b3*0a66336366363*0h633663*0h6*05363663*02663*04633663*03663*0a663*04663363*0466363663*0j663*046*0536*0333633-36336336*053633636363*0563*0263*0563*09663*0e63363*036363*036*02363*0a663*0g-*093*0k6*023*0863*0d63*0d6"
-        }
-      }
-    },
-    {
-      "name": "Book Antiqua",
-      "classes": {
-        "regular": {
-          "widths": "!000*0I!000!000000!000000!000!*1o0ZU0+c16Z0+c0+v1bC0Nd0Tu12U0/i14L1f51hz11D12r0X31hU1hq1jr0+v0+F0ZK16k0Xn17U16k16k0Z70Z718x18x10J11D0RC0Rs0ZK0ZK10S0Tk0YX14V14M18+1770ZA0V+0+v0TX0000Iy0Iy000*06!*0314O0qf0WW0Rs0LP0RM0JE12r000*0712U0+R0/81oN1fJ1g01ix12K1jL1es0/L19B1/v!*0z1Lp2sg1Lp2sg1e8*071Lp1e81e82sg1Lp1e81e82sg1Lp1e81e82sg1Lp1e81e82sg1Lp2sg1e81e82sg1e81e82sg1Lp2sg1e81e82sg1e81e82sg1Lp1e81e82sg2sg1e81e82sg1Lp1e81e82sg2sg1e81e82sg1Lp1e81e82sg1e81e82sg1e8*072sg1e8*031Lp*0s1e8*032sg*021e8*0b1Lp23/2iz2iz1Lp2iz*021Lp2011JA1r11Lp0S10zu0h11Lp*021O42iz*0b1uo1uo26B*070Tp0Tp2sg2dy2sg*032qG1N426B26B2sg26B*022qG26B2qG26B*022sg26B*022qG26B*041dd1tN!26B26B1uo26B*071tN1tN26B*0b0Tp26B*072Ll26B*0a2sg*0326B2sg*0422a22a1ds1W523I1T21T21fm1C52sg2sg26B2sg26B1Lz2sg2sg1RU1RU2sg2da24S*022sg24S1e82sg1ND2sg2sg1aS1fG2sg1uy1vi25x2sg1RU1RZ1SJ2sg2sg2cj*072sg2sg2vy2Ar2fi1pc1pc1m41mj1m41Ee1Ua1jE1KX20O1nw2sg*0n1jk1GZ1GZ1Dj1GZ1sk1fc1GZ2sg0Zh1Uu2sg2dD16w10l13n1vi1vi2bI29q*072sg1/r1/r2sg2sg1RZ*0523I*032cj*051Mt1Mt2sg*051jk2sg1q22sg2sg1/v2sg*031YV28v28v1Iq1Iq2sg1m423S2sg2sg1au1CX2hA2Ge2sg2sg1m4*032nC1m41m41GV*032sg*0U26B2sg*08!2sg*022BO2sg27m1/v2sg*0a1R22sg1/F2sg1/F1/F27d*032sg1GB1KX2a62sg2aO*031/v1/v2sg1/v*0622D2aO2aO2sg2sg2aO*0e2sg2aO2aO2sg2aO*032sg1/m2sg2af*032sg*022aO2sg0CW0N415m0Lo0Lo1hq1hq0Lo1hq1oi1cW2sg2sg1Hn1Rc2d50La0La0MM0MM0L/0L/1g21g21441440La0La0Uf0Uf2XR*022XW2XR*051/v*0j2sg*031SJ2sg1SJ26Q2sg*052l/2l/2sg*021uR2sg*041Tg1Tg2sg*021/v2sg*0c",
-          "fonts": "-*2g8*0L-88-*0a8*07-*078*0c-*0A9-9*08-9*02-9*02-9*02-9*02-9*06-9*06-9*06-9*06-9*0e3*03-*0s3*0i-533-3*02-3*02-3*02-*033*0b--3*07-*0253*03-53363*02-3-3*0263*02-3*04-*0233-3*07--3*0b-3*0j6*0336*043*08633633663363*0363363663363*0263*02663*0766-*023*02-3-3*046*0b3*0a6-33-3--363--3*0e633663*0h6*05363663*02663*04633663*03663*0a663*04663363*0466363663*0j663*046*0536*0333633-36336336*053633636363*0563*0263*0563*09663*0e63363*036363*036*02363*0a663*0g5*093*0k6*023*0863*0d63*0d6"
-        },
-        "bold": {
-          "widths": "!000*0I!000!000000!000000!000!*1o0XS10S16N0/811t1d/0OE0Xn12A0+/19r1in1l915p16a0Yk1ib1nH1kS10d11k0+c15T0XS17U15315p10J10J1db1db13H13/0VR0SA0Yu0XS14i0Uh11a15311D18b1oN0XS0Wt14M0SJ0000Io0Io000*06!*0314O0rd0TD0De0Af0Ju0KV0QP000*070TN0Xn0TX1iH1dR1dx1fo0TD1gt1eB0YE1cK20i!*0z1Lp2vj1Lp2vj1hb*071Lp1hb1hb2vj1Lp1hb1hb2vj1Lp1hb1hb2vj1Lp1hb1hb2vj1Lp2vj1hb1hb2vj1hb1hb2vj1Lp2vj1hb1hb2vj1hb1hb2vj1Lp1hb1hb2vj2vj1hb1hb2vj1Lp1hb1hb2vj2vj1hb1hb2vj1Lp1hb1hb2vj1hb1hb2vj1hb*072vj1hg*031Lp*0s1hg*032vo*021hg*0b1Lp2782lI2lI1Lp2lI*021Lp23a1MI1ua1Lp0V90CD0k91Lp*021O42lI*0b1uo1uo29K*070Tp0Tp2sg2gG2vo*032qG1Qc29K29K2vo29K*022qG29K2qG29K*022vo29K*022qG29K*041dd1tN!29K29K1uo29K*071tN1tN29K*0b0Tp29K*072Ot29K*0a2vo*0329K2vo*0425j25j1gA1Zd26Q1W91W91iu1Fd2vo2vo29K2vo29K1OH2vo2vo1V11V12vo2gh27Z*022vo27Z1hg2vo1QK2vo2vo1d/1iO2vo1xG1yr28F2vo1V11V61VS2vo2vo2fs*072vo2vo2vy2Ar2fi1sk1sk1pc1mj1pc1Ee1Xj1mM1O423W1qF2vo*0n1jk1K61K61Dj1K61sk1fc1K62vo10p1Uu2sg2gL19E13s16w1yr1yr2eR2cy*072vo22y22y2vo2vo1V6*0526Q*032fs*051PC1PC2vo*051ms2vo1ta2vo2vo22D2vo*032012bE2bE1Lz1Lz2vo1pc26+2vo2vo1dB1G32kJ2Jm2vo2vo1pc*032qL1pc1pc1K1*032vo*0U29K2vo*08!2vo*022EX2vo2au22D2vo*0a1Ua2vo22N2vo22N22N2ak*032vo1JK1O42de2vo2dW*0322D22D2vo22D*0625M2dW2dW2vo2vo2dW*0e2vo2dW2dW2vo2dW*032vo22t2vo2do*032vo*022dW2vo0G20Qc18v0Ox0Ox1ky1ky0Ox1ky1rp1g22vo2vo1Ku1Uk2gc0Oi0Oi0PU0PU0P80P81ja1ja17c17c0Oi0Oi0Xn0Xn2++*022/32++*0522D*0j2vo*031VS2vo1VS29Y2vo*052p82p82vo*021x+2vo*041Wo1Wo2vo*0222D2vo*0c",
-          "fonts": "-*2ga*0L-aa-*0aa*07-*07a*0c-*0A9-9*08-9*02-9*02-9*02-9*02-9*06-9*06-9*06-9*06-9*0e3*03-*0s3*0i-533-3*02-3*02-3*02-*033*0b--3*07-*0253*03-53363*02-3-3*0263*02-3*04-*0233-3*07--3*0b-3*0j6*0336*043*08633633663363*0363363663363*0263*02663*0766-*023*02-3-3*046*0b3*0a6-33-3--363--3*0e633663*0h6*05363663*02663*04633663*03663*0a663*04663363*0466363663*0j663*046*0536*0333633-36336336*053633636363*0563*0263*0563*09663*0e63363*036363*036*02363*0a663*0g5*093*0k6*023*0863*0d63*0d6"
-        }
-      }
-    },
-    {
-      "name": "Franklin Gothic Book",
-      "classes": {
-        "regular": {
-          "widths": "!000*0I!000!000000!000000!000!*1b11a1vH1hu*09!1t01vM1Ck1w91w91F81cW1mV1wV1x+1Hw26G2201x31x31mV1+r28h25j1w91w91rp1LS1kp1vD1yr1yr1yK1yK1KE1J61x31tE1qv1341oB1wi1x31bN1w91Qh1u/1EH1LJ1t01t01iE1630001bN1bN000*06!*031s10PU1su1cW1531fV1bN1d/000*071u51u51yK1H21Hw1Ox1Ox1AY1UX1UX1LJ1Iq2Cq!*0z1KJ2sg1KJ2sg1e8*071KJ1e81e82sg1KJ1e81e82sg1KJ1e81e82sg1KJ1e81e82sg1KJ2sg1e81e82sg1e81e82sg1KJ2sg1e81e82sg1e81e82sg1KJ1e81e82sg2sg1e81e82sg1KJ1e81e82sg2sg1e81e82sg1KJ1e81e82sg1e81e82sg1e8*072sg1e8*031KJ*0s1e8*032sg*021e8*0b1KJ23/2iz2iz1KJ2iz*021KJ2011JA1r11KJ0S10zu0h11KJ*032iz*0b1uo1uo26B*070Tp0Tp2sg2dy2sg*032qG1N426B26B2sg26B*022qG26B2qG26B*022sg26B*022qG26B*041dd1uo!26B26B1uo26B*071uo1uo26B*0b0Tp26B*072Ll26B*0a2sg*0326B2sg*0422a22a1ds1W523I1T21T21fm1C52sg2sg26B2sg26B1Lz2sg2sg1RU1RU2sg2da24S*022sg24S1e82sg1ND2sg2sg1aS1fG2sg1uy1vi25x2sg1RU1RZ1SJ2sg2sg2cj*072sg*032fd1pc1pc1m41Rc1m41Rc1Ua1jE1KX20O1nw2sg*0n1Cz1GZ1GZ1Cz1GZ1Cz1Cz1GZ2sg0Zh1e81Rc2dD16w10l13n1vi1vi2bI29q*072sg1/r1/r2sg2sg1RZ*0523I*032cj*051Mt1Mt2sg*051jk2sg1q22sg2sg1/v2sg*031YV28v28v1Iq1Iq2sg1m423S2sg2sg1au1CX2hA2Ge2sg2sg1m4*032nC1m41m41GV*032sg*0U26B2sg*08!2sg*022BO2sg27m1/v2sg*0a1R22sg1/F2sg1/F1/F27d*032sg1GB1KX2a62sg2aO*031/v1/v2sg1/v*0622D2aO2aO2sg2sg2aO*0e2sg2aO2aO2sg2aO*032sg1/m2sg2af*032sg*022aO2sg0CW0N415m0Lo0Lo1hq1hq0Lo1hq1oi1cW2sg2sg1Hn1Rc2d50La0La0MM0MM0L/0L/1g21g21441440La0La0Uf0Uf2XR*022XW2XR*051/v*0j2sg*031SJ2sg1SJ26Q2sg*052l/2l/2sg*021uR2sg*041Tg1Tg2sg*021/v2sg*0c",
-          "fonts": "-*230*0b-1*0L-11-*0a1*07-*071*0c-*0A2-2*08-2*02-2*02-2*02-2*02-2*06-2*06-2*06-2*06-2*0e3*03-*0s3*0i-533-3*02-3*02-3*02-*033*0b--3*07-*0253*03-53363*02-3-3*0263*02-3*04-*0233-3*07--3*0b-3*0j6*0336*043*08633633663363*0363363663363*0263*02663*0766-*023*02-3-3*046*0b3*0a6-33-3--363--3*0e633663*0h6*05363663*02663*04633663*03663*0a663*04663363*0466363663*0j663*046*0536*0333633-36336336*053633636363*0563*0263*0563*09663*0e63363*036363*036*02363*0a663*0g5*093*0k6*023*0863*0d63*0d6"
-        },
-        "bold": {
-          "widths": "!000*0I!000!000000!000000!000!*1b11a1vH1hu*09!1Gi1Jh1Ma1Hr1Hr1On1k/1ws1E+1Qh1Uu2jY2ly1IT1IT1uo23I2tk2wD1Hr1Hr1Gi1NM1tj1G81Gr1Gr1O41O41Z81Z81IT1ER1DX1i11Gi1Av1IT1iY1Hw1KE1Av1KX20q1yU1yU1n+1ap0001iY1iY000*06!*031Hc0RA1yB1b91b91hU1iX1kS000*071wC1yK1LS1Vp1Ku1VS1VS1Gr2mX1UX24H1VS2z8!*0z1NR2vj1NR2vj1hb*071NR1hb1hb2vj1NR1hb1hb2vj1NR1hb1hb2vj1NR1hb1hb2vj1NR2vj1hb1hb2vj1hb1hb2vj1NR2vj1hb1hb2vj1hb1hb2vj1NR1hb1hb2vj2vj1hb1hb2vj1NR1hb1hb2vj2vj1hb1hb2vj1NR1hb1hb2vj1hb1hb2vj1hb*072vj1hg*031NR*0s1hg*032vo*021hg*0b1NR2782lI2lI1NR2lI*021NR23a1MI1ua1NR0V90CD0k91NR*032lI*0b1xx1xx29K*070Wx0Wx2vo2gG2vo*032tO1Qd29K29K2vo29K*022tO29K2tO29K*022vo29K*022tO29K*041gm1xx!29K29K1xx29K*071xx1xx29K*0b0Wx29K*072Ot29K*0a2vo*0329K2vo*0425j25j1gA1Zd26Q1W91W91iu1Fd2vo2vo29K2vo29K1OH2vo2vo1V11V12vo2gh27Z*022vo27Z1hg2vo1QK2vo2vo1d/1iO2vo1xG1yr28F2vo1V11V61VS2vo2vo2fs*072vo*032il1sk1sk1pc1Uk1pc1Uk1Xj1mM1O423W1qF2vo*0n1FH1K61K61FH1K61FH1FH1K62vo10p1hg1Uk2gL19E13s16w1yr1yr2eR2cy*072vo22y22y2vo2vo1V6*0526Q*032fs*051PC1PC2vo*051ms2vo1ta2vo2vo22D2vo*032012bE2bE1Lz1Lz2vo1pc26+2vo2vo1dB1G32kJ2Jm2vo2vo1pc*032qL1pc1pc1K1*032vo*0U29K2vo*08!2vo*022EX2vo2au22D2vo*0a1Ua2vo22N2vo22N22N2ak*032vo1JK1O42de2vo2dW*0322D22D2vo22D*0625M2dW2dW2vo2vo2dW*0e2vo2dW2dW2vo2dW*032vo22t2vo2do*032vo*022dW2vo0G20Qc18v0Ox0Ox1ky1ky0Ox1ky1rp1g22vo2vo1Ku1Uk2gc0Oi0Oi0PU0PU0P80P81ja1ja17c17c0Oi0Oi0Xn0Xn2++*022/32++*0522D*0j2vo*031VS2vo1VS29Y2vo*052p82p82vo*021x+2vo*041Wo1Wo2vo*0222D2vo*0c",
-          "fonts": "-*230*0b-1*0L-11-*0a1*07-*071*0c-*0A2-2*08-2*02-2*02-2*02-2*02-2*06-2*06-2*06-2*06-2*0e3*03-*0s3*0i-533-3*02-3*02-3*02-*033*0b--3*07-*0253*03-53363*02-3-3*0263*02-3*04-*0233-3*07--3*0b-3*0j6*0336*043*08633633663363*0363363663363*0263*02663*0766-*023*02-3-3*046*0b3*0a6-33-3--363--3*0e633663*0h6*05363663*02663*04633663*03663*0a663*04663363*0466363663*0j663*046*0536*0333633-36336336*053633636363*0563*0263*0563*09663*0e63363*036363*036*02363*0a663*0g5*093*0k6*023*0863*0d63*0d6"
-        }
-      }
-    },
-    {
-      "name": "Gill Sans MT",
-      "classes": {
-        "regular": {
-          "widths": "!000*0I!000!000000!000000!000!*1b11a1vH1hu*09!1t01vM1Ck1w91w91F81cW1mV1wV1x+1Hw26G2201x31x31mV1+r28h25j1w91w91rp1LS1kp1vD1yr1yr1yK1yK1KE1J61x31tE1qv1341oB1wi1x31bN1w91Qh1u/1EH1LJ1t01t01iE1630001bN1bN000*06!*031s10PU1su1cW1531fV1bN1d/000*071u51u51yK1H21Hw1Ox1Ox1AY1UX1UX1LJ1Iq2Cq!*0A2sg*021e8*072sg1e81e82sg2sg1e81e82sg2sg1e81e82sg2sg1e81e82sg*021e81e82sg1e81e82sg*021e81e82sg1e81e82sg2sg1e81e82sg2sg1e81e82sg2sg1e81e82sg2sg1e81e82sg2sg1e81e82sg1e81e82sg1e8*072sg1e8*03!*0s1e8*032sg*021e8*0b!23/2iz2iz!2iz*02!2011JA1r1!0S10zu0h1!*032iz*0b!!26B*072sg2sg!2dy2sg*03!1N426B26B2sg26B*02!26B!26B*022sg26B*02!26B*041dd!!26B26B!26B*07!!26B*0b!26B*072Ll26B*0a2sg*0326B2sg*0422a22a1ds1W523I1T21T21fm1C52sg2sg26B2sg26B1Lz2sg2sg1RU1RU2sg2da24S*022sg24S1e82sg1ND2sg2sg1aS1fG2sg1uy1vi25x2sg1RU1RZ1SJ2sg2sg2cj*072sg*0323I1pc1pc1m42sg1m42sg1Ua1jE1KX20O1nw2sg*0o1GZ1GZ2sg1GZ2sg2sg1GZ2sg0Zh1iX2352dD16w10l13n1vi1vi2bI29q*072sg1/r1/r2sg2sg1RZ*0523I*032cj*051Mt1Mt2sg*051jk2sg1q22sg2sg1/v2sg*031YV28v28v1Iq1Iq2sg1m423S2sg2sg1au1CX2hA2Ge2sg2sg1m4*032nC1m41m41GV*032sg*0U26B2sg*08!2sg*022BO2sg27m1/v2sg*0a1R22sg1/F2sg1/F1/F27d*032sg1GB1KX2a62sg2aO*031/v1/v2sg1/v*0622D2aO2aO2sg2sg2aO*0e2sg2aO2aO2sg2aO*032sg1/m2sg2af*032sg*022aO2sg0CW0N415m0Lo0Lo1hq1hq0Lo1hq1oi1cW2sg2sg1Hn1Rc2d50La0La0MM0MM0L/0L/1g21g21441440La0La0Uf0Uf2XR*022XW2XR*051/v*0j2sg*031SJ2sg1SJ26Q2sg*052l/2l/2sg*021uR2sg*041Tg1Tg2sg*021/v2sg*0c",
-          "fonts": "-*230*0b-1*0L-11-*0a1*07-*071*0c-*0A2*1a3*03-*0s3*0i-533-3*02-3*02-3*02-*033*0b--3*0766-53*03-53363*02-3-3*0263*02-3*04-*0233-3*07--3*0b-3*0j6*0336*043*08633633663363*0363363663363*0263*02663*076*023*046363*046*0b3*0a66336366363*0h633663*0h6*05363663*02663*04633663*03663*0a663*04663363*0466363663*0j663*046*0536*0333633-36336336*053633636363*0563*0263*0563*09663*0e63363*036363*036*02363*0a663*0g5*093*0k6*023*0863*0d63*0d6"
-        },
-        "bold": {
-          "widths": "!000*0I!000!000000!000000!000!*1b11a1vH1hu*09!1Gi1Jh1Ma1Hr1Hr1On1k/1ws1E+1Qh1Uu2jY2ly1IT1IT1uo23I2tk2wD1Hr1Hr1Gi1NM1tj1G81Gr1Gr1O41O41Z81Z81IT1ER1DX1i11Gi1Av1IT1iY1Hw1KE1Av1KX20q1yU1yU1n+1ap0001iY1iY000*06!*031Hc0RA1yB1b91b91hU1iX1kS000*071wC1yK1LS1Vp1Ku1VS1VS1Gr2mX1UX24H1VS2z8!*0A2vj*021hb*072vj1hb1hb2vj2vj1hb1hb2vj2vj1hb1hb2vj2vj1hb1hb2vj*021hb1hb2vj1hb1hb2vj*021hb1hb2vj1hb1hb2vj2vj1hb1hb2vj2vj1hb1hb2vj2vj1hb1hb2vj2vj1hb1hb2vj2vj1hb1hb2vj1hb1hb2vj1hb*072vj1hg*03!*0s1hg*032vo*021hg*0b!2782lI2lI!2lI*02!23a1MI1ua!0V90CD0k9!*032lI*0b!!29K*072vo2vo!2gG2vo*03!1Qd29K29K2vo29K*02!29K!29K*022vo29K*02!29K*041dd!!29K29K!29K*07!!29K*0b!29K*072Ot29K*0a2vo*0329K2vo*0425j25j1gA1Zd26Q1W91W91iu1Fd2vo2vo29K2vo29K1OH2vo2vo1V11V12vo2gh27Z*022vo27Z1hg2vo1QK2vo2vo1d/1iO2vo1xG1yr28F2vo1V11V61VS2vo2vo2fs*072vo*0326Q1sk1sk1pc2vo1pc2vo1Xj1mM1O423W1qF2vo*0o1K61K62vo1K62vo2vo1K62vo10p1m426d2gL19E13s16w1yr1yr2eR2cy*072vo22y22y2vo2vo1V6*0526Q*032fs*051PC1PC2vo*051ms2vo1ta2vo2vo22D2vo*032012bE2bE1Lz1Lz2vo1pc26+2vo2vo1dB1G32kJ2Jm2vo2vo1pc*032qL1pc1pc1K1*032vo*0U29K2vo*08!2vo*022EX2vo2au22D2vo*0a1Ua2vo22N2vo22N22N2ak*032vo1JK1O42de2vo2dW*0322D22D2vo22D*0625M2dW2dW2vo2vo2dW*0e2vo2dW2dW2vo2dW*032vo22t2vo2do*032vo*022dW2vo0G20Qc18v0Ox0Ox1ky1ky0Ox1ky1rp1g22vo2vo1Ku1Uk2gc0Oi0Oi0PU0PU0P80P81ja1ja17c17c0Oi0Oi0Xn0Xn2++*022/32++*0522D*0j2vo*031VS2vo1VS29Y2vo*052p82p82vo*021x+2vo*041Wo1Wo2vo*0222D2vo*0c",
-          "fonts": "-*230*0b-1*0L-11-*0a1*07-*071*0c-*0A2*1a3*03-*0s3*0i-533-3*02-3*02-3*02-*033*0b--3*0766-53*03-53363*02-3-3*0263*02-3*04-*0233-3*07--3*0b-3*0j6*0336*043*08633633663363*0363363663363*0263*02663*076*023*046363*046*0b3*0a66336366363*0h633663*0h6*05363663*02663*04633663*03663*0a663*04663363*0466363663*0j663*046*0536*0333633-36336336*053633636363*0563*0263*0563*09663*0e63363*036363*036*02363*0a663*0g5*093*0k6*023*0863*0d63*0d6"
-        }
-      }
-    },
-    {
-      "name": "Impact",
-      "classes": {
-        "regular": {
-          "widths": "!000*0I0XQ0000GZ0000000Hq0000000T5000!*071n+1kI0+m1fr1u50Cy0XL1tz1sb0Cy1fA18218l1tz1tX0Cy0T51pL1iJ1ow1lo1871aN1lW1fA1Iv1Aq!*041d41d41d30AT11a!*0a1ib*0j11a1vH1hu*09!1t01vM1Ck1w91w91F81cW1mV1wV1x+1Hw26G2201x31x31mV1+r28h25j1w91w91rp1LS1kp1vD1yr1yr1yK1yK1KE1J61x31tE1qv1341oB1wi1x31bN1w91Qh1u/1EH1LJ1t01t01iE1630001bN1bN000*06!*031s10PU1su1cW1531fV1bN1d/000*071u51u51yK1H21Hw1Ox1Ox1AY1UX1UX1LJ1Iq2Cq!*0z1KJ2sg1KJ2sg1e8*071KJ1e81e82sg1KJ1e81e82sg1KJ1e81e82sg1KJ1e81e82sg1KJ2sg1e81e82sg1e81e82sg1KJ2sg1e81e82sg1e81e82sg1KJ1e81e82sg2sg1e81e82sg1KJ1e81e82sg2sg1e81e82sg1KJ1e81e82sg1e81e82sg1e8*072sg1e8*031KJ*0s1e8*032sg*021e8*0b1KJ23/2iz2iz1KJ2iz*021KJ2011JA1r11KJ0S10zu0h11KJ*032iz*0b1uo1uo26B*070Tp0Tp2sg2dy2sg*032qG1N426B26B2sg26B*022qG26B2qG26B*022sg26B*022qG26B*041dd1uo1sS26B26B1uo26B*071uo1uo26B*0b0Tp26B*072Ll26B*0a2sg*0326B2sg*0422a22a1ds1W523I1T21T21fm1C52sg2sg26B2sg26B1Lz2sg2sg1RU1RU2sg2da24S*022sg24S1e82sg1ND2sg2sg1aS1fG2sg1uy1vi25x2sg1RU1RZ1SJ2sg2sg2cj*072sg*032fd1pc1pc1m41Rc1m41Rc1Ua1jE1KX20O1nw2sg*0n1Cz1GZ1GZ1Cz1GZ1Cz1Cz1GZ2sg0Zh1e81Rc2dD16w10l13n1vi1vi2bI29q*072sg1/r1/r2sg2sg1RZ*0523I*032cj*051Mt1Mt2sg*051jk2sg1q22sg2sg1/v2sg*031YV28v28v1Iq1Iq2sg1m423S2sg2sg1au1CX2hA2Ge2sg2sg1m4*032nC1m41m41GV*032sg*0U26B2sg*08!2sg*022BO2sg27m1/v2sg*0a1R22sg1/F2sg1/F1/F27d*032sg1GB1KX2a62sg2aO*031/v1/v2sg1/v*0622D2aO2aO2sg2sg2aO*0e2sg2aO2aO2sg2aO*032sg1/m2sg2af*032sg*022aO2sg0CW0N415m0Lo0Lo1hq1hq0Lo1hq1oi1cW2sg2sg1Hn1Rc2d50La0La0MM0MM0L/0L/1g21g21441440La0La0Uf0Uf2XR*022XW2XR*051/v*0j2sg*031SJ2sg1SJ26Q2sg*052l/2l/2sg*021uR2sg*041Tg1Tg2sg*021/v2sg*0c",
-          "fonts": "-*0J4-4--4--4-*084*0q-*044*04-*0a4*0j0*0b-1*0L-11-*0a1*07-*071*0c-*0A2-2*08-2*02-2*02-2*02-2*02-2*06-2*06-2*06-2*06-2*0e3*03-*0s3*0i-533-3*02-3*02-3*02-*033*0b--3*07-*0253*03-53363*02-3-3*0263*02-3*04--433-3*07--3*0b-3*0j6*0336*043*08633633663363*0363363663363*0263*02663*0766-*023*02-3-3*046*0b3*0a6-33-3--363--3*0e633663*0h6*05363663*02663*04633663*03663*0a663*04663363*0466363663*0j663*046*0536*0333633-36336336*053633636363*0563*0263*0563*09663*0e63363*036363*036*02363*0a663*0g5*093*0k6*023*0863*0d63*0d6"
-        },
-        "bold": {
-          "widths": "!000*0I15Q0000KN0000000Q20000000Yi000!*071r11pZ17l1lW1v/0GG10z1wd1xV0GG1hu1cH1dx1vt1yr0GG0Yi1vR1kW1sN1rK1e31f+1pw1hu1LJ1Fd!*041lj*020Hc1eQ!*0a1nM*0j11a1vH1hu*09!1Gi1Jh1Ma1Hr1Hr1On1k/1ws1E+1Qh1Uu2jY2ly1IT1IT1uo23I2tk2wD1Hr1Hr1Gi1NM1tj1G81Gr1Gr1O41O41Z81Z81IT1ER1DX1i11Gi1Av1IT1iY1Hw1KE1Av1KX20q1yU1yU1n+1ap0001iY1iY000*06!*031Hc0RA1yB1b91b91hU1iX1kS000*071wC1yK1LS1Vp1Ku1VS1VS1Gr2mX1UX24H1VS2z8!*0z1NR2vj1NR2vj1hb*071NR1hb1hb2vj1NR1hb1hb2vj1NR1hb1hb2vj1NR1hb1hb2vj1NR2vj1hb1hb2vj1hb1hb2vj1NR2vj1hb1hb2vj1hb1hb2vj1NR1hb1hb2vj2vj1hb1hb2vj1NR1hb1hb2vj2vj1hb1hb2vj1NR1hb1hb2vj1hb1hb2vj1hb*072vj1hg*031NR*0s1hg*032vo*021hg*0b1NR2782lI2lI1NR2lI*021NR23a1MI1ua1NR0V90CD0k91NR*032lI*0b1xx1xx29K*070Wx0Wx2vo2gG2vo*032tO1Qc29K29K2vo29K*022tO29K2tO29K*022vo29K*022tO29K*041gm1xx1sS29K29K1xx29K*071xx1xx29K*0b0Wx29K*072Ot29K*0a2vo*0329K2vo*0425j25j1gA1Zd26Q1W91W91iu1Fd2vo2vo29K2vo29K1OH2vo2vo1V11V12vo2gh27Z*022vo27Z1hg2vo1QK2vo2vo1d/1iO2vo1xG1yr28F2vo1V11V61VS2vo2vo2fs*072vo*032il1sk1sk1pc1Uk1pc1Uk1Xj1mM1O423W1qF2vo*0n1FH1K61K61FH1K61FH1FH1K62vo10p1hg1Uk2gL19E13s16w1yr1yr2eR2cy*072vo22y22y2vo2vo1V6*0526Q*032fs*051PC1PC2vo*051ms2vo1ta2vo2vo22D2vo*032012bE2bE1Lz1Lz2vo1pc26+2vo2vo1dB1G32kJ2Jm2vo2vo1pc*032qL1pc1pc1K1*032vo*0U29K2vo*08!2vo*022EX2vo2au22D2vo*0a1Ua2vo22N2vo22N22N2ak*032vo1JK1O42de2vo2dW*0322D22D2vo22D*0625M2dW2dW2vo2vo2dW*0e2vo2dW2dW2vo2dW*032vo22t2vo2do*032vo*022dW2vo0G20Qc18v0Ox0Ox1ky1ky0Ox1ky1rp1g22vo2vo1Ku1Uk2gc0Oi0Oi0PU0PU0P80P81ja1ja17c17c0Oi0Oi0Xn0Xn2++*022/32++*0522D*0j2vo*031VS2vo1VS29Y2vo*052p82p82vo*021x+2vo*041Wo1Wo2vo*0222D2vo*0c",
-          "fonts": "-*0J4-4--4--4-*084*0q-*044*04-*0a4*0j0*0b-1*0L-11-*0a1*07-*071*0c-*0A2-2*08-2*02-2*02-2*02-2*02-2*06-2*06-2*06-2*06-2*0e3*03-*0s3*0i-533-3*02-3*02-3*02-*033*0b--3*07-*0253*03-53363*02-3-3*0263*02-3*04--433-3*07--3*0b-3*0j6*0336*043*08633633663363*0363363663363*0263*02663*0766-*023*02-3-3*046*0b3*0a6-33-3--363--3*0e633663*0h6*05363663*02663*04633663*03663*0a663*04663363*0466363663*0j663*046*0536*0333633-36336336*053633636363*0563*0263*0563*09663*0e63363*036363*036*02363*0a663*0g5*093*0k6*023*0863*0d63*0d6"
+          "widths": "1Hc1s62tb2ca2oi27P1G31rY2Du2ly2JU2n91V51D51UN1L51v/1kt1Rw1zU2SF2rh2bI2732xd2q21W/1zc2qw1/P1KY1uo2ES2dt2EX2ex1XW1GG1NW1Ak1Oo1xQ3re2RU1Ii1s+1Lq1rA21S1IM1Ss1To1IM1EI1yi1IM1+K1Ty1JI10o1/+1L61KO1pS1Bq1To1Hw1ZE1x+1y81Cc1Ni1z41XW1Ak1ZO1Ni1W+1pe1Fa1Eo1ts1Z01wq1Vg1Je0w+*020Ju0w+15410S2fM*011ti1zS1Aa1ti1tM1a41ti1Eo1va1ti0Fq2fM1s21ti1nQ1tC*011q01u40Fq1tC10I1ti0RM2fM1gO1wK1ti1ts2hu1ti1tC0Oa2hu1ti1rg1A01ys0HM0DI14W1/G*011Oo0OE1i20Cs0+21yM1po0Ws1kI1x+0L20PA1Ds1z40K61la1gu1hA1GU1D80Pq0Xe1Au1sG1wU1tW1iG1mU1x+1hK1O41H21yW1s21u41tC0t40V22Os3fw2Fe3co59e2/A1xc*012Ji1Bq22a15S0Pg0V22dg1hq0RM0Ja13Q1SM10e0AK*0115S0Bc1SM0Bc2ra0/i2ra*011zS*021ay*010Vm*012YW*013c4*011X8*011fe*01292*011SM*020Gc2pC1UY29Q1IC1bE1H20/i15S1SM*010K60HM1c61r61aI1j81eM1qk1q01cK19W0Ci*011dQ2ra1UY0AK*010Bc0uu0+G15S1ti24+2ra*071zS*011C+1zS*011C+*011ay*080YY0Vm*072YW*023c4*011X81fe2pC*051UY*012922v429229Q*02292*051IC*031H2*041F01C+0/i*0315S*071SM2by1SM15S1SM*012jc*010KK0/i3m42s60si0SS1v01ay0Vm0K60HM1c61r61cU1la12q1qk1q01cK2YW3c41fe10e1bE1F02ra*061zS1C+1ay*010VQ2YW1fe*022pC*01292*021bE*011H2*021KY0Vm*012YW1C+*012YW0Vm1zS0No*011SM*0215S*012jc*011C+2YW*0129Q1zq*090Hq1ph12e1su1Ca*011sO1Ca21u14s*011ni1vC0SJ2lS19T1Wo1Ca1xG1OH1iO1N919T1xG1sO1iO*011hF1sO*010M/*011nx*010Uo2ra*011zS1X82pC1UY1KY1bE1SM*011cq15S1oC0B21ay3c42gI19M0Vm1fe29Q2ra*020Vm1SM2pC1UY1H22ra3m40vA1To*012vI1cK*011lE1WG25i1Je1mq*032vS*031U01/Q1n+1sm1zy1ze1Jy1PY1S81PY1eM1qO1jC1n+1M+1p41zS1i+1w61mK*011oM1Uu1pe1JS1ts1qE0/W*011FY1SM*011mU1Gg1qk1FE1i+0Eu18+0Eu*060GG0Eu2ew1U01/Q1n+1PY1jC1n+1Uu1qE25i1Je0Xe1tC1hg*0912A0Ny1To*012vS*011To*011mK1Q61qO1o81Q619i1ky1pe1tM1lu1lO1vY1x21ts1jW1j81uo1lY1mU2dA2e21ue*011lu1xQ2d62e21wg1zo1u41va1l01vO1uo1uy1Bg1BU1IC1GA1ue1vY1sQ1cg1u41pe1ue1cU1y81A01po1rK1Eo1pI1nw1h60QQ0/s*011rg0K61oM0M80Ja0Lw0/s1s+*011p41la1vO1nm1ke1ko1hg1Mw1oi1eM1TS28g1EM1GQ1Hw1bo1y71GQ1Hr1EC1Ag1AO1Cp1CX1xG*011Qr1TO1Hh*011JF1Hr1GQ1Bu1yP1JT1/Y1yU1GQ1X41yP1kf*011DD0WC1CI17U1ly1cM1Fi1zq1A6*011EM1xG*011JT1EM1Fi1FM2wH*011yC1Vq1PO1Te1Ak20W1YS2eQ1bk1JS2sK1Rc1KY27025i1Pu2f81yM1wg1VU20C1wg1P01G61Jo1H21K02aM1uI1q01IC1BK2kW1Is1w61Ey1Jo23q1q01po1lO1uI1t829G1rU1qO1wK29G1pI1os2Ga1uy*011ZE1q01wU1Zk1uy1U01uo26e1rU1ZE1t81uy1s+1Ds1uy*011rA1uy1oC*011Ee1rg1qO1pe1Ds2gI1mq1t81uI1bY1ji0Tk1mq1rg1uI1wA1Qq1fo1gE1iw1Ns1UY2cE1sc1Ee1RG1oW1UE1DM27O1Hm1Si27u2ai1Si2ha1Si*012bS2lS2Hq2lS2bo2lo28g*012bo22k2ma24m22k25W2i622k*011jM1w61pI1DM1va1fI1uS1DM1wA1LU1Qg1wA1UY1wA*011IW1wA1Q61P01wA1UY1z41wA1IW1BK*021A01BK*031VU2kM1BK*012j21BK*021DW1BK1QU1zI1Mc2kM1BK*012j21wA1PE1Pk1vk1UY1PY1vk1IW1wA1Ua1P01v01UY1Oe1v01IW1tW*021wA1uo1tW*021w6*021wK1tW1Oo1z41v01mA1D81Fa1pe1Jo1qk1M+*011+61/G1Ak1Jo1Ww11u1ic1im1fS18w1cg1uS1tW1oi1Ka*011nm1sc1ke1Fk1tW1mq1Hc1LK1lu1PY1mq1j81wU1Bg1Uu*011zS1ZE1Bg*011O42oG2cO1GA1Ye2be20C2k82j+1/+2o+20s1/+2NQ2CU2642om2wa1Si24+1Gg*022861Gg26I1ts1QA1Bq1nm1HQ1ts1gO1lO1FE1FO1lO1Ka1FE1lO1wK1Zu*0322021o1Zu*0119i1fS1AY1bu1Au1Ku1yM1Qg1tW24+25i1M21Ni1L61Hw1LU1tW22O22Y1LK1IC1Jo1Hw1Qq1tW24w23A1IM1UO1Hc1Hw1/Q1pe1Je*011rq1NC1Rm1pe1tC2362201pe1NC1/+1ue1L61Ku1uy1PY1T41zI1MQ2om2G02Fy2le2MK2r02le2uC2Hq2GY2HK2Hq34U2NG2Hq2Fo1m61Oe1Mc1ke1PO1BU1kI1Gq1m61L61MQ1ky1PO1Ak1la1Ka1ts1OS1lY1bE1lO1ts1gO1u41DC1va1AY1x+1Pk1xQ1Cc1Ak1tW*021vu1uo1tW1ES1tW1BK2tw1Gq1Oy0FU1f40Yk*021qk0FU1xQ1n+*061tC1n+1mq1ts1n+1ts1n+1yM1n+1V61n+*011yi3a22Sw2jG34q2hE2aC1UY2D223U1+624m2081RQ1NC1tW2bo0FU1bu0FU*011bu1Ye0Zg2ha*0111a1GV*031Ua*0522u22p22u22p22u22p2n42tk2n42tk1Ua2n42tk2n42tk1Ua0D/1kS129*010YQ*010Zr0YQ18O0Yd0D/0YQ*022Gi2d/2kX2Kv1GV*031NW*0522u1GV22u22p22u22p2n42tk2n42tk2n42tk2n42tk1NW1fr0t/1On*031O4*052fV2aT2fV2aT2fV2aT2gZ2cI2gZ2cI2k12cI2k12cI2k113R296*0127h2b51yc*0826n1Up1/l1/v1/l1/v26n1Up26n1Up1/l1/v1/l1/v1/l0/z*011Rh1V51Rh1V51yc*0826n1Up1/l1/v1/l1/v26n1Up26n1Up1/l1/v1/l1/v1/l13W*011vj1n3*021vj*021n3*011R21U61QB1Tl1QB1Tl1R21U61R21U61QB1Tl1QB1Tl1QB0Yh1fr0Yh254*082D52xH2Bv2542Bv254*011tN16K1tN254*082D52xH2Bv2wW2Bv2wW2D52xH2D52xH2Fe2wW2Fe2wW1tN1NW1ue*0822p1RP1XM1Uu1XM1Uu22p1RP22p1RP1XM1Uu1XM1Uu1XM11p11I11p1Lf*022bk*032e928h2e928h2e928h2O92HQ2O92HQ2O92HQ2O92HQ1A61x+*0823W1W01/v1/U1/v1/U23W1W023W1W01/v1/U1/v1/U1/v11p0YQ1bI2f3*051ue*0522p1RP11p1NW1GV*031Nt*032gm2tk1fr1On*051O4*032k12cI1fr21O*061o31Rw1bI2zB*0620Y21O*0334N*022sA*0134N*011Jl2DE254*051tN1Av*0611p1yc1Uk1TT19b*0115m2zB3cE3/3*013mS*013/3*011az1c/1Lf2hw2PM3m01c/1Lf2hw2PH3m01dQ1Mf2iF2R33nt1c/1Lf2hh2PC3m01dQ1RA1Xe2Ye2PH1GL1fh1fc1nc1qO17g1vk0YY2ck1yW1z41tM1u41x+1w62go1xc1vu1BK2o21zo1s+2OC1z4*012cE1uS1BU2421zo1+A1xG2eQ1wA24c1xG1zy1wA1Jo1zo1zy1xw1zo1ti1ts1JS1xQ1vu1sQ1JS20C1r61xG1w61m61r61xQ1Cw0GQ0ZU1YI1QU1Rm21o1ke17U1kS1eC1gk1kI1hA1y81su1M52pr1rz1lW1uy*011cH1kt0Hq0ZF1qv1r61RU1Bz1vC1lW1GV*022vR1m61vC*011hY1u0*011r11pK1P82k61zF1su1/P1i11ib12A1eW1r61su1o81hY1sf1zU13j1vR13x1261bN0+b*011ce1a00s/*0110z0SO1kX19E*011ds14H0Xn14n0Y81811xi0Zc*010/l1sm12W0/l11a*010Uk0Ua0/l0rX12y1xm0/T10E0VR10E*0112W0K50/g19p1xm11a0Pg0+P0We0Yd10X0US0rX0Es0/g11a0+P0We10k10X0US2hk1w6*010RM2i61wA1w610y0S41aS0Uq19s1zc1a01rA2o+0W40S41Ee1t81uy1w6*010RM1VU1js0Hq2i61wA1w610y1aS12g1fo1iG19s1nG1w6*011o81d21cA1Bq0Ek1b00Ek1wA1cA0/l0VR*0110E0Uk0Kk0Ap0/l0/g0EQ0C/0EL0EQ0AE0C/0AJ0WR1xm*0110a1aX0/T10E*010Uk0IO0K51fm11p0Ut0/v11a0Ve14d0Ve0Zh10E1D0*071GV*01296*011Ua1Zd1KE1Q31kt*051L5*012mW2oi2co2gZ1z2*0722N22y2FH2G92wt2Ac2hU2jY0QU*070Xn0Ws1zc*011p71tI1ct1c/1vC*051ZG24x2H32HQ2iF2nC1qq*071Wt2rU2ua2cf22S*071Zm23N2Ge2H82jO2nW2f+2kN1D0*011kt1lH1z21Cf0QU*011vC*011qq*0122S*011D0*071GV*01296*011Ua1Zd1KE1Q31z2*0722N22y2FH2G92wt2Ac2hU2jY22S*071Zm23N2Ge2H82jO2nW2f+2kN1D0*061GV*011LX1Ic1GV1e8*041z2*011Cf1z2*011ZL1QB2hr2871Rw1e8*020QU*050K5*011af0/O1e8*021qq*031zc*011qq*011vs*0124420T1H31e8*0222S*042j11+Z2g82111Tq1e8*011pe1u51LU22X*011nw*011cj132*031+m*031po1gE23U*0120C2sg1po154*0319M*012kC*012Q3*013sZ2Q33xy3sZ1X828g1S81eM1NM*041F01UE1ke*011NM*031K0*011NM*011F01S81iQ1NM*011S81Je1NM1S81iQ1NM*011S81Je1NM14M1iQ26I14M1F01IM1NM1UE1NM1S81tM1hU14s1F01GA1Eo1S81po0RM1S8*0214M1NM*011S8*010S41uy1Wc1w61dm0S41Wc1w62jm1Sl2Q321o1NM0Ou*050SS*050Vw*0619M2sg0Wi*012Wq*011Ds*011To27k*021R22jE1e81Ds*052uM1S82wa3ls2wa26I1zq1Ds1IC2c5*092sg*0122Y1u5*0413G1u5*0422Y1u5*0222Y1u5*0222Y1u5*0222Y1u5*0S22Y1u5*0v1tM*011u5*0322Y1u5*072sg1Ua*022sg1Ua*022sg1Ua*022sg1Ua*022sg*031Ua*0b1/w*0122Y1/w22Y*051es*0122Y*020++2iA*012dK*0118c*012dK1YS18c*0122Y*012dK*0118c*012dK1YS18c*0122Y*012iA*0222Y1qE22Y1CQ22Y*0a0Jk22Y*0c0Jk22Y*042dK*022h022Y*0a1yM*011os*0122Y2c52sg2c5*021Z0*011pw2c027Y2aO*011EW2uf32E33p2c5*021ja2c5*081v92c51v92c51EI2c5*011Ex1QB1Bu1Wt1l92c5*021L02c5*0b2yV*011Yo36s1nG*011vW1gY1Os1wq2c5*0s1NM1PE1uy28U1NM1PE1uI28U2c50Ms16u1B6*010Se0TO1mq1QU1TE2c5*0b1Yo2c51VA*051Yo*032c5*0a1ky2c5*091JJ2sY2Ge2TA1wq22X*031rA*011iw22X*0223S22X1gY1Os*0224M1Os*0122X*031Os22X*0e1VU22X*0b1FE22X*0722022X*0a1Xs22X*011Z022X*021PY22X*0d2c5*0522X*020On*011k5*0122X*0g0GQ*0122X*012c5*0922X*0n2tc22X*0x1BU27E1S81Je*010+c*011LA2t+*010Uq25C0YO25C1S8*0126I1Lq1GU1BU*012iU*012Oi1R+*013cy*012gy28U*010XS1qE1Zk292*0316a*01104*011qO*010X4*010PA*012oQ*0139q*012RK3Ps*0146c3Ps*0146c3Ps*0346m1Os*3/2z82OM2u8*0135c2u8*021iQ*012eQ*012ew*012Cq*012ps2Cq1iQ*012vI*0134U*022vI*032A4*0324G*011Q6*0329w29m29w29m29w*0129m*0129w*032Gu1+U*012as*011Mm*013fG*032qS*012Mq*012u8*052MA1I82u8*011iG*012u81py2u81m62u82z81iG*012u8*011iG*012u8*011iG*012u8*011iG*012u82142u82142u8*07214*012sg2u8*041po2JM1po1V62JM1V62be*011Je*0128q0/s0WM1hA*010++*010OO*010R8*010Pq*050/C*011qu*011yC*010Q+*010z00JY1BU*041po1xw1BU*031wU*011BU*031Xi*0322Y*042EM22E*0422Y22E*052Fo2vS1S8*042ki27E*022ma1ZE2lo*011Pu*041T4*010Io*0116Y*012hk*022eQ1To1po2421HG*011po20s1uS2k8*0129c1qE1Ww*011zI*011YI*011Te*012fi0++*011ke11Y*011Qg2f817g*011vk*012B0*021Uk*032Ic*012B025827E4xy22E*0f2Ae2nq15y2RU0Oa1po*041wq1po*041Rc*011nQ1kS*011po1Ee1Pu*012h0*0122E26I*021po*010Ok1/G1GU*041AE1eM*031Zk*011Uk1+U1PE*011Uk1LA*031Ww*011Lq*021LA*011QU*011LA*021po1LA*011Uu*011po*011Qq*011po*091WQ28g3bs1po*011Ey*011py*011po*0a1py1po*0n1YI*0128q1GK2Im1SM*031Gq*031po*0c23q*011Je*011G6*071Je*011G6*032AS*011G6*073fG*011GU1GA*011uo1rq1bu1S8*011RQ1S822E1S822E*011S8*041po*0113m0WM*0119M1po1py1lu1OS0yI2h0*011po*011Vq1lu1sc0Ya*011IM*032mO22X*082u8*031Jo*032iA*031/w2h02sg0Rs0Io28g*01214*012ng2h01zI24m1fI*010Vm0No*0129c*011mK*012u8*012RK46m2z82OM2u834K2CA2vI*0134K*022u82Lu2u8*022JM*012wk*012u8*051K01a4*01292*011BU1n30Hq1n31ue1IA1vM0Zh1Rw1z21Cu1qv1H31i11W526Q1GV1W51OM2Mf2me1su1Cf1oL1D51EI10J1vC1cH0rk13j1zc1H31Ii1BA1BU1uI1wA2hY1IC2hk15o1yW2hY1vk1vO2i61JS1K02hO1wU1w62i62gI1ae1wA1wU*011wq*012h02hY1vO1wq1nc2jc1qu1ue1wU1s+2h01ji19s1B12aJ*011GB1GQ1zh1nL1GV*011yK*011GG28F1H31cH1H32aJ*010KX1x+1Rw1Cu1ip1H31AJ1yK1ew2kS1VD1QU1w+0K51VD0K51Rw1yU2aJ*011Rw0O31R22aJ*011J61TY1H31J61xd1GV1Rw1yK1X91oB1X91gv2ow2as1Ua1P0*011PY1xm1z41xm1Fk1q01FO1R21R+1Uk2F42+Y1IM1SM2ck22u1PY1+U1UO2em28q1WQ2hE1Qg1Uk1w6*021wK1tW1Oo1z41Zu*0322021o1Zu2/62+O2ZS2+u3nE34U2+01BK*021ys1BK1PO1BK1Ak1Uu*011Ak1ZE1CQ1Cm1/Q2gy2jG20M2oc20M20s1pe1Ii1H+1pe1NC1PO1pe1e8*0d2yQ2sg*020Mi1Di1Rc*011pe0QQ1iY1Rc0Ok1po1e8*011pe22X1m6*010YZ*032sg*011fo*01208*0121y20i1iY1qa1po0FU*0413+14W19i1g04I06XM0000Ea0TY1KO0NI0Ms12A2sg0PA0Z6*030FU0W81g00FU1hU0FU0QQ1fy*011po1S82tc2c5*0/1Hc1ue*011Uk1vs*011V51Cu*011fZ1J61JT1H31pU*0126Q1QU1n31zc1IA*011GV*011Rw1V51fZ2qw1H31vs1Hc1GV*011yK*010K51W/1On*011n31TT0KS*011ta*010KS*011rT*011qa19M1qa19M1zc1hq0Tf0QU1OI1xm1Vq19i2Ul2wC1D81Fa2wM2dD23K1/G2EI23y2oC23I1BK1i+1Pa1vO2nU21I1Fu1ky1PO1yM2BY2es2CE2cN2U62tu1W/1vC25H1Lk3kb2va29l1lu1qk*011H+1qO1lu1aI2SG2qe2Dw2lo24Q1NC1We1G+1vs1r11Ns1yi1lk1cg25s1R+1H71z22xK2ck3kb2va1Wc1uy16E0Yk0S4*071d4*0e0Mi0TO0Uq0S40VH*010Ds*0214s*010Yd0TE19J*011Rw1z229b1KT1v/1kt1mK1i+1xc1sc1cH1hq33f2pV2X/2qF2Ot2pi2nM1/P2nM1/P2lS1/P1JT1lR1Cu1r61wK1js1wK1js1Gi0Zh1qT12I1+21K12ig1Fk3kb2va1ue1zc1OH1V025827Y1W/1zc2lI1Rm1rA1a41AE1qk1uI1eC2g41Vg1lE1fI1uy1zc1uy1zc1po1hg1mq1fS1f41a41ts1rK0XI1XM14s2Iw1Z01es1RQ1Ka1ic1Vq1tC1c610S1s+*011rA1n30Hq1OW1z21c610S1xw1cA11k0QF0WM0+F0GZ1H71c90Mi1UJ1E91w61b0*011wA1MG22a1hq0PK1P01sm1N81tM1P01sm1V51zc1Cu1qv1QU1z21IA10f1zc1hq1Z81rU1P01va0PK1yM1wK1mU0Ja1AY1A01yC2wk2dg1Oe1wA1iQ1oM0Z60Ek1Qg1qu2Ba2be1yM1lO1po1O41w61lO1aS1ji18w1/c1q71AE2e+1pU1ue26Q0K52Xo0B214i1zy1xc*0217U1fy0L+0QG1cA*051O41F00001IM1Ye1va1mq1cA1LU1Qg1wA1UY1wA*0122O22Y1DW1IC1Jo1Hw1F01M+1lO1R+1Lq1lO2Hq2GY2Iw2HA35c2NQ2Hq1nm1Ns1LK1nm1QA1C+1nm1w62cu10S1os1Wm0RM1vk11O0X40Zq2g41wq*0117K*011qu2jQ2m0*012iK*011xm1lk0OY1sw1bk1D814C1yM0TY1wq*012g4*011FY1m61r61nm1xQ1iQ1xQ1iQ1wq1rg0+G0GQ0Cs14W2hO20s26e2qI1w61vu2m01SC10y1eC0KU*011HG1yr*012n4*011Hc26w2WK2+k2ZS2Vu3KC0LQ1vE1qY1SW1Fk1YS1G61AE1Y41FY23U1oW1O4*031yM*021po0Ws1kI1x+0L20PA1z40K61la1gu1hA1D80Xe1Au1wU1tW1mU1x+1hK1O41H20L21oi1gu1tW1Au0AK0Ja2ra2GO0G20RC2ra2GO0KK0Wi2ra2GO0KK0Wi2ra2GO0G20RC2ra2GO0KK0Wi2ra2GO0Tu0RC2pC2HA15S1dm2pC2HA15S1dm1zS1Bq1s21zy1C+1Mm1s21zy1C+1Mm1s21zy1C+1Mm1s21zy1ay1j81ay1j81ay1j81ay1j80Vm0ZU0YY0ZU2922om10o1fo2922om10o1fo2922om10o1fo2922om10o1fo1H21O41H21O40Tu0RC0/i1bY0/i1aS0G214s1F01vY1pI1fe2jc1lO2jc1lO000*090EO000*020L200029Q2g410o1fo15S19M15S19M15S19M1ti15S19M15S19M15S19M1SM1P00G20RC0G20RC1nw1z41R+21y1PO1/m1PO1/m1PO1/m1PO1/m2t22EC1vE2t22EC1vE1SM1P00KK0Wi2fs*0121S2t2*012fs*0221S2t2*012k8*0226y2xK*012k826y2xK*0131s2PS31s2PS31s*012PS3vW*023ik3Ow3AW3Ow*023AW3fc31C*012Q02Cq2Q02Cq2Hg*022tG2US*012Hg2tG2US*011JS2BO*022Os2oc2Po*012e2*0220s2rE*012Ts*022FS352*012fs*0221S2t2*012/62Nw3cI*012k8*0226y2xK*011ay0Vm1SM0X40SS0Ou0OE0SS0Ou1Pu*012dq2DG2EC*011Pu*012dq2DG2EC*011Ua*012i62Im2Ji*011Ua*012i62Im2Ji*0130m*031YS31s2Dc32o*0126I2xU*0127O2O81Pu*012dq2DG2EC*011P01Ua*012i62Im2Ji*012dA*0224m1Vg2dA*0224m1Vg2ig*022921ZY2922/A2Sm2/A2Sm2/A2Sm3u2*023kQ3ME*013Dq3ME*023Dq3dk3462O82EW2O82EW2Fo*022wa2Fo2wa2zW*021Lg2qI2ca*0222Y1TS2RA*022Im2dA*0224m1Vg2Ze2Q01pI2ig*022921ZY2fW24Q2fW24Q2kC29w2kC29w3v83k23v83k21+g2FI29c2fW24Q2kC29w0Gc*023sO*0131C*033Jw*033f2*05406*033vW*023ik2Uo*013a+*013xY*0134q*033TQ*033my*0547i*033Ge*023sE32I*013ia*013u2*023kQ39K*013463Em*0539g*0110e0Bc132*013IA43e3RO3IA*044zg4pU4MS*0151A*015rm54y4Um*014SY4L85te5ka56q50a4Um5rm54y4Um4SY4L85GQ5fE5aY4KG4DE4uq4Yg4cM43y43e4uK43y4uK*0148I43I4d43/u3Ge45q*013LI3TQ3Ge3Cu3KC3Cu4p64fU4MS4p64fU4p64fU4p64ny4ek3DU4c83MY3DU4c842W*013Iq3zm4c84gQ*0347C*014MS4W44MS5rm5GQ5rm5GQ45q3Yc4gQ*0147C4DE4qG4c843I3Cu4uK4sI3N64MS3Cu41w3Ge3+y4W4*014MS4qG4c83R04cs51K5rm4c84hM3aw38E3p25z05Bc5Gc3/05724K+2IG2v42XwhE80Lw0Gc0Wi0FA0Lw*010Gc0LG0Gc0JY0Gc0Ou0Gc0AK0Gc10e0AK0Ja0AK0Ja15S19M0Bc0Ju1SM1P00G20RC0Bc0Ju2ra2GO0G20RC0/i1bY2ra2GO0KK0Wi2ra2GO0KK0Wi1zS1Bq1s21zy1zS1Bq1s21zy1zS1Bq1s21zy1ay1j81ay1j80Vm0ZU0Vm0ZU2YW36i1Ww24Q2YW36i1Ww24Q3c43jg2d62ki3c43jg2d62ki1X821S1FO1KY1X821S1FO1KY1fe1i+1eC1hq1fe1i+1eC1hq2pC2HA15S1dm1UY1+g15S1dm29Q2g410o1fo1IC1O40EE0KU1bE1nQ1i21qk1H21O40G20RC0/i1bY1pI1fe15S19M1SM1P01SM1P00KK0Wi1Ds1G61qY1tC1qY1tC1qY1tC2sg*01000*032we1Sg1uW1nV1tS1lM*0114H1xG2d90Ig1zA1lo3uY29J2gm2d91Hc27G1rz1uM14+1IP1zv1Hc1GQ1+w1ip1n8*0114H1Sg0Ig1Sg1Hc1/P1jM*011iw*011M2*011ic1NM*011hU2c5*1m1HQ1F01zy1PE1nw1lO1N81Ty0YO12q1DM1oi2jm1/21Yo1y81Yo1D81m61qu1S81BA2n61Ee1xw1qu1uo1yW1gk1yW1sm0Yu1yW1CG0LG0YO1wU0LG2ps1CG1wK1yW*0116Y1dG13Q1CG1oW25M1qk1oW1cg1wK1tM1rK1Ee1gk1ay1FY1Gg0RM16a1nQ1aI23q1Ku1MG1oC1MG1py1eW1ei1FO1mg25M1qu1fy1ky1oM1qu16O1qu1d+16k1qu0Ek0/81dm0Ek28K1qu1n+1x21qu0+c13w0PU1qu18+1M+1hg1qO17U1Hw1wU1vE1FO1kI1i+1HQ1Jo10o1fo1vO1gY29w1R+1O41vk1O41va1iQ1i+1H+1sc2bI1DC1o81os1sQ1s+1bu1sQ1n21e81sQ1uo0Kq15I1oM0Kq2dq1uo1rq1Bg1sQ11O19W1041uo1g01X81qE1v01aI2rO2202421Rc23g2M62zi1V62le1WG2nA2i62xK1/m2PI2nA29w1Rc1im17K0Vm1tM1h61k40OO0OE19W0+w1Wc1qa1hU1i+0Ya0RC12A1kI18Q1Ka0ZU1n216Y2tQ2b423g24Q1Cm2ai1Qq2I+1WG25M2Sm27a2PI2A41WG2mO1Ye2i62pW2jG2A420W2S22pW2bS1SM1iG1b00Yk1uo10e1ji1fy1oC0RM*011kS11O1Za1qa15S1ky1hg1040SI1541sc19M1Ss16O1qa14i1HQ1/m1Zu1zy1zS1Oy1qu1MQ1lu2ru1T41Vg1GK1+K1RQ1BU1y81ZO2xK1xQ1Oo16Y0+c0LG10e0Q20Qc12g0++0Ea0AA0+c0Gc1Fu18w0ZA13w0+m0OO0+m0FA17A12g1uy0+w1100Lc1K01F01Oo1nG1ic1Ku0P610I1DW1jM2fi1SC1iG1s21Cc1Eo2hu1HG1AE1kS1DC18w1DC1ke0Uq1G61BK0Ou0TE1vO0Ou2pi1ze1qO1DC*0111Y1dw0Xe1BK1F02lo1xw1F01hA1+624c1QK1+g1Rc1Q61Wc1XC1w61Di21y1xw2Qk2dA1UE1Rc2ig2hu1/G1Je1Jo26I2Hg1LA1ZY1sm1fI17q0Wi1cg0ZU0++1c618Q0So0Jk1cq0QG1Xi1mA17q1fy19s0ZU18c0S41mq1aI1K01bY1ay0Q+1zS1BA1yM1O41mU1h61NM1PO0Q+0V+1wK1hU2dK1SM1W21uy1W21xc1lO1mU1Oe1tM2hk1rA1os1po1nG1vY1b01w61o80RM1w61wA0Ek0Q21js0Ek2i61wA1uy1vY1w610y1aS0Uq1wA1fo1WQ1iG1fI19s1HQ1F01zy1PE1nw1lO1N81Ty0YO12q1DM1oi2jm1/21Yo1y81Yo1D81m61qu1S81BA2n61Ee1xw1qu1uo1yW1gk1yW1sm0Yu1yW1CG0LG0YO1wU0LG2ps1CG1wK1yW*0116Y1dG13Q1CG1oW25M1qk1oW1cg1wK1tM1rK1Ee1gk1ay1FY1Gg0RM16a1nQ1aI23q1Ku1MG1oC1MG1py1eW1ei1FO1mg25M1qu1fy1ky1oM1qu16O1qu1d+16k1qu*010Ek0/81dm0Ek28K1qu1n+1x21qu0+c13w0PU1qu18+1M+1hg1qO17U1Hw1wU1vE1FO1kI1i+1HQ1Jo10o1fo1vO1gY29w1R+1O41vk1O41va1iQ1i+1H+1sc2bI1DC1o81os1sQ1s+1bu1sQ1n21e81sQ1uo0Kq15I1oM0Kq2dq1uo1rq1Bg1sQ11O19W1041uo1g01X81qE1v01aI1Gg*0P0Ek0/81Hc1K01rA1IW1C21tW1Q61Xi0L+1OI1Cm28g1PO1wA1Xi1M+1Ee1Xi1rA1sQ1Hc1Q61FE1+A1Ua1IW1w61tW1ky1sm1hK1fe1ue1s+0Gw1pS1h61sc1iQ1g01v01D81vk1lY1zy14M1qO1Lq1qu1QU1TI1o81m61sm1Di1QK1o81TI1wK1tM1ay1zy1gk1ky1Gg1MG0RM1nQ1x223q1Ku1lu1MG1GA1oC1PY1ky1ei1fy22k1qu1/c1JI1zy1n+1wA1ay1mg1260+c1qu1jC0LQ1ae1os1ys12K18m1n+1rA1s+19s1mU1041po1GK1Ak1Is1VK1qY16O1qO1DM1FY1u421S1Mm1Je1oC1Oe1vu1xc1NM1WG0Mi1x+1yC28U1NW1xw1WG1Oo1DC1WG1w61os1nm1MQ1wg24+1Zk1Oe1va1DC1eW1sQ1hU1bE1ue1sG0FA1hq1jW1Di1aS1iw1wg1Aa1Di1hK1B616u1rA1K01vk1P01SC1o81pI1rg1Hm1Mm1pe1SC1Hc1K01rA1IW1C21tW1Q61Xi0L+1OI1Cm28g1PO1wA1Xi1M+1Ee1Xi1rA1sQ1Hc1Q61FE1+A1Ua1IW1w61tW1ky1sm1hK1fe1ue1s+0Gw1pS1h61sc1iQ1g01v01D81vk1lY1zy14M1qO1Lq1qu1QU1TI1o81m61sm1Di1QK1o81TI1Mm1Je1oC1Oe1vu1xc1NM1WG0Mi1x+1yC28U1NW1xw1WG1Oo1DC1WG1w61os1nm1MQ1wg24+1Zk1Oe1va1DC1eW1sQ1hU1bE1ue1sG0FA1hq1jW1Di1aS1iw1wg1Aa1Di1hK1B616u1rA1K01vk1P01SC1o81pI1rg1Hm1Mm1pe1SC1mq1lE1po*091sw*091po*0j1tM*091Si27u2ai1Si2ha1+61Si2GE2y22Ba2GE2QO2QE2oG*022o2*012ps2u82mk2dA2gI2DG1Za1YS1O4*010Bc2ui1G614C1541101G61/21/c2cO1LK1hU1Ka3021CG2tw3f+1YS1103022ui*011G61dG3f+20C1CG2ui1Ka2tw1YS1eC1Uu1JI1Uu1eC1rK17g1R21eC2v41Si1xw2Os1xw2v41eC*011Uu2Os1Si1Uk*012fM2cY2bo3eK1Rc3rI2j23eK1Uk3rI1Rc2c02j21nw29w27a29w2ng1nw1IW1/w1nw2D+1Y41Pk2WA1Pk2D+1nw*0129w2WA2ng1Y41nw1Pk0+22wE1OS1lu1+A1qa1qu1OS2uM1/Q1Ni1hU1KY30+1OS2vS3gW1ZY1qu30+2wE*011OS1lu3gW2uM1OS2xq1JI1fI18w14C1JI22k22E1Mw1l01Ni33a1Ey2wE3j61/+14C33a2xq*011JI1fI3j622k1G637y3CO3l6*0N1/l*0N2vR*0q2x92vR*0u2yV*072y+2UY2yV2QH2yV*012SB2yV*0D2SB2yV*053WE2yV*032SB2yV*071cA29w1cA29w0So22Y*060I411Y1/w*080QQ14s1k42iA*020HM0Xo1b01qE1Jo*091tM1Jo*0j1Z0*0k2h0*03",
+          "fonts": "8*0B9*094*1q1*0A0*3V8*0I0*0u3*1E2*168*0N5*1n6*5Y8*6M9*085*0J3*0d8*0k98*0d9*018*0898*0l78*0k98*0d9*0b8*019*018989*0689*0k8*4d7878*017*0187*038*037*0487*088*057*178*017*0x87*0c87*018*097*028*0478*0478*0278*0278*0278*0S78*0v7*018*0378*0778*0278*0278*0278*027*038*0b7*0H07*0O8*047*018*0178*0m78*0o7*0387878*0s7*0787*068*0d787*098*0p78*037*028*0478*0p78*0b78*0778*0a78*0178*0278*0H7*018*0z78*0x7*0/8*3/7*848*087*148*0n98*065*0D8*0S6*1e9*0n89*0589*018*039*0789*0h09*0g7*018*1L9*038*039*038*019*018*019*018*039*098*0c9*0c8*039*058*019*018*019*0b8*0e9*038*049*018*099*038*0h9*038*059*018*059*018*019*0b8*039*0n8*039*048*0598*019*0d8*0a9*0w8*073*0m96*0v9*0X8*064*041*0I0*bK7*018*0D3*098*1m7*fz6*0r7*2e8*3G7*1o"
         }
       }
     }
   ],
   "fallback_fonts": [
     {
-      "name": "Mangal",
-      "ascent": 1241,
-      "descent": 438
+      "name": "Noto Sans Arabic",
+      "ascent": 1374,
+      "descent": 738,
+      "gap": 0
     },
     {
-      "name": "Tahoma",
-      "ascent": 1000,
-      "descent": 207
+      "name": "Noto Sans Hebrew",
+      "ascent": 1068,
+      "descent": 292,
+      "gap": 0
     },
     {
-      "name": "MS Gothic",
-      "ascent": 1008,
-      "descent": 289
+      "name": "Noto Sans Thai",
+      "ascent": 1061,
+      "descent": 450,
+      "gap": 0
     },
     {
-      "name": "Segoe UI Symbol",
-      "ascent": 1079,
-      "descent": 251
+      "name": "Noto Sans Devanagari",
+      "ascent": 896,
+      "descent": 408,
+      "gap": 0
     },
     {
-      "name": "Arial",
-      "ascent": 905,
-      "descent": 212
+      "name": "Noto Sans Armenian",
+      "ascent": 1068,
+      "descent": 292,
+      "gap": 0
     },
     {
-      "name": "Cambria Math",
-      "ascent": 950,
-      "descent": 222
+      "name": "Noto Sans Georgian",
+      "ascent": 1068,
+      "descent": 292,
+      "gap": 0
     },
     {
-      "name": "Apple Color Emoji",
-      "ascent": 1000,
-      "descent": 313
+      "name": "Noto Sans Ethiopic",
+      "ascent": 1069,
+      "descent": 293,
+      "gap": 0
     },
     {
-      "name": "Times New Roman",
-      "ascent": 891,
-      "descent": 216
+      "name": "Noto Sans Math",
+      "ascent": 1069,
+      "descent": 423,
+      "gap": 0
     },
     {
-      "name": "Angsana New",
-      "ascent": 941,
-      "descent": 410
+      "name": "DejaVu Sans",
+      "ascent": 928,
+      "descent": 236,
+      "gap": 0
     },
     {
-      "name": "MS Mincho",
-      "ascent": 1008,
-      "descent": 289
-    },
-    {
-      "name": "Angsana New",
-      "ascent": 964,
-      "descent": 421
-    },
-    {
-      "name": "Courier New",
-      "ascent": 833,
-      "descent": 300
-    },
-    {
-      "name": "Angsana New",
-      "ascent": 941,
-      "descent": 399
-    },
-    {
-      "name": "Angsana New",
-      "ascent": 993,
-      "descent": 421
+      "name": "Noto Sans",
+      "ascent": 1069,
+      "descent": 293,
+      "gap": 0
     }
   ]
 }

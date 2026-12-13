@@ -574,10 +574,7 @@ pub(crate) fn render_page_picture(
     let (image, lines) = crate::font::pdf::draw::page_picture(
         page, long_side, max_scale, &faces, &declared, &answers, undrawn,
     )?;
-    let drawn = answers
-        .lock()
-        .map(|answers| answers.drawn())
-        .unwrap_or_default();
+    let drawn = answers.lock().map_or_default(|answers| answers.drawn());
     Some((image, drawn, lines))
 }
 
@@ -838,7 +835,7 @@ fn convert_pdf(bytes: Vec<u8>, out_dir: &Path, input: Option<&InputFile>) -> Doc
             reason: reason(crate::vocabulary::REASON_COULD_NOT_BE_PARSED),
         };
     }
-    let entries = pdf.as_ref().map(page_tree::entries).unwrap_or_default();
+    let entries = pdf.as_ref().map_or_default(page_tree::entries);
     ensure_out_dir(out_dir);
     // Where every picture of this reading goes.
     let place = Place { out_dir, input };
@@ -846,10 +843,7 @@ fn convert_pdf(bytes: Vec<u8>, out_dir: &Path, input: Option<&InputFile>) -> Doc
     // The marks the pages carry (description, comments, form fields) are document content too:
     // the description leads, the page-named marks follow the pages, and none is gated on the
     // page text.
-    let mut marks = pdf
-        .as_ref()
-        .map(crate::reading::marks::read)
-        .unwrap_or_default();
+    let mut marks = pdf.as_ref().map_or_default(crate::reading::marks::read);
     let mut unshown = pages.unshown;
     unshown.merge(&marks.unshown);
     // Aggregated into one log line rather than one per page: a page the page tree does not hold,
@@ -1897,8 +1891,7 @@ fn decode_ranges(dict: &Dict<'_>, components: u8) -> Vec<(f32, f32)> {
     let declared: Vec<(f32, f32)> = dict
         .get::<Array<'_>>(b"Decode")
         .or_else(|| dict.get::<Array<'_>>(b"D"))
-        .map(|decode| decode.iter::<(f32, f32)>().collect())
-        .unwrap_or_default();
+        .map_or_default(|decode| decode.iter::<(f32, f32)>().collect());
     (0..components)
         .map(|component| {
             declared
@@ -2576,12 +2569,10 @@ mod tests {
         fn body(&self) -> Vec<u8> {
             let filter = self
                 .filter
-                .map(|filter| format!(" /Filter /{filter}"))
-                .unwrap_or_default();
+                .map_or_default(|filter| format!(" /Filter /{filter}"));
             let decode_parms = self
                 .decode_parms
-                .map(|parms| format!(" /DecodeParms << {parms} >>"))
-                .unwrap_or_default();
+                .map_or_default(|parms| format!(" /DecodeParms << {parms} >>"));
             let mut body = format!(
                 "<< /Type /XObject /Subtype /Image /Width {} /Height {} /ColorSpace {} \
                  /BitsPerComponent 8{filter}{decode_parms} /Length {} >>\nstream\n",

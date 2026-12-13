@@ -11,11 +11,10 @@
 //!
 //! The reference's bundled Carlito, Caladea and Liberation give Calibri, Cambria, Arial, Times New
 //! Roman and Courier New the same advances as the real faces, and the reference substitutes them
-//! automatically. Nothing else is metric-compatible: current releases of those same faces from their
-//! upstream projects are not, which is why a face's digest is part of the record, and there is no
-//! metric-compatible free face for Calibri Light — the face a created deck resolves its titles to —
-//! so a deck's pages can fall back to something else entirely. `classify` says which is which for
-//! every document.
+//! automatically. A release of the same face from its upstream project need not, which is why a
+//! face's digest is part of the record, and there is no metric-compatible free face for Calibri
+//! Light — the face a created deck resolves its titles to — so a deck's pages can fall back to
+//! something else entirely. `classify` says which is which for every document.
 //!
 //! # The families
 //!
@@ -891,10 +890,17 @@ pub(crate) fn classify(
 
 /// The family a document that names no face was actually drawn in.
 ///
+/// A created document names no face, so it asks for the reference's own default, and a character
+/// that face draws no glyph for is drawn in a face the reference falls back to: a document whose
+/// text is in another script than Latin is drawn in both. The default is then the family the
+/// document asked for — the reference's default, or the declared substitute for it — and every other
+/// family is the fallback `faces.not_metric_compatible` names.
+///
 /// # Errors
 ///
-/// Its pages were drawn in no family, or in more than one: the record cannot state one default then,
-/// because the reference chose per page and nothing here can say which it chose for what.
+/// Its pages were drawn in no family, or in several and none of them the one the document asks for:
+/// the record cannot state one default then, because the reference chose per page and nothing here
+/// can say which it chose for what.
 fn observed_default(families: &[String]) -> Result<String, String> {
     let mut drawn: Vec<&str> = families
         .iter()
@@ -903,13 +909,24 @@ fn observed_default(families: &[String]) -> Result<String, String> {
         .collect();
     drawn.sort_unstable();
     drawn.dedup();
+    let asked = |family: &&str| {
+        family.eq_ignore_ascii_case(REFERENCE_DEFAULT_FAMILY)
+            || metric_substitute(REFERENCE_DEFAULT_FAMILY)
+                .is_some_and(|substitute| family.eq_ignore_ascii_case(substitute))
+    };
     match drawn.as_slice() {
         [family] => Ok((*family).to_string()),
         [] => Err("the document names no face and its pages drew no glyph, so the record cannot state the reference's default".to_string()),
-        drawn => Err(format!(
-            "the document names no face and its pages were drawn in {}, so the record cannot state one default",
-            drawn.join(", ")
-        )),
+        drawn => drawn
+            .iter()
+            .find(|family| asked(family))
+            .map(|family| (*family).to_string())
+            .ok_or_else(|| {
+                format!(
+                    "the document names no face and its pages were drawn in {}, so the record cannot state one default",
+                    drawn.join(", ")
+                )
+            }),
     }
 }
 
@@ -1274,14 +1291,40 @@ mod tests {
     }
 
     #[test]
-    fn a_document_naming_no_face_whose_pages_drew_in_several_families_is_refused() {
+    fn a_script_the_default_face_has_no_glyph_for_leaves_the_default_as_the_family_asked_for() {
+        // A created document whose text is in another script than Latin is drawn in the reference's
+        // default for its Latin and in a face the reference falls back to for the script. The
+        // default is still the family the document asked for, and the fallback is stated beside it.
         let set = set(vec![
             face("TimesNewRomanPSMT", "Times New Roman"),
-            face("DejaVuSans", "DejaVu Sans"),
+            face("ArialUnicodeMS", "Arial Unicode MS"),
         ]);
-        let used = ["TimesNewRomanPSMT".to_string(), "DejaVuSans".to_string()];
+        let used = [
+            "ArialUnicodeMS".to_string(),
+            "TimesNewRomanPSMT".to_string(),
+        ];
+        let report = classify(&[], &used, &set).unwrap();
+        assert_eq!(report.default, Some(REFERENCE_DEFAULT_FAMILY.to_string()));
+        assert_eq!(
+            report.not_metric_compatible,
+            [OtherFace {
+                face: "Arial Unicode MS".to_string(),
+                reason: "the reference fell back to it: it is no declared metric-compatible substitute for a face the document asks for".to_string(),
+            }]
+        );
+    }
+
+    #[test]
+    fn a_document_naming_no_face_whose_pages_drew_in_several_families_is_refused() {
+        // No family among them is the one the document asks for, so nothing here can say which the
+        // reference laid it out in.
+        let set = set(vec![
+            face("DejaVuSans", "DejaVu Sans"),
+            face("ArialUnicodeMS", "Arial Unicode MS"),
+        ]);
+        let used = ["ArialUnicodeMS".to_string(), "DejaVuSans".to_string()];
         let error = classify(&[], &used, &set).expect_err("one default cannot be stated");
-        assert!(error.contains("Times New Roman"), "{error}");
+        assert!(error.contains("Arial Unicode MS"), "{error}");
         assert!(error.contains("DejaVu Sans"), "{error}");
     }
 

@@ -1,0 +1,1854 @@
+{
+ "groups": [
+  {
+   "script": "Latin symbols",
+   "table": "widths.json",
+   "document": "docx/core-symbols",
+   "moved": {
+    "ranges": [
+     "U+0370-U+0373",
+     "U+0376-U+0377",
+     "U+037F",
+     "U+03CF",
+     "U+1E9C-U+1E9D",
+     "U+1E9F",
+     "U+1EFA-U+1EFF",
+     "U+2011",
+     "U+2023-U+2025",
+     "U+2027",
+     "U+2031",
+     "U+2035-U+2038",
+     "U+203B",
+     "U+203D",
+     "U+203F-U+2043",
+     "U+2045-U+204D",
+     "U+204F-U+2050",
+     "U+2052-U+205D",
+     "U+2070-U+2071",
+     "U+2074-U+207E",
+     "U+2080-U+208E",
+     "U+2095-U+2096",
+     "U+2098-U+209C",
+     "U+20AA",
+     "U+20B6-U+20BF",
+     "U+2100-U+2104",
+     "U+2106-U+2112",
+     "U+2114-U+2115",
+     "U+2117-U+2121",
+     "U+2123-U+2125",
+     "U+2127-U+212D",
+     "U+212F-U+214C",
+     "U+214F-U+2152",
+     "U+2155-U+215A",
+     "U+215F-U+216F",
+     "U+2171-U+217B",
+     "U+217D-U+2183",
+     "U+2185",
+     "U+2189"
+    ],
+    "samples": [
+     {
+      "code_point": "U+0370",
+      "was": 552.0
+     },
+     {
+      "code_point": "U+203B",
+      "was": 1000.0
+     },
+     {
+      "code_point": "U+205B",
+      "was": 883.0
+     },
+     {
+      "code_point": "U+208B",
+      "was": 338.0
+     },
+     {
+      "code_point": "U+2106",
+      "was": 878.0
+     },
+     {
+      "code_point": "U+2124",
+      "was": 611.0
+     },
+     {
+      "code_point": "U+2141",
+      "was": 778.0
+     },
+     {
+      "code_point": "U+2164",
+      "was": 722.0
+     },
+     {
+      "code_point": "U+2097",
+      "was": 177.0,
+      "weight": "bold"
+     }
+    ]
+   },
+   "takes_no_room": {
+    "ranges": []
+   },
+   "stopped": {
+    "ranges": []
+   }
+  },
+  {
+   "script": "characters the measuring face cannot draw",
+   "table": "widths.json",
+   "document": "docx/core-symbols",
+   "moved": {
+    "ranges": [
+     "U+2028-U+2029",
+     "U+2196-U+21A7",
+     "U+21A9-U+2201",
+     "U+2203-U+2205",
+     "U+2207-U+220E",
+     "U+2210",
+     "U+2213-U+2214",
+     "U+2216-U+2218",
+     "U+221B-U+221D",
+     "U+2220-U+2228",
+     "U+222A",
+     "U+222C-U+2247",
+     "U+2249-U+225F",
+     "U+2262-U+2263",
+     "U+2266-U+22FF"
+    ],
+    "samples": [
+     {
+      "code_point": "U+2028",
+      "was": null
+     },
+     {
+      "code_point": "U+21C0",
+      "was": null
+     },
+     {
+      "code_point": "U+21EB",
+      "was": null
+     },
+     {
+      "code_point": "U+2220",
+      "was": null
+     },
+     {
+      "code_point": "U+224E",
+      "was": null
+     },
+     {
+      "code_point": "U+227D",
+      "was": null
+     },
+     {
+      "code_point": "U+22A8",
+      "was": null
+     },
+     {
+      "code_point": "U+22D3",
+      "was": null
+     }
+    ]
+   },
+   "takes_no_room": {
+    "ranges": [
+     "U+00AD",
+     "U+0483-U+0489",
+     "U+200B-U+200F",
+     "U+202A-U+202E",
+     "U+2060-U+206F",
+     "U+20D0-U+20F0"
+    ],
+    "samples": [
+     {
+      "code_point": "U+00AD",
+      "was": 333.0
+     },
+     {
+      "code_point": "U+200B",
+      "was": 0.0
+     },
+     {
+      "code_point": "U+202D",
+      "was": 0.0
+     },
+     {
+      "code_point": "U+2066",
+      "was": 0.0
+     },
+     {
+      "code_point": "U+206E",
+      "was": 0.0
+     },
+     {
+      "code_point": "U+20D6",
+      "was": 0.0
+     },
+     {
+      "code_point": "U+20DE",
+      "was": 0.0
+     },
+     {
+      "code_point": "U+20E6",
+      "was": 0.0
+     }
+    ]
+   },
+   "stopped": {
+    "reason": "the retired table gave a code point it stated no number for a made-up average width, and stated a number for a named symbol no face here draws; either way the layout stops rather than inventing a number",
+    "ranges": [
+     "U+0378-U+0379",
+     "U+0380-U+0383",
+     "U+038B",
+     "U+038D",
+     "U+03A2",
+     "U+2072-U+2073",
+     "U+208F",
+     "U+209D-U+209F",
+     "U+20C0-U+20CF",
+     "U+20F1-U+20FF",
+     "U+2186-U+2188",
+     "U+218A-U+218F"
+    ],
+    "samples": [
+     {
+      "code_point": "U+0378",
+      "was": 459.34615384615387
+     },
+     {
+      "code_point": "U+0380",
+      "was": 459.34615384615387
+     },
+     {
+      "code_point": "U+038B",
+      "was": 459.34615384615387
+     },
+     {
+      "code_point": "U+03A2",
+      "was": 459.34615384615387
+     },
+     {
+      "code_point": "U+2072",
+      "was": 459.34615384615387
+     },
+     {
+      "code_point": "U+208F",
+      "was": 459.34615384615387
+     },
+     {
+      "code_point": "U+209D",
+      "was": 459.34615384615387
+     },
+     {
+      "code_point": "U+20C0",
+      "was": 459.34615384615387
+     },
+     {
+      "code_point": "U+20C1",
+      "was": 459.34615384615387
+     },
+     {
+      "code_point": "U+20F1",
+      "was": 459.34615384615387
+     },
+     {
+      "code_point": "U+2186",
+      "was": 688.0
+     },
+     {
+      "code_point": "U+2187",
+      "was": 722.0
+     },
+     {
+      "code_point": "U+2188",
+      "was": 1125.0
+     },
+     {
+      "code_point": "U+218A",
+      "was": 500.0
+     },
+     {
+      "code_point": "U+218B",
+      "was": 500.0
+     },
+     {
+      "code_point": "U+218C",
+      "was": 459.34615384615387
+     }
+    ]
+   }
+  },
+  {
+   "script": "Armenian",
+   "table": "more_widths.json",
+   "document": "docx/armenian",
+   "moved": {
+    "ranges": [
+     "U+0531-U+0556",
+     "U+0559-U+058A",
+     "U+058D-U+058F",
+     "U+FB13-U+FB17"
+    ],
+    "samples": [
+     {
+      "code_point": "U+0531",
+      "was": null
+     },
+     {
+      "code_point": "U+053D",
+      "was": null
+     },
+     {
+      "code_point": "U+0549",
+      "was": null
+     },
+     {
+      "code_point": "U+0555",
+      "was": null
+     },
+     {
+      "code_point": "U+0563",
+      "was": null
+     },
+     {
+      "code_point": "U+056F",
+      "was": null
+     },
+     {
+      "code_point": "U+057B",
+      "was": null
+     },
+     {
+      "code_point": "U+0587",
+      "was": null
+     }
+    ]
+   },
+   "takes_no_room": {
+    "ranges": []
+   },
+   "stopped": {
+    "ranges": []
+   }
+  },
+  {
+   "script": "Canadian Aboriginal",
+   "table": "more_widths.json",
+   "document": "docx/canadian-aboriginal",
+   "moved": {
+    "ranges": [
+     "U+1401-U+1407",
+     "U+1409-U+141B",
+     "U+141D-U+1435",
+     "U+1437-U+144A",
+     "U+144C-U+1452",
+     "U+1454-U+14BD",
+     "U+14C0-U+14EA",
+     "U+14EC-U+1507",
+     "U+1510-U+153E",
+     "U+1540-U+1550",
+     "U+1552-U+156A",
+     "U+1574-U+1585",
+     "U+158A-U+1596",
+     "U+15A0-U+15AF",
+     "U+15DE",
+     "U+15E1",
+     "U+1646-U+1647",
+     "U+166E-U+1676"
+    ],
+    "samples": [
+     {
+      "code_point": "U+1401",
+      "was": null
+     },
+     {
+      "code_point": "U+1435",
+      "was": null
+     },
+     {
+      "code_point": "U+146A",
+      "was": null
+     },
+     {
+      "code_point": "U+149C",
+      "was": null
+     },
+     {
+      "code_point": "U+14D0",
+      "was": null
+     },
+     {
+      "code_point": "U+1503",
+      "was": null
+     },
+     {
+      "code_point": "U+153D",
+      "was": null
+     },
+     {
+      "code_point": "U+157A",
+      "was": null
+     }
+    ]
+   },
+   "takes_no_room": {
+    "ranges": []
+   },
+   "stopped": {
+    "ranges": []
+   }
+  },
+  {
+   "script": "Common Indic",
+   "table": "more_widths.json",
+   "document": "docx/common-indic",
+   "moved": {
+    "ranges": [
+     "U+A830-U+A839"
+    ],
+    "samples": [
+     {
+      "code_point": "U+A830",
+      "was": null
+     },
+     {
+      "code_point": "U+A831",
+      "was": null
+     },
+     {
+      "code_point": "U+A832",
+      "was": null
+     },
+     {
+      "code_point": "U+A833",
+      "was": null
+     },
+     {
+      "code_point": "U+A834",
+      "was": null
+     },
+     {
+      "code_point": "U+A835",
+      "was": null
+     },
+     {
+      "code_point": "U+A836",
+      "was": null
+     },
+     {
+      "code_point": "U+A837",
+      "was": null
+     }
+    ]
+   },
+   "takes_no_room": {
+    "ranges": []
+   },
+   "stopped": {
+    "ranges": []
+   }
+  },
+  {
+   "script": "Cyrillic",
+   "table": "more_widths.json",
+   "document": "docx/cyrillic",
+   "moved": {
+    "ranges": [
+     "U+0500-U+052F",
+     "U+1C80-U+1C88",
+     "U+A640-U+A66E",
+     "U+A673",
+     "U+A67E-U+A69D"
+    ],
+    "samples": [
+     {
+      "code_point": "U+0500",
+      "was": null
+     },
+     {
+      "code_point": "U+0511",
+      "was": null
+     },
+     {
+      "code_point": "U+0522",
+      "was": null
+     },
+     {
+      "code_point": "U+1C83",
+      "was": null
+     },
+     {
+      "code_point": "U+A64B",
+      "was": null
+     },
+     {
+      "code_point": "U+A65C",
+      "was": null
+     },
+     {
+      "code_point": "U+A66D",
+      "was": null
+     },
+     {
+      "code_point": "U+A68C",
+      "was": null
+     }
+    ]
+   },
+   "takes_no_room": {
+    "ranges": []
+   },
+   "stopped": {
+    "ranges": []
+   }
+  },
+  {
+   "script": "Devanagari",
+   "table": "more_widths.json",
+   "document": "docx/devanagari",
+   "moved": {
+    "ranges": [
+     "U+0903-U+0939",
+     "U+093B",
+     "U+093D-U+0940",
+     "U+0949-U+094C",
+     "U+094E-U+0950",
+     "U+0958-U+0961",
+     "U+0964-U+097F",
+     "U+A8F2-U+A8FE",
+     "U+11B00-U+11B09"
+    ],
+    "samples": [
+     {
+      "code_point": "U+0903",
+      "was": null
+     },
+     {
+      "code_point": "U+0913",
+      "was": null
+     },
+     {
+      "code_point": "U+0923",
+      "was": null
+     },
+     {
+      "code_point": "U+0933",
+      "was": null
+     },
+     {
+      "code_point": "U+094E",
+      "was": null
+     },
+     {
+      "code_point": "U+0967",
+      "was": null
+     },
+     {
+      "code_point": "U+0977",
+      "was": null
+     },
+     {
+      "code_point": "U+A8F9",
+      "was": null
+     }
+    ]
+   },
+   "takes_no_room": {
+    "ranges": []
+   },
+   "stopped": {
+    "ranges": []
+   }
+  },
+  {
+   "script": "Ethiopic",
+   "table": "more_widths.json",
+   "document": "docx/ethiopic",
+   "moved": {
+    "ranges": [
+     "U+1200-U+1248",
+     "U+124A-U+124D",
+     "U+1250-U+1256",
+     "U+1258",
+     "U+125A-U+125D",
+     "U+1260-U+1288",
+     "U+128A-U+128D",
+     "U+1290-U+12B0",
+     "U+12B2-U+12B5",
+     "U+12B8-U+12BE",
+     "U+12C0",
+     "U+12C2-U+12C5",
+     "U+12C8-U+12D6",
+     "U+12D8-U+1310",
+     "U+1312-U+1315",
+     "U+1318-U+135A",
+     "U+1360-U+137C",
+     "U+1380-U+1399",
+     "U+2D80-U+2D96",
+     "U+2DA0-U+2DA6",
+     "U+2DA8-U+2DAE",
+     "U+2DB0-U+2DB6",
+     "U+2DB8-U+2DBE",
+     "U+2DC0-U+2DC6",
+     "U+2DC8-U+2DCE",
+     "U+2DD0-U+2DD6",
+     "U+2DD8-U+2DDE",
+     "U+AB01-U+AB06",
+     "U+AB09-U+AB0E",
+     "U+AB11-U+AB16",
+     "U+AB20-U+AB26",
+     "U+AB28-U+AB2E",
+     "U+1E7E0-U+1E7E6",
+     "U+1E7E8-U+1E7EB",
+     "U+1E7ED-U+1E7EE",
+     "U+1E7F0-U+1E7FE"
+    ],
+    "samples": [
+     {
+      "code_point": "U+1200",
+      "was": null
+     },
+     {
+      "code_point": "U+1241",
+      "was": null
+     },
+     {
+      "code_point": "U+128A",
+      "was": null
+     },
+     {
+      "code_point": "U+12D4",
+      "was": null
+     },
+     {
+      "code_point": "U+1319",
+      "was": null
+     },
+     {
+      "code_point": "U+135A",
+      "was": null
+     },
+     {
+      "code_point": "U+2D89",
+      "was": null
+     },
+     {
+      "code_point": "U+2DDA",
+      "was": null
+     }
+    ]
+   },
+   "takes_no_room": {
+    "ranges": []
+   },
+   "stopped": {
+    "ranges": []
+   }
+  },
+  {
+   "script": "Georgian",
+   "table": "more_widths.json",
+   "document": "docx/georgian",
+   "moved": {
+    "ranges": [
+     "U+10A0-U+10C5",
+     "U+10C7",
+     "U+10CD",
+     "U+10D0-U+10FF",
+     "U+1C90-U+1CBA",
+     "U+1CBD-U+1CBF",
+     "U+2D00-U+2D25",
+     "U+2D27",
+     "U+2D2D"
+    ],
+    "samples": [
+     {
+      "code_point": "U+10A0",
+      "was": null
+     },
+     {
+      "code_point": "U+10B5",
+      "was": null
+     },
+     {
+      "code_point": "U+10D2",
+      "was": null
+     },
+     {
+      "code_point": "U+10E7",
+      "was": null
+     },
+     {
+      "code_point": "U+10FC",
+      "was": null
+     },
+     {
+      "code_point": "U+1CA1",
+      "was": null
+     },
+     {
+      "code_point": "U+1CB6",
+      "was": null
+     },
+     {
+      "code_point": "U+2D0D",
+      "was": null
+     }
+    ]
+   },
+   "takes_no_room": {
+    "ranges": []
+   },
+   "stopped": {
+    "ranges": []
+   }
+  },
+  {
+   "script": "Greek",
+   "table": "more_widths.json",
+   "document": "docx/greek",
+   "moved": {
+    "ranges": [
+     "U+1F00-U+1F15",
+     "U+1F18-U+1F1D",
+     "U+1F20-U+1F45",
+     "U+1F48-U+1F4D",
+     "U+1F50-U+1F57",
+     "U+1F59",
+     "U+1F5B",
+     "U+1F5D",
+     "U+1F5F-U+1F7D",
+     "U+1F80-U+1FB4",
+     "U+1FB6-U+1FC4",
+     "U+1FC6-U+1FD3",
+     "U+1FD6-U+1FDB",
+     "U+1FDD-U+1FEF",
+     "U+1FF2-U+1FF4",
+     "U+1FF6-U+1FFE"
+    ],
+    "samples": [
+     {
+      "code_point": "U+1F00",
+      "was": null
+     },
+     {
+      "code_point": "U+1F21",
+      "was": null
+     },
+     {
+      "code_point": "U+1F3E",
+      "was": null
+     },
+     {
+      "code_point": "U+1F63",
+      "was": null
+     },
+     {
+      "code_point": "U+1F82",
+      "was": null
+     },
+     {
+      "code_point": "U+1F9F",
+      "was": null
+     },
+     {
+      "code_point": "U+1FBD",
+      "was": null
+     },
+     {
+      "code_point": "U+1FDE",
+      "was": null
+     }
+    ]
+   },
+   "takes_no_room": {
+    "ranges": []
+   },
+   "stopped": {
+    "ranges": []
+   }
+  },
+  {
+   "script": "Hebrew",
+   "table": "more_widths.json",
+   "document": "docx/hebrew",
+   "moved": {
+    "ranges": [
+     "U+05BE",
+     "U+05C0",
+     "U+05C3",
+     "U+05C6",
+     "U+05D0-U+05EA",
+     "U+05EF-U+05F4",
+     "U+FB1D",
+     "U+FB1F-U+FB36",
+     "U+FB38-U+FB3C",
+     "U+FB3E",
+     "U+FB40-U+FB41",
+     "U+FB43-U+FB44",
+     "U+FB46-U+FB4F"
+    ],
+    "samples": [
+     {
+      "code_point": "U+05BE",
+      "was": 355.9
+     },
+     {
+      "code_point": "U+05D6",
+      "was": 286.2
+     },
+     {
+      "code_point": "U+05E0",
+      "was": 304.7
+     },
+     {
+      "code_point": "U+05EA",
+      "was": 500.0
+     },
+     {
+      "code_point": "U+FB21",
+      "was": null
+     },
+     {
+      "code_point": "U+FB2B",
+      "was": null
+     },
+     {
+      "code_point": "U+FB35",
+      "was": null
+     },
+     {
+      "code_point": "U+FB43",
+      "was": null
+     }
+    ]
+   },
+   "takes_no_room": {
+    "ranges": [
+     "U+0591-U+05BD",
+     "U+05BF",
+     "U+05C1-U+05C2",
+     "U+05C4-U+05C5",
+     "U+05C7",
+     "U+05C8-U+05C9"
+    ],
+    "samples": [
+     {
+      "code_point": "U+0591",
+      "was": 0.0
+     },
+     {
+      "code_point": "U+0597",
+      "was": 0.0
+     },
+     {
+      "code_point": "U+059D",
+      "was": 0.0
+     },
+     {
+      "code_point": "U+05A3",
+      "was": 0.0
+     },
+     {
+      "code_point": "U+05A9",
+      "was": 0.0
+     },
+     {
+      "code_point": "U+05AF",
+      "was": 0.0
+     },
+     {
+      "code_point": "U+05B5",
+      "was": 0.0
+     },
+     {
+      "code_point": "U+05BB",
+      "was": 0.0
+     },
+     {
+      "code_point": "U+05C8",
+      "was": 459.34615384615387
+     },
+     {
+      "code_point": "U+05C9",
+      "was": 459.34615384615387
+     }
+    ]
+   },
+   "stopped": {
+    "reason": "the retired table gave a code point it stated no number for a made-up average width, and the layout stops rather than inventing one",
+    "ranges": [
+     "U+0590",
+     "U+05CA-U+05CF",
+     "U+05EB-U+05EE",
+     "U+05F5-U+05FF"
+    ],
+    "samples": [
+     {
+      "code_point": "U+0590",
+      "was": 459.34615384615387
+     },
+     {
+      "code_point": "U+05CA",
+      "was": 459.34615384615387
+     },
+     {
+      "code_point": "U+05EB",
+      "was": 459.34615384615387
+     },
+     {
+      "code_point": "U+05F5",
+      "was": 459.34615384615387
+     }
+    ]
+   }
+  },
+  {
+   "script": "Kayah Li",
+   "table": "more_widths.json",
+   "document": "docx/kayah-li",
+   "moved": {
+    "ranges": [
+     "U+A92E"
+    ],
+    "samples": [
+     {
+      "code_point": "U+A92E",
+      "was": null
+     }
+    ]
+   },
+   "takes_no_room": {
+    "ranges": []
+   },
+   "stopped": {
+    "ranges": []
+   }
+  },
+  {
+   "script": "Lao",
+   "table": "more_widths.json",
+   "document": "docx/lao",
+   "moved": {
+    "ranges": [
+     "U+0E81-U+0E82",
+     "U+0E84",
+     "U+0E87-U+0E88",
+     "U+0E8A",
+     "U+0E8D",
+     "U+0E94-U+0E97",
+     "U+0E99-U+0E9F",
+     "U+0EA1-U+0EA3",
+     "U+0EA5",
+     "U+0EA7",
+     "U+0EAA-U+0EAB",
+     "U+0EAD-U+0EB0",
+     "U+0EB2-U+0EB3",
+     "U+0EBD",
+     "U+0EC0-U+0EC4",
+     "U+0EC6",
+     "U+0ED0-U+0ED9",
+     "U+0EDC-U+0EDD"
+    ],
+    "samples": [
+     {
+      "code_point": "U+0E81",
+      "was": null
+     },
+     {
+      "code_point": "U+0E8D",
+      "was": null
+     },
+     {
+      "code_point": "U+0E9A",
+      "was": null
+     },
+     {
+      "code_point": "U+0EA1",
+      "was": null
+     },
+     {
+      "code_point": "U+0EAB",
+      "was": null
+     },
+     {
+      "code_point": "U+0EB3",
+      "was": null
+     },
+     {
+      "code_point": "U+0EC4",
+      "was": null
+     },
+     {
+      "code_point": "U+0ED4",
+      "was": null
+     }
+    ]
+   },
+   "takes_no_room": {
+    "ranges": []
+   },
+   "stopped": {
+    "ranges": []
+   }
+  },
+  {
+   "script": "Latin",
+   "table": "more_widths.json",
+   "document": "docx/latin",
+   "moved": {
+    "ranges": [
+     "U+1D00-U+1DBF",
+     "U+2C60-U+2C7F",
+     "U+A700-U+A7BF",
+     "U+A7C2-U+A7CA",
+     "U+A7F5-U+A7FF",
+     "U+AB30-U+AB6B",
+     "U+FB00-U+FB06"
+    ],
+    "samples": [
+     {
+      "code_point": "U+1D00",
+      "was": null
+     },
+     {
+      "code_point": "U+1D3E",
+      "was": null
+     },
+     {
+      "code_point": "U+1D7C",
+      "was": null
+     },
+     {
+      "code_point": "U+1DBA",
+      "was": null
+     },
+     {
+      "code_point": "U+A718",
+      "was": null
+     },
+     {
+      "code_point": "U+A756",
+      "was": null
+     },
+     {
+      "code_point": "U+A794",
+      "was": null
+     },
+     {
+      "code_point": "U+A7FE",
+      "was": null
+     }
+    ]
+   },
+   "takes_no_room": {
+    "ranges": []
+   },
+   "stopped": {
+    "ranges": []
+   }
+  },
+  {
+   "script": "Lisu",
+   "table": "more_widths.json",
+   "document": "docx/lisu",
+   "moved": {
+    "ranges": [
+     "U+A4D0-U+A4FF"
+    ],
+    "samples": [
+     {
+      "code_point": "U+A4D0",
+      "was": null
+     },
+     {
+      "code_point": "U+A4D6",
+      "was": null
+     },
+     {
+      "code_point": "U+A4DC",
+      "was": null
+     },
+     {
+      "code_point": "U+A4E2",
+      "was": null
+     },
+     {
+      "code_point": "U+A4E8",
+      "was": null
+     },
+     {
+      "code_point": "U+A4EE",
+      "was": null
+     },
+     {
+      "code_point": "U+A4F4",
+      "was": null
+     },
+     {
+      "code_point": "U+A4FA",
+      "was": null
+     }
+    ]
+   },
+   "takes_no_room": {
+    "ranges": []
+   },
+   "stopped": {
+    "ranges": []
+   }
+  },
+  {
+   "script": "NKo",
+   "table": "more_widths.json",
+   "document": "docx/nko",
+   "moved": {
+    "ranges": [
+     "U+07C0-U+07E7",
+     "U+07F4-U+07F5",
+     "U+07F8-U+07FA"
+    ],
+    "samples": [
+     {
+      "code_point": "U+07C0",
+      "was": null
+     },
+     {
+      "code_point": "U+07C5",
+      "was": null
+     },
+     {
+      "code_point": "U+07CA",
+      "was": null
+     },
+     {
+      "code_point": "U+07CF",
+      "was": null
+     },
+     {
+      "code_point": "U+07D4",
+      "was": null
+     },
+     {
+      "code_point": "U+07D9",
+      "was": null
+     },
+     {
+      "code_point": "U+07DE",
+      "was": null
+     },
+     {
+      "code_point": "U+07E3",
+      "was": null
+     }
+    ]
+   },
+   "takes_no_room": {
+    "ranges": []
+   },
+   "stopped": {
+    "ranges": []
+   }
+  },
+  {
+   "script": "Ogham",
+   "table": "more_widths.json",
+   "document": "docx/ogham",
+   "moved": {
+    "ranges": [
+     "U+1680-U+169C"
+    ],
+    "samples": [
+     {
+      "code_point": "U+1680",
+      "was": null
+     },
+     {
+      "code_point": "U+1683",
+      "was": null
+     },
+     {
+      "code_point": "U+1686",
+      "was": null
+     },
+     {
+      "code_point": "U+1689",
+      "was": null
+     },
+     {
+      "code_point": "U+168C",
+      "was": null
+     },
+     {
+      "code_point": "U+168F",
+      "was": null
+     },
+     {
+      "code_point": "U+1692",
+      "was": null
+     },
+     {
+      "code_point": "U+1695",
+      "was": null
+     }
+    ]
+   },
+   "takes_no_room": {
+    "ranges": []
+   },
+   "stopped": {
+    "ranges": []
+   }
+  },
+  {
+   "script": "Old Italic",
+   "table": "more_widths.json",
+   "document": "docx/old-italic",
+   "moved": {
+    "ranges": [
+     "U+10300-U+1031E",
+     "U+10320-U+10323"
+    ],
+    "samples": [
+     {
+      "code_point": "U+10300",
+      "was": null
+     },
+     {
+      "code_point": "U+10304",
+      "was": null
+     },
+     {
+      "code_point": "U+10308",
+      "was": null
+     },
+     {
+      "code_point": "U+1030C",
+      "was": null
+     },
+     {
+      "code_point": "U+10310",
+      "was": null
+     },
+     {
+      "code_point": "U+10314",
+      "was": null
+     },
+     {
+      "code_point": "U+10318",
+      "was": null
+     },
+     {
+      "code_point": "U+1031C",
+      "was": null
+     }
+    ]
+   },
+   "takes_no_room": {
+    "ranges": []
+   },
+   "stopped": {
+    "ranges": []
+   }
+  },
+  {
+   "script": "Thai",
+   "table": "more_widths.json",
+   "document": "docx/thai",
+   "moved": {
+    "ranges": [
+     "U+0E01-U+0E30",
+     "U+0E32-U+0E33",
+     "U+0E3F-U+0E46",
+     "U+0E4F-U+0E5B"
+    ],
+    "samples": [
+     {
+      "code_point": "U+0E01",
+      "was": 396.0
+     },
+     {
+      "code_point": "U+0E09",
+      "was": 428.0
+     },
+     {
+      "code_point": "U+0E11",
+      "was": 524.0
+     },
+     {
+      "code_point": "U+0E19",
+      "was": 460.0
+     },
+     {
+      "code_point": "U+0E21",
+      "was": 419.9
+     },
+     {
+      "code_point": "U+0E29",
+      "was": 440.9
+     },
+     {
+      "code_point": "U+0E32",
+      "was": 285.0
+     },
+     {
+      "code_point": "U+0E45",
+      "was": 292.0
+     }
+    ]
+   },
+   "takes_no_room": {
+    "ranges": [
+     "U+0E31",
+     "U+0E34-U+0E3A",
+     "U+0E47-U+0E4E"
+    ],
+    "samples": [
+     {
+      "code_point": "U+0E31",
+      "was": 0.0
+     },
+     {
+      "code_point": "U+0E35",
+      "was": 0.0
+     },
+     {
+      "code_point": "U+0E37",
+      "was": 0.0
+     },
+     {
+      "code_point": "U+0E39",
+      "was": 0.0
+     },
+     {
+      "code_point": "U+0E47",
+      "was": 0.0
+     },
+     {
+      "code_point": "U+0E49",
+      "was": 0.0
+     },
+     {
+      "code_point": "U+0E4B",
+      "was": 0.0
+     },
+     {
+      "code_point": "U+0E4D",
+      "was": 0.0
+     }
+    ]
+   },
+   "stopped": {
+    "reason": "the retired table gave a code point it stated no number for a made-up average width, and the layout stops rather than inventing one",
+    "ranges": [
+     "U+0E00",
+     "U+0E3B-U+0E3E",
+     "U+0E5C-U+0E7F"
+    ],
+    "samples": [
+     {
+      "code_point": "U+0E00",
+      "was": 459.34615384615387
+     },
+     {
+      "code_point": "U+0E3B",
+      "was": 459.34615384615387
+     },
+     {
+      "code_point": "U+0E5C",
+      "was": 459.34615384615387
+     }
+    ]
+   }
+  },
+  {
+   "script": "Tifinagh",
+   "table": "more_widths.json",
+   "document": "docx/tifinagh",
+   "moved": {
+    "ranges": [
+     "U+2D30-U+2D65",
+     "U+2D6F"
+    ],
+    "samples": [
+     {
+      "code_point": "U+2D30",
+      "was": null
+     },
+     {
+      "code_point": "U+2D36",
+      "was": null
+     },
+     {
+      "code_point": "U+2D3C",
+      "was": null
+     },
+     {
+      "code_point": "U+2D42",
+      "was": null
+     },
+     {
+      "code_point": "U+2D48",
+      "was": null
+     },
+     {
+      "code_point": "U+2D4E",
+      "was": null
+     },
+     {
+      "code_point": "U+2D54",
+      "was": null
+     },
+     {
+      "code_point": "U+2D5A",
+      "was": null
+     }
+    ]
+   },
+   "takes_no_room": {
+    "ranges": []
+   },
+   "stopped": {
+    "ranges": []
+   }
+  },
+  {
+   "script": "Vedic",
+   "table": "more_widths.json",
+   "document": "docx/vedic",
+   "moved": {
+    "ranges": [
+     "U+1CD3",
+     "U+1CE1",
+     "U+1CE9-U+1CEC",
+     "U+1CEE-U+1CF3",
+     "U+1CF5-U+1CF6"
+    ],
+    "samples": [
+     {
+      "code_point": "U+1CD3",
+      "was": null
+     },
+     {
+      "code_point": "U+1CE1",
+      "was": null
+     },
+     {
+      "code_point": "U+1CE9",
+      "was": null
+     },
+     {
+      "code_point": "U+1CEA",
+      "was": null
+     },
+     {
+      "code_point": "U+1CEB",
+      "was": null
+     },
+     {
+      "code_point": "U+1CEC",
+      "was": null
+     },
+     {
+      "code_point": "U+1CEE",
+      "was": null
+     },
+     {
+      "code_point": "U+1CEF",
+      "was": null
+     }
+    ]
+   },
+   "takes_no_room": {
+    "ranges": []
+   },
+   "stopped": {
+    "ranges": []
+   }
+  },
+  {
+   "script": "symbols",
+   "table": "more_widths.json",
+   "document": "docx/symbols",
+   "moved": {
+    "ranges": [
+     "U+2300-U+2313",
+     "U+2317-U+2319",
+     "U+231C-U+2328",
+     "U+232B-U+232C",
+     "U+2332",
+     "U+2336-U+237A",
+     "U+237C-U+237D",
+     "U+2387",
+     "U+2394-U+2395",
+     "U+239B-U+23B9",
+     "U+23CE-U+23D0",
+     "U+23DC-U+23E8",
+     "U+2422-U+2423",
+     "U+2460-U+2469",
+     "U+2474-U+2475",
+     "U+2500-U+2600",
+     "U+2602-U+269C",
+     "U+269E-U+26B8",
+     "U+26C0-U+26C3",
+     "U+26E2",
+     "U+2701-U+2704",
+     "U+2706-U+2709",
+     "U+270C-U+2727",
+     "U+2729-U+274B",
+     "U+274D",
+     "U+274F-U+2752",
+     "U+2756",
+     "U+2758-U+275E",
+     "U+2761-U+2794",
+     "U+2798-U+27AF",
+     "U+27B1-U+27BE",
+     "U+27C0-U+2B4C",
+     "U+2B50-U+2B54",
+     "U+2BFE",
+     "U+2E00-U+2E52",
+     "U+3012",
+     "U+3030",
+     "U+4DC0-U+4DFF",
+     "U+FF5B",
+     "U+FF5D",
+     "U+FFF9-U+FFFD",
+     "U+1D300-U+1D356",
+     "U+1D400-U+1D454",
+     "U+1D456-U+1D49C",
+     "U+1D49E-U+1D49F",
+     "U+1D4A2",
+     "U+1D4A5-U+1D4A6",
+     "U+1D4A9-U+1D4AC",
+     "U+1D4AE-U+1D4B9",
+     "U+1D4BB",
+     "U+1D4BD-U+1D4C3",
+     "U+1D4C5-U+1D505",
+     "U+1D507-U+1D50A",
+     "U+1D50D-U+1D514",
+     "U+1D516-U+1D51C",
+     "U+1D51E-U+1D539",
+     "U+1D53B-U+1D53E",
+     "U+1D540-U+1D544",
+     "U+1D546",
+     "U+1D54A-U+1D550",
+     "U+1D552-U+1D6A5",
+     "U+1D6A8-U+1D7CB",
+     "U+1D7CE-U+1D7FF",
+     "U+1F030-U+1F093",
+     "U+1F0A0-U+1F0AE",
+     "U+1F0B1-U+1F0BE",
+     "U+1F0C1-U+1F0CF",
+     "U+1F0D1-U+1F0DF",
+     "U+1F311-U+1F318",
+     "U+1F42D-U+1F42E",
+     "U+1F431",
+     "U+1F435",
+     "U+1F600-U+1F623",
+     "U+1F625-U+1F62B",
+     "U+1F62D-U+1F640",
+     "U+1F643",
+     "U+1F780-U+1F7D8"
+    ],
+    "samples": [
+     {
+      "code_point": "U+2300",
+      "was": null
+     },
+     {
+      "code_point": "U+25EA",
+      "was": 861.3
+     },
+     {
+      "code_point": "U+27D8",
+      "was": null
+     },
+     {
+      "code_point": "U+2970",
+      "was": null
+     },
+     {
+      "code_point": "U+2B08",
+      "was": null
+     },
+     {
+      "code_point": "U+1D45B",
+      "was": null
+     },
+     {
+      "code_point": "U+1D60A",
+      "was": null
+     },
+     {
+      "code_point": "U+1D7A4",
+      "was": null
+     },
+     {
+      "code_point": "U+2601",
+      "was": 1020.0,
+      "weight": "bold"
+     }
+    ]
+   },
+   "takes_no_room": {
+    "ranges": []
+   },
+   "stopped": {
+    "reason": "the retired table gave a code point it stated no number for a made-up average width, and stated a number for a named symbol no face here draws; either way the layout stops rather than inventing a number",
+    "ranges": [
+     "U+269D",
+     "U+26B9-U+26BF",
+     "U+26C4-U+26E1",
+     "U+26E3-U+26FF",
+     "U+2700",
+     "U+2705",
+     "U+270A-U+270B",
+     "U+2728",
+     "U+274C",
+     "U+274E",
+     "U+2753-U+2755",
+     "U+2757",
+     "U+275F-U+2760",
+     "U+2795-U+2797",
+     "U+27B0",
+     "U+27BF",
+     "U+1F0AF-U+1F0B0",
+     "U+1F0BF-U+1F0C0",
+     "U+1F0D0"
+    ],
+    "samples": [
+     {
+      "code_point": "U+269D",
+      "was": 815.9
+     },
+     {
+      "code_point": "U+26C6",
+      "was": 1000.0
+     },
+     {
+      "code_point": "U+26D0",
+      "was": 1000.0
+     },
+     {
+      "code_point": "U+26DA",
+      "was": 1000.0
+     },
+     {
+      "code_point": "U+26E5",
+      "was": 1000.0
+     },
+     {
+      "code_point": "U+26EF",
+      "was": 1000.0
+     },
+     {
+      "code_point": "U+26F9",
+      "was": 1000.0
+     },
+     {
+      "code_point": "U+2700",
+      "was": 459.34615384615387
+     },
+     {
+      "code_point": "U+2728",
+      "was": 1000.0
+     },
+     {
+      "code_point": "U+1F0AF",
+      "was": 459.34615384615387
+     },
+     {
+      "code_point": "U+1F0BF",
+      "was": 459.34615384615387
+     },
+     {
+      "code_point": "U+1F0D0",
+      "was": 459.34615384615387
+     }
+    ]
+   }
+  },
+  {
+   "script": "Arabic",
+   "table": "more_widths.json",
+   "document": "docx/arabic",
+   "moved": {
+    "ranges": [
+     "U+0600-U+060F",
+     "U+061B",
+     "U+061E-U+064A",
+     "U+0660-U+066F",
+     "U+0671-U+06D5",
+     "U+06DD-U+06DE",
+     "U+06E5-U+06E6",
+     "U+06E9",
+     "U+06EE-U+06FF",
+     "U+0750-U+077F",
+     "U+08A0-U+08B4",
+     "U+08B6-U+08BE",
+     "U+08E2",
+     "U+FB50-U+FBC1",
+     "U+FBD3-U+FD3F",
+     "U+FD50-U+FD8F",
+     "U+FD92-U+FDC7",
+     "U+FDF0-U+FDFD",
+     "U+FE70-U+FE74",
+     "U+FE76-U+FEFC",
+     "U+1EE00-U+1EE03",
+     "U+1EE05-U+1EE1F",
+     "U+1EE21-U+1EE22",
+     "U+1EE24",
+     "U+1EE27",
+     "U+1EE29-U+1EE32",
+     "U+1EE34-U+1EE37",
+     "U+1EE39",
+     "U+1EE3B",
+     "U+1EE42",
+     "U+1EE47",
+     "U+1EE49",
+     "U+1EE4B",
+     "U+1EE4D-U+1EE4F",
+     "U+1EE51-U+1EE52",
+     "U+1EE54",
+     "U+1EE57",
+     "U+1EE59",
+     "U+1EE5B",
+     "U+1EE5D",
+     "U+1EE5F",
+     "U+1EE61-U+1EE62",
+     "U+1EE64",
+     "U+1EE67-U+1EE6A",
+     "U+1EE6C-U+1EE72",
+     "U+1EE74-U+1EE77",
+     "U+1EE79-U+1EE7C",
+     "U+1EE7E",
+     "U+1EE80-U+1EE89",
+     "U+1EE8B-U+1EE9B",
+     "U+1EEA1-U+1EEA3",
+     "U+1EEA5-U+1EEA9",
+     "U+1EEAB-U+1EEBB",
+     "U+1EEF0-U+1EEF1"
+    ],
+    "samples": [
+     {
+      "code_point": "U+0600",
+      "was": null
+     },
+     {
+      "code_point": "U+06B5",
+      "was": null
+     },
+     {
+      "code_point": "U+FB5B",
+      "was": null
+     },
+     {
+      "code_point": "U+FBFE",
+      "was": null
+     },
+     {
+      "code_point": "U+FC90",
+      "was": null
+     },
+     {
+      "code_point": "U+FD22",
+      "was": null
+     },
+     {
+      "code_point": "U+FDC6",
+      "was": null
+     },
+     {
+      "code_point": "U+FEF3",
+      "was": null
+     }
+    ]
+   },
+   "takes_no_room": {
+    "ranges": []
+   },
+   "stopped": {
+    "ranges": []
+   }
+  },
+  {
+   "script": "Arabic",
+   "table": "arabic_widths.json",
+   "document": "docx/arabic",
+   "moved": {
+    "ranges": [
+     "U+0621-U+063A",
+     "U+0641-U+064A",
+     "U+067E",
+     "U+0686",
+     "U+0698",
+     "U+06A9",
+     "U+06AF",
+     "U+06CC"
+    ],
+    "samples": [
+     {
+      "code_point": "U+0621",
+      "was": 412.6
+     },
+     {
+      "code_point": "U+0626",
+      "was": 638.2
+     },
+     {
+      "code_point": "U+062B",
+      "was": 713.4
+     },
+     {
+      "code_point": "U+0630",
+      "was": 337.4
+     },
+     {
+      "code_point": "U+0635",
+      "was": 1098.1
+     },
+     {
+      "code_point": "U+063A",
+      "was": 544.0
+     },
+     {
+      "code_point": "U+0645",
+      "was": 337.9
+     },
+     {
+      "code_point": "U+064A",
+      "was": 638.2
+     }
+    ]
+   },
+   "takes_no_room": {
+    "ranges": []
+   },
+   "stopped": {
+    "ranges": []
+   }
+  },
+  {
+   "script": "East Asian fallback",
+   "table": "east_asian.json",
+   "document": "docx/cjk",
+   "moved_metrics": {
+    "line_height": {
+     "was": 1297.0
+    },
+    "descent": {
+     "was": 289.0
+    }
+   },
+   "moved": {
+    "ranges": []
+   },
+   "takes_no_room": {
+    "ranges": []
+   },
+   "stopped": {
+    "ranges": []
+   }
+  }
+ ]
+}

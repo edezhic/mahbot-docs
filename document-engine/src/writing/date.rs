@@ -43,8 +43,7 @@ fn w3cdtf_millis(time: std::time::SystemTime) -> String {
 fn now() -> (i64, u32, u32, u64, u64, u64) {
     let seconds = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_secs())
-        .unwrap_or_default();
+        .map_or_default(|elapsed| elapsed.as_secs());
     civil_parts(seconds)
 }
 

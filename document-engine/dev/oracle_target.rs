@@ -36,6 +36,8 @@ mod oracle;
 // are modules of it rather than test targets of their own.
 #[path = "oracle/tests/compare.rs"]
 mod compare;
+#[path = "oracle/tests/moves.rs"]
+mod moves;
 #[path = "oracle/tests/record.rs"]
 mod record;
 

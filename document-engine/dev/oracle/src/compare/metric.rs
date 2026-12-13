@@ -521,6 +521,8 @@ named! {
         Rounding => "rounding",
         /// An option the outside tool cannot match, so the pixels are not compared.
         OptionUnmatched => "option-unmatched",
+        /// The reference's line height differs from the engine's.
+        LineHeight => "line-height",
     }
 }
 

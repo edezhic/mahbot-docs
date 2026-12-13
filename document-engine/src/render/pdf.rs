@@ -257,8 +257,7 @@ fn every_page(
     }
     let notes = answers
         .lock()
-        .map(|answers| answers.lines(font_facts))
-        .unwrap_or_default();
+        .map_or_default(|answers| answers.lines(font_facts));
     let (listed, beyond) = unsupported.take();
     super::finish::Drawn {
         pictures,

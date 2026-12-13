@@ -243,7 +243,6 @@ struct RunStyle {
     font: Option<String>,
     size: Option<f64>,
     bold: Option<bool>,
-    italic: Option<bool>,
 }
 
 /// The style table a part states.
@@ -611,7 +610,7 @@ impl Styles {
                             .child("w:basedOn")
                             .and_then(|base| base.attribute("w:val"))
                             .map(str::to_string);
-                        read.run = style.child("w:rPr").map(read_run_style).unwrap_or_default();
+                        read.run = style.child("w:rPr").map_or_default(read_run_style);
                         table.paragraphs.insert(id.to_string(), read);
                     }
                     Some("character") => {
@@ -778,9 +777,6 @@ fn apply_run(font: &mut Font, read: &RunStyle) {
     if let Some(bold) = read.bold {
         font.bold = bold;
     }
-    if let Some(italic) = read.italic {
-        font.italic = italic;
-    }
 }
 
 /// A paragraph style's properties, from its `w:pPr`.
@@ -830,10 +826,7 @@ fn tab_alignment(value: Option<&str>) -> Option<TabAlignment> {
 
 /// A paragraph style element's own properties.
 fn read_paragraph_style_node(style: &Node) -> ParagraphStyle {
-    style
-        .child("w:pPr")
-        .map(read_paragraph_style)
-        .unwrap_or_default()
+    style.child("w:pPr").map_or_default(read_paragraph_style)
 }
 
 /// A run style's properties, from its `w:rPr`.
@@ -855,9 +848,6 @@ fn read_run_style(properties: &Node) -> RunStyle {
         bold: properties
             .child("w:b")
             .map(|bold| on(bold.attribute("w:val")).unwrap_or(true)),
-        italic: properties
-            .child("w:i")
-            .map(|italic| on(italic.attribute("w:val")).unwrap_or(true)),
     }
 }
 

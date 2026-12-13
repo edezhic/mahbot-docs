@@ -41,4 +41,5 @@ this crate by you, as defined in the Apache-2.0 license, shall be dual licensed 
 any additional terms or conditions.
 
 The crate ships third-party data and fonts under their own licences; each carries its notice beside
-it, and the layout's width data states where its own provenance is unresolved.
+it, and the layout's width data states the programs it is measured from, with their licences, in
+`assets/docx-layout/sources.json`.

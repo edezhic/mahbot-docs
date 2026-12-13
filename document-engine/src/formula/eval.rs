@@ -2282,8 +2282,7 @@ fn compute_table(
 fn result_text(book: &Book, sheet: usize, cell: (u32, u32)) -> String {
     book.cell(sheet, cell.0, cell.1)
         .and_then(|cell| cell.formula.as_ref())
-        .map(|formula| formula.text.trim().to_owned())
-        .unwrap_or_default()
+        .map_or_default(|formula| formula.text.trim().to_owned())
 }
 
 /// The cell a data table's result formula stands in: its top-left corner for a two-variable table,

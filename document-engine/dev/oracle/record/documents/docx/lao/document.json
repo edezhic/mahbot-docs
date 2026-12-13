@@ -1,0 +1,516 @@
+{
+  "id": "docx/lao",
+  "format": "docx",
+  "direct": false,
+  "chain": [
+    {
+      "operation": "create",
+      "values": {
+        "format": "docx",
+        "content": [
+          {
+            "type": "heading",
+            "text": "ຫົວຂໍ້ລາວ",
+            "level": 1
+          },
+          {
+            "type": "paragraph",
+            "text": "The word ກຂຄງຈຍດຕ stands in a line of Latin prose, which breaks at its spaces. The word ຖທນບຜຝພມ stands in a line of Latin prose, which breaks at its spaces. The word ລວສຫອຯາຽ stands in a line of Latin prose, which breaks at its spaces. The word ເແໂໃໄໆ໐໑ stands in a line of Latin prose, which breaks at its spaces. The word ໙ໜ stands in a line of Latin prose, which breaks at its spaces. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. "
+          },
+          {
+            "type": "heading",
+            "text": "The second heading",
+            "level": 1
+          },
+          {
+            "type": "contents"
+          }
+        ],
+        "footer": "Page {page} of {pages}"
+      }
+    }
+  ],
+  "source": {
+    "digest": "sha256-d326bf913f956f2e137778cf1eac4d61af9bbd65930abd000ab412f398e90094",
+    "metadata_excluded": [
+      "the two dcterms dates in docProps/core.xml, which the writer stamps with the time it wrote the file"
+    ]
+  },
+  "produced": {
+    "filter": "writer_pdf_Export",
+    "metadata_excluded": [
+      "the document dates and the trailer's identifier, which the reference stamps with the time it ran",
+      "the document checksum the reference writes into the trailer, which covers those stamps",
+      "the whole XMP packet, which carries the reference's own dates and document identifiers and is replaced by a placeholder rather than read",
+      "the six-letter tag the reference puts in front of every font subset's name",
+      "the reference's own encoding of a face — the subset it splits the face into, the program, the widths and the character map of that subset — which the reference chooses differently from one run to the next; what a page drew in is recorded by the face's name and the face file's digest instead"
+    ],
+    "digest": "sha256-38897aed74275cdec3b706c1cbd4182f0e8ddfe251794710195ed25ec5d47050"
+  },
+  "pages": {
+    "blank": [],
+    "pages": [
+      {
+        "page": 1,
+        "width_pt": 595.304,
+        "height_pt": 841.89,
+        "faces": [
+          "ArialUnicodeMS",
+          "TimesNewRomanPSMT"
+        ],
+        "lines": [
+          {
+            "text": "ຫົ�ວຂໍ້��ລາວ",
+            "x_pt": 72.1,
+            "y_pt": 94.851,
+            "size_pt": 16.0
+          },
+          {
+            "text": "The word ກຂຄງຈຍດຕ stands in a line of Latin prose, which breaks at its spaces. The word ຖທນບຜຝພມ",
+            "x_pt": 72.1,
+            "y_pt": 113.501,
+            "size_pt": 10.0
+          },
+          {
+            "text": "stands in a line of Latin prose, which breaks at its spaces. The word ລວສຫອຯາຽ stands in a line of Latin",
+            "x_pt": 72.1,
+            "y_pt": 130.501,
+            "size_pt": 10.0
+          },
+          {
+            "text": "prose, which breaks at its spaces. The word ເແໂໃໄໆ໐໑ stands in a line of Latin prose, which breaks at its",
+            "x_pt": 72.1,
+            "y_pt": 147.501,
+            "size_pt": 10.0
+          },
+          {
+            "text": "spaces. The word ໙ໜ stands in a line of Latin prose, which breaks at its spaces. This line is Latin alone, so it",
+            "x_pt": 72.1,
+            "y_pt": 164.501,
+            "size_pt": 10.0
+          },
+          {
+            "text": "breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words.",
+            "x_pt": 72.1,
+            "y_pt": 176.101,
+            "size_pt": 10.0
+          },
+          {
+            "text": "This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the",
+            "x_pt": 72.1,
+            "y_pt": 187.651,
+            "size_pt": 10.0
+          },
+          {
+            "text": "spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin",
+            "x_pt": 72.1,
+            "y_pt": 199.201,
+            "size_pt": 10.0
+          },
+          {
+            "text": "alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its",
+            "x_pt": 72.1,
+            "y_pt": 210.751,
+            "size_pt": 10.0
+          },
+          {
+            "text": "words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks",
+            "x_pt": 72.1,
+            "y_pt": 222.301,
+            "size_pt": 10.0
+          },
+          {
+            "text": "at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is",
+            "x_pt": 72.1,
+            "y_pt": 233.851,
+            "size_pt": 10.0
+          },
+          {
+            "text": "Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces",
+            "x_pt": 72.1,
+            "y_pt": 245.401,
+            "size_pt": 10.0
+          },
+          {
+            "text": "between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone,",
+            "x_pt": 72.1,
+            "y_pt": 256.951,
+            "size_pt": 10.0
+          },
+          {
+            "text": "so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words.",
+            "x_pt": 72.1,
+            "y_pt": 268.501,
+            "size_pt": 10.0
+          },
+          {
+            "text": "This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the",
+            "x_pt": 72.1,
+            "y_pt": 280.051,
+            "size_pt": 10.0
+          },
+          {
+            "text": "spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin",
+            "x_pt": 72.1,
+            "y_pt": 291.601,
+            "size_pt": 10.0
+          },
+          {
+            "text": "alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its",
+            "x_pt": 72.1,
+            "y_pt": 303.151,
+            "size_pt": 10.0
+          },
+          {
+            "text": "words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks",
+            "x_pt": 72.1,
+            "y_pt": 314.701,
+            "size_pt": 10.0
+          },
+          {
+            "text": "at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is",
+            "x_pt": 72.1,
+            "y_pt": 326.251,
+            "size_pt": 10.0
+          },
+          {
+            "text": "Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces",
+            "x_pt": 72.1,
+            "y_pt": 337.801,
+            "size_pt": 10.0
+          },
+          {
+            "text": "between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone,",
+            "x_pt": 72.1,
+            "y_pt": 349.351,
+            "size_pt": 10.0
+          },
+          {
+            "text": "so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words.",
+            "x_pt": 72.1,
+            "y_pt": 360.901,
+            "size_pt": 10.0
+          },
+          {
+            "text": "This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the",
+            "x_pt": 72.1,
+            "y_pt": 372.451,
+            "size_pt": 10.0
+          },
+          {
+            "text": "spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin",
+            "x_pt": 72.1,
+            "y_pt": 384.001,
+            "size_pt": 10.0
+          },
+          {
+            "text": "alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its",
+            "x_pt": 72.1,
+            "y_pt": 395.551,
+            "size_pt": 10.0
+          },
+          {
+            "text": "words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks",
+            "x_pt": 72.1,
+            "y_pt": 407.101,
+            "size_pt": 10.0
+          },
+          {
+            "text": "at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is",
+            "x_pt": 72.1,
+            "y_pt": 418.651,
+            "size_pt": 10.0
+          },
+          {
+            "text": "Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces",
+            "x_pt": 72.1,
+            "y_pt": 430.201,
+            "size_pt": 10.0
+          },
+          {
+            "text": "between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone,",
+            "x_pt": 72.1,
+            "y_pt": 441.751,
+            "size_pt": 10.0
+          },
+          {
+            "text": "so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words.",
+            "x_pt": 72.1,
+            "y_pt": 453.301,
+            "size_pt": 10.0
+          },
+          {
+            "text": "This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the",
+            "x_pt": 72.1,
+            "y_pt": 464.851,
+            "size_pt": 10.0
+          },
+          {
+            "text": "spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin",
+            "x_pt": 72.1,
+            "y_pt": 476.401,
+            "size_pt": 10.0
+          },
+          {
+            "text": "alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its",
+            "x_pt": 72.1,
+            "y_pt": 487.951,
+            "size_pt": 10.0
+          },
+          {
+            "text": "words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks",
+            "x_pt": 72.1,
+            "y_pt": 499.501,
+            "size_pt": 10.0
+          },
+          {
+            "text": "at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is",
+            "x_pt": 72.1,
+            "y_pt": 511.051,
+            "size_pt": 10.0
+          },
+          {
+            "text": "Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces",
+            "x_pt": 72.1,
+            "y_pt": 522.601,
+            "size_pt": 10.0
+          },
+          {
+            "text": "between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone,",
+            "x_pt": 72.1,
+            "y_pt": 534.151,
+            "size_pt": 10.0
+          },
+          {
+            "text": "so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words.",
+            "x_pt": 72.1,
+            "y_pt": 545.701,
+            "size_pt": 10.0
+          },
+          {
+            "text": "This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the",
+            "x_pt": 72.1,
+            "y_pt": 557.251,
+            "size_pt": 10.0
+          },
+          {
+            "text": "spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin",
+            "x_pt": 72.1,
+            "y_pt": 568.801,
+            "size_pt": 10.0
+          },
+          {
+            "text": "alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its",
+            "x_pt": 72.1,
+            "y_pt": 580.351,
+            "size_pt": 10.0
+          },
+          {
+            "text": "words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks",
+            "x_pt": 72.1,
+            "y_pt": 591.901,
+            "size_pt": 10.0
+          },
+          {
+            "text": "at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is",
+            "x_pt": 72.1,
+            "y_pt": 603.451,
+            "size_pt": 10.0
+          },
+          {
+            "text": "Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces",
+            "x_pt": 72.1,
+            "y_pt": 615.001,
+            "size_pt": 10.0
+          },
+          {
+            "text": "between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone,",
+            "x_pt": 72.1,
+            "y_pt": 626.551,
+            "size_pt": 10.0
+          },
+          {
+            "text": "so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words.",
+            "x_pt": 72.1,
+            "y_pt": 638.101,
+            "size_pt": 10.0
+          },
+          {
+            "text": "This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the",
+            "x_pt": 72.1,
+            "y_pt": 649.651,
+            "size_pt": 10.0
+          },
+          {
+            "text": "spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin",
+            "x_pt": 72.1,
+            "y_pt": 661.201,
+            "size_pt": 10.0
+          },
+          {
+            "text": "alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its",
+            "x_pt": 72.1,
+            "y_pt": 672.751,
+            "size_pt": 10.0
+          },
+          {
+            "text": "words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks",
+            "x_pt": 72.1,
+            "y_pt": 684.301,
+            "size_pt": 10.0
+          },
+          {
+            "text": "at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is",
+            "x_pt": 72.1,
+            "y_pt": 695.851,
+            "size_pt": 10.0
+          },
+          {
+            "text": "Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces",
+            "x_pt": 72.1,
+            "y_pt": 707.401,
+            "size_pt": 10.0
+          },
+          {
+            "text": "between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone,",
+            "x_pt": 72.1,
+            "y_pt": 718.951,
+            "size_pt": 10.0
+          },
+          {
+            "text": "so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words.",
+            "x_pt": 72.1,
+            "y_pt": 730.501,
+            "size_pt": 10.0
+          },
+          {
+            "text": "This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the",
+            "x_pt": 72.1,
+            "y_pt": 742.051,
+            "size_pt": 10.0
+          },
+          {
+            "text": "spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin",
+            "x_pt": 72.1,
+            "y_pt": 753.601,
+            "size_pt": 10.0
+          },
+          {
+            "text": "alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its",
+            "x_pt": 72.1,
+            "y_pt": 765.151,
+            "size_pt": 10.0
+          },
+          {
+            "text": "Page 1 of 2",
+            "x_pt": 72.1,
+            "y_pt": 803.851,
+            "size_pt": 10.0
+          }
+        ],
+        "pictures": []
+      },
+      {
+        "page": 2,
+        "width_pt": 595.304,
+        "height_pt": 841.89,
+        "faces": [
+          "ArialUnicodeMS",
+          "TimesNewRomanPSMT"
+        ],
+        "lines": [
+          {
+            "text": "words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks",
+            "x_pt": 72.1,
+            "y_pt": 80.901,
+            "size_pt": 10.0
+          },
+          {
+            "text": "at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is",
+            "x_pt": 72.1,
+            "y_pt": 92.451,
+            "size_pt": 10.0
+          },
+          {
+            "text": "Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces",
+            "x_pt": 72.1,
+            "y_pt": 104.001,
+            "size_pt": 10.0
+          },
+          {
+            "text": "between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone,",
+            "x_pt": 72.1,
+            "y_pt": 115.551,
+            "size_pt": 10.0
+          },
+          {
+            "text": "so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words.",
+            "x_pt": 72.1,
+            "y_pt": 127.101,
+            "size_pt": 10.0
+          },
+          {
+            "text": "This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the",
+            "x_pt": 72.1,
+            "y_pt": 138.651,
+            "size_pt": 10.0
+          },
+          {
+            "text": "spaces between its words.",
+            "x_pt": 72.1,
+            "y_pt": 150.201,
+            "size_pt": 10.0
+          },
+          {
+            "text": "The second heading",
+            "x_pt": 72.1,
+            "y_pt": 167.101,
+            "size_pt": 16.0
+          },
+          {
+            "text": "ຫ$ວຂ%&ລາວ........................................................................................................................................................ 1",
+            "x_pt": 72.1,
+            "y_pt": 185.551,
+            "size_pt": 10.0
+          },
+          {
+            "text": "The second heading.................................................................................................................................................. 2",
+            "x_pt": 72.1,
+            "y_pt": 197.151,
+            "size_pt": 10.0
+          },
+          {
+            "text": "Page 2 of 2",
+            "x_pt": 72.1,
+            "y_pt": 803.851,
+            "size_pt": 10.0
+          }
+        ],
+        "pictures": []
+      }
+    ]
+  },
+  "faces": {
+    "named": [],
+    "default": "Times New Roman",
+    "used": [
+      "ArialUnicodeMS",
+      "TimesNewRomanPSMT"
+    ],
+    "metric_compatible": [],
+    "not_metric_compatible": [
+      {
+        "face": "Arial Unicode MS",
+        "reason": "the reference fell back to it: it is no declared metric-compatible substitute for a face the document asks for"
+      }
+    ],
+    "without_metric_substitute": []
+  },
+  "engine_computed": [
+    "the page numbers a table of contents prints"
+  ],
+  "not_shown": [
+    "a table of contents' page numbers: the reference does not update the field, it shows the cached numbers the engine's own layout pass wrote",
+    "a glyph the export's text mapping loses: a mark or a letter can be drawn and mapped to no character, so a line's recorded text can hold a replacement character where the page shows it"
+  ]
+}

@@ -37,7 +37,7 @@ pub mod render;
 pub mod report;
 pub mod words;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -174,6 +174,12 @@ pub struct Options {
     pub helper: Option<PathBuf>,
     /// Whether to measure the calibration's numbers and print them instead of comparing.
     pub measure: bool,
+    /// The corpus documents to compare, by id. Empty compares every document the record names.
+    ///
+    /// It narrows a run to the mechanism it is exercising — a test judges a corpus of its own
+    /// rather than every recorded document — and a decision for a document the run did not compare
+    /// is neither used nor stale.
+    pub documents: Vec<String>,
 }
 
 impl Options {
@@ -191,11 +197,13 @@ impl Options {
             library: None,
             helper: None,
             measure: false,
+            documents: Vec::new(),
         }
     }
 
     /// Parse the binary's arguments. `--root` and `--evidence` are independent: an explicit
-    /// `--evidence` wins whatever order the two appear in.
+    /// `--evidence` wins whatever order the two appear in. `--document` repeats, once per document
+    /// to compare.
     ///
     /// # Errors
     ///
@@ -216,6 +224,10 @@ impl Options {
                 "--library" => options.library = Some(value("--library")?),
                 "--helper" => options.helper = Some(value("--helper")?),
                 "--measure" => options.measure = true,
+                "--document" => options.documents.push(crate::modes::value(
+                    arguments.next().as_deref(),
+                    "--document",
+                )?),
                 other => return Err(format!("unknown argument {other}")),
             }
         }
@@ -299,14 +311,25 @@ pub struct Prepared {
 ///
 /// [`Error::Refused`] when the invocation cannot mean anything: a different rasteriser digest, a
 /// rasteriser, calibration, decisions or cell-decisions record that does not hold, a calibration
-/// measured with another build than the record names (a comparison only), or an evidence directory
-/// that is not this tool's own. [`Error::Failed`] when the library or the helper cannot be found or
-/// digested.
+/// measured with another build than the record names (a comparison only), an evidence directory that
+/// is not this tool's own, or a `--document` id the corpus does not declare. [`Error::Failed`] when
+/// the library or the helper cannot be found or digested.
 pub fn prepare(options: &Options) -> Result<Prepared, Error> {
     // An evidence directory this tool did not write cannot be replaced, so refuse before any work.
     // `--measure` writes no report, so it claims none.
     if !options.measure {
         report::claim(&options.evidence)?;
+    }
+    // A document the corpus does not declare is a typo, not a narrowing, so it is refused before any
+    // document is built or rendered.
+    if let Some(id) = options.documents.iter().find(|id| {
+        !crate::oracle::corpus::documents()
+            .iter()
+            .any(|document| document.id == **id)
+    }) {
+        return Err(Error::Refused(format!(
+            "the corpus declares no document {id}"
+        )));
     }
     let record = read_rasteriser(&options.root)?;
     // The PDF half needs the rasteriser; the Office half does not. An absent one is stated by the
@@ -456,6 +479,9 @@ where
         short(&prepared.identity.calibration_sha256),
         short(&prepared.identity.decisions_sha256)
     );
+    if !options.documents.is_empty() {
+        let _ = writeln!(out, "  documents: {}", options.documents.join(", "));
+    }
 
     // The PDF half: only when the rasteriser is there. `--measure` is PDF-only, so it needs it.
     let temp = TempArea::new("compare").map_err(Error::Failed)?;
@@ -532,12 +558,25 @@ where
     let office = office::run(
         &prepared.calibration.office,
         &crate::oracle::run::record_root(),
+        &options.documents,
     )?;
     // A machine whose face set is not the record's drew another picture, so the Office cases are
     // not compared and their decisions are not checked: neither a pass nor a failure. A cell's value
     // is no picture, so the workbook comparison runs either way.
     let office_absence = office.not_compared.clone();
     outcomes.extend(office.outcomes);
+    // A document the run reported as not compared — the record holds no entry for it, or holds no
+    // such page — was judged by nothing, so its decisions are neither used nor stale.
+    let compared: BTreeSet<&str> = outcomes
+        .iter()
+        .filter(|outcome| {
+            !outcome
+                .not_compared
+                .iter()
+                .any(|entry| entry.page.is_none())
+        })
+        .map(|outcome| outcome.document.as_str())
+        .collect();
     let mut cell_outcomes = office.cells;
     let (cell_used, cell_stale) = prepared.cell_decisions.check(&mut cell_outcomes);
 
@@ -545,12 +584,7 @@ where
     for outcome in &outcomes {
         outcome.counts(&mut counts);
     }
-    let unjudged: &[Family] = if office_absence.is_some() {
-        &[Family::Docx, Family::Pptx, Family::Xlsx]
-    } else {
-        &[]
-    };
-    let (used, stale) = prepared.decisions.check_without(&counts, unjudged);
+    let (used, stale) = prepared.decisions.check(&counts, &compared);
     let mut report = Report::new(
         prepared.identity.clone(),
         Scope::new(SCOPE, NOT_COMPARED, DOES_NOT_PROVE).with_office(
@@ -594,6 +628,15 @@ where
     report::print(&report, out);
     report::print_summary(&report, out);
     Ok(Ran::Compared(report.summary()))
+}
+
+/// Whether any run could compare `document`: the corpus's Office documents and the comparison's fixed
+/// PDF set are every document a decision may name.
+pub(crate) fn declared(document: &str) -> bool {
+    crate::oracle::corpus::documents()
+        .iter()
+        .any(|declared| declared.id == document)
+        || CASES.iter().any(|case| case.id == document)
 }
 
 /// The first twelve hexadecimal characters of a digest, without a `sha256-` prefix.

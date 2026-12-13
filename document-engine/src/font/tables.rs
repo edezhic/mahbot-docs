@@ -131,22 +131,34 @@ pub(super) struct Names {
     pub(super) family: String,
     pub(super) subfamily: String,
     pub(super) postscript: String,
+    /// The program's own version string, which the layout data's record states for every program it
+    /// measures.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(super) version: String,
 }
 
 /// The name ids read: the family, the subfamily and the PostScript name.
 const WANTED: [u16; 3] = [1, 2, 6];
+
+/// The name id a program states its own version at.
+#[cfg(any(test, feature = "test-support"))]
+const VERSION_ID: u16 = 5;
+
+/// Whether a record scoring `score` beats the one held for its name id.
+fn better(best: Option<&(u8, String)>, score: u8) -> bool {
+    best.is_none_or(|(seen, _)| score > *seen)
+}
 
 /// The names `table` states, one per id, taking the best record the table holds for each.
 pub(super) fn names(table: &[u8]) -> Names {
     let count = u16_at(table, 2).unwrap_or(0);
     let storage = usize::from(u16_at(table, 4).unwrap_or(0));
     let mut best: [Option<(u8, String)>; 3] = [None, None, None];
+    #[cfg(any(test, feature = "test-support"))]
+    let mut version: Option<(u8, String)> = None;
     for index in 0..count {
         let at = NAME_HEADER.saturating_add(NAME_RECORD.saturating_mul(usize::from(index)));
         let id = u16_at(table, at.saturating_add(6)).unwrap_or(0);
-        let Some(slot) = WANTED.iter().position(|wanted| *wanted == id) else {
-            continue;
-        };
         let platform = u16_at(table, at).unwrap_or(0);
         let encoding = u16_at(table, at.saturating_add(2)).unwrap_or(0);
         let language = u16_at(table, at.saturating_add(4)).unwrap_or(0);
@@ -157,16 +169,30 @@ pub(super) fn names(table: &[u8]) -> Names {
             continue;
         };
         let score = score(platform, encoding, language);
-        if best[slot].as_ref().is_some_and(|(seen, _)| *seen >= score) {
+        #[cfg(any(test, feature = "test-support"))]
+        if id == VERSION_ID {
+            if better(version.as_ref(), score) {
+                version = Some((score, decode(platform, bytes)));
+            }
+            continue;
+        }
+        let Some(slot) = WANTED.iter().position(|wanted| *wanted == id) else {
+            continue;
+        };
+        if !better(best[slot].as_ref(), score) {
             continue;
         }
         best[slot] = Some((score, decode(platform, bytes)));
     }
     let mut names = Names::default();
-    let mut take = |slot: usize| best[slot].take().map(|(_, name)| name).unwrap_or_default();
+    let mut take = |slot: usize| best[slot].take().map_or_default(|(_, name)| name);
     names.family = take(0);
     names.subfamily = take(1);
     names.postscript = take(2);
+    #[cfg(any(test, feature = "test-support"))]
+    {
+        names.version = version.map_or_default(|(_, version)| version);
+    }
     names
 }
 

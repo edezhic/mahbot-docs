@@ -1,0 +1,601 @@
+{
+  "id": "docx/arabic",
+  "format": "docx",
+  "direct": false,
+  "chain": [
+    {
+      "operation": "create",
+      "values": {
+        "format": "docx",
+        "content": [
+          {
+            "type": "heading",
+            "text": "عنوان عربي",
+            "level": 1
+          },
+          {
+            "type": "paragraph",
+            "text": "The word ؀؁؂؃؄؅؆؈ stands in a line of Latin prose, which breaks at its spaces. The word ؉؊؋،؍؎؏؛ stands in a line of Latin prose, which breaks at its spaces. The word ؞؟ؠءآإبة stands in a line of Latin prose, which breaks at its spaces. The word جدرسصطعػ stands in a line of Latin prose, which breaks at its spaces. The word ـفقكلمن٠ stands in a line of Latin prose, which breaks at its spaces. The word ١٢٣٤٥٦٧٨ stands in a line of Latin prose, which breaks at its spaces. The word ٩٪٫٭ٴٵٷٸ stands in a line of Latin prose, which breaks at its spaces. The word ڃڑڪھۍے۔۝ stands in a line of Latin prose, which breaks at its spaces. The word ۞ۥۦ۩۴۵۶ݛ stands in a line of Latin prose, which breaks at its spaces. The word ݪݳࢪࢬࢭࢰࢱﭓ stands in a line of Latin prose, which breaks at its spaces. The word ﭔﭕﭙﭨﭫﭭﭴﭵ stands in a line of Latin prose, which breaks at its spaces. The word ﭷﮋﮏﮐﮑﮟﮥﮧ stands in a line of Latin prose, which breaks at its spaces. The word ﮩﮫﮬﮯ﮲﮼﯀ﯔ stands in a line of Latin prose, which breaks at its spaces. The word ﯥﯪﯫﯬﯭﯮﯯﯶ stands in a line of Latin prose, which breaks at its spaces. The word ﯷﯸﰀﰂﰋﰎﰏﰕ stands in a line of Latin prose, which breaks at its spaces. The word ﰖﰜﰟﰠﰡﰦﰧﰩ stands in a line of Latin prose, which breaks at its spaces. The word ﰪﰭﰰﰱﰷﰸﰼﰽ stands in a line of Latin prose, which breaks at its spaces. The word ﰿﱂﱃﱅﱈﱉﱑﱒ stands in a line of Latin prose, which breaks at its spaces. The word ﱓﱞﱠﱡﱤﱦﱧﱰ stands in a line of Latin prose, which breaks at its spaces. The word ﱲﱳﱼﲀﲂﲃﲅﲆ stands in a line of Latin prose, which breaks at its spaces. The word ﲈﲉﲗﲚﲛﲡﲥﲨ stands in a line of Latin prose, which breaks at its spaces. The word ﲭﲰﲱﲳﲸﲹﲻﲾ stands in a line of Latin prose, which breaks at its spaces. The word ﳁﳄﳇﳈﳉﳌﳍﳎ stands in a line of Latin prose, which breaks at its spaces. The word ﳗﳟﳠﳣﳤﳧﳨﳫ stands in a line of Latin prose, which breaks at its spaces. The word ﳬﳭﳵﳻﳿﴅﴍﴏ stands in a line of Latin prose, which breaks at its spaces. The word ﴑﴓﴗﴛﴡﴥﴨﴩ stands in a line of Latin prose, which breaks at its spaces. The word ﴫﴱﴴﴺ﴾ﵐﵑﵒ stands in a line of Latin prose, which breaks at its spaces. The word ﵘﵙﵚﵜﵞﵟﵠﵢ stands in a line of Latin prose, which breaks at its spaces. The word ﵣﵤﵥﵦﵧﵮﵯﵰ stands in a line of Latin prose, which breaks at its spaces. The word ﵱﵲﵳﵴﵵﵶﵸﵼ stands in a line of Latin prose, which breaks at its spaces. The word ﵽﵾﵿﶁﶃﶆﶇﶉ stands in a line of Latin prose, which breaks at its spaces. The word ﶊﶓﶔﶕﶖﶗﶚﶜ stands in a line of Latin prose, which breaks at its spaces. The word ﶝﶟﶣﶦﶭﶲﶷﶸ stands in a line of Latin prose, which breaks at its spaces. The word ﶻﶽﷃﷄﷅﷰﷱﷲ stands in a line of Latin prose, which breaks at its spaces. The word ﷳﷴﷵﷶﷷﷸﷹﷺ stands in a line of Latin prose, which breaks at its spaces. The word ﷼﷽ﹰﹳﹸﹺﺈﺲ stands in a line of Latin prose, which breaks at its spaces. The word ﺳﺺﺻﺼﻃﻊﻋﻟ stands in a line of Latin prose, which breaks at its spaces. The word ﻠﻢﻣﻵﻶﻷﻸ𞸁 stands in a line of Latin prose, which breaks at its spaces. The word 𞸃𞸅𞸆𞸈𞸉𞸊𞸋𞸌 stands in a line of Latin prose, which breaks at its spaces. The word 𞸍𞸎𞸏𞸐𞸑𞸘𞸚𞸢 stands in a line of Latin prose, which breaks at its spaces. The word 𞸤𞸪𞸫𞸬𞸯𞸰𞹂𞹉 stands in a line of Latin prose, which breaks at its spaces. The word 𞹋𞹍𞹎𞹏𞹑𞹒𞹝𞹤 stands in a line of Latin prose, which breaks at its spaces. The word 𞹨𞹪𞹬𞹮𞹯𞹰𞹱𞺀 stands in a line of Latin prose, which breaks at its spaces. The word 𞺁𞺂𞺃𞺄𞺅𞺆𞺈𞺉 stands in a line of Latin prose, which breaks at its spaces. The word 𞺋𞺎𞺐𞺑𞺡𞺣𞺥𞺨 stands in a line of Latin prose, which breaks at its spaces. The word 𞺩𞺫𞺬𞺮𞺯𞺱𞺲𞻰 stands in a line of Latin prose, which breaks at its spaces. The word 𞻱ءآؤإئبة stands in a line of Latin prose, which breaks at its spaces. The word تجدرسصطع stands in a line of Latin prose, which breaks at its spaces. The word فقكلمنهي stands in a line of Latin prose, which breaks at its spaces. The word چک stands in a line of Latin prose, which breaks at its spaces. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. "
+          },
+          {
+            "type": "heading",
+            "text": "The second heading",
+            "level": 1
+          },
+          {
+            "type": "contents"
+          }
+        ],
+        "footer": "Page {page} of {pages}"
+      }
+    }
+  ],
+  "source": {
+    "digest": "sha256-841917d170c89ae018d5ced63c229b4cde94841a023dcdf4985783076929d39f",
+    "metadata_excluded": [
+      "the two dcterms dates in docProps/core.xml, which the writer stamps with the time it wrote the file"
+    ]
+  },
+  "produced": {
+    "filter": "writer_pdf_Export",
+    "metadata_excluded": [
+      "the document dates and the trailer's identifier, which the reference stamps with the time it ran",
+      "the document checksum the reference writes into the trailer, which covers those stamps",
+      "the whole XMP packet, which carries the reference's own dates and document identifiers and is replaced by a placeholder rather than read",
+      "the six-letter tag the reference puts in front of every font subset's name",
+      "the reference's own encoding of a face — the subset it splits the face into, the program, the widths and the character map of that subset — which the reference chooses differently from one run to the next; what a page drew in is recorded by the face's name and the face file's digest instead"
+    ],
+    "digest": "sha256-0016ed0f58cfd7e197c1a7500a1901d9e766c4f805c8b4249f886c63c47ce0c2"
+  },
+  "pages": {
+    "blank": [],
+    "pages": [
+      {
+        "page": 1,
+        "width_pt": 595.304,
+        "height_pt": 841.89,
+        "faces": [
+          "Amiri-Regular",
+          "ArialMT",
+          "ArialUnicodeMS",
+          "DejaVuSans",
+          "NotoKufiArabic-Regular",
+          "STIXTwoMath-Regular",
+          "TimesNewRomanPSMT"
+        ],
+        "lines": [
+          {
+            "text": "يبرع ناونع",
+            "x_pt": 72.2,
+            "y_pt": 94.851,
+            "size_pt": 16.0
+          },
+          {
+            "text": "The word ؈؆؀؁؂؃؄؅ stands in a line of Latin prose, which breaks at its spaces. The word ؉؊",
+            "x_pt": 72.1,
+            "y_pt": 113.501,
+            "size_pt": 10.0
+          },
+          {
+            "text": "؛،؏؎؍؋ stands in a line of Latin prose, which breaks at its spaces. The word ةبإآء؟ؠ؞ stands in a line of Latin",
+            "x_pt": 72.15,
+            "y_pt": 130.501,
+            "size_pt": 10.0
+          },
+          {
+            "text": "prose, which breaks at its spaces. The word ػ� عطصسردج stands in a line of Latin prose, which breaks at its",
+            "x_pt": 72.1,
+            "y_pt": 147.501,
+            "size_pt": 10.0
+          },
+          {
+            "text": "spaces. The word ٠نملكقفـ stands in a line of Latin prose, which breaks at its spaces. The word ١٢٣٤٥٦٧٨ stands",
+            "x_pt": 72.1,
+            "y_pt": 164.501,
+            "size_pt": 10.0
+          },
+          {
+            "text": "in a line of Latin prose, which breaks at its spaces. The word ٸٷٵٴ٭٫٪٩ stands in a line of Latin prose, which",
+            "x_pt": 72.1,
+            "y_pt": 181.501,
+            "size_pt": 10.0
+          },
+          {
+            "text": "breaks at its spaces. The word ۝۔ےۍھڪڑڃ stands in a line of Latin prose, which breaks at its spaces. The word ۞۩ۦۥ",
+            "x_pt": 72.1,
+            "y_pt": 198.501,
+            "size_pt": 10.0
+          },
+          {
+            "text": "ݛ۴۵۶ stands in a line of Latin prose, which breaks at its spaces. The word ﭓࢱࢰ� ࢭࢬࢪ�ݳ�ݪ stands in a line of Latin",
+            "x_pt": 72.15,
+            "y_pt": 215.501,
+            "size_pt": 10.0
+          },
+          {
+            "text": "prose, which breaks at its spaces. The word ﭵﭴﭭﭫﭨﭙﭕﭔ stands in a line of Latin prose, which breaks at its spaces.",
+            "x_pt": 72.1,
+            "y_pt": 232.501,
+            "size_pt": 10.0
+          },
+          {
+            "text": "The word ﮧﮥﮟﮑﮐﮏﮋﭷ stands in a line of Latin prose, which breaks at its spaces. The word ﯔﮯﮬﮫﮩ﯀﮼﮲ stands in a",
+            "x_pt": 72.1,
+            "y_pt": 249.501,
+            "size_pt": 10.0
+          },
+          {
+            "text": "line of Latin prose, which breaks at its spaces. The word ﯶﯯﯮﯭﯬﯫﯪﯥ stands in a line of Latin prose, which",
+            "x_pt": 72.1,
+            "y_pt": 266.501,
+            "size_pt": 10.0
+          },
+          {
+            "text": "breaks at its spaces. The word ﰕﰏﰎﰋﰂﰀﯸﯷ stands in a line of Latin prose, which breaks at its spaces. The",
+            "x_pt": 72.1,
+            "y_pt": 283.501,
+            "size_pt": 10.0
+          },
+          {
+            "text": "word ﰩﰧﰦﰡﰠﰟﰜﰖ stands in a line of Latin prose, which breaks at its spaces. The word",
+            "x_pt": 72.1,
+            "y_pt": 300.501,
+            "size_pt": 10.0
+          },
+          {
+            "text": "ﰽﰼﰸﰷﰱﰰﰭﰪ stands in a line of Latin prose, which breaks at its spaces. The word",
+            "x_pt": 72.25,
+            "y_pt": 317.501,
+            "size_pt": 10.0
+          },
+          {
+            "text": "ﱒﱑﱉﱈﱅﱃﱂﰿ stands in a line of Latin prose, which breaks at its spaces. The word ﱰﱧﱦﱤﱡﱠﱞﱓ stands",
+            "x_pt": 72.2,
+            "y_pt": 334.501,
+            "size_pt": 10.0
+          },
+          {
+            "text": "in a line of Latin prose, which breaks at its spaces. The word ﲆﲅﲃﲂﲀﱼﱳﱲ stands in a line of Latin",
+            "x_pt": 72.1,
+            "y_pt": 351.501,
+            "size_pt": 10.0
+          },
+          {
+            "text": "prose, which breaks at its spaces. The word ﲨﲥﲡﲛﲚﲗﲉﲈ stands in a line of Latin prose, which breaks at its",
+            "x_pt": 72.1,
+            "y_pt": 368.501,
+            "size_pt": 10.0
+          },
+          {
+            "text": "spaces. The word ﲾﲻﲹﲸﲳﲱﲰﲭ stands in a line of Latin prose, which breaks at its spaces. The word",
+            "x_pt": 72.1,
+            "y_pt": 385.501,
+            "size_pt": 10.0
+          },
+          {
+            "text": "ﳎﳍﳌﳉﳈﳇﳄﳁ stands in a line of Latin prose, which breaks at its spaces. The word ﳫﳨﳧﳤﳣﳠﳟﳗ stands",
+            "x_pt": 72.2,
+            "y_pt": 402.501,
+            "size_pt": 10.0
+          },
+          {
+            "text": "in a line of Latin prose, which breaks at its spaces. The word ﴏﴍﴅﳿﳻﳵﳭﳬ stands in a line of Latin",
+            "x_pt": 72.1,
+            "y_pt": 419.501,
+            "size_pt": 10.0
+          },
+          {
+            "text": "prose, which breaks at its spaces. The word ﴩﴨﴥﴡﴛﴗﴓﴑ stands in a line of Latin prose, which",
+            "x_pt": 72.1,
+            "y_pt": 436.501,
+            "size_pt": 10.0
+          },
+          {
+            "text": "breaks at its spaces. The word ﵒﵑﵐ﴾ﴺﴴﴱﴫ stands in a line of Latin prose, which breaks at its",
+            "x_pt": 72.1,
+            "y_pt": 453.501,
+            "size_pt": 10.0
+          },
+          {
+            "text": "spaces. The word ﵢﵠﵟﵞﵜﵚﵙﵘ stands in a line of Latin prose, which breaks at its",
+            "x_pt": 72.1,
+            "y_pt": 470.501,
+            "size_pt": 10.0
+          },
+          {
+            "text": "spaces. The word ﵰﵯﵮﵧﵦﵥﵤﵣ stands in a line of Latin prose, which breaks at its",
+            "x_pt": 72.1,
+            "y_pt": 487.501,
+            "size_pt": 10.0
+          },
+          {
+            "text": "spaces. The word ﵼﵸﵶﵵﵴﵳﵲﵱ stands in a line of Latin prose, which breaks at its",
+            "x_pt": 72.1,
+            "y_pt": 504.501,
+            "size_pt": 10.0
+          },
+          {
+            "text": "spaces. The word ﶉﶇﶆﶃﶁﵿﵾﵽ stands in a line of Latin prose, which breaks at its spaces. The",
+            "x_pt": 72.1,
+            "y_pt": 521.501,
+            "size_pt": 10.0
+          },
+          {
+            "text": "word ﶜﶚﶗﶖﶕﶔﶓﶊ stands in a line of Latin prose, which breaks at its spaces. The word",
+            "x_pt": 72.1,
+            "y_pt": 538.501,
+            "size_pt": 10.0
+          },
+          {
+            "text": "ﶸﶷﶲﶭﶦﶣﶟﶝ stands in a line of Latin prose, which breaks at its spaces. The word",
+            "x_pt": 72.2,
+            "y_pt": 555.501,
+            "size_pt": 10.0
+          },
+          {
+            "text": "ﷲﷱﷰﷅﷄﷃﶽﶻ stands in a line of Latin prose, which breaks at its spaces. The word",
+            "x_pt": 72.2,
+            "y_pt": 572.501,
+            "size_pt": 10.0
+          },
+          {
+            "text": "ﷺﷹﷸﷷﷶﷵﷴﷳ stands in a line of Latin prose, which breaks at its spaces. The word",
+            "x_pt": 72.2,
+            "y_pt": 589.501,
+            "size_pt": 10.0
+          },
+          {
+            "text": "ﺲﺈﹺﹸﹰﹳ﷽﷼ stands in a line of Latin prose, which breaks at its spaces. The word",
+            "x_pt": 72.2,
+            "y_pt": 606.501,
+            "size_pt": 10.0
+          },
+          {
+            "text": "ﻟﻋﻊﻃصﺻﺺس stands in a line of Latin prose, which breaks at its spaces. The word 𞸁ﻸﻷﻶﻵﻣﻢل stands in a line",
+            "x_pt": 72.2,
+            "y_pt": 623.501,
+            "size_pt": 10.0
+          },
+          {
+            "text": "of Latin prose, which breaks at its spaces. The word 𞸌𞸋𞸊𞸉𞸈𞸆𞸅𞸃 stands in a line of Latin prose, which breaks",
+            "x_pt": 72.1,
+            "y_pt": 640.501,
+            "size_pt": 10.0
+          },
+          {
+            "text": "at its spaces. The word 𞸢𞸚𞸘𞸑𞸐𞸏𞸎𞸍 stands in a line of Latin prose, which breaks at its spaces. The",
+            "x_pt": 72.1,
+            "y_pt": 657.501,
+            "size_pt": 10.0
+          },
+          {
+            "text": "word 𞹉𞹂𞸰𞸯𞸬𞸫𞸪𞸤 stands in a line of Latin prose, which breaks at its spaces. The word 𞹤𞹝𞹒𞹑𞹏𞹎𞹍𞹋 stands",
+            "x_pt": 72.1,
+            "y_pt": 674.501,
+            "size_pt": 10.0
+          },
+          {
+            "text": "in a line of Latin prose, which breaks at its spaces. The word 𞺀𞹱𞹰𞹯𞹮𞹬𞹪𞹨 stands in a line of Latin prose,",
+            "x_pt": 72.1,
+            "y_pt": 691.501,
+            "size_pt": 10.0
+          },
+          {
+            "text": "which breaks at its spaces. The word 𞺉𞺈𞺆𞺅𞺄𞺃𞺂𞺁 stands in a line of Latin prose, which breaks at its spaces.",
+            "x_pt": 72.1,
+            "y_pt": 708.501,
+            "size_pt": 10.0
+          },
+          {
+            "text": "The word 𞺨𞺥𞺣𞺡𞺑𞺐𞺎𞺋 stands in a line of Latin prose, which breaks at its spaces. The",
+            "x_pt": 72.1,
+            "y_pt": 725.501,
+            "size_pt": 10.0
+          },
+          {
+            "text": "word 𞺲𞺱𞺯𞺮𞺬𞺫𞺩𞻰 stands in a line of Latin prose, which breaks at its spaces. The word 𞻱ةبئإؤآء stands in",
+            "x_pt": 72.1,
+            "y_pt": 742.501,
+            "size_pt": 10.0
+          },
+          {
+            "text": "a line of Latin prose, which breaks at its spaces. The word ﻊطصسردجت stands in a line of Latin prose, which",
+            "x_pt": 72.1,
+            "y_pt": 759.501,
+            "size_pt": 10.0
+          },
+          {
+            "text": "Page 1 of 2",
+            "x_pt": 72.1,
+            "y_pt": 803.851,
+            "size_pt": 10.0
+          }
+        ],
+        "pictures": []
+      },
+      {
+        "page": 2,
+        "width_pt": 595.304,
+        "height_pt": 841.89,
+        "faces": [
+          "ArialUnicodeMS",
+          "TimesNewRomanPSMT"
+        ],
+        "lines": [
+          {
+            "text": "breaks at its spaces. The word يهنملكقف stands in a line of Latin prose, which breaks at its spaces. The word ﮏچ",
+            "x_pt": 72.1,
+            "y_pt": 86.301,
+            "size_pt": 10.0
+          },
+          {
+            "text": "stands in a line of Latin prose, which breaks at its spaces. This line is Latin alone, so it breaks at the spaces",
+            "x_pt": 72.1,
+            "y_pt": 97.901,
+            "size_pt": 10.0
+          },
+          {
+            "text": "between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone,",
+            "x_pt": 72.1,
+            "y_pt": 109.451,
+            "size_pt": 10.0
+          },
+          {
+            "text": "so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words.",
+            "x_pt": 72.1,
+            "y_pt": 121.001,
+            "size_pt": 10.0
+          },
+          {
+            "text": "This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the",
+            "x_pt": 72.1,
+            "y_pt": 132.551,
+            "size_pt": 10.0
+          },
+          {
+            "text": "spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin",
+            "x_pt": 72.1,
+            "y_pt": 144.101,
+            "size_pt": 10.0
+          },
+          {
+            "text": "alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its",
+            "x_pt": 72.1,
+            "y_pt": 155.651,
+            "size_pt": 10.0
+          },
+          {
+            "text": "words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks",
+            "x_pt": 72.1,
+            "y_pt": 167.201,
+            "size_pt": 10.0
+          },
+          {
+            "text": "at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is",
+            "x_pt": 72.1,
+            "y_pt": 178.751,
+            "size_pt": 10.0
+          },
+          {
+            "text": "Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces",
+            "x_pt": 72.1,
+            "y_pt": 190.301,
+            "size_pt": 10.0
+          },
+          {
+            "text": "between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone,",
+            "x_pt": 72.1,
+            "y_pt": 201.851,
+            "size_pt": 10.0
+          },
+          {
+            "text": "so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words.",
+            "x_pt": 72.1,
+            "y_pt": 213.401,
+            "size_pt": 10.0
+          },
+          {
+            "text": "This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the",
+            "x_pt": 72.1,
+            "y_pt": 224.951,
+            "size_pt": 10.0
+          },
+          {
+            "text": "spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin",
+            "x_pt": 72.1,
+            "y_pt": 236.501,
+            "size_pt": 10.0
+          },
+          {
+            "text": "alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its",
+            "x_pt": 72.1,
+            "y_pt": 248.051,
+            "size_pt": 10.0
+          },
+          {
+            "text": "words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks",
+            "x_pt": 72.1,
+            "y_pt": 259.601,
+            "size_pt": 10.0
+          },
+          {
+            "text": "at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is",
+            "x_pt": 72.1,
+            "y_pt": 271.151,
+            "size_pt": 10.0
+          },
+          {
+            "text": "Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces",
+            "x_pt": 72.1,
+            "y_pt": 282.701,
+            "size_pt": 10.0
+          },
+          {
+            "text": "between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone,",
+            "x_pt": 72.1,
+            "y_pt": 294.251,
+            "size_pt": 10.0
+          },
+          {
+            "text": "so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words.",
+            "x_pt": 72.1,
+            "y_pt": 305.801,
+            "size_pt": 10.0
+          },
+          {
+            "text": "This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the",
+            "x_pt": 72.1,
+            "y_pt": 317.351,
+            "size_pt": 10.0
+          },
+          {
+            "text": "spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin",
+            "x_pt": 72.1,
+            "y_pt": 328.901,
+            "size_pt": 10.0
+          },
+          {
+            "text": "alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its",
+            "x_pt": 72.1,
+            "y_pt": 340.451,
+            "size_pt": 10.0
+          },
+          {
+            "text": "words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks",
+            "x_pt": 72.1,
+            "y_pt": 352.001,
+            "size_pt": 10.0
+          },
+          {
+            "text": "at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is",
+            "x_pt": 72.1,
+            "y_pt": 363.551,
+            "size_pt": 10.0
+          },
+          {
+            "text": "Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces",
+            "x_pt": 72.1,
+            "y_pt": 375.101,
+            "size_pt": 10.0
+          },
+          {
+            "text": "between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone,",
+            "x_pt": 72.1,
+            "y_pt": 386.651,
+            "size_pt": 10.0
+          },
+          {
+            "text": "so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words.",
+            "x_pt": 72.1,
+            "y_pt": 398.201,
+            "size_pt": 10.0
+          },
+          {
+            "text": "This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the",
+            "x_pt": 72.1,
+            "y_pt": 409.751,
+            "size_pt": 10.0
+          },
+          {
+            "text": "spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin",
+            "x_pt": 72.1,
+            "y_pt": 421.301,
+            "size_pt": 10.0
+          },
+          {
+            "text": "alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its",
+            "x_pt": 72.1,
+            "y_pt": 432.851,
+            "size_pt": 10.0
+          },
+          {
+            "text": "words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks",
+            "x_pt": 72.1,
+            "y_pt": 444.401,
+            "size_pt": 10.0
+          },
+          {
+            "text": "at the spaces between its words.",
+            "x_pt": 72.1,
+            "y_pt": 455.951,
+            "size_pt": 10.0
+          },
+          {
+            "text": "The second heading",
+            "x_pt": 72.1,
+            "y_pt": 472.851,
+            "size_pt": 16.0
+          },
+          {
+            "text": "يبرﻋ ناونﻋ............................................................................................................................................................... 1",
+            "x_pt": 72.15,
+            "y_pt": 491.301,
+            "size_pt": 10.0
+          },
+          {
+            "text": "The second heading.................................................................................................................................................. 2",
+            "x_pt": 72.1,
+            "y_pt": 502.901,
+            "size_pt": 10.0
+          },
+          {
+            "text": "Page 2 of 2",
+            "x_pt": 72.1,
+            "y_pt": 803.851,
+            "size_pt": 10.0
+          }
+        ],
+        "pictures": []
+      }
+    ]
+  },
+  "faces": {
+    "named": [],
+    "default": "Times New Roman",
+    "used": [
+      "Amiri-Regular",
+      "ArialMT",
+      "ArialUnicodeMS",
+      "DejaVuSans",
+      "NotoKufiArabic-Regular",
+      "STIXTwoMath-Regular",
+      "TimesNewRomanPSMT"
+    ],
+    "metric_compatible": [],
+    "not_metric_compatible": [
+      {
+        "face": "Amiri",
+        "reason": "the reference fell back to it: it is no declared metric-compatible substitute for a face the document asks for"
+      },
+      {
+        "face": "Arial",
+        "reason": "the reference fell back to it: it is no declared metric-compatible substitute for a face the document asks for"
+      },
+      {
+        "face": "Arial Unicode MS",
+        "reason": "the reference fell back to it: it is no declared metric-compatible substitute for a face the document asks for"
+      },
+      {
+        "face": "DejaVu Sans",
+        "reason": "the reference fell back to it: it is no declared metric-compatible substitute for a face the document asks for"
+      },
+      {
+        "face": "Noto Kufi Arabic",
+        "reason": "the reference fell back to it: it is no declared metric-compatible substitute for a face the document asks for"
+      },
+      {
+        "face": "STIX Two Math",
+        "reason": "the reference fell back to it: it is no declared metric-compatible substitute for a face the document asks for"
+      }
+    ],
+    "without_metric_substitute": []
+  },
+  "engine_computed": [
+    "the page numbers a table of contents prints"
+  ],
+  "not_shown": [
+    "a table of contents' page numbers: the reference does not update the field, it shows the cached numbers the engine's own layout pass wrote",
+    "a glyph the export's text mapping loses: a mark or a letter can be drawn and mapped to no character, so a line's recorded text can hold a replacement character where the page shows it",
+    "the joined forms the letters take: the export draws the glyphs the reference shaped, so a page shows what it made of the run rather than the isolated code points the writer stored"
+  ]
+}

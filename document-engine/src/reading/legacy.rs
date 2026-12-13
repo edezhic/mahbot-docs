@@ -209,8 +209,7 @@ fn doc_story_lines(doc: &DocDocument, kind: SubDocumentKind) -> Vec<String> {
     doc.subdocuments()
         .iter()
         .find(|sub| sub.kind == kind)
-        .map(|sub| paragraph_lines(&sub.text))
-        .unwrap_or_default()
+        .map_or_default(|sub| paragraph_lines(&sub.text))
 }
 
 /// The text `plain_text()` assembles before it appends the embedded-object names: the main text,

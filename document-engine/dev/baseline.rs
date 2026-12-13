@@ -114,7 +114,7 @@ impl Baseline {
 
     /// The committed baseline, parsed once per process.
     ///
-    /// The record is 37 MB and a test binary asks for it many times; parsing it once turns every
+    /// The record is large and a test binary asks for it many times; parsing it once turns every
     /// later question into a clone of an `Arc`. Only the committed record is cached: a test that
     /// writes its own baseline loads that path through [`Baseline::load`], so a cached copy can
     /// never stand for a file this process rewrote.
@@ -136,7 +136,7 @@ impl Baseline {
         }
         let text = transcript::to_json(self)?;
         // Written beside the baseline and renamed over it: recording is the only way the record
-        // moves, and a partial write of thirty-five megabytes would make the next load fail, which
+        // moves, and a partial write of the record would make the next load fail, which
         // reads as "no baseline" and would discard the diff a person is meant to review.
         let mut sibling = path.as_os_str().to_owned();
         sibling.push(".tmp");

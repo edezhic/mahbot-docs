@@ -141,9 +141,7 @@
     "not_metric_compatible": [],
     "without_metric_substitute": []
   },
-  "engine_computed": [
-    "the page count a {pages} token shows"
-  ],
+  "engine_computed": [],
   "not_shown": [
     "a running header and footer are drawn on every page, including one whose body is empty, so such a page is not blank"
   ]

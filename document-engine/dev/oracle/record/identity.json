@@ -50,6 +50,30 @@
     },
     "faces": [
       {
+        "face": "Amiri-Regular",
+        "family": "Amiri",
+        "file": "/Applications/LibreOffice.app/Contents/Resources/fonts/truetype/Amiri-Regular.ttf",
+        "digest": "sha256-72b2702e947f423f5e553224d4bb6f5e32bfbda230a42cad2830b052de24245f"
+      },
+      {
+        "face": "AppleSymbols",
+        "family": "Apple Symbols",
+        "file": "/System/Library/Fonts/Apple Symbols.ttf",
+        "digest": "sha256-99b1a177669c568bcb157c107ea4ba0f1f60c77021df990cc5c1d7afa3863b92"
+      },
+      {
+        "face": "ArialMT",
+        "family": "Arial",
+        "file": "/System/Library/Fonts/Supplemental/Arial.ttf",
+        "digest": "sha256-525979822591a3447cfc49d943d6f7683508e25543407871c0ed8fed05fd2bd9"
+      },
+      {
+        "face": "ArialUnicodeMS",
+        "family": "Arial Unicode MS",
+        "file": "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
+        "digest": "sha256-876af2cd4854644e7f3e7feb2f688997fdb3343c6df6693611209c9dfb47ccec"
+      },
+      {
         "face": "Carlito",
         "family": "Carlito",
         "file": "/Applications/LibreOffice.app/Contents/Resources/fonts/truetype/Carlito-Regular.ttf",
@@ -60,6 +84,36 @@
         "family": "Carlito",
         "file": "/Applications/LibreOffice.app/Contents/Resources/fonts/truetype/Carlito-Bold.ttf",
         "digest": "sha256-0f62ab34ad5d079a0a28fac01bcf7c7a724a4db4d6cb99cab9cabff382fbb80f"
+      },
+      {
+        "face": "DejaVuMathTeXGyre-Regular",
+        "family": "DejaVu Math TeX Gyre",
+        "file": "/Applications/LibreOffice.app/Contents/Resources/fonts/truetype/DejaVuMathTeXGyre.ttf",
+        "digest": "sha256-40da67c0b6b03076504fbda4bf3e7b4f20b35999c98063019a3392fe9b1294fe"
+      },
+      {
+        "face": "DejaVuSans",
+        "family": "DejaVu Sans",
+        "file": "/Applications/LibreOffice.app/Contents/Resources/fonts/truetype/DejaVuSans.ttf",
+        "digest": "sha256-7da195a74c55bef988d0d48f9508bd5d849425c1770dba5d7bfc6ce9ed848954"
+      },
+      {
+        "face": "DejaVuSerif",
+        "family": "DejaVu Serif",
+        "file": "/Applications/LibreOffice.app/Contents/Resources/fonts/truetype/DejaVuSerif.ttf",
+        "digest": "sha256-42d1edeb7952f31b1f96d767ed7030b08a39e0c372b0071641518864e2bffb51"
+      },
+      {
+        "face": "EuphemiaUCAS",
+        "family": "Euphemia UCAS",
+        "file": "/System/Library/Fonts/Supplemental/EuphemiaCAS.ttc",
+        "digest": "sha256-10cec00bc47c1a5e16f5ed8102b8891b3e1c9a8928264c434ba3c923eb2933a8"
+      },
+      {
+        "face": "GranthaSangamMN-Regular",
+        "family": "Grantha Sangam MN",
+        "file": "/System/Library/Fonts/Supplemental/Tamil Sangam MN.ttc",
+        "digest": "sha256-8a3606d50f768d1a0418906026f9665c6b6abadd9cdf700d86b08e0e085abbdf"
       },
       {
         "face": "Helvetica",
@@ -74,16 +128,94 @@
         "digest": "sha256-25eceb458d4baf628ee0b6a135a9f8ac5ec7b2826646720834bd2bf00dfc825a"
       },
       {
+        "face": "HiraMaruProN-W4",
+        "family": "Hiragino Maru Gothic ProN W4",
+        "file": "/System/Library/Fonts/ヒラギノ丸ゴ ProN W4.ttc",
+        "digest": "sha256-1129e740671eb79e89d820dfc9142adf647ee5e2594b59539cb9c243ae4ea1e0"
+      },
+      {
+        "face": "KefaIII-Regular",
+        "family": "Kefa III",
+        "file": "/System/Library/Fonts/Supplemental/KefaIII.ttf",
+        "digest": "sha256-f89effe0ab7261b828835cde58c794e753d214ddc381d523225a1d66779f9a8c"
+      },
+      {
         "face": "LiberationSans",
         "family": "Liberation Sans",
         "file": "/Applications/LibreOffice.app/Contents/Resources/fonts/truetype/LiberationSans-Regular.ttf",
         "digest": "sha256-76d04c18ea243f426b7de1f3ad208e927008f961dc5945e5aad352d0dfde8ee8"
       },
       {
+        "face": "LinuxLibertineG",
+        "family": "Linux Libertine G",
+        "file": "/Applications/LibreOffice.app/Contents/Resources/fonts/truetype/LinLibertine_R_G.ttf",
+        "digest": "sha256-dbbdbc37105a59dbd64a4a552b5841002c0990c30fd225fdcac198058e60266a"
+      },
+      {
+        "face": "LinuxLibertineGB",
+        "family": "Linux Libertine G",
+        "file": "/Applications/LibreOffice.app/Contents/Resources/fonts/truetype/LinLibertine_RB_G.ttf",
+        "digest": "sha256-392338c6e2926d7b435ecea51807b597b0937ce718226bf8468f60cfdd109a14"
+      },
+      {
+        "face": "MuktaMahee-Regular",
+        "family": "MuktaMahee Regular",
+        "file": "/System/Library/Fonts/MuktaMahee.ttc",
+        "digest": "sha256-1b3107a0b99ccf581ea8b1a3fd36abaee4681d2312d333576e05f13b81f157cc"
+      },
+      {
+        "face": "NotoKufiArabic-Regular",
+        "family": "Noto Kufi Arabic",
+        "file": "/Applications/LibreOffice.app/Contents/Resources/fonts/truetype/NotoKufiArabic-Regular.ttf",
+        "digest": "sha256-e07e440b4310bc6081992f9dacedc8f69700b5682281b8062aae4d392798cf35"
+      },
+      {
+        "face": "NotoSans-Regular",
+        "family": "Noto Sans",
+        "file": "/Applications/LibreOffice.app/Contents/Resources/fonts/truetype/NotoSans-Regular.ttf",
+        "digest": "sha256-f5f552c8c5edb61fe6efb824baf4d4de47b1a8689ab4925ff43f7bd6a4ebece5"
+      },
+      {
+        "face": "NotoSansArmenian-Regular",
+        "family": "Noto Sans Armenian",
+        "file": "/Applications/LibreOffice.app/Contents/Resources/fonts/truetype/NotoSansArmenian-Regular.ttf",
+        "digest": "sha256-ae242d055bb82f7c00ae02f10e8880197725805b0e4586d1b33b384a099f362a"
+      },
+      {
+        "face": "NotoSansGeorgian-Regular",
+        "family": "Noto Sans Georgian",
+        "file": "/Applications/LibreOffice.app/Contents/Resources/fonts/truetype/NotoSansGeorgian-Regular.ttf",
+        "digest": "sha256-89207521ae620f9988e85f0afc26070af34fffd454c3f0cb0655e494f3f3364d"
+      },
+      {
+        "face": "NotoSansHebrew-Regular",
+        "family": "Noto Sans Hebrew",
+        "file": "/Applications/LibreOffice.app/Contents/Resources/fonts/truetype/NotoSansHebrew-Regular.ttf",
+        "digest": "sha256-671951828bd5c95db818e5bb12dcea2d0c0dda00311888522be061ee6835125e"
+      },
+      {
+        "face": "NotoSansKannada-Regular",
+        "family": "Noto Sans Kannada",
+        "file": "/System/Library/Fonts/NotoSansKannada.ttc",
+        "digest": "sha256-165162cd71aebb8172df78a1371dd47f3d630eb195db8dae871fff73e1c8f45b"
+      },
+      {
         "face": "OpenSymbol",
         "family": "OpenSymbol",
         "file": "/Applications/LibreOffice.app/Contents/Resources/fonts/truetype/opens___.ttf",
         "digest": "sha256-f543e6e2d7275557a839a164941c0a86e5f2c3f2a0042bfc434c88c6dde9e140"
+      },
+      {
+        "face": "STIXTwoMath-Regular",
+        "family": "STIX Two Math",
+        "file": "/System/Library/Fonts/Supplemental/STIXTwoMath.otf",
+        "digest": "sha256-3a5f3f26f40d5698b3c62dd085d48d6663696a3f80825aab8b553d5097518e8c"
+      },
+      {
+        "face": "STSongti-SC-Regular",
+        "family": "Songti SC",
+        "file": "/System/Library/Fonts/Supplemental/Songti.ttc",
+        "digest": "sha256-6873ac2ccab5c2e74d87d6b690f3773098dd6a6238805363a3b3567f2caf6f47"
       },
       {
         "face": "TimesNewRomanPS-BoldMT",
@@ -103,12 +235,184 @@
     "digest": "6c7e15b81d00643aeca117ca55d6427700da67a1f6fa9480c4a48c3d56c21d70",
     "faces": [
       {
+        "face": ".SF Arabic",
+        "digest": "ba98313de36d7e3b3bcfe0b9a8bfee0eff99460d7e2d3097a6dfd05d5d15b01e"
+      },
+      {
+        "face": ".SF Georgian",
+        "digest": "2883559d4abaa31d7cc89a5864652c5c5a08037bd4bb7814c45c1270d15d673a"
+      },
+      {
+        "face": "Apple SD Gothic Neo",
+        "digest": "e33989af92c53dd2b80efd88f50c404094a046658d0e7a7692619587570e616c"
+      },
+      {
+        "face": "Apple Symbols",
+        "digest": "99b1a177669c568bcb157c107ea4ba0f1f60c77021df990cc5c1d7afa3863b92"
+      },
+      {
+        "face": "Arial Unicode MS",
+        "digest": "876af2cd4854644e7f3e7feb2f688997fdb3343c6df6693611209c9dfb47ccec"
+      },
+      {
+        "face": "Baskerville",
+        "digest": "11f63e492099fbcfb50ad4f2ac373485af16c049fd6c975ef4ea79ae53222ef9"
+      },
+      {
+        "face": "Big Caslon",
+        "digest": "a422ba6e8853c4b199cf9b3a20f0e52549ea18f0cb66b83342780f12611a360a"
+      },
+      {
+        "face": "Charter",
+        "digest": "6ab86ae2c687f80652a8afdc851b3e3234c5ae702e307c0593adfcc63079e19f"
+      },
+      {
+        "face": "DIN Condensed",
+        "digest": "36958182a424e1e8a1307b2636a615a6323ce1bbfadda136735ab4fb3bd26ceb"
+      },
+      {
+        "face": "DejaVu Sans",
+        "digest": "7da195a74c55bef988d0d48f9508bd5d849425c1770dba5d7bfc6ce9ed848954"
+      },
+      {
+        "face": "Devanagari Sangam MN",
+        "digest": "aa26617121bda473948944563b7aae9b155236ec31340d3062ebad4d0b54d79b"
+      },
+      {
+        "face": "Euphemia UCAS",
+        "digest": "10cec00bc47c1a5e16f5ed8102b8891b3e1c9a8928264c434ba3c923eb2933a8"
+      },
+      {
+        "face": "Geneva",
+        "digest": "b33d76749bbe41ebdffbdfc0330ace133f231d845539063bb2499d6681681a2a"
+      },
+      {
+        "face": "Grantha Sangam MN",
+        "digest": "8a3606d50f768d1a0418906026f9665c6b6abadd9cdf700d86b08e0e085abbdf"
+      },
+      {
         "face": "Helvetica",
         "digest": "25eceb458d4baf628ee0b6a135a9f8ac5ec7b2826646720834bd2bf00dfc825a"
       },
       {
+        "face": "Helvetica Neue",
+        "digest": "a43317500f5c8086ebbe479b32e86f53ce7c075c14283aa9894cc23be5bfd8e2"
+      },
+      {
+        "face": "Hiragino Kaku Gothic Pro W3",
+        "digest": "833776a6fd68e2c71c0c52fd8041195bd3d0a336cdb278170b7ad71c7e1b3475"
+      },
+      {
+        "face": "Hiragino Kaku Gothic ProN W3",
+        "digest": "833776a6fd68e2c71c0c52fd8041195bd3d0a336cdb278170b7ad71c7e1b3475"
+      },
+      {
+        "face": "Hiragino Sans GB W3",
+        "digest": "f887295caf2881cab9554b14c5ab4c9ee624c3895599da152ec37416b5aefae0"
+      },
+      {
+        "face": "Hiragino Sans W3",
+        "digest": "833776a6fd68e2c71c0c52fd8041195bd3d0a336cdb278170b7ad71c7e1b3475"
+      },
+      {
+        "face": "Kefa III",
+        "digest": "f89effe0ab7261b828835cde58c794e753d214ddc381d523225a1d66779f9a8c"
+      },
+      {
+        "face": "KufiStandardGK",
+        "digest": "24a96bb1c10565d50e29d6c974ad4d17e697773e86a79159bccc762b0829c2c0"
+      },
+      {
+        "face": "Lao MN",
+        "digest": "1d8c50b54f1e63a5f8d68f84db85972398abcd9e0a0f1b88b2c166867c3cd3cf"
+      },
+      {
+        "face": "MuktaMahee Bold",
+        "digest": "1b3107a0b99ccf581ea8b1a3fd36abaee4681d2312d333576e05f13b81f157cc"
+      },
+      {
+        "face": "Noto Nastaliq Urdu",
+        "digest": "c6b75b3b3ca434c69e4a1d44205c35de0c57f314cb14c3fc33f1ef0cf0455aa7"
+      },
+      {
+        "face": "Noto Sans",
+        "digest": "b85c38ecea8a7cfb39c24e395a4007474fa5a4fc864f6ee33309eb4948d232d5"
+      },
+      {
+        "face": "Noto Sans Adlam",
+        "digest": "4ca58c4f467db4ca8df06ce40f7cc8b27ded41963984f8a4d441285335626dab"
+      },
+      {
+        "face": "Noto Sans Armenian",
+        "digest": "2780f67be4688ae6a3e0810c400b5f489ce1a51cc8dfe2672bc27180520450b2"
+      },
+      {
+        "face": "Noto Sans Avestan",
+        "digest": "2a7dc1aba3bc403fa830c90d5755583ae6bdec8284ad6b5309001f16e00a4bbc"
+      },
+      {
+        "face": "Noto Sans Devanagari",
+        "digest": "4e3c66638958c3e2ab5d37f47a8deb89fffeb7be9985c665a519bbc7ba762313"
+      },
+      {
+        "face": "Noto Sans Ethiopic",
+        "digest": "f6f7fc379db9438959a2b0527e7a2cf36ea9c84626d56ec444fff37fc24c3c10"
+      },
+      {
+        "face": "Noto Sans Georgian",
+        "digest": "89207521ae620f9988e85f0afc26070af34fffd454c3f0cb0655e494f3f3364d"
+      },
+      {
+        "face": "Noto Sans Hebrew",
+        "digest": "671951828bd5c95db818e5bb12dcea2d0c0dda00311888522be061ee6835125e"
+      },
+      {
+        "face": "Noto Sans Kannada",
+        "digest": "165162cd71aebb8172df78a1371dd47f3d630eb195db8dae871fff73e1c8f45b"
+      },
+      {
+        "face": "Noto Sans Kayah Li",
+        "digest": "8e3a92a485f062923f221f043c292d7bb8b0715617aabc5e4c88591f865a2307"
+      },
+      {
+        "face": "Noto Sans Math",
+        "digest": "3f495fe933c06786e4d5f6d86b8ee70b6753a68ee3b9d87528726de0f6e2c47d"
+      },
+      {
+        "face": "Noto Sans NKo",
+        "digest": "72107ca6885331147fb0ca4d7a71f96e6b3e989a75d66ef979a96966b28f8526"
+      },
+      {
+        "face": "Noto Sans Syriac",
+        "digest": "d75500075158475aa8d9c5d586196945a0d92d1c27c5d66ecfb0c4f4af35ffe8"
+      },
+      {
+        "face": "Noto Sans Tifinagh",
+        "digest": "8396ced3cf679a82b5ac2f18639b8a5676b8cd25cfaa833adea8dacbd5a97052"
+      },
+      {
+        "face": "Rockwell",
+        "digest": "6d723f5f8e28f9e555753192cd744c7d2e3e6a458ed8a1080f375915eb57496b"
+      },
+      {
+        "face": "STIX Two Math",
+        "digest": "3a5f3f26f40d5698b3c62dd085d48d6663696a3f80825aab8b553d5097518e8c"
+      },
+      {
+        "face": "System Font",
+        "digest": "2bfd40dc72e6759e248f82a52a40d551338979fffc9b5c070e685b4b7ad19e66"
+      },
+      {
+        "face": "Thonburi",
+        "digest": "005370c5ec29075f193ba8b67db94b15a27739cd9b46bebace758fd8c01cabb1"
+      },
+      {
         "face": "Times New Roman",
         "digest": "906157e8294fdf168d83002eaabde01c2d30fc3f44977be89e33fa22f262002a"
+      },
+      {
+        "face": "ڈیمسکس",
+        "digest": "7a7eb40a90e4adec2e02c6bb4936bdf5cb08db434612596f557a965b126d9e3b"
       }
     ]
   }

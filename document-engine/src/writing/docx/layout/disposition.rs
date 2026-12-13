@@ -4,10 +4,12 @@
 //!
 //! The reference's layout is the `docx/layout` entry point of the npm package `docx`, at **9.12.0** —
 //! the version the retired kit pinned and locked. An upgrade of that library would be a separate
-//! deliberate change: it would re-derive the width data ([`super::text`]), the layout constants
-//! ([`super::constants`]) and the module list (`assets/docx-layout/modules.json`), because all three
-//! are read from the package rather than restated. Nothing re-derives them now, so a change to any of
-//! them is a deliberate replacement rather than an invisible move.
+//! deliberate change: it would re-derive the layout constants ([`super::constants`]) and the module
+//! list (`assets/docx-layout/modules.json`), because both are read from the package rather than
+//! restated. The width tables are not read from the package — they are this project's own measurement
+//! of the programs `assets/docx-layout/sources.json` names — so an upgrade would not re-derive them.
+//! Nothing re-derives the constants or the list now, so a change to either is a deliberate
+//! replacement rather than an invisible move.
 //!
 //! # The table
 //!
@@ -62,9 +64,11 @@ pub struct Row {
 pub const TABLE: &[Row] = &[
     Row {
         module: "src/text-layout/arabic-widths.ts",
-        disposition: Disposition::Ported,
-        note: None,
-        probe: None,
+        disposition: Disposition::Partly,
+        note: Some(
+            "The joining of the Arabic letters is ported: the four forms a letter takes, the two joinings of a lam-alef, the tatweel, and the rule that a mark joins to the letter before it. What is not ported is the table's numbers, which are this project's own measurement of the program `assets/docx-layout/sources.json` names rather than the package's. The parts a created document is written from state no `w:rFonts` and no run's `w:i` — `widths.mjs` counts both in a document it packs — so a joined run is measured in the one face the tables state, in the regular or the bold string.",
+        ),
+        probe: Some("widths.mjs"),
     },
     Row {
         module: "src/text-layout/arabic-shaping.ts",
@@ -74,9 +78,11 @@ pub const TABLE: &[Row] = &[
     },
     Row {
         module: "src/text-layout/font-widths.ts",
-        disposition: Disposition::Ported,
-        note: None,
-        probe: None,
+        disposition: Disposition::Partly,
+        note: Some(
+            "Which face a run is measured in is ported: a run that names no face measures in the one Latin face the tables state, and a run naming a face they do not state stops the layout rather than being measured in an invented one. What is not ported is the table's numbers, which are this project's own measurement of the program `assets/docx-layout/sources.json` names — one face where the package stated the faces Word installs. The parts a created document is written from state no `w:rFonts` — `widths.mjs` counts it in a document it packs — so every run of it measures in that one face.",
+        ),
+        probe: Some("widths.mjs"),
     },
     Row {
         module: "src/text-layout/font-kerning.ts",
@@ -96,15 +102,19 @@ pub const TABLE: &[Row] = &[
     },
     Row {
         module: "src/text-layout/more-widths.ts",
-        disposition: Disposition::Ported,
-        note: None,
-        probe: None,
+        disposition: Disposition::Partly,
+        note: Some(
+            "The fallback a supplementary character is drawn in is ported: a character the core table does not state is measured in the first carried face that draws it, and that face's ascent and descent are what raise the line it stands in. What is not ported is the table's numbers, which are this project's own measurement of the programs `assets/docx-layout/sources.json` names rather than the package's. The parts a created document is written from state no `w:rFonts` — `widths.mjs` counts it in a document it packs — so its East Asian characters measure in the fallback face, its runs naming no East Asian face of their own.",
+        ),
+        probe: Some("widths.mjs"),
     },
     Row {
         module: "src/text-layout/text-width.ts",
-        disposition: Disposition::Ported,
-        note: None,
-        probe: None,
+        disposition: Disposition::Partly,
+        note: Some(
+            "The order a character's width is looked up in is ported, and so is the decoding of the width strings: a character that takes no room, then the core table, then the supplementary one, then an em for a wide character and half an em for a half-width one, with `!` and a repetition token read as the encoding states them — and a character none of those answers stops the layout, where the reference measures it at the average letter's width. What is not ported is the table's numbers, which are this project's own measurement of the program `assets/docx-layout/sources.json` names rather than the package's. The parts a created document is written from state no run's `w:i`, and the writer states bold on a table's header row and nowhere else — `widths.mjs` counts both in a document it packs — so the bold string is reached by that row and by nothing else.",
+        ),
+        probe: Some("widths.mjs"),
     },
     Row {
         module: "src/text-layout/line-break-rules.ts",
@@ -182,7 +192,7 @@ pub const TABLE: &[Row] = &[
         module: "src/layout/cambria-math.ts",
         disposition: Disposition::Excluded,
         note: Some(
-            "A created document carries no equation, and the only mathematical character a case places is one whose width the measuring face does not state, which stops the layout rather than measuring it. The probe packs a document holding U+2207 and reports that its page count stays blank where the summation and integral signs settle.",
+            "A created document carries no equation, and the mathematical characters a case places are measured in the face the tables name for them. The probe drives the pinned package's own layout over U+2207, U+2211 and U+222B: the summation and the integral settle, and the nabla stops because that table states no width for it. The engine's tables state a width for all three, which is why the case that witnesses a stop places U+2186.",
         ),
         probe: Some("nabla.mjs"),
     },

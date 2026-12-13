@@ -162,7 +162,7 @@ fn selection() -> anyhow::Result<crate::corpus::Selection> {
 /// The gate's own engine and the executable a case's child runs.
 fn run_gate(options: &Options) -> anyhow::Result<i32> {
     // The walk is chosen before the baseline is parsed: a bad `GATE_CASES` is an invocation error,
-    // and it must not cost a 37 MB parse to discover.
+    // and it must not cost a full parse of the record to discover.
     let selection = selection()?;
     let baseline = Baseline::load(&options.baseline)?;
     // The identity is provenance now, not a verdict: the engine in hand may be a different build

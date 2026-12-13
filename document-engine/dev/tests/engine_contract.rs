@@ -300,8 +300,8 @@ fn every_corpus_operation_and_edit_is_in_the_engines_closed_set() {
 }
 
 /// Every font program the crate carries is pinned by digest: the set of programs under `assets/` is
-/// exactly the set [`Faces::carried`] reads — one digest per carried program, NotoSans and the eight
-/// beside it — so a program added, removed or replaced fails here rather than shipping unpinned. The
+/// exactly the set [`Faces::carried`] reads — one digest per carried program — so a program added,
+/// removed or replaced fails here rather than shipping unpinned. The
 /// scan takes every container extension the crate can carry, so a program cannot slip past by naming
 /// another one.
 #[test]

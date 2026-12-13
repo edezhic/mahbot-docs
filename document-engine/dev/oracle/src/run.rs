@@ -51,7 +51,7 @@ pub fn record_root() -> PathBuf {
 /// The ceiling a survey states: it starts no further document once this much time has passed, and a
 /// run that reaches it fails rather than reporting a partial record. A conversion already running is
 /// bounded by [`reference::CONVERSION_TIMEOUT`], so a survey can overshoot by at most that.
-const SURVEY_TIMEOUT: Duration = Duration::from_secs(600);
+const SURVEY_TIMEOUT: Duration = Duration::from_secs(1800);
 
 /// What one survey produced.
 struct Survey {

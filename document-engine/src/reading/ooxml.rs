@@ -1519,8 +1519,7 @@ fn read_layout_title_indices<R: Read + Seek>(
         )
         .then(|| attr(scopes, event, "idx").unwrap_or_else(|| "0".to_owned()))
     })
-    .map(|(indices, _)| indices)
-    .unwrap_or_default()
+    .map_or_default(|(indices, _)| indices)
     .into_iter()
     .collect()
 }

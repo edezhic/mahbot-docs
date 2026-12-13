@@ -177,11 +177,8 @@ pub(super) fn run(request: &Request, produced: &mut Produced) -> Result<(), Fail
         let stamp_state = stamp_alpha
             .map(|state| draw::add_resource(&mut document, id, "ExtGState", state, "GS"))
             .transpose()?;
-        let state_of = |key: &Option<String>| {
-            key.as_ref()
-                .map(|key| format!("/{key} gs "))
-                .unwrap_or_default()
-        };
+        let state_of =
+            |key: &Option<String>| key.as_ref().map_or_default(|key| format!("/{key} gs "));
         let mut content = String::new();
         if stamp {
             let box_width = width + 16.0;

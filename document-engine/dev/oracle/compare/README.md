@@ -129,19 +129,17 @@ cannot share, so it is neither right nor wrong.
   page's comparison sees the text it prints; an alignment and a fill are compared nowhere, and for
   a workbook whose pages are not compared (the formula workbooks) nothing of a cell's style is
   judged at all.
-- **The pages of a workbook the corpus builds.** Eight of the sixteen recorded documents are
-  workbooks the report holds to their cells alone: their pages are not compared, and the record
-  states that as the reason for each. They state no column widths, row heights, margins or paper,
-  so each side lays their cells out on its own defaults and breaks the pages where its own metrics
-  do — `xlsx/formulas-written` included, though a writer operation made that file, because what is
-  judged there is the reference's recomputation of its cells. The report prints the reason once for
-  a run of pages and still prints the page counts, so what the difference is stays visible: today
-  six of the eight lay out the same number of pages on both sides, `xlsx/formulas-witnesses` draws
-  73 pages where the record holds 40 — the engine's 15-point rows against the reference's
-  12.8-point ones, and three column bands against the reference's two — and `xlsx/formulas-written`
-  draws 3 where the record holds 2. A page with no counterpart is not a divergence, so those pages
-  are counted as not compared rather than as disagreements, and every cell the workbook states is
-  compared either way: what the extra pages hold is judged even though the pages are not.
+- **The pages of a workbook the corpus builds.** A workbook the corpus builds is held to its cells
+  alone: its pages are not compared, and the record states that as the reason for each. It states no
+  column widths, row heights, margins or paper, so each side lays its cells out on its own defaults
+  and breaks the pages where its own metrics do — `xlsx/formulas-written` included, though a writer
+  operation made that file, because what is judged there is the reference's recomputation of its
+  cells. The report prints the reason once for a run of pages and still prints the page counts, so
+  what the difference is stays visible: the engine's rows and column bands are its own, and a
+  workbook it breaks differently from the reference is visible as a page count. A page with no
+  counterpart is not a divergence, so those pages are counted as not compared rather than as
+  disagreements, and every cell the workbook states is compared either way: what the extra pages
+  hold is judged even though the pages are not.
 
 ## What the record exercises
 
@@ -188,9 +186,8 @@ the same document rather than one file read twice.
 Five PDFs, declared in `../src/compare/cases.rs` and generated in code — no sample PDF is
 committed. The set is named, not "every PDF a gate case produces": the comparison's runtime must
 not move with a corpus it does not own. The Office half needs no fixed set of its own: it compares
-the oracle's corpus (`../src/corpus.rs`), the same sixteen documents the record covers — the writer's
-products, the seven formula workbooks the corpus builds directly, and the workbook of array shapes
-the writer refreshes.
+the oracle's corpus (`../src/corpus.rs`) — every document `documents()` declares, which is every
+document the record covers.
 
 | Document | What it covers |
 |---|---|
@@ -341,12 +338,15 @@ the workbook does not state), and `unexplained`.
 
 A decision whose key no longer occurs, whose key now occurs a different number of times, or whose
 key now shows another cause, is **stale and fails the run**: the page it was reviewed on is not the
-page this run holds, so one more missing line, a line that changed its words, a line that changed its
-size, or a page that moved to another paper has to be reviewed rather than absorbed. A decision
-stating `unexplained` says, in its reason, that a person reviewed a divergence the comparison could
-not attribute. A divergence with no decision is still reported. A decision never turns a mechanism
-failure into a pass. A changed decisions file is not a refusal: its digest changes the report's
-identity, and every decision is then checked against what this run produced.
+page this run holds, so one more missing line, a line that changed its words, a line that changed
+its size, or a page that moved to another paper has to be reviewed rather than absorbed. A decision
+for a document this run did not compare — narrowed out with `--document`, or reported as not
+compared — was judged on nothing, so it is neither used nor stale; one for a document no run
+declares is stale. A decision stating `unexplained` says, in its reason, that a person reviewed a
+divergence the comparison could not attribute. A divergence with no decision is still reported. A
+decision never turns a mechanism failure into a pass. A changed decisions file is not a refusal: its
+digest changes the report's identity, and every decision is then checked against what this run
+produced.
 
 The committed decisions are the ones the Office run needs, each reviewed against the divergences it
 attaches to:
@@ -383,13 +383,18 @@ attaches to:
   line agrees to a hundredth of a point and the fifth is about two points above the record's. The
   words, their order and their sizes agree.
 
-Every divergence the run reports today — forty-five of them, which is what the twelve decisions'
-own counts add up to — attaches to one of those twelve decisions. A divergence a later run reports
-without one — or one more of a kind than a decision states, or one the comparison now shows to be
-another cause — stays reported rather than passing: a decision attaches to a divergence a reviewer
-has judged, and a divergence without one is what the next review reads. The pages a document's own
-record says are not a picture claim are reported as not compared rather than as divergences, so they
-need no decision and cannot hide one: the run's own summary states how many there are.
+Every divergence the twelve decisions cover attaches to one of them, and each decision states how many
+of its kind it accounts for; the witness documents' divergences are stated rather than decided, as the
+next paragraph says. A divergence a later run reports without a decision — or one more of a
+kind than a decision states, or one the comparison now shows to be another cause — stays reported
+rather than passing: a decision attaches to a divergence a reviewer has judged, and a divergence
+without one is what the next review reads. The pages a document's own record says are not a
+picture claim are reported as not compared rather than as divergences, so they need no decision
+and cannot hide one: the run's own summary states how many there are.
+
+The witness documents the moves record names are the one group whose text divergences are neither
+decided nor left unexplained: each states the cause once, as a `line-height` statement whose detail
+the report prints. A divergence that statement does not explain needs a decision.
 
 ### Cell decisions
 
@@ -413,11 +418,11 @@ its own place in the report's identity. A cell decision states:
 
 A decision that covers no disagreement this run is **stale and fails the run**, exactly as a page
 decision does: the cell it was reviewed on agrees now, or the key no longer occurs. A decision whose
-document the corpus does not declare is stale too. A decision whose document was not compared — the
-record could not be read, or holds no cells for it — is neither used nor stale: the absence is the
-stated reason, not a stale judgement. An **unreviewed disagreement is reported and does not fail the
-run**: the oracle is a report, and what the next review reads is the printed line with the sheet, the
-cell and both values.
+document no run declares is stale too. A decision whose document was not compared — the record could
+not be read, the document was narrowed out with `--document`, or the record holds no cells for it — is
+neither used nor stale: the absence is the stated reason, not a stale judgement. An **unreviewed
+disagreement is reported and does not fail the run**: the oracle is a report, and what the next review
+reads is the printed line with the sheet, the cell and both values.
 
 The committed cell decisions are:
 
@@ -509,7 +514,15 @@ cargo test -p document-engine --test oracle -- --ignored --exact measure
                                      # print the calibration's numbers
 cargo test -p document-engine --test oracle -- --ignored --exact compare -- \
     --library <file>                 # still digest-checked
+cargo test -p document-engine --test oracle -- --ignored --exact compare -- \
+    --document docx/report --document xlsx/formulas
+                                     # the Office half, on the documents it names
 ```
+
+`--document <id>` narrows the Office half to the documents it names, so the pipeline can be
+exercised on a corpus of its own; an id the corpus does not declare refuses the invocation. A
+decision for a document the run did not compare is neither used nor stale: nothing about it was
+judged. No `--document` compares every document the record names.
 
 The contained rasteriser is not a program of its own: it is the `pdfium_child` mode of the same test
 binary, which the comparison spawns once per document. `--helper <file>` names a program of the

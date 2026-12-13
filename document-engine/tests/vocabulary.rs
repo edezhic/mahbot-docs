@@ -820,7 +820,7 @@ const EXEMPTIONS: &[Exemption] = &[
     Exemption {
         file: "src/writing/docx/layout/text.rs",
         value: 10.0,
-        count: 3,
+        count: 2,
         quantity: "the points a run that states no size is measured at",
         reason: "the size in points the reference measures a run that states none at, and the tenth of a \
          thousandth the supplementary tables count a width in",
@@ -828,7 +828,7 @@ const EXEMPTIONS: &[Exemption] = &[
     Exemption {
         file: "src/writing/docx/layout/text.rs",
         value: 3.0,
-        count: 5,
+        count: 4,
         quantity: "the digits a width token is written in",
         reason: "the three base-64 digits a supplementary or Arabic width token is written in, and the \
          three bytes `*` and its two digits take",
@@ -836,7 +836,7 @@ const EXEMPTIONS: &[Exemption] = &[
     Exemption {
         file: "src/writing/docx/layout/text.rs",
         value: 4.0,
-        count: 3,
+        count: 2,
         quantity: "the forms an Arabic letter is joined in",
         reason: "the four forms an Arabic letter is joined in, and the four lam-alef ligature slots",
     },
@@ -857,7 +857,7 @@ const EXEMPTIONS: &[Exemption] = &[
     Exemption {
         file: "src/writing/docx/layout/text.rs",
         value: 100.0,
-        count: 2,
+        count: 1,
         quantity: "a character scale in percent",
         reason: "a character scale of a hundred percent, the unit `w:w` states a scale in",
     },
@@ -3236,7 +3236,7 @@ fn data_numbers() -> Vec<(f64, String, String)> {
                 }
                 for (key, value) in map {
                     // A range's endpoints are code points, whatever the file's other numbers are.
-                    if key == "ranges" || key == "more_ranges" {
+                    if key == "ranges" {
                         walk(value, "code points", "a code point of the width table", out);
                     } else {
                         walk(value, unit, quantity, out);
@@ -3257,7 +3257,9 @@ fn data_numbers() -> Vec<(f64, String, String)> {
         }
     }
     // Each data file states numbers in one unit and of one quantity, except the constants file,
-    // whose entries state their own.
+    // whose entries state their own. The records beside the data state counts — of programs, of code
+    // points, of numbers — and `moves.json` the widths and line metrics that moved too, so a number in
+    // a record is a restatement only of a bound of that quantity.
     let files: &[(&str, &str, &str)] = &[
         ("constants.json", "", ""),
         (
@@ -3284,6 +3286,13 @@ fn data_numbers() -> Vec<(f64, String, String)> {
             "arabic_widths.json",
             "thousandths of an em",
             "a width in thousandths of an em",
+        ),
+        ("modules.json", "", ""),
+        ("sources.json", "counts", "a count the data's record states"),
+        (
+            "moves.json",
+            "thousandths of an em",
+            "a width or a line metric the data's record states",
         ),
     ];
     let directory = root().join("assets").join("docx-layout");

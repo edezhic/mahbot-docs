@@ -28,8 +28,10 @@ pub mod formulas;
 pub mod layout;
 pub mod legacy_formats;
 pub mod marks;
+pub mod measure;
 
 pub use crate::font::set::{Embedded, Faces};
+pub use crate::font::{DEFAULT_FAMILY, FALLBACK_EAST_ASIAN_FAMILY};
 pub use crate::math::{forms as equation_forms, words as equation_words};
 pub use crate::writing::docx::layout::disposition::{Disposition, Row};
 pub use crate::writing::docx::layout::{Estimate, Layout, Summary};
@@ -244,6 +246,43 @@ pub fn writer_documents() -> Vec<Document> {
 #[must_use]
 pub fn docx_content(parts: &[(String, Vec<u8>)]) -> Summary {
     crate::writing::docx::layout::summary(parts).expect("the fixture parts are readable")
+}
+
+/// The width the Word layout tables state for `character` in the weight `bold`, in thousandths of an
+/// em, or `None` when no table states one.
+#[must_use]
+pub fn docx_layout_table_width(character: char, bold: bool) -> Option<f64> {
+    crate::writing::docx::layout::text::table_width(character, bold)
+}
+
+/// The number the Arabic table states for `character` in the joined `form` (isolated, final, initial
+/// or medial, in that order) in the weight `bold`, in thousandths of an em.
+#[must_use]
+pub fn docx_layout_arabic_width(character: char, form: usize, bold: bool) -> Option<f64> {
+    crate::writing::docx::layout::text::arabic_width(character, form, bold)
+}
+
+/// Whether the layout states a width for `character` in the weight `bold` — a table's, or one of the
+/// rules' — so a character it does not is one that stops the layout.
+#[must_use]
+pub fn docx_layout_states_width(character: char, bold: bool) -> bool {
+    crate::writing::docx::layout::text::states_width(character, bold)
+}
+
+/// Whether the layout gives `character` no room by rule rather than by a stated width.
+#[must_use]
+pub fn docx_layout_takes_no_room(character: char) -> bool {
+    crate::font::unicode::takes_no_room(character)
+}
+
+/// The code points a `U+XXXX` or `U+XXXX-U+YYYY` range of the layout data's moves record states.
+#[must_use]
+pub fn docx_layout_moves_codes(range: &str) -> Vec<char> {
+    let code = |text: &str| u32::from_str_radix(text.trim_start_matches("U+"), 16).expect("a code");
+    let (first, last) = range.split_once('-').unwrap_or((range, range));
+    (code(first)..=code(last))
+        .filter_map(char::from_u32)
+        .collect()
 }
 
 /// Lay a created document's parts out, as `create` does.

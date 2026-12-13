@@ -241,9 +241,8 @@ pub(crate) fn read(package: &mut dyn Package) -> Book {
         return book;
     };
     let workbook = workbook(&xml);
-    let rels = part(package, &rels_part_for(WORKBOOK_PART))
-        .map(|xml| relationships(&xml))
-        .unwrap_or_default();
+    let rels =
+        part(package, &rels_part_for(WORKBOOK_PART)).map_or_default(|xml| relationships(&xml));
     book.date1904 = workbook.date1904;
     book.names = workbook.names;
     book.iterate = workbook.iterate;
@@ -281,8 +280,7 @@ pub(crate) fn read(package: &mut dyn Package) -> Book {
             &related_part(&rels, "/sharedStrings")
                 .unwrap_or_else(|| SHARED_STRINGS_PART.to_owned()),
         )
-        .map(|xml| shared_strings(&xml))
-        .unwrap_or_default()
+        .map_or_default(|xml| shared_strings(&xml))
     } else {
         Vec::new()
     };
@@ -294,8 +292,7 @@ pub(crate) fn read(package: &mut dyn Package) -> Book {
             package,
             &related_part(&rels, "/sheetMetadata").unwrap_or_else(|| METADATA_PART.to_owned()),
         )
-        .map(|xml| cell_metadata(&xml))
-        .unwrap_or_default()
+        .map_or_default(|xml| cell_metadata(&xml))
     } else {
         Metadata::default()
     };

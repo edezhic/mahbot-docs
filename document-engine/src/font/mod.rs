@@ -60,7 +60,7 @@ mod tables;
 // The OpenType layout tables and the shaper: what a face states about how a run of its glyphs is
 // substituted and placed, and the glyphs one run comes out as.
 mod layout;
-mod shape;
+pub(crate) mod shape;
 
 // The faces a page may draw with: the ones the crate carries, the ones the machine installs, and
 // the choice of one face for each unit of a run — the tie-break that makes the same set of faces
@@ -102,11 +102,11 @@ use tables::{i16_at, u16_at, u32_at};
 /// run in the ranked face for the run's script and the answer names the face that drew it — and the
 /// writer's frozen width tables measure in it. One home, so the page view and the layout cannot
 /// disagree about what "no face" means.
-pub(crate) const DEFAULT_FAMILY: &str = "Times New Roman";
+pub const DEFAULT_FAMILY: &str = "Times New Roman";
 
 /// The family a run that states no East Asian face of its own is asked for: the reference's
 /// fallback, which the page view's East Asian slot takes for the same reason.
-pub(crate) const FALLBACK_EAST_ASIAN_FAMILY: &str = "MS Mincho";
+pub const FALLBACK_EAST_ASIAN_FAMILY: &str = "MS Mincho";
 
 /// What about a font file cannot be read, in the shape a caller prints it.
 ///
@@ -161,6 +161,10 @@ pub(crate) struct Face {
     /// `hhea`'s ascent and descent, in font units, or `OS/2`'s when `hhea` states zero.
     ascender: i16,
     descender: i16,
+    /// `hhea`'s line gap, in font units. Read by the measurement instrument the layout data comes
+    /// from; the engine's own line metric omits it.
+    #[cfg(any(test, feature = "test-support"))]
+    line_gap: i16,
     /// `head`'s bounding box, in font units.
     bbox: [i16; 4],
     /// `OS/2`'s cap height and x height, or what the face states instead when it has none.
@@ -184,11 +188,15 @@ pub(crate) struct Face {
     gpos_layout: OnceLock<Option<Layout>>,
 }
 
+/// Where `hhea`'s descent stands, and where its line gap stands after it: the ascent, the descent
+/// and the gap are three consecutive `i16`s from byte 4.
+const HHEA_DESCENT: usize = 6;
+
 /// The vertical metrics a face is laid out with: `hhea`'s, or `OS/2`'s where `hhea` states zero,
 /// because a zero ascent would collapse every line a face is measured in.
 ///
-/// The face's line gap is read by nothing here: a line's height is the face's ascent plus its
-/// descent, and the space between lines is the document's own statement rather than the face's.
+/// The face's line gap is not part of what this answers: a line's height is the face's ascent plus
+/// its descent, and the space between lines is the document's own statement rather than the face's.
 fn vertical(hhea: (i16, i16), os2: Option<&tables::Os2>) -> (i16, i16) {
     let Some(os2) = os2 else {
         return hhea;
@@ -253,7 +261,7 @@ impl Head {
         os2: Option<&[u8]>,
         post: Option<&[u8]>,
     ) -> Self {
-        let names = name.map(tables::names).unwrap_or_default();
+        let names = name.map_or_default(tables::names);
         let family = if names.family.is_empty() {
             names.postscript.clone()
         } else {
@@ -433,7 +441,11 @@ impl Face {
         let long_loca =
             i16_at(head, 50).ok_or(FontError::Malformed("`head` states no loca format"))? == 1;
         let ascender = i16_at(hhea, 4).ok_or(FontError::Malformed("`hhea` states no ascent"))?;
-        let descender = i16_at(hhea, 6).ok_or(FontError::Malformed("`hhea` states no descent"))?;
+        let descender =
+            i16_at(hhea, HHEA_DESCENT).ok_or(FontError::Malformed("`hhea` states no descent"))?;
+        #[cfg(any(test, feature = "test-support"))]
+        let line_gap = i16_at(hhea, HHEA_DESCENT + 2)
+            .ok_or(FontError::Malformed("`hhea` states no line gap"))?;
         let number_of_h_metrics =
             u16_at(hhea, 34).ok_or(FontError::Malformed("`hhea` states no metric count"))?;
         let num_glyphs =
@@ -462,7 +474,7 @@ impl Face {
             .as_ref()
             .and_then(|os2| os2.x_height)
             .unwrap_or(ascender / 2);
-        let names = find(*b"name").map(tables::names).unwrap_or_default();
+        let names = find(*b"name").map_or_default(tables::names);
         let cmap = match find(*b"cmap") {
             Some(table) => Mapping::parse(table)?,
             None => Mapping::absent(),
@@ -478,6 +490,8 @@ impl Face {
             units_per_em,
             ascender,
             descender,
+            #[cfg(any(test, feature = "test-support"))]
+            line_gap,
             bbox,
             cap_height,
             x_height,
@@ -531,6 +545,13 @@ impl Face {
         &self.names.postscript
     }
 
+    /// The version string the face states, or the empty string.
+    #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
+    pub(crate) fn version(&self) -> &str {
+        &self.names.version
+    }
+
     #[must_use]
     pub(crate) fn units_per_em(&self) -> u16 {
         self.units_per_em
@@ -544,6 +565,17 @@ impl Face {
     #[must_use]
     pub(crate) fn descender(&self) -> i16 {
         self.descender
+    }
+
+    /// `hhea`'s line gap, in font units.
+    ///
+    /// The engine's own line metric deliberately omits it: [`Face::height`] is ascent plus descent,
+    /// because the space between lines is the document's own statement. The Word layout data's line
+    /// height uses it, because a line's height there is ascender − descender + line gap.
+    #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
+    pub(crate) fn line_gap(&self) -> i16 {
+        self.line_gap
     }
 
     #[must_use]

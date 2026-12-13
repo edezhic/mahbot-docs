@@ -8,9 +8,7 @@
 //! Everything here is Unicode's own statement, read through ICU's property data
 //! (`icu_properties`) and the extended grapheme-cluster boundaries of `unicode_segmentation`. No
 //! table of code-point ranges is kept here: a range restated in this crate is a second statement of
-//! Unicode that goes stale on the next version, and the crate already decomposes through ICU
-//! (`icu_normalizer`), so the properties read here and that normaliser are one data set rather than
-//! two.
+//! Unicode that goes stale on the next version.
 //!
 //! # The three slots
 //!
@@ -212,6 +210,25 @@ pub(crate) fn is_nonspacing_mark(character: char) -> bool {
     )
 }
 
+/// Whether `character` is a character rather than a code point a program maps for its own reasons: a
+/// control (`Cc`), an unassigned code point (`Cn`), a surrogate (`Cs`) or a private-use one (`Co`).
+///
+/// The categories are Unicode's own, read from the same property data as every other property here.
+/// A program may state an advance for such a code point, but that advance is the program's artefact
+/// rather than a character's width, so the measurement command leaves such a code point out of the
+/// tables it writes.
+#[cfg(any(test, feature = "test-support"))]
+#[must_use]
+pub(crate) fn is_character(character: char) -> bool {
+    !matches!(
+        CATEGORIES.get(character),
+        GeneralCategory::Control
+            | GeneralCategory::Unassigned
+            | GeneralCategory::Surrogate
+            | GeneralCategory::PrivateUse
+    )
+}
+
 /// What a character is in the syllable the Indic scripts write, which is the unit their shaping
 /// works on: a consonant, an independent vowel, a vowel sign, the sign that kills the inherent
 /// vowel, the nukta, or a mark that belongs to the syllable.
@@ -288,6 +305,15 @@ pub(crate) fn syllabic(character: char) -> Syllabic {
 #[must_use]
 pub(crate) fn is_default_ignorable(character: char) -> bool {
     IGNORABLE.contains(character)
+}
+
+/// Whether `character` occupies no space of its own: a nonspacing mark or a default ignorable.
+///
+/// Such a character takes no room, so the layout answers zero for it by rule rather than by data,
+/// and no table states a width for one.
+#[must_use]
+pub(crate) fn takes_no_room(character: char) -> bool {
+    is_nonspacing_mark(character) || is_default_ignorable(character)
 }
 
 /// Whether `character` is a variation selector: a character that selects the glyph of the character

@@ -525,10 +525,10 @@ impl CellDecisions {
 
     /// The decisions that cover a disagreement this run, and the ones that no longer do.
     ///
-    /// A decision whose document was not compared this run — the record could not be read, or holds
-    /// no cell values for it — is neither used nor stale: the absence is the stated reason rather
-    /// than a stale judgement. One whose document the corpus does not declare, or that covers no
-    /// disagreement, is stale.
+    /// A decision whose document was not compared this run — the record could not be read, the
+    /// document was narrowed out, or the record holds no cell values for it — is neither used nor
+    /// stale: the absence is the stated reason rather than a stale judgement. One whose document no
+    /// run declares, or that covers no disagreement, is stale.
     #[must_use]
     pub fn check(&self, outcomes: &mut [CellOutcome]) -> (Vec<CellDecision>, Vec<String>) {
         let mut used = Vec::new();
@@ -538,10 +538,14 @@ impl CellDecisions {
                 .iter_mut()
                 .find(|outcome| outcome.document == decision.document)
             else {
-                stale.push(format!(
-                    "{}/{} (the corpus declares no such document)",
-                    decision.document, decision.cell
-                ));
+                // A document this run did not compare judged nothing; one no run declares at all is
+                // a stale decision.
+                if !crate::oracle::compare::declared(&decision.document) {
+                    stale.push(format!(
+                        "{}/{} (no run declares such a document)",
+                        decision.document, decision.cell
+                    ));
+                }
                 continue;
             };
             if outcome.not_compared.is_some() {
