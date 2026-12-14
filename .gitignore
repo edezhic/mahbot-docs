@@ -7,10 +7,10 @@ target/
 
 # The comparison report and its evidence are generated on every run, replaced rather than
 # accumulated, and never committed.
-/document-engine/dev/oracle/compare/evidence/
+/dev/oracle/compare/evidence/
 
 # A recording interrupted between writing the sibling file and renaming it over the baseline.
-/document-engine/dev/baseline/*.tmp
+/dev/baseline/*.tmp
 
 # A measurement interrupted between writing the layout data's sibling file and renaming it over it.
-/document-engine/assets/docx-layout/*.tmp
+/assets/docx-layout/*.tmp

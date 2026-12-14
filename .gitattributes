@@ -1,22 +1,21 @@
-# A created deck's and a created Word document's captured parts are stored and written exactly as the
-# retired kit produced them, and their line endings differ part by part, so each must keep its own
-# bytes (the crate's `writing/pptx/create/parts.rs` and `writing/docx/create/parts.rs` record the
-# measured mix). Each rule is scoped to its own directory alone: a blanket setting would also rewrite
-# the product's font copy under `assets/docgen/`, whose digest the gate compares.
-/document-engine/assets/pptx-create/** -text
-/document-engine/assets/docx-create/** -text
+# A created deck's and a created Word document's captured parts are stored and written exactly as
+# captured, and their line endings differ part by part, so each must keep its own bytes (the crate's
+# `writing/pptx/create/parts.rs` and `writing/docx/create/parts.rs` record the measured mix). Each
+# rule is scoped to its own directory alone, so a path outside it keeps its own line endings.
+/assets/pptx-create/** -text
+/assets/docx-create/** -text
 
 # The faces the engine carries and the writer's own face are font programs: a line-ending conversion
 # would corrupt them, and each one's digest is part of the crate's build identity. The line-break
 # prohibitions the breaker reads are read byte for byte for the same reason.
-/document-engine/assets/NotoSans-Regular.ttf -text
-/document-engine/assets/fonts/**/*.ttf -text
-/document-engine/assets/fonts/**/*.otf -text
-/document-engine/assets/linebreak/kinsoku.json -text
+/assets/NotoSans-Regular.ttf -text
+/assets/fonts/**/*.ttf -text
+/assets/fonts/**/*.otf -text
+/assets/linebreak/kinsoku.json -text
 
 # The measuring programs of the Word layout data are font programs too, and the data's record states
 # each one's digest: a line-ending conversion would corrupt the program and refuse the measurement.
-/document-engine/dev/measure/fonts/*.ttf -text
+/dev/measure/fonts/*.ttf -text
 
 # The Word layout data is this project's own measurement: the measurer's test compares each table byte
 # for byte with what the programs state, so a line-ending conversion would fail that comparison and
@@ -24,13 +23,13 @@
 # comparison and the build identity: the crate's own `tests/docx_layout.rs` reads it and holds its
 # samples to the tables. It is pinned with the rest because the numbers it states are reviewed bytes
 # too.
-/document-engine/assets/docx-layout/*.json -text
+/assets/docx-layout/*.json -text
 
 # The oracle's kept PDFs are the outside reference's own output, stored and written exactly as it
 # produced them: a line-ending conversion would change the digest that says a second run reproduces
 # the file, and the pages a reviewer reads.
-/document-engine/dev/oracle/record/documents/**/produced.pdf -text
+/dev/oracle/record/documents/**/produced.pdf -text
 
 # The oracle's font configuration is compared byte for byte against the one this machine's font set
 # makes, so a line-ending conversion would break the comparison.
-/document-engine/dev/oracle/record/fonts.conf -text
+/dev/oracle/record/fonts.conf -text
