@@ -562,7 +562,8 @@
     "shape_context_depth_max": 8,
     "shape_work_max": 65536,
     "faces_retained_max": 32,
-    "faces_retained_bytes_max": 134217728
+    "faces_retained_bytes_max": 134217728,
+    "face_decisions_max": 131072
   },
   "page": {
     "width_pt": 595.28,
@@ -5618,6 +5619,9 @@
       "rendering"
     ],
     "faces_retained_bytes_max": [
+      "rendering"
+    ],
+    "face_decisions_max": [
       "rendering"
     ],
     "formula_depth_max": [

@@ -125,6 +125,16 @@ pub(crate) struct Page {
     /// The items each equation placed, with the baseline it stands on: a page count that widens its
     /// line moves everything the equation drew with the text beside it.
     equations: Vec<(std::ops::Range<usize>, f64)>,
+    /// What is left of the page's face-choice bound: the candidates its runs may ask before the
+    /// characters they would have drawn are named undrawn. It is
+    /// [`items_max_per_page`](crate::vocabulary::RenderBounds::items_max_per_page), spent by each
+    /// unit's walk for the candidates that walk asked; a unit the document's keep already decided
+    /// asks none, and a line's measurement spends it as its drawing does.
+    ///
+    /// Shared with the pages a box builds for its own text — a cell, a header, a footer, a footnote —
+    /// because that text is carried onto this page and the work spent is this page's. A cell, because
+    /// a measurement takes the page by shared reference and still spends the bound.
+    face_choice: std::rc::Rc<std::cell::Cell<usize>>,
 }
 
 /// One thing drawn on a page.
@@ -266,9 +276,10 @@ fn noted(drawn: Option<&Drawn>, recorded: &[Event]) -> (Vec<usize>, Vec<Event>) 
 }
 
 /// Shape one run in `faces`: the glyphs it is drawn as, its width, and the tallest face's ascent and
-/// descent. One place shapes a run, so [`Page::push`] and [`Page::restate`] cannot disagree.
-fn shape(faces: &Faces, text: &mut Text) {
-    let drawn = faces.draw(&text.run(), text.size_pt);
+/// descent. One place shapes a run, so [`Page::push`] and [`Page::restate`] cannot disagree, and the
+/// page's face-choice bound is spent here, where the page's own text is drawn.
+fn shape(faces: &Faces, text: &mut Text, work: &mut usize) {
+    let drawn = faces.draw_within(&text.run(), text.size_pt, work);
     text.width_pt = Some(drawn.width);
     text.ascent_pt = drawn
         .segments
@@ -387,6 +398,9 @@ impl Page {
             faces: Vec::new(),
             events: Vec::new(),
             equations: Vec::new(),
+            face_choice: std::rc::Rc::new(std::cell::Cell::new(
+                vocabulary().render.items_max_per_page,
+            )),
         }
     }
 
@@ -412,6 +426,46 @@ impl Page {
         self.items.len() >= vocabulary().render.items_max_per_page
     }
 
+    /// A page for a box of text — a cell, a header, a footer, a footnote — whose runs are carried
+    /// onto `parent`: the box spends `parent`'s face-choice bound, so a page of many boxes is still
+    /// one page's worth of choosing.
+    pub(crate) fn within(parent: &Page, width: f64, height: f64) -> Page {
+        Page {
+            face_choice: std::rc::Rc::clone(&parent.face_choice),
+            ..Page::new(width, height)
+        }
+    }
+
+    /// Spend `work` of the page's face-choice bound: what choosing the faces of text the page did not
+    /// shape itself — an equation's runs — cost.
+    pub(crate) fn spend(&self, work: usize) {
+        Self::spending(&self.face_choice, |left| *left = left.saturating_sub(work));
+    }
+
+    /// What is left of the page's face-choice bound.
+    #[must_use]
+    #[cfg(test)]
+    pub(crate) fn face_choice_left(&self) -> usize {
+        self.face_choice.get()
+    }
+
+    /// Run `draw` with what is left of the page's face-choice bound, keeping what it leaves. The
+    /// cell is passed rather than the page so a caller holding a borrow of the page's items can spend
+    /// it.
+    fn spending<R>(face_choice: &std::cell::Cell<usize>, draw: impl FnOnce(&mut usize) -> R) -> R {
+        let mut work = face_choice.get();
+        let answer = draw(&mut work);
+        face_choice.set(work);
+        answer
+    }
+
+    /// The width `faces` draws `run` at, spending the page's face-choice bound as the drawing does.
+    pub(crate) fn measure(&self, faces: &Faces, run: &Run<'_>, size_pt: f64) -> f64 {
+        Self::spending(&self.face_choice, |work| {
+            faces.measure_within(run, size_pt, work)
+        })
+    }
+
     /// Draw one run of text, or count it as not drawn when the page already holds its bound.
     ///
     /// The run is shaped here, once, in the faces the set chooses for it: [`Faces::draw`] answers the
@@ -420,16 +474,16 @@ impl Page {
     /// answer too — it does when it is moved from the box a header, a footer or a footnote was laid
     /// out in — so it is never shaped twice.
     ///
-    /// A run the bound drops drew nothing, so it is neither shaped nor named: shaping is what the
-    /// bound exists to bound, and a face named for a run the page does not hold is a face the page
-    /// did not draw.
+    /// A run the page's item bound drops drew nothing, so it is neither shaped nor named: shaping is
+    /// what the bound exists to bound, and a face named for a run the page does not hold is a face the
+    /// page did not draw.
     pub(crate) fn push_text(&mut self, faces: &Faces, mut text: Text) {
         if self.full() {
             self.dropped += 1;
             return;
         }
         if text.width_pt.is_none() {
-            shape(faces, &mut text);
+            Self::spending(&self.face_choice, |work| shape(faces, &mut text, work));
         }
         let (used, events) = noted(text.drawn.as_ref(), &self.events);
         self.items.push(Item::Text(text));
@@ -456,7 +510,7 @@ impl Page {
             let before = text.width_pt.unwrap_or_default();
             text.text = characters;
             text.width_pt = None;
-            shape(faces, text);
+            Self::spending(&self.face_choice, |work| shape(faces, text, work));
             grew = Some((
                 text.width_pt.unwrap_or_default() - before,
                 text.baseline_pt,
@@ -718,6 +772,54 @@ mod tests {
         page.push(rule());
         assert_eq!(page.items.len(), bound, "the page keeps its bound");
         assert_eq!(page.dropped, 1, "the thing past it is counted");
+    }
+
+    #[test]
+    fn a_page_names_the_characters_its_face_choice_had_no_bound_left_for() {
+        // A page's face choice spends the page's own item bound; a page that has spent it draws
+        // nothing more and names the characters it did not choose a face for.
+        let faces = Faces::carried();
+        let mut page = Page::new(600.0, 800.0);
+        page.face_choice.set(0);
+        page.push_text(faces, run("Hi", None, Direction::Ltr));
+        let Some(Item::Text(text)) = page.items.first() else {
+            panic!("the page holds the run");
+        };
+        let drawn = text.drawn.as_ref().expect("the run is shaped");
+        assert!(drawn.segments.is_empty(), "no face was left to draw in");
+        assert_eq!(
+            drawn.undrawn.iter().copied().collect::<Vec<char>>(),
+            ['H', 'i'],
+            "the characters the bound left unanswered are named"
+        );
+    }
+
+    #[test]
+    fn a_measurement_spends_the_page_s_face_choice_bound() {
+        // Laying out a line chooses faces, so a measurement spends the page's bound as its drawing
+        // does; the second unit has nothing left to pay for and is named undrawn. The choice the
+        // measurement made is the document's, so the drawing that follows spends nothing more.
+        let faces = Faces::carried().document();
+        let mut page = Page::new(600.0, 800.0);
+        page.face_choice.set(1);
+        let text = run("Hi", None, Direction::Ltr);
+        let width = page.measure(&faces, &text.run(), text.size_pt);
+        assert!(width > 0.0, "the unit the bound paid for is measured");
+        assert_eq!(
+            page.face_choice.get(),
+            0,
+            "the walk for the first unit spent the page's only item"
+        );
+        page.push_text(&faces, run("Hi", None, Direction::Ltr));
+        let Some(Item::Text(text)) = page.items.first() else {
+            panic!("the page holds the run");
+        };
+        let drawn = text.drawn.as_ref().expect("the run is shaped");
+        assert_eq!(
+            drawn.undrawn.iter().copied().collect::<Vec<char>>(),
+            ['i'],
+            "the unit the bound had nothing left to choose a face for is named"
+        );
     }
 
     #[test]

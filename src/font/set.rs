@@ -34,6 +34,24 @@
 //! so. A family the set holds in another style is not a substitution: the document's statement of the
 //! family is kept, and only the weight is the engine's.
 //!
+//! # What one drawing keeps
+//!
+//! The order above is a fact about the set and the unit, not about a page, so a set built for one
+//! document ([`Faces::document`], and the set [`Faces::with_document`] builds) keeps what the choice
+//! works out while that document is drawn and drops it with the set: the faces it keeps parsed, the
+//! pools it ranked for a script and a style, and the decision it made for each unit of text. A face
+//! is therefore read for the document rather than for each unit of its text — once, or twice where
+//! it was first read only to answer whether it can be read at all — while its bytes fit the bytes one
+//! drawing may keep parsed, a pool is ranked once for the document rather than once per run, and a
+//! unit a document repeats — a workbook of many cells of the same few values — is answered without a
+//! walk. A set the process shares keeps it only for the one call that draws, because it draws for
+//! every document in the process.
+//!
+//! Nothing here moves a glyph: the same text is drawn in the same face whatever is kept. The one thing
+//! a page gains is a bound — its face choice, in its drawing and in the measurement a line is broken
+//! with, spends what the vocabulary states for it, and the characters it has no bound left for are
+//! named undrawn.
+//!
 //! # One face draws one unit
 //!
 //! A unit is drawn by one face: an Arabic joining run and an Indic syllable are one unit, so they
@@ -77,7 +95,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use std::path::PathBuf;
-use std::sync::{Arc, LazyLock};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 
 use super::Face;
 use super::carried;
@@ -86,6 +104,7 @@ use super::shape::{self, Options};
 use super::system::{self, FontFile};
 use super::unicode::{self, Slot};
 use super::{DEFAULT_FAMILY, FALLBACK_EAST_ASIAN_FAMILY};
+use crate::vocabulary::vocabulary;
 
 // ── the set ────────────────────────────────────────────────────────────────────────────────────
 
@@ -102,6 +121,12 @@ pub struct Faces {
     cut_short: bool,
     /// The files the set could not read, by name, and what about each one cannot be read.
     unreadable: Arc<[(String, String)]>,
+    /// The entries by family name, in name order: a name is resolved by halving rather than by
+    /// scanning every face.
+    by_key: Arc<OnceLock<Vec<usize>>>,
+    /// What one drawing keeps, for a set built for one document; `None` for a set the process
+    /// shares, which draws for every document in it and so keeps nothing of its own.
+    kept: Option<Arc<Mutex<Kept>>>,
 }
 
 /// One face a set holds, and where it came from.
@@ -277,6 +302,8 @@ impl Faces {
                 entries: entries.into(),
                 cut_short: false,
                 unreadable: Arc::from([]),
+                by_key: Arc::new(OnceLock::new()),
+                kept: None,
             }
         });
         &CARRIED
@@ -299,6 +326,8 @@ impl Faces {
                 entries: entries.into(),
                 cut_short: system.cut_short,
                 unreadable: Arc::clone(&system.unreadable),
+                by_key: Arc::new(OnceLock::new()),
+                kept: None,
             }
         });
         &WRITER
@@ -328,6 +357,8 @@ impl Faces {
             entries: entries.into(),
             cut_short: scan.cut_short,
             unreadable: scan.unreadable.into(),
+            by_key: Arc::new(OnceLock::new()),
+            kept: None,
         }
     }
 
@@ -354,12 +385,22 @@ impl Faces {
             entries: entries.into(),
             cut_short: false,
             unreadable: unreadable.into(),
+            by_key: Arc::new(OnceLock::new()),
+            kept: None,
         }
     }
 
     /// This set plus the faces a document carries, which outrank everything else.
+    ///
+    /// The faces it carries are prepended, so the set answers with entries of its own; a document
+    /// that carries none is this set for one document.
     #[must_use]
     pub(crate) fn with_document(&self, embedded: Vec<Embedded>) -> Faces {
+        // A document carrying none changes nothing about the set, so it is the same set for one
+        // document: sharing the entries keeps the render from copying every face it scanned.
+        if embedded.is_empty() {
+            return self.document();
+        }
         let mut entries: Vec<Entry> = Vec::new();
         let mut unreadable: Vec<(String, String)> = self.unreadable.to_vec();
         for face in embedded {
@@ -388,6 +429,35 @@ impl Faces {
             entries: entries.into(),
             cut_short: self.cut_short,
             unreadable: unreadable.into(),
+            by_key: Arc::new(OnceLock::new()),
+            kept: Some(Arc::new(Mutex::new(Kept::default()))),
+        }
+    }
+
+    /// This set for one document: it keeps what it works out while it draws (the module's *what one
+    /// drawing keeps*) and drops it with the set. A set that already keeps is answered as it stands,
+    /// so the arm that draws a document with faces it added itself keeps those.
+    #[must_use]
+    pub(crate) fn document(&self) -> Faces {
+        if self.kept.is_some() {
+            return self.clone();
+        }
+        Faces {
+            kept: Some(Arc::new(Mutex::new(Kept::default()))),
+            ..self.clone()
+        }
+    }
+
+    /// What this set keeps while it draws: the document's keep for a set built for one, and a keep
+    /// that lasts the call for a set the process shares.
+    fn with_kept<R>(&self, draw: impl FnOnce(&mut Kept) -> R) -> R {
+        match &self.kept {
+            Some(kept) => draw(
+                &mut kept
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner),
+            ),
+            None => draw(&mut Kept::default()),
         }
     }
 
@@ -490,9 +560,16 @@ impl Faces {
     /// The face at `face`, parsed: what a page that draws with it embeds. An index the set does not
     /// hold is refused as a face that cannot be read, which is what a page drawing with it does.
     ///
-    /// The face is held by the file it is in, so a file the process's budget does not keep is parsed
-    /// for this call alone.
+    /// A face this drawing has already parsed is answered from what it keeps; the face itself is
+    /// held by the file it is in, so a file the process's budget does not keep is parsed for this
+    /// call alone.
     pub(crate) fn face(&self, face: usize) -> Result<Arc<Face>, super::FontError> {
+        self.with_kept(|kept| kept.face(self, face))
+    }
+
+    /// The face at `face` parsed from its file, whatever this drawing has already parsed: what the
+    /// keep asks for.
+    fn parse(&self, face: usize) -> Result<Arc<Face>, super::FontError> {
         let entry = self
             .entries
             .get(face)
@@ -507,6 +584,14 @@ impl Faces {
     #[cfg(any(test, feature = "test-support"))]
     pub fn retained() -> (usize, usize) {
         system::retained()
+    }
+
+    /// How many faces this set's drawing has parsed: what a document's keep is measured by, since a
+    /// face it kept is not parsed again however many units ask for it.
+    #[must_use]
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn parsed(&self) -> usize {
+        self.with_kept(|kept| kept.parsed)
     }
 
     /// The face a stated name resolves to: the family or PostScript name the set holds, else the
@@ -596,6 +681,13 @@ impl Faces {
         Some((bytes, index))
     }
 
+    /// [`FontFile::maps`](super::system::FontFile::maps) of the face's own file: whether it states
+    /// any character of `character`'s block, or `None` when no map can answer.
+    fn maps(&self, face: usize, character: char) -> Option<bool> {
+        let entry = self.entries.get(face)?;
+        entry.file.maps(entry.index, character)
+    }
+
     /// The file the face at `face` is in: an identity every face of one collection shares, and the
     /// bytes it holds — what a page's parse budget charges.
     ///
@@ -605,6 +697,195 @@ impl Faces {
         let entry = self.entries.get(face)?;
         let id = Arc::as_ptr(&entry.file) as usize;
         Some((id, entry.file.length()))
+    }
+}
+
+/// What one document's drawing keeps, and the bounds it keeps them within.
+///
+/// Every keep is bounded — the faces by the bytes one drawing may keep parsed, the families resolved
+/// for a run's slots by the slots, the orders and the rankings by the set's own families and by the
+/// scripts, the decisions by the count one document may keep — and none of them decides the picture: a
+/// face or a decision past its bound is parsed or made again, and the same text is drawn in the same
+/// face whatever is kept.
+#[derive(Default)]
+struct Kept {
+    /// The faces read so far, by their entry: the face itself when its bytes fit the keep, `None` for
+    /// one read and dropped past it, and what about it cannot be read for one that cannot be.
+    faces: BTreeMap<usize, Result<Option<Arc<Face>>, super::FontError>>,
+    /// The files those reads are charged for.
+    charged: Charged,
+    /// How many faces this document read from their file: one it keeps is answered without another
+    /// read, which is what a test reads to tell a face kept for the document from one read again.
+    #[cfg(any(test, feature = "test-support"))]
+    parsed: usize,
+    /// The pools ranked for a script and a style.
+    rankings: Rankings,
+    /// The last family the choice resolved in each of a run's slots: a run's units name one family per
+    /// slot, so a run of mixed Latin and East Asian text resolves each once rather than once per unit.
+    named: BTreeMap<Slot, Resolved>,
+    /// The order the choice walks for a unit, by what the run states and the unit's script and style,
+    /// and the position of each in `orders`.
+    walked: BTreeMap<Order, usize>,
+    /// Each order, holding only the run's own faces: the pools it walks after them are the ranking of
+    /// its script and style, shared by every order of that script and style.
+    orders: Vec<Candidates>,
+    /// The decision made for a unit, by the order it was made in and the unit's characters: what the
+    /// walk answered, kept while the count the vocabulary states allows.
+    decisions: BTreeMap<(usize, Vec<char>), Decision>,
+}
+
+/// What an order is walked for: the family the run states for the unit's slot — empty for a name the
+/// set does not hold, so every such name walks the same order — whether the engine chose the family
+/// for itself, whether the run stated one at all, and the unit's script and the run's style.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "the family, whose choice it was, and the style are the key"
+)]
+struct Order {
+    /// The family name, in the spelling the set resolves names in.
+    family: String,
+    /// Whether the engine chose the family for itself, rather than the document stating it.
+    carried: bool,
+    /// Whether the run stated the family at all.
+    stated: bool,
+    script: &'static str,
+    bold: bool,
+    italic: bool,
+}
+
+/// The candidates one order walks, in order: the faces the run names, then the pools ranked for the
+/// unit's script and style, with how many of the first are the run's own.
+#[derive(Clone)]
+struct Candidates {
+    named: Arc<[usize]>,
+    ranking: Arc<[usize]>,
+    named_count: usize,
+}
+
+/// The family the choice last resolved, and the faces the set holds under it.
+struct Resolved {
+    name: String,
+    carried: bool,
+    bold: bool,
+    italic: bool,
+    held: Arc<[usize]>,
+}
+
+/// What the walk answered for one unit: the face that draws it, if one does, and what the candidates
+/// it asked said about themselves. What the choice says about the run's own name is not kept, because
+/// that sentence names the family the run stated and two runs naming different families walk one
+/// order.
+#[derive(Clone)]
+struct Decision {
+    chosen: Option<usize>,
+    said: Vec<Event>,
+}
+
+impl Kept {
+    /// The face at `index` of `faces`, read for this document: kept while its bytes fit the bound, and
+    /// read for the call that asks past it. A face that cannot be read is answered with what about it
+    /// cannot be, once.
+    fn face(&mut self, faces: &Faces, index: usize) -> Result<Arc<Face>, super::FontError> {
+        match self.faces.get(&index) {
+            Some(Ok(Some(held))) => return Ok(Arc::clone(held)),
+            Some(Err(error)) => return Err(*error),
+            _ => {}
+        }
+        self.ask(faces, index, true)
+    }
+
+    /// Whether the face at `index` can be read at all, asking it only where nothing is known about it
+    /// yet: the answer only decides whether a face passed over is named for being unreadable, so the
+    /// read costs the keep nothing.
+    fn readable(&mut self, faces: &Faces, index: usize) -> bool {
+        match self.faces.get(&index) {
+            Some(Ok(_)) => true,
+            Some(Err(_)) => false,
+            None => self.ask(faces, index, false).is_ok(),
+        }
+    }
+
+    /// Reads the face at `index` and records what it answered — the face itself where `keep` and its
+    /// bytes fit the bound, `None` for one read and dropped — answering the face either way.
+    fn ask(
+        &mut self,
+        faces: &Faces,
+        index: usize,
+        keep: bool,
+    ) -> Result<Arc<Face>, super::FontError> {
+        let parsed = faces.parse(index);
+        #[cfg(any(test, feature = "test-support"))]
+        {
+            self.parsed += 1;
+        }
+        match &parsed {
+            Ok(face) => {
+                let held = (keep && self.charged.fits(faces, index)).then(|| Arc::clone(face));
+                self.faces.insert(index, Ok(held));
+            }
+            Err(error) => {
+                self.faces.insert(index, Err(*error));
+            }
+        }
+        parsed
+    }
+
+    /// Whether the face at `index` may be passed over for `character`: only a face whose map states no
+    /// character of the character's block can be, and a default ignorable — which a face places
+    /// without drawing — is placed by every face.
+    ///
+    /// A face that cannot be read is asked, which is how the answer names it however little it could
+    /// have drawn, so a face passed over is read once for the document first.
+    fn skips(&mut self, faces: &Faces, index: usize, character: char) -> bool {
+        if unicode::is_default_ignorable(character) {
+            return false;
+        }
+        match self.faces.get(&index) {
+            // A face that is held answers for itself.
+            Some(Ok(Some(face))) => return !places(face, character),
+            // A face read and not held — dropped past the byte keep, or read only to answer whether
+            // it can be read at all — is still asked where its map does not rule it out.
+            Some(Ok(None)) => return faces.maps(index, character) == Some(false),
+            Some(Err(_)) => return false,
+            None => {}
+        }
+        if faces.maps(index, character) != Some(false) {
+            return false;
+        }
+        self.readable(faces, index)
+    }
+
+    /// The faces `faces` holds under `name` in `slot`, resolved once for a run's units.
+    fn named(
+        &mut self,
+        faces: &Faces,
+        slot: Slot,
+        name: &str,
+        bold: bool,
+        italic: bool,
+        carried: bool,
+    ) -> Arc<[usize]> {
+        if let Some(last) = self.named.get(&slot)
+            && last.name == name
+            && last.carried == carried
+            && last.bold == bold
+            && last.italic == italic
+        {
+            return Arc::clone(&last.held);
+        }
+        let held: Arc<[usize]> = faces.named_candidates(name, bold, italic, carried).0.into();
+        self.named.insert(
+            slot,
+            Resolved {
+                name: name.to_owned(),
+                carried,
+                bold,
+                italic,
+                held: Arc::clone(&held),
+            },
+        );
+        held
     }
 }
 
@@ -624,12 +905,9 @@ pub(crate) struct Placing<'a> {
     /// The faces parsed so far, or `None` for one that cannot be read or whose budget refused it.
     parsed: BTreeMap<usize, Option<Arc<Face>>>,
     /// The files whose bytes the parses so far are charged for.
-    charged: BTreeSet<usize>,
-    /// How many bytes of font files are kept parsed.
-    bytes: usize,
-    /// The ranked pools, by script and style: a ranking is a fact about the set and the style, not
-    /// about one character or one font.
-    rankings: BTreeMap<(&'static str, bool, bool), Arc<[usize]>>,
+    charged: Charged,
+    /// The ranked pools, by script and style.
+    rankings: Rankings,
 }
 
 impl<'a> Placing<'a> {
@@ -637,15 +915,15 @@ impl<'a> Placing<'a> {
         Self {
             faces,
             parsed: BTreeMap::new(),
-            charged: BTreeSet::new(),
-            bytes: 0,
-            rankings: BTreeMap::new(),
+            charged: Charged::default(),
+            rankings: Rankings::default(),
         }
     }
 
     /// The faces the document's names for one font resolve to, in the order the choice tries them:
     /// each name's own copies, then the family it resolves to or its metric substitute, deduplicated,
-    /// and how many comparisons of the set that cost — three scans of every entry per name at most.
+    /// and what the page charges for resolving them — a scan of the set's entries per lookup, three
+    /// lookups at most.
     ///
     /// The page resolves each font's names once, and every character of that font walks the same
     /// list: the cost is the page's own font bound times the set's size, not one scan per character.
@@ -742,14 +1020,7 @@ impl<'a> Placing<'a> {
                 return (Some(placed), asked);
             }
         }
-        let key = (script, bold, italic);
-        let ranking = if let Some(ranking) = self.rankings.get(&key) {
-            Arc::clone(ranking)
-        } else {
-            let ranking: Arc<[usize]> = self.faces.ranked(key.0, bold, italic).into();
-            self.rankings.insert(key, Arc::clone(&ranking));
-            ranking
-        };
+        let ranking = self.rankings.of(self.faces, script, bold, italic);
         for &index in ranking.iter() {
             asked += 1;
             if let Some(placed) = self.asking(index, &mut ask) {
@@ -784,32 +1055,73 @@ impl<'a> Placing<'a> {
         if let Some(parsed) = self.parsed.get(&index) {
             return parsed.clone();
         }
-        let parsed = self
-            .charge(index)
-            .then(|| self.faces.face(index).ok())
-            .flatten();
+        let fits = self.charged.fits(self.faces, index);
+        let parsed = fits.then(|| self.faces.face(index).ok()).flatten();
         self.parsed.insert(index, parsed.clone());
         parsed
     }
+}
 
-    /// Whether the caller may parse the file the face at `index` is in, charging it the first time.
-    fn charge(&mut self, index: usize) -> bool {
-        let Some((file, length)) = self.faces.file_of(index) else {
+/// The bytes of font files one drawing keeps parsed, charged once per file.
+#[derive(Default)]
+struct Charged {
+    files: BTreeSet<usize>,
+    bytes: usize,
+}
+
+impl Charged {
+    /// Whether the file the face at `index` is in fits the bytes one drawing may keep parsed,
+    /// charging it the first time: a file is charged once however many of its faces are parsed.
+    fn fits(&mut self, faces: &Faces, index: usize) -> bool {
+        let Some((file, length)) = faces.file_of(index) else {
             return false;
         };
-        if self.charged.contains(&file) {
+        if self.files.contains(&file) {
             return true;
         }
-        let bound = crate::vocabulary::vocabulary()
-            .render
-            .faces_retained_bytes_max;
-        if self.bytes.saturating_add(length) > bound {
+        if self.bytes.saturating_add(length)
+            > crate::vocabulary::vocabulary()
+                .render
+                .faces_retained_bytes_max
+        {
             return false;
         }
         self.bytes += length;
-        self.charged.insert(file);
+        self.files.insert(file);
         true
     }
+}
+
+/// The pools ranked for a script and a style, ranked once for the drawing that asks and shared: a
+/// ranking is a fact about the set and the style, not about one character or one page.
+#[derive(Default)]
+struct Rankings(BTreeMap<(&'static str, bool, bool), Arc<[usize]>>);
+
+impl Rankings {
+    /// The pool ranked for `script` and the style, ranked the first time it is asked for.
+    fn of(
+        &mut self,
+        faces: &Faces,
+        script: &'static str,
+        bold: bool,
+        italic: bool,
+    ) -> Arc<[usize]> {
+        if let Some(ranking) = self.0.get(&(script, bold, italic)) {
+            return Arc::clone(ranking);
+        }
+        let ranking: Arc<[usize]> = faces.ranked(script, bold, italic).into();
+        self.0.insert((script, bold, italic), Arc::clone(&ranking));
+        ranking
+    }
+}
+
+/// One candidate a walk asked, and what it answered: how many of the unit's characters it places,
+/// and the face as parsed — kept so the characters it cannot draw are named without reading it a
+/// second time.
+struct Asked {
+    index: usize,
+    held: Result<Arc<Face>, super::FontError>,
+    placed: usize,
 }
 
 /// The face the order reached for one character, and that face parsed: what a page draws the
@@ -894,6 +1206,30 @@ fn ligature(face: &Face, characters: &[char]) -> Formed {
         [] | [_] => Formed::Unknown,
         _ => Formed::Several,
     }
+}
+
+/// One run, chosen: the characters it holds, the stretches each face draws, the characters nothing
+/// draws, and the budget its shaping spends.
+struct Shaped {
+    /// The run's characters, as the document states them.
+    characters: Vec<char>,
+    /// One stretch per run of consecutive units the same face draws.
+    stretches: Vec<(Range<usize>, usize)>,
+    /// The characters no face draws.
+    undrawn: BTreeSet<char>,
+    /// The shaper's own budget for the run.
+    work: shape::Work,
+}
+
+/// The advance of the glyphs `pieces` place: a glyph the placer skips draws nothing and moves
+/// nothing, so counting its advance would measure a run wider than it is.
+fn advance(characters: &[char], pieces: &[(usize, Vec<shape::Glyph>)]) -> f64 {
+    pieces
+        .iter()
+        .flat_map(|(_, glyphs)| glyphs.iter())
+        .filter(|glyph| placed_glyph(characters, glyph))
+        .map(|glyph| glyph.advance)
+        .sum()
 }
 
 // ── the choice ─────────────────────────────────────────────────────────────────────────────────
@@ -1076,45 +1412,94 @@ impl Faces {
         (order, scans)
     }
 
-    /// The entries that may draw a unit of `script` from `slot`, in the order they are tried, and how
-    /// many of them are faces the run names: its own family's, its metric substitute's, or the
-    /// document's own copy of either. The rest come from the machine's and the crate's pools.
+    /// The order the choice walks for a unit of `script` in `named`'s slot, ranked once for the
+    /// document, and its position in the keep.
     ///
     /// The order is the module's rule: the document's own faces under the name the run states, the
     /// family the run names or the substitute a suite draws it with, and then the machine's faces and
     /// the crate's, each in the order the set holds their sources and each ranked.
-    fn candidates(
+    fn order(
         &self,
+        kept: &mut Kept,
         named: Option<(&str, bool)>,
         slot: Slot,
         script: &'static str,
         bold: bool,
         italic: bool,
-        rankings: &mut BTreeMap<&'static str, Vec<usize>>,
-    ) -> (Vec<usize>, usize) {
+    ) -> usize {
         let (name, carried) = named.unwrap_or_else(|| (default_family(slot), false));
-        let (mut order, _) = self.named_candidates(name, bold, italic, carried);
+        let held = kept.named(self, slot, name, bold, italic, carried);
+        // A name the set holds walks in its own order, kept as the run states it, so two spellings of
+        // one family resolve to one order. A name it does not hold walks the ranked pools alone, so
+        // every such name walks one order: the number of orders is bounded by the set rather than by
+        // the names a document states.
+        let key = Order {
+            family: if held.is_empty() {
+                String::new()
+            } else {
+                name.to_lowercase()
+            },
+            carried,
+            stated: !held.is_empty() && named.is_some(),
+            script,
+            bold,
+            italic,
+        };
+        if let Some(order) = kept.walked.get(&key) {
+            return *order;
+        }
         // How many of the candidates are faces the run names: everything above the ranked pools. A
         // run that names no family names none of them, so the default family it is drawn in is not
         // counted as one of its own.
-        let named_count = if named.is_some() { order.len() } else { 0 };
-        order.extend(
-            rankings
-                .entry(script)
-                .or_insert_with(|| self.ranked(script, bold, italic))
-                .iter()
-                .copied(),
-        );
-        (order, named_count)
+        let ranking = kept.rankings.of(self, script, bold, italic);
+        let named_count = if named.is_some() { held.len() } else { 0 };
+        let id = kept.orders.len();
+        kept.orders.push(Candidates {
+            named: held,
+            ranking,
+            named_count,
+        });
+        kept.walked.insert(key, id);
+        id
+    }
+
+    /// The entries whose family name is `key`, in the order the set holds them, found by halving the
+    /// set's own name order rather than by scanning every face.
+    fn keyed(&self, key: &str) -> &[usize] {
+        let order = self.by_key();
+        let start = order.partition_point(|at| self.entries[*at].key.as_str() < key);
+        let end =
+            start + order[start..].partition_point(|at| self.entries[*at].key.as_str() <= key);
+        &order[start..end]
+    }
+
+    /// The entries by family name, built the first time a name is resolved: a run resolves its name
+    /// once and a page asks for hundreds, so a scan of the set per ask is what a page of many runs
+    /// cannot afford.
+    fn by_key(&self) -> &[usize] {
+        self.by_key.get_or_init(|| {
+            let mut order: Vec<usize> = (0..self.entries.len()).collect();
+            order.sort_unstable_by(|a, b| {
+                self.entries[*a]
+                    .key
+                    .cmp(&self.entries[*b].key)
+                    .then(a.cmp(b))
+            });
+            order
+        })
+    }
+
+    /// Whether the set holds a face of the family `key`.
+    fn holds(&self, key: &str) -> bool {
+        !self.keyed(key).is_empty()
     }
 
     /// The entries of one source whose family is `key`, in the order the set holds them.
     fn matching(&self, key: &str, source: Source) -> Vec<usize> {
-        self.entries
+        self.keyed(key)
             .iter()
-            .enumerate()
-            .filter(|(_, entry)| entry.source == source && entry.key == key)
-            .map(|(index, _)| index)
+            .copied()
+            .filter(|at| self.entries[*at].source == source)
             .collect()
     }
 
@@ -1125,11 +1510,10 @@ impl Faces {
     /// are tried in: the machine's face before the crate's for a page, and the reverse for the
     /// writer, whose own face is the one a Latin call's bytes must not move away from.
     fn held(&self, key: &str) -> Vec<usize> {
-        self.entries
+        self.keyed(key)
             .iter()
-            .enumerate()
-            .filter(|(_, entry)| entry.source != Source::Document && entry.key == key)
-            .map(|(index, _)| index)
+            .copied()
+            .filter(|at| self.entries[*at].source != Source::Document)
             .collect()
     }
 
@@ -1203,71 +1587,94 @@ impl Faces {
             .then_with(|| first.file.digest().cmp(second.file.digest()))
     }
 
-    /// How many characters of `unit` the face at `index` places.
+    /// How many characters of `unit` the face at `index` places, parsed for this document if it has
+    /// not been parsed yet, and the face it asked — what the answer names the unit's missing
+    /// characters with, so a face past the byte keep is not read a second time for the same unit.
     fn places(
         &self,
+        kept: &mut Kept,
         index: usize,
         characters: &[char],
         unit: &shape::Unit,
         events: &mut Vec<Event>,
-    ) -> usize {
+    ) -> Asked {
         let entry = &self.entries[index];
-        let Ok(face) = entry.file.face(entry.index) else {
-            let form = entry
-                .file
-                .face(entry.index)
-                .err()
-                .map_or_else(String::new, |error| error.to_string());
-            push(
-                events,
-                Event::Untrusted {
-                    name: entry.label().to_owned(),
-                    form,
-                },
-            );
-            return 0;
+        let face = match kept.face(self, index) {
+            Ok(face) => face,
+            Err(error) => {
+                push(
+                    events,
+                    Event::Untrusted {
+                        name: entry.label().to_owned(),
+                        form: error.to_string(),
+                    },
+                );
+                return Asked {
+                    index,
+                    held: Err(error),
+                    placed: 0,
+                };
+            }
         };
-        unit.range
+        let placed = unit
+            .range
             .clone()
             .filter(|at| places(&face, characters[*at]))
-            .count()
+            .count();
+        Asked {
+            index,
+            held: Ok(face),
+            placed,
+        }
     }
 
     /// The face that draws `unit`, and the characters of it that face cannot.
     ///
-    /// The walk stops at the first candidate that places every character of the unit. When none does,
-    /// the candidate that places the most of them draws what it can: a unit is never given to a face
-    /// that draws part of it while another draws all of it.
+    /// A unit this document has already drawn is answered from what the choice kept, without spending
+    /// the page's bound: the bound pays for asking candidates, and a decision the keep already holds
+    /// asks none. One the page's bound has nothing left to pay for is named undrawn.
     fn choose(
         &self,
+        kept: &mut Kept,
         run: &Run<'_>,
         characters: &[char],
         unit: &shape::Unit,
-        rankings: &mut BTreeMap<&'static str, Vec<usize>>,
+        work: &mut usize,
         events: &mut Vec<Event>,
     ) -> (Option<usize>, Vec<char>) {
         let slot = unicode::slot(characters[unit.range.start]);
         let named = named_for(run.named, slot);
-        let name = named.map_or_else(|| default_family(slot), |(name, _)| name);
-        let (order, _) = self.candidates(named, slot, unit.script, run.bold, run.italic, rankings);
-        let total = unit.range.len();
-        let mut best: Option<(usize, usize)> = None;
-        let mut chosen = None;
-        for index in order {
-            let count = self.places(index, characters, unit, events);
-            if count == total {
-                chosen = Some(index);
-                break;
+        let id = self.order(kept, named, slot, unit.script, run.bold, run.italic);
+        let key = (id, characters[unit.range.clone()].to_vec());
+        let (chosen, held) = if let Some(decision) = kept.decisions.get(&key).cloned() {
+            for event in &decision.said {
+                push(events, event.clone());
             }
-            if best.is_none_or(|(_, most)| count > most) {
-                best = Some((index, count));
+            (decision.chosen, None)
+        } else {
+            let first = events.len();
+            let candidates = kept.orders[id].clone();
+            let (reached, cut) = self.walk(kept, &candidates, characters, unit, work, events);
+            // A walk the page's bound cut short is not a decision the rest of the document can be
+            // answered from, so only a walk that reached the end of the order is kept.
+            if !cut && kept.decisions.len() < vocabulary().render.face_decisions_max {
+                kept.decisions.insert(
+                    key,
+                    Decision {
+                        chosen: reached.as_ref().map(|asked| asked.index),
+                        said: events[first..].to_vec(),
+                    },
+                );
             }
-        }
-        let chosen =
-            chosen.or_else(|| best.filter(|(_, count)| *count > 0).map(|(index, _)| index));
+            match reached {
+                Some(asked) => (Some(asked.index), Some(asked.held)),
+                None => (None, None),
+            }
+        };
         let Some(index) = chosen else {
             return (None, characters[unit.range.clone()].to_vec());
         };
+        let name = named.map_or_else(|| default_family(slot), |(name, _)| name);
         let entry = &self.entries[index];
         self.say(
             run,
@@ -1277,8 +1684,55 @@ impl Faces {
             unit.script,
             events,
         );
-        let missing = Self::missing(entry, characters, unit, events);
+        let held = held.unwrap_or_else(|| kept.face(self, index));
+        let missing = Self::missing(&held, entry, characters, unit, events);
         (Some(index), missing)
+    }
+
+    /// The candidates of `candidates` walked for `unit`: the face that draws it, if one does, and
+    /// whether the page's bound stopped the walk before the candidates ended.
+    ///
+    /// The walk passes over a candidate that cannot draw the unit and stops at the first one that
+    /// places every character of it. When none does, the candidate that places the most of them draws
+    /// what it can: a unit is never given to a face that draws part of it while another draws all of
+    /// it.
+    fn walk(
+        &self,
+        kept: &mut Kept,
+        candidates: &Candidates,
+        characters: &[char],
+        unit: &shape::Unit,
+        work: &mut usize,
+        events: &mut Vec<Event>,
+    ) -> (Option<Asked>, bool) {
+        let total = unit.range.len();
+        let mut best: Option<Asked> = None;
+        for index in candidates
+            .named
+            .iter()
+            .chain(candidates.ranking.iter())
+            .copied()
+        {
+            if unit
+                .range
+                .clone()
+                .all(|at| kept.skips(self, index, characters[at]))
+            {
+                continue;
+            }
+            if *work == 0 {
+                return (best.filter(|asked| asked.placed > 0), true);
+            }
+            *work -= 1;
+            let asked = self.places(kept, index, characters, unit, events);
+            if asked.placed == total {
+                return (Some(asked), false);
+            }
+            if best.as_ref().is_none_or(|most| asked.placed > most.placed) {
+                best = Some(asked);
+            }
+        }
+        (best.filter(|asked| asked.placed > 0), false)
     }
 
     /// What the choice says about itself: the name the run states, the face that drew the unit, the
@@ -1297,15 +1751,14 @@ impl Faces {
         events: &mut Vec<Event>,
     ) {
         let family = entry.family().to_owned();
-        let holds = |key: &str| self.entries.iter().any(|entry| entry.key == key);
         // Whether the set holds a face of the family the run states, or of the substitute a suite
         // draws it with: either answers the name. Whether it holds one *of that family's own name* is
         // a different question, and the only one the script sentence adds to: where the family is
         // absent or substituted, the sentence below has already said why the text was not drawn in it.
-        let by_name = holds(&name.to_lowercase());
+        let by_name = self.holds(&name.to_lowercase());
         let held = by_name
             || carried::substitute(name)
-                .is_some_and(|substitute| holds(&substitute.to_lowercase()));
+                .is_some_and(|substitute| self.holds(&substitute.to_lowercase()));
         if named.is_none() {
             push(
                 events,
@@ -1377,17 +1830,18 @@ impl Faces {
     /// What the chosen face cannot draw of the unit: a character it maps to a picture it cannot
     /// place is named, and one it does not map at all is simply undrawable.
     fn missing(
+        face: &Result<Arc<Face>, super::FontError>,
         entry: &Entry,
         characters: &[char],
         unit: &shape::Unit,
         events: &mut Vec<Event>,
     ) -> Vec<char> {
         let mut missing = Vec::new();
-        match entry.file.face(entry.index) {
+        match face {
             Ok(parsed) => {
                 for at in unit.range.clone() {
                     let character = characters[at];
-                    if places(&parsed, character) {
+                    if places(parsed, character) {
                         continue;
                     }
                     if parsed.mapped(character) != 0 {
@@ -1409,21 +1863,55 @@ impl Faces {
 
     /// The glyphs `run` is drawn as, in the faces this set chooses for it.
     pub(crate) fn draw(&self, run: &Run<'_>, size_pt: f64) -> Drawn {
+        let mut unbounded = usize::MAX;
+        self.draw_within(run, size_pt, &mut unbounded)
+    }
+
+    /// [`Faces::draw`], spending `work` — the page's face-choice bound — on the candidates it asks.
+    pub(crate) fn draw_within(&self, run: &Run<'_>, size_pt: f64, work: &mut usize) -> Drawn {
+        self.with_kept(|kept| {
+            let mut events: Vec<Event> = Vec::new();
+            let shaped = self.shaped(kept, run, work, &mut events);
+            let mut segments: Vec<Segment> = Vec::new();
+            let mut pen = 0.0;
+            for line in order::visual(&shaped.characters, run.direction) {
+                let pieces = self.pieces(kept, run, &shaped, &line, size_pt, &mut events);
+                let total = advance(&shaped.characters, &pieces);
+                segments
+                    .extend(self.placed(kept, run, &shaped, &pieces, &line, pen, total, size_pt));
+                pen += total;
+            }
+            segments.sort_by(|a, b| a.x_pt.total_cmp(&b.x_pt));
+            Drawn {
+                segments,
+                width: pen,
+                undrawn: shaped.undrawn,
+                events,
+            }
+        })
+    }
+
+    /// One run, chosen: its characters, the stretches each face draws, the characters nothing draws,
+    /// and the budget the shaper spends on it.
+    fn shaped(
+        &self,
+        kept: &mut Kept,
+        run: &Run<'_>,
+        work: &mut usize,
+        events: &mut Vec<Event>,
+    ) -> Shaped {
         // One budget for the whole run: a face whose own layout asks for more than a run may ask for
         // is cut short and named, rather than costing the caller what a crafted table states.
-        let work = shape::Work::new();
+        let shape_work = shape::Work::new();
         let characters: Vec<char> = run.text.chars().collect();
         let units = shape::units(&characters);
-        let mut events: Vec<Event> = Vec::new();
-        let mut rankings: BTreeMap<&'static str, Vec<usize>> = BTreeMap::new();
         let mut chosen: Vec<Option<usize>> = Vec::with_capacity(units.len());
         let mut undrawn: BTreeSet<char> = BTreeSet::new();
         for unit in &units {
-            let (face, missing) = self.choose(run, &characters, unit, &mut rankings, &mut events);
+            let (face, missing) = self.choose(kept, run, &characters, unit, work, events);
             chosen.push(face);
             undrawn.extend(missing);
         }
-
         // One stretch per run of consecutive units the same face draws.
         let mut stretches: Vec<(Range<usize>, usize)> = Vec::new();
         for (unit, face) in units.iter().zip(&chosen) {
@@ -1437,34 +1925,16 @@ impl Faces {
                 _ => stretches.push((unit.range.clone(), face)),
             }
         }
-
-        let mut segments: Vec<Segment> = Vec::new();
-        let mut pen = 0.0;
-        for line in order::visual(&characters, run.direction) {
-            let (placed, advance) = self.place(
-                run,
-                &characters,
-                &stretches,
-                &line,
-                pen,
-                size_pt,
-                &work,
-                &mut events,
-            );
-            segments.extend(placed);
-            pen += advance;
-        }
-        segments.sort_by(|a, b| a.x_pt.total_cmp(&b.x_pt));
-        Drawn {
-            segments,
-            width: pen,
+        Shaped {
+            characters,
+            stretches,
             undrawn,
-            events,
+            work: shape_work,
         }
     }
 
-    /// One visual run of the text, shaped and placed from `pen`: the stretches it is drawn as, and
-    /// its own advance.
+    /// One visual run of the text, shaped: the stretches it is drawn as, each with the glyphs the
+    /// shaper answered for it.
     ///
     /// An even run is drawn left to right from the pen and an odd one right to left, because the
     /// shaper answers a run's glyphs in logical order and the first of a right-to-left run is its
@@ -1474,23 +1944,15 @@ impl Faces {
     /// The direction a stretch is shaped in is this run's own level's, not the paragraph's: an
     /// embedded run at another level joins its letters the other way, and a cursive lookup states
     /// which glyph of a pair carries the attachment by the direction of the run it draws.
-    #[expect(
-        clippy::too_many_arguments,
-        clippy::too_many_lines,
-        reason = "one visual run's placement is the run, its characters, the stretches, the line, the \
-                  pen and what it must tell the answer, in one pass"
-    )]
-    fn place(
+    fn pieces(
         &self,
+        kept: &mut Kept,
         run: &Run<'_>,
-        characters: &[char],
-        stretches: &[(Range<usize>, usize)],
+        shaped: &Shaped,
         line: &order::Visual,
-        pen: f64,
         size_pt: f64,
-        work: &shape::Work,
         events: &mut Vec<Event>,
-    ) -> (Vec<Segment>, f64) {
+    ) -> Vec<(usize, Vec<shape::Glyph>)> {
         let options = Options {
             kerning: run.kerning,
             ligatures: run.ligatures,
@@ -1502,34 +1964,36 @@ impl Faces {
         };
         let mirrored;
         let text: &[char] = if line.level.is_multiple_of(2) {
-            characters
+            &shaped.characters
         } else {
-            mirrored = characters
+            mirrored = shaped
+                .characters
                 .iter()
                 .map(|character| unicode::mirror(*character))
                 .collect::<Vec<char>>();
             &mirrored
         };
         let mut pieces: Vec<(usize, Vec<shape::Glyph>)> = Vec::new();
-        for (range, face) in stretches {
+        for (range, face) in &shaped.stretches {
             let start = range.start.max(line.range.start);
             let end = range.end.min(line.range.end);
             if start >= end {
                 continue;
             }
             let entry = &self.entries[*face];
-            let Ok(parsed) = entry.file.face(entry.index) else {
+            let Ok(parsed) = kept.face(self, *face) else {
                 continue;
             };
             // A stretch may hold two scripts, and each is drawn by its own script's features: the
             // pieces are shaped in order, so a ligature inside one script still spans its clusters.
             let mut glyphs = Vec::new();
             for (piece, script) in shape::by_script(text, start..end) {
-                let shaped = shape::shape(&parsed, text, piece, script, size_pt, options, work);
-                glyphs.extend(shaped.glyphs);
+                let run_of_glyphs =
+                    shape::shape(&parsed, text, piece, script, size_pt, options, &shaped.work);
+                glyphs.extend(run_of_glyphs.glyphs);
                 // The face's own layout asked for more work than a run may ask for, so the text is
                 // drawn as far as the budget reached and the answer says so once per face.
-                if shaped.cut_short {
+                if run_of_glyphs.cut_short {
                     push(
                         events,
                         Event::CutShort {
@@ -1540,14 +2004,28 @@ impl Faces {
             }
             pieces.push((*face, glyphs));
         }
-        // The run's advance is the advance of the glyphs it places: a glyph the placer skips draws
-        // nothing and moves nothing, so counting its advance would measure a run wider than it is.
-        let total: f64 = pieces
-            .iter()
-            .flat_map(|(_, glyphs)| glyphs.iter())
-            .filter(|glyph| placed_glyph(characters, glyph))
-            .map(|glyph| glyph.advance)
-            .sum();
+        pieces
+    }
+
+    /// One visual run of the shaped pieces, placed from `pen` with its own advance `total`: the
+    /// stretches it is drawn as, at the glyphs the shaper answered for them.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one visual run's placement is the run, what it is shaped as, the line, the pen and \
+                  the advance it takes, in one pass"
+    )]
+    fn placed(
+        &self,
+        kept: &mut Kept,
+        run: &Run<'_>,
+        shaped: &Shaped,
+        pieces: &[(usize, Vec<shape::Glyph>)],
+        line: &order::Visual,
+        pen: f64,
+        total: f64,
+        size_pt: f64,
+    ) -> Vec<Segment> {
+        let characters = &shaped.characters;
         let mut cursor = if line.level.is_multiple_of(2) {
             pen
         } else {
@@ -1555,15 +2033,15 @@ impl Faces {
         };
         let mut segments = Vec::with_capacity(pieces.len());
         for (face, glyphs) in pieces {
-            let entry = &self.entries[face];
-            let Ok(parsed) = entry.file.face(entry.index) else {
+            let entry = &self.entries[*face];
+            let Ok(parsed) = kept.face(self, *face) else {
                 continue;
             };
             let (ascent_pt, descent_pt) = vertical(&parsed, size_pt);
             let start = cursor;
             let mut placed = Vec::with_capacity(glyphs.len());
             for glyph in glyphs {
-                if !placed_glyph(characters, &glyph) {
+                if !placed_glyph(characters, glyph) {
                     continue;
                 }
                 if line.level.is_multiple_of(2) {
@@ -1592,7 +2070,7 @@ impl Faces {
                 continue;
             }
             segments.push(Segment {
-                face,
+                face: *face,
                 level: line.level,
                 x_pt: start.min(cursor),
                 glyphs: placed,
@@ -1602,12 +2080,34 @@ impl Faces {
                 synthetic_italic: run.italic && !entry.is_italic(),
             });
         }
-        (segments, total)
+        segments
     }
 
-    /// The width `Faces::draw` would answer, which is what a line breaker measures with.
+    /// The width [`Faces::draw`] would answer, which is what a line breaker measures with.
+    ///
+    /// The measurement is the drawing's own — the same faces, the same shaping, and the same sum in
+    /// the same order — without the placement: nothing is positioned, so a line breaker measures a
+    /// run without paying for a drawing of it, and the width a produced PDF's line breaks and
+    /// pagination rest on does not move.
     pub(crate) fn measure(&self, run: &Run<'_>, size_pt: f64) -> f64 {
-        self.draw(run, size_pt).width
+        let mut unbounded = usize::MAX;
+        self.measure_within(run, size_pt, &mut unbounded)
+    }
+
+    /// [`Faces::measure`], spending `work` — the page's face-choice bound — on the candidates it asks.
+    /// Laying out a line chooses faces, so the measurement spends the bound exactly as the drawing
+    /// does: a page whose bound has run out measures as nothing what it draws as nothing.
+    pub(crate) fn measure_within(&self, run: &Run<'_>, size_pt: f64, work: &mut usize) -> f64 {
+        self.with_kept(|kept| {
+            let mut events: Vec<Event> = Vec::new();
+            let shaped = self.shaped(kept, run, work, &mut events);
+            let mut pen = 0.0;
+            for line in order::visual(&shaped.characters, run.direction) {
+                let pieces = self.pieces(kept, run, &shaped, &line, size_pt, &mut events);
+                pen += advance(&shaped.characters, &pieces);
+            }
+            pen
+        })
     }
 
     /// The metrics of the face `text` is drawn in — what a paragraph measures a line's height with
@@ -1622,6 +2122,9 @@ impl Faces {
     /// first strong character: a set holding the named family but not that character's script is not
     /// what a Han line is measured in. Text of no strong character, and a set in which no face can
     /// draw it, takes the first candidate that can be read.
+    ///
+    /// This walk is not cut by the page's face-choice bound: a line's height decides where every line
+    /// after it lands, so a height cut short would move the glyphs of the whole page.
     ///
     /// One line's height is the face's ascent plus its descent: the em above the baseline and the em
     /// below it, which is the band a line's glyphs occupy. The face's line gap is not added — a
@@ -1662,37 +2165,54 @@ impl Faces {
         let slot = strong.map_or(Slot::Latin, unicode::slot);
         let script = strong.map_or("Latin", unicode::script);
         let named = named_for(named, slot);
-        let mut rankings: BTreeMap<&'static str, Vec<usize>> = BTreeMap::new();
-        let (order, named_count) =
-            self.candidates(named, slot, script, bold, italic, &mut rankings);
-        let parsed = |index: &usize| {
-            let entry = &self.entries[*index];
-            entry.file.face(entry.index).ok()
-        };
-        let chosen = strong
-            .and_then(|character| {
-                order
-                    .iter()
-                    .find(|index| parsed(index).is_some_and(|face| places(&face, character)))
-            })
-            .or_else(|| order.iter().find(|index| parsed(index).is_some()));
-        let (ascent_pt, descent_pt) = chosen.and_then(parsed).map_or_else(
-            || vertical(Face::bundled(), size_pt),
-            |face| vertical(&face, size_pt),
-        );
-        // The face the line stands on, when the run named a family this set holds and that is not it.
-        let unnamed = chosen
-            .and_then(|index| order.iter().position(|held| held == index))
-            .filter(|at| named_count > 0 && *at >= named_count)
-            .map(|at| self.name(order[at]));
-        (
-            Metrics {
-                ascent_pt,
-                descent_pt,
-                line_height_pt: ascent_pt + descent_pt,
-            },
-            unnamed,
-        )
+        self.with_kept(|kept| {
+            let id = self.order(kept, named, slot, script, bold, italic);
+            let candidates = kept.orders[id].clone();
+            // One walk answers both the face that draws the text's strong character and, when none
+            // does, the first candidate that can be read at all.
+            let mut readable: Option<usize> = None;
+            let mut chosen: Option<usize> = None;
+            for index in candidates
+                .named
+                .iter()
+                .chain(candidates.ranking.iter())
+                .copied()
+            {
+                let draws = strong.is_some_and(|character| {
+                    !kept.skips(self, index, character)
+                        && kept
+                            .face(self, index)
+                            .is_ok_and(|face| places(&face, character))
+                });
+                if readable.is_none() && kept.readable(self, index) {
+                    readable = Some(index);
+                }
+                if draws {
+                    chosen = Some(index);
+                    break;
+                }
+            }
+            let chosen = chosen.or(readable);
+            let (ascent_pt, descent_pt) = chosen
+                .and_then(|index| kept.face(self, index).ok())
+                .map_or_else(
+                    || vertical(Face::bundled(), size_pt),
+                    |face| vertical(&face, size_pt),
+                );
+            // The face the line stands on, when the run named a family this set holds and that is
+            // not it.
+            let unnamed = chosen
+                .filter(|index| candidates.named_count > 0 && !candidates.named.contains(index))
+                .map(|index| self.name(index));
+            (
+                Metrics {
+                    ascent_pt,
+                    descent_pt,
+                    line_height_pt: ascent_pt + descent_pt,
+                },
+                unnamed,
+            )
+        })
     }
 }
 
@@ -1958,6 +2478,176 @@ mod tests {
     }
 
     #[test]
+    fn a_measurement_is_the_width_the_drawing_answers() {
+        // What a line breaker measures and what the page draws are one answer: a faster measurement
+        // that moved a break would move a produced PDF's pagination.
+        let faces = Faces::of(vec![
+            face("Latin Test", "abc").build(),
+            face("Arabic Test", "ابت").build(),
+        ])
+        .document();
+        let named = Named::default();
+        for text in ["abc", "abcابت", "abc ابت abc", "\u{10FFFD}"] {
+            for direction in [Direction::Ltr, Direction::Rtl] {
+                let run = Run {
+                    direction,
+                    ..run(text, &named)
+                };
+                assert_eq!(
+                    faces.measure(&run, 10.0),
+                    faces.draw(&run, 10.0).width,
+                    "{text:?} drawn {direction:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_candidate_that_states_no_character_of_the_block_is_read_once_and_no_more() {
+        // The Lao letter and the Latin one are in different blocks of the code space, so the face
+        // that states the Latin one cannot draw the Lao one. It is read once for the document — a
+        // face that cannot be read is named, so the read is not skipped — and passed over for every
+        // later unit without another.
+        let faces = Faces::of(vec![
+            face("Alpha", "ab").build(),
+            face("Beta", "ລພ").build(),
+        ])
+        .document();
+        let before = faces.parsed();
+        let drawn = faces.draw(&run("ລພ", &Named::default()), 10.0);
+        assert_eq!(families(&faces, &drawn), ["Beta"]);
+        assert_eq!(
+            faces.parsed() - before,
+            2,
+            "the face that states the characters and the one passed over are each read once"
+        );
+        let once = faces.parsed();
+        faces.draw(&run("ລພ", &Named::default()), 10.0);
+        assert_eq!(
+            faces.parsed(),
+            once,
+            "no face is read twice for the document"
+        );
+    }
+
+    #[test]
+    fn a_face_that_cannot_be_read_is_named_though_its_map_states_nothing_of_the_text() {
+        // A face whose map states no character of the drawn text cannot draw it, so the choice passes
+        // it over — but a face that cannot be read is still asked and still named, however little it
+        // could have drawn: the skip spares the read per unit, not the read that tells a broken face
+        // from an irrelevant one.
+        let directory = tempfile::TempDir::new().expect("a directory");
+        let path = directory.path().join("broken.ttf");
+        std::fs::write(&path, face("Broken", "a").build()).expect("a face is written");
+        let faces = Faces::from_roots(&[directory.path().to_path_buf()]);
+        // The file keeps its map but loses its table directory: the map still answers that the face
+        // states nothing here, and the face itself cannot be read.
+        let mut broken = face("Broken", "a").build();
+        broken[4..6].copy_from_slice(&u16::MAX.to_be_bytes());
+        std::fs::write(&path, broken).expect("the file is broken");
+        let drawn = faces.draw(&run("ক", &Named::default()), 10.0);
+        assert_eq!(drawn.undrawn, BTreeSet::from(['ক']));
+        assert!(
+            drawn
+                .events
+                .iter()
+                .any(|event| matches!(event, Event::Untrusted { .. })),
+            "the face that could not be read is named: {:?}",
+            drawn.events
+        );
+    }
+
+    #[test]
+    fn a_face_read_and_not_held_still_draws_where_its_map_states_the_character() {
+        // A face whose map states nothing of a character is read once for the document and dropped,
+        // and the drop decides nothing: where its map does state a character, the face is asked
+        // again. The keep decides what is parsed twice, never what is drawn.
+        let faces = Faces::of(vec![face("Latin", "b").build()]).document();
+        let drawn = faces.draw(&run("あb", &Named::default()), 10.0);
+        assert_eq!(drawn.undrawn, BTreeSet::from(['あ']));
+        assert_eq!(families(&faces, &drawn), ["Latin"]);
+    }
+
+    #[test]
+    fn a_face_dropped_past_the_byte_keep_still_draws() {
+        // A face the keep has no room for is parsed for the call that asks it, and the characters it
+        // draws are drawn: the byte keep costs work, never a glyph.
+        let faces = Faces::of(vec![face("Alpha", "ab").build()]).document();
+        faces
+            .kept
+            .as_ref()
+            .expect("a document's keep")
+            .lock()
+            .expect("the keep")
+            .charged
+            .bytes = vocabulary().render.faces_retained_bytes_max;
+        let drawn = faces.draw(&run("ab", &Named::default()), 10.0);
+        assert!(drawn.undrawn.is_empty(), "{:?}", drawn.undrawn);
+        assert_eq!(families(&faces, &drawn), ["Alpha"]);
+    }
+
+    #[test]
+    fn the_same_text_naming_another_family_draws_in_that_family() {
+        // The order a unit is walked is the run's own, so a decision kept for one run must not answer
+        // another that names a face of its own.
+        let faces = Faces::of(vec![
+            face("Alpha", "ab").build(),
+            face("Beta", "ab").build(),
+        ])
+        .document();
+        let alpha = naming("Alpha");
+        let beta = naming("Beta");
+        assert_eq!(
+            families(&faces, &faces.draw(&run("ab", &alpha), 10.0)),
+            ["Alpha"]
+        );
+        assert_eq!(
+            families(&faces, &faces.draw(&run("ab", &beta), 10.0)),
+            ["Beta"]
+        );
+    }
+
+    #[test]
+    fn the_same_character_between_another_script_draws_in_that_script_s_face() {
+        // A digit states no script of its own: it is drawn in the script of the text around it. The
+        // Lao face ranks first for a Lao unit and the other for a Latin one, so the same digit is two
+        // units in two runs and a decision kept for one must not answer the other.
+        let faces = Faces::of(vec![
+            face("Alpha", "a5").build(),
+            face("Beta", "ລ5")
+                .gsub(&layout::gsub(*b"lao ", &[], &[]))
+                .build(),
+        ])
+        .document();
+        assert_eq!(
+            families(&faces, &faces.draw(&run("a5", &Named::default()), 10.0)),
+            ["Alpha"]
+        );
+        assert_eq!(
+            families(&faces, &faces.draw(&run("ລ5", &Named::default()), 10.0)),
+            ["Beta"]
+        );
+    }
+
+    #[test]
+    fn a_unit_the_page_s_face_choice_has_no_bound_left_for_is_named_undrawn() {
+        let faces = Faces::of(vec![face("Alpha", "ab").build()]).document();
+        let named = Named::default();
+        let mut work = 1;
+        let drawn = faces.draw_within(&run("ab", &named), 10.0, &mut work);
+        assert_eq!(
+            work, 0,
+            "the bound is spent on the face the first unit asked"
+        );
+        assert_eq!(drawn.segments.len(), 1, "the first unit is drawn");
+        assert_eq!(
+            drawn.undrawn.iter().copied().collect::<Vec<char>>(),
+            ['b'],
+            "the unit the bound left no face for is named undrawn"
+        );
+    }
+
+    #[test]
     fn a_latin_word_inside_an_arabic_run_takes_the_latin_face() {
         // One run of two scripts: the per-unit substitution is what makes it drawable at all.
         let faces = Faces::of(vec![
@@ -2201,7 +2891,7 @@ mod tests {
         let bound = vocabulary().render.faces_retained_max;
         let directory = tempfile::TempDir::new().expect("a directory");
         for index in 0..bound.saturating_add(8) {
-            let font = face(&format!("Face {index}"), "a").build();
+            let font = face(&format!("Face {index}"), "ক").build();
             std::fs::write(directory.path().join(format!("face{index}.ttf")), font)
                 .expect("a face is written");
         }
@@ -2210,14 +2900,15 @@ mod tests {
             faces.names().len(),
             bound.saturating_add(8) + Faces::carried().names().len()
         );
-        // A script no face in the set draws is what makes the choice parse every candidate, so every
-        // file is read and each is charged to the budget the first time.
-        let drawn = faces.draw(&run("ক", &Named::default()), 10.0);
-        assert_eq!(drawn.undrawn, BTreeSet::from(['ক']));
+        // A character in the same block as the faces' own maps is what makes the choice parse every
+        // candidate — a face that states the block is asked — and no face maps this one, so every file
+        // is read and each is charged to the budget the first time.
+        let drawn = faces.draw(&run("খ", &Named::default()), 10.0);
+        assert_eq!(drawn.undrawn, BTreeSet::from(['খ']));
         let (files, _) = Faces::retained();
-        assert!(
-            files <= bound,
-            "the process keeps {files} files, past the {bound} it states"
+        assert_eq!(
+            files, bound,
+            "the process keeps at most the {bound} files it states, and keeps {files}"
         );
     }
 

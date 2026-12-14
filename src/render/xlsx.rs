@@ -2436,6 +2436,8 @@ pub(crate) fn render(
     faces: &Faces,
     formula: &crate::FormulaInput,
 ) -> Result<Laid, Failure> {
+    let faces = faces.document();
+    let faces = &faces;
     let package = Package::new(parts);
     // A workbook part that is not readable XML is named with its part and the fault the reader
     // found; one the package does not hold, or one that carries no workbook element, is refused as
@@ -2620,6 +2622,7 @@ pub(crate) fn render(
     for line in super::package::unopened(&package, ROOT, &accounted).drawn() {
         laid.unshown.push(line);
     }
+    laid.faces = Some(faces.clone());
     Ok(laid)
 }
 
@@ -2984,7 +2987,8 @@ impl Band<'_> {
         let line = metrics.line_height_pt;
         let descent = metrics.descent_pt;
         let baseline = top + f64::midpoint(height, line) - descent;
-        let advance = self.faces.measure(
+        let advance = page.measure(
+            self.faces,
             &Run {
                 text: &cell.text,
                 named: &named,

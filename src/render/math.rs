@@ -220,6 +220,18 @@ impl MathBox {
     /// Place this box's pieces on `page` at `x` on `baseline`, and note the constructs the layout
     /// could not reach. `scale` is the deck's body scale, 1.0 where the box is drawn as laid out.
     pub(crate) fn place(&self, page: &mut Page, faces: &Faces, x: f64, baseline: f64, scale: f64) {
+        // An equation is shaped where the paragraph is read, before a page exists, so the page it is
+        // placed on pays for choosing its faces. The math family is the engine's own and named, so a
+        // character of the text is one candidate a page's face choice would have asked.
+        page.spend(
+            self.pieces
+                .iter()
+                .map(|piece| match piece {
+                    MathPiece::Text(text) => text.text.chars().count(),
+                    MathPiece::Rule(_) | MathPiece::Path(_) => 0,
+                })
+                .sum(),
+        );
         let first = page.items.len();
         for item in self.placed(x, baseline, scale) {
             match item {
@@ -1438,6 +1450,18 @@ mod tests {
         assert_eq!(reach(12.0, (9.0, 3.0), (14.0, 3.0)), (14.0, 3.0));
         // The line's own height is the floor both are measured from.
         assert_eq!(reach(12.0, (9.0, 1.0), (2.0, 1.0)), (11.0, 1.0));
+    }
+
+    #[test]
+    fn an_equation_s_face_choice_is_the_page_s() {
+        // An equation is shaped where the paragraph is read, before a page exists, so the page it is
+        // placed on pays for choosing its faces: a page of equations spends the bound a page of prose
+        // does, and the characters it has no bound left for are named undrawn.
+        let boxed = laid("<m:oMath><m:r><m:t>abc</m:t></m:r></m:oMath>");
+        let mut page = crate::render::page::Page::new(600.0, 800.0);
+        let before = page.face_choice_left();
+        boxed.place(&mut page, Faces::carried(), 0.0, 100.0, 1.0);
+        assert_eq!(page.face_choice_left(), before - 3);
     }
 
     #[test]

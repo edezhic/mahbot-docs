@@ -212,7 +212,8 @@ pub(crate) fn shape(faces: &set::Faces, text: &str, size: f64) -> set::Drawn {
 /// A call that asks how wide a mark is asks it of the faces that will draw it, so a Chinese mark is
 /// measured at the CJK face's advance rather than at the missing glyph's advance in the engine's own
 /// face — the two differ by two fifths of an em, which is enough to move a line break, an alignment
-/// or a fit.
+/// or a fit. A produced PDF's line breaks and pagination rest on this width, so it is measured whole:
+/// the writer's page has no face-choice bound to spend.
 pub(crate) fn measure(faces: &set::Faces, text: &str, size: f64) -> f64 {
     let named = writer_named();
     faces.measure(&run(text, &named), size)

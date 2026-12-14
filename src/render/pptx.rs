@@ -1686,6 +1686,7 @@ impl Style {
     /// The width `text` is drawn at in this style, in points, at the size `scale` gives it.
     fn measure(
         &self,
+        page: &Page,
         faces: &Faces,
         theme: &Theme,
         text: &str,
@@ -1693,7 +1694,8 @@ impl Style {
         scale: f64,
     ) -> f64 {
         let named = self.named(theme, text);
-        faces.measure(
+        page.measure(
+            faces,
             &Asked {
                 text,
                 named: &named,
@@ -2127,8 +2129,14 @@ impl Line {
     /// Add one stretch of text starting at `x`, joining it to the stretch before it when that one
     /// is drawn in the same style and reaches this one: a line is one run per style, not one per
     /// word, so the comparison reads the words it was drawn with.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one stretch of one line: the page it is measured on, where it starts, what it says, \
+                  its style, and the faces and theme it is drawn with"
+    )]
     fn push(
         &mut self,
+        page: &Page,
         x: f64,
         text: String,
         style: Style,
@@ -2137,7 +2145,8 @@ impl Line {
         direction: Direction,
     ) {
         let named = style.named(theme, &text);
-        let advance = faces.measure(
+        let advance = page.measure(
+            faces,
             &Asked {
                 text: &text,
                 named: &named,
@@ -2254,6 +2263,9 @@ struct Wrapping<'a> {
     width: f64,
     faces: &'a Faces,
     theme: &'a Theme,
+    /// The page the text will be drawn on, whose face-choice bound the wrapping spends as the
+    /// drawing does.
+    page: &'a Page,
     direction: Direction,
     /// Whether it is the body's first paragraph, whose first display equation stands at the body's
     /// top and keeps no gap above itself.
@@ -2279,6 +2291,7 @@ struct Wrapping<'a> {
 impl<'a> Wrapping<'a> {
     /// A paragraph wrapped at `width`, with nothing laid down yet.
     fn new(
+        page: &'a Page,
         paragraph: &'a Paragraph,
         width: f64,
         faces: &'a Faces,
@@ -2298,6 +2311,7 @@ impl<'a> Wrapping<'a> {
             width,
             faces,
             theme,
+            page,
             direction,
             first_paragraph,
             lines: Vec::new(),
@@ -2348,13 +2362,7 @@ impl<'a> Wrapping<'a> {
                 };
                 let gap = if self.space {
                     if self.space_width.is_none() {
-                        self.space_width = Some(self.paragraph.style.measure(
-                            self.faces,
-                            self.theme,
-                            " ",
-                            self.direction,
-                            1.0,
-                        ));
+                        self.space_width = Some(self.measure(&self.paragraph.style, " "));
                     }
                     self.space_width
                 } else {
@@ -2391,6 +2399,12 @@ impl<'a> Wrapping<'a> {
         }
     }
 
+    /// The width `text` is drawn at in `style`, in points, measured on the page the text will be
+    /// drawn on.
+    fn measure(&self, style: &Style, text: &str) -> f64 {
+        style.measure(self.page, self.faces, self.theme, text, self.direction, 1.0)
+    }
+
     /// Place one word of `run`, broken where [`wrap`] states when the line cannot hold it.
     fn word(&mut self, run: &Run, word: &str) {
         let mut rest = word;
@@ -2401,12 +2415,11 @@ impl<'a> Wrapping<'a> {
                 text.push(' ');
             }
             text.push_str(rest);
-            let advance = run
-                .style
-                .measure(self.faces, self.theme, &text, self.direction, 1.0);
+            let advance = self.measure(&run.style, &text);
             if self.line.width + advance <= self.width + page::FIT {
                 let at = self.line.width;
                 self.line.push(
+                    self.page,
                     at,
                     text,
                     run.style.clone(),
@@ -2430,11 +2443,7 @@ impl<'a> Wrapping<'a> {
                         text.push(' ');
                     }
                     text.push_str(&prefix);
-                    self.line.width
-                        + run
-                            .style
-                            .measure(self.faces, self.theme, &text, self.direction, 1.0)
-                        <= self.width + page::FIT
+                    self.line.width + self.measure(&run.style, &text) <= self.width + page::FIT
                 });
             if let Some(broken) = fits.filter(|at| *at > 0) {
                 let prefix: String = characters[..broken].iter().collect();
@@ -2445,6 +2454,7 @@ impl<'a> Wrapping<'a> {
                 text.push_str(&prefix);
                 let at = self.line.width;
                 self.line.push(
+                    self.page,
                     at,
                     text,
                     run.style.clone(),
@@ -2473,6 +2483,7 @@ impl<'a> Wrapping<'a> {
             }
             let at = self.line.width;
             self.line.push(
+                self.page,
                 at,
                 text,
                 run.style.clone(),
@@ -2523,6 +2534,7 @@ struct Wrapped {
 /// rather than left running past the shape. A word whose script needs a dictionary this engine has
 /// not, and which does not fit even alone on its line, is drawn as it stands and the page says so.
 fn wrap(
+    page: &Page,
     paragraph: &Paragraph,
     width: f64,
     faces: &Faces,
@@ -2530,7 +2542,15 @@ fn wrap(
     direction: Direction,
     first_paragraph: bool,
 ) -> Wrapped {
-    let mut wrapping = Wrapping::new(paragraph, width, faces, theme, direction, first_paragraph);
+    let mut wrapping = Wrapping::new(
+        page,
+        paragraph,
+        width,
+        faces,
+        theme,
+        direction,
+        first_paragraph,
+    );
     for content in &paragraph.contents {
         wrapping.content(content);
     }
@@ -2595,7 +2615,7 @@ fn draw_body(
         .enumerate()
         .map(|(at, paragraph)| {
             let direction = paragraph.direction();
-            let wrapped = wrap(paragraph, width, faces, theme, direction, at == 0);
+            let wrapped = wrap(&*page, paragraph, width, faces, theme, direction, at == 0);
             for script in wrapped.unsegmented {
                 // Stated once per page: the page broke the words where the document allows and says
                 // it could not find their boundaries.
@@ -2783,14 +2803,21 @@ fn draw_marker(
 }
 
 /// How tall a body's text takes in a box `width` points across.
-fn body_height(body: &Body, width: f64, scale: f64, faces: &Faces, theme: &Theme) -> f64 {
+fn body_height(
+    page: &Page,
+    body: &Body,
+    width: f64,
+    scale: f64,
+    faces: &Faces,
+    theme: &Theme,
+) -> f64 {
     let width = if body.wrap { width } else { f64::INFINITY };
     body.paragraphs
         .iter()
         .enumerate()
         .flat_map(|(at, paragraph)| {
             let direction = paragraph.direction();
-            wrap(paragraph, width, faces, theme, direction, at == 0).lines
+            wrap(page, paragraph, width, faces, theme, direction, at == 0).lines
         })
         .map(|line| {
             let (ascent, descent) = extent_of(&line, scale);
@@ -3289,8 +3316,14 @@ fn draw_table(
             let column = columns.get(index).copied().unwrap_or(0.0) * scale;
             let margins = margins(cell);
             let across = (column - (margins.left + margins.right) * scale).max(page::FIT);
-            let content = body_height(&cell_body(cell, deck), across, scale, faces, deck.theme)
-                + (margins.top + margins.bottom) * scale;
+            let content = body_height(
+                &*page,
+                &cell_body(cell, deck),
+                across,
+                scale,
+                faces,
+                deck.theme,
+            ) + (margins.top + margins.bottom) * scale;
             height = height.max(content);
         }
         let mut x = frame.x;

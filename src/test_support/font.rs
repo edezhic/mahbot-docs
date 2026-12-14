@@ -18,6 +18,8 @@
 
 use std::collections::BTreeMap;
 
+use crate::render::Faces;
+
 /// The Top DICT operator that states the charset's offset.
 const OP_CHARSET: u8 = 15;
 /// The Top DICT operator that states the charstrings' offset.
@@ -879,6 +881,13 @@ fn write_offset(out: &mut Vec<u8>, offset: usize, size: usize) {
     for index in (0..size).rev() {
         out.push(u8::try_from((offset >> (8 * index)) & 0xff).unwrap_or(0));
     }
+}
+
+/// `faces` as one document draws with: what the set parses and chooses is kept for that document and
+/// dropped with it, which is what a renderer arm builds for the document it draws.
+#[must_use]
+pub fn document(faces: &Faces) -> Faces {
+    faces.document()
 }
 
 /// A collection wrapping already-built sfnts.

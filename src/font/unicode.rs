@@ -79,7 +79,7 @@ const SCRIPT_NAMES: PropertyNamesLongBorrowed<'static, Script> = PropertyNamesLo
 ///
 /// A Word or PowerPoint run states up to three faces — its Latin one, its East Asian one and its
 /// complex-script one — and a character is drawn from the slot its script belongs to.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub(crate) enum Slot {
     /// The run's Latin face: the one every character outside the two slots below is drawn with.
     Latin,

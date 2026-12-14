@@ -589,16 +589,20 @@ pub struct RenderBounds {
     pub page_pt_max: f64,
     /// The most things one page may be asked to draw: 131 072, the most a page's own items can be
     /// before one document's layout is worth more than the page it describes. Past it the rest are
-    /// named as not drawn. A PDF page spends this bound twice, and the two are separate spends of the
-    /// same number: its survey spends it on reading the page's codes — an item for each composite font
-    /// it reads, an item for each *distinct* code of it the survey reads and an item for each character
-    /// a statement retains past its first, so a code drawn a thousand times costs one item and a map
-    /// stating a long sequence cannot make one sighting cost more than it is charged — and its face
-    /// choice spends it again on choosing the faces — an item for each face it tests, since asking a
-    /// face whether it can draw a character is what drawing it costs, and an item for each scan of the
-    /// set a font's names cost, a name being looked up in the whole set, three times at most — so a page
-    /// full of characters nothing draws, or a file naming a great many composite fonts, is still
-    /// bounded work. Neither spend is the other's budget.
+    /// named as not drawn. Every page's face choice spends it too, as a spend of its own: an item for
+    /// each candidate a unit's walk asked whether it can draw it, whether the walk was made to draw
+    /// the unit or to measure the run it stands in — asking a face is what drawing in it costs. The
+    /// bound is the page's: the text a box lays out on a page of its own — a table cell, a header, a
+    /// footer, a footnote — spends the bound of the page it is carried onto, and an equation, whose
+    /// text is shaped before the page exists, spends an item for each character of it. A unit the
+    /// document's keep already decided asks no candidate and spends nothing; so does a unit whose
+    /// block no candidate states, whose walk passes the candidates over. The characters a page's bound
+    /// leaves unanswered are named as undrawn. In the PDF arm a name a page resolves in the set is
+    /// charged a scan of its entries, three lookups at most, and a PDF page spends the bound once
+    /// besides, on its survey: an item for each composite font it reads, an item for each *distinct*
+    /// code of it the survey reads and an item for each character a statement retains past its first,
+    /// so a code drawn a thousand times costs one item and a map stating a long sequence cannot make
+    /// one sighting cost more than it is charged. No spend is another's budget.
     pub items_max_per_page: usize,
     /// The most glyphs the programs one page draws its composite fonts with may state: 262 144, four
     /// faces of the most glyphs a program may state. A program states one glyph per index the
@@ -691,12 +695,7 @@ pub struct RenderBounds {
     /// page carry hundreds of embedded programs; past this many the page stops drawing the text, and
     /// the faces it left out are counted in its report rather than passed over in silence. The PDF
     /// arm draws a page once per face its composite fonts need, so this is also how many passes one
-    /// page costs at most, and a character whose face the bound left out is named as undrawn. A page's
-    /// face choice spends at most [`items_max_per_page`](Self::items_max_per_page) units — a character
-    /// costs one test per face it is asked of, so one that falls through several costs several, and
-    /// resolving a font's names costs one scan of the set per name — and parses at most
-    /// [`faces_retained_bytes_max`](Self::faces_retained_bytes_max) bytes of font files, each face
-    /// once for the document it draws.
+    /// page costs at most, and a character whose face the bound left out is named as undrawn.
     pub faces_per_page_max: usize,
     /// The most glyphs one shaped unit may hold: 2048. A unit is one grapheme cluster, one joining
     /// run or one Indic syllable, and a real one is tens of glyphs; the bound is what keeps a
@@ -720,10 +719,19 @@ pub struct RenderBounds {
     /// it runs. Past this many the files still in use are kept and no more are added.
     pub faces_retained_max: usize,
     /// How many bytes of font files one process keeps parsed: 134 217 728, a 128 MiB ceiling. A CJK
-    /// program is ten to sixteen megabytes, so this keeps a handful of the largest faces or a few
-    /// hundred small ones; a face past the budget is parsed for the call that draws it and dropped,
-    /// which costs a parse and never correctness.
+    /// program is tens of megabytes, so this keeps a few of the largest faces; the count above is what
+    /// keeps the small ones. A document drawing with a set of its own keeps the faces it parses for
+    /// itself up to the same number, and drops them with it. A face past the keep is read for the call
+    /// that asks it, so the page view loses no glyph; the PDF arm states its own reading of this bound
+    /// where it draws.
     pub faces_retained_bytes_max: usize,
+    /// How many units one document keeps a face decision for: 131 072, one page's worth of the things
+    /// a page may draw. A decision is the face the walk reached for a unit, so a document that repeats
+    /// a unit — a workbook of many cells of the same few values — walks it once; a document with more
+    /// distinct units than this keeps the first and walks the rest again, which costs the choice and
+    /// never a glyph. A decision also states the unit's own characters, so what a document's decisions
+    /// hold is bounded by this count and by the document's own text.
+    pub face_decisions_max: usize,
 }
 
 /// The page a document that states none is drawn on, and the paper sizes a page setup names.

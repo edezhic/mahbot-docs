@@ -307,6 +307,110 @@ impl Map {
     }
 }
 
+/// The blocks of the code space a face's map states a character in: one bit per
+/// [`BUCKET_CODES`](self::BUCKET_CODES) codes, set where the map states a character of the block.
+///
+/// A block is coarse — it says "somewhere in these codes", never "this one" — which is what
+/// [`FontFile::maps`](super::system::FontFile::maps) answers a candidate from.
+pub(super) struct Buckets {
+    /// One bit per block, from code 0 to the end of the code space.
+    bits: [u64; BUCKETS / u64::BITS as usize],
+}
+
+/// How many codes one block of [`Buckets`] covers: the code space divided by the low seven bits of
+/// a code, so a block is what those bits address and a script's own letters nearly always share one.
+const BUCKET_CODES: u32 = 1 << 7;
+
+/// How many blocks the code space holds.
+const BUCKETS: usize = 0x11_0000 / BUCKET_CODES as usize;
+
+impl Buckets {
+    /// The blocks `cmap` states a character in, or `None` for a map nothing can be read from: a form
+    /// this parser refuses, a last-resort map, whose every glyph is a box, or a range form whose
+    /// ranges do not each start and end after the one before.
+    ///
+    /// A block is read from the map's own ranges rather than walked code by code, so the work is the
+    /// code space's blocks and not the ranges a crafted map can multiply.
+    pub(super) fn of(cmap: &[u8]) -> Option<Self> {
+        let mapping = Mapping::parse(cmap).ok()?;
+        let mut buckets = Self {
+            bits: [0; BUCKETS / u64::BITS as usize],
+        };
+        match &mapping.map {
+            Map::Placeholder => return None,
+            Map::Absent => {}
+            Map::Listed { first, glyphs } => {
+                for (at, glyph) in glyphs.iter().enumerate() {
+                    if *glyph != 0 {
+                        let code =
+                            u32::try_from(at).map_or(u32::MAX, |at| first.saturating_add(at));
+                        buckets.set(code / BUCKET_CODES);
+                    }
+                }
+            }
+            // A segmented or grouped range is taken whole: a code inside it may map to glyph 0, and
+            // keeping a block a face maps nothing in costs a parse, while dropping one it does map
+            // in would lose a glyph. A block is read from the last range that starts at or before it,
+            // which is the range the map's own lookup reads only while the ranges are ordered and do
+            // not overlap: a map that states them otherwise is one no block can be read from, so the
+            // face is always asked rather than skipped.
+            Map::Segmented { starts, ends, .. } => {
+                let ordered = starts.windows(2).all(|pair| pair[0] < pair[1])
+                    && ends.windows(2).all(|pair| pair[0] < pair[1])
+                    && starts.iter().zip(ends).all(|(start, end)| start <= end);
+                if !ordered {
+                    return None;
+                }
+                buckets.each_block(|low, high| {
+                    let at = starts.partition_point(|start| u32::from(*start) <= high);
+                    at > 0 && u32::from(ends[at - 1]) >= low
+                });
+            }
+            Map::Grouped(groups) => {
+                let ordered = groups.iter().all(|&(start, end, _)| start <= end)
+                    && groups.windows(2).all(|pair| pair[0].1 < pair[1].0);
+                if !ordered {
+                    return None;
+                }
+                buckets.each_block(|low, high| {
+                    let at = groups.partition_point(|&(start, _, _)| start <= high);
+                    at > 0 && groups[at - 1].1 >= low
+                });
+            }
+        }
+        Some(buckets)
+    }
+
+    /// Whether the map states any character of `character`'s block.
+    pub(super) fn has(&self, character: char) -> bool {
+        let block = u32::from(character) / BUCKET_CODES;
+        let word = usize::try_from(block / u64::BITS).unwrap_or(usize::MAX);
+        self.bits
+            .get(word)
+            .is_some_and(|bits| bits & (1 << (block % u64::BITS)) != 0)
+    }
+
+    /// Set every block whose codes `states` answers for.
+    fn each_block(&mut self, mut states: impl FnMut(u32, u32) -> bool) {
+        for block in 0..BUCKETS {
+            let low = u32::try_from(block)
+                .unwrap_or(u32::MAX)
+                .saturating_mul(BUCKET_CODES);
+            if states(low, low.saturating_add(BUCKET_CODES - 1)) {
+                self.set(u32::try_from(block).unwrap_or(u32::MAX));
+            }
+        }
+    }
+
+    /// Set `block`.
+    fn set(&mut self, block: u32) {
+        let word = usize::try_from(block / u64::BITS).unwrap_or(usize::MAX);
+        if let Some(bits) = self.bits.get_mut(word) {
+            *bits |= 1 << (block % u64::BITS);
+        }
+    }
+}
+
 /// The variation sequences a face states: one record per selector it knows.
 #[derive(Default)]
 struct Variations {
@@ -449,5 +553,40 @@ mod tests {
         let face = faces.remove(0);
         assert_eq!(face.glyph('A'), Some(1));
         assert_eq!(face.glyph('\u{1F600}'), Some(2));
+    }
+
+    /// A `cmap` table stating one Unicode full-repertoire subtable with `groups`.
+    fn grouped(groups: &[(u32, u32, u32)]) -> Vec<u8> {
+        let mut table = Vec::new();
+        table.extend_from_slice(&0_u16.to_be_bytes());
+        table.extend_from_slice(&1_u16.to_be_bytes());
+        table.extend_from_slice(&0_u16.to_be_bytes());
+        table.extend_from_slice(&4_u16.to_be_bytes());
+        table.extend_from_slice(&12_u32.to_be_bytes());
+        table.extend_from_slice(&12_u16.to_be_bytes());
+        table.extend_from_slice(&0_u16.to_be_bytes());
+        let length = 16_u32.saturating_add(12 * u32::try_from(groups.len()).unwrap_or(0));
+        table.extend_from_slice(&length.to_be_bytes());
+        table.extend_from_slice(&0_u32.to_be_bytes());
+        table.extend_from_slice(&u32::try_from(groups.len()).unwrap_or(0).to_be_bytes());
+        for &(start, end, glyph) in groups {
+            for value in [start, end, glyph] {
+                table.extend_from_slice(&value.to_be_bytes());
+            }
+        }
+        table
+    }
+
+    #[test]
+    fn a_map_whose_groups_overlap_is_asked_about_every_character() {
+        // A block is read from the last group that starts at or before it, which answers for the
+        // map's own lookup only while the groups are ordered and do not overlap. A map stating them
+        // otherwise is one no block can be read from, so the face is asked rather than passed over —
+        // the safe side, where a block read from it could lose a glyph the face draws.
+        assert!(super::Buckets::of(&grouped(&[(0x41, 0x1000, 1), (0x50, 0x60, 2)])).is_none());
+        let buckets =
+            super::Buckets::of(&grouped(&[(0x41, 0x60, 1)])).expect("an ordered map states blocks");
+        assert!(buckets.has('A'), "the group states the block of A");
+        assert!(!buckets.has('あ'), "the group states no block of あ");
     }
 }

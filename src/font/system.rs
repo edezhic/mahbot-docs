@@ -37,6 +37,9 @@
 //! [`Faces::from_roots`](super::set::Faces::from_roots);
 //! [`Faces::carried`](super::set::Faces::carried) is the crate's own faces and holds nothing else.
 //!
+//! A face is asked whether it can draw a character before it is parsed: [`FontFile::maps`] reads the
+//! face's `cmap` alone.
+//!
 //! # What the process keeps
 //!
 //! The page's set is built once per process and lives as long as it, so what it keeps parsed is kept
@@ -64,7 +67,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use super::tables::{self, tag_at, u16_at, u32_at};
-use super::{Face, FaceFile, FontError, Head};
+use super::{Face, FaceFile, FontError, Head, cmap};
 use crate::vocabulary::vocabulary;
 
 /// The directories this platform installs faces in, the user's own after the system's.
@@ -258,6 +261,10 @@ struct Slot {
     face: OnceLock<Result<Arc<Face>, FontError>>,
     /// The script tags the face's `GSUB` and `GPOS` state, read the first time the choice ranks it.
     scripts: OnceLock<BTreeSet<[u8; 4]>>,
+    /// The blocks of the code space the face's map states a character in, read the first time the
+    /// choice passes a candidate over: `None` for a map this cannot answer from, which is a face the
+    /// choice parses and asks exactly rather than passing over.
+    buckets: OnceLock<Option<cmap::Buckets>>,
 }
 
 impl FontFile {
@@ -281,6 +288,7 @@ impl FontFile {
                     head,
                     face: OnceLock::new(),
                     scripts: OnceLock::new(),
+                    buckets: OnceLock::new(),
                 });
             }
         }
@@ -322,6 +330,7 @@ impl FontFile {
                     head,
                     face: OnceLock::new(),
                     scripts: OnceLock::new(),
+                    buckets: OnceLock::new(),
                 });
             }
         }
@@ -378,6 +387,41 @@ impl FontFile {
         }
         let tags = slot.scripts.get_or_init(|| self.script_tags(index));
         super::shape::states_tags(tags, script)
+    }
+
+    /// Whether the face at `index` states any character of `character`'s block of the code space:
+    /// `None` when the file states no map this can answer from.
+    ///
+    /// Only the map is read, and only the first time the face is asked. A block the map states is not
+    /// an answer — the face is parsed and asked exactly, because the block says nothing about this
+    /// character.
+    #[must_use]
+    pub(crate) fn maps(&self, index: usize, character: char) -> Option<bool> {
+        let slot = &self.faces[index];
+        slot.buckets
+            .get_or_init(|| self.map_buckets(index))
+            .as_ref()
+            .map(|buckets| buckets.has(character))
+    }
+
+    /// The blocks the face at `index` states a character in, read from its map alone.
+    fn map_buckets(&self, index: usize) -> Option<cmap::Buckets> {
+        let slot = &self.faces[index];
+        match &self.source {
+            Source::Bytes(bytes) => {
+                cmap::Buckets::of(tables::find(bytes, slot.head.tables(), *b"cmap")?)
+            }
+            Source::Path(path) => {
+                let table = slot
+                    .head
+                    .tables()
+                    .iter()
+                    .find(|table| table.tag == *b"cmap")?;
+                let mut reader = Reader::open(path).ok()?;
+                let at = u64::try_from(table.offset).ok()?;
+                cmap::Buckets::of(&reader.at(at, table.length).ok()?)
+            }
+        }
     }
 
     /// The script tags the face at `index` states, read from the source the first time the choice

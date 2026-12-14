@@ -115,7 +115,8 @@ pub(crate) use page::{Image, Item, Page, Rule, Text};
 /// A caller hands [`render`] the set the page's text is drawn from: [`Faces::system`] for what the
 /// machine itself installs, or [`Faces::carried`] for the crate's own faces alone. A document's
 /// embedded faces join the set the arm builds for it, so they outrank everything the caller's set
-/// holds.
+/// holds, and that set — the caller's own with the document's faces in front — keeps what the
+/// drawing parses and chooses for as long as the document is drawn.
 pub use crate::font::set::Faces;
 
 /// One line of text the renderer placed, as the outside comparison reads it.
@@ -359,9 +360,9 @@ impl PartBound {
 /// The pages one family's arm laid out, with the report it built.
 #[derive(Default)]
 pub(crate) struct Laid {
-    /// The set the pages were drawn with, when the arm built one from the faces the document embeds:
-    /// the pages' glyphs and face ids belong to it, so the drawing half must be handed the same set.
-    /// `None` for a family that draws nothing of its own — a PDF, whose pages the file holds.
+    /// The set the pages were drawn with, when the arm built one for the document: the pages' glyphs
+    /// and face ids belong to it, so the drawing half must be handed the same set. `None` for a family
+    /// that draws nothing of its own — a PDF, whose pages the file holds.
     pub(crate) faces: Option<Faces>,
     /// Its pages, in order.
     pub(crate) pages: Vec<Page>,

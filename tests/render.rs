@@ -5463,3 +5463,123 @@ fn a_malformed_workbook_is_refused_with_its_name_and_fault() {
     assert!(reason.contains("xl/workbook.xml"), "{reason}");
     assert!(reason.contains("not readable XML"), "{reason}");
 }
+
+// ── the cost of choosing a face ──────────────────────────────────────────────────────────────
+
+#[test]
+fn a_long_paragraph_is_not_drawn_undrawn_by_its_own_measurements() {
+    // A word that does not fit is broken by measuring its prefixes, and a Chinese paragraph is one
+    // word with a break at every character: the page chooses each unit's face once and the prefixes
+    // it measures again ask nothing. So the page's face-choice bound is not spent by the measuring,
+    // and a page of Chinese still draws every character it drew before the bound was spent where the
+    // face is chosen.
+    let text: String = "中华人民共和国成立了这是一个很长的中文段落用于测试断行".repeat(29);
+    let body = format!(
+        concat!(
+            r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>"#,
+            r#"<w:p><w:r><w:t>{text}</w:t></w:r></w:p>"#,
+            r#"<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr>"#,
+            r"</w:body></w:document>",
+        ),
+        text = text
+    );
+    let directory = scratch();
+    let path = write(
+        directory.path(),
+        "long.docx",
+        &zip_parts(&[("word/document.xml", body.as_bytes())]),
+    );
+    let mut face = Builder::new("SimSun");
+    for (number, character) in text
+        .chars()
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .enumerate()
+    {
+        let id = u16::try_from(number).expect("a glyph id") + 1;
+        face = face.glyph(id, 1000, &SQUARE_OUTLINE).map(character, id);
+    }
+    let faces = document_engine::test_support::font::document(&Faces::of(vec![face.build()]));
+    let Rendered::Pages {
+        pages, unsupported, ..
+    } = render(&path, "long.docx", &faces)
+    else {
+        panic!("the document renders");
+    };
+    assert!(
+        unsupported.is_empty(),
+        "every character is drawn: {unsupported:?}"
+    );
+    assert!(
+        pages.iter().map(|page| page.lines.len()).sum::<usize>() > 1,
+        "the paragraph is broken into more than one line"
+    );
+}
+
+#[test]
+fn a_document_reads_a_face_once_however_many_cells_ask() {
+    // Choosing a face used to cost a parse of every candidate for every character, so a page's wait
+    // was a property of the machine's font library and of how many runs the page held. The set a
+    // document draws with reads a candidate once and passes over the ones that state no character of
+    // the block the character falls in, so the same text costs the same however often it is asked.
+    const TEXT: &str = "ພາສາລາວເປັນພາສາທີ່ສວຍງາມ";
+    let sheet = |cells: usize| {
+        let rows: String = (0..cells)
+            .map(|row| {
+                format!(
+                    r#"<row r="{n}"><c r="A{n}" t="inlineStr"><is><t>{TEXT}</t></is></c></row>"#,
+                    n = row + 1
+                )
+            })
+            .collect();
+        format!(
+            r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>{rows}</sheetData></worksheet>"#
+        )
+    };
+    let parsed = |installed: usize, cells: usize, drawn: bool| {
+        let directory = scratch();
+        let path = write(directory.path(), "text.xlsx", &xlsx_workbook(&sheet(cells)));
+        let fonts = scratch();
+        for number in 0..installed {
+            let face = Builder::new(&format!("Installed {number}"))
+                .glyph(1, 500, &SQUARE_OUTLINE)
+                .map('a', 1)
+                .build();
+            write(fonts.path(), &format!("installed{number}.ttf"), &face);
+        }
+        if drawn {
+            let mut face = Builder::new("Lao Face");
+            for (number, character) in TEXT.chars().enumerate() {
+                let id = u16::try_from(number).expect("a glyph id") + 1;
+                face = face.glyph(id, 500, &SQUARE_OUTLINE).map(character, id);
+            }
+            write(fonts.path(), "lao.ttf", &face.build());
+        }
+        let faces = document_engine::test_support::font::document(&Faces::from_roots(&[fonts
+            .path()
+            .to_path_buf()]));
+        let Rendered::Pages { pages, .. } = render(&path, "text.xlsx", &faces) else {
+            panic!("the document renders");
+        };
+        if drawn {
+            assert!(
+                pages[0].faces.iter().any(|face| face == "Lao Face"),
+                "the text is drawn in the face that states it: {:?}",
+                pages[0].faces
+            );
+        }
+        faces.parsed()
+    };
+    assert_eq!(
+        parsed(4, 40, true),
+        parsed(4, 1, true),
+        "the cells a document holds do not decide the work its face choice does"
+    );
+    // No face draws the text, so the walk passes every candidate over: the installed faces state no
+    // character of the block, and the same work is done however many cells ask.
+    assert_eq!(
+        parsed(40, 40, false),
+        parsed(40, 1, false),
+        "a candidate that states no character of the block is read once, not once per cell"
+    );
+}

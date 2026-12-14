@@ -896,8 +896,8 @@ impl Look {
     }
 
     /// The width `text` is drawn at in this look, in points.
-    fn measure(&self, faces: &Faces, text: &str, direction: Direction) -> f64 {
-        faces.measure(&self.run(text, direction), self.font.size())
+    fn measure(&self, page: &Page, faces: &Faces, text: &str, direction: Direction) -> f64 {
+        page.measure(faces, &self.run(text, direction), self.font.size())
     }
 }
 
@@ -2406,8 +2406,8 @@ impl<'a> Line<'a> {
     }
 
     /// The width `text` is drawn at in `look`, in points.
-    fn measure(&self, look: &Look, text: &str) -> f64 {
-        look.measure(self.faces, text, self.direction)
+    fn measure(&self, page: &Page, look: &Look, text: &str) -> f64 {
+        look.measure(page, self.faces, text, self.direction)
     }
 
     /// The metrics of the face the line's own text is drawn in, and the family of that face when the
@@ -2434,12 +2434,12 @@ impl<'a> Line<'a> {
     }
 
     /// Place one run of text at `x`.
-    fn text(&mut self, x: f64, text: &str, look: &Look, spaced: bool) {
+    fn text(&mut self, page: &Page, x: f64, text: &str, look: &Look, spaced: bool) {
         if text.is_empty() {
             return;
         }
         self.grow(look, text);
-        self.end = self.end.max(x + self.measure(look, text));
+        self.end = self.end.max(x + self.measure(page, look, text));
         self.segments
             .push((x, text.to_string(), look.clone(), spaced));
     }
@@ -2603,6 +2603,11 @@ impl<'a> Layout<'a> {
 
     /// A flow over one box of stated height — a table cell, a header, a footer, a footnote — which
     /// draws everything where it is asked to and starts no page of its own.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one box of text: what it holds, where it stands, the faces it is drawn with and \
+                  the page it is carried onto"
+    )]
     fn boxed(
         styles: &'a Styles,
         package: &'a Package<'a>,
@@ -2611,13 +2616,14 @@ impl<'a> Layout<'a> {
         top: f64,
         faces: &'a Faces,
         ideographs: bool,
+        onto: &Page,
     ) -> Self {
         Self {
             styles,
             package,
             section,
             column_left: left,
-            page: Page::new(section.page.width, section.page.height),
+            page: Page::within(onto, section.page.width, section.page.height),
             footnotes: Vec::new(),
             y: top,
             bottom: f64::INFINITY,
@@ -2709,6 +2715,7 @@ impl<'a> Layout<'a> {
             self.total,
             self.faces,
             self.ideographs,
+            &self.page,
         );
         let bottom = flow.y;
         // A footnote a box's text references belongs to the page that carries the box.
@@ -2878,7 +2885,7 @@ impl<'a> Layout<'a> {
             }
             match atom {
                 Atom::Space(look) => {
-                    pending = Some(line.measure(look, " "));
+                    pending = Some(line.measure(&self.page, look, " "));
                 }
                 Atom::Word(text, look) => {
                     closed = false;
@@ -3029,14 +3036,14 @@ impl<'a> Layout<'a> {
                     closed = false;
                     let space = pending.take().unwrap_or(0.0);
                     let text = id.to_string();
-                    let advance = space + line.measure(look, &text);
+                    let advance = space + line.measure(&self.page, look, &text);
                     if !line.empty() && x + advance > right + page::FIT {
                         self.flush(&mut line, format, &paragraph.mark, left, right);
                         x = left;
-                        line.text(x, &text, look, false);
+                        line.text(&self.page, x, &text, look, false);
                     } else {
                         x += space;
-                        line.text(x, &text, look, space > 0.0);
+                        line.text(&self.page, x, &text, look, space > 0.0);
                     }
                     x += advance - space;
                 }
@@ -3053,16 +3060,16 @@ impl<'a> Layout<'a> {
                     closed = false;
                     let space = pending.take().unwrap_or(0.0);
                     let text = id.to_string();
-                    let advance = space + line.measure(look, &text);
+                    let advance = space + line.measure(&self.page, look, &text);
                     // A mark belongs to its word but is not part of it: the line the report states
                     // separates it by a space, as it separates any two runs that do not touch.
                     if !line.empty() && x + advance > right + page::FIT {
                         self.flush(&mut line, format, &paragraph.mark, left, right);
                         x = left;
-                        line.text(x, &text, look, true);
+                        line.text(&self.page, x, &text, look, true);
                     } else {
                         x += space;
-                        line.text(x, &text, look, true);
+                        line.text(&self.page, x, &text, look, true);
                     }
                     x += advance - space;
                     if !self.footnotes.contains(id) {
@@ -3073,7 +3080,7 @@ impl<'a> Layout<'a> {
                     closed = false;
                     let space = pending.take().unwrap_or(0.0);
                     let text = self.field_text(field);
-                    let advance = space + line.measure(look, &text);
+                    let advance = space + line.measure(&self.page, look, &text);
                     let mut spaced = space > 0.0;
                     if !line.empty() && x + advance > right + page::FIT {
                         self.flush(&mut line, format, &paragraph.mark, left, right);
@@ -3089,7 +3096,7 @@ impl<'a> Layout<'a> {
                         // runs after it can be moved when its own width arrives.
                         line.counted(x, look, spaced);
                     } else {
-                        line.text(x, &text, look, spaced);
+                        line.text(&self.page, x, &text, look, spaced);
                     }
                     x += advance - space;
                 }
@@ -3161,16 +3168,17 @@ impl<'a> Layout<'a> {
     /// The points one atom advances a line by. A tab advances to a stop rather than by a width, so
     /// its own advance is nothing here.
     fn advance(&self, atom: &Atom<'_>, direction: Direction) -> f64 {
+        let page = &self.page;
         match atom {
-            Atom::Word(text, look) => look.measure(self.faces, text, direction),
-            Atom::Space(look) => look.measure(self.faces, " ", direction),
+            Atom::Word(text, look) => look.measure(page, self.faces, text, direction),
+            Atom::Space(look) => look.measure(page, self.faces, " ", direction),
             Atom::Picture(drawing) => drawing.width,
             Atom::Math(math, _) => math.width,
             Atom::Footnote(id, look) | Atom::Mark(id, look) => {
-                look.measure(self.faces, &id.to_string(), direction)
+                look.measure(page, self.faces, &id.to_string(), direction)
             }
             Atom::Field(field, look) => {
-                look.measure(self.faces, &self.field_text(field), direction)
+                look.measure(page, self.faces, &self.field_text(field), direction)
             }
             Atom::MathPara(_, _, _, _)
             | Atom::Tab(_)
@@ -3233,10 +3241,10 @@ impl<'a> Layout<'a> {
         let mut rest = text;
         let mut space = space;
         loop {
-            let advance = space + line.measure(look, rest);
+            let advance = space + line.measure(&self.page, look, rest);
             if x + advance <= right + page::FIT {
                 x += space;
-                line.text(x, rest, look, space > 0.0);
+                line.text(&self.page, x, rest, look, space > 0.0);
                 return x + advance - space;
             }
             let characters: Vec<char> = rest.chars().collect();
@@ -3245,12 +3253,12 @@ impl<'a> Layout<'a> {
                 .rev()
                 .find(|at| {
                     let prefix: String = characters[..*at].iter().collect();
-                    x + space + line.measure(look, &prefix) <= right + page::FIT
+                    x + space + line.measure(&self.page, look, &prefix) <= right + page::FIT
                 });
             if let Some(at) = fits.filter(|at| *at > 0) {
                 let prefix: String = characters[..at].iter().collect();
                 x += space;
-                line.text(x, &prefix, look, space > 0.0);
+                line.text(&self.page, x, &prefix, look, space > 0.0);
                 self.flush(line, format, mark, left, right);
                 let offset: usize = characters[..at]
                     .iter()
@@ -3277,7 +3285,7 @@ impl<'a> Layout<'a> {
                 );
             }
             x += space;
-            line.text(x, rest, look, space > 0.0);
+            line.text(&self.page, x, rest, look, space > 0.0);
             return x + advance - space;
         }
     }
@@ -3323,14 +3331,14 @@ impl<'a> Layout<'a> {
             + (self.section.page.width - self.section.page.left - self.section.page.right);
         let reach = reach.min(right.max(x));
         if stop.leader == Leader::Dot {
-            let dot = line.measure(look, ".");
+            let dot = line.measure(&self.page, look, ".");
             let mut dots = String::new();
             let mut at = x;
             while dot > 0.0 && at + dot <= reach + page::FIT {
                 dots.push('.');
                 at += dot;
             }
-            line.text(x, &dots, look, false);
+            line.text(&self.page, x, &dots, look, false);
         }
         reach
     }
@@ -3447,7 +3455,7 @@ impl<'a> Layout<'a> {
         self.place_counts(line, baseline, shift, left, right);
         for (x, text, look, spaced) in std::mem::take(&mut line.segments) {
             let x = if right_to_left {
-                left + right - (x + line.measure(&look, &text))
+                left + right - (x + line.measure(&self.page, &look, &text))
             } else {
                 x
             };
@@ -3556,6 +3564,8 @@ impl<'a> Layout<'a> {
             let mut cells: Vec<Layout<'_>> = Vec::new();
             let mut content = 0.0_f64;
             let mut x = left;
+            // The cells are laid out before the row's height is known, so a row that starts a new page
+            // has already spent its choosing on the page it leaves. Only a page at its bound can tell.
             for (column, cell) in &placed {
                 let column = *column;
                 let room = (column - margin_left - margin_right).max(page::FIT);
@@ -3567,6 +3577,7 @@ impl<'a> Layout<'a> {
                     0.0,
                     self.faces,
                     self.ideographs,
+                    &self.page,
                 );
                 inside.blocks(&cell.blocks, room);
                 content = content.max(inside.y);
@@ -3684,6 +3695,7 @@ impl<'a> Layout<'a> {
         total: usize,
         faces: &'a Faces,
         ideographs: bool,
+        onto: &Page,
     ) -> Self {
         let mut flow = Self::boxed(
             styles,
@@ -3693,6 +3705,7 @@ impl<'a> Layout<'a> {
             top,
             faces,
             ideographs,
+            onto,
         );
         flow.number = number;
         flow.total = total;
@@ -3731,12 +3744,13 @@ impl<'a> Layout<'a> {
                     total,
                     faces,
                     ideographs,
+                    page,
                 );
                 Self::carry(page, faces, flow, 0.0);
             }
             if !footer.is_empty() {
                 let flow = Self::lay_boxed(
-                    styles, package, section, footer, 0.0, number, total, faces, ideographs,
+                    styles, package, section, footer, 0.0, number, total, faces, ideographs, page,
                 );
                 let shift = (section.page.height - section.page.footer) - flow.y;
                 Self::carry(page, faces, flow, shift);
@@ -3752,7 +3766,7 @@ impl<'a> Layout<'a> {
                     continue;
                 };
                 let mut flow = Self::lay_boxed(
-                    styles, package, section, blocks, top, number, total, faces, ideographs,
+                    styles, package, section, blocks, top, number, total, faces, ideographs, page,
                 );
                 top = flow.y;
                 items.extend(std::mem::take(&mut flow.page.items));
@@ -3962,6 +3976,23 @@ mod tests {
     /// A body part alone, on the standard section.
     fn alone(blocks: &str) -> Vec<(String, Vec<u8>)> {
         package(&[("word/document.xml", body(blocks, SECTION).as_bytes())])
+    }
+
+    #[test]
+    fn a_table_cell_spends_the_face_choice_of_the_page_it_is_carried_onto() {
+        // A cell lays its text out on a page of its own and carries the runs onto the real page, so
+        // the work it spent is the real page's: a page of many cells is one page's worth of choosing
+        // faces, not a fresh bound for each.
+        let table = concat!(
+            r#"<w:tbl><w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid>"#,
+            r#"<w:tr><w:tc><w:p><w:r><w:t>Alpha</w:t></w:r></w:p></w:tc></w:tr>"#,
+            r#"</w:tbl>"#,
+        );
+        let laid = laid_out(&alone(table), Faces::carried()).expect("it renders");
+        assert!(
+            laid.pages[0].face_choice_left() < vocabulary().render.items_max_per_page,
+            "the cell's text spends the page's own face-choice bound"
+        );
     }
 
     #[test]
