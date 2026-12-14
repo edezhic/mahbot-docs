@@ -5,8 +5,7 @@
 //! reference is not a dependency here, so its behaviour is reproduced part by part: the sample's XML
 //! is lexed into markup, text and template tags; sections are paired and expanded to the element
 //! they wrap; the result is rendered and joined back with the reference's own repair of an empty
-//! table, row or cell. The wording of a refusal is the reference's too, because the gate compares a
-//! case's reason verbatim.
+//! table, row or cell.
 //!
 //! A section renders once or once per item of a list: the reference's own table of section values
 //! decides it — a falsy value or an empty list renders nothing, a non-empty list renders once per
@@ -127,8 +126,8 @@ fn run(
         family: real,
         ..
     } = package::read_named(path, family)?;
-    // A package whose parts are another family's is refused before the reference sees it, so the
-    // sentence names the file rather than the reference's own module advice.
+    // A package whose parts are another family's is refused before `content::select` runs, so the
+    // sentence names the file rather than the family its content types name.
     if let Some(real) = real
         && real != family
     {

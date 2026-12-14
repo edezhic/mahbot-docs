@@ -13686,7 +13686,7 @@ fn xlsx_edit_cases() -> Vec<Case> {
             "unreadable_ref",
             XLSX_BAD_MERGE_REF,
             json!([{ "op": "merge_cells", "sheet": "First", "range": "A1:B1" }]),
-            Reason::contains("holds a merge this kit cannot read"),
+            Reason::contains("holds a merge whose range cannot be read"),
         ),
         workbook_refusal(
             "merge_cells",

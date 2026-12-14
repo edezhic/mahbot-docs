@@ -1364,14 +1364,15 @@ fn ensure_sheet_data(sheet: &str) -> Result<String, Failure> {
 ///
 /// # Errors
 ///
-/// The sequence does not list the name, or the part has no close to write into.
+/// The part has no close to write into, or the sequence does not list the name — a defect in this
+/// module, since every caller passes one it does.
 fn insert_worksheet_child(sheet: &str, name: &str, element: &str) -> Result<String, Failure> {
     let marks = &vocabulary().marks;
     let Some(at) = WORKSHEET_ORDER
         .iter()
         .position(|candidate| *candidate == name)
     else {
-        return Err(Failure::usage(
+        return Err(Failure::internal(
             marks.format("edit_worksheet_order", &[("name", name)]),
         ));
     };
@@ -2731,5 +2732,12 @@ mod tests {
         .expect_err("a repeated address");
         assert!(failure.is_usage());
         assert!(failure.reason.contains("the row 1"), "{failure:?}");
+    }
+
+    #[test]
+    fn a_worksheet_child_the_sequence_does_not_list_is_not_the_callers_fault() {
+        let failure = insert_worksheet_child("<worksheet/>", "notAChild", "<notAChild/>")
+            .expect_err("the sequence does not list the name");
+        assert!(!failure.is_usage(), "{failure:?}");
     }
 }

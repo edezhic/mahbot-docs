@@ -469,7 +469,7 @@ pub(super) fn select(parts: &[(String, Vec<u8>)]) -> Result<Selection, TemplateE
     let config = match family {
         Family::Docx => &DOCX_CONFIG,
         Family::Pptx => &PPTX_CONFIG,
-        Family::Xlsx => return Err(errors::xlsx_needs_module(family.as_str())),
+        Family::Xlsx => return Err(errors::workbook_sample()),
         // `FAMILIES` names no PDF content type, so the reference's identification never answers it.
         Family::Pdf => return Err(errors::filetype_not_identified(&names)),
     };

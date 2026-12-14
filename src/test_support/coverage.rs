@@ -2000,7 +2000,7 @@ pub const WRITING_WITNESSES: &[WritingWitness] = &[
     WritingWitness {
         mark: "edit_merge_unreadable",
         case: "xlsx/xlsx_edit/merge_cells@unreadable_ref",
-        witness: "sheet \"First\" holds a merge this kit cannot read, so a merge into it was refused rather than written over it",
+        witness: "sheet \"First\" holds a merge whose range cannot be read, so a merge into it was refused rather than written over it",
     },
     WritingWitness {
         mark: "edit_move_no_position",
@@ -3041,7 +3041,7 @@ pub const WRITING_UNREACHED: &[Unreached] = &[
         marks: &["edit_styles_no_relationship"],
     },
     Unreached {
-        reason: "a caller naming a worksheet child the sequence does not list; every arm here names one it does",
+        reason: "a call site naming a worksheet child the sequence does not list; every call passes a name it does, so only a defect in this module reaches it",
         marks: &["edit_worksheet_order"],
     },
     Unreached {
@@ -3124,8 +3124,8 @@ pub const WRITING_UNREACHED: &[Unreached] = &[
         marks: &["fill_delimiters_repeat"],
     },
     Unreached {
-        reason: "a package sent down the Word or presentation path whose workbook part is left to the workbook filler — in practice one that declares a workbook content type but holds no workbook part, and a hybrid package holding both a Word and a workbook part, since the scan keeps every family and the last match wins: docxtemplater reads the content types and answers its own module sentence, while the workbook path finds its parts by name and produces the package. No generated sample has either shape, so no case reaches it",
-        marks: &["fill_xlsx_needs_module"],
+        reason: "a package sent down the Word or presentation path whose workbook part is left to the workbook filler — in practice one that declares a workbook content type but holds no workbook part, and a hybrid package holding both a Word and a workbook part, since the scan keeps every family and the last match wins: the fill's content-type scan answers a workbook and refuses, while the workbook path finds its parts by name and produces the package. No generated sample has either shape, so no case reaches it",
+        marks: &["fill_workbook_sample"],
     },
 ];
 

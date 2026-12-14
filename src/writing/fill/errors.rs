@@ -1,11 +1,11 @@
-//! The reference's own refusals, reproduced as the reference words them.
+//! The refusals one fill pass collects, and the sentence each is framed with.
 //!
 //! A compile or render failure is framed as `the sample cannot be filled: <details>`, where a
-//! detail is the reference's explanation, the text around the offending tag in `…` and the part it
-//! was found in. The gate compares the sentence verbatim, so the wording and the punctuation are
-//! part of the contract rather than a diagnostic; every sentence is a `fill_*` vocabulary mark, and
-//! this module assembles it with the text and the part. It also holds [`Errors`], the failures one
-//! pass collects, so a tag a repeated section reaches in every copy is named once.
+//! detail is an explanation, the text around the offending tag in `…` and the part it was found
+//! in. The gate compares the sentence verbatim, so the wording and the punctuation are part of the
+//! contract rather than a diagnostic; each sentence is a vocabulary mark, and this module assembles
+//! it with the text and the part. It also holds [`Errors`], the failures one pass collects, so a
+//! tag a repeated section reaches in every copy is named once.
 
 use std::collections::HashSet;
 
@@ -16,7 +16,7 @@ use crate::vocabulary::vocabulary;
 /// One failure the reference reports for a sample.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct TemplateError {
-    /// The reference's own explanation, verbatim.
+    /// The explanation, verbatim.
     pub explanation: String,
     /// The text around the offending tag, when the reference quotes it.
     pub context: Option<String>,
@@ -304,13 +304,10 @@ pub(super) fn filetype_not_identified(files: &[String]) -> TemplateError {
     )
 }
 
-/// The reference's sentence for a workbook it has no module for.
-pub(super) fn xlsx_needs_module(family: &str) -> TemplateError {
-    TemplateError::new(
-        vocabulary()
-            .marks
-            .format("fill_xlsx_needs_module", &[("family", family)]),
-    )
+/// The engine's own sentence for a sample whose content types name a workbook, which the Word and
+/// presentation fillers do not fill.
+pub(super) fn workbook_sample() -> TemplateError {
+    TemplateError::new(vocabulary().marks.get("fill_workbook_sample").to_string())
 }
 
 /// The engine's own sentence for a list or a map where a single value is expected: joining it into

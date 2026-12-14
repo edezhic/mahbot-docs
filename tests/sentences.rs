@@ -383,7 +383,7 @@ const SENTENCES: &[(&str, &str)] = &[
     ("edit_image_label_webp", "WebP"),
     (
         "edit_image_no_drawing",
-        "sheet {sheet} names a drawing part this kit cannot find, so the picture was not added",
+        "sheet {sheet} names a drawing part the package does not hold, so the picture was not added",
     ),
     (
         "edit_image_not_whole",
@@ -436,7 +436,7 @@ const SENTENCES: &[(&str, &str)] = &[
     ),
     (
         "edit_merge_unreadable",
-        "sheet {sheet} holds a merge this kit cannot read, so a merge into it was refused rather than written over it",
+        "sheet {sheet} holds a merge whose range cannot be read, so a merge into it was refused rather than written over it",
     ),
     (
         "edit_move_no_close",
@@ -909,7 +909,7 @@ const SENTENCES: &[(&str, &str)] = &[
     ),
     (
         "edit_worksheet_order",
-        "<{name}> has no place in this kit's worksheet order, so nothing was written",
+        "<{name}> has no place in the engine's worksheet order, so nothing was written",
     ),
     ("edit_wrap_boolean", "wrap must be true or false"),
     (
@@ -1009,14 +1009,14 @@ const SENTENCES: &[(&str, &str)] = &[
     ),
     ("fill_unbalanced_loops", "Unbalanced loop tags {tags}"),
     (
+        "fill_workbook_sample",
+        "its content types name a workbook, so a Word or presentation fill cannot carry the values into it",
+    ),
+    (
         "fill_write_failed",
         "the filled package could not be written: {message}",
     ),
     ("fill_wrong_family_hint", "rename it to match its content"),
-    (
-        "fill_xlsx_needs_module",
-        "Filetype \"{family}\" is supported only with the paid XlsxModule",
-    ),
     ("fill_zip_contains", "Zip file contains : {files}"),
     (
         "formula_not_computed",

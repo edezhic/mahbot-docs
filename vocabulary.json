@@ -2911,7 +2911,7 @@
       ]
     },
     "edit_worksheet_order": {
-      "text": "<{name}> has no place in this kit's worksheet order, so nothing was written",
+      "text": "<{name}> has no place in the engine's worksheet order, so nothing was written",
       "printed_by": [
         "writing"
       ]
@@ -3073,7 +3073,7 @@
       ]
     },
     "edit_merge_unreadable": {
-      "text": "sheet {sheet} holds a merge this kit cannot read, so a merge into it was refused rather than written over it",
+      "text": "sheet {sheet} holds a merge whose range cannot be read, so a merge into it was refused rather than written over it",
       "printed_by": [
         "writing"
       ]
@@ -3193,7 +3193,7 @@
       ]
     },
     "edit_image_no_drawing": {
-      "text": "sheet {sheet} names a drawing part this kit cannot find, so the picture was not added",
+      "text": "sheet {sheet} names a drawing part the package does not hold, so the picture was not added",
       "printed_by": [
         "writing"
       ]
@@ -3390,8 +3390,8 @@
         "writing"
       ]
     },
-    "fill_xlsx_needs_module": {
-      "text": "Filetype \"{family}\" is supported only with the paid XlsxModule",
+    "fill_workbook_sample": {
+      "text": "its content types name a workbook, so a Word or presentation fill cannot carry the values into it",
       "printed_by": [
         "writing"
       ]
