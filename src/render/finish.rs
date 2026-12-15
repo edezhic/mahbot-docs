@@ -241,8 +241,8 @@ pub(crate) fn finish(
         return Rendered::Refused(Failure::engine());
     }
     pictures.resize_with(pages.len(), || PagePicture::OverBudget);
-    // A page's own notes are the document's, once each: a note states what the page drew where the
-    // document stated it differently, and the document states it once however many pages met it.
+    // The document's notes are the facts true of the whole document, stated once: what a page found
+    // is that page's own notes and is answered with it.
     let defaulted: usize = pages.iter().map(Page::defaulted).sum();
     let (unsupported, more) = unsupported.capped();
     let mut seen_notes = std::collections::BTreeSet::new();
@@ -252,7 +252,6 @@ pub(crate) fn finish(
         .chain(face_notes(&pages))
         .chain(page_defaulted(defaulted))
         .chain(more)
-        .chain(pages.iter().flat_map(|page| page.notes.iter().cloned()))
         .filter(|line| seen_notes.insert(line.clone()))
         .collect();
     let pages: Vec<RenderedPage> = pages
@@ -317,19 +316,54 @@ fn page_defaulted(count: usize) -> Option<String> {
     })
 }
 
+/// Whether an event is a fact about the whole document rather than about one page: the family the
+/// document names and the face it embeds are the document's own statements, so what the choice made
+/// of one of them is stated once for the document however many pages met it. A script, a character,
+/// a weight or a face's own layout is what one page's text drew, so those are that page's.
+fn document_wide(event: &Event) -> bool {
+    matches!(
+        event,
+        Event::Substituted { .. } | Event::Absent { .. } | Event::Untrusted { .. }
+    )
+}
+
 /// What the pages say about the faces they were drawn in: one line per event the choice of a face
-/// raised, in the order the pages met them.
-///
-/// The events are the face choice's own statement — the default that drew a run, the family a named
-/// face was substituted by, the face a script's text went to, a weight or a lean that was drawn
-/// rather than selected, a face that states no layout for a script, a face that could not be read,
-/// and a character a face carries only as a picture — and each one is printed through its mark, so a
-/// reader learns what was done rather than what was asked for. Nothing here is a loss: what a page
-/// could not draw is in its own report.
+/// raised that is true of the whole document — the family a named face was drawn in instead, a name
+/// the set holds nothing for, and a face that could not be read — in the order the pages met them.
+/// Each is printed through its mark, so a reader learns what was done rather than what was asked
+/// for. Nothing here is a loss: what a page could not draw is in its own report, and what one page
+/// found is in its own notes.
 fn face_notes(pages: &[Page]) -> Vec<String> {
     let mut notes = Vec::new();
     for event in pages.iter().flat_map(|page| page.events.iter()) {
-        notes.push(event_note(event));
+        if document_wide(event) {
+            notes.push(event_note(event));
+        }
+    }
+    notes
+}
+
+/// What one page says about what it drew: the notes its own layout stated, the events that are
+/// about this page's own text, and the one line that states a box stands where no face drew the
+/// character.
+fn page_face_notes(page: &Page) -> Vec<String> {
+    let mut notes: Vec<String> = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for line in page
+        .notes
+        .iter()
+        .cloned()
+        .chain(
+            page.events
+                .iter()
+                .filter(|event| !document_wide(event))
+                .map(event_note),
+        )
+        .chain(crate::vocabulary::boxes_note(page.boxed))
+    {
+        if seen.insert(line.clone()) {
+            notes.push(line);
+        }
     }
     notes
 }
@@ -343,7 +377,6 @@ fn event_note(event: &Event) -> String {
     let marks = &vocabulary().marks;
     let flat = |value: &str| crate::support::sentence_value(value.to_string());
     match event {
-        Event::Default { drawn } => marks.format("render_face_default", &[("drawn", &flat(drawn))]),
         Event::Substituted { named, drawn } => marks.format(
             "render_face_substituted",
             &[("named", &flat(named)), ("drawn", &flat(drawn))],
@@ -439,6 +472,7 @@ fn rendered_page(page_number: usize, page: &Page, picture: PagePicture) -> Rende
         lines: lines_of(&page.items),
         pictures: pictures_of(&page.items),
         faces: page.faces.clone(),
+        notes: page_face_notes(page),
         unshown,
     }
 }

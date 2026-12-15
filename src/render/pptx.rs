@@ -310,11 +310,11 @@ const SLIDES_PREFIX: &str = "ppt/slides/";
 /// The faces a deck embeds: `p:embeddedFontLst` names each typeface and, beside it, the relationship
 /// of each member the package carries under `ppt/fonts/`.
 ///
-/// A member is a `.fntdata` program, which PowerPoint stores obfuscated with the key the font entry
-/// states — the whole program XORed with it rather than a Word member's first thirty-two bytes. The
-/// bytes as the package holds them are tried first and the deobfuscated ones second, because a deck
-/// that states a key it did not use must still draw; a member that is neither is held as an unreadable
-/// face, which the answer names.
+/// A member is a `.fntdata` container: a deck's own face is an EOT container around the program, and
+/// a package that states a key beside the typeface scrambles the whole member with it rather than a
+/// Word member's first thirty-two bytes. The bytes as the package holds them are tried first and the
+/// deobfuscated ones second, because a deck that states a key it did not use must still draw; a
+/// member that is neither is held as an unreadable face, which the answer names.
 fn embedded(package: &Package<'_>, presentation: &Node) -> Vec<Embedded> {
     const MEMBERS: [(&str, bool, bool); 4] = [
         ("p:regular", false, false),
@@ -2173,7 +2173,7 @@ impl Line {
             let (metrics, unnamed) =
                 faces.metrics_face(&named, &text, style.bold, style.italic, style.size);
             self.size = self.size.max(style.size);
-            self.height = metrics.line_height_pt;
+            self.height = metrics.text_height_pt;
             self.descent = metrics.descent_pt;
             self.unnamed = unnamed.map(str::to_owned);
         }
@@ -2337,7 +2337,7 @@ impl<'a> Wrapping<'a> {
             lines: Vec::new(),
             line: Line::new(
                 paragraph.style.size,
-                (metrics.line_height_pt, metrics.descent_pt),
+                (metrics.text_height_pt, metrics.descent_pt),
             ),
             space: false,
             display_last: false,
@@ -2550,16 +2550,19 @@ fn wrap(
 }
 
 /// How far a line reaches above its baseline and below it, in points: as far above as its text or its
-/// tallest equation does, as far below as the deeper of the two, with the line's own height kept as
-/// the floor both are measured from, and the gap a display equation keeps above itself added to the
-/// top.
+/// tallest equation does, as far below as the deeper of the two, with the surplus of the line's
+/// stated height falling below the baseline, and the gap a display equation keeps above itself added
+/// to the top.
 ///
-/// A line no run stands on — a display equation of its own — is measured by the paragraph's mark, as
-/// the Word arm measures an empty line, so an equation sits where the same paragraph would sit.
+/// A line's height is the greater of the deck's 1.2 × the size and the face's own height. A line no
+/// run stands on — a display equation of its own — is measured by the paragraph's mark, as the Word
+/// arm measures an empty line, and the deck's own floor of 1.2 × the size holds for it as it does for
+/// a line of text, so an equation sits where the same paragraph would sit.
 fn extent_of(line: &Line, scale: f64) -> (f64, f64) {
+    let floor = line.size * LINE_HEIGHT;
     let (height, descent) = match line.height {
-        0.0 => line.mark,
-        height => ((line.size * LINE_HEIGHT).max(height), line.descent),
+        0.0 => (floor.max(line.mark.0), line.mark.1),
+        height => (floor.max(height), line.descent),
     };
     let (ascent, descent) = super::math::reach(
         height * scale,
@@ -3769,13 +3772,15 @@ mod tests {
     fn a_display_equation_stands_on_the_line_its_paragraph_measures() {
         // A display equation of its own is measured by the paragraph's mark, as a line of the same
         // paragraph's text is: the two baselines agree, so the equation stands where the text would
-        // and not a fraction of a line lower.
-        let equation = concat!(
-            "<a:bodyPr/><a:p><a14:m xmlns:a14=\"http://schemas.microsoft.com/office/drawing/2010/main\" ",
-            "xmlns:m=\"http://schemas.openxmlformats.org/officeDocument/2006/math\"><m:oMathPara>",
-            "<m:oMath><m:r><m:t>x</m:t></m:r></m:oMath></m:oMathPara></a14:m></a:p>",
+        // and not a fraction of a line lower. The paragraph states a face whose line is taller than
+        // an equation of the same size, so the equation's own reach is not what the line stands on.
+        let mark = r#"<a:pPr><a:defRPr><a:latin typeface="Noto Sans"/></a:defRPr></a:pPr>"#;
+        let equation = format!(
+            "<a:bodyPr/><a:p>{mark}<a14:m xmlns:a14=\"http://schemas.microsoft.com/office/drawing/2010/main\" \
+             xmlns:m=\"http://schemas.openxmlformats.org/officeDocument/2006/math\"><m:oMathPara>\
+             <m:oMath><m:r><m:t>x</m:t></m:r></m:oMath></m:oMathPara></a14:m></a:p>"
         );
-        let text = format!("<a:bodyPr/><a:p>{}</a:p>", run("x", 1_800));
+        let text = format!("<a:bodyPr/><a:p>{mark}{}</a:p>", run("x", 1_800));
         let baseline = |body: &str| {
             let shapes = text_box((0, 0, 6_096_000, 914_400), body);
             let laid =
@@ -3784,7 +3789,7 @@ mod tests {
             assert_eq!(lines.len(), 1, "{lines:?}");
             lines[0].y_pt
         };
-        let (equation, text) = (baseline(equation), baseline(&text));
+        let (equation, text) = (baseline(&equation), baseline(&text));
         assert!(
             (equation - text).abs() < 0.01,
             "the equation stands on the text's baseline: {equation} against {text}"

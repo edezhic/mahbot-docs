@@ -9,7 +9,8 @@
       "version": "Version 2.1.5",
       "sha256": "058ea80864aef09a23f45cbec2bb5400bc3dfbdea01c3f10538a21fcb497fb74",
       "licence": "SIL Open Font License 1.1",
-      "path": "dev/measure/fonts/LiberationSerif-Regular.ttf",
+      "licence_file": "assets/fonts/Liberation-LICENSE.txt",
+      "path": "assets/fonts/LiberationSerif-Regular.ttf",
       "origin": "liberation-fonts 2.1.5, the release the LibreOffice bundle ships byte for byte",
       "metric_compatible_with": "Times New Roman"
     },
@@ -20,7 +21,8 @@
       "version": "Version 2.1.5",
       "sha256": "d754ba427cfe0bca54ae052384baa8f842da5bd6550ad4da024ac441e7a7d5ce",
       "licence": "SIL Open Font License 1.1",
-      "path": "dev/measure/fonts/LiberationSerif-Bold.ttf",
+      "licence_file": "assets/fonts/Liberation-LICENSE.txt",
+      "path": "assets/fonts/LiberationSerif-Bold.ttf",
       "origin": "liberation-fonts 2.1.5, the release the LibreOffice bundle ships byte for byte",
       "metric_compatible_with": "Times New Roman"
     },
@@ -197,7 +199,7 @@
       }
     }
   ],
-  "vertical": "A line's height is (ascender − descender + line gap) over the units per em, and a descent is −descender over them; both come from `hhea`. The engine's own line metric omits the line gap and is not used here. A face's `line_height` and `descent` are unrounded as the program states them; a `fallback_fonts` entry's `ascent`, `descent` and `gap` are whole thousandths of an em, rounded.",
+  "vertical": "A line's height is (ascender − descender + line gap) over the units per em, and a descent is −descender over them; both come from `hhea`. The engine's Word line height is the same rule. A face's `line_height` and `descent` are unrounded as the program states them; a `fallback_fonts` entry's `ascent`, `descent` and `gap` are whole thousandths of an em, rounded.",
   "package": {
     "version": "docx 9.12.0",
     "parts": [

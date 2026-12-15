@@ -75,9 +75,7 @@ pub(crate) fn draw_pages(
         for item in &page.items {
             let Item::Text(text) = item else { continue };
             for character in text.drawn.iter().flat_map(|drawn| &drawn.undrawn) {
-                if Shape::of(*character).is_none() {
-                    unsupported.insert(*character);
-                }
+                unsupported.insert(*character);
             }
         }
     }
@@ -172,9 +170,10 @@ fn build(pages: &mut [Page], pictures_for: usize, faces: &Faces) -> Result<Vec<u
         let missed = images.iter().filter(|key| key.is_none()).count();
         let mut content = String::new();
         let mut drawn = 0_usize;
+        let mut boxed = 0_usize;
         for item in &page.items {
             match item {
-                Item::Text(text) => draw_text(&mut content, &fonts, page, text),
+                Item::Text(text) => boxed += draw_text(&mut content, &fonts, page, text),
                 Item::Rule(rule) => draw_rule(&mut content, page, rule),
                 Item::Path(path) => draw_path(&mut content, page, path),
                 Item::Image(image) => {
@@ -186,6 +185,7 @@ fn build(pages: &mut [Page], pictures_for: usize, faces: &Faces) -> Result<Vec<u
                 }
             }
         }
+        page.boxed = boxed;
         draw::push_content(&mut document, id, content.as_bytes())?;
         page.add_unshown(UnshownKind::Picture, missed);
         // A picture no decoder here could read is not one of the pictures the page drew: the page's
@@ -221,25 +221,29 @@ fn glyphs_by_face(page: &Page) -> BTreeMap<usize, Vec<(u16, Option<String>)>> {
     faces
 }
 
-/// Draw one run of text: the glyphs of every stretch the shaper placed, in the face that drew it.
-///
-/// A character no face could draw is left out — [`draw_pages`] has already named it — unless it
-/// names a shape, which is drawn in the hole the shaper left for it. Neither is drawn as the font's
-/// blank box: a page of the engine's own output shows no placeholder.
-fn draw_text(content: &mut String, fonts: &BTreeMap<usize, Font>, page: &Page, text: &Text) {
+/// Draw one run of text: the glyphs of every stretch the shaper placed, in the face that drew it,
+/// and then what a character no face holds puts on the page — answering how many of the page's
+/// missing-glyph boxes it drew.
+fn draw_text(
+    content: &mut String,
+    fonts: &BTreeMap<usize, Font>,
+    page: &Page,
+    text: &Text,
+) -> usize {
     if !Page::drawable(text) {
-        return;
+        return 0;
     }
     let Some(drawn) = &text.drawn else {
-        return;
+        return 0;
     };
+    let characters: Vec<char> = text.text.chars().collect();
     for segment in &drawn.segments {
         let Some(font) = fonts.get(&segment.face) else {
             continue;
         };
-        draw_segment(content, font, page, text, segment);
+        draw_segment(content, font, page, text, &characters, segment);
     }
-    draw_shapes(content, page, text);
+    draw_page_ink(content, fonts, page, text, &characters)
 }
 
 /// Draw one stretch of a run in the face that shaped it, one `Tm` per glyph whose position differs
@@ -250,7 +254,14 @@ fn draw_text(content: &mut String, fonts: &BTreeMap<usize, Font>, page: &Page, t
 /// its left, because the shaper answers a right-to-left run's glyphs in logical order and places
 /// each one before the last. A glyph the shaper offset — a mark over its base — is one the pen does
 /// not reach, so it is drawn at the face's own anchor rather than at the pen.
-fn draw_segment(content: &mut String, font: &Font, page: &Page, text: &Text, segment: &Segment) {
+fn draw_segment(
+    content: &mut String,
+    font: &Font,
+    page: &Page,
+    text: &Text,
+    characters: &[char],
+    segment: &Segment,
+) {
     let [red, green, blue] = text.colour;
     let colour = format!(
         "{} {} {}",
@@ -284,6 +295,16 @@ fn draw_segment(content: &mut String, font: &Font, page: &Page, text: &Text, seg
     let mut placed: Option<(f64, f64)> = None;
     let mut run: Vec<u16> = Vec::new();
     for glyph in &segment.glyphs {
+        // A character no face holds is drawn by the page where it names a shape, and as nothing
+        // where it is a blank: the page's own ink, not the font's. Every other glyph is the face's
+        // own — its missing glyph, or the engine's box where the face states no missing glyph of its
+        // own — and the font draws it at the missing glyph's advance.
+        if characters
+            .get(glyph.cluster)
+            .is_some_and(|character| page_drawn(glyph.id, *character))
+        {
+            continue;
+        }
         let x = text.x_pt + glyph.x_pt;
         let y = page.height_pt - (text.baseline_pt - glyph.y_pt);
         let advance = f64::from(font.face.advance(glyph.id)) * text.size_pt / units;
@@ -293,12 +314,15 @@ fn draw_segment(content: &mut String, font: &Font, page: &Page, text: &Text, seg
         let continues = continues(right_to_left, expected, x, y);
         if !continues {
             if !run.is_empty() {
-                write_run(content, font, &run, placed, shear);
+                write_run(content, &run, placed, shear);
                 run.clear();
             }
             placed = Some((x, y));
         }
-        run.push(glyph.id);
+        run.push(
+            font.subset
+                .code_for(glyph.id, characters.get(glyph.cluster).copied()),
+        );
         expected = Some(if right_to_left {
             (x - advance, y)
         } else {
@@ -306,9 +330,15 @@ fn draw_segment(content: &mut String, font: &Font, page: &Page, text: &Text, seg
         });
     }
     if !run.is_empty() {
-        write_run(content, font, &run, placed, shear);
+        write_run(content, &run, placed, shear);
     }
     let _ = writeln!(content, "ET Q");
+}
+
+/// Whether the page draws the glyph itself rather than the font: a blank no face maps draws
+/// nothing, and a character that names a shape is the shape that character names.
+fn page_drawn(glyph: u16, character: char) -> bool {
+    crate::font::blank(glyph, character) || (glyph == 0 && Shape::of(character).is_some())
 }
 
 /// Whether the glyph at `x`, `y` continues the run the pen left: a `Tj` advances the pen to the
@@ -323,13 +353,7 @@ fn continues(right_to_left: bool, expected: Option<(f64, f64)>, x: f64, y: f64) 
 
 /// One `Tm` and one `Tj`: the glyphs that continue each other, drawn from where the first of them
 /// stands.
-fn write_run(
-    content: &mut String,
-    font: &Font,
-    glyphs: &[u16],
-    placed: Option<(f64, f64)>,
-    shear: f64,
-) {
+fn write_run(content: &mut String, codes: &[u16], placed: Option<(f64, f64)>, shear: f64) {
     let (x, y) = placed.expect("a run of glyphs stands where its first one was placed");
     let _ = writeln!(
         content,
@@ -337,41 +361,57 @@ fn write_run(
         draw::number(shear),
         draw::number(x),
         draw::number(y),
-        draw::encode_glyphs(&font.subset, glyphs),
+        draw::encode_codes(codes),
     );
 }
 
-/// Draw the characters no face could draw that name a shape: the bullets and marks a document uses
-/// and no available face carries.
+/// Draw the page's own ink for a character no face holds — the shape the character names — and
+/// answer how many of the page's characters the font draws as a missing-glyph box.
 ///
-/// Such a character takes no advance from the shaper, so the page draws it in the hole it left — the
-/// place the glyph after it stands, or the run's own right edge when it is the last character.
-fn draw_shapes(content: &mut String, page: &Page, text: &Text) {
-    let Some(drawn) = &text.drawn else { return };
-    if drawn.undrawn.is_empty() {
-        return;
-    }
-    let mut placed: Vec<(usize, f64)> = drawn
-        .segments
-        .iter()
-        .flat_map(|segment| segment.glyphs.iter())
-        .map(|glyph| (glyph.cluster, text.x_pt + glyph.x_pt))
-        .collect();
-    placed.sort_by_key(|(cluster, _)| *cluster);
-    let right = text.x_pt + drawn.width;
-    for (cluster, character) in text.text.chars().enumerate() {
-        let Some(shape) = Shape::of(character) else {
+/// The box itself is the font's: the missing glyph of the face, or the engine's box that stands in
+/// the subset's glyph 0 where the face states no missing glyph with an outline. Either takes the
+/// missing glyph's advance, so nothing else on the line moves: the character after it stands where
+/// the editor puts it. A blank no face maps draws nothing and is counted for nothing, and a shape
+/// the page draws is not a missing-glyph box.
+fn draw_page_ink(
+    content: &mut String,
+    fonts: &BTreeMap<usize, Font>,
+    page: &Page,
+    text: &Text,
+    characters: &[char],
+) -> usize {
+    let Some(drawn) = &text.drawn else { return 0 };
+    let mut boxes = 0;
+    for segment in &drawn.segments {
+        let Some(font) = fonts.get(&segment.face) else {
             continue;
         };
-        if !drawn.undrawn.contains(&character) {
-            continue;
+        let units = f64::from(font.face.units_per_em());
+        for glyph in &segment.glyphs {
+            if glyph.id != 0 {
+                continue;
+            }
+            let Some(character) = characters.get(glyph.cluster) else {
+                continue;
+            };
+            if crate::font::blank(glyph.id, *character) {
+                continue;
+            }
+            if let Some(shape) = Shape::of(*character) {
+                let advance = f64::from(font.face.advance(glyph.id)) * text.size_pt / units;
+                draw_shape(
+                    content,
+                    page,
+                    text,
+                    text.x_pt + glyph.x_pt + advance / 2.0,
+                    shape,
+                );
+                continue;
+            }
+            boxes += 1;
         }
-        let at = placed
-            .iter()
-            .find(|(at, _)| *at > cluster)
-            .map_or(right, |(_, x)| *x);
-        draw_shape(content, page, text, at, shape);
     }
+    boxes
 }
 
 /// A character no face the set holds has a glyph for and that names a shape a page can draw: the

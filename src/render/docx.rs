@@ -44,10 +44,11 @@
 //! * A document stating more than one section is drawn on the last one — the section the body ends
 //!   with — and the notes say how many sections it stated.
 //! * A run is drawn in the face the document embeds for it, else the face it names for the run's
-//!   slot, else a face the set holds that can draw it, and the notes say which of those happened —
-//!   `src/font/set.rs` states the order, and what each step leaves undrawn. Where that moves a line
-//!   break compared with the outside suite, the comparison names the divergence rather than this arm
-//!   borrowing another face's metrics.
+//!   slot — or its metric-compatible counterpart — else a face of that family's class that can draw
+//!   it, else a face the set holds that can. `src/font/set.rs` states the order, what each step
+//!   leaves undrawn, and which of them the notes name. Where that moves a line break compared with
+//!   the outside suite, the comparison names the divergence rather than this arm borrowing another
+//!   face's metrics.
 //! * A word that does not fit on the line it stands on is broken at the last opportunity the break
 //!   rule finds that fits ([`crate::font::break`]) — so a sentence with no spaces in it is laid out
 //!   rather than left running off the page. A word of a
@@ -138,8 +139,7 @@ pub(crate) fn render(
     let styles = Styles::read(&package);
     // The faces the document embeds outrank everything the caller's set holds. The pages' glyphs and
     // face ids are recorded against this set, so it is the one the drawing half is handed.
-    let faces = faces.with_document(embedded(&package));
-    let faces = &faces;
+    let faces = &faces.with_document(embedded(&package));
     let ideographs = ideographs(&package);
     // The media parts an object's preview names, from the package's own statement before any page is
     // laid out: an object is one loss where the census counts the object's own part, so its preview
@@ -226,6 +226,7 @@ pub(crate) fn render(
             );
         }
     }
+    notes.extend(layout.justified_note());
     // An auxiliary part — a header, a style table, a footnote list — refused for reaching one of its
     // bounds is named rather than passed off as absent, each one the reading half names too.
     unshown.extend(package.refused_lines());
@@ -2383,8 +2384,14 @@ struct Line<'a> {
     /// The tallest equation's reach above the baseline, and below it, in points.
     math_ascent: f64,
     math_descent: f64,
-    /// The largest run's look, whose face the line's height and baseline are measured at.
-    look: Look,
+    /// The paragraph mark's own metrics: the face the mark is drawn in, which no line is shorter
+    /// than.
+    mark: Metrics,
+    /// The line's estimated tallest ascent, deepest descent and gap between lines, in points: what
+    /// the line's own runs would give it, measured before they are shaped.
+    ascent: f64,
+    descent: f64,
+    gap: f64,
     /// The largest run's size, in points.
     size: f64,
     /// Where the last thing placed ends.
@@ -2398,6 +2405,13 @@ struct Line<'a> {
 impl<'a> Line<'a> {
     /// A line that starts at `top` and `start`, measured with the paragraph's mark.
     fn new(top: f64, start: f64, mark: &Look, faces: &'a Faces, direction: Direction) -> Self {
+        let metrics = faces.metrics(
+            &mark.named,
+            "",
+            mark.font.bold,
+            mark.font.italic,
+            mark.font.size(),
+        );
         Self {
             top,
             start,
@@ -2408,7 +2422,10 @@ impl<'a> Line<'a> {
             maths: Vec::new(),
             math_ascent: 0.0,
             math_descent: 0.0,
-            look: mark.clone(),
+            mark: metrics,
+            ascent: metrics.ascent_pt,
+            descent: metrics.descent_pt,
+            gap: metrics.line_gap_pt,
             size: mark.font.size(),
             end: start,
             faces,
@@ -2426,22 +2443,10 @@ impl<'a> Line<'a> {
         look.measure_prefixes(page, self.faces, text, self.direction)
     }
 
-    /// The metrics of the face the line's own text is drawn in, and the family of that face when the
-    /// run named one the set holds and the line stands on another one's height instead.
-    fn metrics(&self) -> (Metrics, Option<String>) {
-        let text: String = self
-            .segments
-            .iter()
-            .map(|(_, text, _, _)| text.as_str())
-            .collect();
-        let (metrics, unnamed) = self.faces.metrics_face(
-            &self.look.named,
-            &text,
-            self.look.font.bold,
-            self.look.font.italic,
-            self.size,
-        );
-        (metrics, unnamed.map(str::to_owned))
+    /// The line's own height, in points: the tallest ascent of the faces drawn on it, the deepest
+    /// descent, and the gap the tallest of them states between lines — the height Word gives a line.
+    fn natural(&self) -> f64 {
+        self.ascent + self.descent + self.gap
     }
 
     /// Whether nothing stands on the line yet.
@@ -2494,52 +2499,27 @@ impl<'a> Line<'a> {
         self.pictures.push((x, drawing));
     }
 
-    /// Note a run's size and face, so the tallest thing on the line states the baseline.
-    ///
-    /// The line's height and descent are the tallest of the faces its runs are drawn with, so a run
-    /// grows the line when it is larger than what the line holds *and* when it is the same size in
-    /// another face that reaches higher above the baseline or lower below it: a same-size run in a
-    /// face with a deeper descent would otherwise stand on a baseline measured for the paragraph's
-    /// own face and run into the line below.
-    #[expect(
-        clippy::float_cmp,
-        reason = "two runs are the same size when the document gives them the same size"
-    )]
+    /// Note a run's size and face, so the line is as tall as the tallest of the faces its runs are
+    /// drawn with: a run reaches the line higher when it is larger, and also when it is the same size
+    /// in another face that reaches higher above the baseline or lower below it, which a baseline
+    /// measured for the paragraph's own face would otherwise run through.
     fn grow(&mut self, look: &Look, text: &str) {
-        let size = look.font.size();
-        let grows = size > self.size
-            || (size == self.size
-                && !same_face(&self.look, look)
-                && self.taller_face(&self.look, look, text));
-        if grows {
-            self.size = size;
-            self.look = look.clone();
+        let metrics = self.faces.metrics(
+            &look.named,
+            text,
+            look.font.bold,
+            look.font.italic,
+            look.font.size(),
+        );
+        if metrics.ascent_pt > self.ascent {
+            self.ascent = metrics.ascent_pt;
+            // The gap is the tallest face's own, at the size it is drawn at: a smaller run's gap is
+            // a smaller face's statement and does not grow the line.
+            self.gap = metrics.line_gap_pt;
         }
+        self.descent = self.descent.max(metrics.descent_pt);
+        self.size = self.size.max(look.font.size());
     }
-
-    /// Whether `candidate` reaches higher or lower at the line's own size than `held` does over
-    /// `text`, the run both are measured with.
-    fn taller_face(&self, held: &Look, candidate: &Look, text: &str) -> bool {
-        let at = |look: &Look| {
-            self.faces.metrics(
-                &look.named,
-                text,
-                look.font.bold,
-                look.font.italic,
-                self.size,
-            )
-        };
-        let (held, candidate) = (at(held), at(candidate));
-        candidate.ascent_pt > held.ascent_pt || candidate.descent_pt > held.descent_pt
-    }
-}
-
-/// Whether two looks name the same face at the same weight and slant, which is what decides whether
-/// one can stand for the other in a line's metrics.
-fn same_face(one: &Look, other: &Look) -> bool {
-    one.named == other.named
-        && one.font.bold == other.font.bold
-        && one.font.italic == other.font.italic
 }
 
 /// The flow that lays a document's blocks out as its pages.
@@ -2748,11 +2728,18 @@ impl<'a> Layout<'a> {
         }
     }
 
+    /// The note a document whose text is justified states, once: a justified paragraph is drawn
+    /// flush left on every page, which is a fact about the whole document.
+    fn justified_note(&self) -> Option<String> {
+        self.pages
+            .iter()
+            .any(|page| page.justified)
+            .then(|| vocabulary().marks.get("render_justified").to_string())
+    }
+
     /// The height of the line being built, so a box that states no anchor starts below it.
     fn line_height(line: &Line<'_>) -> f64 {
-        line.metrics()
-            .0
-            .line_height_pt
+        line.natural()
             .max(line.tallest)
             .max(line.math_ascent + line.math_descent)
     }
@@ -3426,6 +3413,10 @@ impl<'a> Layout<'a> {
     }
 
     /// Draw one line, and move the flow below it.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one line's placement — its height, break, runs, equations and pictures — in one pass"
+    )]
     fn flush(
         &mut self,
         line: &mut Line<'_>,
@@ -3434,46 +3425,16 @@ impl<'a> Layout<'a> {
         left: f64,
         right: f64,
     ) {
-        let (metrics, unnamed) = line.metrics();
-        // The line reaches as far above its baseline as its text or its tallest equation does, and
-        // as far below as the deeper of the two: a tall equation never rises above the line's top, and
-        // a deep descent never sinks the text below its bottom.
-        let (ascent, descent) = super::math::reach(
-            line_height(line, format),
-            (metrics.ascent_pt, metrics.descent_pt),
-            (line.math_ascent, line.math_descent),
-        );
-        let height = ascent + descent;
-        if self.paginates && !self.at_top && self.y + height > self.bottom {
-            self.turn();
-            line.top = self.y;
-        }
-        let shift = match format.alignment {
+        let right_to_left = line.direction == Direction::Rtl;
+        let alignment = match format.alignment {
             Alignment::Left | Alignment::Justified => 0.0,
             Alignment::Right => right - line.end,
             Alignment::Center => (left + right - line.start - line.end) / 2.0,
         };
-        if format.alignment == Alignment::Justified {
-            // Stated once per page: every justified line is drawn the same way, and the sentence says
-            // what the page did, so it is a note rather than a loss.
-            self.page
-                .note(vocabulary().marks.get("render_justified").to_string());
-        }
-        // A line whose height comes from a face the run does not name says so: the page is taller
-        // than the document's own face would make it, and the face that set it is named rather than
-        // left as an unexplained gap. Stated once per page, however many lines stand on it.
-        if let Some(face) = unnamed {
-            self.page.note(vocabulary().marks.format(
-                "render_line_face",
-                &[("face", &crate::support::sentence_value(face.clone()))],
-            ));
-        }
-        let baseline = line.top + ascent;
-        // A right-to-left paragraph reads from the column's right edge: every run's place is
-        // mirrored across the column, and each run's own characters are ordered by the face that
-        // shaped them.
-        let right_to_left = line.direction == Direction::Rtl;
-        self.place_counts(line, baseline, shift, left, right);
+        // The line's runs are shaped before its height and break are decided: the line is as tall
+        // as the faces its runs are actually drawn in, and the break must know that height.
+        let mut runs: Vec<(Text, f64)> = Vec::new();
+        let mut clamped: Vec<String> = Vec::new();
         for (x, text, look, spaced) in std::mem::take(&mut line.segments) {
             let x = if right_to_left {
                 left + right - (x + line.measure(&self.page, &look, &text))
@@ -3484,33 +3445,88 @@ impl<'a> Layout<'a> {
             // on the page, and the size the document states is named rather than drawn off it.
             let size = look.font.size().min(self.page.height_pt);
             if size < look.font.size() {
-                self.page.note(
+                clamped.push(
                     vocabulary()
                         .marks
                         .format("render_size_clamped", &[("pt", &super::mark_value(size))]),
                 );
             }
-            self.page.push_text(
-                self.faces,
-                Text {
-                    text,
-                    x_pt: x + shift,
-                    baseline_pt: baseline - look.rise_pt,
-                    size_pt: size,
-                    bold: look.font.bold,
-                    italic: look.font.italic,
-                    colour: look.colour,
-                    width_pt: None,
-                    spaced,
-                    named: look.named.clone(),
-                    direction: line.direction,
-                    kerning: look.kerns(size),
-                    ligatures: look.ligatures,
-                    drawn: None,
-                    ascent_pt: 0.0,
-                    descent_pt: 0.0,
-                },
-            );
+            let mut item = Text {
+                text,
+                x_pt: x + alignment,
+                baseline_pt: 0.0,
+                size_pt: size,
+                bold: look.font.bold,
+                italic: look.font.italic,
+                colour: look.colour,
+                width_pt: None,
+                spaced,
+                named: look.named.clone(),
+                direction: line.direction,
+                kerning: look.kerns(size),
+                ligatures: look.ligatures,
+                drawn: None,
+                ascent_pt: 0.0,
+                descent_pt: 0.0,
+            };
+            self.page.shape_text(self.faces, &mut item);
+            runs.push((item, look.rise_pt));
+        }
+        // The page counts stand on the line empty and are restated once the document's pages are
+        // settled: the faces their looks draw in are part of the line's height as any run's is.
+        let counts: Vec<(Metrics, Option<String>)> = line
+            .counts
+            .iter()
+            .map(|(_, look, _)| {
+                let size = look.font.size().min(self.page.height_pt);
+                let (metrics, family) = self.faces.metrics_face(
+                    &look.named,
+                    "",
+                    look.font.bold,
+                    look.font.italic,
+                    size,
+                );
+                (metrics, family.map(str::to_owned))
+            })
+            .collect();
+        // The line's height is the union of the faces drawn on it — the paragraph mark's face, the
+        // page counts' faces and every face the runs were drawn in — and the break must know that
+        // height. The face that raised it, when it is one the run that drew it does not name, is the
+        // one the page says the line stands on.
+        let mark_metrics = line.mark;
+        let (ascent, descent, standing) =
+            line_reach(self.faces, &runs, &counts, mark_metrics, line, format);
+        if self.paginates && !self.at_top && self.y + ascent + descent > self.bottom {
+            self.turn();
+            line.top = self.y;
+        }
+        let height = ascent + descent;
+        let baseline = line.top + ascent;
+        // A justified paragraph is drawn flush left, which is a fact about the whole document: its
+        // note is the document's, stated once, rather than on every page that draws a justified
+        // line.
+        if format.alignment == Alignment::Justified {
+            self.page.justified = true;
+        }
+        // A line whose height comes from a face the run does not name says so: the page is taller
+        // than the document's own face would make it, and the face that set it is named rather than
+        // left as an unexplained gap.
+        if let Some(face) = standing.as_deref() {
+            self.page.note(vocabulary().marks.format(
+                "render_line_face",
+                &[("face", &crate::support::sentence_value(face.to_owned()))],
+            ));
+        }
+        for note in clamped {
+            self.page.note(note);
+        }
+        // A right-to-left paragraph reads from the column's right edge: every run's place is
+        // mirrored across the column, and each run's own characters are ordered by the face that
+        // shaped them.
+        self.place_counts(line, baseline, alignment, left, right);
+        for (mut item, rise) in runs {
+            item.baseline_pt = baseline - rise;
+            self.page.push_text(self.faces, item);
         }
         for (x, math) in std::mem::take(&mut line.maths) {
             let x = if right_to_left {
@@ -3518,7 +3534,7 @@ impl<'a> Layout<'a> {
             } else {
                 x
             };
-            math.place(&mut self.page, self.faces, x + shift, baseline, 1.0);
+            math.place(&mut self.page, self.faces, x + alignment, baseline, 1.0);
         }
         for (x, drawing) in std::mem::take(&mut line.pictures) {
             match drawing
@@ -3528,7 +3544,7 @@ impl<'a> Layout<'a> {
             {
                 Some(picture) => {
                     self.page.push(Item::Image(super::page::Image {
-                        x_pt: x + shift,
+                        x_pt: x + alignment,
                         y_pt: line.top,
                         width_pt: drawing.width,
                         height_pt: drawing.height,
@@ -3815,10 +3831,115 @@ const NOTE_GAP: f64 = 5.0;
 /// The thickness of a page's footnote separator rule, in points.
 const NOTE_RULE: f64 = 1.0 / 2.0;
 
-/// How tall a line is: its own font's height under the paragraph's line rule, and never less than the
-/// tallest picture on it.
-fn line_height(line: &Line<'_>, format: &ParagraphFormat) -> f64 {
-    let natural = line.metrics().0.line_height_pt;
+/// The faces one line stands on, as each face drawn on it joins: the tallest ascent, the deepest
+/// descent and the gap the face that set the ascent states between lines. Each component records
+/// the family that set it only when the run that drew that face does not name it; `None` means the
+/// component was set by a named face or by the paragraph mark, so no note is owed for it.
+struct Union {
+    ascent: f64,
+    descent: f64,
+    gap: f64,
+    /// The family that set the ascent, when the run that drew it does not name it.
+    ascent_face: Option<String>,
+    /// The family that set the gap, when the run that drew it does not name it.
+    gap_face: Option<String>,
+    /// The family that set the descent, when the run that drew it does not name it.
+    descent_face: Option<String>,
+}
+
+impl Union {
+    fn new(mark: Metrics) -> Self {
+        Self {
+            ascent: mark.ascent_pt,
+            descent: mark.descent_pt,
+            gap: mark.line_gap_pt,
+            ascent_face: None,
+            gap_face: None,
+            descent_face: None,
+        }
+    }
+
+    /// Whether a face of these metrics makes the line taller than the faces already on it.
+    fn raises(&self, ascent_pt: f64, descent_pt: f64, gap_pt: f64) -> bool {
+        ascent_pt > self.ascent
+            || descent_pt > self.descent
+            || (ascent_pt >= self.ascent && gap_pt > self.gap)
+    }
+
+    /// Join a face to the union; `family` is its family when the run that drew it does not name it.
+    fn raise<'a>(
+        &mut self,
+        ascent_pt: f64,
+        descent_pt: f64,
+        gap_pt: f64,
+        family: impl FnOnce() -> Option<&'a str>,
+    ) {
+        if !self.raises(ascent_pt, descent_pt, gap_pt) {
+            return;
+        }
+        let family = family().map(str::to_owned);
+        if ascent_pt > self.ascent {
+            self.ascent = ascent_pt;
+            self.ascent_face.clone_from(&family);
+            self.gap = gap_pt;
+            self.gap_face.clone_from(&family);
+        } else if ascent_pt >= self.ascent && gap_pt > self.gap {
+            self.gap = gap_pt;
+            self.gap_face.clone_from(&family);
+        }
+        if descent_pt > self.descent {
+            self.descent = descent_pt;
+            self.descent_face = family;
+        }
+    }
+
+    /// The family the line's height stands on when the run that drew it does not name it: the face
+    /// that set the gap, else the one that set the ascent, else the one that set the descent. A
+    /// component's family is `None` when a named face or the mark set it, so the fall-through never
+    /// names a face that does not contribute to the height: an unnamed face that set the ascent is
+    /// still named when a named face ties that ascent and widens the gap.
+    fn standing(&self) -> Option<String> {
+        self.gap_face
+            .clone()
+            .or_else(|| self.ascent_face.clone())
+            .or_else(|| self.descent_face.clone())
+    }
+}
+
+/// The faces a line is drawn in — the mark's, every face its shaped runs draw in and every face a
+/// page count on it stands in — as a union, with the family that raised it when a run does not name
+/// it.
+fn union_faces(
+    faces: &Faces,
+    runs: &[(Text, f64)],
+    counts: &[(Metrics, Option<String>)],
+    mark: Metrics,
+) -> (f64, f64, f64, Option<String>) {
+    let mut union = Union::new(mark);
+    for (item, _) in runs {
+        for segment in item.drawn.iter().flat_map(|drawn| &drawn.segments) {
+            union.raise(
+                segment.ascent_pt,
+                segment.descent_pt,
+                segment.line_gap_pt,
+                || faces.unnamed(&item.named, item.bold, item.italic, segment.face),
+            );
+        }
+    }
+    for (metrics, family) in counts {
+        union.raise(
+            metrics.ascent_pt,
+            metrics.descent_pt,
+            metrics.line_gap_pt,
+            || family.as_deref(),
+        );
+    }
+    (union.ascent, union.descent, union.gap, union.standing())
+}
+
+/// How tall a line is: the height its faces give it under the paragraph's line rule — never less than
+/// the text, the tallest picture or the tallest equation on it.
+fn line_height(natural: f64, line: &Line<'_>, format: &ParagraphFormat) -> f64 {
     let rule = match format.line_spacing {
         Some(LineSpacing::Exact(points)) => points,
         Some(LineSpacing::AtLeast(points)) => natural.max(points),
@@ -3829,25 +3950,38 @@ fn line_height(line: &Line<'_>, format: &ParagraphFormat) -> f64 {
         .max(line.math_ascent + line.math_descent)
 }
 
+/// A line's ascent and descent under the paragraph's spacing rule, from the union of the faces it
+/// stands on, and the family that raised the union when a run does not name it.
+fn line_reach(
+    faces: &Faces,
+    runs: &[(Text, f64)],
+    counts: &[(Metrics, Option<String>)],
+    mark: Metrics,
+    line: &Line<'_>,
+    format: &ParagraphFormat,
+) -> (f64, f64, Option<String>) {
+    let (ascent, descent, gap, standing) = union_faces(faces, runs, counts, mark);
+    let (ascent, descent) = super::math::reach(
+        line_height(ascent + descent + gap, line, format),
+        (ascent, descent),
+        (line.math_ascent, line.math_descent),
+    );
+    (ascent, descent, standing)
+}
+
 /// One thing drawn, moved down the page by `shift`.
-fn moved(item: Item, shift: f64) -> Item {
+fn moved(mut item: Item, shift: f64) -> Item {
+    shifted(&mut item, shift);
+    item
+}
+
+/// Move one placed thing down the page by `drop`.
+fn shifted(item: &mut Item, drop: f64) {
     match item {
-        Item::Text(mut text) => {
-            text.baseline_pt += shift;
-            Item::Text(text)
-        }
-        Item::Rule(mut rule) => {
-            rule.y_pt += shift;
-            Item::Rule(rule)
-        }
-        Item::Path(mut path) => {
-            path.y_pt += shift;
-            Item::Path(path)
-        }
-        Item::Image(mut image) => {
-            image.y_pt += shift;
-            Item::Image(image)
-        }
+        Item::Text(text) => text.baseline_pt += drop,
+        Item::Rule(rule) => rule.y_pt += drop,
+        Item::Path(path) => path.y_pt += drop,
+        Item::Image(image) => image.y_pt += drop,
     }
 }
 
@@ -3882,6 +4016,7 @@ impl Table {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::font::set::Metrics;
     use crate::render::{lines_of, pictures_of};
     use std::fmt::Write as _;
 
@@ -4069,7 +4204,12 @@ mod tests {
         let size = Font::default().size();
         let metrics = Faces::carried().metrics(&Named::default(), "Alpha", false, false, size);
         let top = 72.0;
-        top + metrics.line_height_pt - metrics.descent_pt
+        top + metrics.ascent_pt
+    }
+
+    /// The height a Word line stands on: the face's own height plus the gap it states.
+    fn word_line_height(metrics: Metrics) -> f64 {
+        metrics.ascent_pt + metrics.descent_pt + metrics.line_gap_pt
     }
 
     /// A style table holding the default table style a created document carries, whose cells take
@@ -4081,6 +4221,141 @@ mod tests {
         r#"<w:bottom w:w="0"/><w:right w:w="108"/></w:tblCellMar></w:tblPr>"#,
         r"</w:style></w:styles>",
     );
+
+    #[test]
+    fn a_line_is_as_tall_as_the_tallest_face_drawn_on_it() {
+        // The second run is smaller but drawn in a face that reaches higher and lower: the line
+        // stands on that face's ascent and descent, not on the largest run's.
+        let faces = Faces::of(vec![
+            crate::test_support::font::face("Latin Test", "abc")
+                .metrics(800, -200, 0)
+                .build(),
+            crate::test_support::font::face("Arabic Test", "ابت")
+                .metrics(2000, -600, 0)
+                .build(),
+        ]);
+        let laid = laid_out(
+            &alone(concat!(
+                r#"<w:p><w:pPr><w:rPr><w:rFonts w:ascii="Latin Test" w:hAnsi="Latin Test"/>"#,
+                r#"<w:sz w:val="40"/></w:rPr></w:pPr>"#,
+                r#"<w:r><w:rPr><w:rFonts w:ascii="Latin Test" w:hAnsi="Latin Test"/>"#,
+                r#"<w:sz w:val="40"/></w:rPr><w:t>abc</w:t></w:r>"#,
+                r#"<w:r><w:rPr><w:rFonts w:cs="Arabic Test"/><w:sz w:val="20"/></w:rPr>"#,
+                r#"<w:t>ابت</w:t></w:r></w:p>"#,
+                r#"<w:p><w:pPr><w:rPr><w:rFonts w:ascii="Latin Test" w:hAnsi="Latin Test"/>"#,
+                r#"<w:sz w:val="40"/></w:rPr></w:pPr>"#,
+                r#"<w:r><w:rPr><w:rFonts w:ascii="Latin Test" w:hAnsi="Latin Test"/>"#,
+                r#"<w:sz w:val="40"/></w:rPr><w:t>abc</w:t></w:r></w:p>"#,
+            )),
+            &faces,
+        )
+        .expect("it renders");
+        let lines = lines_of(&laid.pages[0].items);
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        // At twenty points the Latin face's ascent is sixteen and its descent four; at ten the
+        // Arabic face's are twenty and six. The line takes the taller of each, so its baseline stands
+        // twenty points below the margin and the line below starts twenty-six lower, at 114. Each run
+        // is drawn in the face it names, so the page says nothing about the line.
+        assert_eq!(lines[0].y_pt, 92.0);
+        assert_eq!(lines[1].y_pt, 114.0);
+        assert!(laid.pages[0].notes.is_empty(), "{:?}", laid.pages[0].notes);
+    }
+
+    #[test]
+    fn a_run_holding_two_scripts_stands_on_the_taller_of_their_faces() {
+        // One run, Latin and Han: the text is drawn in two faces, and the line is as tall as the
+        // taller of them rather than as the face of its first character.
+        let faces = Faces::of(vec![
+            crate::test_support::font::face("Latin Test", "abc")
+                .metrics(800, -200, 0)
+                .build(),
+            crate::test_support::font::face("Han Test", "中")
+                .metrics(2000, -600, 0)
+                .build(),
+        ]);
+        let laid = laid_out(
+            &alone(concat!(
+                r#"<w:p><w:pPr><w:rPr><w:rFonts w:ascii="Latin Test" w:hAnsi="Latin Test"/>"#,
+                r#"<w:sz w:val="20"/></w:rPr></w:pPr>"#,
+                r#"<w:r><w:rPr><w:rFonts w:ascii="Latin Test" w:hAnsi="Latin Test" "#,
+                r#"w:eastAsia="Han Test"/><w:sz w:val="20"/></w:rPr><w:t>abc中</w:t></w:r></w:p>"#,
+            )),
+            &faces,
+        )
+        .expect("it renders");
+        let lines = lines_of(&laid.pages[0].items);
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        // At ten points the Latin face reaches eight points above the baseline and the Han face
+        // twenty, so the line's baseline stands twenty below the top margin.
+        assert_eq!(lines[0].y_pt, 92.0);
+    }
+
+    #[test]
+    fn a_line_that_moves_off_a_full_page_is_measured_in_the_faces_it_draws_in() {
+        // A page that holds its item bound shapes its lines all the same: the paragraph mark alone
+        // would fit below the break, and the faces the run is drawn in take the line onto the next
+        // page, where it is drawn at their height.
+        let faces = Faces::of(vec![
+            crate::test_support::font::face("Mark Face", "x")
+                .metrics(800, -200, 0)
+                .build(),
+            crate::test_support::font::face("Run Face", "x")
+                .metrics(2000, -600, 0)
+                .build(),
+        ]);
+        let styles = Styles::default();
+        let parts: Vec<(String, Vec<u8>)> = Vec::new();
+        let package = Package::new(&parts);
+        let section = Section::of(None);
+        let mut layout = Layout::new(&styles, &package, section, &faces, false);
+        layout.open();
+        for _ in 0..vocabulary().render.items_max_per_page {
+            layout.page.push(Item::Rule(Rule {
+                x_pt: 0.0,
+                y_pt: 0.0,
+                width_pt: 1.0,
+                height_pt: 1.0,
+                colour: [0.0, 0.0, 0.0],
+            }));
+        }
+        layout.at_top = false;
+        layout.y = layout.bottom - 10.0;
+        let mark = Look {
+            font: Font {
+                size: Some(10.0),
+                ..Font::default()
+            },
+            named: Named {
+                latin: Some("Mark Face".to_owned()),
+                ..Named::default()
+            },
+            ..Look::default()
+        };
+        let run = Look {
+            named: Named {
+                latin: Some("Run Face".to_owned()),
+                ..Named::default()
+            },
+            ..mark.clone()
+        };
+        let left = section.page.left;
+        let right = section.page.width - section.page.right;
+        let mut line = Line::new(layout.y, left, &mark, &faces, Direction::Ltr);
+        line.segments.push((left, "x".to_owned(), run, false));
+        layout.flush(&mut line, &ParagraphFormat::default(), &mark, left, right);
+        assert_eq!(layout.pages.len(), 1, "the page that was full is closed");
+        let Some(Item::Text(text)) = layout.page.items.first() else {
+            panic!("the line is drawn on the fresh page");
+        };
+        // At ten points the run's face reaches twenty points above the baseline and the mark's face
+        // eight: the line stands on the face the run is drawn in, from the top of the new page.
+        assert_eq!(text.baseline_pt, section.page.top + 20.0);
+        assert!(
+            layout.page.notes.is_empty(),
+            "the run is drawn in the face it names: {:?}",
+            layout.page.notes
+        );
+    }
 
     #[test]
     fn a_display_equation_leaves_no_empty_line_after_it() {
@@ -4103,9 +4378,8 @@ mod tests {
             .iter()
             .find(|line| line.text.trim() == "after")
             .expect("the word");
-        let line_height = Faces::carried()
-            .metrics(&Named::default(), "after", false, false, 10.0)
-            .line_height_pt;
+        let metrics = Faces::carried().metrics(&Named::default(), "after", false, false, 10.0);
+        let line_height = word_line_height(metrics);
         let gap = after.y_pt - equation.y_pt;
         assert!(
             gap >= 0.9 * line_height && gap < 1.5 * line_height,
@@ -4136,9 +4410,8 @@ mod tests {
             .iter()
             .find(|line| line.text.trim() == "a")
             .expect("the equation");
-        let line_height = Faces::carried()
-            .metrics(&Named::default(), "before", false, false, 10.0)
-            .line_height_pt;
+        let metrics = Faces::carried().metrics(&Named::default(), "before", false, false, 10.0);
+        let line_height = word_line_height(metrics);
         let gap = crate::render::math::DISPLAY_GAP * 10.0;
         let below = equation.y_pt - text.y_pt;
         assert!(
@@ -4402,7 +4675,7 @@ mod tests {
             10.0,
         );
         let top = 72.0;
-        let baseline = top + arabic.line_height_pt - arabic.descent_pt;
+        let baseline = top + arabic.ascent_pt;
         assert!(
             (lines[0].y_pt - baseline).abs() < 0.01,
             "the line's baseline is the taller face's: {} is not {baseline}",
@@ -4447,7 +4720,7 @@ mod tests {
             14.0,
         );
         assert!(
-            arabic.line_height_pt > mark.line_height_pt,
+            arabic.text_height_pt > mark.text_height_pt,
             "the face the line stands on is the taller one: {arabic:?} against {mark:?}"
         );
         assert_eq!(
@@ -4456,7 +4729,7 @@ mod tests {
         );
         let lines = lines_of(&laid.pages[0].items);
         assert_eq!(lines.len(), 1, "{lines:?}");
-        let baseline = 72.0 + arabic.line_height_pt - arabic.descent_pt;
+        let baseline = 72.0 + arabic.text_height_pt - arabic.descent_pt;
         assert!(
             (lines[0].y_pt - baseline).abs() < 0.01,
             "the line's baseline is the face it stands on: {} is not {baseline}",
@@ -4478,6 +4751,170 @@ mod tests {
         ]);
         let laid = laid_out(&own, Faces::carried()).expect("it renders");
         assert!(laid.pages[0].notes.is_empty(), "{:?}", laid.pages[0].notes);
+    }
+
+    #[test]
+    fn a_line_set_by_a_deeper_descent_or_a_wider_gap_says_which_face_it_stands_on() {
+        // The run names the face it asks for, which cannot draw its character, and the face that
+        // draws it reaches no higher — the same ascent — but lower below the baseline or wider
+        // between lines. The line stands on that face and the page says so.
+        let faces = Faces::of(vec![
+            crate::test_support::font::face("Named Test", "a")
+                .metrics(800, -200, 0)
+                .build(),
+            crate::test_support::font::face("Deep Test", "b")
+                .metrics(800, -400, 0)
+                .build(),
+            crate::test_support::font::face("Gap Test", "c")
+                .metrics(800, -200, 200)
+                .build(),
+        ]);
+        for (character, height) in [("b", "Deep Test"), ("c", "Gap Test")] {
+            let blocks = format!(
+                concat!(
+                    r#"<w:p><w:pPr><w:rPr><w:rFonts w:ascii="Named Test" w:hAnsi="Named Test"/>"#,
+                    r#"<w:sz w:val="20"/></w:rPr></w:pPr>"#,
+                    r#"<w:r><w:rPr><w:rFonts w:ascii="Named Test" w:hAnsi="Named Test"/>"#,
+                    r#"<w:sz w:val="20"/></w:rPr><w:t>{character}</w:t></w:r></w:p>"#,
+                ),
+                character = character
+            );
+            let laid = laid_out(&alone(&blocks), &faces).expect("it renders");
+            assert_eq!(
+                laid.pages[0].notes,
+                [format!(
+                    "a line stands on {height}'s height, which the run does not name"
+                )],
+                "the face that raised the line is named: {:?}",
+                laid.pages[0].notes
+            );
+        }
+    }
+
+    #[test]
+    fn a_line_whose_tallest_face_is_named_does_not_name_the_face_it_superseded() {
+        // The line first draws in a face its run does not name, then a later run draws it in a face
+        // it names whose ascent and descent both exceed it: the unnamed face no longer contributes
+        // to the line's height, so the page does not say the line stands on it.
+        let faces = Faces::of(vec![
+            crate::test_support::font::face("Named Test", "a")
+                .metrics(800, -200, 0)
+                .build(),
+            crate::test_support::font::face("Fallback Face", "b")
+                .metrics(1000, -300, 0)
+                .build(),
+            crate::test_support::font::face("Tall Face", "c")
+                .metrics(1500, -600, 0)
+                .build(),
+        ]);
+        let blocks = concat!(
+            r#"<w:p><w:pPr><w:rPr><w:rFonts w:ascii="Named Test" w:hAnsi="Named Test"/>"#,
+            r#"<w:sz w:val="20"/></w:rPr></w:pPr>"#,
+            r#"<w:r><w:rPr><w:rFonts w:ascii="Named Test" w:hAnsi="Named Test"/>"#,
+            r#"<w:sz w:val="20"/></w:rPr><w:t>b</w:t></w:r>"#,
+            r#"<w:r><w:rPr><w:rFonts w:ascii="Tall Face" w:hAnsi="Tall Face"/>"#,
+            r#"<w:sz w:val="20"/></w:rPr><w:t>c</w:t></w:r></w:p>"#,
+        );
+        let laid = laid_out(&alone(blocks), &faces).expect("it renders");
+        assert!(
+            laid.pages[0].notes.is_empty(),
+            "no face the run does not name sets the line's height: {:?}",
+            laid.pages[0].notes
+        );
+        let lines = lines_of(&laid.pages[0].items);
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(
+            (lines[0].y_pt - (72.0 + 15.0)).abs() < 0.01,
+            "the line stands on Tall Face's ascent: {:?}",
+            lines[0]
+        );
+    }
+
+    #[test]
+    fn a_tied_ascent_whose_wider_gap_raises_the_line_names_the_wider_face() {
+        // Two faces the runs do not name reach the same ascent; the second states the wider gap and
+        // is what raised the line, so the page names it rather than the face that set the ascent.
+        let faces = Faces::of(vec![
+            crate::test_support::font::face("Named Test", "a")
+                .metrics(800, -200, 0)
+                .build(),
+            crate::test_support::font::face("First Face", "b")
+                .metrics(1000, -200, 0)
+                .build(),
+            crate::test_support::font::face("Wide Face", "c")
+                .metrics(1000, -200, 200)
+                .build(),
+        ]);
+        let blocks = concat!(
+            r#"<w:p><w:pPr><w:rPr><w:rFonts w:ascii="Named Test" w:hAnsi="Named Test"/>"#,
+            r#"<w:sz w:val="20"/></w:rPr></w:pPr>"#,
+            r#"<w:r><w:rPr><w:rFonts w:ascii="Named Test" w:hAnsi="Named Test"/>"#,
+            r#"<w:sz w:val="20"/></w:rPr><w:t>b</w:t></w:r>"#,
+            r#"<w:r><w:rPr><w:rFonts w:ascii="Named Test" w:hAnsi="Named Test"/>"#,
+            r#"<w:sz w:val="20"/></w:rPr><w:t>c</w:t></w:r></w:p>"#,
+        );
+        let laid = laid_out(&alone(blocks), &faces).expect("it renders");
+        assert_eq!(
+            laid.pages[0].notes,
+            ["a line stands on Wide Face's height, which the run does not name"],
+            "the face whose gap raised the line is named: {:?}",
+            laid.pages[0].notes
+        );
+    }
+
+    #[test]
+    fn a_named_face_widening_the_gap_leaves_the_unnamed_ascent_face_named() {
+        // An unnamed fallback sets the line's ascent, then a named face ties that ascent and widens
+        // the gap: the line's ascent is still the unnamed face's, so the page names it.
+        let faces = Faces::of(vec![
+            crate::test_support::font::face("Named Test", "a")
+                .metrics(800, -200, 0)
+                .build(),
+            crate::test_support::font::face("Fallback Face", "b")
+                .metrics(1000, -200, 0)
+                .build(),
+            crate::test_support::font::face("Wide Named", "c")
+                .metrics(1000, -200, 200)
+                .build(),
+        ]);
+        let blocks = concat!(
+            r#"<w:p><w:pPr><w:rPr><w:rFonts w:ascii="Named Test" w:hAnsi="Named Test"/>"#,
+            r#"<w:sz w:val="20"/></w:rPr></w:pPr>"#,
+            r#"<w:r><w:rPr><w:rFonts w:ascii="Named Test" w:hAnsi="Named Test"/>"#,
+            r#"<w:sz w:val="20"/></w:rPr><w:t>b</w:t></w:r>"#,
+            r#"<w:r><w:rPr><w:rFonts w:ascii="Wide Named" w:hAnsi="Wide Named"/>"#,
+            r#"<w:sz w:val="20"/></w:rPr><w:t>c</w:t></w:r></w:p>"#,
+        );
+        let laid = laid_out(&alone(blocks), &faces).expect("it renders");
+        assert_eq!(
+            laid.pages[0].notes,
+            ["a line stands on Fallback Face's height, which the run does not name"],
+            "the unnamed face setting the ascent is still named: {:?}",
+            laid.pages[0].notes
+        );
+    }
+
+    #[test]
+    fn a_line_holding_a_page_count_is_as_tall_as_the_counts_face() {
+        // A `NUMPAGES` field stands on its line empty and is restated once the pages are settled:
+        // the line's height counts the face the count draws in as any run's is counted.
+        let blocks = concat!(
+            r#"<w:p><w:r><w:t xml:space="preserve">Page </w:t></w:r>"#,
+            r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
+            r"<w:r><w:instrText>NUMPAGES</w:instrText></w:r>",
+            r#"<w:r><w:rPr><w:sz w:val="48"/></w:rPr><w:fldChar w:fldCharType="separate"/></w:r>"#,
+            r#"<w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>"#,
+        );
+        let laid = laid_out(&alone(blocks), Faces::carried()).expect("it renders");
+        let lines = lines_of(&laid.pages[0].items);
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        let counted = Faces::carried().metrics(&Named::default(), "", false, false, 24.0);
+        let baseline = 72.0 + counted.ascent_pt;
+        assert!(
+            (lines[0].y_pt - baseline).abs() < 0.01,
+            "the line's baseline is the count's face's: {} is not {baseline}",
+            lines[0].y_pt
+        );
     }
 
     #[test]

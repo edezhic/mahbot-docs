@@ -167,10 +167,12 @@ pub(crate) struct Page {
     /// Lines the renderer states directly rather than through a kind: a column wider than the
     /// printable area, a run past the page's edge, a truncation.
     pub(crate) stated: Vec<String>,
-    /// Lines that state what the page *did* draw where the document stated it differently — a run
-    /// drawn at a smaller size, a margin the page supplied, an anchor resolved to the text's own
-    /// place. A note belongs to the document, and its answer holds one list of them; a flow over a box
-    /// builds a page of its own, so the page carries the note until the finishing pass folds it in.
+    /// Lines that state what this page *did* draw where the document stated it differently — a run
+    /// drawn at a smaller size, an anchor resolved to the text's own place. They are this page's
+    /// notes, answered with it; a flow over a box builds a page of its own, so the box's notes join
+    /// the page the box is carried onto. What a run found about the face it was drawn in is stated
+    /// from [`Page::events`], and a fact about the whole document — a justified paragraph drawn
+    /// flush left — is counted here and stated once in the document's notes.
     pub(crate) notes: Vec<String>,
     /// The things past the page's item bound, counted so the report can name them.
     pub(crate) dropped: usize,
@@ -183,6 +185,16 @@ pub(crate) struct Page {
     /// not name the same loss twice. Counted only for a run that really reaches past the page's side,
     /// by [`Page::past_side`], so the count is exactly what the finishing pass would otherwise name.
     named_outside: usize,
+    /// The characters the page drew as a missing-glyph box of its own — the face's missing glyph or
+    /// the engine's box, drawn for a character no face the set held draws. A shape the character
+    /// names is ink of the page's and not a box, and a blank no face maps draws nothing; both are
+    /// counted for nothing. Counted where the page's ink is laid, so a run the page does not draw and
+    /// a face it could not embed add nothing.
+    pub(crate) boxed: usize,
+    /// Whether a paragraph drawn on this page is justified and drawn flush left: a fact about the
+    /// document rather than about the page, so the page only counts it and the document's notes
+    /// state it once.
+    pub(crate) justified: bool,
     /// The ids of the faces this page's runs drew text in, in first-use order, deduplicated — every
     /// one of them, including those past the bound.
     face_ids: Vec<usize>,
@@ -193,7 +205,9 @@ pub(crate) struct Page {
     /// The families the answer names, in first-use order, once each: a page drawing regular and bold
     /// members of one family drew one family, and the answer says so.
     pub(crate) faces: Vec<String>,
-    /// What the runs on this page said about the faces they were drawn in, deduplicated.
+    /// What the runs on this page said about the faces they were drawn in, deduplicated: the facts
+    /// true of the whole document are stated once in its notes, and the ones about this page's own
+    /// text in the page's.
     pub(crate) events: Vec<Event>,
     /// The items each equation placed, with the baseline it stands on: a page count that widens its
     /// line moves everything the equation drew with the text beside it.
@@ -471,6 +485,8 @@ impl Page {
             dropped: 0,
             defaulted: 0,
             named_outside: 0,
+            boxed: 0,
+            justified: false,
             face_ids: Vec::new(),
             drawn: 0,
             faces: Vec::new(),
@@ -502,7 +518,7 @@ impl Page {
     }
 
     /// Whether the page holds as many things as it may.
-    fn full(&self) -> bool {
+    pub(crate) fn full(&self) -> bool {
         self.items.len() >= vocabulary().render.items_max_per_page
     }
 
@@ -573,13 +589,21 @@ impl Page {
         })
     }
 
+    /// Shape one run on this page, spending the page's face-choice bound, without placing it: what a
+    /// line needs before its height and the break it takes are decided.
+    pub(crate) fn shape_text(&self, faces: &Faces, text: &mut Text) {
+        if text.width_pt.is_none() {
+            Self::spending(&self.face_choice, |work| shape(faces, text, work));
+        }
+    }
+
     /// Draw one run of text, or count it as not drawn when the page already holds its bound.
     ///
     /// The run is shaped here, once, in the faces the set chooses for it: [`Faces::draw`] answers the
     /// glyphs it is drawn as, and from that answer the page takes the run's width, the tallest face's
     /// ascent and descent, and the faces it drew in. A run that already carries a width carries that
-    /// answer too — it does when it is moved from the box a header, a footer or a footnote was laid
-    /// out in — so it is never shaped twice.
+    /// answer too — shaped before a line's height was decided, or in the box a header, a footer or a
+    /// footnote was laid out in — so it is never shaped twice.
     ///
     /// A run the page's item bound drops drew nothing, so it is neither shaped nor named: shaping is
     /// what the bound exists to bound, and a face named for a run the page does not hold is a face the
@@ -589,9 +613,7 @@ impl Page {
             self.dropped += 1;
             return;
         }
-        if text.width_pt.is_none() {
-            Self::spending(&self.face_choice, |work| shape(faces, &mut text, work));
-        }
+        self.shape_text(faces, &mut text);
         let (used, events) = noted(text.drawn.as_ref(), &self.events);
         self.items.push(Item::Text(text));
         self.note_drawn(faces, used, events);
@@ -807,6 +829,7 @@ impl Page {
         self.dropped += other.dropped;
         self.defaulted += other.defaulted;
         self.named_outside += other.named_outside;
+        self.justified |= other.justified;
     }
 }
 

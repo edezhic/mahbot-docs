@@ -12,9 +12,10 @@
 //! charstring, and any other outline draws the same small square, because a `glyf` record is not a
 //! charstring and nothing here pretends to translate one.
 //!
-//! [`obfuscate_word`] and [`obfuscate_fntdata`] wrap a built font the way Word and PowerPoint do,
-//! deriving the key from a GUID here rather than calling the parser's own derivation: a round trip
-//! that reused the deobfuscator's key would prove nothing.
+//! [`obfuscate_word`] and [`obfuscate_fntdata`] wrap a built font as a Word and a presentation
+//! package state it, and [`eot`] wraps one in the container a deck embeds. The key is derived here
+//! rather than by the parser's own function, so a round trip tests the reader's derivation; the
+//! standard's worked example is what pins the derivation itself.
 
 use std::collections::BTreeMap;
 
@@ -965,8 +966,8 @@ pub fn obfuscate_word(font: &[u8], guid: &[u8; 16]) -> Vec<u8> {
     bytes
 }
 
-/// The bytes of `font` as a presentation stores it: the whole program XORed with the key `guid`
-/// makes, rather than its first 32 bytes.
+/// The bytes of `font` as a presentation stores it: the whole of it XORed with the key `guid` makes,
+/// rather than its first 32 bytes.
 #[must_use]
 pub fn obfuscate_fntdata(font: &[u8], guid: &[u8; 16]) -> Vec<u8> {
     let mut bytes = font.to_vec();
@@ -977,11 +978,53 @@ pub fn obfuscate_fntdata(font: &[u8], guid: &[u8; 16]) -> Vec<u8> {
     bytes
 }
 
-/// The XOR key a GUID makes: its sixteen bytes reversed, each byte's nibbles swapped.
+/// The bytes of `program` inside an EOT container, the way a presentation embeds a face: the version
+/// 1 header the format states — its fixed fields, then the family, style, version and full names,
+/// each a little-endian size and UTF-16 bytes with a padding word after it, and the program after the
+/// last. The container is not scrambled: pair it with [`obfuscate_fntdata`] for a deck's member.
+#[must_use]
+pub fn eot(program: &[u8], family: &str) -> Vec<u8> {
+    let mut container = vec![0_u8; EOT_HEADER];
+    container[4..8].copy_from_slice(&u32::try_from(program.len()).unwrap_or(0).to_le_bytes());
+    container[8..12].copy_from_slice(&EOT_VERSION.to_le_bytes());
+    container[28..32].copy_from_slice(&400_u32.to_le_bytes());
+    container[34..36].copy_from_slice(&EOT_MAGIC.to_le_bytes());
+    let mut names = [family, "Regular", "Version 1.000", family]
+        .into_iter()
+        .peekable();
+    while let Some(name) = names.next() {
+        let bytes = utf16_le(name);
+        container.extend_from_slice(&u16::try_from(bytes.len()).unwrap_or(0).to_le_bytes());
+        container.extend_from_slice(&bytes);
+        if names.peek().is_some() {
+            container.extend_from_slice(&0_u16.to_le_bytes());
+        }
+    }
+    container.extend_from_slice(program);
+    let size = u32::try_from(container.len()).unwrap_or(0);
+    container[0..4].copy_from_slice(&size.to_le_bytes());
+    container
+}
+
+/// The bytes an EOT header's fixed fields take, before its first name.
+const EOT_HEADER: usize = 82;
+/// The magic number every EOT header states: `LP`, little-endian.
+const EOT_MAGIC: u16 = 0x504C;
+/// The version whose header the container [`eot`] builds states: the first, which ends at the last
+/// name.
+const EOT_VERSION: u32 = 0x0001_0000;
+
+/// `text` as the UTF-16LE bytes an EOT header states a name in.
+fn utf16_le(text: &str) -> Vec<u8> {
+    text.encode_utf16().flat_map(u16::to_le_bytes).collect()
+}
+
+/// The XOR key a GUID makes: its sixteen bytes in reverse order, which is all the derivation
+/// ECMA-376 Part 1 §17.8.1 states.
 fn key(guid: &[u8; 16]) -> [u8; 16] {
     let mut key = [0_u8; 16];
     for (index, byte) in guid.iter().rev().enumerate() {
-        key[index] = byte.rotate_right(4);
+        key[index] = *byte;
     }
     key
 }

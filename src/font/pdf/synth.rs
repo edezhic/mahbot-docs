@@ -17,7 +17,7 @@
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap};
 
-use super::super::Face;
+use super::super::{Face, Glyph};
 use crate::font::sfnt;
 
 /// Why a program cannot be built for a face's glyphs.
@@ -34,12 +34,14 @@ pub(super) enum Program {
 /// glyphs it states.
 ///
 /// `owned` is, for each index this pass draws a statement at, the glyph of the pass's face that
-/// draws it. `reach` is one past the highest index any code of the page falls back to — silent codes
-/// included, whose index the survey still reads — which is where a composite's components start: every
-/// code's index is below it, so no code can reach a component, and an index below it that this pass
-/// owns nothing at states no glyph and draws nothing. [`Program::BeyondBound`] when the program would
-/// state more glyphs than `glyphs` allows, and [`Program::Unstatable`] when the face's own tables do
-/// not fit the fields the program states them in.
+/// draws it; the missing glyph — zero — is the face's own box where it states one, and the engine's
+/// box where the face states no missing glyph of its own, at the advance the face gives it. `reach`
+/// is one past the highest index any code of the page falls back to — silent codes included, whose
+/// index the survey still reads — which is where a composite's components start: every code's index
+/// is below it, so no code can reach a component, and an index below it that this pass owns nothing
+/// at states no glyph and draws nothing. [`Program::BeyondBound`] when the program would state more
+/// glyphs than `glyphs` allows, and [`Program::Unstatable`] when the face's own tables do not fit the
+/// fields the program states them in.
 pub(super) fn program(
     face: &Face,
     owned: &BTreeMap<u16, u16>,
@@ -54,12 +56,17 @@ pub(super) fn program(
     if reach > glyphs {
         return Err(Program::BeyondBound);
     }
-    let mut order: Vec<u16> = vec![Face::NO_GLYPH; reach];
+    let mut order: Vec<Glyph> = vec![Glyph::Face(Face::NO_GLYPH); reach];
     // Where the program states each of the face's own glyphs, so that a composite's components are
     // named by the index they are carried at.
     let mut cids: HashMap<u16, u16> = HashMap::new();
     for (&at, &glyph) in owned {
-        order[usize::from(at)] = glyph;
+        order[usize::from(at)] = match glyph {
+            // A character no face drew is the box the engine draws where the face states no box of
+            // its own, at the advance the face gives its missing glyph.
+            0 if !face.has_outline(0) => Glyph::Box(face.advance(0)),
+            _ => Glyph::Face(glyph),
+        };
         if glyph != Face::NO_GLYPH {
             cids.entry(glyph).or_insert(at);
         }
@@ -69,8 +76,10 @@ pub(super) fn program(
     // may be composite itself.
     let mut next = 0;
     while next < order.len() {
-        let glyph = order[next];
-        if glyph != Face::NO_GLYPH && face.is_composite(glyph) {
+        if let Glyph::Face(glyph) = order[next]
+            && glyph != Face::NO_GLYPH
+            && face.is_composite(glyph)
+        {
             for component in face.components(glyph) {
                 if let Entry::Vacant(entry) = cids.entry(component.glyph) {
                     // A component is a glyph the program states as well, and the page's bound counts
@@ -79,7 +88,7 @@ pub(super) fn program(
                         return Err(Program::BeyondBound);
                     }
                     let cid = u16::try_from(order.len()).map_err(|_| Program::Unstatable)?;
-                    order.push(component.glyph);
+                    order.push(Glyph::Face(component.glyph));
                     entry.insert(cid);
                 }
             }
@@ -95,7 +104,8 @@ pub(super) fn program(
             face,
             &order,
             count,
-            cff.subset_nameless(&order).ok_or(Program::Unstatable)?,
+            cff.subset_nameless(&order, face.units_per_em())
+                .ok_or(Program::Unstatable)?,
         )
         .ok_or(Program::Unstatable)?,
         None => sfnt::truetype(face, &order, count, &cids, false).ok_or(Program::Unstatable)?,
@@ -162,6 +172,47 @@ mod tests {
                     0,
                     "the index at {index} draws nothing"
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn the_missing_glyph_is_the_faces_own_or_the_engines_box_where_it_states_none() {
+        // A face whose missing glyph carries an outline draws it at the index; a face that states no
+        // missing glyph with an outline is given the engine's box in its place, at the advance the
+        // face gives its missing glyph — for a `glyf` face and a CFF one alike.
+        for cff in [false, true] {
+            for (outline, engine) in [(&SQUARE_OUTLINE[..], false), (&[][..], true)] {
+                let builder = Builder::new("Synth")
+                    .glyph(0, 600, outline)
+                    .glyph(2, 500, &SQUARE_OUTLINE)
+                    .map('A', 2);
+                let bytes = if cff {
+                    builder.build_cff()
+                } else {
+                    builder.build()
+                };
+                let face = Face::parse(bytes.into(), 0).expect("the fixture parses");
+                let owned = BTreeMap::from([(1, 0)]);
+                let (program, _) = program(&face, &owned, 2, ROOM).expect("the face carries it");
+                let built = Face::parse(program.into(), 0).expect("the program is a font");
+                assert!(!built.glyph_data(1).is_empty(), "the index draws a box");
+                assert_eq!(
+                    built.glyph_data(1) == face.glyph_data(0),
+                    !engine,
+                    "the outline is the face's own where it states one, and the engine's where not"
+                );
+                assert_eq!(built.advance(1), 600, "at the missing glyph's advance");
+                if engine && !cff {
+                    let [outer, _] =
+                        crate::font::box_ring(face.units_per_em(), 600).expect("a box fits");
+                    let expected = outer.map(|value| i16::try_from(value).expect("a coordinate"));
+                    assert_eq!(
+                        built.glyph_box(1),
+                        Some(expected),
+                        "the `glyf` record's bounds are the box's own"
+                    );
+                }
             }
         }
     }

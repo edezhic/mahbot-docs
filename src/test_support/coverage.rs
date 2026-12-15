@@ -1370,6 +1370,21 @@ pub const WITNESSES: &[Witness] = &[
         document: "rich.xlsx",
         witness: "Sheet \"Secret\" (very hidden):",
     },
+    Witness {
+        mark: "render_face_boxes",
+        document: "undrawn.pdf",
+        witness: "the page draws a missing-glyph box for 1 character no face draws",
+    },
+    Witness {
+        mark: "render_picture_undrawn",
+        document: "undrawn.pdf",
+        witness: "1 character no face holds where the document states them",
+    },
+    Witness {
+        mark: "render_face_substituted",
+        document: "undrawn.pdf",
+        witness: "the document names FixtureShared; its pages are drawn in Liberation Sans instead",
+    },
 ];
 
 /// The reading marks a synthesized document cannot carry.
@@ -1460,8 +1475,15 @@ pub const UNPRODUCIBLE: &[Unproducible] = &[
         marks: &["render_picture_notes_more"],
     },
     Unproducible {
-        reason: "a rasterised page would have to draw nothing for a character no face holds; the carried set draws every character of every generated document, and `tests/reading.rs`'s `a_page_pictures_undrawn_characters_are_counted_in_the_reading` builds a page whose character no face maps",
-        marks: &["render_picture_undrawn"],
+        reason: "the reading prints them for a PDF it rasterises, and the one recorded reading whose page is rasterised (`undrawn.pdf`) answers a composite font that was substituted; no corpus reading rasterises a page naming a face the set has no answer for, a program it cannot read, a map that cannot draw it or more faces than a report line names. `tests/reading.rs`'s `a_page_picture_names_the_face_a_simple_font_asked_for` builds a simple font the set holds nothing for and asserts the reading carries the renderer's own sentence; the rendering ledger's entries for these marks state their other shapes",
+        marks: &[
+            "render_face_absent",
+            "render_face_damaged",
+            "render_face_unmappable",
+            "render_face_standard",
+            "render_face_unreachable",
+            "render_faces_more",
+        ],
     },
     Unproducible {
         reason: "a cell's evaluation would have to pass `engine.formula_work_max`; no builder states a formula with enough large ranges to reach the bound, and one would spend the gate's time for a single reason",
@@ -3194,14 +3216,9 @@ pub const RENDER_WITNESSES: &[Witness] = &[
         witness: "the legacy binary format is read but not rendered",
     },
     Witness {
-        mark: "render_face_absent",
-        document: "basic.docx",
-        witness: "the document names Calibri, which the faces available to this page do not have",
-    },
-    Witness {
         mark: "render_face_substituted",
         document: "zero-em.docx",
-        witness: "the document names Fixture Zero Em; its pages are drawn in Noto Sans instead",
+        witness: "the document names Fixture Zero Em; its pages are drawn in Liberation Sans instead",
     },
     Witness {
         mark: "render_face_script",
@@ -3210,12 +3227,12 @@ pub const RENDER_WITNESSES: &[Witness] = &[
     },
     Witness {
         mark: "render_face_synthetic_bold",
-        document: "basic.docx",
+        document: "synthetic.docx",
         witness: "Noto Sans states no bold; the weight was drawn as a stroke",
     },
     Witness {
         mark: "render_face_synthetic_italic",
-        document: "italic.docx",
+        document: "synthetic.docx",
         witness: "Noto Sans states no italic; the text was drawn as a lean",
     },
     Witness {
@@ -3239,9 +3256,9 @@ pub const RENDER_WITNESSES: &[Witness] = &[
         witness: "the Thai words were not segmented: this engine has no dictionary for Thai, so the page broke them where the document allows",
     },
     Witness {
-        mark: "render_face_default",
-        document: "arabic.docx",
-        witness: "the document names no face; its pages are drawn in Noto Sans Arabic",
+        mark: "render_face_boxes",
+        document: "absent-face.docx",
+        witness: "the page draws a missing-glyph box for 4 characters no face draws",
     },
     Witness {
         mark: "render_unshown_chart",
@@ -3457,6 +3474,10 @@ pub const RENDER_WITNESSES: &[Witness] = &[
 
 /// The rendering marks no corpus document raises, and why.
 pub const UNRENDERED: &[Unproducible] = &[
+    Unproducible {
+        reason: "no corpus document renders a PDF whose font names a family the set has neither a face nor its counterpart for: the page view resolves the program a file names (`Faces::face_named`) and leaves a class stand-in out, so such a name is absent rather than substituted as it is for a text run, and only `src/render/pdf.rs`'s own `a_composite_face_whose_name_resembles_a_standard_family_is_resolved_by_its_own_name` and `tests/render.rs`'s `a_composite_face_the_file_maps_nothing_for_is_named_with_its_text` render a file with a set that prints it",
+        marks: &["render_face_absent"],
+    },
     Unproducible {
         reason: "a page past the size a render may draw is refused by the surface test's own hand-built document; no reading corpus document states one",
         marks: &["render_page_size"],

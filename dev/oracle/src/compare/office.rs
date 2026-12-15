@@ -574,8 +574,9 @@ pub fn compare_entry(
     let unexplained_text = outcome.divergences.iter().any(|divergence| {
         divergence.kind == DivergenceKind::Text && divergence.cause == Cause::Unexplained
     });
-    // The reference lays every document at the taller line height; the witness documents are the
-    // ones the report states it for.
+    // The record's line height is a fraction of a point taller than the engine's for the same face
+    // and size, and the difference accumulates down a long page; the witness documents are the ones
+    // the report states it for.
     if unexplained_text && corpus::is_witness(document.id) {
         let substituted: Vec<&str> = entry
             .faces
@@ -597,11 +598,12 @@ pub fn compare_entry(
             page: None,
             kind: StatedKind::LineHeight,
             detail: format!(
-                "the reference's line height is taller than the engine's: it uses the face's full \
-                 height, the line gap included, while the engine's renderer uses the face's ascent \
-                 and descent, so each line sits progressively further from the record's.{script} \
-                 Nearly every divergence above is that difference; one that is not a line's \
-                 placement, a line's break or a page's count is not explained by it"
+                "the record's line height is a fraction of a point taller than the engine's own for \
+                 the same face and size (11.55 points against 11.499 at ten); every recorded page \
+                 is within the tolerance, the difference accumulates down a long page, and its cause \
+                 is not established.{script} Nearly every divergence above is that difference; one \
+                 that is not a line's placement, a line's break or a page's count is not explained \
+                 by it"
             ),
         });
     }

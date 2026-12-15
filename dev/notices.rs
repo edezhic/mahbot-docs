@@ -21,6 +21,9 @@ pub const FONT_NOTICES: &[&str] = &[
     "NotoSans-LICENSE.txt",
     "NotoSansMath-LICENSE.txt",
     "DejaVu-LICENSE.txt",
+    "Liberation-LICENSE.txt",
+    "Carlito-LICENSE.txt",
+    "Caladea-LICENSE.txt",
 ];
 
 /// The notices beside the files of one asset directory, by the directory's path under `assets`.
@@ -57,4 +60,36 @@ pub const FONT_PROGRAMS: &[(&str, &str)] = &[
     ("fonts/NotoSansHebrew-Regular.ttf", "NotoSans-LICENSE.txt"),
     ("fonts/NotoSansMath-Regular.ttf", "NotoSansMath-LICENSE.txt"),
     ("fonts/NotoSansThai-Regular.ttf", "NotoSans-LICENSE.txt"),
+    (
+        "fonts/LiberationSerif-Regular.ttf",
+        "Liberation-LICENSE.txt",
+    ),
+    ("fonts/LiberationSerif-Bold.ttf", "Liberation-LICENSE.txt"),
+    ("fonts/LiberationSerif-Italic.ttf", "Liberation-LICENSE.txt"),
+    (
+        "fonts/LiberationSerif-BoldItalic.ttf",
+        "Liberation-LICENSE.txt",
+    ),
+    ("fonts/LiberationSans-Regular.ttf", "Liberation-LICENSE.txt"),
+    ("fonts/LiberationSans-Bold.ttf", "Liberation-LICENSE.txt"),
+    ("fonts/LiberationSans-Italic.ttf", "Liberation-LICENSE.txt"),
+    (
+        "fonts/LiberationSans-BoldItalic.ttf",
+        "Liberation-LICENSE.txt",
+    ),
+    ("fonts/LiberationMono-Regular.ttf", "Liberation-LICENSE.txt"),
+    ("fonts/LiberationMono-Bold.ttf", "Liberation-LICENSE.txt"),
+    ("fonts/LiberationMono-Italic.ttf", "Liberation-LICENSE.txt"),
+    (
+        "fonts/LiberationMono-BoldItalic.ttf",
+        "Liberation-LICENSE.txt",
+    ),
+    ("fonts/Carlito-Regular.ttf", "Carlito-LICENSE.txt"),
+    ("fonts/Carlito-Bold.ttf", "Carlito-LICENSE.txt"),
+    ("fonts/Carlito-Italic.ttf", "Carlito-LICENSE.txt"),
+    ("fonts/Carlito-BoldItalic.ttf", "Carlito-LICENSE.txt"),
+    ("fonts/Caladea-Regular.ttf", "Caladea-LICENSE.txt"),
+    ("fonts/Caladea-Bold.ttf", "Caladea-LICENSE.txt"),
+    ("fonts/Caladea-Italic.ttf", "Caladea-LICENSE.txt"),
+    ("fonts/Caladea-BoldItalic.ttf", "Caladea-LICENSE.txt"),
 ];

@@ -938,7 +938,10 @@ first and the requested glyphs renumbered in first-use order. A CFF face's subse
 program under `/FontFile3` with `/Subtype /CIDFontType0C` and a `CIDFontType0` descendant, which
 states no `/CIDToGIDMap` because such a descendant maps a CID to a glyph through the program's own
 charset. Both state the same `/W` array and the same `/ToUnicode` map, because both carry the glyphs
-in CID order. **Stated**: the reference embeds the `glyf` form alone, since
+in CID order. CID 0 — the missing glyph a character no face holds is boxed as — is not in the array:
+the dictionary's `/DW` states its advance, the face's missing-glyph advance rather than the format's
+unstated one em, and the map states the character the box stood for. **Stated**: the reference
+embeds the `glyf` form alone, since
 the one face it draws with is TrueType; the CFF path is this engine's own, and is witnessed by
 `writing::pdf::font::tests::a_cff_face_embeds_as_a_cid_font_program`.
 
@@ -962,11 +965,15 @@ the engine's own text is drawn in states 1000 units to the em.
 that face cannot draw is drawn from a face the machine installs: the writer's set is the crate's own
 faces first and the machine's after them (`font::set::Faces::writer`), so the engine's own face draws
 what it can and a Latin call's bytes and advances are exactly what they were. A character no available
-face can draw is named in the answer's unsupported list and left undrawn, and every face the call drew
+face can draw is drawn as the face's missing glyph — the face's own box, or the engine's own box
+where the face states no missing glyph with an outline — at the missing glyph's advance, and named
+in the answer's unsupported list; a blank no face maps draws nothing. Every face the call drew
 in other than the engine's own is named too (`write_face_drawn`): a call that needed a script's face
 says which one drew it, because that is the fact a reader cannot recover from the file. **Stated**: the
 reference
-draws a character its one font lacks as CID 0, the font's own blank box. A character one of the
+draws a character its one font lacks as CID 0 with the format's unstated one-em default width and no
+`/ToUnicode` entry, so the character after it stands a whole em away and reads back as a null. A
+character one of the
 crate's own faces carries is drawn in that face, so the cases that draw only with the carried set —
 `pdf/pdf_text/carried_face@carried_face`, `pdf/create@carried_face_and_astral` and
 `pdf/pdf_form_fill/carried_face@carried_face` — answer the same transcript on every machine; the

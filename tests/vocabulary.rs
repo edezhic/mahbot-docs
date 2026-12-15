@@ -1121,10 +1121,27 @@ const EXEMPTIONS: &[Exemption] = &[
     Exemption {
         file: "src/font/mod.rs",
         value: 4.0,
-        count: 10,
-        quantity: "",
-        reason: "the four fields of a font bounding box or of a glyph's stated box, the four bytes of a \
-         table tag (five reads of one), and the byte `hhea`'s ascent and `maxp`'s glyph count sit at",
+        count: 12,
+        quantity: "the four edges of the engine's missing-glyph box",
+        reason: "the four fields of a font bounding box or of a glyph's stated box, the four bytes of \
+         a table tag (five reads of one), the byte `hhea`'s ascent and `maxp`'s glyph count sit at, \
+         and the four edges the engine's box for a character no face holds is drawn between",
+    },
+    Exemption {
+        file: "src/font/mod.rs",
+        value: 10.0,
+        count: 1,
+        quantity: "seven tenths of the em: the height of the engine's missing-glyph box",
+        reason: "the proportions the engine draws its box for a character no face holds at, not a \
+         bound this engine enforces; it collides with a style chain's length only as a number",
+    },
+    Exemption {
+        file: "src/font/mod.rs",
+        value: 25.0,
+        count: 1,
+        quantity: "a twentieth of the em: the border of the engine's missing-glyph box",
+        reason: "the proportions the engine draws its box for a character no face holds at, not a \
+         bound this engine enforces; it collides with a chart's points only as a number",
     },
     Exemption {
         file: "src/font/mod.rs",
@@ -1158,12 +1175,14 @@ const EXEMPTIONS: &[Exemption] = &[
     Exemption {
         file: "src/font/sfnt.rs",
         value: 4.0,
-        count: 14,
+        count: 16,
         quantity: "",
-        reason: "the four bits a nibble holds, the byte a collection's version sits at, the four-byte \
-         offsets a collection states, the four bytes of a word and of the alignment tables take, the \
-         four bytes of a table's tag, and the four-byte fields `maxp` states its version and its \
-         glyph count in, in both the program a blank page draws and the one a CFF face's is",
+        reason: "the byte a collection's version sits at, the four-byte offsets a collection states, \
+         the four bytes of a word and of the alignment tables take, the four bytes of a table's tag, \
+         the four bytes a little-endian field is read in and the width it advances by, the byte an \
+         EOT header states its program's length at, and the four-byte fields `maxp` states its \
+         version and its glyph count in, in both the program a blank page draws and the one a CFF \
+         face's is",
     },
     Exemption {
         file: "src/font/sfnt.rs",

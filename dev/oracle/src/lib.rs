@@ -4,8 +4,8 @@
 //! The record ([`record`], [`run`], [`workbook`]) captures what LibreOffice lays out for every
 //! Office document the corpus declares, and the per-cell values it computes for a workbook. The
 //! comparison ([`compare`]) judges the engine's own pages against that record, on content, and a
-//! PDF against PDFium, on pixels. They are a second opinion, never the truth: LibreOffice rounds
-//! line heights to whole twips, and PDFium and the engine round a page's edges differently.
+//! PDF against PDFium, on pixels. They are a second opinion, never the truth: LibreOffice's line
+//! heights can differ from the engine's, and PDFium and the engine round a page's edges differently.
 //!
 //! This is a report, not a gate: a disagreement is reviewed by a person rather than by an exit code.
 //! `dev/oracle/README.md` states the invocations, and `compare/README.md` the comparison's contract.

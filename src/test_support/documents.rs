@@ -430,6 +430,13 @@ pub const XLSX_SELF_CLOSING: Document = Document {
     build: build::xlsx_self_closing,
 };
 
+/// A deck whose own face the package carries inside an EOT container, scrambled with the key it
+/// states.
+pub const PPTX_EMBEDDED_FACE: Document = Document {
+    name: "embedded-face.pptx",
+    build: build::pptx_embedded_face,
+};
+
 /// The deck: three slides with a title and a body each, and speaker notes on the first.
 pub const BASIC_PPTX: Document = Document {
     name: "basic.pptx",
@@ -1660,6 +1667,13 @@ pub const LOST_TEXT_PDF: Document = Document {
     build: build::pdf_text_lost,
 };
 
+/// A PDF whose one page maps its one code to a character no face holds: the reader rasterises the
+/// page and its picture draws the missing-glyph box for it.
+pub const UNDRAWN_PDF: Document = Document {
+    name: "undrawn.pdf",
+    build: build::pdf_undrawn_character,
+};
+
 /// A PDF by its magic bytes alone: nothing a parser can open.
 pub const TRUNCATED_PDF: Document = Document {
     name: "truncated.pdf",
@@ -2314,7 +2328,8 @@ pub const DOCX_CFF_FACE: Document = Document {
     build: build::docx_cff_face,
 };
 
-/// A Word document whose run states italic, which no carried family states a member for.
+/// A Word document whose run states italic: drawn in the italic member the default family's
+/// counterpart carries.
 pub const DOCX_ITALIC: Document = Document {
     name: "italic.docx",
     build: build::docx_italic,
@@ -2393,10 +2408,29 @@ pub const PPTX_MATH: Document = Document {
     build: build::pptx_math,
 };
 
+/// A Word document whose bold and italic runs are drawn in a face that states neither member.
+pub const DOCX_SYNTHETIC: Document = Document {
+    name: "synthetic.docx",
+    build: build::docx_synthetic,
+};
+
+/// A Word document whose Chinese text names a family no carried face stands in for.
+pub const DOCX_ABSENT_FACE: Document = Document {
+    name: "absent-face.docx",
+    build: build::docx_absent_face,
+};
+
 /// A Word document whose combining mark is a glyph the embedded face maps and cannot draw.
 pub const DOCX_NO_OUTLINE: Document = Document {
     name: "no-outline.docx",
     build: build::docx_no_outline,
+};
+
+/// A Word document whose embedded face states no outline for its own missing glyph, and whose text
+/// holds a character no face has: the page draws the box itself.
+pub const DOCX_EMPTY_NOTDEF: Document = Document {
+    name: "empty-notdef.docx",
+    build: build::docx_empty_notdef,
 };
 
 /// A Word document whose Arabic run is drawn by a face that states no Arabic layout.
@@ -2410,6 +2444,13 @@ pub const DOCX_UNSHAPED_ARABIC: Document = Document {
 pub const DOCX_LINE_FACE: Document = Document {
     name: "line-face.docx",
     build: build::docx_line_face,
+};
+
+/// A Word document whose Devanagari run names a carried Latin family, which has no glyphs for the
+/// script.
+pub const DOCX_SCRIPT_FACE: Document = Document {
+    name: "script-face.docx",
+    build: build::docx_script_face,
 };
 
 /// The documents the rendering tests render.
@@ -2434,9 +2475,13 @@ pub fn render_documents() -> Vec<Document> {
         DOCX_ZERO_EM,
         DOCX_UNSHAPED_ARABIC,
         DOCX_LINE_FACE,
+        DOCX_SCRIPT_FACE,
         DOCX_CFF_FACE,
         DOCX_ITALIC,
+        DOCX_SYNTHETIC,
+        DOCX_ABSENT_FACE,
         DOCX_NO_OUTLINE,
+        DOCX_EMPTY_NOTDEF,
         DOCX_MATH_FRACTION,
         DOCX_MATH_SUM,
         DOCX_MATH_RADICAL,
@@ -2515,6 +2560,7 @@ pub fn reader_documents() -> Vec<Document> {
         BROKEN_FORM_PDF,
         PARTIAL_TEXT_PDF,
         LOST_TEXT_PDF,
+        UNDRAWN_PDF,
         TRUNCATED_PDF,
         PLAIN_TEXT,
         BINARY,

@@ -22,8 +22,8 @@
 //! font of the file could not be drawn, and a composite font's characters are named by the plan when
 //! no face in the set draws them, or when a bound leaves them out. What the file's own program drew as
 //! its own glyph is what the file meant, so a character it drew correctly is never named. A character
-//! is named where this reader drew nothing for it at the position where it was stated: the same
-//! character drawn elsewhere on the page is not the position it was named at.
+//! is named where no face held it, at the position where it was stated: the same character drawn
+//! elsewhere on the page is not the position it was named at.
 //!
 //! Several codes of one font that reach one index — a `/CIDToGIDMap` aliasing CIDs to one glyph, or a
 //! code whose map states a ligature beside one that states its prefix — carry one glyph there, and a
@@ -108,6 +108,10 @@ pub(crate) struct Surveyed {
     /// The codes of this font the page has read, so a code drawn again costs the page nothing: what a
     /// page costs is the distinct codes it reads, not the number of sightings.
     pub(crate) codes: HashSet<u32>,
+    /// How many characters no face holds the page draws a box for at each index: one for each
+    /// character a drawn code states that is not a blank, so the page's note counts characters
+    /// rather than indices and a blank no face maps is counted for nothing.
+    pub(crate) draws: BTreeMap<u16, usize>,
     /// Whether the page's item bound stopped the record. A font the bound cut short draws nothing:
     /// every character it stated is named, including the ones read after the bound was reached, and
     /// the answer says the reader's own limit stopped it.
@@ -277,10 +281,14 @@ fn name_maps(found: &Survey, declared: &Facts, answers: &Mutex<Answers>) {
 /// font files: asking a face whether it can draw a character is what drawing it costs, and resolving
 /// a font's names is a scan of the set, so both are charged. The programs the passes build are bounded
 /// by `program_glyphs_max`, because a program states one glyph per index the renderer falls back to
-/// and one more for each component of a composite glyph it carries. A character a bound leaves out —
-/// past the test bound, past its face's own glyph bound, in a font the survey's bound cut short, at an
-/// index the page's glyph bound does not reach, or in a face whose file cannot be read — is named as
-/// undrawn, and every pass draws nothing for it, so the picture and the answer agree. A font the
+/// and one more for each component of a composite glyph it carries. A statement no face places is
+/// drawn as the missing glyph of the first face that can be read — the box an editor shows, at that
+/// glyph's own advance, or the engine's own box where the face states no missing glyph with an
+/// outline — and its characters are named undrawn, so the picture and the answer agree. A blank no
+/// face maps draws nothing, never a box.
+/// A character a bound leaves out — past the test bound, past its face's own glyph bound, in a font
+/// the survey's bound cut short, at an index the page's glyph bound does not reach, or in a face
+/// whose file cannot be read — is named as undrawn too, and every pass draws nothing for it. A font the
 /// survey's bound stopped, a font the page's font bound leaves out and a program that does not fit the
 /// page's glyph bound are named as this reader's limit, with the characters they left out counted.
 pub(crate) fn plan(
@@ -291,11 +299,12 @@ pub(crate) fn plan(
     undrawn: &mut Undrawn,
 ) -> Planned {
     let (chosen, mut losses) = names(placing, declared, &survey, undrawn);
-    let (passes, notes) = build(faces, declared, survey, &chosen, undrawn, &mut losses);
+    let (passes, notes, boxed) = build(faces, declared, survey, &chosen, undrawn, &mut losses);
     Planned {
         passes,
         notes,
         losses,
+        boxed,
     }
 }
 
@@ -305,12 +314,15 @@ pub(crate) struct Planned {
     /// One pass per face the page draws with.
     pub(crate) passes: Vec<Arc<Pass>>,
     /// What the page states beside its picture: one glyph standing for several statements, and the
-    /// count of places a report line's bound left out. The document's notes, never its losses.
+    /// count of places a report line's bound left out. The page's notes, never its losses.
     pub(crate) notes: Vec<String>,
     /// What the page could not draw: a position holding more text than one glyph holds, a face past
     /// the page's face bound, a program past its glyph budget or one no program can state, and the
     /// counts of each list a report line's bound left out. The page's own losses.
     pub(crate) losses: BTreeSet<String>,
+    /// The boxes the page drew for characters no face places: counted once per glyph the page drew
+    /// at an index that holds the missing glyph, so the count is of characters and not of indices.
+    pub(crate) boxed: usize,
 }
 
 /// What one kept face of the page draws: the face itself, and the glyph it draws at each index of
@@ -331,10 +343,11 @@ pub(crate) type Chosen = BTreeMap<usize, Held>;
 
 /// Which face draws each statement of each surveyed font, at the index the renderer falls back to
 /// for it, and the faces the page keeps — naming every character no face draws and every one a bound
-/// leaves out.
+/// leaves out, and giving a statement no face places the missing glyph of the first face that can be
+/// read so the page draws the box an editor shows.
 ///
 /// The rules are the module's: which statement an index several codes reach is drawn from, what is
-/// named where this reader drew nothing, and the one shape an index cannot hold. This function
+/// named where no face held a character, and the one shape an index cannot hold. This function
 /// applies them to one page's survey and answers the faces it keeps and the page's losses. The notes
 /// that say what a drawn glyph stands for are [`build`]'s, because only a face whose program is built
 /// draws them.
@@ -396,21 +409,26 @@ pub(crate) fn names(
                 continue;
             }
             let (drawn, several) = choose(placing, statements, &named, bold, italic, &mut work);
-            let Some(Reached { face, held, glyph }) = drawn else {
-                // Nothing drew here, so every character the index states is named. A statement that
-                // needs more than one glyph is the page's loss rather than the file's silence.
-                undrawn.extend(statements.iter().flatten().copied());
-                if let Some(several) = several {
-                    let line = marks.format(
-                        "render_face_one_index",
-                        &[("named", &flat), ("characters", &statement_text(several))],
-                    );
-                    if one_index_seen.insert(line.clone()) {
-                        one_index.push((line, flat.clone()));
-                    }
+            // A statement that needs more than one glyph is the page's loss rather than the file's
+            // silence: one position holds one glyph.
+            if let Some(several) = several {
+                let line = marks.format(
+                    "render_face_one_index",
+                    &[("named", &flat), ("characters", &statement_text(several))],
+                );
+                if one_index_seen.insert(line.clone()) {
+                    one_index.push((line, flat.clone()));
                 }
+            }
+            // Nothing a face places is drawn as the face's missing glyph — a box — and the characters
+            // the index states are named; an index nothing drew for is named the same way.
+            let Some(Reached { face, held, glyph }) = drawn else {
+                undrawn.extend(statements.iter().flatten().copied());
                 continue;
             };
+            if glyph == 0 {
+                undrawn.extend(statements.iter().flatten().copied());
+            }
             let held = chosen.entry(face).or_insert_with(|| Held {
                 face: held,
                 fonts: BTreeMap::new(),
@@ -487,6 +505,7 @@ fn choose<'s>(
     let mut ordered: Vec<&Vec<char>> = statements.iter().collect();
     ordered.sort_by(|one, other| other.len().cmp(&one.len()).then_with(|| one.cmp(other)));
     let mut several = None;
+    let mut missing = None;
     for statement in ordered {
         let (placed, needs_several, asked) = if statement.len() == 1 {
             let (placed, asked) = placing.place(statement[0], named, bold, italic);
@@ -500,16 +519,27 @@ fn choose<'s>(
         };
         *work = work.saturating_sub(asked);
         if let Some(reached) = placed {
-            return (Some(reached), several);
-        }
-        if needs_several && several.is_none() {
+            // A missing glyph is the box a face draws for a statement none places: preferred only
+            // where no other statement at this index draws something of its own. A blank no face
+            // maps draws nothing — never a box — so it is no placement at all.
+            if reached.glyph != 0 {
+                return (Some(reached), several);
+            }
+            if missing.is_none()
+                && statement
+                    .iter()
+                    .any(|character| !crate::font::blank(reached.glyph, *character))
+            {
+                missing = Some(reached);
+            }
+        } else if needs_several && several.is_none() {
             several = Some(statement);
         }
         if *work == 0 {
             break;
         }
     }
-    (None, several)
+    (missing, several)
 }
 
 /// One statement as the answer states it: its characters, one line, never a forged report line.
@@ -610,12 +640,13 @@ fn build(
     chosen: &Chosen,
     undrawn: &mut Undrawn,
     losses: &mut BTreeSet<String>,
-) -> (Vec<Arc<Pass>>, Vec<String>) {
+) -> (Vec<Arc<Pass>>, Vec<String>, usize) {
     let marks = &crate::vocabulary::vocabulary().marks;
     let render = &crate::vocabulary::vocabulary().render;
     let blank = super::blank();
     let mut glyphs = render.program_glyphs_max;
     let mut passes: Vec<Arc<Pass>> = Vec::new();
+    let mut boxed = 0_usize;
     // The places one glyph serves, and the programs this reader could not state: each list is bounded
     // by `report_names_max` and the rest counted, so a crafted page cannot grow the answer without
     // bound. A line is stated once, and a place or program it already states is not counted again.
@@ -667,6 +698,13 @@ fn build(
                 }
             };
             glyphs -= used;
+            // A glyph of zero is the missing glyph — the face's own box, or the engine's box the
+            // program states in its place: the page draws one box for every character the program
+            // holds it for at every position the index is reached from.
+            let draws = survey.fonts.get(name).map(|font| &font.draws);
+            for (at, _) in owned.iter().filter(|(_, glyph)| **glyph == 0) {
+                boxed += draws.and_then(|draws| draws.get(at)).copied().unwrap_or(0);
+            }
             programs.insert(name.clone(), super::container(Arc::from(program)));
             let stated = declared.stated(name);
             let named = stated.map_or_else(|| name.clone(), |stated| stated.name.clone());
@@ -716,7 +754,7 @@ fn build(
             blank,
         }));
     }
-    (passes, notes)
+    (passes, notes, boxed)
 }
 
 /// One page drawn in `passes`, or the page as it is when nothing is surveyed.
@@ -778,14 +816,10 @@ pub(crate) fn picture(
 /// One page drawn with the face each of its characters needs.
 ///
 /// This is the whole of the page view's face choice for one page: the survey, the plan and the
-/// picture the passes make, with the lines the plan raised about it. The lines a page's plan raised —
-/// what a glyph it drew stands for, what a bound of this reader's left out, and the survey's own
-/// limits — are answered beside the picture, so a raster that lost text says so instead of dropping it
-/// in silence. The findings are bounded where the plan builds them; the limits are returned whole, each
-/// with the font it is about, for the reading to bound once for the document. The limits are kept apart
-/// from the findings so a reading states them first and never drops one behind a finding. The
-/// characters nothing drew are folded into the caller's [`Undrawn`], so a reading can state once, for
-/// the document, how many characters its pictures draw nothing for where the document states them.
+/// picture the passes make, with the findings the plan raised about it — what a glyph it drew stands
+/// for, what a bound of this reader's left out, and the missing-glyph boxes it drew. The questions
+/// the page's fonts ask are answered into `answers`; the characters nothing drew are folded into the
+/// caller's [`Undrawn`].
 pub(crate) fn page_picture(
     page: &PdfPage<'_>,
     long_side: f32,
@@ -794,42 +828,32 @@ pub(crate) fn page_picture(
     declared: &Arc<Facts>,
     answers: &Arc<Mutex<Answers>>,
     undrawn: &mut Undrawn,
-) -> Option<(RgbaImage, PictureLines)> {
+) -> Option<(RgbaImage, Vec<String>)> {
     // A file that embeds every composite font it states has nothing to survey: every page draws with
     // the programs the file carries.
-    if !declared.surveys() {
-        let picture = picture(page, &[], long_side, max_scale, faces, declared, answers)?;
-        return Some((picture, PictureLines::default()));
-    }
-    let survey = Arc::new(survey(page, faces, declared, answers, undrawn));
-    let mut placing = Placing::new(faces);
-    let planned = plan(faces, &mut placing, declared, survey, undrawn);
+    let planned = declared.surveys().then(|| {
+        let survey = Arc::new(survey(page, faces, declared, answers, undrawn));
+        let mut placing = Placing::new(faces);
+        plan(faces, &mut placing, declared, survey, undrawn)
+    });
     let picture = picture(
         page,
-        &planned.passes,
+        planned.as_ref().map_or(&[], |planned| &planned.passes),
         long_side,
         max_scale,
         faces,
         declared,
         answers,
     )?;
-    let mut findings = planned.notes;
-    findings.extend(planned.losses);
-    let limits = answers.lock().map_or_default(|answers| answers.limits());
-    Some((picture, PictureLines { findings, limits }))
-}
-
-/// What one page's picture states beside it, the findings and the reader's own limits kept apart.
-#[derive(Default)]
-pub(crate) struct PictureLines {
-    /// What the page's plan states about the picture: one glyph standing for several statements, and
-    /// what a bound of this reader's left out.
-    pub(crate) findings: Vec<String>,
-    /// The reader's own limits, each with the font it is about: a map that states no character for the
-    /// codes its page draws, and a font the item bound stopped before it read the font's text. The
-    /// reading bounds the document's list once with [`counted`], which names the fonts it leaves out,
-    /// so a relay never drops a limit in silence.
-    pub(crate) limits: Vec<(String, String)>,
+    let mut findings = Vec::new();
+    if let Some(planned) = planned {
+        findings.extend(planned.notes);
+        findings.extend(planned.losses);
+        // The page states the boxes it drew, as the renderer's page does: one for each character no
+        // face drew.
+        findings.extend(crate::vocabulary::boxes_note(planned.boxed));
+    }
+    Some((picture, findings))
 }
 
 /// A device that draws nothing and records what each font's codes stand for.
@@ -910,11 +934,23 @@ impl Gather<'_> {
         // A page asks about one font once per glyph, so the record is looked up by name and only a
         // font the page has not met is owned.
         let font = survey.surveyed(name);
+        let statement: Vec<char> = characters.into_iter().collect();
         // The bound has already stopped this font's record: nothing more of it is drawn, and every
         // character it states is named rather than dropped.
         if font.truncated {
-            undrawn.extend(characters);
+            undrawn.extend(statement);
             return;
+        }
+        // The characters the page draws a box for at this position are counted at every occurrence
+        // of a code that falls back to it, one for each character of the code's statement that is
+        // not a blank: the page's note counts drawn boxes, not distinct codes, and a blank no face
+        // maps is counted for nothing.
+        let boxed = statement
+            .iter()
+            .filter(|character| !crate::font::blank(0, **character))
+            .count();
+        if boxed > 0 {
+            *font.draws.entry(at).or_default() += boxed;
         }
         // The index is a fact about the code, silent or not: a program's components start past every
         // index the page's codes reach.
@@ -926,11 +962,10 @@ impl Gather<'_> {
         }
         if *pairs >= bound {
             font.truncated = true;
-            undrawn.extend(characters);
+            undrawn.extend(statement);
             return;
         }
         *pairs += 1;
-        let statement: Vec<char> = characters.into_iter().collect();
         // The file's map states no character for the code: nothing is retained, and the index is
         // still the one a program's components start past.
         if statement.is_empty() {
@@ -1137,6 +1172,7 @@ mod tests {
             found.fonts.insert(
                 format!("Fixture {font}"),
                 Surveyed {
+                    draws: statements.keys().map(|at| (*at, 1)).collect(),
                     statements,
                     reach: u16::try_from(characters).ok(),
                     ..Surveyed::default()
@@ -1329,6 +1365,43 @@ mod tests {
     }
 
     #[test]
+    fn a_statement_no_face_places_is_drawn_as_the_missing_glyph_of_a_readable_face() {
+        // No face in the set draws the Han character: the page falls back to the first face it can
+        // read and draws its missing glyph at the index, so the picture shows the box an editor
+        // shows and the page counts it, while the character itself is named.
+        let mut found = Survey::default();
+        found.fonts.insert(
+            "Fixture Missing".to_owned(),
+            Surveyed {
+                statements: statements(&[(1, &["\u{4E2D}"])]),
+                reach: Some(1),
+                // The page drew the code once at that index.
+                draws: BTreeMap::from([(1, 1)]),
+                ..Surveyed::default()
+            },
+        );
+        let faces = Faces::of(vec![
+            Builder::new("Fixture Latin")
+                .glyph(0, 600, &SQUARE_OUTLINE)
+                .glyph(1, 250, &[])
+                .map(' ', 1)
+                .build(),
+        ]);
+        let mut undrawn = Undrawn::default();
+        let planned = plan_page(&faces, &Facts::default(), found, &mut undrawn);
+        assert_eq!(planned.boxed, 1, "the missing glyph is one box");
+        let note = planned.passes[0]
+            .note("Fixture Missing")
+            .expect("a pass draws the font");
+        assert_eq!(
+            note.family, "Fixture Latin",
+            "the face that can be read drew it"
+        );
+        let (listed, _) = undrawn.take();
+        assert_eq!(listed, ["\u{4E2D}".to_string()], "the character is named");
+    }
+
+    #[test]
     fn a_font_the_survey_cut_short_that_states_no_character_is_answered_with_nothing() {
         // The bound stopped the record before it met a character, so the record holds none: the font
         // is answered with the program that draws nothing rather than by the face the file names,
@@ -1417,7 +1490,7 @@ mod tests {
             "and nothing is named: the glyph is shown at both positions"
         );
         // The note is the built page's, not the plan's: only a program that is built draws the glyph.
-        let (_, notes) = super::build(
+        let (_, notes, _) = super::build(
             &faces,
             &Facts::default(),
             Arc::new(found),
@@ -1500,7 +1573,7 @@ mod tests {
             undrawn.take().0.is_empty(),
             "nothing at the index is named: the page shows the letter"
         );
-        let (_, notes) = super::build(
+        let (_, notes, _) = super::build(
             &faces,
             &Facts::default(),
             Arc::new(found),
@@ -1709,7 +1782,7 @@ mod tests {
         );
         let mut undrawn = Undrawn::default();
         let mut losses = BTreeSet::new();
-        let (_, notes) = build(
+        let (_, notes, _) = build(
             &faces,
             &Facts::default(),
             Arc::new(found),

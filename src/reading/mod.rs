@@ -136,11 +136,11 @@ pub enum Reading {
         all_page_text_lost: bool,
         /// Whether any page produced text of its own.
         page_text: bool,
-        /// The families a page picture was drawn in, sorted and deduplicated: a page without a
-        /// usable text layer is rasterised, and the raster is drawn in faces the machine supplies.
-        /// Empty when no page was drawn, which is every reading whose pictures are the document's
-        /// own. A reading that names a family depends on the set the machine installs, which is why
-        /// the instruments record that set beside the answer.
+        /// The families delivered page pictures were drawn in, sorted and deduplicated: a page
+        /// without a usable text layer is rasterised, and the raster is drawn in faces the machine
+        /// supplies. Empty unless a picture was delivered. A reading that names a family depends on
+        /// the set the machine installs, which is why the instruments record that set beside the
+        /// answer.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         faces: Vec<String>,
     },
@@ -422,18 +422,30 @@ fn render_one(
     declared: &crate::font::pdf::Facts,
 ) -> Result<Picture, RenderError> {
     let mut undrawn = crate::font::unicode::Undrawn::default();
-    let (image, _, _) = render_page_picture(page, long_side, max_scale, declared, &mut undrawn)
+    let answers = Arc::default();
+    let picture = render_page_picture(page, long_side, max_scale, declared, &answers, &mut undrawn)
         .ok_or(RenderError::NoPixels)?;
-    let (width, height) = image.dimensions();
+    let (width, height) = picture.image.dimensions();
     Ok(Picture {
         width,
         height,
-        rgba: image.into_raw(),
+        rgba: picture.image.into_raw(),
     })
 }
 
-/// One page's pixels as an RGBA image, the families the picture was drawn in, and what the picture
-/// could not draw: its visible area on white, scaled so its long side is `long_side` and never
+/// One page's picture: its pixels, the families it was drawn in, and the findings about its
+/// drawing.
+pub(crate) struct PagePicture {
+    pub(crate) image: RgbaImage,
+    /// The families the picture was drawn in, sorted: what a reading names when it delivers it.
+    pub(crate) drawn: Vec<String>,
+    /// What the drawing raised — a glyph it showed where the document stated several characters,
+    /// text a bound of this reader's left out, and the missing-glyph boxes it drew — so a raster
+    /// that lost text says so rather than dropping it in silence.
+    pub(crate) findings: Vec<String>,
+}
+
+/// One page's picture: its visible area on white, scaled so its long side is `long_side` and never
 /// enlarged past `max_scale`.
 ///
 /// The picture is drawn with the faces the document embeds, the machine installs and the crate
@@ -442,27 +454,37 @@ fn render_one(
 /// font the file does not embed is drawn one character at a time, in as many passes as the faces its
 /// characters need; `declared` is what [`crate::font::pdf::prepare`] read of the file's own fonts.
 /// The picture is not machine-independent, which is why a caller that records it records the
-/// families beside it. The lines are the renderer's own about the picture it drew — a glyph it showed
-/// where the document stated several characters, and text a bound of this reader's left out — so a
-/// raster that lost text says so rather than dropping it in silence; the reader's own limits are
-/// kept apart from them, so a reading states them first and never drops one behind a finding. The
-/// characters nothing drew are folded into `undrawn`, so a reading states once, for the document, how
-/// many characters its pictures draw nothing for where the document states them.
+/// families beside it. `answers` is the document's shared record; the characters no face holds are
+/// folded into `undrawn`.
 pub(crate) fn render_page_picture(
     page: &Page<'_>,
     long_side: f32,
     max_scale: f32,
     declared: &crate::font::pdf::Facts,
+    answers: &Arc<std::sync::Mutex<crate::font::pdf::Answers>>,
     undrawn: &mut crate::font::unicode::Undrawn,
-) -> Option<(RgbaImage, Vec<String>, crate::font::pdf::draw::PictureLines)> {
-    let answers = Arc::new(std::sync::Mutex::new(crate::font::pdf::Answers::default()));
+) -> Option<PagePicture> {
     let faces = Arc::new(Faces::system().clone());
     let declared = Arc::new(declared.clone());
-    let (image, lines) = crate::font::pdf::draw::page_picture(
-        page, long_side, max_scale, &faces, &declared, &answers, undrawn,
-    )?;
-    let drawn = answers.lock().map_or_default(|answers| answers.drawn());
-    Some((image, drawn, lines))
+    let picture = crate::font::pdf::draw::page_picture(
+        page, long_side, max_scale, &faces, &declared, answers, undrawn,
+    );
+    let drawn = |answers: &Arc<std::sync::Mutex<crate::font::pdf::Answers>>| {
+        answers
+            .lock()
+            .map_or_default(|mut answers| answers.take_drawn())
+    };
+    let Some((image, findings)) = picture else {
+        // A page that made no picture names no family: drop what it recorded rather than let the
+        // next page's picture claim it.
+        drawn(answers);
+        return None;
+    };
+    Some(PagePicture {
+        image,
+        drawn: drawn(answers),
+        findings,
+    })
 }
 
 /// One page's pixels as an RGBA image, drawn with `fonts` for a face the file names and does not
@@ -534,7 +556,7 @@ pub(crate) enum DocOutcome {
         /// Whether the text the reading returned is the document's own content rather than only
         /// its description or form list.
         page_text: bool,
-        /// The families a page picture was drawn in: empty when no page was rasterised.
+        /// The families a delivered page picture was drawn in: empty unless a picture was delivered.
         faces: Vec<String>,
     },
     /// A recognized format whose bytes could not be read (corrupt, or encrypted/password-
@@ -746,9 +768,9 @@ fn convert_pdf(bytes: Vec<u8>, out_dir: &Path, input: Option<&InputFile>) -> Doc
     }
     notes.extend(marks.notes);
     notes.extend(pages.skipped.notes());
-    // What a rasterised page's picture raised: text a bound of this reader's left out of it, and a
-    // glyph it drew where the document stated several characters.
-    notes.extend(picture_lines(&mut pages));
+    // What a rasterised page's picture raised: the face sentences the document's answers state, the
+    // findings about what the pictures drew, and the characters no face holds.
+    notes.extend(picture_lines(&mut pages, &declared));
     // The description is the document's own statement about itself, so it leads the reading.
     let mut blocks = pages.blocks;
     if let Some(description) = marks.description.take() {
@@ -775,21 +797,26 @@ fn convert_pdf(bytes: Vec<u8>, out_dir: &Path, input: Option<&InputFile>) -> Doc
     }
 }
 
-/// What a rasterised page's pictures raised, once for the document: the reader's own limits first,
-/// then the findings about what the pictures drew and could not draw, and one line counting the
-/// characters the pictures draw nothing for where the document states them.
+/// What a rasterised page's pictures raised, once for the document: the reader's own limits and the
+/// face sentences the document's `answers` state — both through
+/// [`crate::font::pdf::Answers::lines`] — then the findings about what the pictures drew, and one
+/// line counting the characters no face holds where the document states them.
 ///
-/// Each list is distinct — a cause every page raises is one note — and each is bounded at
-/// `report_names_max` with the rest counted, so a file of many pages cannot grow the reading's notes
-/// without bound. The limits are bounded by `draw::counted`, which names the fonts it leaves out, so
-/// a limit is never dropped in silence or behind a finding.
-fn picture_lines(pages: &mut PdfPageReading) -> Vec<String> {
+/// A reading that delivered no picture carries no face sentence: a document whose text was copied
+/// out as text was never drawn in any face. Each list is distinct — a cause every page raises is one
+/// note — and each is bounded at `report_names_max` with the rest counted, so a file of many pages
+/// cannot grow the reading's notes without bound.
+fn picture_lines(pages: &mut PdfPageReading, declared: &crate::font::pdf::Facts) -> Vec<String> {
     let max = crate::vocabulary::vocabulary().render.report_names_max;
-    let limits = once_each(std::mem::take(&mut pages.limits));
+    let mut lines = if pages.pictured {
+        pages
+            .answers
+            .lock()
+            .map_or_default(|answers| answers.lines(declared))
+    } else {
+        Vec::new()
+    };
     let notes = once_each(std::mem::take(&mut pages.notes));
-    // The limits lead: a picture that could not draw text says so before the findings about what it
-    // drew, so a report that prints one list whole never drops a limit for a finding.
-    let mut lines = crate::font::pdf::draw::counted(limits, max, "render_limits_more", "fonts");
     let (notes, notes_more) = crate::support::capped(notes, max);
     lines.extend(notes);
     if !notes_more.is_empty() {
@@ -839,19 +866,21 @@ struct PdfPageReading {
     /// Whether the text pass's page and the tree's page differ at some position, so page text and
     /// page pictures may be numbered differently.
     unaligned: bool,
-    /// The families the page pictures were drawn in: empty when no page was rasterised.
+    /// The families the delivered page pictures were drawn in: empty when no picture was delivered.
     faces: std::collections::BTreeSet<String>,
+    /// Whether any page picture was delivered: the face sentences and the families the reading
+    /// names belong to pictures it holds.
+    pictured: bool,
     /// What a page's picture raised: a glyph it drew where the document stated several characters,
-    /// and text a bound of this reader's left out of the picture.
+    /// what the plan could not draw, and the missing-glyph boxes it drew. The face sentences the
+    /// document's `answers` state are added once for the document by [`picture_lines`].
     notes: Vec<String>,
-    /// The reader's own limits a page's picture raised, each with the font it is about: a map that
-    /// states no character for the codes its page draws, and a font the item bound stopped. Kept apart
-    /// from `notes` so a reading states them first and never drops one behind a finding; the reading
-    /// bounds the document's list once with `draw::counted`, naming the fonts it leaves out.
-    limits: Vec<(String, String)>,
-    /// The characters the pictures draw nothing for where the document states them, kept distinct
-    /// across the document so the reading can state once how many there are.
+    /// The characters no face holds where the document states them, kept distinct across the
+    /// document so the reading can state once how many there are.
     undrawn: crate::font::unicode::Undrawn,
+    /// What the set answered for the faces the file names, shared across pages so a name answered
+    /// on one page is not named absent on another.
+    answers: Arc<std::sync::Mutex<crate::font::pdf::Answers>>,
 }
 
 /// One page-by-page pass over `pdf`: each page's text, and a raster of every page without text.
@@ -873,7 +902,6 @@ fn read_pdf_pages(
         skipped: SkippedImages::default(),
         unshown: Unshown::default(),
         notes: Vec::new(),
-        limits: Vec::new(),
         undrawn: crate::font::unicode::Undrawn::default(),
         unaligned: false,
         unread: UnreadablePages {
@@ -881,6 +909,8 @@ fn read_pdf_pages(
             ..UnreadablePages::default()
         },
         faces: std::collections::BTreeSet::new(),
+        pictured: false,
+        answers: Arc::default(),
     };
     // The images already written for the document, shared across pages ([`write_embedded_images`]).
     let mut written = WrittenImages::default();
@@ -1934,12 +1964,11 @@ fn encode_jpeg(image: &RgbImage) -> Result<Vec<u8>, ()> {
 }
 
 /// Rasterize `page` (1-based `page_number`) to `<out_dir>/page_<n>.jpg` and fold it into `reading`:
-/// the path onto its `images`, the families it drew in onto its `faces`, what the picture could not
-/// draw onto its `notes` and the reader's own limits onto its `limits`, and the characters it draws
-/// nothing for into its `undrawn`, saying whether the page ended up among them: `false` for a page the
-/// page tree has no entry for, for one whose raster could not be built, and for one with no free name
-/// left. A name that resolves to the file being read is suffixed instead, so the reading never
-/// overwrites its input.
+/// the path onto its `images`, the families the picture was drawn in onto its `faces`, what the
+/// picture could not draw onto its `notes`, and the characters no face holds into its `undrawn`,
+/// saying whether the page ended up among them: `false` for a page the page tree has no entry for,
+/// for one whose raster could not be built, and for one with no free name left. A name that resolves
+/// to the file being read is suffixed instead, so the reading never overwrites its input.
 fn rasterize_page(
     page: Option<&Page<'_>>,
     page_number: usize,
@@ -1950,13 +1979,19 @@ fn rasterize_page(
     let Some(page) = page else {
         return false;
     };
-    let Some((image, drawn, lines)) = render_page_picture(
+    let Some(PagePicture {
+        image,
+        drawn,
+        findings,
+    }) = render_page_picture(
         page,
         raster_long_side_px(),
         raster_max_scale(),
         declared,
+        &reading.answers,
         &mut reading.undrawn,
-    ) else {
+    )
+    else {
         tracing::warn!(
             page = page_number,
             "document: rasterized page has no pixels"
@@ -1974,8 +2009,8 @@ fn rasterize_page(
                 Ok(()) => {
                     reading.images.push(path);
                     reading.faces.extend(drawn);
-                    reading.notes.extend(lines.findings);
-                    reading.limits.extend(lines.limits);
+                    reading.pictured = true;
+                    reading.notes.extend(findings);
                     true
                 }
                 Err(e) => {
@@ -2329,68 +2364,37 @@ mod tests {
     use crate::reading::ooxml::test_fixtures::zip_fixture;
     use std::io::Write;
 
-    /// A picture's lines reach the reading once per cause, with the reader's own limits first and
-    /// bounded at the document with the fonts they leave out named: a document whose every page raises
-    /// the same cause says it once, a limit is never dropped in silence or behind a finding, and a file
-    /// of many pages cannot grow the reading's notes without bound.
+    /// A picture's findings reach the reading once per cause and bounded at the document, with the
+    /// characters no face holds counted once.
     #[test]
     fn a_documents_picture_lines_are_stated_once_and_bounded() {
         let max = crate::vocabulary::vocabulary().render.report_names_max;
         let mut pages = PdfPageReading::default();
-        // The same limit on two pages is one line; the rest past the cap are counted, naming the
-        // fonts they belong to.
-        pages
-            .limits
-            .push(("same limit".to_owned(), "Font A".to_owned()));
-        pages
-            .limits
-            .push(("same limit".to_owned(), "Font A".to_owned()));
-        for index in 0..max {
-            pages
-                .limits
-                .push((format!("limit {index}"), format!("Font {index}")));
-        }
         for index in 0..=max {
             pages.notes.push(format!("note {index}"));
         }
+        pages.notes.push("note 0".to_owned());
         // Two distinct characters, met more than once, are two.
         pages.undrawn.insert('\u{378}');
         pages.undrawn.insert('\u{378}');
         pages.undrawn.insert('\u{379}');
-        let lines = picture_lines(&mut pages);
-        // The limits, their counting line, the findings, their counting line, and the count of
-        // characters the pictures draw nothing for.
-        assert_eq!(lines.len(), (max + 1) + (max + 1) + 1, "{lines:?}");
+        let lines = picture_lines(&mut pages, &crate::font::pdf::Facts::default());
+        // The findings, their counting line, and the count of characters no face holds.
+        assert_eq!(lines.len(), (max + 1) + 1, "{lines:?}");
         assert_eq!(
-            lines.iter().filter(|line| *line == "same limit").count(),
+            lines.iter().filter(|line| *line == "note 0").count(),
             1,
             "a cause every page raises is one note: {lines:?}"
-        );
-        let limits_more = lines
-            .iter()
-            .position(|line| line.contains("more limit"))
-            .expect("the limits' counting line");
-        assert!(
-            lines[limits_more].contains(&format!("Font {}", max - 1)),
-            "the font the count left out is named: {lines:?}"
         );
         assert!(
             !lines.iter().any(|line| line == &format!("note {max}")),
             "the findings are bounded: {lines:?}"
         );
-        let first_note = lines
-            .iter()
-            .position(|line| line == "note 0")
-            .expect("a finding");
-        assert!(
-            limits_more < first_note,
-            "the reader's limits lead the findings: {lines:?}"
-        );
         assert!(
             lines
                 .last()
-                .is_some_and(|line| line.contains("2 characters") && line.contains("do not draw")),
-            "the characters the pictures draw nothing for are counted once: {lines:?}"
+                .is_some_and(|line| line.contains("2 characters") && line.contains("no face holds")),
+            "the characters no face holds are counted once: {lines:?}"
         );
     }
 

@@ -14,13 +14,14 @@ Every width and every line metric here is read from a font program's own tables 
 the repository. `sources.json` states each program's version, digest and licence — the SIL Open Font
 License for most, and the Bitstream Vera licence for DejaVu Sans — so no number here rests on a
 program whose terms are unstated; the digest is part of the record because a different release of the
-same face need not state the same advances. `dev/measure/fonts/` holds the two Liberation Serif
-weights the core table and the line metrics are measured from — the open program metric-compatible
-with Times New Roman, the family a created document is measured in — `assets/fonts/` and
-`assets/NotoSans-Regular.ttf` hold the carried programs the fallback table is measured from, and the
-East Asian fallback's program is fetched to a cache and never ships. The licence position is
-settled by that: the tables state measurements of open programs, and no number in them is taken from
-another vendor's application or its fonts.
+same face need not state the same advances. It names thirteen programs: the two Liberation Serif
+weights the core table and the line metrics are measured from — Liberation Serif is the open program
+metric-compatible with Times New Roman, the family a created document is measured in — the carried
+programs the fallback table is measured from, and the East Asian fallback's program. Twelve ship, in
+`assets/fonts/` and `assets/NotoSans-Regular.ttf`, with a notice beside each; the East Asian
+fallback's program is fetched to a cache and never ships. The licence position is settled by that:
+the tables state measurements of open programs, and no number in them is taken from another vendor's
+application or its fonts.
 
 ## The command that reproduces it
 
@@ -244,10 +245,9 @@ beside them.
 The width tables are not that package's data and are not under its licence: they are measurements of
 the programs `sources.json` records, each with the licence and notice file its record names — the SIL
 Open Font License 1.1 for the Liberation Serif, Noto Sans and Noto Sans Math programs
-(`assets/fonts/NotoSans-LICENSE.txt` and `assets/fonts/NotoSansMath-LICENSE.txt`), and the Bitstream
-Vera Fonts Copyright, with the Arev glyphs in the public domain, for DejaVu Sans
-(`assets/fonts/DejaVu-LICENSE.txt`). Ten of the thirteen programs are the crate's own carried faces,
-which ship and draw, and their notices ship beside them. The two Liberation Serif weights and the
-fetched program are instruments rather than drawing faces, so they stay outside the package: the
-record names their licence and no notice file, because no notice of theirs travels with it.
+(`assets/fonts/Liberation-LICENSE.txt`, `assets/fonts/NotoSans-LICENSE.txt` and
+`assets/fonts/NotoSansMath-LICENSE.txt`), and the Bitstream Vera Fonts Copyright, with the Arev glyphs
+in the public domain, for DejaVu Sans (`assets/fonts/DejaVu-LICENSE.txt`). Twelve of the thirteen
+programs are among the crate's thirty carried faces, which ship and draw, and a notice travels beside
+each; the fetched East Asian program is the only one that does not ship.
 

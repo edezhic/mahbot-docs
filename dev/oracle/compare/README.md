@@ -361,28 +361,13 @@ attaches to:
 - **`xlsx/workbook/2/text/moved`** — `out-of-scope`, cause `words-agree`, six lines. The same
   placement difference, and the formula value is now one of the agreeing words: the profile makes the
   reference recompute `=SUM(B2:B4)`, so both sides draw `3,720.00` where the old record drew nothing.
-- **`docx/report/1/text/moved`** — `out-of-scope`, cause `words-agree`. The engine draws in the
-  record's own Times New Roman, but its line height and first baseline for that face are a little
-  shorter than the reference's: the first line sits about two points higher, each line after it gains
-  a fraction more, and the difference accumulates down the page. The words, their order and their
-  sizes agree.
 - **`docx/report/2/text/missing`** and **`/extra`** — `out-of-scope`, cause `dots-differ`. A contents
   entry's dot leader is filled with the engine's own count of dots to the tab stop, and the
   reference's count differs by one, so the entry's characters differ and the space before the page
   number differs with them. The footnote's mark is one line more: the engine separates the mark from
   the word it belongs to, so the line reads `footnote. 1` where the record glues the two. The words
   themselves agree.
-- **`docx/report/1/picture/missing`** and **`/extra`** — `out-of-scope`, cause `picture-moved`. A
-  picture stands on a line whose baseline moves with the engine's shorter line height, so its box
-  sits a few points higher than the record's; its size agrees. A moved picture is reported as one
-  missing and one extra.
-- **`docx/filled-report/1/text/moved`** — `out-of-scope`, cause `words-agree`. The engine draws the
-  repeated rows in the record's own face and size, but its line pitch for that face is a little
-  shorter than the reference's, so the last lines of the table sit progressively higher: the first
-  line agrees to a hundredth of a point and the fifth is about two points above the record's. The
-  words, their order and their sizes agree.
-
-Every divergence the twelve decisions cover attaches to one of them, and each decision states how many
+Every divergence the eight decisions cover attaches to one of them, and each decision states how many
 of its kind it accounts for; the witness documents' divergences are stated rather than decided, as the
 next paragraph says. A divergence a later run reports without a decision — or one more of a
 kind than a decision states, or one the comparison now shows to be another cause — stays reported
@@ -393,7 +378,11 @@ and cannot hide one: the run's own summary states how many there are.
 
 The witness documents the moves record names are the one group whose text divergences are neither
 decided nor left unexplained: each states the cause once, as a `line-height` statement whose detail
-the report prints. A divergence that statement does not explain needs a decision.
+the report prints — the record's line height is a fraction of a point taller than the engine's own
+for the same face and size, every recorded page is within the tolerance, the difference accumulates
+down a long page, and the cause is not established — and a line of script text is drawn in a face the
+reference substituted on this machine, whose advances differ. A divergence that statement does not
+explain needs a decision.
 
 ### Cell decisions
 

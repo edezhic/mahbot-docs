@@ -29,6 +29,8 @@
 //! arrives inside a document, so it is not trusted. Nothing here recurses.
 
 use super::FontError;
+use super::Glyph;
+use super::box_ring;
 use super::tables::{u8_at, u16_at};
 use crate::vocabulary::vocabulary;
 
@@ -222,8 +224,8 @@ impl Cff {
     /// `/FontFile3` for a CFF face, where a `glyf` face's subset is an sfnt. `None` when a glyph count
     /// does not fit the `u16` the charset or the FDSelect states it in, which is refused rather than
     /// clamped into a program that addresses the wrong glyph.
-    pub(crate) fn subset(&self, glyphs: &[u16]) -> Option<Vec<u8>> {
-        self.subset_of(glyphs, true)
+    pub(crate) fn subset(&self, glyphs: &[Glyph], units_per_em: u16) -> Option<Vec<u8>> {
+        self.subset_of(glyphs, units_per_em, true)
     }
 
     /// The bare CFF program carrying `glyphs` with every glyph named `.notdef`.
@@ -231,13 +233,28 @@ impl Cff {
     /// This is the form a pass program takes: a reader addresses it by index alone, so a glyph name
     /// must not take it anywhere. A name-keyed font keeps no name at all here, which is what makes the
     /// index the renderer falls back to the only thing that decides what a code draws.
-    pub(crate) fn subset_nameless(&self, glyphs: &[u16]) -> Option<Vec<u8>> {
-        self.subset_of(glyphs, false)
+    pub(crate) fn subset_nameless(&self, glyphs: &[Glyph], units_per_em: u16) -> Option<Vec<u8>> {
+        self.subset_of(glyphs, units_per_em, false)
     }
 
     /// The bare CFF program carrying `glyphs`, with the names of a name-keyed font kept or dropped.
-    fn subset_of(&self, glyphs: &[u16], named: bool) -> Option<Vec<u8>> {
-        let charstrings: Vec<&[u8]> = glyphs.iter().map(|&glyph| self.charstring(glyph)).collect();
+    fn subset_of(&self, glyphs: &[Glyph], units_per_em: u16, named: bool) -> Option<Vec<u8>> {
+        // A box the engine draws has no charstring of the face's: its own is written here.
+        let boxes: Vec<Vec<u8>> = glyphs
+            .iter()
+            .map(|glyph| match glyph {
+                Glyph::Face(_) => Vec::new(),
+                Glyph::Box(advance) => box_charstring(units_per_em, *advance),
+            })
+            .collect();
+        let charstrings: Vec<&[u8]> = glyphs
+            .iter()
+            .zip(&boxes)
+            .map(|(glyph, boxed)| match glyph {
+                Glyph::Face(glyph) => self.charstring(*glyph),
+                Glyph::Box(_) => boxed,
+            })
+            .collect();
         let charstrings = index_bytes(&charstrings);
         let charset = self.subset_charset(glyphs, named)?;
         let fd_select = if self.is_cid() {
@@ -375,17 +392,20 @@ impl Cff {
     /// original charset states, which name the glyphs rather than number them, unless `named` is
     /// false: then every entry is `.notdef`, so no name leads anywhere. `None` when a glyph's index
     /// does not fit the `u16` an entry states.
-    fn subset_charset(&self, glyphs: &[u16], named: bool) -> Option<Vec<u8>> {
+    fn subset_charset(&self, glyphs: &[Glyph], named: bool) -> Option<Vec<u8>> {
         let mut charset = Vec::with_capacity(1 + 2 * glyphs.len());
         charset.push(0);
-        for (index, &glyph) in glyphs.iter().enumerate().skip(1) {
+        for (index, &source) in glyphs.iter().enumerate().skip(1) {
             let entry = if self.is_cid() {
                 u16::try_from(index).ok()?
             } else if named {
-                usize::from(glyph)
-                    .checked_sub(1)
-                    .and_then(|index| self.charset.get(index).copied())
-                    .unwrap_or(0)
+                match source {
+                    Glyph::Face(glyph) => usize::from(glyph)
+                        .checked_sub(1)
+                        .and_then(|index| self.charset.get(index).copied())
+                        .unwrap_or(0),
+                    Glyph::Box(_) => 0,
+                }
             } else {
                 0
             };
@@ -396,10 +416,13 @@ impl Cff {
 
     /// The FDSelect of the subset, as format 3: one range per run of glyphs that share a font dict.
     /// `None` when a range's first glyph or the count of ranges does not fit the `u16` it is stated in.
-    fn subset_fd_select(&self, glyphs: &[u16]) -> Option<Vec<u8>> {
+    fn subset_fd_select(&self, glyphs: &[Glyph]) -> Option<Vec<u8>> {
         let mut ranges: Vec<(u16, u8)> = Vec::new();
-        for (index, &glyph) in glyphs.iter().enumerate() {
-            let fd = self.select.get(usize::from(glyph)).copied().unwrap_or(0);
+        for (index, &source) in glyphs.iter().enumerate() {
+            let fd = match source {
+                Glyph::Face(glyph) => self.select.get(usize::from(glyph)).copied().unwrap_or(0),
+                Glyph::Box(_) => 0,
+            };
             if ranges.last().is_none_or(|(_, last)| *last != fd) {
                 ranges.push((u16::try_from(index).ok()?, fd));
             }
@@ -413,6 +436,54 @@ impl Cff {
         }
         select.extend_from_slice(&u16::try_from(glyphs.len()).ok()?.to_be_bytes());
         Some(select)
+    }
+}
+
+/// The charstring of the engine's box in a face of `units_per_em`: the outer contour clockwise and
+/// the inner one counter-clockwise, so the non-zero winding rule leaves the box hollow. Empty when
+/// no box fits the face's units, which draws nothing and keeps its advance.
+///
+/// A Type 2 charstring closes a contour when the next `rmoveto` starts, so neither rectangle needs
+/// a closing operator; the `endchar` ends the glyph. No width is stated: an OpenType program's
+/// advance is its `hmtx` entry, which the program states for the box.
+fn box_charstring(units_per_em: u16, advance: u16) -> Vec<u8> {
+    let Some([outer, inner]) = box_ring(units_per_em, advance) else {
+        return Vec::new();
+    };
+    let mut code = Vec::new();
+    // The pen starts at the origin, and a Type 2 coordinate is a delta from where the last operator
+    // left it, so the second rectangle's `rmoveto` is counted from the first rectangle's last corner.
+    let (mut x, mut y) = (0_i32, 0_i32);
+    for (rect, clockwise) in [(outer, true), (inner, false)] {
+        let [left, bottom, right, top] = rect;
+        let corners = if clockwise {
+            [(left, bottom), (left, top), (right, top), (right, bottom)]
+        } else {
+            [(left, bottom), (right, bottom), (right, top), (left, top)]
+        };
+        for (index, &(at_x, at_y)) in corners.iter().enumerate() {
+            let (Ok(dx), Ok(dy)) = (i16::try_from(at_x - x), i16::try_from(at_y - y)) else {
+                return Vec::new();
+            };
+            number(&mut code, dx);
+            number(&mut code, dy);
+            // `rmoveto` starts the contour, `rlineto` draws the three sides that follow it.
+            code.push(if index == 0 { 21 } else { 5 });
+            (x, y) = (at_x, at_y);
+        }
+    }
+    code.push(14);
+    code
+}
+
+/// One operand of a Type 2 charstring: the one-byte form for a small integer, and the three-byte
+/// `28` form for anything a font's units reach.
+fn number(code: &mut Vec<u8>, value: i16) {
+    if (-107..=107).contains(&i32::from(value)) {
+        code.push(u8::try_from(i32::from(value) + 139).unwrap_or(139));
+    } else {
+        code.push(28);
+        code.extend_from_slice(&value.to_be_bytes());
     }
 }
 
@@ -765,7 +836,7 @@ fn dict(data: &[u8]) -> Dict {
 #[cfg(test)]
 mod tests {
     use super::Cff;
-    use crate::font::{Face, FaceFile};
+    use crate::font::{Face, FaceFile, Glyph};
     use crate::test_support::font::Builder;
     use std::sync::Arc;
 
@@ -804,11 +875,14 @@ mod tests {
         );
 
         // The subset keeps the glyphs in the order the caller states them, glyph 0 first.
-        let glyphs = [0_u16, 2, 1];
-        let subset = cff.subset(&glyphs).expect("the subset is written");
+        let order = [0_u16, 2, 1];
+        let glyphs: Vec<Glyph> = order.iter().map(|&glyph| Glyph::Face(glyph)).collect();
+        let subset = cff
+            .subset(&glyphs, face.units_per_em())
+            .expect("the subset is written");
         let back = Cff::parse(&subset).expect("the subset parses");
         assert_eq!(back.charstrings.len(), glyphs.len());
-        for (glyph, charstring) in glyphs.iter().zip(&back.charstrings) {
+        for (glyph, charstring) in order.iter().zip(&back.charstrings) {
             assert_eq!(charstring, cff.charstring(*glyph), "glyph {glyph}");
         }
         assert_eq!(
@@ -841,8 +915,11 @@ mod tests {
         assert_eq!(cff.select, vec![0, 0, 0]);
 
         // The caller's order is the subset's: the second glyph it names is CID 1.
-        let glyphs = [0_u16, 2, 1];
-        let subset = cff.subset(&glyphs).expect("the subset is written");
+        let order = [0_u16, 2, 1];
+        let glyphs: Vec<Glyph> = order.iter().map(|&glyph| Glyph::Face(glyph)).collect();
+        let subset = cff
+            .subset(&glyphs, face.units_per_em())
+            .expect("the subset is written");
         let back = Cff::parse(&subset).expect("the subset parses");
         assert!(back.is_cid());
         assert_eq!(back.charstrings.len(), 3);
@@ -857,7 +934,7 @@ mod tests {
             back.fds[0].private, cff.fds[0].private,
             "the Font DICT's private dict is carried as stated"
         );
-        for (glyph, charstring) in glyphs.iter().zip(&back.charstrings) {
+        for (glyph, charstring) in order.iter().zip(&back.charstrings) {
             assert_eq!(charstring, cff.charstring(*glyph), "glyph {glyph}");
         }
     }
@@ -883,25 +960,28 @@ mod tests {
                 let Some(cff) = face.cff() else {
                     continue;
                 };
-                let glyphs: Vec<u16> = (0..cff.charstrings.len().min(8))
+                let order: Vec<u16> = (0..cff.charstrings.len().min(8))
                     .map(|at| u16::try_from(at).unwrap_or(0))
                     .collect();
-                let subset = cff.subset(&glyphs).expect("the subset is written");
+                let glyphs: Vec<Glyph> = order.iter().map(|&glyph| Glyph::Face(glyph)).collect();
+                let subset = cff
+                    .subset(&glyphs, face.units_per_em())
+                    .expect("the subset is written");
                 let back = Cff::parse(&subset)
                     .unwrap_or_else(|reason| panic!("{path}: the subset parses: {reason}"));
                 assert_eq!(back.charstrings.len(), glyphs.len(), "{path}");
                 assert_eq!(back.is_cid(), cff.is_cid(), "{path}");
-                for (glyph, charstring) in glyphs.iter().zip(&back.charstrings) {
+                for (glyph, charstring) in order.iter().zip(&back.charstrings) {
                     assert_eq!(charstring, cff.charstring(*glyph), "{path}: glyph {glyph}");
                 }
                 let kept: Vec<u16> = if cff.is_cid() {
                     // A CID-keyed subset numbers its glyphs in the order it keeps them.
-                    (1..glyphs.len())
+                    (1..order.len())
                         .map(|at| u16::try_from(at).unwrap_or(0))
                         .collect()
                 } else {
                     cff.charset
-                        .get(..glyphs.len().saturating_sub(1))
+                        .get(..order.len().saturating_sub(1))
                         .unwrap_or_default()
                         .to_vec()
                 };
@@ -925,6 +1005,57 @@ mod tests {
         assert!(
             checked > 0,
             "a CFF face the machine states parses and subsets"
+        );
+    }
+
+    /// The corners of the box's two contours, in the order the charstring walks them: the outer one
+    /// clockwise from its bottom-left corner, the inner one counter-clockwise from its own, each
+    /// counted from where the pen was left.
+    fn box_walk(outer: [i32; 4], inner: [i32; 4]) -> Vec<(i32, i32)> {
+        let [left, bottom, right, top] = outer;
+        let [inner_left, inner_bottom, inner_right, inner_top] = inner;
+        vec![
+            (left, bottom),
+            (left, top),
+            (right, top),
+            (right, bottom),
+            (inner_left, inner_bottom),
+            (inner_right, inner_bottom),
+            (inner_right, inner_top),
+            (inner_left, inner_top),
+        ]
+    }
+
+    #[test]
+    fn the_engine_box_is_a_ring_at_the_missing_glyphs_advance() {
+        // The charstring draws the box the engine stands in for a missing glyph the face states no
+        // outline for: the outer contour clockwise and the inner one counter-clockwise inside it,
+        // both counted from where the pen really is, not from the origin.
+        let [outer, inner] = crate::font::box_ring(1000, 600).expect("a box fits the face");
+        let mut expected = Vec::new();
+        let (mut x, mut y) = (0_i32, 0_i32);
+        for (index, &(at_x, at_y)) in box_walk(outer, inner).iter().enumerate() {
+            super::number(
+                &mut expected,
+                i16::try_from(at_x - x).expect("a delta fits"),
+            );
+            super::number(
+                &mut expected,
+                i16::try_from(at_y - y).expect("a delta fits"),
+            );
+            // A contour starts with `rmoveto` and draws its other three sides with `rlineto`.
+            expected.push(if index % 4 == 0 { 21 } else { 5 });
+            (x, y) = (at_x, at_y);
+        }
+        expected.push(14);
+        assert_eq!(
+            super::box_charstring(1000, 600),
+            expected,
+            "the ring the box states, in the face's own units"
+        );
+        assert!(
+            super::box_charstring(1000, 0).is_empty(),
+            "no box fits an advance of no width"
         );
     }
 }

@@ -13,16 +13,18 @@
 //! file rather than from the member's own — which is what a standalone font's are too, its start
 //! being the file's — so the directory is read the same way in both.
 //!
-//! The last two forms are not containers this parser opens: Word and PowerPoint store a font with
-//! its first bytes XORed with a key the package states, so the bytes are not an sfnt until they are
-//! put back. [`FaceFile::deobfuscate`] restores a Word-embedded font, whose first 32 bytes are
-//! covered; [`FaceFile::deobfuscate_fntdata`] restores a presentation's, whose whole program is. The
-//! key is the package's GUID, reversed byte by byte with each byte's nibbles swapped — the GUID as
-//! the package writes its fields, little-endian.
+//! The last two forms are not containers this parser opens: a Word-embedded font is stored with its
+//! first thirty-two bytes XORed with the key `w:fontKey` states, and a presentation's member may be
+//! an EOT container around the program. [`FaceFile::deobfuscate`] restores the first;
+//! [`FaceFile::deobfuscate_fntdata`] restores a whole program a package scrambled with a key it
+//! states. The key is the package's GUID with the order of its bytes reversed and nothing else, which
+//! is the whole of the derivation ECMA-376 Part 1 §17.8.1 states.
 //!
-//! WOFF, WOFF2 and EOT are refused by name. A document does not state them — each is a delivery
-//! wrapper rather than a font — and opening one would be a second decoder (a decompressor, a
-//! brotli stream, a table directory rewritten) beside the sfnt reader this layer is.
+//! A presentation may embed its face inside an EOT container rather than as a bare program, so one is
+//! unwrapped: the header states the program's length, and [`FaceFile::eot`] answers the bytes it
+//! places. A container whose program is MicroType-Express-compressed is a decompressor beside this
+//! reader and is refused by name, as are WOFF and WOFF2: a document does not state them — each is a
+//! delivery wrapper rather than a font.
 //!
 //! # The writer
 //!
@@ -41,6 +43,8 @@ use std::sync::Arc;
 
 use super::Face;
 use super::FontError;
+use super::Glyph;
+use super::box_ring;
 use super::tables::u32_at;
 use crate::vocabulary::vocabulary;
 
@@ -65,6 +69,20 @@ pub(super) const WOFF2: u32 = 0x774F_4632;
 const WORD_BYTES: usize = 32;
 /// The bytes of a font key: a GUID.
 const KEY: usize = 16;
+
+/// Where an EOT header states the length of the program it carries, little-endian like every field
+/// of the header.
+const EOT_DATA_SIZE: usize = 4;
+/// Where an EOT header states its flags.
+const EOT_FLAGS: usize = 12;
+/// Where an EOT header states its magic number.
+const EOT_MAGIC: usize = 34;
+/// The magic number every EOT header states: `LP`, little-endian.
+const EOT_MAGIC_NUMBER: u16 = 0x504C;
+/// The EOT flag stating that the program it carries is MicroType-Express-compressed.
+const EOT_COMPRESSED: u32 = 0x4;
+/// The bytes an EOT header's fixed fields take, before its first name.
+const EOT_HEADER: usize = 82;
 
 /// One font file: the container it states and the faces it holds.
 pub(crate) struct FaceFile;
@@ -112,12 +130,15 @@ impl FaceFile {
             WOFF2 => Err(FontError::Form("WOFF2")),
             // EOT states no version: its first four bytes are its own length, little-endian, which
             // is how a file that is one is told from a file that is nothing.
-            _ if usize::try_from(version.swap_bytes())
-                .is_ok_and(|length| u64::try_from(length).is_ok_and(|length| length == len)) =>
-            {
-                Err(FontError::Form("EOT"))
+            _ => {
+                if u64::from(version.swap_bytes()) == len {
+                    Err(FontError::Form(eot_form(
+                        read(EOT_FLAGS).map(u32::swap_bytes),
+                    )))
+                } else {
+                    Err(FontError::Form("not a font"))
+                }
             }
-            _ => Err(FontError::Form("not a font")),
         }
     }
 
@@ -136,6 +157,10 @@ impl FaceFile {
 
     /// The bytes of a presentation's embedded font (`fntdata`), whose whole program is XORed with the
     /// same key rather than its first 32 bytes.
+    ///
+    /// Only Word's first-32-byte form is the one the standard's worked example pins; how a keyed
+    /// member of a presentation is scrambled is stated nowhere this engine can cite, so this form is
+    /// unverified against a document another implementation wrote.
     pub(crate) fn deobfuscate_fntdata(bytes: &[u8], guid: &[u8; KEY]) -> Vec<u8> {
         let mut font = bytes.to_vec();
         let key = xor_key(guid);
@@ -146,14 +171,71 @@ impl FaceFile {
         }
         font
     }
+
+    /// Whether `bytes` is an EOT container: the length it states first, little-endian, is its own.
+    pub(crate) fn is_eot(bytes: &[u8]) -> bool {
+        u32_le(bytes, 0).is_some_and(|stated| {
+            u64::from(stated) == u64::try_from(bytes.len()).unwrap_or(u64::MAX)
+        })
+    }
+
+    /// The program an EOT container states, where its header says it starts.
+    ///
+    /// A presentation embeds its face inside one of these rather than as a bare program. Two fields
+    /// place the program: the structure's own length and the program's. The program is the
+    /// structure's last field in every version of the header — after the names, the root string and
+    /// the EUDC font a later version adds — so it starts where its own length leaves it. `None` when
+    /// `bytes` is no such container, and for a program MicroType Express compressed, which this
+    /// engine does not read and [`Self::offsets_by`] names as the container it is.
+    pub(crate) fn eot(bytes: &[u8]) -> Option<Vec<u8>> {
+        if !Self::is_eot(bytes) || u16_le(bytes, EOT_MAGIC) != Some(EOT_MAGIC_NUMBER) {
+            return None;
+        }
+        if u32_le(bytes, EOT_FLAGS)? & EOT_COMPRESSED != 0 {
+            return None;
+        }
+        let size = usize::try_from(u32_le(bytes, EOT_DATA_SIZE)?).ok()?;
+        if size == 0 {
+            return None;
+        }
+        let start = bytes.len().checked_sub(size)?;
+        if start < EOT_HEADER {
+            return None;
+        }
+        bytes.get(start..).map(<[u8]>::to_vec)
+    }
 }
 
-/// The XOR key a GUID makes: its sixteen bytes in reverse order, each byte's nibbles swapped.
+/// The form an EOT container is refused as: one whose program is MicroType-Express-compressed is
+/// named as such, because that is what cannot be read, and any other as the container.
+fn eot_form(flags: Option<u32>) -> &'static str {
+    match flags {
+        Some(flags) if flags & EOT_COMPRESSED != 0 => {
+            "an EOT program compressed with MicroType Express"
+        }
+        _ => "EOT",
+    }
+}
+
+/// A little-endian `u16` at `at`: the order an EOT header states every field in.
+fn u16_le(bytes: &[u8], at: usize) -> Option<u16> {
+    let field: [u8; 2] = bytes.get(at..at.checked_add(2)?)?.try_into().ok()?;
+    Some(u16::from_le_bytes(field))
+}
+
+/// A little-endian `u32` at `at`.
+fn u32_le(bytes: &[u8], at: usize) -> Option<u32> {
+    let field: [u8; 4] = bytes.get(at..at.checked_add(4)?)?.try_into().ok()?;
+    Some(u32::from_le_bytes(field))
+}
+
+/// The XOR key a GUID makes: its sixteen bytes in reverse order, which is all the derivation
+/// ECMA-376 Part 1 §17.8.1 states.
 fn xor_key(guid: &[u8; KEY]) -> [u8; KEY] {
     let mut key = [0_u8; KEY];
     for (index, byte) in guid.iter().rev().enumerate() {
         if let Some(slot) = key.get_mut(index) {
-            *slot = byte.rotate_left(4);
+            *slot = *byte;
         }
     }
     key
@@ -289,13 +371,23 @@ const MAXP: usize = 32;
 const MAXP_CFF: usize = 6;
 
 /// The `glyf` and `loca` the glyphs `order` make, each composite's component ids rewritten to the
-/// id `cids` gives the component. `None` when the outlines pass the `u32` a location states, which
-/// is refused rather than clamped into a `loca` that addresses the wrong glyph.
-fn glyf(face: &Face, order: &[u16], cids: &HashMap<u16, u16>) -> Option<(Vec<u8>, Vec<u32>)> {
+/// id `cids` gives the component. A box the engine draws states its own two contours here, since
+/// no face holds it. `None` when the outlines pass the `u32` a location states, which is refused
+/// rather than clamped into a `loca` that addresses the wrong glyph.
+fn glyf(face: &Face, order: &[Glyph], cids: &HashMap<u16, u16>) -> Option<(Vec<u8>, Vec<u32>)> {
     let mut glyf = Vec::new();
     let mut locations = Vec::with_capacity(order.len() + 1);
     locations.push(0_u32);
-    for &glyph in order {
+    for &source in order {
+        let glyph = match source {
+            Glyph::Face(glyph) => glyph,
+            Glyph::Box(advance) => {
+                glyf.extend_from_slice(&box_glyf(face.units_per_em(), advance));
+                glyf.resize(glyf.len().next_multiple_of(ALIGN), 0);
+                locations.push(u32::try_from(glyf.len()).ok()?);
+                continue;
+            }
+        };
         let data = face.glyph_data(glyph);
         if face.is_composite(glyph) {
             let mut rewritten = data.to_vec();
@@ -313,6 +405,54 @@ fn glyf(face: &Face, order: &[u16], cids: &HashMap<u16, u16>) -> Option<(Vec<u8>
         locations.push(u32::try_from(glyf.len()).ok()?);
     }
     Some((glyf, locations))
+}
+
+/// The `glyf` record of the engine's box in a face of `units_per_em`: the outer contour clockwise
+/// and the inner one counter-clockwise, so the non-zero winding rule leaves the box hollow. Empty
+/// when no box fits the face's units, which draws nothing and keeps its advance.
+fn box_glyf(units_per_em: u16, advance: u16) -> Vec<u8> {
+    let Some([outer, inner]) = box_ring(units_per_em, advance) else {
+        return Vec::new();
+    };
+    let [left, bottom, right, top] = outer;
+    let [inner_left, inner_bottom, inner_right, inner_top] = inner;
+    // The outer contour clockwise from its bottom-left corner, the inner one counter-clockwise
+    // from its own: each point is on-curve with both coordinates stated as a delta.
+    let points = [
+        (left, bottom),
+        (left, top),
+        (right, top),
+        (right, bottom),
+        (inner_left, inner_bottom),
+        (inner_right, inner_bottom),
+        (inner_right, inner_top),
+        (inner_left, inner_top),
+    ];
+    let mut record = Vec::new();
+    record.extend_from_slice(&2_i16.to_be_bytes());
+    for value in outer {
+        let Ok(value) = i16::try_from(value) else {
+            return Vec::new();
+        };
+        record.extend_from_slice(&value.to_be_bytes());
+    }
+    // Two contours of four points each: the outer ends at point 3 and the inner at point 7.
+    record.extend_from_slice(&3_u16.to_be_bytes());
+    record.extend_from_slice(&7_u16.to_be_bytes());
+    record.extend_from_slice(&0_u16.to_be_bytes());
+    record.resize(record.len() + points.len(), 0x01);
+    for axis in 0..2 {
+        let mut previous = 0_i32;
+        for &(x, y) in &points {
+            let point = if axis == 0 { x } else { y };
+            let Ok(delta) = i16::try_from(point - previous) else {
+                return Vec::new();
+            };
+            record.extend_from_slice(&delta.to_be_bytes());
+            previous = point;
+        }
+    }
+    record
 }
 
 /// The face's `head`, with `indexToLocFormat` stating the long offsets a `glyf` program writes and
@@ -343,11 +483,15 @@ fn maxp(face: &Face, count: u16) -> Vec<u8> {
     maxp
 }
 
-/// The advance and left side bearing of every glyph the program carries.
-fn hmtx(face: &Face, order: &[u16]) -> Vec<u8> {
+/// The advance and left side bearing of every glyph the program carries. A box the engine draws
+/// takes its own advance and no bearing.
+fn hmtx(face: &Face, order: &[Glyph]) -> Vec<u8> {
     let mut hmtx = Vec::with_capacity(order.len() * WORD);
-    for &glyph in order {
-        let (advance, lsb) = face.metric(glyph);
+    for &source in order {
+        let (advance, lsb) = match source {
+            Glyph::Face(glyph) => face.metric(glyph),
+            Glyph::Box(advance) => (advance, 0),
+        };
         hmtx.extend_from_slice(&advance.to_be_bytes());
         hmtx.extend_from_slice(&lsb.to_be_bytes());
     }
@@ -362,7 +506,7 @@ fn hmtx(face: &Face, order: &[u16]) -> Vec<u8> {
 /// the directory or a table's own length does not fit the field that states it.
 pub(crate) fn truetype(
     face: &Face,
-    order: &[u16],
+    order: &[Glyph],
     count: u16,
     cids: &HashMap<u16, u16>,
     hinting: bool,
@@ -403,7 +547,7 @@ fn maxp_cff(count: u16) -> Vec<u8> {
 }
 
 /// A CFF program of `order`'s charstrings, inside the sfnt a page can address.
-pub(crate) fn cff(face: &Face, order: &[u16], count: u16, program: Vec<u8>) -> Option<Vec<u8>> {
+pub(crate) fn cff(face: &Face, order: &[Glyph], count: u16, program: Vec<u8>) -> Option<Vec<u8>> {
     let tables = vec![
         (*b"CFF ", program),
         (*b"head", head(face, false)),
@@ -456,4 +600,57 @@ pub(super) fn blank() -> Vec<u8> {
         ],
     )
     .expect("six tables and two glyphs fit an sfnt")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{FaceFile, FontError, xor_key};
+
+    /// ECMA-376 Part 1 §17.8.1's worked example, which is what pins the derivation to the standard
+    /// rather than to this crate: GUID `001B70DC-AA60-4AD5-90EC-18A0948E1EAE` reversed byte by byte
+    /// is the key `AE1E8E94A018EC90D54A60AADC701B00`, with no nibble swap. No document written by
+    /// another implementation could be obtained, so the standard's example is the witness.
+    #[test]
+    fn the_key_is_the_standards_worked_example() {
+        let guid = [
+            0x00, 0x1B, 0x70, 0xDC, 0xAA, 0x60, 0x4A, 0xD5, 0x90, 0xEC, 0x18, 0xA0, 0x94, 0x8E,
+            0x1E, 0xAE,
+        ];
+        let key = [
+            0xAE, 0x1E, 0x8E, 0x94, 0xA0, 0x18, 0xEC, 0x90, 0xD5, 0x4A, 0x60, 0xAA, 0xDC, 0x70,
+            0x1B, 0x00,
+        ];
+        assert_eq!(xor_key(&guid), key, "the key is the GUID's bytes reversed");
+
+        let program: Vec<u8> = (0_u8..64).collect();
+        let obfuscated: Vec<u8> = program
+            .iter()
+            .enumerate()
+            .map(|(index, byte)| match index {
+                0..32 => byte ^ key[index % 16],
+                _ => *byte,
+            })
+            .collect();
+        assert_eq!(FaceFile::deobfuscate(&obfuscated, &guid), program);
+    }
+
+    /// A presentation's member is an EOT container around its program, and a compressed program is
+    /// named as the container rather than opened.
+    #[test]
+    fn an_eot_container_is_unwrapped_and_a_compressed_one_is_named() {
+        let program = crate::test_support::font::face("Fixture EOT", "Eot").build();
+        let mut container = crate::test_support::font::eot(&program, "Fixture EOT");
+        assert_eq!(FaceFile::eot(&container), Some(program));
+
+        // The flag that states MicroType Express compression.
+        container[12..16].copy_from_slice(&4_u32.to_le_bytes());
+        assert_eq!(FaceFile::eot(&container), None);
+        match FaceFile::offsets(&container) {
+            Err(FontError::Form(named)) => assert!(
+                named.contains("MicroType Express"),
+                "the refusal names the compression: {named}"
+            ),
+            other => panic!("a compressed container is refused by name, not {other:?}"),
+        }
+    }
 }

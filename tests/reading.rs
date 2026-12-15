@@ -3,7 +3,7 @@
 //! failure takes.
 
 use document_engine::reading::{Kind, Reading, RenderError, detect, read, render_page};
-use document_engine::test_support::{Document, build, documents};
+use document_engine::test_support::{Document, Faces, build, documents};
 use document_engine::vocabulary::vocabulary;
 use sha2::{Digest as _, Sha256};
 use std::collections::BTreeSet;
@@ -28,6 +28,34 @@ fn page_pdf(width: u32, height: u32) -> Vec<u8> {
         format!("<< /Type /Pages /Kids [{page}] /Count 1 >>"),
     );
     pdf.set(&catalog, format!("<< /Type /Catalog /Pages {pages} >>"));
+    pdf.finish(&catalog, "")
+}
+
+/// A one-page PDF whose only font is a simple face named `family`, embedding no program, drawing one
+/// character with it.
+fn simple_font_pdf(family: &str, text: &str) -> Vec<u8> {
+    let mut pdf = build::PdfObjects::default();
+    let font = pdf.push(format!(
+        "<< /Type /Font /Subtype /Type1 /BaseFont /{family} /Encoding /WinAnsiEncoding >>"
+    ));
+    let content = pdf.stream(
+        "",
+        format!("BT /F1 24 Tf 72 700 Td ({text}) Tj ET").as_bytes(),
+    );
+    let pages = pdf.reserve();
+    let page = pdf.reserve();
+    pdf.set(
+        &page,
+        format!(
+            "<< /Type /Page /Parent {pages} /MediaBox [0 0 300 300] \
+             /Resources << /Font << /F1 {font} >> >> /Contents {content} >>"
+        ),
+    );
+    pdf.set(
+        &pages,
+        format!("<< /Type /Pages /Kids [{page}] /Count 1 >>"),
+    );
+    let catalog = pdf.push(format!("<< /Type /Catalog /Pages {pages} >>"));
     pdf.finish(&catalog, "")
 }
 
@@ -534,9 +562,9 @@ fn a_page_pictures_note_reaches_the_reading() {
 
 #[test]
 fn a_page_pictures_undrawn_characters_are_counted_in_the_reading() {
-    // A character no face draws is named by the picture, and the reading states once, for the
-    // document, how many its pictures do not draw. U+10FFFE is a noncharacter, so no conformant face
-    // maps it; the page's single character is too short to keep, so it is rasterised.
+    // A character no face holds is drawn as a box by the picture, and the reading states once, for
+    // the document, how many characters no face holds. U+10FFFE is a noncharacter, so no conformant
+    // face maps it; the page's single character is too short to keep, so it is rasterised.
     let dir = scratch();
     let path = write(
         dir.path(),
@@ -550,8 +578,93 @@ fn a_page_pictures_undrawn_characters_are_counted_in_the_reading() {
     assert!(
         notes
             .iter()
-            .any(|note| note.contains("1 character") && note.contains("pictures do not draw")),
-        "the picture's undrawn character is counted in the reading: {notes:?}"
+            .any(|note| note.contains("1 character") && note.contains("no face holds")),
+        "the character no face holds is counted in the reading: {notes:?}"
+    );
+    let boxed = vocabulary()
+        .marks
+        .format("render_face_boxes", &[("count", "1"), ("s", "")]);
+    assert!(
+        notes.contains(&boxed),
+        "the rasterised page carries the note the renderer's page carries: {notes:?}"
+    );
+}
+
+#[test]
+fn a_page_picture_names_the_face_a_simple_font_asked_for() {
+    // A page whose only font is a simple face the set has no answer for, drawn once: the page's text
+    // is too short to keep, so it is rasterised, and the reading's notes carry the sentence the
+    // renderer's page carries about the face the file names.
+    let dir = scratch();
+    let path = write(
+        dir.path(),
+        "widget.pdf",
+        &simple_font_pdf("Widget-Regular", "A"),
+    );
+    let Reading::Text { notes, images, .. } = read(&path, "widget.pdf", dir.path()) else {
+        panic!("the file reads");
+    };
+    assert_eq!(images.len(), 1, "the page is rasterised");
+    let standard = vocabulary()
+        .marks
+        .format("render_face_standard", &[("named", "Widget-Regular")]);
+    assert!(
+        notes.contains(&standard),
+        "the reading names the face the set has no answer for: {notes:?}"
+    );
+    let document_engine::render::Rendered::Pages {
+        notes: rendered, ..
+    } = document_engine::render::render(&path, "widget.pdf", Faces::system())
+    else {
+        panic!("the file renders");
+    };
+    assert_eq!(
+        notes, rendered,
+        "the reading carries the sentences the renderer's page carries"
+    );
+}
+
+#[test]
+fn a_page_kept_as_text_names_no_face() {
+    // A page whose text is kept as text rasterises nothing: the reading says nothing about the face
+    // the file names, because no picture was drawn in any face.
+    let dir = scratch();
+    let path = write(
+        dir.path(),
+        "words.pdf",
+        &simple_font_pdf("Widget-Regular", "A line of text that is kept"),
+    );
+    let Reading::Text { notes, images, .. } = read(&path, "words.pdf", dir.path()) else {
+        panic!("the file reads");
+    };
+    assert!(
+        images.is_empty(),
+        "the page has usable text, so it is not rasterised"
+    );
+    assert!(
+        notes.is_empty(),
+        "no picture was drawn in any face: {notes:?}"
+    );
+}
+
+#[test]
+fn a_picture_that_is_not_delivered_names_no_face() {
+    // The page cannot be written, so the reader delivers no picture: the faces its picture would
+    // have been drawn in do not reach the answer.
+    let dir = scratch();
+    let path = write(
+        dir.path(),
+        "widget.pdf",
+        &simple_font_pdf("Widget-Regular", "A"),
+    );
+    let blocked = write(dir.path(), "blocked", b"not a directory");
+    let Reading::Text { faces, images, .. } = read(&path, "widget.pdf", &blocked) else {
+        panic!("the file reads");
+    };
+    assert!(images.is_empty(), "the picture is not delivered");
+    assert!(
+        faces.is_empty(),
+        "no picture was delivered in any face: {faces:?}"
     );
 }
 

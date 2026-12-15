@@ -15,20 +15,23 @@
 //! # The faces the file does not embed
 //!
 //! A page that states a face and embeds no program for it is drawn by a face the renderer's set
-//! holds: the family or PostScript name the file states, or the metric-compatible substitute a suite
-//! draws it with. A composite font is drawn one character at a time: its codes stand for the
-//! characters its own `/ToUnicode` map (or the UCS-2 map its character collection names) states, and
-//! each character is resolved by the face order a page view applies. The page is then drawn one pass
-//! per face, each pass stating the face's own glyph at the index every code it owns falls back to and
-//! nothing at every other index, and the passes make one picture. [`crate::font::set`] makes the
-//! resolution and [`crate::font::pdf::draw`] the passes; this arm hands the file's own statement of
-//! its fonts through them and prints what they answered.
+//! holds: the family or PostScript name the file states, or its metric-compatible counterpart. A
+//! carried face of the family's class does not answer the font as a whole — its codes belong to the
+//! program the file names — so a font whose codes are not mapped to characters is named absent and
+//! the page is drawn in the renderer's own fallback. A composite font is drawn one character at a
+//! time: its codes stand for the characters its own `/ToUnicode` map (or the UCS-2 map its character
+//! collection names) states, and each character is resolved by the face order a page view applies —
+//! which falls to the carried face of the family's class when the family itself is not held, and
+//! names the pair substituted. The page is then drawn one pass per face, each pass stating the
+//! face's own glyph at the index every code it owns falls back to and nothing at every other index,
+//! and the passes make one picture. [`crate::font::set`] makes the resolution and
+//! [`crate::font::pdf::draw`] the passes; this arm hands the file's own statement of its fonts
+//! through them and prints what they answered.
 //!
 //! Every face the resolver supplied is named in the document's notes, once per pair however many
 //! pages asked: a face the file names that the set does not hold is named absent, and a face drawn in
-//! another family is named substituted. A query the resolver answered with the family the file named
-//! is not a substitution and is not named. When the set holds nothing for a query, the resolver
-//! answers hayro's own default, so the page is still drawn.
+//! another family is named substituted. When the set holds nothing for a query, the resolver answers
+//! hayro's own default, so the page is still drawn.
 //!
 //! The answer names the face *the file states*, never one the renderer's own classification invented:
 //! a standard-font query is the renderer's reading of a simple font, not the file's statement, so the
@@ -64,9 +67,12 @@
 //! so an embedded font that drew its characters correctly names nothing, however little else in the
 //! file could be drawn, and an embedded font that drew its missing glyph names those characters. A
 //! composite font the file does not embed is named by the plan when no face in the set places a
-//! character, and every pass draws nothing for it at that position: the promise is about the position,
-//! not the page, because the same character drawn elsewhere on the page is not the position it was
-//! named at. A code whose map states several characters — a ligature — is drawn when a face's own
+//! character, and the face the plan falls back to draws its missing glyph for it at that position —
+//! the box an editor shows, at that glyph's own advance, or the engine's own box where the face
+//! states no missing glyph with an outline — with the page noting the boxes it drew:
+//! the promise is about the position, not the page, because the same character drawn elsewhere on
+//! the page is not the position it was named at. A blank no face maps draws nothing. A code whose
+//! map states several characters — a ligature — is drawn when a face's own
 //! layout forms them into one glyph, and named character by character when none does; when a face
 //! places every character but would draw them as several, the page's losses say that one position
 //! holds one glyph. Several codes reaching one index are drawn from the fullest statement the chosen
@@ -225,18 +231,17 @@ fn every_page(
                 // are not built for a picture this page will not have.
                 let (_, losses) =
                     pdf::draw::names(&mut placing, font_facts, &survey, &mut unsupported);
-                return (None, Vec::new(), losses);
+                return (None, Vec::new(), losses, 0);
             }
             let planned =
                 pdf::draw::plan(faces, &mut placing, font_facts, survey, &mut unsupported);
             let picture = opened.picture(index, &planned.passes, faces, font_facts, answers);
-            (picture, planned.notes, planned.losses)
+            (picture, planned.notes, planned.losses, planned.boxed)
         });
         // The page's own lines: a glyph it showed where the document stated several characters is a
         // note, and a statement one position cannot hold or a program this reader could not state is
-        // the page's loss. Both belong to the page they were found on, and the finishing pass folds
-        // them into the document's answer.
-        let Ok((picture, notes, losses)) = drawn else {
+        // the page's loss. Both belong to the page they were found on and are answered with it.
+        let Ok((picture, notes, losses, boxed)) = drawn else {
             if within {
                 pictures.push(super::finish::PagePicture::Failed);
             }
@@ -249,6 +254,8 @@ fn every_page(
             for line in losses {
                 page.state(line);
             }
+            // A box is counted where the picture the page is drawn in lays its ink.
+            page.boxed = if picture.is_some() { boxed } else { 0 };
         }
         if within {
             pictures.push(match picture {
@@ -640,29 +647,19 @@ mod tests {
         std::fs::write(&path, &bytes).expect("the file is written");
 
         // The set holds the family a suite draws Calibri with, and not Calibri itself: the file's face
-        // is drawn in that family and the substitution is named, once per pair however many pages
-        // asked. The face is built here rather than installed, so the note is what this test states;
-        // the absent half below is the one that also checks the page is drawn.
-        let substitute = Faces::of(vec![
+        // is drawn in that family, which keeps the family's own advances and shape, so the page says
+        // nothing. The face is built here rather than installed, so the silence is what this test
+        // states; the absent half below is the one that also checks the page is drawn.
+        let counterpart = Faces::of(vec![
             Builder::new("Carlito")
                 .glyph(1, 500, &SQUARE_OUTLINE)
                 .map('A', 1)
                 .build(),
         ]);
-        let notes = notes_of(&path, &substitute);
+        let notes = notes_of(&path, &counterpart);
         assert!(
-            notes
-                .iter()
-                .any(|line| line.contains("Calibri") && line.contains("Carlito")),
-            "the substitution is named: {notes:?}"
-        );
-        assert_eq!(
-            notes
-                .iter()
-                .filter(|line| line.contains("Calibri") && line.contains("Carlito"))
-                .count(),
-            1,
-            "one line per pair: {notes:?}"
+            !notes.iter().any(|line| line.contains("Calibri")),
+            "a counterpart is not a substitution: {notes:?}"
         );
     }
 
@@ -674,14 +671,14 @@ mod tests {
         std::fs::write(&path, &bytes).expect("the file is written");
 
         // The set holds no family the file names, but the file's own map says which characters its
-        // codes stand for: the ranked face for that script draws them, and the answer names the pair
-        // rather than leaving a reader to guess which face they are looking at.
+        // codes stand for: the carried face of the family's class draws them, and the answer names
+        // the pair rather than leaving a reader to guess which face they are looking at.
         let held = Faces::carried();
         assert!(has_ink(&path, held), "the page draws its text");
         let notes = notes_of(&path, held);
         assert!(
             notes.iter().any(|line| line.contains("Widget")
-                && line.contains("Noto Sans")
+                && line.contains("Liberation Sans")
                 && line.contains("instead")),
             "the face that drew it is named with the name the file states: {notes:?}"
         );
@@ -702,15 +699,9 @@ mod tests {
         let han = Placing::new(system)
             .place('国', &[], false, false)
             .0
-            .map(|reached| reached.face);
-        let (cid, held) = han.map_or((1, false), |index| {
-            let glyph = system
-                .face(index)
-                .expect("a held face")
-                .glyph('国')
-                .expect("the face draws Han");
-            (glyph, true)
-        });
+            .filter(|reached| reached.glyph != 0)
+            .map(|reached| reached.glyph);
+        let (cid, held) = han.map_or((1, false), |glyph| (glyph, true));
         let directory = tempfile::TempDir::new().expect("a directory");
         let path = directory.path().join("cjk.pdf");
         std::fs::write(&path, cid_pdf(cid, "GB1")).expect("the file is written");

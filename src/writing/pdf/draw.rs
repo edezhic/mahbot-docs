@@ -12,9 +12,10 @@
 //! [`shape`] is that call, and [`embed_runs`] embeds one subset per face the shaped text used, of
 //! exactly the glyphs its segments name. A face whose licence forbids embedding it is not embedded
 //! and its text is not drawn, and the answer names the licence; a face that cannot be read, or whose
-//! glyphs do not fit a subset, is named the same way. A character no available face can
-//! draw is not drawn at all: the call names it through [`Unsupported`] rather than drawing the
-//! font's blank box.
+//! glyphs do not fit a subset, is named the same way. A character no available face can draw is
+//! drawn as the face's missing glyph — the box an editor shows, at the missing glyph's advance, the
+//! engine's own box where the face states no outline for it — and the call names it through
+//! [`Unsupported`], so the picture and the answer agree. A blank no face maps draws nothing.
 //!
 //! [`measure`] asks the same question of the same run, so every width a call lays its marks out by —
 //! the off-page test, a field's fit and alignment, a created document's line breaks — is the advance
@@ -155,14 +156,15 @@ impl Unsupported {
     }
 }
 
-/// The glyphs a shaped run is drawn as, as the two-byte codes the subset carries them under: a
-/// glyph the subset does not hold draws glyph 0, the font's own missing glyph.
-pub(crate) fn encode_glyphs(subset: &Subset, glyphs: &[u16]) -> String {
-    let mut codes = String::with_capacity(glyphs.len() * 4);
-    for glyph in glyphs {
-        let _ = write!(codes, "{:04X}", subset.code(*glyph));
+/// The glyphs a shaped run is drawn as, as the two-byte codes the subset carries them under: the
+/// CID a glyph was given, and CID 0 — the font's own missing glyph — for one the subset does not
+/// hold.
+pub(crate) fn encode_codes(codes: &[u16]) -> String {
+    let mut encoded = String::with_capacity(codes.len() * 4);
+    for code in codes {
+        let _ = write!(encoded, "{code:04X}");
     }
-    codes
+    encoded
 }
 
 // ── the runs a call's text is drawn as ─────────────────────────────────────────────────────────
@@ -227,16 +229,34 @@ pub(crate) fn measure(faces: &set::Faces, text: &str, size: f64) -> f64 {
 /// base, which the face's anchor places rather than the pen — starts a run of its own, and so does
 /// every glyph of a right-to-left stretch, whose glyphs are answered in logical order and placed to
 /// the left of each other while a `Tj` can only advance to the right.
-pub(crate) fn runs(segment: &set::Segment, face: &Face, size: f64) -> Vec<((f64, f64), Vec<u16>)> {
+///
+/// A blank no face maps draws nothing, never a box: its glyph is the face's missing glyph, which is
+/// not written at all. The text after it stands where the shaper put it, so no run continues over
+/// the blank.
+pub(crate) fn runs(
+    segment: &set::Segment,
+    face: &Face,
+    subset: &Subset,
+    size: f64,
+    characters: &[char],
+) -> Vec<((f64, f64), Vec<u16>)> {
     let units = f64::from(face.units_per_em());
     let mut runs: Vec<((f64, f64), Vec<u16>)> = Vec::new();
     let mut pen: Option<(f64, f64)> = None;
     for glyph in &segment.glyphs {
+        // A blank the face does not map is drawn as nothing rather than as the missing glyph's
+        // box, and the pen it leaves is not one the glyph after it continues from.
+        let character = characters.get(glyph.cluster).copied();
+        if character.is_some_and(|character| crate::font::blank(glyph.id, character)) {
+            pen = None;
+            continue;
+        }
         let continues = pen
             .is_some_and(|(x, y)| (x - glyph.x_pt).abs() <= FIT && (y - glyph.y_pt).abs() <= FIT);
+        let code = subset.code_for(glyph.id, character);
         match runs.last_mut() {
-            Some((_, glyphs)) if continues => glyphs.push(glyph.id),
-            _ => runs.push(((glyph.x_pt, glyph.y_pt), vec![glyph.id])),
+            Some((_, codes)) if continues => codes.push(code),
+            _ => runs.push(((glyph.x_pt, glyph.y_pt), vec![code])),
         }
         pen = Some((
             glyph.x_pt + f64::from(face.advance(glyph.id)) * size / units,
@@ -309,18 +329,20 @@ pub(crate) fn turned(origin: (f64, f64), rotate: f64, x: f64, y: f64) -> (f64, f
 #[expect(
     clippy::too_many_arguments,
     reason = "one line's runs: the stream, what each face is embedded as and named, the set, the \
-              shaped line, where it starts, its size and its turn"
+              text, the shaped line, where it starts, its size and its turn"
 )]
 pub(crate) fn line(
     content: &mut String,
     fonts: &BTreeMap<usize, Embedded>,
     keys: &BTreeMap<usize, String>,
     faces: &set::Faces,
+    text: &str,
     drawn: &set::Drawn,
     origin: (f64, f64),
     size: f64,
     rotate: f64,
 ) {
+    let characters: Vec<char> = text.chars().collect();
     let mut wrote = false;
     for segment in &drawn.segments {
         let (Some(embedded), Some(key), Ok(face)) = (
@@ -330,14 +352,14 @@ pub(crate) fn line(
         ) else {
             continue;
         };
-        for ((dx, dy), glyphs) in runs(segment, &face, size) {
+        for ((dx, dy), codes) in runs(segment, &face, &embedded.subset, size, &characters) {
             placed(
                 content,
                 key,
                 size,
                 turned(origin, rotate, dx, dy),
                 rotate,
-                &encode_glyphs(&embedded.subset, &glyphs),
+                &encode_codes(&codes),
             );
             wrote = true;
         }
@@ -529,7 +551,7 @@ pub(crate) fn embed_font(
     // states its ascent in those units, and a reader would read them as a thousandth of the em.
     let em = face.units_per_em();
     let [x0, y0, x1, y1] = face.font_bbox();
-    let stated = subset.name(base);
+    let stated = subset.name(&crate::font::subset_name(base));
     let descriptor = document.add_object(Object::Dictionary(Dictionary::from_iter([
         ("Type", name("FontDescriptor")),
         ("FontName", name(&stated)),
@@ -575,6 +597,7 @@ pub(crate) fn embed_font(
         ("FontDescriptor", Object::Reference(descriptor)),
         ("CIDSystemInfo", Object::Dictionary(cid_system())),
         ("W", widths(subset)),
+        ("DW", Object::Integer(i64::from(subset.widths[0]))),
     ]);
     let descendant = document.add_object(Object::Dictionary(Dictionary::from_iter(entries)));
 
@@ -592,8 +615,10 @@ pub(crate) fn embed_font(
     ])))
 }
 
-/// The widths of every CID the subset carries, in glyph space: CID 0 is the blank box and has no
-/// entry of its own, and a run from CID 1 states the rest in order.
+/// The widths of every CID the subset carries, in glyph space. CID 0 — the missing glyph, the box
+/// the first character no face holds is drawn as — is not in the array: its advance is the
+/// dictionary's `/DW`, which is the advance every box takes. A run from CID 1 states the rest in
+/// order, the CIDs a later boxed character stands on included.
 fn widths(subset: &Subset) -> Object {
     let widths: Vec<Object> = subset
         .widths
@@ -964,6 +989,7 @@ mod tests {
                 }],
                 ascent_pt: 10.0,
                 descent_pt: 2.0,
+                line_gap_pt: 0.0,
                 synthetic_bold: false,
                 synthetic_italic: false,
             });
@@ -988,6 +1014,54 @@ mod tests {
             embedded.notes[max], "1 more face the produced file states",
             "{:?}",
             embedded.notes
+        );
+    }
+
+    #[test]
+    fn the_box_advances_at_the_missing_glyphs_advance() {
+        // CID 0 — the missing glyph a character no face draws is boxed as — is not in the `/W`
+        // array: the dictionary's `/DW` states its advance, so the box takes the face's
+        // missing-glyph advance rather than the format's unstated one em.
+        let face = Face::bundled();
+        let subset = face
+            .subset_glyphs(&[
+                (face.mapped('A'), Some("A".to_owned())),
+                (0, Some("\u{10FFFD}".to_owned())),
+            ])
+            .expect("the glyphs fit a subset");
+        let mut document = Document::with_version("1.7");
+        let id = embed_font(&mut document, &subset, face, "Noto Sans");
+        let font = document.get_object(id).expect("the font dictionary");
+        let descendant = font
+            .as_dict()
+            .expect("a dictionary")
+            .get(b"DescendantFonts")
+            .expect("the descendant fonts")
+            .as_array()
+            .expect("an array")[0]
+            .as_reference()
+            .expect("a reference");
+        let descendant = document.get_object(descendant).expect("the descendant");
+        let entries = descendant.as_dict().expect("a dictionary");
+        let default = entries
+            .get(b"DW")
+            .expect("the default width")
+            .as_i64()
+            .expect("an integer");
+        assert_eq!(
+            default,
+            i64::from(subset.widths[0]),
+            "the box advances at the face's missing-glyph advance"
+        );
+        let widths = entries
+            .get(b"W")
+            .expect("the widths")
+            .as_array()
+            .expect("an array");
+        assert_eq!(
+            widths[0].as_i64().expect("the first CID"),
+            1,
+            "the array starts at CID 1: CID 0 is the default width"
         );
     }
 

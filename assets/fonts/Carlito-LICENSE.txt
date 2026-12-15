@@ -1,0 +1,11 @@
+Copyright (c) 2010-2013 by tyPoland Lukasz Dziedzic (http://www.typoland.com/), with Reserved Font
+Name "Carlito". Licensed under the SIL Open Font License, Version 1.1.
+
+This file is the licence of Carlito-Regular.ttf, Carlito-Bold.ttf, Carlito-Italic.ttf and
+Carlito-BoldItalic.ttf, which the crate carries as the metric-compatible counterpart of Calibri.
+
+The licence is the SIL Open Font License, Version 1.1, which `assets/NotoSans-LICENSE.txt` states in
+full beside the crate's own Noto Sans. The Reserved Font Name is honoured: a subset of these
+programs that the crate embeds in a PDF is stated under the neutral name DocEngineHumanist, with the
+six-letter tag every embedded subset carries in front of it, so no modified program is ever named
+Carlito; the crate ships the programs themselves unmodified.

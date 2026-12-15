@@ -995,6 +995,22 @@ impl Marks {
     }
 }
 
+/// The line a page states for the boxes it drew: `count` characters no face drew, each drawn as a
+/// box at the face's missing-glyph advance. One sentence for both halves — the renderer's page and a
+/// reading's rasterised page state the same one.
+#[must_use]
+pub(crate) fn boxes_note(count: usize) -> Option<String> {
+    (count > 0).then(|| {
+        vocabulary().marks.format(
+            "render_face_boxes",
+            &[
+                ("count", &count.to_string()),
+                ("s", crate::support::plural(count)),
+            ],
+        )
+    })
+}
+
 /// The names of the placeholders a template states: a name is a lower-case word, so a sentence's own
 /// braces — `{"formula": "SUM(A1:A2)"}` is the shape a value must take — name nothing.
 fn placeholders(template: &str) -> impl Iterator<Item = &str> {

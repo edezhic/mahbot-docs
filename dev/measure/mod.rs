@@ -17,8 +17,8 @@ use serde::Serialize;
 
 // ── the programs ────────────────────────────────────────────────────────────────────────────────
 
-const LIBERATION_REGULAR: &str = "dev/measure/fonts/LiberationSerif-Regular.ttf";
-const LIBERATION_BOLD: &str = "dev/measure/fonts/LiberationSerif-Bold.ttf";
+const LIBERATION_REGULAR: &str = "assets/fonts/LiberationSerif-Regular.ttf";
+const LIBERATION_BOLD: &str = "assets/fonts/LiberationSerif-Bold.ttf";
 const ARABIC: &str = "assets/fonts/NotoSansArabic-Regular.ttf";
 const HEBREW: &str = "assets/fonts/NotoSansHebrew-Regular.ttf";
 const THAI: &str = "assets/fonts/NotoSansThai-Regular.ttf";
@@ -106,7 +106,7 @@ const SOURCES: [Source; 13] = [
         weight: Weight::Regular,
         core_fallback: false,
         licence: OFL,
-        licence_file: None,
+        licence_file: Some("assets/fonts/Liberation-LICENSE.txt"),
         origin: "liberation-fonts 2.1.5, the release the LibreOffice bundle ships byte for byte",
         metric_compatible_with: Some(DEFAULT_FAMILY),
         fetch: None,
@@ -118,7 +118,7 @@ const SOURCES: [Source; 13] = [
         weight: Weight::Bold,
         core_fallback: false,
         licence: OFL,
-        licence_file: None,
+        licence_file: Some("assets/fonts/Liberation-LICENSE.txt"),
         origin: "liberation-fonts 2.1.5, the release the LibreOffice bundle ships byte for byte",
         metric_compatible_with: Some(DEFAULT_FAMILY),
         fetch: None,
@@ -1031,7 +1031,7 @@ fn record(
                 east_asian,
             ),
         ],
-        vertical: "A line's height is (ascender − descender + line gap) over the units per em, and a descent is −descender over them; both come from `hhea`. The engine's own line metric omits the line gap and is not used here. A face's `line_height` and `descent` are unrounded as the program states them; a `fallback_fonts` entry's `ascent`, `descent` and `gap` are whole thousandths of an em, rounded.".to_string(),
+        vertical: "A line's height is (ascender − descender + line gap) over the units per em, and a descent is −descender over them; both come from `hhea`. The engine's Word line height is the same rule. A face's `line_height` and `descent` are unrounded as the program states them; a `fallback_fonts` entry's `ascent`, `descent` and `gap` are whole thousandths of an em, rounded.".to_string(),
         package: PackageRecord {
             version: "docx 9.12.0",
             parts: vec!["constants.json", "modules.json", "unicode.json"],

@@ -17,9 +17,31 @@ fn face(family: &str) -> Vec<u8> {
 #[test]
 fn the_carried_set_holds_the_faces_the_crate_ships() {
     let faces = Faces::carried();
+    // The five counterpart families come first, each with its four members, and the faces of the
+    // scripts the set carries after them.
     assert_eq!(
         faces.names(),
         [
+            "Liberation Serif",
+            "Liberation Serif",
+            "Liberation Serif",
+            "Liberation Serif",
+            "Liberation Sans",
+            "Liberation Sans",
+            "Liberation Sans",
+            "Liberation Sans",
+            "Liberation Mono",
+            "Liberation Mono",
+            "Liberation Mono",
+            "Liberation Mono",
+            "Carlito",
+            "Carlito",
+            "Carlito",
+            "Carlito",
+            "Caladea",
+            "Caladea",
+            "Caladea",
+            "Caladea",
             "Noto Sans",
             "Noto Sans Math",
             "Noto Sans Arabic",

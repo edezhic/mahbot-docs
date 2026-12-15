@@ -29,6 +29,7 @@
 use std::collections::HashMap;
 
 use crate::font::FontError;
+use crate::font::Glyph;
 use crate::font::sfnt;
 
 pub(crate) use crate::font::Face;
@@ -53,16 +54,44 @@ impl Face {
         self.build(glyphs)
     }
 
-    /// The subset of the glyphs `wanted` names: glyph 0 skipped, and each composite's components
-    /// pulled in behind the glyphs the caller asked for.
+    /// The subset of the glyphs `wanted` names: each glyph in first-use order, with each character
+    /// a box is drawn for carrying a CID of its own, and each composite's components pulled in
+    /// behind the glyphs the caller asked for.
+    ///
+    /// A character no face holds is drawn as the missing glyph, and two such characters draw the same
+    /// outline and advance; each still takes a CID of its own so the `/ToUnicode` map states the
+    /// character that box stood for. The first stands on CID 0, the missing glyph's own.
     fn build(&self, wanted: &[(u16, Option<String>)]) -> Result<Subset, FontError> {
         let mut remap = Remapper::new();
         let mut cids = HashMap::new();
-        // The characters each CID was first requested for, in CID order: glyph 0 has none, and
-        // neither does a glyph only a composite pulled in.
+        // The CID a character no face holds is boxed under, in the order the boxes were met: the
+        // first is CID 0, the missing glyph itself.
+        let mut missing: HashMap<char, u16> = HashMap::new();
+        // The characters each CID was first requested for, in CID order: a glyph only a composite
+        // pulled in has none.
         let mut first_use: Vec<Option<String>> = vec![None];
         for (glyph, characters) in wanted {
             if *glyph == 0 {
+                let Some(characters) = characters else {
+                    continue;
+                };
+                let Some(character) = characters.chars().next() else {
+                    continue;
+                };
+                if missing.contains_key(&character) {
+                    continue;
+                }
+                let cid = if missing.is_empty() {
+                    0
+                } else {
+                    remap.another_missing()?
+                };
+                missing.insert(character, cid);
+                let at = usize::from(cid);
+                if first_use.len() <= at {
+                    first_use.resize(at + 1, None);
+                }
+                first_use[at] = Some(characters.clone());
                 continue;
             }
             let cid = remap.add(*glyph)?;
@@ -94,14 +123,29 @@ impl Face {
         let count = u16::try_from(remap.order.len()).map_err(|_| too_many_glyphs())?;
         // The two embedding paths: a `glyf` face's tables assembled into an sfnt, or a CFF face's
         // charstrings written as a bare program. Both carry the glyphs in CID order, so the CIDs
-        // below address either one.
+        // below address either one. A face that states no missing glyph of its own embeds the
+        // engine's box at every CID a box is drawn under where the caller asked for one: a character
+        // no face holds is drawn as a box at the missing glyph's advance, whoever draws it.
+        let boxed = !missing.is_empty() && !self.has_outline(0);
+        let order: Vec<Glyph> = remap
+            .order
+            .iter()
+            .map(|&glyph| {
+                if glyph == 0 && boxed {
+                    Glyph::Box(self.advance(0))
+                } else {
+                    Glyph::Face(glyph)
+                }
+            })
+            .collect();
         let (program, outlines) = match self.cff() {
             Some(cff) => (
-                cff.subset(&remap.order).ok_or_else(too_many_glyphs)?,
+                cff.subset(&order, self.units_per_em())
+                    .ok_or_else(too_many_glyphs)?,
                 Outlines::Cff,
             ),
             None => (
-                sfnt::truetype(self, &remap.order, count, &remap.map, true)
+                sfnt::truetype(self, &order, count, &remap.map, true)
                     .ok_or_else(too_many_tables)?,
                 Outlines::TrueType,
             ),
@@ -112,6 +156,7 @@ impl Face {
             program,
             outlines,
             cids,
+            missing,
             widths: remap
                 .order
                 .iter()
@@ -120,7 +165,6 @@ impl Face {
             unicode: first_use
                 .iter()
                 .enumerate()
-                .skip(1)
                 .filter_map(|(cid, characters)| {
                     let cid = u16::try_from(cid).ok()?;
                     Some((cid, characters.clone()?))
@@ -141,9 +185,14 @@ pub(crate) struct Subset {
     pub(super) tag: String,
     /// The CID for a glyph of the face, which is how a shaped run addresses the subset.
     pub(super) cids: HashMap<u16, u16>,
+    /// The CID a character no face holds is boxed under: the first stands on CID 0, the missing
+    /// glyph's own, and each other character a box is drawn for takes a CID of its own so the
+    /// `/ToUnicode` map states it.
+    pub(super) missing: HashMap<char, u16>,
     /// Advance widths indexed by CID, in 1000-unit glyph space (the PDF `/W` values).
     pub(super) widths: Vec<u16>,
-    /// The characters each non-zero CID draws, in CID order: the `/ToUnicode` map.
+    /// The characters each CID draws, in CID order, CID 0 included: a box stands for the character
+    /// it was drawn for, so the `/ToUnicode` map states it rather than leaving a null in the text.
     pub(super) unicode: Vec<(u16, String)>,
 }
 
@@ -155,6 +204,18 @@ impl Subset {
     /// subset does not carry.
     pub(crate) fn code(&self, glyph: u16) -> u16 {
         self.cids.get(&glyph).copied().unwrap_or(0)
+    }
+
+    /// The two-byte code a glyph is drawn with, when the character it is drawn for is known: the
+    /// missing glyph takes the CID its character's box was given, and every other glyph the CID it
+    /// was carried under.
+    pub(crate) fn code_for(&self, glyph: u16, character: Option<char>) -> u16 {
+        if glyph != 0 {
+            return self.code(glyph);
+        }
+        character
+            .and_then(|character| self.missing.get(&character).copied())
+            .unwrap_or(0)
     }
 
     /// The name the subset's font is stated under, from the name its caller draws it by: a reader
@@ -246,6 +307,14 @@ impl Remapper {
         self.map.insert(glyph, cid);
         Ok(cid)
     }
+
+    /// The next CID for the missing glyph: each other character a box is drawn for stands on a CID
+    /// of its own that carries the same glyph.
+    fn another_missing(&mut self) -> Result<u16, FontError> {
+        let cid = u16::try_from(self.order.len()).map_err(|_| too_many_glyphs())?;
+        self.order.push(0);
+        Ok(cid)
+    }
 }
 
 #[cfg(test)]
@@ -269,6 +338,72 @@ mod tests {
             .collect();
         face.subset_glyphs(&wanted)
             .expect("the glyphs the face states fit a subset")
+    }
+
+    #[test]
+    fn a_missing_character_is_cid_zero_at_its_advance_and_states_its_character() {
+        // A character no face draws is the missing glyph, CID 0: its advance is the face's missing
+        // glyph's — what the dictionary states as `/DW` — and its `/ToUnicode` entry states the
+        // character the box stood for rather than leaving a null in the text. A second character no
+        // face holds draws the same outline and advance under a CID of its own, so the map states
+        // each character rather than collapsing them into the first.
+        let missing = '\u{10FFFD}';
+        let other = '\u{10FFFC}';
+        let face = Face::bundled();
+        let subset = face
+            .subset_glyphs(&[
+                (0, Some(missing.to_string())),
+                (0, Some(other.to_string())),
+                (0, Some(missing.to_string())),
+            ])
+            .expect("the missing glyph fits a subset");
+        assert_eq!(subset.code(0), 0, "the missing glyph is CID 0");
+        assert_eq!(
+            subset.code_for(0, Some(missing)),
+            0,
+            "the first boxed character stands on the missing glyph's own CID"
+        );
+        assert_eq!(
+            subset.code_for(0, Some(other)),
+            1,
+            "a second boxed character takes a CID of its own"
+        );
+        assert_eq!(
+            subset.widths[0],
+            super::glyph_space(face.advance(0), face.units_per_em()),
+            "CID 0 states the face's missing-glyph advance"
+        );
+        assert_eq!(
+            subset.widths[1], subset.widths[0],
+            "the second box takes the same advance"
+        );
+        assert_eq!(
+            subset.unicode,
+            vec![(0, missing.to_string()), (1, other.to_string())],
+            "the map states each character its box stood for"
+        );
+
+        // A face that states no outline for its missing glyph embeds the engine's box in its place.
+        let blank = Builder::new("Fixture Blank")
+            .glyph(0, 600, &[])
+            .glyph(1, 500, &SQUARE_OUTLINE)
+            .map('a', 1)
+            .build();
+        let parsed = super::Face::parse(blank.into(), 0).expect("the fixture parses");
+        let subset = parsed
+            .subset_glyphs(&[(0, Some(missing.to_string())), (0, Some(other.to_string()))])
+            .expect("the missing glyph fits a subset");
+        let program =
+            crate::font::Face::parse(subset.program.into(), 0).expect("the subset is a font");
+        assert!(
+            !program.glyph_data(0).is_empty(),
+            "the engine's box stands at CID 0"
+        );
+        assert!(
+            !program.glyph_data(1).is_empty(),
+            "and at the CID the second boxed character stands on"
+        );
+        assert_eq!(program.advance(0), 600, "at the missing glyph's advance");
     }
 
     /// The sfnt tables a subset carries, read back out of the program it states.
@@ -708,6 +843,7 @@ mod tests {
                 &fonts,
                 &BTreeMap::new(),
                 &faces,
+                text,
                 &drawn,
                 (0.0, 0.0),
                 12.0,
@@ -724,5 +860,43 @@ mod tests {
                 "the answer names the licence with the face's family"
             );
         }
+    }
+
+    #[test]
+    fn a_subset_of_a_reserved_name_face_is_embedded_under_a_neutral_name() {
+        // A subset is a modified program, and the licences of Liberation and Carlito reserve their
+        // names: an embedded subset is stated under a neutral name and keeps the subset's own tag.
+        let faces = Faces::carried();
+        let named = crate::font::set::Named {
+            latin: Some("Liberation Serif".to_owned()),
+            ..crate::font::set::Named::default()
+        };
+        let run = crate::font::set::Run {
+            text: "AB",
+            named: &named,
+            bold: false,
+            italic: false,
+            direction: crate::font::order::Direction::Ltr,
+            kerning: false,
+            ligatures: false,
+        };
+        let drawn = faces.draw(&run, 12.0);
+        let mut document = page::fresh();
+        let fonts = draw::embed_runs(&mut document, faces, [(&drawn, "AB")]).fonts;
+        let embedded = fonts.values().next().expect("a face is embedded");
+        let font = graph::dictionary(&document, embedded.id).expect("the font object");
+        let name = font
+            .get(b"BaseFont")
+            .and_then(Object::as_name)
+            .expect("a base name");
+        let name = String::from_utf8_lossy(name).into_owned();
+        assert!(
+            !name.contains("Liberation"),
+            "the reserved name is honoured: {name}"
+        );
+        assert!(
+            name.starts_with(&embedded.subset.tag),
+            "the subset's tag still leads the name: {name}"
+        );
     }
 }

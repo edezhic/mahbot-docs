@@ -13,10 +13,6 @@
 /assets/fonts/**/*.otf -text
 /assets/linebreak/kinsoku.json -text
 
-# The measuring programs of the Word layout data are font programs too, and the data's record states
-# each one's digest: a line-ending conversion would corrupt the program and refuse the measurement.
-/dev/measure/fonts/*.ttf -text
-
 # The Word layout data is this project's own measurement: the measurer's test compares each table byte
 # for byte with what the programs state, so a line-ending conversion would fail that comparison and
 # move the build identity the baseline records. `moves.json` is skipped only by that byte-for-byte

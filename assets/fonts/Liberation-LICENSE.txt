@@ -1,0 +1,16 @@
+Copyright (c) 2010 Google Corporation, with Reserved Font Arimo, Tinos and Cousine.
+Copyright (c) 2012 Red Hat, Inc., with Reserved Font Name Liberation.
+
+This file is the licence of the four programs of each Liberation family below, which the crate
+carries as the metric-compatible counterparts of the families a document names most often:
+
+  LiberationSerif-*.ttf   Liberation Serif   the counterpart of Times New Roman
+  LiberationSans-*.ttf    Liberation Sans    the counterpart of Arial
+  LiberationMono-*.ttf    Liberation Mono    the counterpart of Courier New
+
+The licence is the SIL Open Font License, Version 1.1, which `assets/NotoSans-LICENSE.txt` states in
+full beside the crate's own Noto Sans. The Reserved Font Name is honoured: a subset of one of these
+programs that the crate embeds in a PDF is stated under a neutral name — DocEngineSerif for
+Liberation Serif, DocEngineGrotesque for Liberation Sans, DocEngineMono for Liberation Mono — with
+the six-letter tag every embedded subset carries in front of it, so no modified program is ever
+named Liberation; the crate ships the programs themselves unmodified.

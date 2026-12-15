@@ -195,10 +195,59 @@ impl Document {
     }
 }
 
+/// A Word document naming Calibri: the page is drawn in the counterpart the crate carries, at the
+/// family's own advances, so it is the witness that a named family keeps its lines.
+pub const NAMED_CALIBRI: Document = Document {
+    id: "docx/named-calibri",
+    format: Format::Docx,
+    source: Source::Direct(document_engine::test_support::build::docx_named_calibri),
+    formula: NO_INPUT,
+    volatile_cells: &[],
+    steps: &[],
+    layout: Layout::PagesClaimed,
+    blank: &[],
+    not_shown: &[],
+    engine_computed: &[],
+};
+
+/// A Word document naming Courier New, which no recorded document exercises otherwise: the page is
+/// drawn in the fixed-pitch counterpart, so its lines break where the family's own advances put them.
+pub const NAMED_COURIER: Document = Document {
+    id: "docx/named-courier",
+    format: Format::Docx,
+    source: Source::Direct(document_engine::test_support::build::docx_named_courier),
+    formula: NO_INPUT,
+    volatile_cells: &[],
+    steps: &[],
+    layout: Layout::PagesClaimed,
+    blank: &[],
+    not_shown: &[],
+    engine_computed: &[],
+};
+
+/// A Word document naming Cambria, which the crate draws in Caladea: the serif counterpart, whose
+/// family no machine here installs, so the page is drawn in the carried face at the family's own
+/// advances.
+pub const NAMED_CAMBRIA: Document = Document {
+    id: "docx/named-cambria",
+    format: Format::Docx,
+    source: Source::Direct(document_engine::test_support::build::docx_named_cambria),
+    formula: NO_INPUT,
+    volatile_cells: &[],
+    steps: &[],
+    layout: Layout::PagesClaimed,
+    blank: &[],
+    not_shown: &[],
+    engine_computed: &[],
+};
+
 /// Every document the record covers, in the order the record states them.
 pub fn documents() -> &'static [Document] {
     &[
         REPORT,
+        NAMED_CALIBRI,
+        NAMED_COURIER,
+        NAMED_CAMBRIA,
         PICTURE,
         BLANK_PAGE,
         HEADER_ONLY_PAGE,

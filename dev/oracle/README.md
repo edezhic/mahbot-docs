@@ -26,10 +26,10 @@ differing set reports the Office cases as not compared — neither a pass nor a 
 picture is only comparable under the set it was drawn with.
 
 The reference is the **outside programs**: LibreOffice for the record, PDFium for the PDF half of
-the comparison. They are a **second opinion, not the truth**. LibreOffice rounds line heights to
-whole twips, so its page boundaries can differ from what Word would show; PDFium and the engine round
-a page's edges differently; a face's shape and a glyph's outline are not compared, so the Office
-pages are compared on where their content sits rather than on how it looks. What is recorded and
+the comparison. They are a **second opinion, not the truth**. LibreOffice's line heights can be a
+fraction of a point taller than the engine's, so its page boundaries can differ; PDFium and the
+engine round a page's edges differently; a face's shape and a glyph's outline are not compared, so
+the Office pages are compared on where their content sits rather than on how it looks. What is recorded and
 what is compared is what they show. Both are used for development only: the oracle is a test target,
 its dependencies are dev-dependencies, and nothing here is part of what the crate ships.
 

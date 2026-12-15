@@ -541,6 +541,10 @@ impl<'a> Row<'a> {
 /// drew in. Each page names each face once however many runs draw with it: the model resolves a
 /// run's font through the page's resources and reads no name per run, so one name draws the same
 /// marks and keeps a page's construction linear.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one produced page's marks — its text, rules and pictures — in one pass"
+)]
 fn render(mut document: Document, layout: &Layout) -> Result<(Vec<u8>, Vec<String>), Failure> {
     let faces = set::Faces::writer();
     let draw::EmbeddedFonts { fonts, notes } = match layout.mode {
@@ -585,7 +589,11 @@ fn render(mut document: Document, layout: &Layout) -> Result<(Vec<u8>, Vec<Strin
         for mark in marks {
             match mark {
                 Mark::Text {
-                    x, y, size, drawn, ..
+                    x,
+                    y,
+                    size,
+                    line,
+                    drawn,
                 } => {
                     content.push_str("q BT 0 0 0 rg");
                     draw::line(
@@ -593,6 +601,7 @@ fn render(mut document: Document, layout: &Layout) -> Result<(Vec<u8>, Vec<Strin
                         &fonts,
                         &keys,
                         faces,
+                        line,
                         drawn,
                         (*x, *y),
                         *size,

@@ -840,8 +840,9 @@ fn styled(family: StandardFont, bold: bool, italic: bool) -> StandardFont {
 /// What a resolver answered, as the answer states it: one line per pair, and one per name.
 #[derive(Default)]
 pub(crate) struct Answers {
-    /// The families the pages were drawn in, sorted: what a reading states beside a picture it drew
-    /// with the machine's faces, so that a record made under another set can say so.
+    /// The families the drawings since the last [`Answers::take_drawn`] were drawn in, sorted: what a
+    /// reading states beside a picture it drew with the machine's faces, so that a record made under
+    /// another set can say so.
     drawn: BTreeSet<String>,
     /// The (named, drawn) pairs the resolver supplied, deduplicated.
     substituted: BTreeSet<(String, String)>,
@@ -867,10 +868,10 @@ pub(crate) struct Answers {
 }
 
 impl Answers {
-    /// The families the pages were drawn in, sorted: what a reading states beside a picture drawn with
-    /// the machine's faces.
-    pub(crate) fn drawn(&self) -> Vec<String> {
-        self.drawn.iter().cloned().collect()
+    /// The families the page just drawn was drawn in, sorted, emptying the record: what a reading
+    /// states beside the picture it delivered, so a picture that is not delivered names no face.
+    pub(crate) fn take_drawn(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.drawn).into_iter().collect()
     }
 
     /// Whether the answer already says what became of `named`: the very face the file names drew it,
@@ -890,19 +891,17 @@ impl Answers {
                 .any(|(stated, _)| crate::support::without_subset_prefix(stated) == named)
     }
 
-    /// The lines the document's notes carry, through the marks the face choice already prints.
+    /// The face sentences the document's notes carry, through the marks the face choice already
+    /// prints: the family a named face was drawn in instead, a name the set holds nothing for, a
+    /// program that could not be read, and the format's standard face where it drew a simple font.
     ///
     /// A name that was answered on one page and not on another is named by what was drawn: a page
     /// that found the face is not made to contradict one that did not. The names are the file's own
-    /// `/BaseFont` entries, so each is folded before it joins a line ([`crate::support::sentence_value`]):
-    /// a newline or a control character inside one must not forge a line of the answer.
-    ///
-    /// The reader's own limits first, then the document's face lines: a file may name more faces than
-    /// a report should print, so the face lines stop at `report_names_max` and one line states how many
-    /// were not printed. The limits that say what a picture could not draw lead, and are bounded by the
-    /// same rule — the first `report_names_max` with one line naming the fonts left out — so a document
-    /// of many pages cannot grow the answer without bound.
-    pub(crate) fn lines(&self, declared: &Facts) -> Vec<String> {
+    /// `/BaseFont` entries, so each is folded before it joins a line
+    /// ([`crate::support::sentence_value`]): a newline or a control character inside one must not
+    /// forge a line of the answer. A file may name more faces than a report should print, so the
+    /// lines stop at `report_names_max` and one line states how many were not printed.
+    pub(crate) fn face_lines(&self, declared: &Facts) -> Vec<String> {
         let marks = &crate::vocabulary::vocabulary().marks;
         let flat = |value: &str| crate::support::sentence_value(value.to_owned());
         let mut faces = Vec::new();
@@ -924,9 +923,8 @@ impl Answers {
             faces.push(marks.format("render_face_unmappable", &[("named", &flat(named))]));
         }
         for named in declared.missing() {
-            // A simple font the file names and the set drew — in that very face, or in the metric
-            // substitute a suite draws it with — is not one the format's standard face drew, and the
-            // sentence about that would contradict the one already saying what drew it.
+            // A simple font the file names and the set drew is not one the format's standard face
+            // drew, and the sentence about that would contradict the one already saying what drew it.
             if self.answered(named) {
                 continue;
             }
@@ -936,12 +934,10 @@ impl Answers {
             faces.push(marks.format("render_face_unreachable", &[("named", &flat(named))]));
         }
         let max = crate::vocabulary::vocabulary().render.report_names_max;
-        let (faces, omitted) = crate::support::capped(faces, max);
-        let mut lines = draw::counted(self.limits(), max, "render_limits_more", "fonts");
-        lines.extend(faces);
+        let (mut faces, omitted) = crate::support::capped(faces, max);
         if !omitted.is_empty() {
             let count = omitted.len();
-            lines.push(marks.format(
+            faces.push(marks.format(
                 "render_faces_more",
                 &[
                     ("count", &count.to_string()),
@@ -949,6 +945,17 @@ impl Answers {
                 ],
             ));
         }
+        faces
+    }
+
+    /// The lines the document's notes carry: what this reader could not draw first, then
+    /// [`Answers::face_lines`], each bounded at `report_names_max` with one line naming what was left
+    /// out, so a document of many pages cannot grow the answer without bound. The renderer and the
+    /// reading's `picture_lines` both print this one composition.
+    pub(crate) fn lines(&self, declared: &Facts) -> Vec<String> {
+        let max = crate::vocabulary::vocabulary().render.report_names_max;
+        let mut lines = draw::counted(self.limits(), max, "render_limits_more", "fonts");
+        lines.extend(self.face_lines(declared));
         lines
     }
 
@@ -961,9 +968,8 @@ impl Answers {
     /// lost text says so rather than dropping it in silence. `lines` carries them too, in the place
     /// the document's notes put them.
     ///
-    /// The list is not bounded here: whoever prints it bounds it once with [`draw::counted`] and
-    /// `render_limits_more`, which names the fonts it leaves out — [`Answers::lines`] for a page's
-    /// answer, the reading's `picture_lines` for the document's — so the same list is never bounded
+    /// The list is not bounded here: [`Answers::lines`] bounds it once with [`draw::counted`] and
+    /// `render_limits_more`, which names the fonts it leaves out, so the same list is never bounded
     /// twice and a relay never drops a limit in silence.
     pub(crate) fn limits(&self) -> Vec<(String, String)> {
         let marks = &crate::vocabulary::vocabulary().marks;
@@ -1099,16 +1105,16 @@ fn answer_standard(
     // machine's face for the file's own name draws the text, not the format's standard face.
     if let Some(stated) = declared.unique_simple(standard)
         && standard_named(&stated.name).is_none()
-        && let Some(Matched::Stated(index) | Matched::Substituted(index)) =
+        && let Some(Matched::Stated(index) | Matched::Counterpart(index)) =
             faces.face_named(&stated.name, bold, italic)
         && let Some(data) = supply(faces, answers, index, Some(&stated.name))
     {
         return Some(data);
     }
     for name in names {
-        // A face the set states under this name and one it substitutes for it are the same answer
-        // here: nothing is named, so the two are the same question with the same reply.
-        if let Some(Matched::Stated(index) | Matched::Substituted(index)) =
+        // Nothing is named here, so a stated face and the counterpart that stands in for it are one
+        // answer.
+        if let Some(Matched::Stated(index) | Matched::Counterpart(index)) =
             faces.face_named(name, bold, italic)
             && let Some(data) = supply(faces, answers, index, None)
         {
@@ -1143,7 +1149,7 @@ fn standard_face(standard: StandardFont) -> (&'static [&'static str], bool, bool
 /// The face a file states for a font it does not embed, resolved through the set.
 ///
 /// A font the file's own name was rewritten for is answered by the name it stated — the family and
-/// the PostScript name, and the metric-compatible substitute a suite draws it with. A query that
+/// the PostScript name, and the metric-compatible counterpart a suite draws it with. A query that
 /// states no name at all is drawn in the ranked face for the default script, which is what a page
 /// view draws a run that names nothing with. A name the set holds nothing for is named absent and
 /// left to hayro's own fallback, which still draws the page. A composite font whose map states a
@@ -1239,24 +1245,25 @@ fn answer_fallback(
         );
     };
 
-    // 1. The name the file states, or the substitute a suite draws it with. A composite font the file
+    // 1. The name the file states, or the face that stands in for it. A composite font the file
     //    does not embed is answered by the pass that draws it before this is reached: the face of a
     //    composite font is chosen for each of its characters, never for the font as a whole.
+    //    The name the file states is resolved once, here: its answer is what the sentence below
+    //    prints.
+    let mut held = stated.is_none();
     for name in &names {
-        match faces.face_named(name, bold, italic) {
-            Some(Matched::Stated(index)) => {
-                if let Some(data) = supply(faces, answers, index, stated.map(|_| *name)) {
-                    unmappable(answers, Some(index));
-                    return Some(data);
-                }
-            }
-            Some(Matched::Substituted(index)) => {
-                if let Some(data) = supply(faces, answers, index, Some(name)) {
-                    unmappable(answers, Some(index));
-                    return Some(data);
-                }
-            }
-            None => {}
+        let matched = faces.face_named(name, bold, italic);
+        if stated.is_some_and(|stated| stated.name.as_str() == *name) {
+            held = matched.is_some();
+        }
+        let Some(matched) = matched else { continue };
+        let (index, counterpart) = matched.drawn();
+        // A counterpart answers a name the file does not state as well as one it does, so the name
+        // asked about is recorded either way.
+        let recorded = (counterpart || stated.is_some()).then_some(*name);
+        if let Some(data) = supply(faces, answers, index, recorded) {
+            unmappable(answers, Some(index));
+            return Some(data);
         }
     }
 
@@ -1272,11 +1279,20 @@ fn answer_fallback(
     }
 
     // Nothing in the set answers the name the file states: hayro's own fallback still draws the page,
-    // and the name is named absent. A composite font the file states no character map for is named
-    // with it: its codes name glyphs of the face they were written for, so no other face can draw
-    // them, and the page's letters are the fallback's rather than the document's.
-    if let Some(stated_name) = names.first() {
-        record_absent(answers, stated_name);
+    // and the name is named absent. A carried face of the family's class is no answer for a font the
+    // file names — the codes belong to the program it names, and only that program or its counterpart
+    // at the same advances and shape answers them — so such a name is named absent rather than
+    // substituted. A composite font the file states no character map for is named with it: its codes
+    // name glyphs of the face they were written for, so no other face can draw them, and the page's
+    // letters are the fallback's rather than the document's. A query the file states no font
+    // dictionary for names nothing the document can be said to name, so no absent sentence is raised
+    // for it: the ranked fallback face draws it. A name a face of the set answers is not absent
+    // either, even where the file's own program could not be read: the damaged program is named
+    // instead.
+    if let Some(stated) = stated
+        && !held
+    {
+        record_absent(answers, &stated.name);
     }
     unmappable(answers, None);
     default(query)

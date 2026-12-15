@@ -1,0 +1,122 @@
+{
+  "id": "docx/named-calibri",
+  "format": "docx",
+  "direct": true,
+  "chain": [],
+  "source": {
+    "digest": "sha256-718313bbf15d5c4d93c6b77a334678122eccf34c697b4f091c8bf0f221c6fe92",
+    "metadata_excluded": [
+      "the two dcterms dates in docProps/core.xml, which the writer stamps with the time it wrote the file"
+    ]
+  },
+  "produced": {
+    "filter": "writer_pdf_Export",
+    "metadata_excluded": [
+      "the document dates and the trailer's identifier, which the reference stamps with the time it ran",
+      "the document checksum the reference writes into the trailer, which covers those stamps",
+      "the whole XMP packet, which carries the reference's own dates and document identifiers and is replaced by a placeholder rather than read",
+      "the six-letter tag the reference puts in front of every font subset's name",
+      "the reference's own encoding of a face — the subset it splits the face into, the program, the widths and the character map of that subset — which the reference chooses differently from one run to the next; what a page drew in is recorded by the face's name and the face file's digest instead"
+    ],
+    "digest": "sha256-71f1fe4b190799c592908806e7fd4a613bf506ee7ba1149db8af19a219cf32e5"
+  },
+  "pages": {
+    "blank": [],
+    "pages": [
+      {
+        "page": 1,
+        "width_pt": 595.304,
+        "height_pt": 841.89,
+        "faces": [
+          "Carlito"
+        ],
+        "lines": [
+          {
+            "text": "A paragraph long enough to reach the end of",
+            "x_pt": 144.1,
+            "y_pt": 84.001,
+            "size_pt": 16.0
+          },
+          {
+            "text": "its column and break where the face's own",
+            "x_pt": 144.1,
+            "y_pt": 103.551,
+            "size_pt": 16.0
+          },
+          {
+            "text": "advances put the break, so a page states",
+            "x_pt": 144.1,
+            "y_pt": 123.101,
+            "size_pt": 16.0
+          },
+          {
+            "text": "whether the counterpart keeps the family's",
+            "x_pt": 144.1,
+            "y_pt": 142.651,
+            "size_pt": 16.0
+          },
+          {
+            "text": "metrics: every line here is measured in the face",
+            "x_pt": 144.1,
+            "y_pt": 162.201,
+            "size_pt": 16.0
+          },
+          {
+            "text": "that stands in for the one named.",
+            "x_pt": 144.1,
+            "y_pt": 181.751,
+            "size_pt": 16.0
+          },
+          {
+            "text": "A paragraph long enough to reach the end of its column and break",
+            "x_pt": 144.1,
+            "y_pt": 197.551,
+            "size_pt": 11.0
+          },
+          {
+            "text": "where the face's own advances put the break, so a page states",
+            "x_pt": 144.1,
+            "y_pt": 211.001,
+            "size_pt": 11.0
+          },
+          {
+            "text": "whether the counterpart keeps the family's metrics: every line here",
+            "x_pt": 144.1,
+            "y_pt": 224.451,
+            "size_pt": 11.0
+          },
+          {
+            "text": "is measured in the face that stands in for the one named.",
+            "x_pt": 144.1,
+            "y_pt": 237.901,
+            "size_pt": 11.0
+          }
+        ],
+        "pictures": []
+      }
+    ]
+  },
+  "faces": {
+    "named": [
+      {
+        "face": "Calibri",
+        "source": "the document's styles",
+        "metric_substitute": "Carlito"
+      }
+    ],
+    "default": null,
+    "used": [
+      "Carlito"
+    ],
+    "metric_compatible": [
+      {
+        "face": "Carlito",
+        "substitutes": "Calibri"
+      }
+    ],
+    "not_metric_compatible": [],
+    "without_metric_substitute": []
+  },
+  "engine_computed": [],
+  "not_shown": []
+}

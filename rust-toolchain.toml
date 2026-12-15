@@ -2,8 +2,9 @@
 # `1.99` or `1.99.x` would select the newest patch of the series and could drift.
 #
 # 1.100 is deliberately not taken, although it is current stable: the standard library's Unicode
-# tables change at 1.100 and not at 1.99, and the writer decides sheet names, style ids and font
-# names through case mapping, so 1.100 would move a behaviour 1.99.1 leaves alone.
+# tables change at 1.100 and not at 1.99, the writer decides sheet names, style ids and font names
+# through case mapping, and the face layer resolves a family by its lowercased name, so 1.100 would
+# move behaviours 1.99.1 leaves alone.
 #
 # The components are the ones the checks need: `rustfmt` and `clippy`. The lint bar is
 # `cargo clippy --workspace --all-targets` — the plain invocation compiles no test code. The gate's

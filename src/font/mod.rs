@@ -92,7 +92,7 @@ pub(crate) mod pdf;
 use std::sync::{Arc, LazyLock, OnceLock};
 
 use crate::vocabulary::{FONT, vocabulary};
-pub(crate) use carried::MATH_FAMILY;
+pub(crate) use carried::{MATH_FAMILY, subset_name};
 use cff::Cff;
 use cmap::Mapping;
 pub(crate) use glyf::Component;
@@ -153,6 +153,40 @@ pub(crate) enum Outlines {
     Cff,
 }
 
+/// One glyph a font program states: a glyph of the face, or the engine's own box.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Glyph {
+    /// A glyph of the face, by its id.
+    Face(u16),
+    /// The box the engine draws for a character no face holds, where the face states no missing
+    /// glyph of its own: the face's missing-glyph advance in its own units, which the box also takes.
+    Box(u16),
+}
+
+/// Whether `glyph` — the face's missing glyph, zero — is one a page draws nothing for: a blank no
+/// face maps is drawn as nothing rather than as the missing-glyph box, and counted for nothing.
+pub(crate) fn blank(glyph: u16, character: char) -> bool {
+    glyph == 0 && character.is_whitespace()
+}
+
+/// The engine's box for a character no face draws, in a face's own units: two rectangles — the
+/// box's outer edge and the inner one its border leaves — each as `[x0, y0, x1, y1]`, the outer
+/// contour clockwise and the inner one counter-clockwise so the non-zero winding rule leaves it
+/// hollow. It is as wide as four fifths of `advance` and as tall as seven tenths of the em, its
+/// border a twentieth of the em thick; `None` when the advance or the em leaves no room for one.
+#[must_use]
+pub(crate) fn box_ring(units_per_em: u16, advance: u16) -> Option<[[i32; 4]; 2]> {
+    let em = i32::from(units_per_em);
+    let advance = i32::from(advance);
+    let (width, height, border) = (advance * 4 / 5, em * 7 / 10, (em / 25).max(1));
+    let x0 = (advance - width) / 2;
+    let x1 = x0 + width;
+    let outer = [x0, 0, x1, height];
+    let inner = [x0 + border, border, x1 - border, height - border];
+    let [inner_left, inner_bottom, inner_right, inner_top] = inner;
+    (inner_right > inner_left && inner_top > inner_bottom).then_some([outer, inner])
+}
+
 /// One parsed face: its tables, its metrics and its character map.
 pub(crate) struct Face {
     /// The file the face is in, owned: nothing borrows from a caller's stack.
@@ -166,9 +200,7 @@ pub(crate) struct Face {
     /// `hhea`'s ascent and descent, in font units, or `OS/2`'s when `hhea` states zero.
     ascender: i16,
     descender: i16,
-    /// `hhea`'s line gap, in font units. Read by the measurement instrument the layout data comes
-    /// from; the engine's own line metric omits it.
-    #[cfg(any(test, feature = "test-support"))]
+    /// `hhea`'s line gap, in font units: the room the face states between one line and the next.
     line_gap: i16,
     /// `head`'s bounding box, in font units.
     bbox: [i16; 4],
@@ -200,8 +232,8 @@ const HHEA_DESCENT: usize = 6;
 /// The vertical metrics a face is laid out with: `hhea`'s, or `OS/2`'s where `hhea` states zero,
 /// because a zero ascent would collapse every line a face is measured in.
 ///
-/// The face's line gap is not part of what this answers: a line's height is the face's ascent plus
-/// its descent, and the space between lines is the document's own statement rather than the face's.
+/// The face's line gap is answered separately ([`Face::line_gap`]), because the two families that
+/// space a line take it differently: a Word line adds it, and a deck's and a workbook's do not.
 fn vertical(hhea: (i16, i16), os2: Option<&tables::Os2>) -> (i16, i16) {
     let Some(os2) = os2 else {
         return hhea;
@@ -448,7 +480,6 @@ impl Face {
         let ascender = i16_at(hhea, 4).ok_or(FontError::Malformed("`hhea` states no ascent"))?;
         let descender =
             i16_at(hhea, HHEA_DESCENT).ok_or(FontError::Malformed("`hhea` states no descent"))?;
-        #[cfg(any(test, feature = "test-support"))]
         let line_gap = i16_at(hhea, HHEA_DESCENT + 2)
             .ok_or(FontError::Malformed("`hhea` states no line gap"))?;
         let number_of_h_metrics =
@@ -495,7 +526,6 @@ impl Face {
             units_per_em,
             ascender,
             descender,
-            #[cfg(any(test, feature = "test-support"))]
             line_gap,
             bbox,
             cap_height,
@@ -572,12 +602,8 @@ impl Face {
         self.descender
     }
 
-    /// `hhea`'s line gap, in font units.
-    ///
-    /// The engine's own line metric deliberately omits it: [`Face::height`] is ascent plus descent,
-    /// because the space between lines is the document's own statement. The Word layout data's line
-    /// height uses it, because a line's height there is ascender − descender + line gap.
-    #[cfg(any(test, feature = "test-support"))]
+    /// `hhea`'s line gap, in font units: the room the face states between one line and the next,
+    /// which a Word page's line height includes and a deck's and a workbook's own spacing does not.
     #[must_use]
     pub(crate) fn line_gap(&self) -> i16 {
         self.line_gap
@@ -781,7 +807,7 @@ impl Face {
     }
 
     /// Whether a glyph draws anything.
-    fn has_outline(&self, glyph: u16) -> bool {
+    pub(crate) fn has_outline(&self, glyph: u16) -> bool {
         if let Some(cff) = &self.cff {
             return cff.glyph_has_outline(glyph);
         }

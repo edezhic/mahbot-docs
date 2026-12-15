@@ -8,10 +8,15 @@
 //!
 //! 1. a face the **document embeds** whose family is the run's own name for the unit's slot;
 //! 2. the face the document **names** for that slot, by family name — its metric-compatible
-//!    substitute when the family itself is not present — resolved in this set;
+//!    counterpart when the family itself is not present, and for the Latin slot a carried face of the
+//!    family's class when no counterpart covers it — resolved in this set;
 //! 3. a face **installed on the machine** that can draw every character of the unit;
 //! 4. a face the **engine carries** that can draw every character of the unit;
-//! 5. otherwise the unit's characters are named undrawable.
+//! 5. otherwise the unit is drawn in the first candidate that can be read, as that face's missing
+//!    glyph, and its characters are named undrawable.
+//!
+//! A carried face of the family's class is a substitution, and the page names it; so is a family no
+//! face of the set answers.
 //!
 //! Steps 3 and 4 are the two pools the set holds, taken in the order the set holds their sources.
 //! A page's set ([`Faces::system`]) is built with the machine's faces first, so a page draws in an
@@ -29,10 +34,11 @@
 //! The last four make the order total, so the same set of faces gives the same picture whatever
 //! order the directories listed them in.
 //!
-//! A family's own bold or italic member is taken where the set holds one, and the regular member
-//! otherwise, which is when the weight is drawn as a stroke or the text as a lean and the answer says
-//! so. A family the set holds in another style is not a substitution: the document's statement of the
-//! family is kept, and only the weight is the engine's.
+//! A family's own bold or italic member is taken where the set holds one — which the five counterpart
+//! families always do — and the regular member otherwise, which is when the weight is drawn as a
+//! stroke or the text as a lean and the answer says so. A family the set holds in another style is not
+//! a substitution: the document's statement of the family is kept, and only the weight is the
+//! engine's.
 //!
 //! # What one drawing keeps
 //!
@@ -65,16 +71,19 @@
 //! face. A run that states no name for a slot takes the run's Latin name; a run that states no name
 //! at all is asked for the stated default — [`DEFAULT_FAMILY`] for the Latin and complex slots and
 //! [`FALLBACK_EAST_ASIAN_FAMILY`] for the East Asian one, which the writer's layout reads from here
-//! too. A set that does not hold the family it is asked for draws the run in
-//! the ranked face for its script, and the answer names the face that drew it, so a caller can tell a
-//! document that names a face from one that leaves the choice to the engine.
+//! too. A run that names no family states nothing about faces, so its page says nothing: the default
+//! family is drawn in its own face or in its counterpart. A run that names a family the set answers
+//! with another face says which face drew it, so a caller can tell a document that names a face from
+//! one that leaves the choice to the engine.
 //!
 //! # What "can draw the character" means
 //!
-//! `Face::glyph` answers an outline, and a character without one is not drawn — but a space and the
-//! joiners are characters a face places and never draws, and a face is not refused a unit for them:
-//! `places` asks for an outline, or for an advance when the character is blank, or for nothing at
-//! all when it is a default ignorable. A placeholder face draws nothing at all and is never chosen.
+//! `Face::glyph` answers an outline, and a character without one is drawn as the face's missing glyph
+//! — its box, at that glyph's own advance — so the text after it sits where an editor puts it, while
+//! the character itself is named undrawable. A space and the joiners are characters a face places and
+//! never draws, and a face is not refused a unit for them: `places` asks for an outline, or for an
+//! advance when the character is blank, or for nothing at all when it is a default ignorable. A
+//! placeholder face draws nothing at all and is never chosen.
 //!
 //! # What a run comes back as
 //!
@@ -83,14 +92,16 @@
 //! each piece, and places the pieces left to right — and inside a right-to-left run right to left,
 //! because the shaper answers a run's glyphs in logical order and the first of them is its rightmost.
 //! A bracket in a right-to-left run is drawn as its pair, which is what `unicode::mirror` is for.
-//! A unit no face can draw contributes its characters to `Drawn::undrawn` and no advance; a unit
-//! whose face draws only some of its characters contributes the ones it can and names the rest.
+//! A unit no face can draw contributes its characters to `Drawn::undrawn` and is drawn as the missing
+//! glyph of the face the choice reached; a unit whose face draws only some of its characters
+//! contributes the ones it can, draws the rest as that glyph, and names them.
 //!
-//! `Drawn::events` says what the answer must be told: that the default drew a run, that a named
-//! face did not, that a script's text was drawn in another face, that a weight was synthesised, that
-//! a face states no layout for a script, that a face could not be read, that a face's own layout
-//! asked for more work than the engine does, or that a face carries a character only as a picture the
-//! page cannot place. Events are deduplicated within one run; the page deduplicates across runs.
+//! `Drawn::events` says what the answer must be told: that a named family was drawn in a carried face
+//! of its class, that the set holds no face of a named family, that a script's text was drawn in
+//! another face, that a weight was synthesised, that a face states no layout for a script, that a face
+//! could not be read, that a face's own layout asked for more work than the engine does, or that a
+//! face carries a character only as a picture the page cannot place. Events are deduplicated within
+//! one run; the page deduplicates across runs.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
@@ -215,6 +226,12 @@ impl Entry {
         self.states(key) || self.folds_to(folded)
     }
 
+    /// Whether the face is the metric-compatible counterpart of `name`, which answers the name
+    /// without a substitution ([`carried::StandIn::Counterpart`]).
+    fn is_counterpart_of(&self, name: &str) -> bool {
+        carried::counterpart(name).is_some_and(|face| self.key.eq_ignore_ascii_case(face))
+    }
+
     /// The family the face is known by.
     fn family(&self) -> &str {
         self.stated.as_ref().map_or_else(
@@ -267,17 +284,23 @@ pub struct Embedded {
     pub bytes: Vec<u8>,
 }
 
-/// How a name a file states resolved in a set: the face the name itself, or the metric-compatible
-/// substitute a suite draws it with.
-///
-/// The two are kept apart because only one of them is a substitution: a PDF that names a face the set
-/// holds draws in that face and says nothing, while one drawn in a substitute is named in the
-/// document's notes.
+/// How a name a file states resolved in a set: the face the name itself, or its counterpart. The two
+/// are kept apart because only one of them is a substitution: see [`carried::StandIn::Counterpart`].
 pub(crate) enum Matched {
     /// The set holds a face whose family or PostScript name is the stated one.
     Stated(usize),
-    /// The set holds the metric-compatible substitute for the stated name.
-    Substituted(usize),
+    /// The set holds the family's metric-compatible counterpart: the name is answered.
+    Counterpart(usize),
+}
+
+impl Matched {
+    /// The face the match drew, and whether it is the counterpart rather than the name itself.
+    pub(crate) fn drawn(&self) -> (usize, bool) {
+        match *self {
+            Self::Stated(index) => (index, false),
+            Self::Counterpart(index) => (index, true),
+        }
+    }
 }
 
 impl Faces {
@@ -594,12 +617,16 @@ impl Faces {
         self.with_kept(|kept| kept.parsed)
     }
 
-    /// The face a stated name resolves to: the family or PostScript name the set holds, else the
-    /// metric-compatible substitute a suite draws it with.
+    /// The face a stated name resolves to as a *program*: the family or PostScript name the set
+    /// holds, else its metric-compatible counterpart ([`carried::StandIn::Counterpart`]).
     ///
-    /// This is the resolution a page view applies to a name a run states (step 2 of the module's
-    /// rule), read by the PDF arm for a font the file names and does not embed. The member of the
-    /// stated weight and slant is taken where the set holds one, and the regular member otherwise.
+    /// This is the resolution the PDF arm applies to a font the file names and does not embed, where
+    /// the question is which program draws the file's codes. A carried face of the family's class is
+    /// not an answer to it: that is the per-character fallback a run's text takes
+    /// ([`Faces::named_candidates`]), and a face of another program draws neither a simple font's
+    /// character codes nor a composite font's glyph numbers as the program they name does, where the
+    /// counterpart states that program's own advances and shape. The member of the stated weight and
+    /// slant is taken where the set holds one, and the regular member otherwise.
     pub(crate) fn face_named(&self, name: &str, bold: bool, italic: bool) -> Option<Matched> {
         let name = crate::support::without_subset_prefix(name);
         if name.is_empty() {
@@ -618,9 +645,12 @@ impl Faces {
         if let Some(index) = self.best_where(|entry| entry.folds_to(&folded), bold, italic) {
             return Some(Matched::Stated(index));
         }
-        let substitute = carried::substitute(name)?;
-        self.best(self.held(&substitute.to_lowercase()), bold, italic)
-            .map(Matched::Substituted)
+        match carried::stand_in(name) {
+            carried::StandIn::Counterpart(face) => self
+                .best(self.held(&face.to_lowercase()), bold, italic)
+                .map(Matched::Counterpart),
+            carried::StandIn::Class(_) => None,
+        }
     }
 
     /// The best face of the machine's and the crate's own that `test` accepts, ranked as the choice
@@ -637,15 +667,18 @@ impl Faces {
         self.best(candidates, bold, italic)
     }
 
-    /// Whether the face at `index` is the one `name` states — [`Entry::is_named`], the comparison
-    /// [`Faces::face_named`] makes, so an answer that says which face drew a name agrees with the
-    /// face it chose for it.
+    /// Whether the face at `index` answers the name `name`: it is the face the name states, or its
+    /// counterpart. [`Entry::is_named`] is the comparison [`Faces::face_named`] makes, so an answer
+    /// that says which face drew a name agrees with the face it chose for it.
     pub(crate) fn drew_named(&self, index: usize, name: &str) -> bool {
         let Some(entry) = self.entries.get(index) else {
             return false;
         };
         let name = crate::support::without_subset_prefix(name);
-        !name.is_empty() && entry.is_named(&name.to_lowercase(), &fold(name))
+        if name.is_empty() {
+            return false;
+        }
+        entry.is_named(&name.to_lowercase(), &fold(name)) || entry.is_counterpart_of(name)
     }
 
     /// The best of `held` for a requested weight and slant, or nothing when the set holds none.
@@ -703,10 +736,10 @@ impl Faces {
 /// What one document's drawing keeps, and the bounds it keeps them within.
 ///
 /// Every keep is bounded — the faces by the bytes one drawing may keep parsed, the families resolved
-/// for a run's slots by the slots, the orders and the rankings by the set's own families and by the
-/// scripts, the decisions by the count one document may keep — and none of them decides the picture: a
-/// face or a decision past its bound is parsed or made again, and the same text is drawn in the same
-/// face whatever is kept.
+/// for a run's slots by the slots, the stated names by the names the document's runs state, the
+/// orders and the rankings by the set's own families and by the scripts, the decisions by the count
+/// one document may keep — and none of them decides the picture: a face or a decision past its bound
+/// is parsed or made again, and the same text is drawn in the same face whatever is kept.
 #[derive(Default)]
 struct Kept {
     /// The faces read so far, by their entry: the face itself when its bytes fit the keep, `None` for
@@ -732,6 +765,27 @@ struct Kept {
     /// The decision made for a unit, by the order it was made in and the unit's characters: what the
     /// walk answered, kept while the count the vocabulary states allows.
     decisions: BTreeMap<(usize, Vec<char>), Decision>,
+    /// What each family a run states means to [`Faces::say`], by the spelling stated: a run says one
+    /// family on every unit, so the name's lookup forms and what the set holds under them are worked
+    /// out once for the document rather than once for each unit.
+    said: BTreeMap<String, Said>,
+}
+
+/// What a stated family name means to [`Faces::say`]: the forms the set looks the name up by and the
+/// faces it holds under them.
+struct Said {
+    /// The name the set looks faces up by: without a subset prefix and lowercased.
+    key: String,
+    /// The name without its subset prefix, as the set compares and names it.
+    stripped: String,
+    /// The name with the differences two hands writing one name disagree on removed.
+    folded: String,
+    /// The document's own embedded faces of the name.
+    embedded: Arc<[usize]>,
+    /// Whether the set holds a face of the name other than the document's own embedding.
+    held: bool,
+    /// Whether the set holds any face under the name.
+    holds: bool,
 }
 
 /// What an order is walked for: the family the run states for the unit's slot — empty for a name the
@@ -755,12 +809,11 @@ struct Order {
 }
 
 /// The candidates one order walks, in order: the faces the run names, then the pools ranked for the
-/// unit's script and style, with how many of the first are the run's own.
+/// unit's script and style.
 #[derive(Clone)]
 struct Candidates {
     named: Arc<[usize]>,
     ranking: Arc<[usize]>,
-    named_count: usize,
 }
 
 /// The family the choice last resolved, and the faces the set holds under it.
@@ -874,7 +927,10 @@ impl Kept {
         {
             return Arc::clone(&last.held);
         }
-        let held: Arc<[usize]> = faces.named_candidates(name, bold, italic, carried).0.into();
+        let held: Arc<[usize]> = faces
+            .named_candidates(name, slot, bold, italic, carried)
+            .0
+            .into();
         self.named.insert(
             slot,
             Resolved {
@@ -886,6 +942,29 @@ impl Kept {
             },
         );
         held
+    }
+
+    /// What `stated` means to [`Faces::say`], derived once for the name and kept for the document.
+    fn said(&mut self, faces: &Faces, stated: &str) -> &Said {
+        self.said.entry(stated.to_owned()).or_insert_with(|| {
+            let stripped = crate::support::without_subset_prefix(stated).to_owned();
+            let key = stripped.to_lowercase();
+            let keyed = faces.keyed(&key);
+            let embedded: Arc<[usize]> = keyed
+                .iter()
+                .copied()
+                .filter(|&at| faces.entries[at].source == Source::Document)
+                .collect::<Vec<_>>()
+                .into();
+            Said {
+                folded: fold(&stripped),
+                held: keyed.len() > embedded.len(),
+                holds: !keyed.is_empty(),
+                embedded,
+                key,
+                stripped,
+            }
+        })
     }
 }
 
@@ -921,9 +1000,8 @@ impl<'a> Placing<'a> {
     }
 
     /// The faces the document's names for one font resolve to, in the order the choice tries them:
-    /// each name's own copies, then the family it resolves to or its metric substitute, deduplicated,
-    /// and what the page charges for resolving them — a scan of the set's entries per lookup, three
-    /// lookups at most.
+    /// each name's own copies, then the named family or the face that stands in for it, deduplicated,
+    /// and what the page charges for resolving them — a scan of the set's entries per lookup.
     ///
     /// The page resolves each font's names once, and every character of that font walks the same
     /// list: the cost is the page's own font bound times the set's size, not one scan per character.
@@ -934,7 +1012,9 @@ impl<'a> Placing<'a> {
         let mut seen: BTreeSet<usize> = BTreeSet::new();
         let mut asked = 0;
         for name in names {
-            let (candidates, scans) = self.faces.named_candidates(name, bold, italic, false);
+            let (candidates, scans) =
+                self.faces
+                    .named_candidates(name, Slot::Latin, bold, italic, false);
             asked += scans;
             for index in candidates {
                 if seen.insert(index) {
@@ -949,10 +1029,10 @@ impl<'a> Placing<'a> {
     /// pools of the character's script — and how many faces it asked.
     ///
     /// The walk is the module's rule and the same one [`Faces::choose`] walks: the faces the document
-    /// carries under a name, the family the name resolves to or its metric substitute, then the ranked
-    /// pools. A face that cannot place the character does not stop the walk, which is what makes a PDF
-    /// whose composite font is named after a family the set holds but cannot draw a character agree with
-    /// the Office arm drawing the same character under the same set.
+    /// carries under a name, the family the name resolves to or the face that stands in for it, then
+    /// the ranked pools. A face that cannot place the character does not stop the walk, which is what
+    /// makes a PDF whose composite font is named after a family the set holds but cannot draw a
+    /// character agree with the Office arm drawing the same character under the same set.
     pub(crate) fn place(
         &mut self,
         character: char,
@@ -996,15 +1076,21 @@ impl<'a> Placing<'a> {
                     Formed::Unknown => None,
                 },
             );
-        match placed {
-            Some(reached) => (Sequence::One(reached), asked),
-            None if several => (Sequence::Several, asked),
-            None => (Sequence::None, asked),
+        // A face that places every character but forms them into several is the page's loss rather
+        // than a box: the statement is text the page cannot hold at one position.
+        if several && placed.as_ref().is_none_or(|reached| reached.glyph == 0) {
+            (Sequence::Several, asked)
+        } else {
+            let sequence = placed.map_or(Sequence::None, Sequence::One);
+            (sequence, asked)
         }
     }
 
     /// The walk both of the above share: the document's names for the font, then the ranked pools of
-    /// the script the text is in, asking each face in turn until one answers with a glyph.
+    /// the script the text is in, asking each face in turn until one answers with a glyph. A
+    /// statement no face places falls to the first face that can be read, as that face's missing
+    /// glyph ([`Reached::glyph`] zero): the box an editor shows, at the glyph's own advance, rather
+    /// than a hole.
     fn walk(
         &mut self,
         named: &[usize],
@@ -1014,10 +1100,14 @@ impl<'a> Placing<'a> {
         mut ask: impl FnMut(&Face) -> Option<u16>,
     ) -> (Option<Reached>, usize) {
         let mut asked = 0;
+        let mut readable: Option<Reached> = None;
         for &index in named {
             asked += 1;
             if let Some(placed) = self.asking(index, &mut ask) {
                 return (Some(placed), asked);
+            }
+            if readable.is_none() {
+                readable = self.reading(index);
             }
         }
         let ranking = self.rankings.of(self.faces, script, bold, italic);
@@ -1026,8 +1116,11 @@ impl<'a> Placing<'a> {
             if let Some(placed) = self.asking(index, &mut ask) {
                 return (Some(placed), asked);
             }
+            if readable.is_none() {
+                readable = self.reading(index);
+            }
         }
-        (None, asked)
+        (readable, asked)
     }
 
     /// The face at `index`, parsed for this page, when it answers `ask`.
@@ -1042,6 +1135,17 @@ impl<'a> Placing<'a> {
             face: index,
             held,
             glyph,
+        })
+    }
+
+    /// The face at `index` parsed for this page, as the face a statement no candidate places is
+    /// drawn in: its missing glyph.
+    fn reading(&mut self, index: usize) -> Option<Reached> {
+        let held = self.face(index)?;
+        Some(Reached {
+            face: index,
+            held,
+            glyph: 0,
         })
     }
 
@@ -1131,8 +1235,9 @@ pub(crate) struct Reached {
     pub(crate) face: usize,
     /// The face itself.
     pub(crate) held: Arc<Face>,
-    /// The glyph of that face that draws the character, or [`Face::NO_GLYPH`] when the face places
-    /// it but draws nothing for it — a space, or a default ignorable.
+    /// The glyph of that face that draws the character, [`Face::NO_GLYPH`] when the face places it
+    /// but draws nothing for it — a space, or a default ignorable — and zero when no face places the
+    /// character and the face's missing glyph draws its box.
     pub(crate) glyph: u16,
 }
 
@@ -1357,8 +1462,8 @@ fn fold(name: &str) -> String {
 /// How well a face's weight and slant answer the run's: the exact member first, then the regular one,
 /// then a member of another style, which is drawn with the weight or the lean synthesised.
 fn style_rank(entry: &Entry, bold: bool, italic: bool) -> u8 {
-    match (entry.is_bold() == bold, entry.is_italic() == italic) {
-        (true, true) => 0,
+    match (entry.is_bold(), entry.is_italic()) {
+        (b, i) if b == bold && i == italic => 0,
         (false, false) => 1,
         _ => 2,
     }
@@ -1378,24 +1483,25 @@ pub(crate) fn places(face: &Face, character: char) -> bool {
     face.glyph(character).is_some() || (character.is_whitespace() && face.mapped(character) != 0)
 }
 
-/// The face's ascent and descent at `size_pt`, both positive.
-fn vertical(face: &Face, size_pt: f64) -> (f64, f64) {
+/// The face's ascent, its descent and the gap it states between one line and the next, at
+/// `size_pt`: the first two positive.
+fn vertical(face: &Face, size_pt: f64) -> (f64, f64, f64) {
     let em = f64::from(face.units_per_em());
     (
         f64::from(face.ascender()) * size_pt / em,
         -f64::from(face.descender()) * size_pt / em,
+        f64::from(face.line_gap()) * size_pt / em,
     )
 }
 
-/// Whether a shaped glyph places anything on the page: the missing glyph draws nothing, and a
-/// character that is never drawn — a joiner, a direction mark — places nothing even when the face
-/// maps it. A glyph that places nothing advances nothing either, which is why the run's own advance
-/// is summed from these rather than from every glyph the shaper answered.
+/// Whether a shaped glyph places anything on the page: the missing glyph places the face's box and
+/// takes its advance, and a character that is never drawn — a joiner, a direction mark — places
+/// nothing even when the face maps it. A glyph that places nothing advances nothing either, which is
+/// why the run's own advance is summed from these rather than from every glyph the shaper answered.
 fn placed_glyph(characters: &[char], glyph: &shape::Glyph) -> bool {
-    glyph.id != 0
-        && !characters
-            .get(glyph.cluster)
-            .is_some_and(|character| unicode::is_default_ignorable(*character))
+    !characters
+        .get(glyph.cluster)
+        .is_some_and(|character| unicode::is_default_ignorable(*character))
 }
 
 /// Add `event` unless the run has already said it.
@@ -1405,16 +1511,30 @@ fn push(events: &mut Vec<Event>, event: Event) {
     }
 }
 
+/// The face that stands in for `name` in `slot`: only the Latin slot has one, because the counterpart
+/// keeps the family's own advances for the Latin repertoire, while a complex-script or East Asian
+/// run is drawn in the face its script's own preference names. A counterpart's Greek and Cyrillic
+/// are not the named family's own, and a page whose text runs in them names the face that drew it.
+fn stand_in_for(name: &str, slot: Slot) -> Option<&'static str> {
+    if slot != Slot::Latin {
+        return None;
+    }
+    match carried::stand_in(name) {
+        carried::StandIn::Counterpart(face) | carried::StandIn::Class(face) => Some(face),
+    }
+}
+
 impl Faces {
     /// The faces a run naming `name` tries first, in the order the choice tries them: the document's
     /// own copies of the family, then — for a name the engine chose for itself — the copy the crate
     /// carries rather than whatever the machine installed under that name, or, for a name the
-    /// document states, the family the set holds or the substitute a suite draws it with. It also
-    /// answers how many scans of the set's entries that cost, which is what a page charges; a name
-    /// the engine chose for itself is resolved for the renderer, and no page is charged for it.
+    /// document states, the family the set holds or the face that stands in for it. It also answers
+    /// how many scans of the set's entries that cost, which is what a page charges; a name the engine
+    /// chose for itself is resolved for the renderer, and no page is charged for it.
     pub(crate) fn named_candidates(
         &self,
         name: &str,
+        slot: Slot,
         bold: bool,
         italic: bool,
         carried: bool,
@@ -1429,20 +1549,21 @@ impl Faces {
         document.sort_by_key(|index| style_rank(&self.entries[*index], bold, italic));
         order.extend(document);
 
-        // 2. the named family, or the substitute an office suite draws it with. A name the engine
-        // chose for itself is drawn in the copy the crate carries, so the picture does not depend on
-        // what the machine installed under that name, and needs no substitute.
+        // 2. the named family, or the face that stands in for it. A name the engine chose for itself
+        // is drawn in the copy the crate carries, so the picture does not depend on what the machine
+        // installed under that name, and needs no stand-in.
         let mut held = if carried {
             self.matching(&key, Source::Carried)
         } else {
             let held = self.held(&key);
             scans += self.entries.len();
-            match carried::substitute(name) {
-                Some(substitute) if held.is_empty() => {
-                    scans += self.entries.len();
-                    self.held(&substitute.to_lowercase())
-                }
-                _ => held,
+            if held.is_empty()
+                && let Some(face) = stand_in_for(name, slot)
+            {
+                scans += self.entries.len();
+                self.held(&face.to_lowercase())
+            } else {
+                held
             }
         };
         held.sort_by_key(|index| style_rank(&self.entries[*index], bold, italic));
@@ -1454,8 +1575,8 @@ impl Faces {
     /// document, and its position in the keep.
     ///
     /// The order is the module's rule: the document's own faces under the name the run states, the
-    /// family the run names or the substitute a suite draws it with, and then the machine's faces and
-    /// the crate's, each in the order the set holds their sources and each ranked.
+    /// family the run names or the face that stands in for it, and then the machine's faces and the
+    /// crate's, each in the order the set holds their sources and each ranked.
     fn order(
         &self,
         kept: &mut Kept,
@@ -1490,12 +1611,10 @@ impl Faces {
         // run that names no family names none of them, so the default family it is drawn in is not
         // counted as one of its own.
         let ranking = kept.rankings.of(self, script, bold, italic);
-        let named_count = if named.is_some() { held.len() } else { 0 };
         let id = kept.orders.len();
         kept.orders.push(Candidates {
             named: held,
             ranking,
-            named_count,
         });
         kept.walked.insert(key, id);
         id
@@ -1712,13 +1831,13 @@ impl Faces {
         let Some(index) = chosen else {
             return (None, characters[unit.range.clone()].to_vec());
         };
-        let name = named.map_or_else(|| default_family(slot), |(name, _)| name);
         let entry = &self.entries[index];
         self.say(
+            kept,
             run,
             named.map(|(name, _)| name),
-            name,
             entry,
+            slot,
             unit.script,
             events,
         );
@@ -1733,7 +1852,9 @@ impl Faces {
     /// The walk passes over a candidate that cannot draw the unit and stops at the first one that
     /// places every character of it. When none does, the candidate that places the most of them draws
     /// what it can: a unit is never given to a face that draws part of it while another draws all of
-    /// it.
+    /// it. A unit no candidate places at all is drawn in the first candidate that can be read, as its
+    /// missing glyph: a page shows the box an editor shows rather than a hole, and the characters it
+    /// stands for are named.
     fn walk(
         &self,
         kept: &mut Kept,
@@ -1745,12 +1866,19 @@ impl Faces {
     ) -> (Option<Asked>, bool) {
         let total = unit.range.len();
         let mut best: Option<Asked> = None;
+        let mut readable: Option<usize> = None;
         for index in candidates
             .named
             .iter()
             .chain(candidates.ranking.iter())
             .copied()
         {
+            // A face that can draw none of the unit's characters is still the face its missing glyph
+            // stands in when no candidate draws the unit at all, so it is noted before it is passed
+            // over rather than only once it is asked.
+            if readable.is_none() && kept.readable(self, index) {
+                readable = Some(index);
+            }
             if unit
                 .range
                 .clone()
@@ -1770,63 +1898,117 @@ impl Faces {
                 best = Some(asked);
             }
         }
-        (best.filter(|asked| asked.placed > 0), false)
+        if let Some(most) = best.filter(|asked| asked.placed > 0) {
+            return (Some(most), false);
+        }
+        let missing = readable.map(|index| Asked {
+            index,
+            held: kept.face(self, index),
+            placed: 0,
+        });
+        (missing, false)
     }
 
     /// What the choice says about itself: the name the run states, the face that drew the unit, the
     /// weight and slant the face does not state, and whether it states any layout for the script.
     ///
-    /// [`Event::Script`] is raised only where it adds what the absent and substituted sentences do
-    /// not: the run's named family is held, and this slot's text was drawn by another face because
-    /// the named one has no glyphs for the unit's script.
+    /// A family drawn in its own face or its counterpart says nothing (see
+    /// [`carried::StandIn::Counterpart`]) — a counterpart is no substitution, even where the document
+    /// embeds a face of the family that cannot be read. A family drawn in a face of its class — the
+    /// stand-in for a name the set holds nothing of — is named substituted, and so is a family whose
+    /// only faces are the document's own embedded ones and none of them can be read, where the face
+    /// that drew the unit is not a counterpart of the family. A name the set holds neither a face
+    /// nor a stand-in for is named absent: all are facts about the whole document.
+    ///
+    /// [`Event::Script`] says which face drew a unit the family the run names did not: the unit's
+    /// script is not the slot the family is named for, the family is held and has no glyphs for the
+    /// script's characters, or the script is one a counterpart's advances are not the named
+    /// family's own for (Greek and Cyrillic). It is not raised for a face that substituted the
+    /// family itself.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the face choice's own account of one unit: the keep it asked, the run, the face \
+                  that drew it and the slot and script it was drawn for"
+    )]
     fn say(
         &self,
+        kept: &mut Kept,
         run: &Run<'_>,
         named: Option<&str>,
-        name: &str,
         entry: &Entry,
+        slot: Slot,
         script: &'static str,
         events: &mut Vec<Event>,
     ) {
         let family = entry.family().to_owned();
-        // Whether the set holds a face of the family the run states, or of the substitute a suite
-        // draws it with: either answers the name. Whether it holds one *of that family's own name* is
-        // a different question, and the only one the script sentence adds to: where the family is
-        // absent or substituted, the sentence below has already said why the text was not drawn in it.
-        let by_name = self.holds(&name.to_lowercase());
-        let held = by_name
-            || carried::substitute(name)
-                .is_some_and(|substitute| self.holds(&substitute.to_lowercase()));
-        if named.is_none() {
-            push(
-                events,
-                Event::Default {
-                    drawn: family.clone(),
-                },
-            );
-        } else if entry.source != Source::Document {
-            if held {
-                if !entry.key.eq_ignore_ascii_case(name) {
+        // A run that names no family leaves the choice to the engine, so there is no statement of
+        // the document's for the page to contradict: the default family is drawn in its own face or
+        // in its counterpart, and a document that states nothing says nothing.
+        if let Some(stated) = named {
+            // A run says one family on every unit: the set's lookup forms of the name and what it
+            // holds under them are derived once for the document rather than once for each unit.
+            let (diverges, answered, embedded, counterpart, stand_in) = {
+                let said = kept.said(self, stated);
+                let counterpart = entry.is_counterpart_of(&said.stripped);
+                let diverges = entry.source != Source::Document
+                    && !entry.is_named(&said.key, &said.folded)
+                    && !counterpart;
+                let answered = diverges && self.answers(&said.key, &said.stripped, slot);
+                let embedded =
+                    (diverges && said.holds && !said.held).then(|| Arc::clone(&said.embedded));
+                let stand_in = diverges
+                    && !said.holds
+                    && stand_in_for(&said.stripped, slot)
+                        .is_some_and(|face| entry.key.eq_ignore_ascii_case(face));
+                (diverges, answered, embedded, counterpart, stand_in)
+            };
+            if diverges {
+                // A face of the family's class — the stand-in for a named family the set holds
+                // nothing of — that drew the unit is the whole substitution the document names, and
+                // so is any face that drew it where the family the set holds is only the document's
+                // own embedded face and that face cannot be read at all: the family's pages are
+                // drawn in another face. A family the set holds a readable face of — on this
+                // machine, in the crate or in the document's own embedding — is not substituted by a
+                // unit that fell to another face: that is a matter of the unit's script.
+                let substituted = match embedded {
+                    Some(embedded) => embedded.iter().all(|&at| !kept.readable(self, at)),
+                    None => stand_in,
+                };
+                if slot == Slot::Latin {
+                    if substituted {
+                        push(
+                            events,
+                            Event::Substituted {
+                                named: stated.to_owned(),
+                                drawn: family.clone(),
+                            },
+                        );
+                    } else if !answered {
+                        push(
+                            events,
+                            Event::Absent {
+                                named: stated.to_owned(),
+                            },
+                        );
+                    }
+                }
+                // The family the run names — or the face that stands in for it — is not what drew
+                // this unit's text: the unit's script is not the slot the family is named for, or
+                // the family has no glyphs for it.
+                if !substituted && (slot != Slot::Latin || answered) {
                     push(
                         events,
-                        Event::Substituted {
-                            named: name.to_owned(),
+                        Event::Script {
+                            script,
                             drawn: family.clone(),
                         },
                     );
                 }
-            } else {
-                push(
-                    events,
-                    Event::Absent {
-                        named: name.to_owned(),
-                    },
-                );
             }
-            // The family the run states is held under its own name and this unit's text was drawn by
-            // another face: that family has no glyphs for this script's characters. Where the family
-            // is absent or substituted, the sentence above has already said it.
-            if by_name && !entry.key.eq_ignore_ascii_case(name) {
+            // A counterpart keeps the named family's Latin advances — and is no substitution — but
+            // its Greek and Cyrillic advances are not the named family's own, so a page whose text
+            // runs in them names the face that drew it.
+            if counterpart && matches!(script, "Greek" | "Cyrillic") {
                 push(
                     events,
                     Event::Script {
@@ -1863,6 +2045,17 @@ impl Faces {
                 },
             );
         }
+    }
+
+    /// Whether the set answers the name `key` (the family `name` in its lookup form) in `slot`: it
+    /// holds a face of the family, or the face that stands in for it. Where it does, a unit drawn in
+    /// another face was drawn there because the family has no glyphs for the unit's script, not
+    /// because the set holds nothing of the family.
+    fn answers(&self, key: &str, name: &str, slot: Slot) -> bool {
+        if self.holds(key) {
+            return true;
+        }
+        stand_in_for(name, slot).is_some_and(|face| self.holds(&face.to_lowercase()))
     }
 
     /// What the chosen face cannot draw of the unit: a character it maps to a picture it cannot
@@ -2079,7 +2272,7 @@ impl Faces {
             let Ok(parsed) = kept.face(self, piece.face) else {
                 continue;
             };
-            let (ascent_pt, descent_pt) = vertical(&parsed, size_pt);
+            let (ascent_pt, descent_pt, line_gap_pt) = vertical(&parsed, size_pt);
             let start = cursor;
             let mut placed = Vec::with_capacity(piece.glyphs.len());
             for glyph in &piece.glyphs {
@@ -2118,6 +2311,7 @@ impl Faces {
                 glyphs: placed,
                 ascent_pt,
                 descent_pt,
+                line_gap_pt,
                 synthetic_bold: run.bold && !entry.is_bold(),
                 synthetic_italic: run.italic && !entry.is_italic(),
             });
@@ -2208,10 +2402,10 @@ impl Faces {
     /// This walk is not cut by the page's face-choice bound: a line's height decides where every line
     /// after it lands, so a height cut short would move the glyphs of the whole page.
     ///
-    /// One line's height is the face's ascent plus its descent: the em above the baseline and the em
-    /// below it, which is the band a line's glyphs occupy. The face's line gap is not added — a
-    /// paragraph's own spacing is the document's, not the face's. A set whose faces cannot be read at
-    /// all answers the crate's own face's metrics, so a line still has a height.
+    /// A line's height is the face's ascent plus its descent: the em above the baseline and the em
+    /// below it, which is the band a line's glyphs occupy — what a deck and a workbook space a line
+    /// by. The face's line gap is [`Metrics::line_gap_pt`], answered beside it. A set whose faces
+    /// cannot be read at all answers the crate's own face's metrics, so a line still has a height.
     pub(crate) fn metrics(
         &self,
         named: &Named,
@@ -2223,8 +2417,48 @@ impl Faces {
         self.metrics_face(named, text, bold, italic, size_pt).0
     }
 
+    /// The family of `face` when a run naming `named` does not reach it: the run states a family
+    /// the set holds faces of — in any slot it states one — and `face` is none of them, so a line
+    /// standing on `face`'s height stands on a face the run does not name. `None` when the run
+    /// states no family, when the set holds nothing under the names it states, or when the names
+    /// reach `face` — a family drawn in its own face or its counterpart is not unnamed.
+    pub(crate) fn unnamed(
+        &self,
+        named: &Named,
+        bold: bool,
+        italic: bool,
+        face: usize,
+    ) -> Option<&str> {
+        self.with_kept(|kept| self.unnamed_in(kept, named, bold, italic, face))
+    }
+
+    /// [`Faces::unnamed`], on the keep the drawing already holds.
+    fn unnamed_in(
+        &self,
+        kept: &mut Kept,
+        named: &Named,
+        bold: bool,
+        italic: bool,
+        face: usize,
+    ) -> Option<&str> {
+        let mut holds = false;
+        for slot in [Slot::Latin, Slot::EastAsian, Slot::Complex] {
+            let Some((name, carried)) = named_for(named, slot) else {
+                continue;
+            };
+            let held = kept.named(self, slot, name, bold, italic, carried);
+            if held.contains(&face) {
+                return None;
+            }
+            holds |= !held.is_empty();
+        }
+        holds
+            .then(|| self.name(face))
+            .filter(|family| !family.is_empty())
+    }
+
     /// [`Faces::metrics`], and the family of the face that set them when the run names a face this
-    /// set holds and the line stands on another one's height instead.
+    /// set holds and the line stands on another one's height instead ([`Faces::unnamed`]).
     ///
     /// A run that names a face has said what its text is drawn in, and a line whose height comes
     /// from that face says nothing. A run that names nothing has left the choice to the engine, and
@@ -2246,9 +2480,9 @@ impl Faces {
             .find(|character| Direction::of(*character).is_some());
         let slot = strong.map_or(Slot::Latin, unicode::slot);
         let script = strong.map_or("Latin", unicode::script);
-        let named = named_for(named, slot);
+        let stated = named_for(named, slot);
         self.with_kept(|kept| {
-            let id = self.order(kept, named, slot, script, bold, italic);
+            let id = self.order(kept, stated, slot, script, bold, italic);
             let candidates = kept.orders[id].clone();
             // One walk answers both the face that draws the text's strong character and, when none
             // does, the first candidate that can be read at all.
@@ -2273,9 +2507,14 @@ impl Faces {
                     chosen = Some(index);
                     break;
                 }
+                // Text of no strong character can be drawn by nothing this walk asks, so the first
+                // candidate that can be read is its answer.
+                if strong.is_none() && readable.is_some() {
+                    break;
+                }
             }
             let chosen = chosen.or(readable);
-            let (ascent_pt, descent_pt) = chosen
+            let (ascent_pt, descent_pt, line_gap_pt) = chosen
                 .and_then(|index| kept.face(self, index).ok())
                 .map_or_else(
                     || vertical(Face::bundled(), size_pt),
@@ -2283,14 +2522,14 @@ impl Faces {
                 );
             // The face the line stands on, when the run named a family this set holds and that is
             // not it.
-            let unnamed = chosen
-                .filter(|index| candidates.named_count > 0 && !candidates.named.contains(index))
-                .map(|index| self.name(index));
+            let unnamed =
+                chosen.and_then(|index| self.unnamed_in(kept, named, bold, italic, index));
             (
                 Metrics {
                     ascent_pt,
                     descent_pt,
-                    line_height_pt: ascent_pt + descent_pt,
+                    line_gap_pt,
+                    text_height_pt: ascent_pt + descent_pt,
                 },
                 unnamed,
             )
@@ -2331,6 +2570,8 @@ pub(crate) struct Segment {
     pub ascent_pt: f64,
     /// The face's descent at the run's size, in points, positive below the baseline.
     pub descent_pt: f64,
+    /// The gap the face states between one line and the next at the run's size, in points.
+    pub line_gap_pt: f64,
     /// Whether the run's bold was drawn as a stroke rather than by the face.
     pub synthetic_bold: bool,
     /// Whether the run's slant was drawn as a lean rather than by the face.
@@ -2363,6 +2604,9 @@ impl Drawn {
     /// pre-base sign before its base. A ligature's characters are stated by the same rule, which is
     /// what makes the map's text the text the page shows. This is the one answer a writer's
     /// `/ToUnicode` map and the page view's own embedding both read.
+    ///
+    /// A glyph of the missing glyph states the character at its own cluster — the box stands for it —
+    /// and one no face maps for a blank states nothing.
     pub(crate) fn glyphs(&self, text: &str) -> Vec<(usize, u16, Option<String>)> {
         // The byte offset of each character, and the text's own end: a unit's characters run from its
         // first character to the next unit's, in the run's own order, whatever face and direction
@@ -2372,6 +2616,7 @@ impl Drawn {
             .map(|(at, _)| at)
             .chain(std::iter::once(text.len()))
             .collect();
+        let chars: Vec<char> = text.chars().collect();
         let mut starts: Vec<usize> = self
             .segments
             .iter()
@@ -2388,7 +2633,7 @@ impl Drawn {
             );
             // A character no face drew is not one this unit's glyphs draw, so the map does not state
             // it: the answer names it instead, and a map claiming it would be a character the picture
-            // does not show.
+            // does not show. A box the character is drawn as states it at its own glyph.
             let drawn: String = text
                 .get(from..to)
                 .unwrap_or_default()
@@ -2401,11 +2646,21 @@ impl Drawn {
         let mut glyphs = Vec::new();
         for segment in &self.segments {
             for glyph in &segment.glyphs {
-                let characters = stated
-                    .insert(glyph.unit)
-                    .then(|| characters.get(&glyph.unit).cloned())
-                    .flatten()
-                    .filter(|characters| !characters.is_empty());
+                let characters = if glyph.id == 0 {
+                    // The missing glyph is the box a character no face drew stands on: the map
+                    // states the character there, so the box is no null in the text. A blank no
+                    // face maps draws nothing and states nothing.
+                    chars
+                        .get(glyph.cluster)
+                        .filter(|character| !crate::font::blank(glyph.id, **character))
+                        .map(char::to_string)
+                } else {
+                    stated
+                        .insert(glyph.unit)
+                        .then(|| characters.get(&glyph.unit).cloned())
+                        .flatten()
+                        .filter(|characters| !characters.is_empty())
+                };
                 glyphs.push((segment.face, glyph.id, characters));
             }
         }
@@ -2433,32 +2688,35 @@ pub(crate) struct Metrics {
     pub ascent_pt: f64,
     /// The face's descent at the size, in points, positive below the baseline.
     pub descent_pt: f64,
-    /// One line's height at the size, in points.
-    pub line_height_pt: f64,
+    /// The gap the face states between one line and the next at the size, in points.
+    pub line_gap_pt: f64,
+    /// The face's ascent plus its descent at the size, in points, without the gap it states.
+    pub text_height_pt: f64,
 }
 
 /// What a drawn run says about the faces it was drawn in.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Event {
-    /// The document named no face; `drawn` drew the run.
-    Default {
-        /// The family that drew it.
-        drawn: String,
-    },
-    /// The document named `named` and `drawn` drew it.
+    /// The document named `named` and `drawn` drew its text: the set holds nothing under the name
+    /// and `drawn` is the carried face of the family's class, or the family's only faces are the
+    /// document's own embedding and none of them can be read. A counterpart that draws the family
+    /// says nothing (see [`carried::StandIn::Counterpart`]). A fact about the whole document, stated
+    /// once in its notes.
     Substituted {
         /// The family the document names.
         named: String,
         /// The family that drew it.
         drawn: String,
     },
-    /// The document names `named` and this set holds no such face, nor its substitute.
+    /// The document names `named` and this set holds no such face, nor its stand-in.
     Absent {
         /// The family the document names.
         named: String,
     },
-    /// A unit of `script` drew in `drawn` because the family the run named is held and has no glyphs
-    /// for that script's characters.
+    /// A unit of `script` drew in `drawn` rather than in the family the run named: the script is
+    /// not the slot that family is named for, or the family is held and has no glyphs for the
+    /// script's characters, or the script lies beyond the Latin repertoire a counterpart keeps the
+    /// family's advances for.
     Script {
         /// The script of the unit.
         script: &'static str,
@@ -2859,31 +3117,116 @@ mod tests {
     }
 
     #[test]
-    fn a_document_naming_calibri_is_drawn_by_its_metric_substitute() {
+    fn a_document_naming_calibri_is_drawn_by_its_counterpart_and_says_nothing() {
+        // The counterpart is the family's own shape at its own advances, so the document's statement
+        // stands and the page has nothing to report.
         let faces = Faces::of(vec![face("Carlito", "abc").build()]);
         let drawn = faces.draw(&run("abc", &naming("Calibri")), 10.0);
         assert_eq!(families(&faces, &drawn), ["Carlito"]);
-        assert!(drawn.events.contains(&Event::Substituted {
-            named: "Calibri".to_owned(),
-            drawn: "Carlito".to_owned(),
-        }));
-        assert!(
-            !drawn
-                .events
-                .iter()
-                .any(|event| matches!(event, Event::Absent { .. }))
+        assert!(drawn.events.is_empty(), "{:?}", drawn.events);
+    }
+
+    #[test]
+    fn greek_text_in_a_counterpart_names_the_face_that_drew_it() {
+        // A counterpart keeps the named family's Latin advances, not its Greek ones: the page says
+        // which face drew the Greek.
+        let faces = Faces::of(vec![face("Carlito", "αβγ").build()]);
+        let drawn = faces.draw(&run("αβγ", &naming("Calibri")), 10.0);
+        assert_eq!(families(&faces, &drawn), ["Carlito"]);
+        assert_eq!(
+            drawn.events,
+            [Event::Script {
+                script: "Greek",
+                drawn: "Carlito".to_owned(),
+            }]
         );
     }
 
     #[test]
+    fn a_bold_run_in_a_family_with_no_bold_member_is_drawn_in_its_regular_member() {
+        // The regular face with the weight synthesised keeps the run upright; the family's italic
+        // member would lean text the run never asked to lean.
+        let faces = Faces::of(vec![
+            Builder::new("Latin Test")
+                .glyph(2, 500, &SQUARE_OUTLINE)
+                .map('a', 2)
+                .build(),
+            Builder::new("Latin Test")
+                .glyph(2, 700, &SQUARE_OUTLINE)
+                .map('a', 2)
+                .italic()
+                .build(),
+        ]);
+        let drawn = faces.draw(
+            &Run {
+                bold: true,
+                ..run("a", &naming("Latin Test"))
+            },
+            10.0,
+        );
+        assert_eq!(drawn.width, 5.0);
+        assert!(drawn.events.contains(&Event::Synthesised {
+            face: "Latin Test".to_owned(),
+            style: Style::Bold,
+        }));
+    }
+
+    #[test]
+    fn a_document_naming_a_family_with_no_counterpart_is_drawn_in_its_class_and_says_so() {
+        let faces = Faces::of(vec![face("Liberation Serif", "abc").build()]);
+        let drawn = faces.draw(&run("abc", &naming("Georgia")), 10.0);
+        assert_eq!(families(&faces, &drawn), ["Liberation Serif"]);
+        assert!(drawn.events.contains(&Event::Substituted {
+            named: "Georgia".to_owned(),
+            drawn: "Liberation Serif".to_owned(),
+        }));
+    }
+
+    #[test]
+    fn a_glyph_that_falls_to_another_face_names_the_script_and_not_a_substitution() {
+        // The run names a family the set draws in its counterpart: the counterpart draws the text,
+        // and one Greek character it has no glyph for falls to another face. That is a fact about
+        // the character's script, stated with the face that drew it — not a substitution of the
+        // family its pages are drawn in.
+        let faces = Faces::of(vec![
+            face("Carlito", "a").build(),
+            face("Alpha", "\u{03B1}").build(),
+        ]);
+        let drawn = faces.draw(&run("a\u{03B1}", &naming("Calibri")), 10.0);
+        assert_eq!(families(&faces, &drawn), ["Carlito", "Alpha"]);
+        assert!(
+            !drawn
+                .events
+                .iter()
+                .any(|event| matches!(event, Event::Substituted { .. })),
+            "{:?}",
+            drawn.events
+        );
+        assert!(drawn.events.contains(&Event::Script {
+            script: "Greek",
+            drawn: "Alpha".to_owned(),
+        }));
+    }
+
+    #[test]
+    fn a_run_naming_a_family_in_another_case_is_drawn_in_it_and_says_nothing() {
+        // The name a run states is compared the way the lookup compares it — lowercased and folded —
+        // so a family with a non-ASCII letter is the one its run named whatever the case it is
+        // written in, and the page says nothing.
+        let faces = Faces::of(vec![face("Épreuve", "abc").build()]);
+        let drawn = faces.draw(&run("abc", &naming("ÉPREUVE")), 10.0);
+        assert_eq!(families(&faces, &drawn), ["Épreuve"]);
+        assert!(drawn.events.is_empty(), "{:?}", drawn.events);
+    }
+
+    #[test]
     fn a_run_naming_no_face_is_drawn_in_the_stated_default() {
-        // The default is the font layer's own `DEFAULT_FAMILY`, read from its one home.
+        // The default is the font layer's own `DEFAULT_FAMILY`, read from its one home. A document
+        // that states no face states nothing for the page to report.
         let faces = Faces::of(vec![face(DEFAULT_FAMILY, "abc").build()]);
         let drawn = faces.draw(&run("abc", &Named::default()), 10.0);
         assert_eq!(families(&faces, &drawn), [DEFAULT_FAMILY]);
-        assert!(drawn.events.contains(&Event::Default {
-            drawn: DEFAULT_FAMILY.to_owned(),
-        }));
+        assert!(drawn.events.is_empty(), "{:?}", drawn.events);
     }
 
     #[test]
@@ -2923,12 +3266,17 @@ mod tests {
     }
 
     #[test]
-    fn a_character_no_face_draws_is_named_undrawn() {
+    fn a_character_no_face_draws_is_named_undrawn_and_drawn_as_the_missing_glyph() {
         let faces = Faces::of(vec![face("Latin Test", "abc").build()]);
         let drawn = faces.draw(&run("abx", &Named::default()), 10.0);
         assert_eq!(drawn.undrawn, BTreeSet::from(['x']));
-        assert_eq!(drawn.segments[0].glyphs.len(), 2, "the two it can draw");
-        assert_eq!(drawn.width, 10.0);
+        let glyphs = &drawn.segments[0].glyphs;
+        assert_eq!(
+            glyphs.len(),
+            3,
+            "the two it can draw and the box for the third"
+        );
+        assert_eq!(glyphs[2].id, 0, "the box is the face's missing glyph");
     }
 
     #[test]
@@ -3155,20 +3503,28 @@ mod tests {
     }
 
     #[test]
-    fn the_carried_set_draws_only_what_it_carries() {
+    fn the_carried_set_draws_what_it_cannot_hold_as_the_missing_glyph() {
         // The crate carries no Bengali face, so a syllable is one unit no face can draw: its
-        // characters are named rather than boxed, and the joiner it holds draws nothing at all.
+        // characters are named, and the page draws the face's missing glyph for them at its own
+        // advance rather than leaving a hole. The joiner it holds draws nothing at all.
         let faces = Faces::carried();
         let syllable = "ক্\u{200D}ষ";
         let units = shape::units(&syllable.chars().collect::<Vec<_>>());
         assert_eq!(units.len(), 1, "a syllable is one unit");
         let drawn = faces.draw(&run(syllable, &Named::default()), 10.0);
         assert_eq!(drawn.undrawn, BTreeSet::from(['ক', '্', 'ষ']));
-        assert_eq!(drawn.segments, Vec::<Segment>::new());
-        // No CJK face is carried either, so a Han character is named undrawable.
+        assert!(
+            drawn
+                .segments
+                .iter()
+                .flat_map(|segment| &segment.glyphs)
+                .all(|glyph| glyph.id == 0),
+            "every glyph is the face's missing glyph"
+        );
+        // No CJK face is carried either, so a Han character is named undrawable and drawn the same.
         let drawn = faces.draw(&run("東", &Named::default()), 10.0);
         assert_eq!(drawn.undrawn, BTreeSet::from(['東']));
-        assert_eq!(drawn.segments, Vec::<Segment>::new());
+        assert!(drawn.width > 0.0, "the missing glyph takes its own advance");
     }
 
     #[test]
@@ -3229,12 +3585,12 @@ mod tests {
         let latin = faces.metrics(&Named::default(), "abc", false, false, 10.0);
         assert_eq!(latin.ascent_pt, 9.0);
         assert_eq!(latin.descent_pt, 3.0);
-        assert_eq!(latin.line_height_pt, 12.0);
+        assert_eq!(latin.text_height_pt, 12.0);
 
         let han = faces.metrics(&Named::default(), "\u{6F22}", false, false, 10.0);
         assert_eq!(han.ascent_pt, 8.0, "the East Asian face's ascent");
         assert_eq!(han.descent_pt, 2.0);
-        assert_eq!(han.line_height_pt, 10.0);
+        assert_eq!(han.text_height_pt, 10.0);
 
         // A line of no strong character is measured in the Latin slot, which is the face every
         // character outside the other two slots is drawn from.
@@ -3243,10 +3599,11 @@ mod tests {
     }
 
     #[test]
-    fn a_family_the_document_itself_embeds_is_not_reported_absent() {
+    fn a_family_the_document_embeds_that_draws_nothing_is_named_as_a_script_fallback() {
         // The document states `Document Face` and embeds a face under that name, but that face cannot
-        // draw the unit: the set's own face draws it, and the answer says the named family was
-        // substituted rather than that this machine does not have it.
+        // draw the unit: the set's own face draws it, and the answer says which script it drew there.
+        // The family is not absent — the document states it — and no substitution is named: its text
+        // fell to another face for this unit's script.
         let faces =
             Faces::of(vec![face("Fallback", "abc").build()]).with_document(vec![Embedded {
                 family: "Document Face".to_owned(),
@@ -3256,18 +3613,13 @@ mod tests {
             }]);
         let drawn = faces.draw(&run("abc", &naming("Document Face")), 10.0);
         assert_eq!(families(&faces, &drawn), ["Fallback"]);
-        assert!(
-            !drawn
-                .events
-                .iter()
-                .any(|event| matches!(event, Event::Absent { .. })),
-            "{:?}",
-            drawn.events
+        assert_eq!(
+            drawn.events,
+            [Event::Script {
+                script: "Latin",
+                drawn: "Fallback".to_owned(),
+            }]
         );
-        assert!(drawn.events.contains(&Event::Substituted {
-            named: "Document Face".to_owned(),
-            drawn: "Fallback".to_owned(),
-        }));
     }
 
     #[test]
@@ -3281,7 +3633,7 @@ mod tests {
         let han = faces.metrics(&Named::default(), "\u{6F22}", false, false, 10.0);
         assert_eq!(han.ascent_pt, 8.0, "the face that draws the Han character");
         assert_eq!(han.descent_pt, 2.0);
-        assert_eq!(han.line_height_pt, 10.0);
+        assert_eq!(han.text_height_pt, 10.0);
         // A line the first-ranked face draws is measured in it.
         let latin = faces.metrics(&Named::default(), "abc", false, false, 10.0);
         assert_eq!(latin.ascent_pt, 9.0);
@@ -3436,6 +3788,7 @@ mod tests {
                 ],
                 ascent_pt: 8.0,
                 descent_pt: 2.0,
+                line_gap_pt: 0.0,
                 synthetic_bold: false,
                 synthetic_italic: false,
             }],

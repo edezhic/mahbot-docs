@@ -2984,7 +2984,7 @@ impl Band<'_> {
         let metrics = self
             .faces
             .metrics(&named, &cell.text, face.bold, face.italic, face.size_pt);
-        let line = metrics.line_height_pt;
+        let line = metrics.text_height_pt;
         let descent = metrics.descent_pt;
         let baseline = top + f64::midpoint(height, line) - descent;
         let advance = page.measure(
@@ -3343,7 +3343,7 @@ mod tests {
     /// The baseline a row of `height` puts a cell's text on: centred, less the face's descent.
     fn centred_baseline(height: f64) -> f64 {
         let margin = Canvas::default().left;
-        margin + f64::midpoint(height, cell_metrics().line_height_pt) - cell_metrics().descent_pt
+        margin + f64::midpoint(height, cell_metrics().text_height_pt) - cell_metrics().descent_pt
     }
 
     #[test]

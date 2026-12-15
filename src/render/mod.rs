@@ -28,14 +28,18 @@
 //! out to the lines its own faces make, and the writer's frozen width tables — its page-count
 //! estimate — are not consulted here. What the picture is therefore depends on the faces the caller
 //! hands in: the machine's own set draws what a person on that machine sees, and the crate's set
-//! draws the same picture everywhere. Which faces drew, which were substituted, which were
-//! synthesised and which could not be read is stated once in the document's notes; where the choice
-//! moves a line break compared with the outside suite, the comparison names the divergence.
+//! draws the same picture everywhere. Which faces drew is a page's own statement; a family
+//! substituted and a face that could not be read are the document's notes, while a script drawn in
+//! another face and a weight synthesised are the page's that drew them. Where the choice moves a
+//! line break compared with the outside suite, the comparison names the divergence.
 //!
 //! A character no available face can draw is drawn as the shape it names when it is a bullet or a
-//! mark, and is named through [`Rendered::Pages::unsupported`] otherwise — never as a blank box. A
-//! face a page draws text in is embedded as a subset of exactly the glyphs that page names, by the
-//! path its own outlines take: a TrueType program or a CFF one.
+//! mark, and as the missing-glyph box of the face the choice reached otherwise — its own missing
+//! glyph, or the engine's box where the face states no outline — the ink an editor shows, at the
+//! missing glyph's advance, and it is named through [`Rendered::Pages::unsupported`] all the
+//! same. A blank no face maps draws nothing. A face a page draws text in is embedded as a subset of
+//! exactly the glyphs that page names, by the path its own outlines take: a TrueType program or a
+//! CFF one.
 //!
 //! An equation is drawn as what its markup says rather than as the order its runs read: its
 //! fraction bars, its radical's vinculum, its growing delimiters and its limits are the engine's own
@@ -175,17 +179,28 @@ pub struct RenderedPage {
     /// family name a face states, named once however many members of the family drew text here.
     /// Empty for a PDF, as [`lines`](Self::lines) is.
     ///
-    /// This is the page's half of the answer's attribution: *which* faces drew text here. The
-    /// document's notes state the other half — the script each face drew when it was not the face the
-    /// run named, the face that drew a run naming none, the named face the set does not hold, the
-    /// weight that was synthesised, and the face whose layout the script needed and which states
-    /// none — and [`Rendered::Pages::unsupported`] names the characters no face drew at all.
+    /// This is the page's half of the answer's attribution: *which* faces drew text here. What the
+    /// page states about them is in its [`notes`](Self::notes) — the script that went to another
+    /// face, a weight or a lean synthesised, a script the face states no layout for, a box standing
+    /// where no face had a glyph — and what is true of the whole document is in
+    /// [`Rendered::Pages::notes`]. [`Rendered::Pages::unsupported`] names the characters no face drew
+    /// at all.
     pub faces: Vec<String>,
+    /// What this page stated differently from the way it was drawn, one line each: the script whose
+    /// text went to another face because the one the run names has no glyphs for it, a weight or a
+    /// lean the face states no member for, a face that states no layout for a script, a face that
+    /// could not be embedded in this page, a box standing where no face drew the character, a line
+    /// standing on another face's height, a run drawn at a smaller size, an anchor the page could
+    /// not measure, an equation it could not lay out. What is true of the whole document — the
+    /// family a named face was drawn in, a face that could not be read, a justified document drawn
+    /// left-aligned — is in [`Rendered::Pages::notes`] instead, stated once rather than on every
+    /// page that met it.
+    pub notes: Vec<String>,
     /// What was found on it and not drawn — one line per kind, and one per fault no kind covers, such
     /// as a run that lands outside the page. The one kind that also names a fault where the page drew
     /// what the document stated differently is the picture crop it did not apply: the crop is what the
     /// document stated and the page did not draw. A line that states what the page *did* draw is a
-    /// note of the document's, never a line here.
+    /// note, never a line here.
     pub unshown: Vec<String>,
 }
 
@@ -202,25 +217,30 @@ pub enum Rendered {
         /// What was found in the document and not drawn, one line per kind, and the faults no kind
         /// covers — a hidden slide, a sheet the workbook states and the package does not hold.
         unshown: Vec<String>,
-        /// The characters nothing drew at the position where they were stated, in the order the pages
-        /// met them: the same channel an operation's `unsupported` field names a character its embedded
-        /// font cannot draw with. A character is listed where this reader drew nothing for it at the
-        /// position where it was stated — never because another font of the file could not be drawn —
-        /// so the same character drawn elsewhere on the page may appear there while it is named here.
-        /// Each is named rather than drawn as a blank box; a character that names a shape — a bullet,
-        /// a mark — is drawn as that shape and is not listed, and one a face carries as a picture it
-        /// cannot place is named in the document's notes instead. Every page's text is read for them,
-        /// including the pages whose pictures the byte budget did not reach. The list is capped at
-        /// `report_names_max`, and the document's notes carry the one line that states how many were
-        /// not named: a character is a character here, so a sentence about the rest is a note rather
-        /// than an entry.
+        /// The characters no face the set holds has a glyph for at the position where they were
+        /// stated, in the order the pages met them: the same channel an operation's `unsupported`
+        /// field names a character its embedded font cannot draw with. A character is listed where no
+        /// face placed it at the position where it was stated — never because another font of the
+        /// file could not be drawn — so the same character drawn elsewhere on the page may appear
+        /// there while it is named here. The page draws what an editor shows for it all the same: the
+        /// missing glyph of the face the choice reached — or the engine's box where the face states
+        /// no missing glyph with an outline — at the missing glyph's advance, and a character that
+        /// names a shape as that shape. This list means that no face the set holds has a glyph for
+        /// the character, not that the page drew nothing for it; a face that carries the character
+        /// as a picture it cannot place is named in the page's notes. Every page's text is read for
+        /// them, including the pages whose pictures the byte budget did not reach. The list is
+        /// capped at `report_names_max`, and the document's notes carry the one line that states how
+        /// many were not named: a character is a character here, so a sentence about the rest is a
+        /// note rather than an entry.
         unsupported: Vec<String>,
-        /// What the document stated differently from the way it was drawn, one line each: the face a
-        /// named one was drawn in, the face a script's text went to, a weight or a lean that was
-        /// drawn rather than selected, a slide size one axis of which it left out, a
-        /// paper code this renderer does not know, a placeholder drawn where its kind puts it, an
-        /// anchor resolved to the text's own place. Not losses — the report of what was not drawn
-        /// holds those — so a reader learns what was done and neither list contradicts the other.
+        /// What the document stated differently from the way it was drawn, one line each, and only the
+        /// facts that are true of the whole document: the family a named one was drawn in instead, a
+        /// face that could not be read, a justified document drawn left-aligned, a slide size one
+        /// axis of which it left out, a paper code this renderer does not know, a placeholder drawn
+        /// where its kind puts it, a section or a column count the pages are not drawn in, and what a
+        /// formula pass came to. What one page found is that page's own
+        /// [`notes`](RenderedPage::notes). Not losses — the report of what was not drawn holds
+        /// those — so a reader learns what was done and neither list contradicts the other.
         notes: Vec<String>,
     },
     /// The document could not be read, or the engine has no renderer for it: the engine's own

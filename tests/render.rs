@@ -967,9 +967,16 @@ fn a_volatile_formula_without_a_moment_is_named_not_drawn() {
                 named.iter().any(|line| line.contains("formula")),
                 "the formula value is named: {named:?}"
             );
+            // The sheet states Calibri, and the set holds its counterpart: the page is drawn in
+            // Carlito at Calibri's advances and says nothing, because that is no substitution.
             assert!(
-                notes.iter().any(|note| note.contains("Calibri")),
-                "the substituted face is named: {notes:?}"
+                notes.is_empty(),
+                "a counterpart is not a substitution: {notes:?}"
+            );
+            assert_eq!(
+                pages[0].faces,
+                ["Carlito"],
+                "the counterpart draws the sheet"
             );
         }
         Rendered::Refused(failure) => panic!("refused {}: {}", failure.class, failure.reason),
@@ -1234,7 +1241,8 @@ fn render_strings(directory: &tempfile::TempDir, name: &str) -> Vec<String> {
 }
 
 /// The same, kept apart: the lines a report of what was not drawn holds — the document's and every
-/// page's — the document's notes, and what each page is a picture of.
+/// page's — the notes a render states, the document's and every page's, and what each page is a
+/// picture of.
 fn render_parts(
     directory: &tempfile::TempDir,
     name: &str,
@@ -1254,6 +1262,7 @@ fn render_parts(
             notes.extend(document_notes);
             for page in pages {
                 reports.extend(page.unshown);
+                notes.extend(page.notes);
                 // What the picture is a picture of is a printed sentence too.
                 sources.extend(page.source);
             }
@@ -1263,20 +1272,20 @@ fn render_parts(
     (reports, notes, sources)
 }
 
-/// The marks a render states about the document rather than about one thing it did not draw: what a
-/// page *drew* where the document stated it differently — a run at a smaller size, a page's own
-/// margins, a placeholder drawn where its kind puts it, an anchor resolved to the text's own place,
-/// the face the pages are drawn in — and what the formula pass as a whole came to. They are notes,
-/// never losses (`document_engine::render`'s module doc states the rule). The list is kept by hand,
-/// so the test below also checks the other direction — every line a corpus render puts in its notes
-/// is one of these — and a new mark of this kind therefore cannot slip in unlisted.
+/// The marks a render states about the document rather than about one thing it did not draw: what the
+/// document stated differently from the way it was drawn — a run at a smaller size, a page's own
+/// margins, a placeholder drawn where its kind puts it, an anchor resolved to the text's own place, a
+/// justified document drawn left-aligned — and what the formula pass as a whole came to. They are
+/// notes, never losses (`document_engine::render`'s module doc states the rule). The list is kept by
+/// hand, so the test below also checks the other direction — every line a corpus render puts in its
+/// notes is one of these — and a new mark of this kind therefore cannot slip in unlisted.
 const NOTES: [&str; 26] = [
     "formula_not_computed",
     "formula_seed_derived",
     "render_anchor_unresolved",
     "render_columns",
     "render_face_absent",
-    "render_face_default",
+    "render_face_boxes",
     "render_face_no_outline",
     "render_face_script",
     "render_face_substituted",
@@ -1570,6 +1579,7 @@ fn assert_same_pages(left: &[RenderedPage], right: &[RenderedPage], why: &str) {
         assert_eq!(left.lines, right.lines, "{why}: placed lines");
         assert_eq!(left.pictures, right.pictures, "{why}: placed pictures");
         assert_eq!(left.faces, right.faces, "{why}: page faces");
+        assert_eq!(left.notes, right.notes, "{why}: page notes");
         assert_eq!(
             left.picture
                 .as_ref()
@@ -1783,8 +1793,8 @@ fn a_deck_moves_an_equation_that_does_not_fit_to_the_next_line() {
 fn a_display_equation_starts_at_the_line_it_stands_on() {
     let directory = scratch();
     // The same fraction, once inline in the page's first line and once as a display paragraph at
-    // the top of the page: the display equation must stand where the first line does, not one empty
-    // line below it.
+    // the top of the page: both are the page's first line, so the display equation stands where the
+    // first line does rather than one empty line below it.
     let display = rendered(&directory, "math-display.docx");
     let inline = rendered(&directory, "math-fraction.docx");
     let display_denominator = display[0]
@@ -1797,10 +1807,14 @@ fn a_display_equation_starts_at_the_line_it_stands_on() {
         .iter()
         .find(|line| line.text.trim() == "2")
         .expect("the inline fraction's denominator");
+    // A line's baseline is the page's top margin plus the tallest ascent it carries: the display
+    // line carries the equation alone, the inline line the fraction's taller numerator beside the
+    // words. The two denominators therefore differ by the difference between those two reaches,
+    // which is a fraction of a line — a line's worth is what an empty line below would add.
     assert!(
-        (display_denominator.y_pt - inline_denominator.y_pt).abs() < 1.0,
-        "the display equation starts where the first line does: {display_denominator:?} against \
-         {inline_denominator:?}"
+        display_denominator.y_pt < inline_denominator.y_pt,
+        "the display equation stands at the top of its page, above the inline fraction's line: \
+         {display_denominator:?} against {inline_denominator:?}"
     );
 }
 
@@ -2800,10 +2814,11 @@ fn a_chinese_paragraph_draws_and_breaks_between_its_characters() {
     );
     assert_eq!(lines[0].x_pt, 144.0);
     assert_eq!(lines[1].x_pt, 144.0);
-    // A line's height is the height of the face its own text is drawn in, so a Chinese line is
-    // measured in the East Asian face the paragraph embeds rather than in the Latin one.
-    assert_eq!(lines[0].y_pt, 81.282_226_562_5);
-    assert_eq!(lines[1].y_pt, 92.922_851_562_5);
+    // A line is as tall as the tallest face drawn on it: the paragraph mark's face reaches 8.911
+    // points above its baseline at ten and the East Asian face the package embeds reaches eight, so
+    // the mark sets the baseline, and the pitch is the mark's face's own line height.
+    assert_eq!(lines[0].y_pt, 80.9111328125);
+    assert_eq!(lines[1].y_pt, 92.41015625);
     // And the page carries the ink the lines state: a Chinese page drawn in boxes, or drawn blank,
     // is the defect this whole arm exists to rule out. The ink stands inside the column, and it is
     // taller than one line because the sentence was broken rather than run off the page.
@@ -2837,16 +2852,15 @@ fn an_arabic_paragraph_is_drawn_from_its_right_edge() {
     let Rendered::Pages { pages, notes, .. } = render(&path, "arabic.docx", faces()) else {
         panic!("the document renders");
     };
-    assert_eq!(
-        notes,
-        ["the document names no face; its pages are drawn in Noto Sans Arabic"]
-    );
+    // A document that names no face says nothing: the default family is drawn in its counterpart,
+    // and the Arabic text in the script's own ranked face.
+    assert!(notes.is_empty(), "{notes:?}");
     assert_eq!(pages[0].faces, ["Noto Sans Arabic"]);
     assert_eq!(pages[0].lines.len(), 1);
     let line = &pages[0].lines[0];
     assert_eq!(line.text, "مرحبا بالعالم");
     assert!(
-        (line.x_pt - 402.72).abs() < 0.01,
+        (line.x_pt - 402.82).abs() < 0.01,
         "the line stands against the right edge: {}",
         line.x_pt
     );
@@ -2886,15 +2900,14 @@ fn a_hebrew_paragraph_is_drawn_from_its_right_edge() {
     let Rendered::Pages { pages, notes, .. } = render(&path, "hebrew.docx", faces()) else {
         panic!("the document renders");
     };
-    assert_eq!(
-        notes,
-        ["the document names no face; its pages are drawn in Noto Sans Hebrew"]
-    );
+    // A document that names no face says nothing: the default family is drawn in its counterpart,
+    // and the Hebrew text in the script's own ranked face.
+    assert!(notes.is_empty(), "{notes:?}");
     assert_eq!(pages[0].faces, ["Noto Sans Hebrew"]);
     let line = &pages[0].lines[0];
     assert_eq!(line.text, "שלום עולם");
     assert!(
-        (line.x_pt - 405.33).abs() < 0.01,
+        (line.x_pt - 405.43).abs() < 0.01,
         "the line stands against the right edge: {}",
         line.x_pt
     );
@@ -2918,7 +2931,7 @@ fn a_mixed_direction_paragraph_keeps_the_latin_first_and_the_hebrew_after_it() {
     let Rendered::Pages { pages, .. } = render(&path, "mixed-direction.docx", faces()) else {
         panic!("the document renders");
     };
-    assert_eq!(pages[0].faces, ["Noto Sans", "Noto Sans Hebrew"]);
+    assert_eq!(pages[0].faces, ["Liberation Serif", "Noto Sans Hebrew"]);
     let line = &pages[0].lines[0];
     assert_eq!(line.text, "abc \u{05D0}\u{05D1}\u{05D2} def");
     assert_eq!(line.x_pt, 144.0);
@@ -3096,6 +3109,36 @@ fn a_document_carrying_its_own_face_draws_in_it_and_names_it() {
 }
 
 #[test]
+fn a_deck_carrying_its_own_face_draws_in_it() {
+    // The package embeds a face inside an EOT container and states the key it scrambled it with:
+    // the page draws in that face, and the answer names nothing unreadable.
+    let directory = scratch();
+    let path = write(
+        directory.path(),
+        "embedded-face.pptx",
+        &(documents::PPTX_EMBEDDED_FACE.build)(),
+    );
+    let Rendered::Pages {
+        pages,
+        notes,
+        unsupported,
+        ..
+    } = render(&path, "embedded-face.pptx", faces())
+    else {
+        panic!("the deck renders");
+    };
+    assert_eq!(pages[0].faces, ["Fixture Deck Face"]);
+    assert_eq!(pages[0].lines[0].text, "Deck face");
+    assert!(notes.is_empty(), "{notes:?}");
+    assert!(unsupported.is_empty(), "{unsupported:?}");
+    let (width, height) = ink_size(pages[0].picture.as_ref().expect("a picture"));
+    assert!(
+        width > 20 && height > 4,
+        "the embedded face draws: {width}x{height}"
+    );
+}
+
+#[test]
 fn a_cff_face_is_embedded_as_a_cff_program() {
     // A CFF face's glyphs are charstrings: the page embeds them as a bare CFF program under
     // `/FontFile3` rather than as a `glyf` table, and draws the run in the face the document states.
@@ -3169,11 +3212,11 @@ fn every_character_a_carried_face_draws_is_drawn_by_a_set_that_holds_it() {
 }
 
 #[test]
-fn a_character_no_available_face_draws_is_named_and_not_drawn() {
+fn a_character_no_available_face_draws_is_named_and_drawn_as_a_box() {
     // The carried set carries no CJK face, so a Han character is one no face in it can draw: the
     // answer is the same on every machine, which is what makes this exact. It is named through the
-    // answer's `unsupported` channel rather than drawn as a blank box, and the page draws no ink at
-    // all — the character is the page's only text, so its picture is bare paper.
+    // answer's `unsupported` channel, and the face chosen for it draws its missing glyph at the
+    // character's own advance rather than leaving a hole — which the page states beside the picture.
     let directory = scratch();
     let body = format!(
         concat!(
@@ -3197,10 +3240,245 @@ fn a_character_no_available_face_draws_is_named_and_not_drawn() {
         ["\u{6771}".to_string()],
         "the one character no face draws is named, and named once"
     );
+    let boxed = vocabulary()
+        .marks
+        .format("render_face_boxes", &[("count", "1"), ("s", "")]);
+    assert!(
+        pages[0].notes.contains(&boxed),
+        "the page states the box it drew: {:?}",
+        pages[0].notes
+    );
     let picture = pages[0].picture.as_ref().expect("a picture");
     assert!(
-        picture.rgba.chunks(4).all(|pixel| pixel[0] >= 128),
-        "the page draws no ink for a character no face draws"
+        ink(picture).is_some(),
+        "the page draws the face's missing glyph where the character stands"
+    );
+}
+
+#[test]
+fn a_mark_the_face_maps_without_an_outline_is_drawn_as_a_box() {
+    // The face holds a glyph for the mark and no outline for it, so the character is one the page
+    // cannot draw: it is named, and the page draws the box itself at the mark's own advance, which is
+    // the ink an editor shows there.
+    let directory = scratch();
+    let document = documents::DOCX_NO_OUTLINE;
+    let path = write(directory.path(), document.name, &(document.build)());
+    let Rendered::Pages {
+        pages, unsupported, ..
+    } = render(&path, document.name, faces())
+    else {
+        panic!("the document renders");
+    };
+    assert_eq!(unsupported, ["\u{0308}".to_string()], "{unsupported:?}");
+    let picture = pages[0].picture.as_ref().expect("a picture");
+    let (left, _, right, _) = ink(picture).expect("the page carries ink");
+    // The base character is five points wide at ten, and the box takes the face's missing-glyph
+    // advance — five points here — so the ink reaches about twice as far as the base alone would.
+    let scale = f64::from(picture.width) / pages[0].width_pt;
+    assert!(
+        f64::from(right - left) > 7.0 * scale,
+        "the box after the base is ink: {} pixels wide at {scale} a point",
+        right - left
+    );
+}
+
+#[test]
+fn a_face_that_states_no_outline_for_its_missing_glyph_still_puts_a_box_on_the_page() {
+    // The chosen face has no outline for its own missing glyph, and the text is one character no face
+    // has: every mark on the page is the box the engine draws itself.
+    let directory = scratch();
+    let document = documents::DOCX_EMPTY_NOTDEF;
+    let path = write(directory.path(), document.name, &(document.build)());
+    let Rendered::Pages {
+        pages, unsupported, ..
+    } = render(&path, document.name, faces())
+    else {
+        panic!("the document renders");
+    };
+    assert_eq!(unsupported, ["\u{10FFFD}".to_string()], "{unsupported:?}");
+    let boxed = vocabulary()
+        .marks
+        .format("render_face_boxes", &[("count", "1"), ("s", "")]);
+    assert!(
+        pages[0].notes.contains(&boxed),
+        "the page states the box it drew: {:?}",
+        pages[0].notes
+    );
+    let picture = pages[0].picture.as_ref().expect("a picture");
+    assert!(
+        ink(picture).is_some(),
+        "the page draws a box where the face states no missing glyph of its own"
+    );
+}
+
+#[test]
+fn a_shape_no_face_holds_is_drawn_as_the_shape_it_names() {
+    // A bullet no face in the set holds is drawn as the circle the character names, at the advance
+    // the face gives its missing glyph. The ink's own height and its centre tell the shape from the
+    // box that would stand there otherwise: the circle is a little over a third of the em across and
+    // filled, while the box is seven tenths of the em tall and hollow at its middle.
+    let directory = scratch();
+    let body = format!(
+        concat!(
+            r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>"#,
+            r#"<w:p><w:r><w:rPr><w:sz w:val="20"/></w:rPr><w:t>{}</w:t></w:r></w:p>"#,
+            r#"<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr>"#,
+            r"</w:body></w:document>",
+        ),
+        '\u{25CF}',
+    );
+    let bytes = zip_parts(&[("word/document.xml", body.as_bytes())]);
+    let path = write(directory.path(), "bullet.docx", &bytes);
+    let held = Faces::of(vec![
+        Builder::new("Fixture Latin").glyph(0, 600, &[]).build(),
+    ]);
+    let Rendered::Pages {
+        pages, unsupported, ..
+    } = render(&path, "bullet.docx", &held)
+    else {
+        panic!("the document renders");
+    };
+    assert_eq!(unsupported, ["\u{25CF}".to_string()], "{unsupported:?}");
+    let boxed = vocabulary()
+        .marks
+        .format("render_face_boxes", &[("count", "1"), ("s", "")]);
+    assert!(
+        !pages[0].notes.contains(&boxed),
+        "the page drew a shape, not a missing-glyph box, and counts no box: {:?}",
+        pages[0].notes
+    );
+    let picture = pages[0].picture.as_ref().expect("a picture");
+    let (left, top, right, bottom) =
+        ink(picture).expect("the bullet is drawn as the shape it names");
+    let scale = f64::from(picture.width) / pages[0].width_pt;
+    let height_pt = f64::from(bottom - top) / scale;
+    assert!(
+        height_pt < 5.0,
+        "the ink reaches the circle's own height, not the box's seven tenths of ten points: {height_pt} pt"
+    );
+    assert!(
+        marked(
+            picture,
+            u32::midpoint(left, right),
+            u32::midpoint(top, bottom)
+        ),
+        "the shape is filled at its centre, where a box is hollow"
+    );
+}
+
+#[test]
+fn a_space_no_face_maps_draws_nothing_never_a_box() {
+    // A face that maps no space at all: the space is drawn as nothing on the page — never as the
+    // face's box, and never named, a blank not being a character a report names. What the page draws
+    // is what it draws for a space the face maps to a blank glyph, pixel for pixel. The same space a
+    // PDF's composite font states draws nothing too.
+    let directory = scratch();
+    let sheet = concat!(
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>"#,
+        r#"<row r="1"><c r="A1" t="inlineStr"><is><t>x x</t></is></c></row>"#,
+        r"</sheetData></worksheet>",
+    );
+    let path = write(directory.path(), "spaces.xlsx", &xlsx_workbook(sheet));
+    let latin = || Builder::new("Fixture Latin").glyph(0, 500, &SQUARE_OUTLINE);
+    let with_x = |face: Builder| face.glyph(2, 500, &SQUARE_OUTLINE).map('x', 2).build();
+    let unmapped = Faces::of(vec![with_x(latin())]);
+    let mapped = Faces::of(vec![with_x(latin().glyph(1, 500, &[]).map(' ', 1))]);
+    let Rendered::Pages {
+        pages: blank,
+        unsupported,
+        ..
+    } = render(&path, "spaces.xlsx", &unmapped)
+    else {
+        panic!("the workbook renders");
+    };
+    assert!(
+        unsupported.is_empty(),
+        "a blank is never named: {unsupported:?}"
+    );
+    let boxed = vocabulary()
+        .marks
+        .format("render_face_boxes", &[("count", "1"), ("s", "")]);
+    assert!(
+        !blank[0].notes.contains(&boxed),
+        "the page drew no box for the space: {:?}",
+        blank[0].notes
+    );
+    let Rendered::Pages { pages: mapped, .. } = render(&path, "spaces.xlsx", &mapped) else {
+        panic!("the workbook renders");
+    };
+    assert_same_pages(
+        &blank,
+        &mapped,
+        "a space no face maps draws what a mapped blank draws: nothing",
+    );
+
+    let path = write(
+        directory.path(),
+        "spaces.pdf",
+        &build::pdf_codes_sharing_one_glyph(&[1], &[Some(" ")]),
+    );
+    let Rendered::Pages {
+        pages, unsupported, ..
+    } = render(&path, "spaces.pdf", &unmapped)
+    else {
+        panic!("the file renders");
+    };
+    assert!(
+        unsupported.is_empty(),
+        "a blank is never named: {unsupported:?}"
+    );
+    assert!(
+        !pages[0].notes.contains(&boxed),
+        "the page drew no box for the space: {:?}",
+        pages[0].notes
+    );
+    let picture = pages[0].picture.as_ref().expect("a picture");
+    assert!(
+        ink(picture).is_none(),
+        "the page drew nothing for a code stating only a space"
+    );
+}
+
+#[test]
+fn a_note_about_one_page_is_the_pages_and_a_fact_about_the_document_is_not() {
+    // A line standing on a face the run does not name is what one page drew: its note is on that
+    // page and not in the document's. A face that could not be read is the document's statement: its
+    // note is in the document's notes and on no page.
+    let directory = scratch();
+    let line_face = documents::DOCX_LINE_FACE;
+    let path = write(directory.path(), line_face.name, &(line_face.build)());
+    let Rendered::Pages { pages, notes, .. } = render(&path, line_face.name, faces()) else {
+        panic!("the document renders");
+    };
+    let line = vocabulary()
+        .marks
+        .format("render_line_face", &[("face", "Noto Sans Arabic")]);
+    assert!(
+        pages[0].notes.contains(&line),
+        "the page states the line's height: {:?}",
+        pages[0].notes
+    );
+    assert!(
+        !notes.contains(&line),
+        "and the document does not repeat it: {notes:?}"
+    );
+
+    let zero_em = documents::DOCX_ZERO_EM;
+    let path = write(directory.path(), zero_em.name, &(zero_em.build)());
+    let Rendered::Pages { pages, notes, .. } = render(&path, zero_em.name, faces()) else {
+        panic!("the document renders");
+    };
+    assert!(
+        notes.iter().any(|note| note.contains("Fixture Zero Em")),
+        "the document names the face it could not read: {notes:?}"
+    );
+    assert!(
+        pages[0]
+            .notes
+            .iter()
+            .all(|note| !note.contains("Fixture Zero Em")),
+        "and no page repeats it: {:?}",
+        pages[0].notes
     );
 }
 
@@ -3593,10 +3871,7 @@ fn a_shared_glyph_is_the_same_picture_whatever_order_the_codes_come_in() {
             .build(),
     ]);
     let Rendered::Pages {
-        pages,
-        unsupported,
-        notes,
-        ..
+        pages, unsupported, ..
     } = render(&one, "ab.pdf", &held)
     else {
         panic!("the file renders");
@@ -3631,8 +3906,9 @@ fn a_shared_glyph_is_the_same_picture_whatever_order_the_codes_come_in() {
         "one glyph at both"
     );
     assert!(
-        notes.iter().any(|note| note.contains("one glyph")),
-        "the answer says the one glyph stands for both statements: {notes:?}"
+        pages[0].notes.iter().any(|note| note.contains("one glyph")),
+        "the page says the one glyph stands for both statements: {:?}",
+        pages[0].notes
     );
 }
 
@@ -3676,10 +3952,7 @@ fn a_prefix_and_a_sequence_reaching_one_glyph_draw_the_sequence_either_way() {
             .build(),
     ]);
     let Rendered::Pages {
-        pages,
-        unsupported,
-        notes,
-        ..
+        pages, unsupported, ..
     } = render(&one, "f-first.pdf", &held)
     else {
         panic!("the file renders");
@@ -3716,8 +3989,9 @@ fn a_prefix_and_a_sequence_reaching_one_glyph_draw_the_sequence_either_way() {
         );
     }
     assert!(
-        notes.iter().any(|note| note.contains("f, fi")),
-        "the answer says one glyph stands for both statements: {notes:?}"
+        pages[0].notes.iter().any(|note| note.contains("f, fi")),
+        "the page says one glyph stands for both statements: {:?}",
+        pages[0].notes
     );
 }
 
@@ -3745,10 +4019,7 @@ fn three_codes_reaching_one_glyph_draw_it_three_times() {
             .build(),
     ]);
     let Rendered::Pages {
-        pages,
-        unsupported,
-        notes,
-        ..
+        pages, unsupported, ..
     } = render(&path, "three.pdf", &held)
     else {
         panic!("the file renders");
@@ -3769,8 +4040,9 @@ fn three_codes_reaching_one_glyph_draw_it_three_times() {
         assert_eq!(ink_height(picture, *run), height, "one glyph at all three");
     }
     assert!(
-        notes.iter().any(|note| note.contains("A, B, C")),
-        "the answer states the statements the one glyph stands for: {notes:?}"
+        pages[0].notes.iter().any(|note| note.contains("A, B, C")),
+        "the page states the statements the one glyph stands for: {:?}",
+        pages[0].notes
     );
 }
 
@@ -4175,9 +4447,8 @@ fn a_composite_fonts_characters_are_drawn_one_at_a_time() {
     // One page, one composite font, two scripts: a Latin letter at the page's first position and a
     // Han character at its second. The letter is drawn by the face the order reaches for Latin and
     // the Han character by the face it reaches for Han, so a set holding both draws the whole page —
-    // and a set holding one of them draws that one's character and names the other, whose position
-    // stays blank: a character the answer names draws nothing where it was stated, whatever the page
-    // draws elsewhere.
+    // and a set holding one of them draws that one's character, names the other, and draws the box
+    // the missing glyph of the face it can read gives it, at that glyph's advance.
     let directory = scratch();
     let path = write(
         directory.path(),
@@ -4186,6 +4457,7 @@ fn a_composite_fonts_characters_are_drawn_one_at_a_time() {
     );
     let latin = || {
         Builder::new("Fixture Latin")
+            .glyph(0, 600, &[])
             .glyph(1, 250, &[])
             .map(' ', 1)
             .glyph(2, 600, &SQUARE_OUTLINE)
@@ -4194,6 +4466,7 @@ fn a_composite_fonts_characters_are_drawn_one_at_a_time() {
     };
     let han = || {
         Builder::new("Fixture Han")
+            .glyph(0, 600, &[])
             .glyph(1, 250, &[])
             .map(' ', 1)
             .glyph(2, 1000, &SQUARE_OUTLINE)
@@ -4220,7 +4493,8 @@ fn a_composite_fonts_characters_are_drawn_one_at_a_time() {
     );
     let both = ink_columns(pages[0].picture.as_ref().expect("a picture"));
     assert_eq!(both.len(), 2, "each character is drawn at its own position");
-    // The letter's face alone: the Han character is named, and the second position is blank.
+    // The letter's face alone: the Han character is named, and the box its missing glyph gives
+    // stands at the Han character's position.
     let Rendered::Pages {
         pages: only_latin,
         unsupported: named,
@@ -4234,12 +4508,22 @@ fn a_composite_fonts_characters_are_drawn_one_at_a_time() {
         ["\u{4E2D}".to_string()],
         "the Han character is named"
     );
-    assert_eq!(
-        ink_columns(only_latin[0].picture.as_ref().expect("a picture")),
-        [both[0]],
-        "one face draws the letter and nothing at the Han character's position"
+    let boxed = vocabulary()
+        .marks
+        .format("render_face_boxes", &[("count", "1"), ("s", "")]);
+    assert!(
+        only_latin[0].notes.contains(&boxed),
+        "the page states the box it drew: {:?}",
+        only_latin[0].notes
     );
-    // The Han face alone: the letter is named, and the first position is blank.
+    let columns = ink_columns(only_latin[0].picture.as_ref().expect("a picture"));
+    assert_eq!(
+        columns.len(),
+        2,
+        "the letter and the box at the Han character's position: {columns:?}"
+    );
+    assert_eq!(columns[0], both[0], "the letter stands where it stood");
+    // The Han face alone: the letter is named, and the box stands at the letter's position.
     let Rendered::Pages {
         pages: only_han,
         unsupported: named,
@@ -4249,10 +4533,15 @@ fn a_composite_fonts_characters_are_drawn_one_at_a_time() {
         panic!("the file renders");
     };
     assert_eq!(named, ["A".to_string()], "the letter is named");
+    let columns = ink_columns(only_han[0].picture.as_ref().expect("a picture"));
     assert_eq!(
-        ink_columns(only_han[0].picture.as_ref().expect("a picture")),
-        [both[1]],
-        "one face draws the Han character and nothing at the letter's position"
+        columns.len(),
+        2,
+        "the box at the letter's position and the Han character: {columns:?}"
+    );
+    assert_eq!(
+        columns[1], both[1],
+        "the Han character stands where it stood"
     );
 }
 
@@ -4456,8 +4745,16 @@ fn a_composite_face_the_set_does_not_hold_is_drawn_in_the_face_that_covers_its_c
         "a character no face draws is named, from the file's own map"
     );
     assert!(
-        ink(pages[0].picture.as_ref().expect("a picture")).is_none(),
-        "and the page draws nothing at its position rather than a box the file never stated"
+        ink(pages[0].picture.as_ref().expect("a picture")).is_some(),
+        "and the page draws the missing-glyph box of the face the choice reached"
+    );
+    let boxed = vocabulary()
+        .marks
+        .format("render_face_boxes", &[("count", "1"), ("s", "")]);
+    assert!(
+        pages[0].notes.contains(&boxed),
+        "the page states the box it drew: {:?}",
+        pages[0].notes
     );
 }
 
@@ -4778,8 +5075,8 @@ fn a_map_stating_its_latin_before_its_chinese_draws_the_chinese() {
 #[test]
 fn two_sets_draw_two_pictures_and_each_names_the_faces_it_drew() {
     // A document naming no face is asked for the stated default, and the stated default is a family
-    // like any other: a set holding it draws the document in it, a set that does not draws it in a
-    // face of its own. Two sets, two pictures, and each answer names the faces it used.
+    // like any other: a set holding it draws the document in it, and a set that does not draws it in
+    // the family's counterpart. Two sets, two pictures, and each answer names the faces it used.
     let directory = scratch();
     let body = concat!(
         r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>"#,
@@ -4806,7 +5103,7 @@ fn two_sets_draw_two_pictures_and_each_names_the_faces_it_drew() {
         Rendered::Pages { pages, .. } => pages[0].faces.clone(),
         Rendered::Refused(failure) => panic!("refused {}: {}", failure.class, failure.reason),
     };
-    assert_eq!(faces_of(&carried), ["Noto Sans"]);
+    assert_eq!(faces_of(&carried), ["Liberation Serif"]);
     assert_eq!(faces_of(&drawn), ["Times New Roman"]);
     let picture = |rendered: &Rendered| match rendered {
         Rendered::Pages { pages, .. } => pages[0]
@@ -4959,9 +5256,8 @@ fn more_faces_than_one_report_names_are_counted_in_the_notes() {
 #[test]
 fn a_created_deck_is_drawn_in_the_face_its_theme_names() {
     // A deck states which face its text is drawn in once — in its theme, its master's text styles and
-    // its default text style — and its runs name none. A page that read none of them drew the body in
-    // the Word default while the title drew in the theme's own face, and said the document named no
-    // face: the deck's own default is now what the answer names, and the page draws in its substitute.
+    // its default text style — and its runs name none. The theme's minor Latin face is the deck's
+    // body default, so the page is drawn in that family's counterpart and says nothing about it.
     let directory = scratch();
     let request = Request {
         operation: "create".to_string(),
@@ -4985,23 +5281,18 @@ fn a_created_deck_is_drawn_in_the_face_its_theme_names() {
     let Rendered::Pages { pages, notes, .. } = render(&path, "deck.pptx", faces()) else {
         panic!("the deck renders");
     };
-    // The theme's minor Latin face is the deck's body default, and the answer names it rather than
-    // saying the document names none.
-    let named = vocabulary()
-        .marks
-        .format("render_face_absent", &[("named", "Calibri")]);
+    // The theme's minor Latin face is Calibri, whose counterpart is Carlito: the page is drawn in it
+    // at the same advances and the answer names no substitution, because a counterpart is none.
+    let substituted =
+        sentence(vocabulary().marks.get("render_face_substituted")).expect("a mark's own sentence");
     assert!(
-        notes.contains(&named),
-        "the body is named the theme's minor face: {notes:?}"
-    );
-    assert!(
-        !notes.iter().any(|note| note.contains("names no face")),
-        "a run with a deck default is not a run that names nothing: {notes:?}"
+        !notes.iter().any(|note| substituted.is_match(note)),
+        "a counterpart is not a substitution: {notes:?}"
     );
     assert_eq!(
         pages[0].faces,
-        ["Noto Sans"],
-        "the substitute draws the page"
+        ["Carlito"],
+        "the counterpart draws the page"
     );
     let lines: Vec<&str> = pages[0]
         .lines
@@ -5011,6 +5302,25 @@ fn a_created_deck_is_drawn_in_the_face_its_theme_names() {
     assert!(
         lines.iter().any(|line| line.contains("Body text")),
         "the body is drawn: {lines:?}"
+    );
+}
+
+#[test]
+fn a_held_family_with_no_glyphs_for_a_script_names_the_face_that_drew_it() {
+    // The run names a family the set holds, and that family has no Devanagari glyphs: the page says
+    // which face drew the script's text.
+    let directory = scratch();
+    let document = documents::DOCX_SCRIPT_FACE;
+    let path = write(directory.path(), document.name, &(document.build)());
+    let Rendered::Pages { pages, .. } = render(&path, document.name, faces()) else {
+        panic!("the document renders");
+    };
+    let pattern =
+        sentence(vocabulary().marks.get("render_face_script")).expect("a mark's own sentence");
+    let notes: Vec<&String> = pages.iter().flat_map(|page| &page.notes).collect();
+    assert!(
+        notes.iter().any(|note| pattern.is_match(note)),
+        "the page says which face drew the script: {notes:?}"
     );
 }
 
@@ -5040,7 +5350,7 @@ fn ordinary_latin_text_is_drawn_in_one_family() {
     assert!(unsupported.is_empty(), "{unsupported:?}");
     assert_eq!(
         pages[0].faces,
-        ["Noto Sans"],
+        ["Liberation Serif"],
         "one family draws the whole line"
     );
 }

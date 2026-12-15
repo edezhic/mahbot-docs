@@ -1,0 +1,7 @@
+Copyright (c) 2012 Huerta Tipografia. Licensed under the Apache License, Version 2.0.
+
+This file is the licence of Caladea-Regular.ttf, Caladea-Bold.ttf, Caladea-Italic.ttf and
+Caladea-BoldItalic.ttf, which the crate carries as the metric-compatible counterpart of Cambria.
+
+The licence is the Apache License, Version 2.0, which `LICENSE-APACHE` states in full at the crate's
+root. It states no reserved font name.

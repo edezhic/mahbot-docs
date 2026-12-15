@@ -444,17 +444,30 @@ pub(crate) fn shape(
 }
 
 /// The glyph the character at `index` of `slice` is drawn with: the variant a variation selector
-/// after it states, or the glyph the character map gives the character itself.
+/// after it states, or the glyph the character map gives the character — and the missing glyph,
+/// zero, for a character the face cannot draw. A character the face cannot draw is drawn as its
+/// missing glyph, at that glyph's advance: the box an editor shows, with the text after it where
+/// the editor puts it.
 fn glyph_of(face: &Face, slice: &[char], index: usize) -> u16 {
     let character = slice[index];
-    if unicode::is_variation_selector(character) {
+    if unicode::is_variation_selector(character) || face.is_placeholder() {
         return 0;
     }
-    slice
+    let variant = slice
         .get(index.saturating_add(1))
         .filter(|selector| unicode::is_variation_selector(**selector))
         .and_then(|selector| face.variant(character, *selector))
-        .unwrap_or_else(|| face.mapped(character))
+        .filter(|glyph| face.has_outline(*glyph));
+    if let Some(glyph) = variant.or_else(|| face.glyph(character)) {
+        return glyph;
+    }
+    // A blank the face maps is a character with an advance and no outline: it is drawn as the glyph
+    // the map states.
+    if character.is_whitespace() {
+        face.mapped(character)
+    } else {
+        0
+    }
 }
 
 /// The table `face` states for `script`, parsed, or `None` when it states none or it cannot be read.

@@ -4527,6 +4527,16 @@ const PPTX_NOTES_SLIDE_RELS: &str = concat!(
 /// A deck around `slides` slide parts, with the layout, master, theme and notes master every deck
 /// needs; `notes` is the first slide's notes-slide text, and its part is written only when given.
 fn pptx_package(slides: &[String], notes: Option<&str>) -> Vec<u8> {
+    pptx_package_around(slides, notes, None)
+}
+
+/// The same deck, carrying `font` — the family, the EOT container and the key the deck states for it
+/// — as the one face it embeds, when given.
+fn pptx_package_around(
+    slides: &[String],
+    notes: Option<&str>,
+    font: Option<(&str, &[u8], [u8; 16])>,
+) -> Vec<u8> {
     let ids = (1..=slides.len())
         .map(|number| {
             format!(
@@ -4536,8 +4546,33 @@ fn pptx_package(slides: &[String], notes: Option<&str>) -> Vec<u8> {
             )
         })
         .collect::<String>();
-    let presentation = pptx_presentation(&ids);
-    let presentation_rels = pptx_presentation_rels(slides.len());
+    let mut presentation = pptx_presentation(&ids);
+    let mut presentation_rels = pptx_presentation_rels(slides.len());
+    if let Some((family, _, key)) = font {
+        let list = format!(
+            concat!(
+                r#"<p:embeddedFontLst><p:embeddedFont>"#,
+                r#"<p:font typeface="{}" pitchFamily="34" charset="0" fontKey="{}"/>"#,
+                r#"<p:regular r:id="{}"/></p:embeddedFont></p:embeddedFontLst>"#,
+            ),
+            escape(family),
+            guid_text(&key),
+            PPTX_FONT_REL,
+        );
+        presentation =
+            presentation.replace("</p:presentation>", &format!("{list}</p:presentation>"));
+        presentation_rels = presentation_rels.replace(
+            "</Relationships>",
+            &format!(
+                concat!(
+                    r#"<Relationship Id="{}" "#,
+                    r#"Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/font" "#,
+                    r#"Target="fonts/font1.fntdata"/></Relationships>"#,
+                ),
+                PPTX_FONT_REL,
+            ),
+        );
+    }
     let mut content_types = String::from(concat!(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
         r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">"#,
@@ -4563,6 +4598,10 @@ fn pptx_package(slides: &[String], notes: Option<&str>) -> Vec<u8> {
             r#"<Override PartName="/ppt/notesSlides/notesSlide1.xml" "#,
             r#"ContentType="application/vnd.openxmlformats-officedocument.presentationml.notesSlide+xml"/>"#,
         ));
+    }
+    if font.is_some() {
+        content_types
+            .push_str(r#"<Default Extension="fntdata" ContentType="application/x-fontdata"/>"#);
     }
     content_types.push_str("</Types>");
 
@@ -4651,14 +4690,46 @@ fn pptx_package(slides: &[String], notes: Option<&str>) -> Vec<u8> {
             PPTX_NOTES_SLIDE_RELS.as_bytes(),
         ));
     }
+    if let Some((_, bytes, _)) = font {
+        parts.push(("ppt/fonts/font1.fntdata", bytes));
+    }
     package(&parts)
 }
+
+/// The relationship id the one face a fixture deck embeds is carried under.
+const PPTX_FONT_REL: &str = "rIdFont1";
 
 /// A valid `.pptx` with three slides — a title and a body each, speaker notes on the first — and
 /// the layout, master, theme and notes master the slide, notes and presentation edits need.
 #[must_use]
 pub fn pptx_basic() -> Vec<u8> {
     pptx_package(&pptx_basic_slides(""), Some("Note one"))
+}
+
+/// A deck whose own face the package carries: `p:embeddedFontLst` names the family and states the
+/// key, the member is the EOT container around the face's program scrambled with that key, and the
+/// slide's run is drawn in that family.
+///
+/// No deck produced by another implementation is committed here: the key is witnessed against the
+/// standard's worked example, and this container is one built to the header the standard states.
+#[must_use]
+pub fn pptx_embedded_face() -> Vec<u8> {
+    let family = "Fixture Deck Face";
+    let face = drawing_face(family, "Deck face");
+    let container = crate::test_support::font::eot(&face, family);
+    let member = crate::test_support::font::obfuscate_fntdata(&container, &FIXTURE_KEY);
+    let slide = pptx_slide(&format!(
+        concat!(
+            r#"<p:sp><p:nvSpPr><p:cNvPr id="2" name="Title"/>"#,
+            r#"<p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr/></p:nvSpPr>"#,
+            r#"<p:spPr><a:xfrm><a:off x="838200" y="838200"/><a:ext cx="6858000" cy="1143000"/>"#,
+            r#"</a:xfrm></p:spPr><p:txBody><a:bodyPr/><a:lstStyle/>"#,
+            r#"<a:p><a:r><a:rPr lang="en-US"><a:latin typeface="{}"/></a:rPr><a:t>Deck face</a:t></a:r></a:p>"#,
+            r#"</p:txBody></p:sp>"#,
+        ),
+        family,
+    ));
+    pptx_package_around(&[slide], None, Some((family, &member, FIXTURE_KEY)))
 }
 
 /// The three slides [`pptx_basic`] is built from, with `extra` written into the first slide's shape
@@ -11251,6 +11322,13 @@ pub fn pdf_text_lost() -> Vec<u8> {
     single_page_pdf("", b"BT /F1 24 Tf 72 700 Td (Page text long enough) Tj ET")
 }
 
+/// A one-page PDF whose composite font states one character no face maps: the reading rasterises
+/// the page and draws the missing-glyph box for it.
+#[must_use]
+pub fn pdf_undrawn_character() -> Vec<u8> {
+    pdf_codes_sharing_one_glyph(&[1], &[Some("\u{10FFFE}")])
+}
+
 /// One page drawing `content` with Helvetica, under the page attributes `attrs`.
 fn single_page_pdf(attrs: &str, content: &[u8]) -> Vec<u8> {
     let mut pdf = PdfObjects::default();
@@ -16432,6 +16510,19 @@ const FIXTURE_KEY: [u8; 16] = [
     0x63, 0xB5, 0x1F, 0x81, 0xC8, 0x68, 0x11, 0xD0, 0x99, 0x9C, 0x00, 0xC0, 0x4F, 0xD6, 0x55, 0xE1,
 ];
 
+/// The text a package states a font key by: the GUID's sixteen bytes in order, hyphenated.
+fn guid_text(key: &[u8; 16]) -> String {
+    let digits: String = key.iter().map(|byte| format!("{byte:02X}")).collect();
+    format!(
+        "{}-{}-{}-{}-{}",
+        &digits[0..8],
+        &digits[8..12],
+        &digits[12..16],
+        &digits[16..20],
+        &digits[20..32],
+    )
+}
+
 /// One member a package carries for a face: the element that states it, its bytes and the key the
 /// package states for them.
 type Member = (&'static str, Vec<u8>, Option<[u8; 16]>);
@@ -16460,12 +16551,7 @@ fn docx_embedding(body: &str, fonts: &[EmbeddedFace]) -> Vec<u8> {
             let id = format!("rIdFont{number}");
             let target = format!("fonts/font{number}.odttf");
             let stated = key.map_or_else(String::new, |key| {
-                let text = format!(
-                    "{:02X}{:02X}{:02X}{:02X}-{:02X}{:02X}-{:02X}{:02X}-{:02X}{:02X}-{:02X}{:02X}{:02X}{:02X}{:02X}{:02X}",
-                    key[0], key[1], key[2], key[3], key[4], key[5], key[6], key[7], key[8],
-                    key[9], key[10], key[11], key[12], key[13], key[14], key[15],
-                );
-                format!(r#" w:fontKey="{{{text}}}""#)
+                format!(r#" w:fontKey="{{{}}}""#, guid_text(&key))
             });
             table.push_str(&format!(r#"<{element} r:id="{id}"{stated}/>"#));
             rels.push_str(&format!(
@@ -16759,30 +16845,136 @@ pub fn docx_cff_face() -> Vec<u8> {
     docx_embedding(&body, &[(family, vec![("w:embedRegular", face, None)])])
 }
 
-/// A Word document whose run states italic: no carried family states one, so the lean is drawn
-/// rather than selected and the document's notes say so.
+/// A Word document whose run states italic: the default family's counterpart carries an italic
+/// member, so the run is drawn in that member and says nothing about its slant.
 #[must_use]
 pub fn docx_italic() -> Vec<u8> {
     docx_fill_body(r#"<w:p><w:r><w:rPr><w:i/></w:rPr><w:t>Italic text</w:t></w:r></w:p>"#)
 }
 
+/// A Word document naming a family it embeds nothing for, so the page is drawn in the face that
+/// stands in for it: the metric-compatible counterpart the crate carries, at the family's own
+/// advances, which is what makes the lines break where the reference's do.
+fn docx_named_face(family: &str, prose: &str) -> Vec<u8> {
+    let fonts = format!(r#"<w:rFonts w:ascii="{family}" w:hAnsi="{family}" w:cs="{family}"/>"#);
+    let body = format!(
+        concat!(
+            r#"<w:p><w:r><w:rPr>{fonts}<w:sz w:val="32"/></w:rPr>"#,
+            r#"<w:t xml:space="preserve">{prose}</w:t></w:r></w:p>"#,
+            r#"<w:p><w:r><w:rPr>{fonts}</w:rPr>"#,
+            r#"<w:t xml:space="preserve">{prose}</w:t></w:r></w:p>"#,
+            "{section}",
+        ),
+        fonts = fonts,
+        prose = prose,
+        section = SCRIPT_SECTION,
+    );
+    // The document states its own defaults, as an editor writes one: the face every run of it is
+    // measured in when it names none, and the size. A document that states none leaves the
+    // paragraph mark's face to each side's own default, which is no witness for a named family.
+    let styles = format!(
+        concat!(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+            r#"<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">"#,
+            r#"<w:docDefaults><w:rPrDefault><w:rPr>{fonts}<w:sz w:val="22"/></w:rPr>"#,
+            r#"</w:rPrDefault></w:docDefaults></w:styles>"#,
+        ),
+        fonts = fonts,
+    );
+    docx_package_around(
+        &body,
+        DOCX_NAMESPACES,
+        &docx_rels(&[("rId1", "styles", "styles.xml")]),
+        &docx_content_types(&[], &[("/word/styles.xml", DOCX_STYLES_TYPE)]),
+        &[("word/styles.xml", styles.as_bytes())],
+    )
+}
+
+/// The prose of a document naming a family the crate draws in its counterpart: long enough to break
+/// where the counterpart's advances put the break.
+const NAMED_FACE_PROSE: &str = "A paragraph long enough to reach the end of its column and break \
+     where the face's own advances put the break, so a page states whether the counterpart keeps the \
+     family's metrics: every line here is measured in the face that stands in for the one named.";
+
+/// A Word document naming Calibri, which the crate draws in Carlito.
+#[must_use]
+pub fn docx_named_calibri() -> Vec<u8> {
+    docx_named_face("Calibri", NAMED_FACE_PROSE)
+}
+
+/// A Word document naming Courier New, which the crate draws in Liberation Mono: a fixed-pitch
+/// family stays fixed-pitch, so its lines break at the column and not where a proportional face
+/// would.
+#[must_use]
+pub fn docx_named_courier() -> Vec<u8> {
+    docx_named_face("Courier New", NAMED_FACE_PROSE)
+}
+
+/// A Word document naming Cambria, which the crate draws in Caladea: the serif counterpart no
+/// recorded document exercises.
+#[must_use]
+pub fn docx_named_cambria() -> Vec<u8> {
+    docx_named_face("Cambria", NAMED_FACE_PROSE)
+}
+
+/// A Word document whose bold and italic runs are drawn in a face that states neither member: the
+/// page draws the weight as a stroke and the text as a lean, and says so.
+#[must_use]
+pub fn docx_synthetic() -> Vec<u8> {
+    let fonts = r#"<w:rFonts w:ascii="Noto Sans" w:hAnsi="Noto Sans"/>"#;
+    docx_fill_body(&format!(
+        concat!(
+            r#"<w:p><w:r><w:rPr>{fonts}<w:b/></w:rPr><w:t>Bold text</w:t></w:r></w:p>"#,
+            r#"<w:p><w:r><w:rPr>{fonts}<w:i/></w:rPr><w:t>Italic text</w:t></w:r></w:p>"#,
+        ),
+        fonts = fonts,
+    ))
+}
+
+/// A Word document whose Chinese text names a family the set holds nothing for, and whose East
+/// Asian slot has no class stand-in: the page draws the box of the first face it can read in place
+/// of every character and names the face that drew the script.
+#[must_use]
+pub fn docx_absent_face() -> Vec<u8> {
+    docx_fill_body(&docx_script_body("中文段落", Some("MS Mincho"), ""))
+}
+
 /// A Word document whose combining mark is a glyph the face maps and cannot draw: the page says the
-/// face carries it only as a picture it cannot place.
+/// face carries it only as a picture it cannot place, and draws the box at the missing glyph's
+/// advance.
 #[must_use]
 pub fn docx_no_outline() -> Vec<u8> {
     let family = "Fixture Blank Mark";
     // The base is a private-use character no other face has, so the embedded face is the one the
     // choice lands on even though it can draw only half the unit.
     let face = crate::test_support::font::Builder::new(family)
+        // The face's own missing glyph: the box the page draws for a character it cannot outline,
+        // at the advance the face gives that glyph.
+        .glyph(0, 500, &[])
         .glyph(1, 250, &[])
         .map(' ', 1)
         .glyph(2, 500, &SQUARE_OUTLINE)
         .map('\u{E000}', 2)
-        // Mapped, and an empty outline: the face carries the mark and cannot draw it.
-        .glyph(3, 0, &[])
+        // Mapped, with an empty outline: the face carries the mark and cannot draw it.
+        .glyph(3, 500, &[])
         .map('\u{0308}', 3)
         .build();
     let body = docx_script_body("\u{E000}\u{0308}", Some(family), "");
+    docx_embedding(&body, &[(family, vec![("w:embedRegular", face, None)])])
+}
+
+/// A Word document whose embedded face states no outline for its own missing glyph, and whose text
+/// is a character no face has: the page draws the box itself, at the advance the face gives it.
+#[must_use]
+pub fn docx_empty_notdef() -> Vec<u8> {
+    let family = "Fixture Empty Notdef";
+    let face = crate::test_support::font::Builder::new(family)
+        // The face's own missing glyph: an advance and no outline.
+        .glyph(0, 500, &[])
+        .glyph(1, 250, &[])
+        .map(' ', 1)
+        .build();
+    let body = docx_script_body("\u{10FFFD}", Some(family), "");
     docx_embedding(&body, &[(family, vec![("w:embedRegular", face, None)])])
 }
 
@@ -16796,6 +16988,13 @@ pub fn docx_line_face() -> Vec<u8> {
         r#"<w:p><w:r><w:rPr><w:rFonts w:cs="Noto Sans"/><w:sz w:val="28"/></w:rPr>"#,
         r"<w:t>مرحبا</w:t></w:r></w:p>",
     ))
+}
+
+/// A Word document whose Devanagari run names a carried Latin family: the family is held and has no
+/// glyphs for the script, so the page names the face that drew it.
+#[must_use]
+pub fn docx_script_face() -> Vec<u8> {
+    docx_fill_body(&docx_script_body("कि", Some("Liberation Serif"), ""))
 }
 
 // ── equations ────────────────────────────────────────────────────────────────────────────────

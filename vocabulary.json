@@ -4672,18 +4672,21 @@
     "render_face_substituted": {
       "text": "the document names {named}; its pages are drawn in {drawn} instead",
       "printed_by": [
+        "reading",
         "rendering"
       ]
     },
-    "render_face_default": {
-      "text": "the document names no face; its pages are drawn in {drawn}",
+    "render_face_boxes": {
+      "text": "the page draws a missing-glyph box for {count} character{s} no face draws",
       "printed_by": [
+        "reading",
         "rendering"
       ]
     },
     "render_face_absent": {
       "text": "the document names {named}, which the faces available to this page do not have",
       "printed_by": [
+        "reading",
         "rendering"
       ]
     },
@@ -4726,12 +4729,14 @@
     "render_face_damaged": {
       "text": "the document states a program for {named}, which could not be read",
       "printed_by": [
+        "reading",
         "rendering"
       ]
     },
     "render_face_unmappable": {
       "text": "the document names {named} and states no character map for it, so its text cannot be drawn in another face",
       "printed_by": [
+        "reading",
         "rendering"
       ]
     },
@@ -4812,7 +4817,7 @@
       ]
     },
     "render_picture_undrawn": {
-      "text": "{count} character{s} the pictures do not draw where the document states them",
+      "text": "{count} character{s} no face holds where the document states them",
       "printed_by": [
         "reading"
       ]
@@ -4820,12 +4825,14 @@
     "render_faces_more": {
       "text": "{count} more face{s} the document names",
       "printed_by": [
+        "reading",
         "rendering"
       ]
     },
     "render_face_unreachable": {
       "text": "the document names {named} and its font dictionary is out of this reader's reach, so its text is drawn in a standard face",
       "printed_by": [
+        "reading",
         "rendering"
       ]
     },
@@ -4838,6 +4845,7 @@
     "render_face_standard": {
       "text": "the document names {named} and embeds no program for it; its single-byte text is drawn in a standard face",
       "printed_by": [
+        "reading",
         "rendering"
       ]
     },

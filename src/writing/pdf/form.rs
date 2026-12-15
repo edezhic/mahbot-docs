@@ -1668,6 +1668,7 @@ fn text_appearance(
             fonts,
             &keys,
             faces,
+            &line.text,
             &line.drawn,
             (line.x, line.y),
             layout.size,

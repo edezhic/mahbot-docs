@@ -271,12 +271,13 @@ impl Style {
 }
 
 /// How far a line that carries an equation reaches above and below its baseline: as far above as its
-/// text or its tallest equation does, and as far below as the deeper of the two, with the line's own
-/// height kept as the floor both are measured from. A tall equation never rises above the line's top
-/// and a deep one never sinks the text below its bottom.
+/// text or its tallest equation does, and as far below as the deeper of the two or as the line's own
+/// height leaves. The line's extra room — the gap a face states between lines, or the spacing the
+/// document states — falls below the baseline, so the baseline stands one ascent below the top of the
+/// line and a tall equation never rises above it.
 pub(crate) fn reach(height: f64, text: (f64, f64), math: (f64, f64)) -> (f64, f64) {
-    let descent = text.1.max(math.1);
-    let ascent = text.0.max(math.0).max(height - descent);
+    let ascent = text.0.max(math.0);
+    let descent = text.1.max(math.1).max(height - ascent);
     (ascent, descent)
 }
 
@@ -1448,8 +1449,9 @@ mod tests {
         // line's own top: the ascent is the true maximum of the three.
         assert_eq!(reach(12.0, (9.0, 3.0), (6.0, 8.0)), (9.0, 8.0));
         assert_eq!(reach(12.0, (9.0, 3.0), (14.0, 3.0)), (14.0, 3.0));
-        // The line's own height is the floor both are measured from.
-        assert_eq!(reach(12.0, (9.0, 1.0), (2.0, 1.0)), (11.0, 1.0));
+        // The room the line's own height leaves over falls below the baseline, so the baseline stands
+        // one ascent below the top of the line whatever spacing the document states.
+        assert_eq!(reach(12.0, (9.0, 1.0), (2.0, 1.0)), (9.0, 3.0));
     }
 
     #[test]

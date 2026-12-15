@@ -32,7 +32,8 @@ use crate::writing::image::{Picture as Embedded, package_picture};
 
 use super::xml::{Node, TreeError, tree};
 
-/// The sixteen bytes a package's font key is, from the GUID the part states.
+/// The sixteen bytes a package states a font key by, from the GUID the part states: its hex text in
+/// the order it is written, which is the order the key is derived from.
 ///
 /// A package obfuscates an embedded face with a GUID: the key an obfuscated program is stored under.
 /// A GUID that does not state sixteen bytes is no key, and the caller tries the program as it stands.
@@ -63,7 +64,10 @@ pub(crate) fn guid(value: &str) -> Option<[u8; 16]> {
 ///
 /// The two families obfuscate a program differently and try their own form first: Word's `odttf` is
 /// deobfuscated before the plain bytes are tried, and a deck's `fntdata` the other way round, so a
-/// deck that states a key it did not use still draws.
+/// deck that states a key it did not use still draws. A deck's member is an EOT container around its
+/// program rather than the program itself, so a candidate that is one is unwrapped to the program
+/// its header states and taken where that program parses as a face; a container holding a
+/// compressed program is handed on as it stands, and the set names the face it could not read.
 pub(crate) fn face_bytes(
     bytes: &[u8],
     key: Option<[u8; 16]>,
@@ -80,10 +84,21 @@ pub(crate) fn face_bytes(
     if !plain_first {
         candidates.push(bytes.to_vec());
     }
-    candidates
-        .into_iter()
-        .find(|candidate| crate::font::FaceFile::offsets(candidate).is_ok())
-        .unwrap_or_else(|| bytes.to_vec())
+    let mut container: Option<Vec<u8>> = None;
+    for candidate in candidates {
+        if crate::font::FaceFile::offsets(&candidate).is_ok() {
+            return candidate;
+        }
+        if crate::font::FaceFile::is_eot(&candidate) {
+            if let Some(program) = crate::font::FaceFile::eot(&candidate)
+                && crate::font::FaceFile::offsets(&program).is_ok()
+            {
+                return program;
+            }
+            container = Some(candidate);
+        }
+    }
+    container.unwrap_or_else(|| bytes.to_vec())
 }
 
 /// The parts of a package, by their archive names.

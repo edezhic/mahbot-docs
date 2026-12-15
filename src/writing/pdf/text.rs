@@ -7,8 +7,8 @@
 //! stretch of glyphs that continue each other. The engine's own face draws every character it can
 //! ([`set::Faces::writer`]'s doc states why a Latin call's bytes are unchanged), and a character it
 //! cannot draw is drawn from a face the machine installs — a Chinese mark is Chinese, not a blank box.
-//! A character no available face can draw is named in the answer's `unsupported` list and left
-//! undrawn.
+//! A character no available face can draw is named in the answer's `unsupported` list and drawn as
+//! the box the face's missing glyph gives it, at that glyph's advance.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -214,6 +214,7 @@ pub(super) fn run(request: &Request, produced: &mut Produced) -> Result<(), Fail
                 &fonts,
                 &keys,
                 faces,
+                &lines[number],
                 drawn,
                 origin,
                 size,

@@ -74,6 +74,12 @@
         "digest": "sha256-876af2cd4854644e7f3e7feb2f688997fdb3343c6df6693611209c9dfb47ccec"
       },
       {
+        "face": "Caladea-Regular",
+        "family": "Caladea",
+        "file": "/Applications/LibreOffice.app/Contents/Resources/fonts/truetype/Caladea-Regular.ttf",
+        "digest": "sha256-d2f6cad33f191e65b68bd74e6d4f7708080a41b32db635866109df3090265d91"
+      },
+      {
         "face": "Carlito",
         "family": "Carlito",
         "file": "/Applications/LibreOffice.app/Contents/Resources/fonts/truetype/Carlito-Regular.ttf",
@@ -84,6 +90,12 @@
         "family": "Carlito",
         "file": "/Applications/LibreOffice.app/Contents/Resources/fonts/truetype/Carlito-Bold.ttf",
         "digest": "sha256-0f62ab34ad5d079a0a28fac01bcf7c7a724a4db4d6cb99cab9cabff382fbb80f"
+      },
+      {
+        "face": "CourierNewPSMT",
+        "family": "Courier New",
+        "file": "/System/Library/Fonts/Supplemental/Courier New.ttf",
+        "digest": "sha256-c886ca3172d8ce9189976992d145ec090500a4ff516ecb9d4df56b1a78336247"
       },
       {
         "face": "DejaVuMathTeXGyre-Regular",
@@ -232,7 +244,7 @@
     ]
   },
   "engine_fonts": {
-    "digest": "6c7e15b81d00643aeca117ca55d6427700da67a1f6fa9480c4a48c3d56c21d70",
+    "digest": "e30c0e80f2324e6b47cb7ef9c347bcbaa0d64c546be399c806b7d03160429d64",
     "faces": [
       {
         "face": ".SF Arabic",
@@ -263,8 +275,20 @@
         "digest": "a422ba6e8853c4b199cf9b3a20f0e52549ea18f0cb66b83342780f12611a360a"
       },
       {
+        "face": "Caladea",
+        "digest": "d2f6cad33f191e65b68bd74e6d4f7708080a41b32db635866109df3090265d91"
+      },
+      {
+        "face": "Carlito",
+        "digest": "b4ff23ba370cc95a3c349336b73f9c28514a1371210f89832efc85c4b1ea7131"
+      },
+      {
         "face": "Charter",
         "digest": "6ab86ae2c687f80652a8afdc851b3e3234c5ae702e307c0593adfcc63079e19f"
+      },
+      {
+        "face": "Courier New",
+        "digest": "60e4c514200985d3f8405af039ffb89cd24b45fef5005b019825a4937b96135d"
       },
       {
         "face": "DIN Condensed",
