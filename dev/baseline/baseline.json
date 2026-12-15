@@ -1,9 +1,9 @@
 {
   "note": "Recorded from the engine's own writer and reader by the gate's `record_baseline` mode. The harness never rewrites this file: recording is a deliberate act, and a behaviour change is accepted by re-recording and reviewing the difference. The gate compares the engine with what was recorded last time, not with another implementation. The digest of the face set the run drew with is recorded so the file says which faces its transcripts were recorded under; a case that declares itself machine-dependent, and a reading whose page picture was rasterised, are reported as not compared when the set differs.",
-  "recorded_at_unix": 1797358739,
+  "recorded_at_unix": 1797365918,
   "writer": {
     "engine": "document-engine",
-    "build": "d2fb5c0a45998983991ffd51415fb5490c89f7a089c3eb380b9c1f1b536679c7",
+    "build": "004e5610d51503f4ed53376c22b8abb446497147fd9219b5eaac224f79fa053c",
     "components": {
       "codecs": "55d8d6cfdfab35655aa5a629a330cff993dedb7d6bd39c97c053aff98f176222",
       "document-engine/assets/NotoSans-Regular.ttf": "b85c38ecea8a7cfb39c24e395a4007474fa5a4fc864f6ee33309eb4948d232d5",
@@ -80,9 +80,9 @@
       "document-engine/src/render/xlsx.rs": "5eb4d6d3e411fa1ab531572ecd7de4d71f0dd80db6c0a450b3b9d6f90ea42d0e",
       "document-engine/src/render/xml.rs": "e9bf0effb175686bac0e10a5227f3f48f111add820abf0fc564efe43bde9138f",
       "document-engine/src/support.rs": "1c266d5a929f50a33d7d613680a739a6e72a57df675e00e4ffcf8c0b6612ee09",
-      "document-engine/src/test_support/build.rs": "72610d5eb7fa5b905adac246fce4dd9469660c29d140cf8664f7a8d393f2138d",
+      "document-engine/src/test_support/build.rs": "fa4359c32899342504422b1897ce717f5bdb6de721cf9d683c4223d411d851ba",
       "document-engine/src/test_support/coverage.rs": "8213200d83027e5f2285866c2a66fbd2cc98e13bbcbbee10204449a8a27a4295",
-      "document-engine/src/test_support/documents.rs": "fcc902c297e9cb285406e0e09e2d46bd75ea72560a43055533d7b6033fd7dd8b",
+      "document-engine/src/test_support/documents.rs": "a8d681bac939d1b04b3c89fc5d80a1cef899c8f77b1e727e9b44cc617dcf5da4",
       "document-engine/src/test_support/docx_fixture.rs": "588e53dfb20e1c6513d7fa70718a17641e5b54e871dbf1909332f40084349f7c",
       "document-engine/src/test_support/font.rs": "17e746d2a74259e3471e32c4cbe70cd51e29a2f055bcf4e126b830c28e71127d",
       "document-engine/src/test_support/formulas/a_to_l.rs": "753ca362c23877f93492149e36f77e2d1347f8f116d949b64a9002b8dd92e220",
@@ -120,13 +120,13 @@
       "document-engine/src/writing/docx/mod.rs": "9b78afaecfe80e740f6de64603cb2545505b4c8aeb375b0bf7191d4204621723",
       "document-engine/src/writing/docx/numbering.rs": "72deb3e7082d7685eb3d3f6474c8509a05a3c6d17815daa2fa0d4524c8ce93c8",
       "document-engine/src/writing/docx/text.rs": "2d79e617085a1209693b3e6037abfff5d599bdb7c36ed4ff327acd47df73c2bd",
-      "document-engine/src/writing/fill/content.rs": "4d04e7a99417ea959ad8f7f9c066e0e526ec44083b63e2ca11d1e2bab42a87de",
+      "document-engine/src/writing/fill/content.rs": "23d6ee0fbf34acbcf8d0b539b11d5b16010bdcdc6f5d09504febff71d59acd0a",
       "document-engine/src/writing/fill/errors.rs": "4a0cc73a4e80b1d612a19a317258bc97729e4013453516b13f61d0b622d24c78",
       "document-engine/src/writing/fill/lexer.rs": "7d6b2040a756d23144f3b91672c9b4611dc86799c812ba81f9a261d27de2627d",
-      "document-engine/src/writing/fill/mod.rs": "65a732d2a9995e9ac2d1a73cf90054dbb77c6bce1a942497a061bef84bbdff9e",
+      "document-engine/src/writing/fill/mod.rs": "a5df728cf5932cd24ef339494328d9dc0cb74a7f22e613018d92c4da3a32f332",
       "document-engine/src/writing/fill/parser.rs": "46bbdef1cdb439bb8380ea0ffc7186e6f0e94103414a605b44527550e25930cf",
       "document-engine/src/writing/fill/parts.rs": "e74d81e0f64d2186d073b74ea494b76c2b190d41d607eee2f15bbb33a3e034e4",
-      "document-engine/src/writing/fill/postparse.rs": "5eac6171c45277555e59fa22ec29f9ef086b845ddf7fe68773a9ddfad2f0e3dd",
+      "document-engine/src/writing/fill/postparse.rs": "3b3fc33c93bd69146c2056c7c2a32b145115c24fd51dc981dd4783d0b978d2e4",
       "document-engine/src/writing/fill/render.rs": "086543f558dfa24125c16dc472b82951f295983bd76673d2d526a8967825edd8",
       "document-engine/src/writing/fill/workbook.rs": "c9e8d4ffa5c46f88c24ad1870a50c84b7efb3d0fd8c735bb3a05bebd8f3173a2",
       "document-engine/src/writing/image.rs": "0c782855fe47f534ebcc82549d9690d4aac2bf9f6fea01cd9de61b5aa62b4def",
@@ -237,7 +237,7 @@
   },
   "reader": {
     "engine": "document-engine",
-    "build": "d2fb5c0a45998983991ffd51415fb5490c89f7a089c3eb380b9c1f1b536679c7",
+    "build": "004e5610d51503f4ed53376c22b8abb446497147fd9219b5eaac224f79fa053c",
     "components": {
       "codecs": "55d8d6cfdfab35655aa5a629a330cff993dedb7d6bd39c97c053aff98f176222",
       "document-engine/assets/NotoSans-Regular.ttf": "b85c38ecea8a7cfb39c24e395a4007474fa5a4fc864f6ee33309eb4948d232d5",
@@ -314,9 +314,9 @@
       "document-engine/src/render/xlsx.rs": "5eb4d6d3e411fa1ab531572ecd7de4d71f0dd80db6c0a450b3b9d6f90ea42d0e",
       "document-engine/src/render/xml.rs": "e9bf0effb175686bac0e10a5227f3f48f111add820abf0fc564efe43bde9138f",
       "document-engine/src/support.rs": "1c266d5a929f50a33d7d613680a739a6e72a57df675e00e4ffcf8c0b6612ee09",
-      "document-engine/src/test_support/build.rs": "72610d5eb7fa5b905adac246fce4dd9469660c29d140cf8664f7a8d393f2138d",
+      "document-engine/src/test_support/build.rs": "fa4359c32899342504422b1897ce717f5bdb6de721cf9d683c4223d411d851ba",
       "document-engine/src/test_support/coverage.rs": "8213200d83027e5f2285866c2a66fbd2cc98e13bbcbbee10204449a8a27a4295",
-      "document-engine/src/test_support/documents.rs": "fcc902c297e9cb285406e0e09e2d46bd75ea72560a43055533d7b6033fd7dd8b",
+      "document-engine/src/test_support/documents.rs": "a8d681bac939d1b04b3c89fc5d80a1cef899c8f77b1e727e9b44cc617dcf5da4",
       "document-engine/src/test_support/docx_fixture.rs": "588e53dfb20e1c6513d7fa70718a17641e5b54e871dbf1909332f40084349f7c",
       "document-engine/src/test_support/font.rs": "17e746d2a74259e3471e32c4cbe70cd51e29a2f055bcf4e126b830c28e71127d",
       "document-engine/src/test_support/formulas/a_to_l.rs": "753ca362c23877f93492149e36f77e2d1347f8f116d949b64a9002b8dd92e220",
@@ -354,13 +354,13 @@
       "document-engine/src/writing/docx/mod.rs": "9b78afaecfe80e740f6de64603cb2545505b4c8aeb375b0bf7191d4204621723",
       "document-engine/src/writing/docx/numbering.rs": "72deb3e7082d7685eb3d3f6474c8509a05a3c6d17815daa2fa0d4524c8ce93c8",
       "document-engine/src/writing/docx/text.rs": "2d79e617085a1209693b3e6037abfff5d599bdb7c36ed4ff327acd47df73c2bd",
-      "document-engine/src/writing/fill/content.rs": "4d04e7a99417ea959ad8f7f9c066e0e526ec44083b63e2ca11d1e2bab42a87de",
+      "document-engine/src/writing/fill/content.rs": "23d6ee0fbf34acbcf8d0b539b11d5b16010bdcdc6f5d09504febff71d59acd0a",
       "document-engine/src/writing/fill/errors.rs": "4a0cc73a4e80b1d612a19a317258bc97729e4013453516b13f61d0b622d24c78",
       "document-engine/src/writing/fill/lexer.rs": "7d6b2040a756d23144f3b91672c9b4611dc86799c812ba81f9a261d27de2627d",
-      "document-engine/src/writing/fill/mod.rs": "65a732d2a9995e9ac2d1a73cf90054dbb77c6bce1a942497a061bef84bbdff9e",
+      "document-engine/src/writing/fill/mod.rs": "a5df728cf5932cd24ef339494328d9dc0cb74a7f22e613018d92c4da3a32f332",
       "document-engine/src/writing/fill/parser.rs": "46bbdef1cdb439bb8380ea0ffc7186e6f0e94103414a605b44527550e25930cf",
       "document-engine/src/writing/fill/parts.rs": "e74d81e0f64d2186d073b74ea494b76c2b190d41d607eee2f15bbb33a3e034e4",
-      "document-engine/src/writing/fill/postparse.rs": "5eac6171c45277555e59fa22ec29f9ef086b845ddf7fe68773a9ddfad2f0e3dd",
+      "document-engine/src/writing/fill/postparse.rs": "3b3fc33c93bd69146c2056c7c2a32b145115c24fd51dc981dd4783d0b978d2e4",
       "document-engine/src/writing/fill/render.rs": "086543f558dfa24125c16dc472b82951f295983bd76673d2d526a8967825edd8",
       "document-engine/src/writing/fill/workbook.rs": "c9e8d4ffa5c46f88c24ad1870a50c84b7efb3d0fd8c735bb3a05bebd8f3173a2",
       "document-engine/src/writing/image.rs": "0c782855fe47f534ebcc82549d9690d4aac2bf9f6fea01cd9de61b5aa62b4def",
@@ -350486,6 +350486,363 @@
       "class": "usage",
       "reason": "the sample is really a .pptx package, not the .docx one its name says — hint: rename it to match its content"
     },
+    "docx/fill_template@own_sections": {
+      "status": "produced",
+      "placeholders": 1,
+      "outputs": {
+        "filled.docx": {
+          "format": "docx",
+          "parts": {
+            "[Content_Types].xml": {
+              "kind": "xml",
+              "tree": {
+                "attrs": {
+                  "xmlns": "http://schemas.openxmlformats.org/package/2006/content-types"
+                },
+                "children": [
+                  {
+                    "attrs": {
+                      "ContentType": "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml",
+                      "PartName": "/word/document.xml"
+                    },
+                    "name": "Override"
+                  },
+                  {
+                    "attrs": {
+                      "ContentType": "application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml",
+                      "PartName": "/word/footer1.xml"
+                    },
+                    "name": "Override"
+                  },
+                  {
+                    "attrs": {
+                      "ContentType": "application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml",
+                      "PartName": "/word/header1.xml"
+                    },
+                    "name": "Override"
+                  },
+                  {
+                    "attrs": {
+                      "ContentType": "application/vnd.openxmlformats-package.relationships+xml",
+                      "Extension": "rels"
+                    },
+                    "name": "Default"
+                  },
+                  {
+                    "attrs": {
+                      "ContentType": "application/xml",
+                      "Extension": "xml"
+                    },
+                    "name": "Default"
+                  }
+                ],
+                "name": "Types"
+              }
+            },
+            "_rels/.rels": {
+              "kind": "xml",
+              "tree": {
+                "children": [
+                  {
+                    "attrs": {
+                      "Target": "word/document.xml",
+                      "Type": "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument"
+                    },
+                    "name": "Relationship"
+                  }
+                ],
+                "name": "Relationships"
+              }
+            },
+            "word/_rels/document.xml.rels": {
+              "kind": "xml",
+              "tree": {
+                "children": [
+                  {
+                    "attrs": {
+                      "Target": "word/footer1.xml",
+                      "Type": "http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer"
+                    },
+                    "name": "Relationship"
+                  },
+                  {
+                    "attrs": {
+                      "Target": "word/header1.xml",
+                      "Type": "http://schemas.openxmlformats.org/officeDocument/2006/relationships/header"
+                    },
+                    "name": "Relationship"
+                  }
+                ],
+                "name": "Relationships"
+              }
+            },
+            "word/document.xml": {
+              "kind": "xml",
+              "tree": {
+                "attrs": {
+                  "xmlns:a": "http://schemas.openxmlformats.org/drawingml/2006/main",
+                  "xmlns:pic": "http://schemas.openxmlformats.org/drawingml/2006/picture",
+                  "xmlns:r": "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
+                  "xmlns:w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main",
+                  "xmlns:wp": "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+                },
+                "children": [
+                  {
+                    "children": [
+                      {
+                        "children": [
+                          {
+                            "children": [
+                              {
+                                "children": [
+                                  {
+                                    "attrs": {
+                                      "w:val": "nextPage"
+                                    },
+                                    "name": "w:type"
+                                  },
+                                  {
+                                    "attrs": {
+                                      "r:id": "rel(http://schemas.openxmlformats.org/officeDocument/2006/relationships/header|word/header1.xml)",
+                                      "w:type": "default"
+                                    },
+                                    "name": "w:headerReference"
+                                  },
+                                  {
+                                    "attrs": {
+                                      "r:id": "rel(http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer|word/footer1.xml)",
+                                      "w:type": "default"
+                                    },
+                                    "name": "w:footerReference"
+                                  },
+                                  {
+                                    "attrs": {
+                                      "w:h": "15840",
+                                      "w:w": "12240"
+                                    },
+                                    "name": "w:pgSz"
+                                  },
+                                  {
+                                    "attrs": {
+                                      "w:space": "720"
+                                    },
+                                    "name": "w:cols"
+                                  }
+                                ],
+                                "name": "w:sectPr"
+                              }
+                            ],
+                            "name": "w:pPr"
+                          }
+                        ],
+                        "name": "w:p"
+                      },
+                      {
+                        "children": [
+                          {
+                            "children": [
+                              {
+                                "attrs": {
+                                  "xml:space": "preserve"
+                                },
+                                "children": [
+                                  {
+                                    "text": "Body"
+                                  }
+                                ],
+                                "name": "w:t"
+                              }
+                            ],
+                            "name": "w:r"
+                          },
+                          {
+                            "children": [
+                              {
+                                "attrs": {
+                                  "w:type": "page"
+                                },
+                                "name": "w:br"
+                              }
+                            ],
+                            "name": "w:r"
+                          }
+                        ],
+                        "name": "w:p"
+                      }
+                    ],
+                    "name": "w:body"
+                  }
+                ],
+                "name": "w:document"
+              }
+            },
+            "word/footer1.xml": {
+              "kind": "xml",
+              "tree": {
+                "attrs": {
+                  "xmlns:a": "http://schemas.openxmlformats.org/drawingml/2006/main",
+                  "xmlns:pic": "http://schemas.openxmlformats.org/drawingml/2006/picture",
+                  "xmlns:r": "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
+                  "xmlns:w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main",
+                  "xmlns:wp": "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+                },
+                "children": [
+                  {
+                    "children": [
+                      {
+                        "children": [
+                          {
+                            "children": [
+                              {
+                                "attrs": {
+                                  "w:val": "nextPage"
+                                },
+                                "name": "w:type"
+                              },
+                              {
+                                "attrs": {
+                                  "w:h": "11906",
+                                  "w:w": "8391"
+                                },
+                                "name": "w:pgSz"
+                              },
+                              {
+                                "attrs": {
+                                  "w:bottom": "1440",
+                                  "w:top": "1440"
+                                },
+                                "name": "w:pgMar"
+                              }
+                            ],
+                            "name": "w:sectPr"
+                          }
+                        ],
+                        "name": "w:pPr"
+                      }
+                    ],
+                    "name": "w:p"
+                  },
+                  {
+                    "children": [
+                      {
+                        "children": [
+                          {
+                            "attrs": {
+                              "xml:space": "preserve"
+                            },
+                            "children": [
+                              {
+                                "text": "Footer"
+                              }
+                            ],
+                            "name": "w:t"
+                          }
+                        ],
+                        "name": "w:r"
+                      },
+                      {
+                        "children": [
+                          {
+                            "attrs": {
+                              "w:type": "page"
+                            },
+                            "name": "w:br"
+                          }
+                        ],
+                        "name": "w:r"
+                      }
+                    ],
+                    "name": "w:p"
+                  }
+                ],
+                "name": "w:ftr"
+              }
+            },
+            "word/header1.xml": {
+              "kind": "xml",
+              "tree": {
+                "attrs": {
+                  "xmlns:a": "http://schemas.openxmlformats.org/drawingml/2006/main",
+                  "xmlns:pic": "http://schemas.openxmlformats.org/drawingml/2006/picture",
+                  "xmlns:r": "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
+                  "xmlns:w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main",
+                  "xmlns:wp": "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+                },
+                "children": [
+                  {
+                    "children": [
+                      {
+                        "children": [
+                          {
+                            "children": [
+                              {
+                                "attrs": {
+                                  "w:val": "nextPage"
+                                },
+                                "name": "w:type"
+                              },
+                              {
+                                "attrs": {
+                                  "w:h": "16838",
+                                  "w:w": "11906"
+                                },
+                                "name": "w:pgSz"
+                              },
+                              {
+                                "attrs": {
+                                  "w:linePitch": "360"
+                                },
+                                "name": "w:docGrid"
+                              }
+                            ],
+                            "name": "w:sectPr"
+                          }
+                        ],
+                        "name": "w:pPr"
+                      }
+                    ],
+                    "name": "w:p"
+                  },
+                  {
+                    "children": [
+                      {
+                        "children": [
+                          {
+                            "attrs": {
+                              "xml:space": "preserve"
+                            },
+                            "children": [
+                              {
+                                "text": "Header"
+                              }
+                            ],
+                            "name": "w:t"
+                          }
+                        ],
+                        "name": "w:r"
+                      },
+                      {
+                        "children": [
+                          {
+                            "attrs": {
+                              "w:type": "page"
+                            },
+                            "name": "w:br"
+                          }
+                        ],
+                        "name": "w:r"
+                      }
+                    ],
+                    "name": "w:p"
+                  }
+                ],
+                "name": "w:hdr"
+              }
+            }
+          }
+        }
+      }
+    },
     "docx/fill_template@parts": {
       "status": "produced",
       "placeholders": 13,
@@ -352336,6 +352693,367 @@
         }
       }
     },
+    "docx/fill_template@section_outside_body": {
+      "status": "produced",
+      "placeholders": 1,
+      "outputs": {
+        "filled.docx": {
+          "format": "docx",
+          "parts": {
+            "[Content_Types].xml": {
+              "kind": "xml",
+              "tree": {
+                "attrs": {
+                  "xmlns": "http://schemas.openxmlformats.org/package/2006/content-types"
+                },
+                "children": [
+                  {
+                    "attrs": {
+                      "ContentType": "application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml",
+                      "PartName": "/word/comments.xml"
+                    },
+                    "name": "Override"
+                  },
+                  {
+                    "attrs": {
+                      "ContentType": "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml",
+                      "PartName": "/word/document.xml"
+                    },
+                    "name": "Override"
+                  },
+                  {
+                    "attrs": {
+                      "ContentType": "application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml",
+                      "PartName": "/word/footer1.xml"
+                    },
+                    "name": "Override"
+                  },
+                  {
+                    "attrs": {
+                      "ContentType": "application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml",
+                      "PartName": "/word/footnotes.xml"
+                    },
+                    "name": "Override"
+                  },
+                  {
+                    "attrs": {
+                      "ContentType": "application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml",
+                      "PartName": "/word/header1.xml"
+                    },
+                    "name": "Override"
+                  },
+                  {
+                    "attrs": {
+                      "ContentType": "application/vnd.openxmlformats-package.relationships+xml",
+                      "Extension": "rels"
+                    },
+                    "name": "Default"
+                  },
+                  {
+                    "attrs": {
+                      "ContentType": "application/xml",
+                      "Extension": "xml"
+                    },
+                    "name": "Default"
+                  }
+                ],
+                "name": "Types"
+              }
+            },
+            "_rels/.rels": {
+              "kind": "xml",
+              "tree": {
+                "children": [
+                  {
+                    "attrs": {
+                      "Target": "word/document.xml",
+                      "Type": "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument"
+                    },
+                    "name": "Relationship"
+                  }
+                ],
+                "name": "Relationships"
+              }
+            },
+            "word/_rels/document.xml.rels": {
+              "kind": "xml",
+              "tree": {
+                "children": [
+                  {
+                    "attrs": {
+                      "Target": "word/comments.xml",
+                      "Type": "http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments"
+                    },
+                    "name": "Relationship"
+                  },
+                  {
+                    "attrs": {
+                      "Target": "word/footer1.xml",
+                      "Type": "http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer"
+                    },
+                    "name": "Relationship"
+                  },
+                  {
+                    "attrs": {
+                      "Target": "word/footnotes.xml",
+                      "Type": "http://schemas.openxmlformats.org/officeDocument/2006/relationships/footnotes"
+                    },
+                    "name": "Relationship"
+                  },
+                  {
+                    "attrs": {
+                      "Target": "word/header1.xml",
+                      "Type": "http://schemas.openxmlformats.org/officeDocument/2006/relationships/header"
+                    },
+                    "name": "Relationship"
+                  }
+                ],
+                "name": "Relationships"
+              }
+            },
+            "word/comments.xml": {
+              "kind": "xml",
+              "tree": {
+                "attrs": {
+                  "xmlns:a": "http://schemas.openxmlformats.org/drawingml/2006/main",
+                  "xmlns:pic": "http://schemas.openxmlformats.org/drawingml/2006/picture",
+                  "xmlns:r": "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
+                  "xmlns:w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main",
+                  "xmlns:wp": "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+                },
+                "children": [
+                  {
+                    "attrs": {
+                      "w:author": "Anna Petrova",
+                      "w:id": "1"
+                    },
+                    "children": [
+                      {
+                        "children": [
+                          {
+                            "children": [
+                              {
+                                "attrs": {
+                                  "xml:space": "preserve"
+                                },
+                                "children": [
+                                  {
+                                    "text": "Comment"
+                                  }
+                                ],
+                                "name": "w:t"
+                              }
+                            ],
+                            "name": "w:r"
+                          }
+                        ],
+                        "name": "w:p"
+                      }
+                    ],
+                    "name": "w:comment"
+                  }
+                ],
+                "name": "w:comments"
+              }
+            },
+            "word/document.xml": {
+              "kind": "xml",
+              "tree": {
+                "attrs": {
+                  "xmlns:a": "http://schemas.openxmlformats.org/drawingml/2006/main",
+                  "xmlns:pic": "http://schemas.openxmlformats.org/drawingml/2006/picture",
+                  "xmlns:r": "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
+                  "xmlns:w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main",
+                  "xmlns:wp": "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+                },
+                "children": [
+                  {
+                    "children": [
+                      {
+                        "children": [
+                          {
+                            "children": [
+                              {
+                                "children": [
+                                  {
+                                    "attrs": {
+                                      "w:val": "nextPage"
+                                    },
+                                    "name": "w:type"
+                                  },
+                                  {
+                                    "attrs": {
+                                      "r:id": "rel(http://schemas.openxmlformats.org/officeDocument/2006/relationships/header|word/header1.xml)",
+                                      "w:type": "default"
+                                    },
+                                    "name": "w:headerReference"
+                                  },
+                                  {
+                                    "attrs": {
+                                      "r:id": "rel(http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer|word/footer1.xml)",
+                                      "w:type": "default"
+                                    },
+                                    "name": "w:footerReference"
+                                  },
+                                  {
+                                    "attrs": {
+                                      "w:h": "15840",
+                                      "w:w": "12240"
+                                    },
+                                    "name": "w:pgSz"
+                                  }
+                                ],
+                                "name": "w:sectPr"
+                              }
+                            ],
+                            "name": "w:pPr"
+                          },
+                          {
+                            "children": [
+                              {
+                                "attrs": {
+                                  "xml:space": "preserve"
+                                },
+                                "children": [
+                                  {
+                                    "text": "Body"
+                                  }
+                                ],
+                                "name": "w:t"
+                              }
+                            ],
+                            "name": "w:r"
+                          }
+                        ],
+                        "name": "w:p"
+                      }
+                    ],
+                    "name": "w:body"
+                  }
+                ],
+                "name": "w:document"
+              }
+            },
+            "word/footer1.xml": {
+              "kind": "xml",
+              "tree": {
+                "attrs": {
+                  "xmlns:a": "http://schemas.openxmlformats.org/drawingml/2006/main",
+                  "xmlns:pic": "http://schemas.openxmlformats.org/drawingml/2006/picture",
+                  "xmlns:r": "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
+                  "xmlns:w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main",
+                  "xmlns:wp": "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+                },
+                "children": [
+                  {
+                    "children": [
+                      {
+                        "children": [
+                          {
+                            "attrs": {
+                              "xml:space": "preserve"
+                            },
+                            "children": [
+                              {
+                                "text": "Footer"
+                              }
+                            ],
+                            "name": "w:t"
+                          }
+                        ],
+                        "name": "w:r"
+                      }
+                    ],
+                    "name": "w:p"
+                  }
+                ],
+                "name": "w:ftr"
+              }
+            },
+            "word/footnotes.xml": {
+              "kind": "xml",
+              "tree": {
+                "attrs": {
+                  "xmlns:a": "http://schemas.openxmlformats.org/drawingml/2006/main",
+                  "xmlns:pic": "http://schemas.openxmlformats.org/drawingml/2006/picture",
+                  "xmlns:r": "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
+                  "xmlns:w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main",
+                  "xmlns:wp": "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+                },
+                "children": [
+                  {
+                    "attrs": {
+                      "w:id": "1"
+                    },
+                    "children": [
+                      {
+                        "children": [
+                          {
+                            "children": [
+                              {
+                                "attrs": {
+                                  "xml:space": "preserve"
+                                },
+                                "children": [
+                                  {
+                                    "text": "Footnote"
+                                  }
+                                ],
+                                "name": "w:t"
+                              }
+                            ],
+                            "name": "w:r"
+                          }
+                        ],
+                        "name": "w:p"
+                      }
+                    ],
+                    "name": "w:footnote"
+                  }
+                ],
+                "name": "w:footnotes"
+              }
+            },
+            "word/header1.xml": {
+              "kind": "xml",
+              "tree": {
+                "attrs": {
+                  "xmlns:a": "http://schemas.openxmlformats.org/drawingml/2006/main",
+                  "xmlns:pic": "http://schemas.openxmlformats.org/drawingml/2006/picture",
+                  "xmlns:r": "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
+                  "xmlns:w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main",
+                  "xmlns:wp": "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+                },
+                "children": [
+                  {
+                    "children": [
+                      {
+                        "children": [
+                          {
+                            "attrs": {
+                              "xml:space": "preserve"
+                            },
+                            "children": [
+                              {
+                                "text": "Header"
+                              }
+                            ],
+                            "name": "w:t"
+                          }
+                        ],
+                        "name": "w:r"
+                      }
+                    ],
+                    "name": "w:p"
+                  }
+                ],
+                "name": "w:hdr"
+              }
+            }
+          }
+        }
+      }
+    },
     "docx/fill_template@sections": {
       "status": "produced",
       "missing": [
@@ -353551,34 +354269,6 @@
                           {
                             "children": [
                               {
-                                "children": [
-                                  {
-                                    "attrs": {
-                                      "w:val": "nextPage"
-                                    },
-                                    "name": "w:type"
-                                  },
-                                  {
-                                    "attrs": {
-                                      "w:h": "15840",
-                                      "w:w": "12240"
-                                    },
-                                    "name": "w:pgSz"
-                                  }
-                                ],
-                                "name": "w:sectPr"
-                              }
-                            ],
-                            "name": "w:pPr"
-                          }
-                        ],
-                        "name": "w:p"
-                      },
-                      {
-                        "children": [
-                          {
-                            "children": [
-                              {
                                 "attrs": {
                                   "xml:space": "preserve"
                                 },
@@ -353588,17 +354278,6 @@
                                   }
                                 ],
                                 "name": "w:t"
-                              }
-                            ],
-                            "name": "w:r"
-                          },
-                          {
-                            "children": [
-                              {
-                                "attrs": {
-                                  "w:type": "page"
-                                },
-                                "name": "w:br"
                               }
                             ],
                             "name": "w:r"

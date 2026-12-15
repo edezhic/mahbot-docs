@@ -153,16 +153,9 @@ fn run(
         refresh_notes = super::xlsx::refresh_within_budget(&mut filled, formula)?.notes();
     } else {
         let selection = content::select(&filled).map_err(|reason| fill_failure([reason]))?;
-        let (lexed, sects) = lex_parts(&filled, &selection)?;
-        let compiled = compile_parts(lexed, &selection, &sects, &mut answer)?;
-        render_parts(
-            compiled,
-            &mut filled,
-            &selection,
-            &sects,
-            &mut scope,
-            &mut answer,
-        )?;
+        let lexed = lex_parts(&filled, &selection)?;
+        let compiled = compile_parts(lexed, &selection, &mut answer)?;
+        render_parts(compiled, &mut filled, &selection, &mut scope, &mut answer)?;
         fill_presenter_notes(&mut filled, selection.config.family, &scope, &mut answer)?;
     }
     let written = package::write_package(&filled).map_err(|failure| {
@@ -175,23 +168,21 @@ fn run(
     Ok((missing, answer.tags.len(), notes))
 }
 
-/// The lex pass, with the section list it collects.
+/// The lex pass, with the section properties each part states.
 ///
 /// Every part is lexed before any is parsed: a part the lexer throws on stops the fill
 /// with that sentence alone, while the balance errors it collects are reported beside the postparse
-/// failures of every part. Its preparse pass reads each Word main-type part's section properties as
-/// it lexes it and keeps the last one's list, which every section walk then reads.
+/// failures of every part. Each part keeps the section properties it states.
 fn lex_parts<'a>(
     filled: &[(String, Vec<u8>)],
     selection: &'a content::Selection,
-) -> Result<(Vec<LexedPart<'a>>, Vec<Vec<Part>>), Failure> {
+) -> Result<Vec<LexedPart<'a>>, Failure> {
     let positions: HashMap<&str, usize> = filled
         .iter()
         .enumerate()
         .map(|(index, (name, _))| (name.as_str(), index))
         .collect();
     let mut lexed: Vec<LexedPart<'a>> = Vec::new();
-    let mut sects: Vec<Vec<Part>> = Vec::new();
     for (part_name, content_type) in &selection.templated {
         // A content type naming a part the archive does not hold has nothing to render, so the
         // sample is produced with that part absent rather than refused. No generated sample
@@ -205,18 +196,17 @@ fn lex_parts<'a>(
             lexer::LexError::Repeated => repeated_change_failure(),
         })?;
         let parsed = parser::parse(lexed_part.parts, selection.config);
-        if selection.config.family == Family::Docx && content::is_docx_main(content_type) {
-            sects = postparse::get_sect_pr(&parsed);
-        }
+        let sects = postparse::get_sect_pr(&parsed);
         lexed.push(LexedPart {
             position,
             part_name,
             content_type,
             errors: lexed_part.errors,
             parsed,
+            sects,
         });
     }
-    Ok((lexed, sects))
+    Ok(lexed)
 }
 
 /// The postparse pass. Every part is parsed before any is postparsed, and each
@@ -224,7 +214,6 @@ fn lex_parts<'a>(
 fn compile_parts<'a>(
     lexed: Vec<LexedPart<'a>>,
     selection: &'a content::Selection,
-    sects: &[Vec<Part>],
     answer: &mut Filling,
 ) -> Result<Vec<Compiled<'a>>, Failure> {
     let bound = vocabulary().engine.template_nesting_max;
@@ -236,19 +225,23 @@ fn compile_parts<'a>(
             part_name,
             content_type,
             parsed,
+            sects,
             errors: lex_errors,
         } = part;
         let mut errors = errors::Errors::default();
         errors.extend(lex_errors);
-        let mut context = postparse::Context::new(selection.config, bound, sects);
-        match postparse::postparse(parsed, &mut context, 0, None) {
+        let mut context = postparse::Context::new(selection.config, bound, &sects);
+        let postparsed = postparse::postparse(parsed, &mut context, 0, None);
+        let tags = context.tags;
+        match postparsed {
             Ok(postparsed) => {
-                answer.tags.extend(context.tags);
+                answer.tags.extend(tags);
                 compiled.push(Compiled {
                     position,
                     part_name,
                     content_type,
                     postparsed,
+                    sects,
                 });
             }
             Err(postparse::Error::Nested(depth)) => return Err(nested_failure(depth, bound)),
@@ -269,7 +262,6 @@ fn render_parts(
     compiled: Vec<Compiled<'_>>,
     filled: &mut [(String, Vec<u8>)],
     selection: &content::Selection,
-    sects: &[Vec<Part>],
     scope: &mut render::Scope<'_>,
     answer: &mut Filling,
 ) -> Result<(), Failure> {
@@ -279,7 +271,7 @@ fn render_parts(
         let mut state = render::State::new(
             selection.config,
             content::linebreaks(part.content_type),
-            sects,
+            &part.sects,
             part.content_type,
         );
         let mut output = Vec::new();
@@ -582,6 +574,7 @@ struct LexedPart<'a> {
     part_name: &'a str,
     content_type: &'a str,
     parsed: Vec<Part>,
+    sects: Vec<Vec<Part>>,
     errors: Vec<errors::TemplateError>,
 }
 
@@ -591,6 +584,7 @@ struct Compiled<'a> {
     part_name: &'a str,
     content_type: &'a str,
     postparsed: Vec<Part>,
+    sects: Vec<Vec<Part>>,
 }
 
 /// The engine's own refusal for a sample whose delimiter changes return to a pair the scan has

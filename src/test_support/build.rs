@@ -14692,6 +14692,141 @@ pub fn docx_fill_two_body_sections() -> Vec<u8> {
     docx_fill_body(body)
 }
 
+/// Three paragraphs around one `{#page}` section rendering `text` once: the shape a Word part
+/// states so the section spans whole paragraphs.
+fn fill_section_loop(text: &str) -> String {
+    format!(
+        concat!(
+            r#"<w:p><w:r><w:t xml:space="preserve">{{#page}}</w:t></w:r></w:p>"#,
+            r#"<w:p><w:r><w:t xml:space="preserve">{text}</w:t></w:r></w:p>"#,
+            r#"<w:p><w:r><w:t xml:space="preserve">{{/page}}</w:t></w:r></w:p>"#,
+        ),
+        text = text,
+    )
+}
+
+/// A Word sample whose body states a next-page section and whose header, footer, footnotes and
+/// comments each state a section of their own with no break. The body's break sits at the index each
+/// part's section pair spans, so a fill that walked every part against the body's list would insert
+/// the body's break into each part.
+#[must_use]
+pub fn docx_fill_section_outside_body() -> Vec<u8> {
+    let body = concat!(
+        r#"<w:p><w:pPr><w:sectPr><w:type w:val="nextPage"/>"#,
+        r#"<w:headerReference w:type="default" r:id="rId3"/>"#,
+        r#"<w:footerReference w:type="default" r:id="rId4"/>"#,
+        r#"<w:pgSz w:w="12240" w:h="15840"/></w:sectPr></w:pPr>"#,
+        r#"<w:r><w:t xml:space="preserve">Body</w:t></w:r></w:p>"#,
+    );
+    let header = word_part(
+        &format!(r#"<w:hdr {DOCX_NAMESPACES}>"#),
+        &fill_section_loop("Header"),
+        "</w:hdr>",
+    );
+    let footer = word_part(
+        &format!(r#"<w:ftr {DOCX_NAMESPACES}>"#),
+        &fill_section_loop("Footer"),
+        "</w:ftr>",
+    );
+    let footnotes = word_part(
+        &format!(r#"<w:footnotes {DOCX_NAMESPACES}><w:footnote w:id="1">"#),
+        &fill_section_loop("Footnote"),
+        "</w:footnote></w:footnotes>",
+    );
+    let comments = word_part(
+        &format!(r#"<w:comments {DOCX_NAMESPACES}><w:comment w:id="1" w:author="Anna Petrova">"#),
+        &fill_section_loop("Comment"),
+        "</w:comment></w:comments>",
+    );
+    docx_package_around(
+        body,
+        DOCX_NAMESPACES,
+        &docx_rels(&[
+            ("rId3", "header", "header1.xml"),
+            ("rId4", "footer", "footer1.xml"),
+            ("rId5", "footnotes", "footnotes.xml"),
+            ("rId7", "comments", "comments.xml"),
+        ]),
+        &docx_content_types(
+            &[],
+            &[
+                ("/word/header1.xml", DOCX_HEADER_TYPE),
+                ("/word/footer1.xml", DOCX_FOOTER_TYPE),
+                ("/word/footnotes.xml", DOCX_FOOTNOTES_TYPE),
+                ("/word/comments.xml", DOCX_COMMENTS_TYPE),
+            ],
+        ),
+        &[
+            ("word/header1.xml", header.as_bytes()),
+            ("word/footer1.xml", footer.as_bytes()),
+            ("word/footnotes.xml", footnotes.as_bytes()),
+            ("word/comments.xml", comments.as_bytes()),
+        ],
+    )
+}
+
+/// A Word sample whose body, header and footer each state a next-page section of their own, each
+/// with a property the others do not state: a fill reading each part's own breaks keeps them apart.
+#[must_use]
+pub fn docx_fill_own_sections() -> Vec<u8> {
+    let loop_with_break = |properties: &str, text: &str| {
+        format!(
+            concat!(
+                r#"<w:p><w:pPr><w:sectPr><w:type w:val="nextPage"/>"#,
+                "{properties}",
+                r#"</w:sectPr></w:pPr><w:r><w:t xml:space="preserve">{{#page}}</w:t></w:r></w:p>"#,
+                r#"<w:p><w:r><w:t xml:space="preserve">{text}</w:t></w:r></w:p>"#,
+                r#"<w:p><w:r><w:t xml:space="preserve">{{/page}}</w:t></w:r></w:p>"#,
+            ),
+            properties = properties,
+            text = text,
+        )
+    };
+    let body = loop_with_break(
+        concat!(
+            r#"<w:headerReference w:type="default" r:id="rId3"/>"#,
+            r#"<w:footerReference w:type="default" r:id="rId4"/>"#,
+            r#"<w:pgSz w:w="12240" w:h="15840"/><w:cols w:space="720"/>"#,
+        ),
+        "Body",
+    );
+    let header = word_part(
+        &format!(r#"<w:hdr {DOCX_NAMESPACES}>"#),
+        &loop_with_break(
+            r#"<w:pgSz w:w="11906" w:h="16838"/><w:docGrid w:linePitch="360"/>"#,
+            "Header",
+        ),
+        "</w:hdr>",
+    );
+    let footer = word_part(
+        &format!(r#"<w:ftr {DOCX_NAMESPACES}>"#),
+        &loop_with_break(
+            r#"<w:pgSz w:w="8391" w:h="11906"/><w:pgMar w:top="1440" w:bottom="1440"/>"#,
+            "Footer",
+        ),
+        "</w:ftr>",
+    );
+    docx_package_around(
+        &body,
+        DOCX_NAMESPACES,
+        &docx_rels(&[
+            ("rId3", "header", "header1.xml"),
+            ("rId4", "footer", "footer1.xml"),
+        ]),
+        &docx_content_types(
+            &[],
+            &[
+                ("/word/header1.xml", DOCX_HEADER_TYPE),
+                ("/word/footer1.xml", DOCX_FOOTER_TYPE),
+            ],
+        ),
+        &[
+            ("word/header1.xml", header.as_bytes()),
+            ("word/footer1.xml", footer.as_bytes()),
+        ],
+    )
+}
+
 /// A Word sample whose paragraph loop states two header references, one in each of two section
 /// breaks: docxtemplater drops a copy's references only when the body states exactly one, so every
 /// copy keeps both. Each names a header the package really holds, so the produced document opens.
@@ -15369,10 +15504,8 @@ pub fn docx_fill_two_main_parts() -> Vec<u8> {
 }
 
 /// A Word package with two main-type parts, each opening a section in the paragraph that carries
-/// the loop tag. Their sections differ: the first is `continuous` and the second `nextPage`, so a
-/// fill that read each part's own section properties would insert nothing into the first part,
-/// while docxtemplater keeps the last main-type part's list and inserts the second's section into
-/// both.
+/// the loop tag. Their sections differ: the first is `continuous` and the second `nextPage`, so the
+/// first part inserts nothing while the second inserts its own section and a page break.
 #[must_use]
 pub fn docx_fill_two_main_sections() -> Vec<u8> {
     let part = |kind: &str, text: &str| {

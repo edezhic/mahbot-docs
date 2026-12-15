@@ -24,11 +24,13 @@
 
 use document_engine::operation::{Destination, Outcome, Request, execute};
 use document_engine::reading::{Reading, read};
+use document_engine::render::{Faces, Rendered, render};
 use document_engine::test_support::documents::{
     DECK_AS_DOCX, FILL_DOT_DOCX, FILL_DOT_XLSX, FILL_LIST_DOCX, FILL_NESTED_DOCX, FILL_NOTES_PPTX,
-    FILL_REPEATED_SECTION_DOCX, FILL_ROWS_DOCX, FILL_SECTIONS_DOCX, FILL_STRINGS_XLSX,
-    FILL_TABLE_PPTX, FILL_TAGS_PPTX, FILL_TWO_ROW_TABLE_PPTX, FILL_UNREADABLE_DOCX,
-    FILL_WORD_AS_XLSX, TEMPLATE_DOCX, TEMPLATE_PPTX, TEMPLATE_XLSX, WORD_AS_PPTX,
+    FILL_OWN_SECTIONS_DOCX, FILL_REPEATED_SECTION_DOCX, FILL_ROWS_DOCX,
+    FILL_SECTION_OUTSIDE_BODY_DOCX, FILL_SECTIONS_DOCX, FILL_STRINGS_XLSX, FILL_TABLE_PPTX,
+    FILL_TAGS_PPTX, FILL_TWO_ROW_TABLE_PPTX, FILL_UNREADABLE_DOCX, FILL_WORD_AS_XLSX,
+    TEMPLATE_DOCX, TEMPLATE_PPTX, TEMPLATE_XLSX, WORD_AS_PPTX,
 };
 use document_engine::test_support::{Document, build, part};
 use document_engine::vocabulary::vocabulary;
@@ -1297,6 +1299,119 @@ fn a_body_of_two_section_breaks_reads_the_section_past_both() {
         5,
         "each of the two sections of each copy after the first declares itself continuous, beside \
          the template's own trailing section: {body}"
+    );
+}
+
+#[test]
+fn a_section_outside_the_body_borrows_no_break() {
+    // The body states a next-page section at the index every other part's section pair spans, so a
+    // fill that handed the body's list to every part would insert that break into each of them.
+    let directory = scratch();
+    let template = document_in(directory.path(), FILL_SECTION_OUTSIDE_BODY_DOCX);
+    let outcome = fill(directory.path(), &template, "docx", json!({ "page": true }));
+    let filled = produced(&outcome);
+    for (name, text) in [
+        ("word/header1.xml", "Header"),
+        ("word/footer1.xml", "Footer"),
+        ("word/footnotes.xml", "Footnote"),
+        ("word/comments.xml", "Comment"),
+    ] {
+        let xml = part(&filled, name);
+        assert!(
+            !xml.contains("<w:sectPr") && !xml.contains("<w:br"),
+            "{name} borrowed the body's break: {xml}"
+        );
+        assert_eq!(
+            xml.matches(text).count(),
+            1,
+            "{name} rendered its section once: {xml}"
+        );
+        assert!(
+            !xml.contains("{#page}") && !xml.contains("{/page}"),
+            "{name} consumed its section tags: {xml}"
+        );
+    }
+    assert!(
+        outcome.missing.is_empty(),
+        "a supplied section is not unfilled: {:?}",
+        outcome.missing
+    );
+    let text = text_of(&filled);
+    assert!(text.contains("Body"), "{text:?}");
+    assert!(
+        matches!(
+            render(&filled, "filled.docx", Faces::carried()),
+            Rendered::Pages { pages, .. } if !pages.is_empty()
+        ),
+        "the filled package still draws"
+    );
+}
+
+#[test]
+fn each_part_fills_its_own_section_breaks() {
+    let directory = scratch();
+    let template = document_in(directory.path(), FILL_OWN_SECTIONS_DOCX);
+    let outcome = fill(directory.path(), &template, "docx", json!({ "page": true }));
+    let filled = produced(&outcome);
+    let body = part(&filled, "word/document.xml");
+    let header = part(&filled, "word/header1.xml");
+    let footer = part(&filled, "word/footer1.xml");
+    for (name, xml, own, absent) in [
+        (
+            "word/document.xml",
+            body.as_str(),
+            "<w:cols",
+            ["<w:docGrid", "<w:pgMar"],
+        ),
+        (
+            "word/header1.xml",
+            header.as_str(),
+            "<w:docGrid",
+            ["<w:cols", "<w:pgMar"],
+        ),
+        (
+            "word/footer1.xml",
+            footer.as_str(),
+            "<w:pgMar",
+            ["<w:cols", "<w:docGrid"],
+        ),
+    ] {
+        assert_eq!(
+            xml.matches("<w:sectPr").count(),
+            1,
+            "{name} holds its own section alone: {xml}"
+        );
+        assert_eq!(
+            xml.matches(r#"<w:br w:type="page""#).count(),
+            1,
+            "{name} holds its own page break alone: {xml}"
+        );
+        assert!(
+            xml.contains(own),
+            "{name} keeps its own section property: {xml}"
+        );
+        for element in absent {
+            assert!(
+                !xml.contains(element),
+                "{name} borrowed another part's section property {element}: {xml}"
+            );
+        }
+    }
+    assert!(
+        !header.contains("w:headerReference") && !footer.contains("w:headerReference"),
+        "a header or footer borrows the body's reference: {header} {footer}"
+    );
+    let text = text_of(&filled);
+    assert!(
+        text.contains("Body") && text.contains("Header") && text.contains("Footer"),
+        "{text:?}"
+    );
+    assert!(
+        matches!(
+            render(&filled, "filled.docx", Faces::carried()),
+            Rendered::Pages { pages, .. } if !pages.is_empty()
+        ),
+        "the filled package still draws"
     );
 }
 

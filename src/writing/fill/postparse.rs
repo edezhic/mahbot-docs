@@ -17,8 +17,7 @@ pub(super) struct Context<'a> {
     pub config: &'static Config,
     pub tags: HashSet<String>,
     pub bound: usize,
-    /// The section properties every section walk reads, taken once from the last Word main-type
-    /// templated part as the reference's preparse pass leaves them.
+    /// The section properties the part being postparsed states, taken from its own lexed part.
     pub sects: &'a [Vec<Part>],
 }
 
@@ -103,9 +102,11 @@ fn loop_postparse(
         // and footer reference elements the body states, which a copy after the first drops when the
         // body states exactly one; and the section that follows the pair, which decides whether a
         // copy after the first declares itself continuous rather than starting a page of its own.
-        // That section is the first one that starts past the body's last part, so a body stating two
-        // section breaks looks past both of them where the reference looks past one and reads the
-        // body's second break as the section that follows.
+        // The engine walks the part's own section properties instead of the reference's one list — a
+        // deliberate divergence, so a break stated outside the body is never borrowed. That section
+        // is the first one that starts past the part's last part, so a part stating two section
+        // breaks looks past both of them where the reference looks past one and reads the part's
+        // second break as the section that follows.
         let end = end.l_index();
         base.continuous = ctx
             .sects

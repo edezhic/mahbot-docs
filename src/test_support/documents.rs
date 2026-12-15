@@ -655,6 +655,19 @@ pub const FILL_TWO_MAIN_SECTIONS_DOCX: Document = Document {
     build: build::docx_fill_two_main_sections,
 };
 
+/// A Word sample whose header, footer, footnotes and comments state section tags while only the
+/// body states a break.
+pub const FILL_SECTION_OUTSIDE_BODY_DOCX: Document = Document {
+    name: "fill-section-outside-body.docx",
+    build: build::docx_fill_section_outside_body,
+};
+
+/// A Word sample whose body, header and footer each state their own next-page section.
+pub const FILL_OWN_SECTIONS_DOCX: Document = Document {
+    name: "fill-own-sections.docx",
+    build: build::docx_fill_own_sections,
+};
+
 /// A Word sample whose section declares the next-page break inside the paragraph that opens it.
 pub const FILL_NEXT_PAGE_DOCX: Document = Document {
     name: "fill-next-page.docx",
@@ -2840,6 +2853,8 @@ pub fn writer_documents() -> Vec<Document> {
         FILL_UNTERMINATED_UNOPENED_DOCX,
         FILL_TWO_MAIN_PARTS_DOCX,
         FILL_TWO_MAIN_SECTIONS_DOCX,
+        FILL_SECTION_OUTSIDE_BODY_DOCX,
+        FILL_OWN_SECTIONS_DOCX,
         FILL_UNTERMINATED_DELIMITER_DOCX,
         FILL_UNTERMINATED_DELIMITER_THEN_TAG_DOCX,
         FILL_UNTERMINATED_AFTER_TAG_DOCX,

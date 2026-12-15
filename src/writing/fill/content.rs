@@ -275,13 +275,6 @@ const DOCX_TEMPLATE: &str =
 /// The Word family's macro-enabled template main part.
 const DOCX_MACRO_TEMPLATE: &str = "application/vnd.ms-word.template.macroEnabledTemplate.main+xml";
 
-/// The Word family's four main part types, in the reference's own order.
-const DOCX_MAIN_TYPES: &[&str] = &[
-    DOCX_DOCUMENT,
-    DOCX_MACRO_DOCUMENT,
-    DOCX_TEMPLATE,
-    DOCX_MACRO_TEMPLATE,
-];
 const DOCX_HEADER: &str =
     "application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml";
 const DOCX_FOOTER: &str =
@@ -549,11 +542,6 @@ fn relationship_types(parts: &[(String, Vec<u8>)]) -> Vec<(String, String)> {
 /// set whose render is repaired after a table.
 pub(super) fn is_docx_type(content_type: &str) -> bool {
     DOCX_PART_TYPES.contains(&content_type)
-}
-
-/// Whether a content type is the Word family's main part.
-pub(super) fn is_docx_main(content_type: &str) -> bool {
-    DOCX_MAIN_TYPES.contains(&content_type)
 }
 
 /// Whether a part's values may break at a newline. The document-property parts may not: the

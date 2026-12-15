@@ -35,12 +35,13 @@ use super::documents::{
     FILL_MACRO_XLSX, FILL_MALFORMED_XML_DOCX, FILL_MISMATCH_CLOSE_DOCX, FILL_MISSING_DOCX,
     FILL_MULTI_ERROR_DOCX, FILL_NESTED_DOCX, FILL_NEXT_PAGE_DOCX, FILL_NO_CONTENT_TYPES_XLSX,
     FILL_NO_MAIN_DOCX, FILL_NOTES_PPTX, FILL_NUMBER_XLSX, FILL_NUMBERED_XLSX, FILL_ODD_SHEETS_XLSX,
-    FILL_ORDER_XLSX, FILL_PARTS_DOCX, FILL_PLAIN_DOCX, FILL_PREFIX_DELIMITERS_DOCX,
-    FILL_RAW_AND_SECTION_DOCX, FILL_RAW_NOT_IN_PARAGRAPH_DOCX, FILL_RAW_TEXT_DOCX,
-    FILL_RAW_TWO_IN_PARAGRAPH_DOCX, FILL_RAW_TWO_OUTSIDE_DOCX, FILL_RAW_VALUE_DOCX,
-    FILL_REPEATED_SECTION_DOCX, FILL_ROWS_DOCX, FILL_SCOPE_DOCX, FILL_SECTIONS_DOCX,
-    FILL_SIGNED_DOCX, FILL_SIGNED_XLSX, FILL_SLIDE_ONLY_PPTX, FILL_STRINGS_XLSX, FILL_TABLE_PPTX,
-    FILL_TABLES_DOCX, FILL_TAG_NOT_FOUND_DOCX, FILL_TAGS_DOCX, FILL_TAGS_PPTX, FILL_TEMPLATE_DOCX,
+    FILL_ORDER_XLSX, FILL_OWN_SECTIONS_DOCX, FILL_PARTS_DOCX, FILL_PLAIN_DOCX,
+    FILL_PREFIX_DELIMITERS_DOCX, FILL_RAW_AND_SECTION_DOCX, FILL_RAW_NOT_IN_PARAGRAPH_DOCX,
+    FILL_RAW_TEXT_DOCX, FILL_RAW_TWO_IN_PARAGRAPH_DOCX, FILL_RAW_TWO_OUTSIDE_DOCX,
+    FILL_RAW_VALUE_DOCX, FILL_REPEATED_SECTION_DOCX, FILL_ROWS_DOCX, FILL_SCOPE_DOCX,
+    FILL_SECTION_OUTSIDE_BODY_DOCX, FILL_SECTIONS_DOCX, FILL_SIGNED_DOCX, FILL_SIGNED_XLSX,
+    FILL_SLIDE_ONLY_PPTX, FILL_STRINGS_XLSX, FILL_TABLE_PPTX, FILL_TABLES_DOCX,
+    FILL_TAG_NOT_FOUND_DOCX, FILL_TAGS_DOCX, FILL_TAGS_PPTX, FILL_TEMPLATE_DOCX,
     FILL_TEMPLATE_TYPE_XLSX, FILL_THROWN_BEFORE_POSTPARSE_DOCX, FILL_TOP_ROW_XLSX,
     FILL_TWO_MAIN_PARTS_DOCX, FILL_TWO_MAIN_SECTIONS_DOCX, FILL_TWO_ROW_TABLE_PPTX,
     FILL_UNBALANCED_LOOPS_DOCX, FILL_UNCLOSED_DOCX, FILL_UNCLOSED_LOOP_DOCX, FILL_UNOPENED_DOCX,
@@ -10839,9 +10840,9 @@ fn fill_template_cases() -> Vec<Case> {
             ],
         )
         .named("two_main_parts"),
-        // Two main-type parts whose sections differ: the loop module keeps the last part's section
-        // list and every part's section walk reads it, so the first part's body carries the second
-        // part's `nextPage` section and a page break of its own.
+        // Two main-type parts whose sections differ: each part's section walk reads its own list, so
+        // the first part's continuous break inserts nothing and the second part inserts its own
+        // `nextPage` section and a page break.
         produced(
             Family::Docx,
             "fill_template",
@@ -10866,7 +10867,13 @@ fn fill_template_cases() -> Vec<Case> {
                     output: None,
                     part: DOCX_BODY,
                     element: "w:br",
-                    count: 1,
+                    count: 0,
+                },
+                Effect::ElementCount {
+                    output: None,
+                    part: DOCX_BODY,
+                    element: "w:sectPr",
+                    count: 0,
                 },
                 Effect::ElementCount {
                     output: None,
@@ -10874,9 +10881,198 @@ fn fill_template_cases() -> Vec<Case> {
                     element: "w:br",
                     count: 1,
                 },
+                Effect::ElementCount {
+                    output: None,
+                    part: "word/document2.xml",
+                    element: "w:sectPr",
+                    count: 1,
+                },
             ],
         )
         .named("two_main_sections"),
+        // The body's next-page section sits at the index each outside part's section pair spans: a
+        // fill that handed the body's list to every part would insert the body's section and page
+        // break into the header, footer, footnotes and comments.
+        produced(
+            Family::Docx,
+            "fill_template",
+            None,
+            vec![FILL_SECTION_OUTSIDE_BODY_DOCX],
+            json!({
+                "op": "fill_template",
+                "template": "$in/fill-section-outside-body.docx",
+                "format": "docx",
+                "values": { "page": true },
+                "output": "$out/filled.docx",
+            }),
+            vec!["filled.docx"],
+            vec![
+                Effect::Text {
+                    output: None,
+                    part: Some("word/header1.xml"),
+                    text: "{#page}",
+                    present: false,
+                },
+                Effect::Text {
+                    output: None,
+                    part: Some("word/footer1.xml"),
+                    text: "{#page}",
+                    present: false,
+                },
+                Effect::Text {
+                    output: None,
+                    part: Some("word/footnotes.xml"),
+                    text: "{#page}",
+                    present: false,
+                },
+                Effect::Text {
+                    output: None,
+                    part: Some("word/comments.xml"),
+                    text: "{#page}",
+                    present: false,
+                },
+                Effect::ElementCount {
+                    output: None,
+                    part: "word/header1.xml",
+                    element: "w:sectPr",
+                    count: 0,
+                },
+                Effect::ElementCount {
+                    output: None,
+                    part: "word/header1.xml",
+                    element: "w:br",
+                    count: 0,
+                },
+                Effect::ElementCount {
+                    output: None,
+                    part: "word/footer1.xml",
+                    element: "w:sectPr",
+                    count: 0,
+                },
+                Effect::ElementCount {
+                    output: None,
+                    part: "word/footer1.xml",
+                    element: "w:br",
+                    count: 0,
+                },
+                Effect::ElementCount {
+                    output: None,
+                    part: "word/footnotes.xml",
+                    element: "w:sectPr",
+                    count: 0,
+                },
+                Effect::ElementCount {
+                    output: None,
+                    part: "word/footnotes.xml",
+                    element: "w:br",
+                    count: 0,
+                },
+                Effect::ElementCount {
+                    output: None,
+                    part: "word/comments.xml",
+                    element: "w:sectPr",
+                    count: 0,
+                },
+                Effect::ElementCount {
+                    output: None,
+                    part: "word/comments.xml",
+                    element: "w:br",
+                    count: 0,
+                },
+            ],
+        )
+        .named("section_outside_body"),
+        // Body, header and footer each state a next-page section with a property the others do not
+        // state: each part inserts its own section and page break, and no other part's.
+        produced(
+            Family::Docx,
+            "fill_template",
+            None,
+            vec![FILL_OWN_SECTIONS_DOCX],
+            json!({
+                "op": "fill_template",
+                "template": "$in/fill-own-sections.docx",
+                "format": "docx",
+                "values": { "page": true },
+                "output": "$out/filled.docx",
+            }),
+            vec!["filled.docx"],
+            vec![
+                Effect::ElementCount {
+                    output: None,
+                    part: DOCX_BODY,
+                    element: "w:sectPr",
+                    count: 1,
+                },
+                Effect::ElementCount {
+                    output: None,
+                    part: DOCX_BODY,
+                    element: "w:br",
+                    count: 1,
+                },
+                Effect::ElementCount {
+                    output: None,
+                    part: DOCX_BODY,
+                    element: "w:cols",
+                    count: 1,
+                },
+                Effect::ElementCount {
+                    output: None,
+                    part: DOCX_BODY,
+                    element: "w:docGrid",
+                    count: 0,
+                },
+                Effect::ElementCount {
+                    output: None,
+                    part: "word/header1.xml",
+                    element: "w:sectPr",
+                    count: 1,
+                },
+                Effect::ElementCount {
+                    output: None,
+                    part: "word/header1.xml",
+                    element: "w:br",
+                    count: 1,
+                },
+                Effect::ElementCount {
+                    output: None,
+                    part: "word/header1.xml",
+                    element: "w:docGrid",
+                    count: 1,
+                },
+                Effect::ElementCount {
+                    output: None,
+                    part: "word/header1.xml",
+                    element: "w:cols",
+                    count: 0,
+                },
+                Effect::ElementCount {
+                    output: None,
+                    part: "word/footer1.xml",
+                    element: "w:sectPr",
+                    count: 1,
+                },
+                Effect::ElementCount {
+                    output: None,
+                    part: "word/footer1.xml",
+                    element: "w:br",
+                    count: 1,
+                },
+                Effect::ElementCount {
+                    output: None,
+                    part: "word/footer1.xml",
+                    element: "w:pgMar",
+                    count: 1,
+                },
+                Effect::ElementCount {
+                    output: None,
+                    part: "word/footer1.xml",
+                    element: "w:cols",
+                    count: 0,
+                },
+            ],
+        )
+        .named("own_sections"),
         // An unterminated delimiter change: the engine records the change pair with its closing
         // end outside the text, and its per-part split stops at that first out-of-range match, so
         // nothing after the change is parsed and the sample is produced unchanged with a count of
