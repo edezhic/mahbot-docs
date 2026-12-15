@@ -883,6 +883,35 @@ fn write_offset(out: &mut Vec<u8>, offset: usize, size: usize) {
     }
 }
 
+/// A face that draws every character of `characters` with its own glyph, five hundred units wide, and
+/// a space it places and never draws.
+#[must_use]
+pub fn face(family: &str, characters: &str) -> Builder {
+    face_with(family, characters, &SQUARE_OUTLINE)
+}
+
+/// [`face`], drawing its glyphs as `outline`.
+#[must_use]
+pub fn face_with(family: &str, characters: &str, outline: &[u8]) -> Builder {
+    let mut face = Builder::new(family).glyph(1, 250, &[]).map(' ', 1);
+    for (number, character) in characters.chars().enumerate() {
+        let id = u16::try_from(number).expect("a glyph id") + 2;
+        face = face.glyph(id, 500, outline).map(character, id);
+    }
+    face
+}
+
+/// A document's set holding one [`face`] drawing every character of `text` the same width, so a page
+/// of it at ten points is a page of five-point characters whatever script the text is in. A space
+/// keeps the face's own invisible one.
+#[must_use]
+pub fn uniform(text: &str) -> Faces {
+    let characters: std::collections::BTreeSet<char> =
+        text.chars().filter(|character| *character != ' ').collect();
+    let characters: String = characters.into_iter().collect();
+    Faces::of(vec![face("Fixture", &characters).build()]).document()
+}
+
 /// `faces` as one document draws with: what the set parses and chooses is kept for that document and
 /// dropped with it, which is what a renderer arm builds for the document it draws.
 #[must_use]

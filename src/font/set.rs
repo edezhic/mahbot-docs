@@ -1221,15 +1221,53 @@ struct Shaped {
     work: shape::Work,
 }
 
+/// One stretch of a visual run, shaped: the face it is drawn in, the boundary it ends on, and the
+/// glyphs the shaper answered for it.
+struct Piece {
+    /// The entry of the face the stretch is drawn in.
+    face: usize,
+    /// One past the stretch's last character: the boundary its last unit ends on.
+    end: usize,
+    /// The glyphs the shaper answered, in logical order.
+    glyphs: Vec<shape::Glyph>,
+}
+
 /// The advance of the glyphs `pieces` place: a glyph the placer skips draws nothing and moves
 /// nothing, so counting its advance would measure a run wider than it is.
-fn advance(characters: &[char], pieces: &[(usize, Vec<shape::Glyph>)]) -> f64 {
+fn advance(characters: &[char], pieces: &[Piece]) -> f64 {
     pieces
         .iter()
-        .flat_map(|(_, glyphs)| glyphs.iter())
+        .flat_map(|piece| piece.glyphs.iter())
         .filter(|glyph| placed_glyph(characters, glyph))
         .map(|glyph| glyph.advance)
         .sum()
+}
+
+/// Add the advance of the glyphs `pieces` place to `widths` at the boundary the unit they draw ends
+/// on: a unit — a grapheme cluster, a joining run, an Indic syllable — ends where the next one
+/// begins, and the last unit of a stretch where the stretch ends. A sign drawn ahead of its consonant
+/// therefore books with it rather than at a boundary of its own.
+fn accumulate(characters: &[char], pieces: &[Piece], widths: &mut [f64]) {
+    // The glyphs are drawn a unit after another, so walking them backwards carries each unit's end
+    // into the one before it; a stretch's last unit ends where the stretch does, which is not where
+    // the next stretch begins when a character between them is drawn by no face.
+    for piece in pieces.iter().rev() {
+        let mut boundary = piece.end;
+        let mut unit = None;
+        for glyph in piece.glyphs.iter().rev() {
+            match unit {
+                Some(start) if start != glyph.unit => {
+                    boundary = start;
+                    unit = Some(glyph.unit);
+                }
+                None => unit = Some(glyph.unit),
+                _ => {}
+            }
+            if placed_glyph(characters, glyph) {
+                widths[boundary] += glyph.advance;
+            }
+        }
+    }
 }
 
 // ── the choice ─────────────────────────────────────────────────────────────────────────────────
@@ -1933,8 +1971,8 @@ impl Faces {
         }
     }
 
-    /// One visual run of the text, shaped: the stretches it is drawn as, each with the glyphs the
-    /// shaper answered for it.
+    /// One visual run of the text, shaped: the stretches it is drawn as, each with the boundary it
+    /// ends on and the glyphs the shaper answered for it.
     ///
     /// An even run is drawn left to right from the pen and an odd one right to left, because the
     /// shaper answers a run's glyphs in logical order and the first of a right-to-left run is its
@@ -1952,7 +1990,7 @@ impl Faces {
         line: &order::Visual,
         size_pt: f64,
         events: &mut Vec<Event>,
-    ) -> Vec<(usize, Vec<shape::Glyph>)> {
+    ) -> Vec<Piece> {
         let options = Options {
             kerning: run.kerning,
             ligatures: run.ligatures,
@@ -1973,7 +2011,7 @@ impl Faces {
                 .collect::<Vec<char>>();
             &mirrored
         };
-        let mut pieces: Vec<(usize, Vec<shape::Glyph>)> = Vec::new();
+        let mut pieces: Vec<Piece> = Vec::new();
         for (range, face) in &shaped.stretches {
             let start = range.start.max(line.range.start);
             let end = range.end.min(line.range.end);
@@ -2002,7 +2040,11 @@ impl Faces {
                     );
                 }
             }
-            pieces.push((*face, glyphs));
+            pieces.push(Piece {
+                face: *face,
+                end,
+                glyphs,
+            });
         }
         pieces
     }
@@ -2019,7 +2061,7 @@ impl Faces {
         kept: &mut Kept,
         run: &Run<'_>,
         shaped: &Shaped,
-        pieces: &[(usize, Vec<shape::Glyph>)],
+        pieces: &[Piece],
         line: &order::Visual,
         pen: f64,
         total: f64,
@@ -2032,15 +2074,15 @@ impl Faces {
             pen + total
         };
         let mut segments = Vec::with_capacity(pieces.len());
-        for (face, glyphs) in pieces {
-            let entry = &self.entries[*face];
-            let Ok(parsed) = kept.face(self, *face) else {
+        for piece in pieces {
+            let entry = &self.entries[piece.face];
+            let Ok(parsed) = kept.face(self, piece.face) else {
                 continue;
             };
             let (ascent_pt, descent_pt) = vertical(&parsed, size_pt);
             let start = cursor;
-            let mut placed = Vec::with_capacity(glyphs.len());
-            for glyph in glyphs {
+            let mut placed = Vec::with_capacity(piece.glyphs.len());
+            for glyph in &piece.glyphs {
                 if !placed_glyph(characters, glyph) {
                     continue;
                 }
@@ -2070,7 +2112,7 @@ impl Faces {
                 continue;
             }
             segments.push(Segment {
-                face: *face,
+                face: piece.face,
                 level: line.level,
                 x_pt: start.min(cursor),
                 glyphs: placed,
@@ -2098,6 +2140,38 @@ impl Faces {
     /// Laying out a line chooses faces, so the measurement spends the bound exactly as the drawing
     /// does: a page whose bound has run out measures as nothing what it draws as nothing.
     pub(crate) fn measure_within(&self, run: &Run<'_>, size_pt: f64, work: &mut usize) -> f64 {
+        self.measured(run, size_pt, work, None)
+    }
+
+    /// The advance the run's own shaping gives each of its prefixes: `widths[i]` sums the units ending
+    /// at or before the run's `i`-th character, so `widths[0]` is nothing and the last is the run's
+    /// width. A cut inside a kerning pair, a ligature or a joining run makes a total differ from the
+    /// width those characters measure at on their own.
+    pub(crate) fn measure_prefixes(
+        &self,
+        run: &Run<'_>,
+        size_pt: f64,
+        work: &mut usize,
+    ) -> Vec<f64> {
+        let mut widths = vec![0.0; run.text.chars().count() + 1];
+        let width = self.measured(run, size_pt, work, Some(&mut widths));
+        // A unit's advances are summed together, so the totals' last entry is the width only to
+        // within that grouping: the width the run is drawn at is the measure's own answer.
+        let last = widths.len() - 1;
+        widths[last] = width;
+        widths
+    }
+
+    /// [`Faces::measure_within`], and the running totals of [`Faces::measure_prefixes`] when `widths`
+    /// is stated: one shaping answers both, so a line breaker pays for the measure it takes the line's
+    /// width with and for nothing else.
+    fn measured(
+        &self,
+        run: &Run<'_>,
+        size_pt: f64,
+        work: &mut usize,
+        mut widths: Option<&mut [f64]>,
+    ) -> f64 {
         self.with_kept(|kept| {
             let mut events: Vec<Event> = Vec::new();
             let shaped = self.shaped(kept, run, work, &mut events);
@@ -2105,6 +2179,14 @@ impl Faces {
             for line in order::visual(&shaped.characters, run.direction) {
                 let pieces = self.pieces(kept, run, &shaped, &line, size_pt, &mut events);
                 pen += advance(&shaped.characters, &pieces);
+                if let Some(widths) = &mut widths {
+                    accumulate(&shaped.characters, &pieces, widths);
+                }
+            }
+            if let Some(widths) = widths {
+                for index in 1..widths.len() {
+                    widths[index] += widths[index - 1];
+                }
             }
             pen
         })
@@ -2430,22 +2512,9 @@ pub(crate) enum Event {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::font::Builder;
+    use crate::test_support::font::{Builder, SQUARE_OUTLINE, face};
     use crate::test_support::layout;
     use crate::vocabulary::vocabulary;
-
-    use crate::test_support::font::SQUARE_OUTLINE;
-
-    /// A face that draws every character of `characters` with its own glyph, five hundred units wide,
-    /// and a space it places and never draws.
-    fn face(family: &str, characters: &str) -> Builder {
-        let mut builder = Builder::new(family).glyph(1, 250, &[]).map(' ', 1);
-        for (number, character) in characters.chars().enumerate() {
-            let id = u16::try_from(number).expect("a glyph id") + 2;
-            builder = builder.glyph(id, 500, &SQUARE_OUTLINE).map(character, id);
-        }
-        builder
-    }
 
     /// One run of `text` that names no face and is drawn plainly.
     fn run<'a>(text: &'a str, named: &'a Named) -> Run<'a> {
@@ -2500,6 +2569,115 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_run_s_running_totals_are_the_advances_of_its_prefixes() {
+        // One shaping answers the advance of every prefix of a run, and a line breaker reads those
+        // totals rather than measuring each prefix again. A face that states no adjustment gives the
+        // width measuring the prefix on its own does — whatever order the run's scripts are drawn in;
+        // a kerning pair at the cut is what makes the two differ.
+        let faces = Faces::of(vec![
+            face("Latin Test", "abc\u{05D0}\u{05D1}\u{05D2}").build(),
+        ])
+        .document();
+        let named = Named::default();
+        for text in ["abc cab", "abc \u{05D0}\u{05D1}\u{05D2} abc"] {
+            let characters: Vec<char> = text.chars().collect();
+            for direction in [Direction::Ltr, Direction::Rtl] {
+                let whole = Run {
+                    direction,
+                    ..run(text, &named)
+                };
+                let mut work = usize::MAX;
+                let widths = faces.measure_prefixes(&whole, 10.0, &mut work);
+                assert_eq!(widths.len(), characters.len() + 1);
+                assert!(
+                    widths[0].abs() <= f64::EPSILON,
+                    "nothing stands before the first character"
+                );
+                for at in 1..=characters.len() {
+                    let prefix: String = characters[..at].iter().collect();
+                    let measured = faces.measure(
+                        &Run {
+                            direction,
+                            ..run(&prefix, &named)
+                        },
+                        10.0,
+                    );
+                    assert!(
+                        (widths[at] - measured).abs() <= f64::EPSILON,
+                        "the total at {at} of {text:?} drawn {direction:?} is {} and that prefix \
+                         measures {measured}",
+                        widths[at]
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_syllable_s_advance_is_booked_where_the_syllable_ends() {
+        // An Indic syllable is drawn with its vowel sign ahead of its consonant, so a glyph's cluster
+        // does not order the text: the syllable's advance is booked where the syllable ends, and the
+        // boundary inside it stands empty.
+        let faces = crate::test_support::font::uniform("\u{0915}\u{093F}\u{0915}");
+        let named = Named::default();
+        let mut work = usize::MAX;
+        let widths =
+            faces.measure_prefixes(&run("\u{0915}\u{093F}\u{0915}", &named), 10.0, &mut work);
+        assert_eq!(widths.len(), 4);
+        assert_eq!(widths[0], 0.0);
+        assert_eq!(widths[1], 0.0, "the sign stands inside the syllable");
+        assert_eq!(
+            widths[2],
+            faces.measure(&run("\u{0915}\u{093F}", &named), 10.0)
+        );
+    }
+
+    #[test]
+    fn a_kerned_pair_makes_a_total_narrower_than_its_prefix_measures() {
+        // The face narrows the first glyph of a kerned pair, and the run's shaping applies it: the
+        // total before the second character is narrower than the width the first character is
+        // measured at, which is why a line breaker confirms the candidate its totals propose.
+        let gpos = layout::gpos(
+            *b"latn",
+            &[(b"kern", &[0])],
+            &[layout::Lookup {
+                flag: 0,
+                subtables: vec![layout::Subtable::Pair {
+                    glyphs: vec![1],
+                    first: vec![(1, 1)],
+                    second: vec![(2, 1)],
+                    columns: 2,
+                    advances: vec![0, 0, 0, -80],
+                }],
+            }],
+        );
+        let faces = Faces::of(vec![
+            Builder::new("Kerning")
+                .glyph(1, 500, &SQUARE_OUTLINE)
+                .glyph(2, 400, &SQUARE_OUTLINE)
+                .map('A', 1)
+                .map('V', 2)
+                .gpos(&gpos)
+                .build(),
+        ])
+        .document();
+        let named = Named::default();
+        let mut work = usize::MAX;
+        let kerned = Run {
+            kerning: true,
+            ..run("AV", &named)
+        };
+        let widths = faces.measure_prefixes(&kerned, 10.0, &mut work);
+        let first = faces.measure(&run("A", &named), 10.0);
+        assert!(
+            widths[1] < first,
+            "the total before V is {} and A alone measures {first}",
+            widths[1]
+        );
+        assert_eq!(widths[2], faces.measure(&kerned, 10.0));
     }
 
     #[test]

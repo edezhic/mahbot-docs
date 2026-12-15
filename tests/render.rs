@@ -5468,11 +5468,11 @@ fn a_malformed_workbook_is_refused_with_its_name_and_fault() {
 
 #[test]
 fn a_long_paragraph_is_not_drawn_undrawn_by_its_own_measurements() {
-    // A word that does not fit is broken by measuring its prefixes, and a Chinese paragraph is one
-    // word with a break at every character: the page chooses each unit's face once and the prefixes
-    // it measures again ask nothing. So the page's face-choice bound is not spent by the measuring,
-    // and a page of Chinese still draws every character it drew before the bound was spent where the
-    // face is chosen.
+    // A Chinese paragraph is one word with a break at every character, and fitting it into the column
+    // measures the text: the page chooses each unit's face once, so the measures a line's breaking
+    // takes ask nothing. The page's face-choice bound is therefore not spent by the measuring, and a
+    // page of Chinese still draws every character it drew before the bound was spent where the face
+    // is chosen.
     let text: String = "中华人民共和国成立了这是一个很长的中文段落用于测试断行".repeat(29);
     let body = format!(
         concat!(

@@ -706,9 +706,7 @@ script_document! {
 /// fallback's line metrics, which is the one number `east_asian.json` states that a page's height
 /// depends on. The characters themselves are an em or half an em wide by rule, so what this document
 /// records is how tall their lines are. The prose beside them is Latin rather than the paragraph being
-/// a solid run of Japanese: the engine's renderer searches the face set for every character its default
-/// face cannot draw, so a page of nothing but Japanese costs it minutes, and every line of this
-/// paragraph carries the script the metrics are for either way.
+/// a solid run of Japanese, and every line of it carries the script the metrics are for either way.
 pub const CJK: Document = Document {
     id: "docx/cjk",
     format: Format::Docx,

@@ -899,6 +899,17 @@ impl Look {
     fn measure(&self, page: &Page, faces: &Faces, text: &str, direction: Direction) -> f64 {
         page.measure(faces, &self.run(text, direction), self.font.size())
     }
+
+    /// The advance of each prefix of `text` in this look, in points.
+    fn measure_prefixes(
+        &self,
+        page: &Page,
+        faces: &Faces,
+        text: &str,
+        direction: Direction,
+    ) -> Vec<f64> {
+        page.measure_prefixes(faces, &self.run(text, direction), self.font.size())
+    }
 }
 
 /// Apply one run style's properties over a look.
@@ -2410,6 +2421,11 @@ impl<'a> Line<'a> {
         look.measure(page, self.faces, text, self.direction)
     }
 
+    /// The advance of each prefix of `text` in `look`, in points.
+    fn measure_prefixes(&self, page: &Page, look: &Look, text: &str) -> Vec<f64> {
+        look.measure_prefixes(page, self.faces, text, self.direction)
+    }
+
     /// The metrics of the face the line's own text is drawn in, and the family of that face when the
     /// run named one the set holds and the line stands on another one's height instead.
     fn metrics(&self) -> (Metrics, Option<String>) {
@@ -2435,11 +2451,17 @@ impl<'a> Line<'a> {
 
     /// Place one run of text at `x`.
     fn text(&mut self, page: &Page, x: f64, text: &str, look: &Look, spaced: bool) {
-        if text.is_empty() {
-            return;
+        if !text.is_empty() {
+            let width = self.measure(page, look, text);
+            self.text_measured(x, text, look, spaced, width);
         }
+    }
+
+    /// Place one run of text at `x` that is `width` points wide: a line breaker measured it to decide
+    /// where the line breaks, and measures it no second time to place it.
+    fn text_measured(&mut self, x: f64, text: &str, look: &Look, spaced: bool, width: f64) {
         self.grow(look, text);
-        self.end = self.end.max(x + self.measure(page, look, text));
+        self.end = self.end.max(x + width);
         self.segments
             .push((x, text.to_string(), look.clone(), spaced));
     }
@@ -3218,9 +3240,10 @@ impl<'a> Layout<'a> {
     ///
     /// A word that does not fit on the line it stands on is broken at the last opportunity that
     /// fits, and the rest of it is carried to the next line: a Chinese sentence has no spaces in it,
-    /// so without this a page of Chinese is one line running off the page. A word whose script needs
-    /// a dictionary this engine has not, and which does not fit even alone on its line, is drawn as
-    /// it stands and the page says so once.
+    /// so without this a page of Chinese is one line running off the page. The break is
+    /// [`page::last_break`]'s, which states what a line costs. A word whose script needs a dictionary
+    /// this engine has not, and which does not fit even alone on its line, is drawn as it stands and
+    /// the page says so once.
     #[expect(
         clippy::too_many_arguments,
         reason = "one word of one paragraph: the line it stands on, the pen, the word and its look, \
@@ -3241,30 +3264,28 @@ impl<'a> Layout<'a> {
         let mut rest = text;
         let mut space = space;
         loop {
-            let advance = space + line.measure(&self.page, look, rest);
+            let widths = line.measure_prefixes(&self.page, look, rest);
+            let width = widths[widths.len() - 1];
+            let advance = space + width;
             if x + advance <= right + page::FIT {
                 x += space;
-                line.text(&self.page, x, rest, look, space > 0.0);
+                line.text_measured(x, rest, look, space > 0.0, width);
                 return x + advance - space;
             }
             let characters: Vec<char> = rest.chars().collect();
-            let fits = crate::font::r#break::opportunities(&characters, self.ideographs)
-                .into_iter()
-                .rev()
-                .find(|at| {
-                    let prefix: String = characters[..*at].iter().collect();
-                    x + space + line.measure(&self.page, look, &prefix) <= right + page::FIT
-                });
-            if let Some(at) = fits.filter(|at| *at > 0) {
+            let opportunities = crate::font::r#break::opportunities(&characters, self.ideographs);
+            let measure = |at: usize| {
+                let prefix: String = characters[..at].iter().collect();
+                let width = line.measure(&self.page, look, &prefix);
+                (width, x + space + width <= right + page::FIT)
+            };
+            let room = right + page::FIT - x - space;
+            if let Some((at, width)) = page::last_break(&opportunities, &widths, room, measure) {
                 let prefix: String = characters[..at].iter().collect();
                 x += space;
-                line.text(&self.page, x, &prefix, look, space > 0.0);
+                line.text_measured(x, &prefix, look, space > 0.0, width);
                 self.flush(line, format, mark, left, right);
-                let offset: usize = characters[..at]
-                    .iter()
-                    .map(|character| character.len_utf8())
-                    .sum();
-                rest = &rest[offset..];
+                rest = &rest[prefix.len()..];
                 space = 0.0;
                 x = left;
                 continue;
@@ -3285,7 +3306,7 @@ impl<'a> Layout<'a> {
                 );
             }
             x += space;
-            line.text(&self.page, x, rest, look, space > 0.0);
+            line.text_measured(x, rest, look, space > 0.0, width);
             return x + advance - space;
         }
     }
@@ -3976,6 +3997,30 @@ mod tests {
     /// A body part alone, on the standard section.
     fn alone(blocks: &str) -> Vec<(String, Vec<u8>)> {
         package(&[("word/document.xml", body(blocks, SECTION).as_bytes())])
+    }
+
+    #[test]
+    fn a_page_of_unspaced_text_measures_each_line_a_handful_of_times() {
+        // A Chinese paragraph is one word with a break opportunity at every character. A line
+        // measures what is left of the paragraph, the break it takes and the opportunity above it
+        // that does not fit (page::last_break): three, so the page spends three per line.
+        let text = "中华人民共和国成立了这是一个很长的中文段落用于测试断行".repeat(20);
+        let laid = laid_out(
+            &alone(&format!("<w:p><w:r><w:t>{text}</w:t></w:r></w:p>")),
+            &crate::test_support::font::uniform(&text),
+        )
+        .expect("it renders");
+        let page = &laid.pages[0];
+        let lines = lines_of(&page.items);
+        assert!(lines.len() > 4, "the paragraph runs over several lines");
+        let drawn: String = lines.iter().map(|line| line.text.as_str()).collect();
+        assert_eq!(drawn, text, "the lines carry the whole paragraph, in order");
+        assert!(
+            page.measures() <= 3 * lines.len(),
+            "{} lines cost {} measures",
+            lines.len(),
+            page.measures()
+        );
     }
 
     #[test]

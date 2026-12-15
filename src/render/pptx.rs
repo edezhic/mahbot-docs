@@ -1696,17 +1696,46 @@ impl Style {
         let named = self.named(theme, text);
         page.measure(
             faces,
-            &Asked {
-                text,
-                named: &named,
-                bold: self.bold,
-                italic: self.italic,
-                direction,
-                kerning: self.kerns(self.size * scale),
-                ligatures: self.ligatures,
-            },
+            &self.asked(&named, text, direction, scale),
             self.size * scale,
         )
+    }
+
+    /// The advance of each prefix of `text` in this style at `scale`, in points.
+    fn measure_prefixes(
+        &self,
+        page: &Page,
+        faces: &Faces,
+        theme: &Theme,
+        text: &str,
+        direction: Direction,
+        scale: f64,
+    ) -> Vec<f64> {
+        let named = self.named(theme, text);
+        page.measure_prefixes(
+            faces,
+            &self.asked(&named, text, direction, scale),
+            self.size * scale,
+        )
+    }
+
+    /// What a run of `text` in this style, drawn at the size `scale` gives it, asks the set for.
+    fn asked<'a>(
+        &self,
+        named: &'a Named,
+        text: &'a str,
+        direction: Direction,
+        scale: f64,
+    ) -> Asked<'a> {
+        Asked {
+            text,
+            named,
+            bold: self.bold,
+            italic: self.italic,
+            direction,
+            kerning: self.kerns(self.size * scale),
+            ligatures: self.ligatures,
+        }
     }
 
     /// Whether a run drawn at `size` is kerned: the deck states the smallest size it kerns at, and a
@@ -2126,39 +2155,21 @@ impl Line {
         self.segments.is_empty() && self.maths.is_empty()
     }
 
-    /// Add one stretch of text starting at `x`, joining it to the stretch before it when that one
-    /// is drawn in the same style and reaches this one: a line is one run per style, not one per
-    /// word, so the comparison reads the words it was drawn with.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "one stretch of one line: the page it is measured on, where it starts, what it says, \
-                  its style, and the faces and theme it is drawn with"
-    )]
+    /// Place one stretch of text at `x`, `advance` points wide, joining it to the stretch before it
+    /// when that one is drawn in the same style and reaches this one: a line is one run per style, not
+    /// one per word, so the comparison reads the words it was drawn with. The line breaker measured
+    /// the stretch to decide where the line breaks, and it is measured no second time to place it.
     fn push(
         &mut self,
-        page: &Page,
         x: f64,
+        advance: f64,
         text: String,
         style: Style,
         faces: &Faces,
         theme: &Theme,
-        direction: Direction,
     ) {
-        let named = style.named(theme, &text);
-        let advance = page.measure(
-            faces,
-            &Asked {
-                text: &text,
-                named: &named,
-                bold: style.bold,
-                italic: style.italic,
-                direction,
-                kerning: style.kerns(style.size),
-                ligatures: style.ligatures,
-            },
-            style.size,
-        );
         if style.size > self.size || self.height == 0.0 {
+            let named = style.named(theme, &text);
             let (metrics, unnamed) =
                 faces.metrics_face(&named, &text, style.bold, style.italic, style.size);
             self.size = self.size.max(style.size);
@@ -2288,6 +2299,15 @@ struct Wrapping<'a> {
     undrawn: usize,
 }
 
+/// The text `rest` is drawn as, with the space the word follows when it is spaced.
+fn with_space(spaced: bool, rest: &str) -> String {
+    if spaced {
+        format!(" {rest}")
+    } else {
+        rest.to_owned()
+    }
+}
+
 impl<'a> Wrapping<'a> {
     /// A paragraph wrapped at `width`, with nothing laid down yet.
     fn new(
@@ -2405,69 +2425,48 @@ impl<'a> Wrapping<'a> {
         style.measure(self.page, self.faces, self.theme, text, self.direction, 1.0)
     }
 
+    /// The advance of each prefix of `text` in `style`, in points.
+    fn measure_prefixes(&self, style: &Style, text: &str) -> Vec<f64> {
+        style.measure_prefixes(self.page, self.faces, self.theme, text, self.direction, 1.0)
+    }
+
     /// Place one word of `run`, broken where [`wrap`] states when the line cannot hold it.
     fn word(&mut self, run: &Run, word: &str) {
         let mut rest = word;
         let mut spaced = self.space && !self.line.empty();
         loop {
-            let mut text = String::new();
-            if spaced {
-                text.push(' ');
-            }
-            text.push_str(rest);
-            let advance = self.measure(&run.style, &text);
+            let leading = usize::from(spaced);
+            let text = with_space(spaced, rest);
+            let widths = self.measure_prefixes(&run.style, &text);
+            let advance = widths[widths.len() - 1];
             if self.line.width + advance <= self.width + page::FIT {
-                let at = self.line.width;
-                self.line.push(
-                    self.page,
-                    at,
-                    text,
-                    run.style.clone(),
-                    self.faces,
-                    self.theme,
-                    self.direction,
-                );
+                let x = self.line.width;
+                self.line
+                    .push(x, advance, text, run.style.clone(), self.faces, self.theme);
                 self.space = false;
                 break;
             }
             let characters: Vec<char> = rest.chars().collect();
             // A deck states no compatibility mode, so the ideograph breaks are on: a deck's Chinese
             // text is wrapped between its characters rather than run off the shape.
-            let fits = crate::font::r#break::opportunities(&characters, true)
-                .into_iter()
-                .rev()
-                .find(|at| {
-                    let prefix: String = characters[..*at].iter().collect();
-                    let mut text = String::new();
-                    if spaced {
-                        text.push(' ');
-                    }
-                    text.push_str(&prefix);
-                    self.line.width + self.measure(&run.style, &text) <= self.width + page::FIT
-                });
-            if let Some(broken) = fits.filter(|at| *at > 0) {
-                let prefix: String = characters[..broken].iter().collect();
-                let mut text = String::new();
-                if spaced {
-                    text.push(' ');
-                }
-                text.push_str(&prefix);
-                let at = self.line.width;
-                self.line.push(
-                    self.page,
-                    at,
-                    text,
-                    run.style.clone(),
-                    self.faces,
-                    self.theme,
-                    self.direction,
-                );
+            let opportunities = crate::font::r#break::opportunities(&characters, true);
+            let measure = |at: usize| {
+                let prefix: String = characters[..at].iter().collect();
+                let width = self.measure(&run.style, &with_space(spaced, &prefix));
+                (width, self.line.width + width <= self.width + page::FIT)
+            };
+            let room = self.width + page::FIT - self.line.width;
+            // The totals index `text`, which holds the space the word follows when it is spaced.
+            if let Some((at, width)) =
+                page::last_break(&opportunities, &widths[leading..], room, measure)
+            {
+                let prefix: String = characters[..at].iter().collect();
+                let text = with_space(spaced, &prefix);
+                let x = self.line.width;
+                self.line
+                    .push(x, width, text, run.style.clone(), self.faces, self.theme);
                 self.next_line();
-                let offset: usize = characters[..broken]
-                    .iter()
-                    .map(|character| character.len_utf8())
-                    .sum();
-                rest = &rest[offset..];
+                rest = &rest[prefix.len()..];
                 spaced = false;
                 continue;
             }
@@ -2481,16 +2480,9 @@ impl<'a> Wrapping<'a> {
             {
                 self.unsegmented.push(script);
             }
-            let at = self.line.width;
-            self.line.push(
-                self.page,
-                at,
-                text,
-                run.style.clone(),
-                self.faces,
-                self.theme,
-                self.direction,
-            );
+            let x = self.line.width;
+            self.line
+                .push(x, advance, text, run.style.clone(), self.faces, self.theme);
             self.space = false;
             break;
         }
@@ -3929,6 +3921,31 @@ mod tests {
             (lines[0].size_pt - 28.0).abs() < 0.01,
             "{}",
             lines[0].size_pt
+        );
+    }
+
+    #[test]
+    fn a_page_of_unspaced_text_measures_each_line_a_handful_of_times() {
+        // A slide's Chinese paragraph is one word with a break opportunity at every character. The
+        // bound is the Word arm's witness: three measures a line, which page::last_break states.
+        let text = "中华人民共和国成立了这是一个很长的中文段落用于测试断行".repeat(20);
+        let body = format!("<a:bodyPr/><a:p>{}</a:p>", run(&text, 1_800));
+        let shapes = text_box((0, 0, 8_000_000, 5_000_000), &body);
+        let laid = laid_out(
+            &deck(WIDESCREEN, &shapes, &[]),
+            &crate::test_support::font::uniform(&text),
+        )
+        .expect("it renders");
+        let page = &laid.pages[0];
+        let lines = lines_of(&page.items);
+        assert!(lines.len() > 4, "the paragraph runs over several lines");
+        let drawn: String = lines.iter().map(|line| line.text.as_str()).collect();
+        assert_eq!(drawn, text, "the lines carry the whole paragraph, in order");
+        assert!(
+            page.measures() <= 3 * lines.len(),
+            "{} lines cost {} measures",
+            lines.len(),
+            page.measures()
         );
     }
 

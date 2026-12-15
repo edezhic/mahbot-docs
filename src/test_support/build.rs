@@ -16417,29 +16417,14 @@ pub fn drawing_face(family: &str, characters: &str) -> Vec<u8> {
 /// only in the shape they draw are what a test needs to say a picture is the face's own.
 #[must_use]
 pub fn drawing_face_with(family: &str, characters: &str, outline: &[u8]) -> Vec<u8> {
-    drawing_face_builder(family, characters, outline).build()
+    crate::test_support::font::face_with(family, characters, outline).build()
 }
 
 /// The same face, stated as a CFF-flavoured one: a program the renderer embeds as a bare CFF program
 /// under `/FontFile3`, drawn through a `CIDFontType0` descendant.
 #[must_use]
 pub fn drawing_face_cff(family: &str, characters: &str) -> Vec<u8> {
-    drawing_face_builder(family, characters, &SQUARE_OUTLINE).build_cff()
-}
-
-/// The face all of the above state, before it is written as one container or the other.
-fn drawing_face_builder(
-    family: &str,
-    characters: &str,
-    outline: &[u8],
-) -> crate::test_support::font::Builder {
-    let mut builder = crate::test_support::font::Builder::new(family).glyph(1, 250, &[]);
-    builder = builder.map(' ', 1);
-    for (number, character) in characters.chars().enumerate() {
-        let id = u16::try_from(number).expect("a glyph id") + 2;
-        builder = builder.glyph(id, 500, outline).map(character, id);
-    }
-    builder
+    crate::test_support::font::face(family, characters).build_cff()
 }
 
 /// The key a fixture states for the face it embeds, as a GUID's sixteen bytes.

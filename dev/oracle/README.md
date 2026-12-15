@@ -158,7 +158,7 @@ empty chain for a direct document, so its provenance is never mistaken for the w
 | `docx/thai` | the same shape in Thai: the witness for the Thai widths |
 | `docx/hebrew` | the same shape in Hebrew: the witness for the Hebrew widths |
 | `docx/devanagari` | the same shape in Devanagari: the witness for the Devanagari widths |
-| `docx/cjk` | the same shape with East Asian characters on every line: the witness for the East Asian fallback's line metrics, which is what a line holding one is as tall as. The prose beside them is Latin, because the engine's renderer searches the face set for every character its default face cannot draw and a page of nothing but Japanese costs it minutes |
+| `docx/cjk` | the same shape with East Asian characters on every line: the witness for the East Asian fallback's line metrics, which is what a line holding one is as tall as. The prose beside them is Latin, and every line carries the script the metrics are for either way |
 | `docx/symbols` | the same shape whose prose carries box drawing, arrows and dingbats among ordinary words: the witness for the supplementary symbol widths |
 | `docx/greek` | the same shape in polytonic Greek: the witness for the Greek widths in the supplementary table |
 | `docx/cyrillic` | the same shape in Cyrillic supplement and extended letters: the witness for the Cyrillic widths in the supplementary table |

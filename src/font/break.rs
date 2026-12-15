@@ -52,7 +52,9 @@ fn prohibits(ranges: &[[u32; 2]], character: char) -> bool {
         .any(|[first, last]| (*first..=*last).contains(&code))
 }
 
-/// The char indices a new line may start at inside one paragraph's text.
+/// The char indices a new line may start at inside one paragraph's text. Every one is at least one: a
+/// line may not start before the paragraph's first character, so a break always leaves the line it
+/// breaks a character to carry.
 ///
 /// `ideographs` is whether the document breaks between Chinese and Japanese characters, which its
 /// settings part states; the rule that reads it is the Word layout's, not this module's.

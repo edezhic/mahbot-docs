@@ -12,6 +12,8 @@
 //! again. A run moved from the box a header, a footer or a footnote was laid out in carries the
 //! answer it was given there, so one run is shaped once however many pages it is drawn on.
 
+use std::collections::BTreeSet;
+
 use crate::font::order::Direction;
 use crate::font::set::{Drawn, Event, Faces, Named, Run};
 use crate::unshown::{Unshown, UnshownKind};
@@ -37,6 +39,77 @@ pub(crate) const BLACK: Colour = [0.0, 0.0, 0.0];
 /// The room a word may overrun the space it is placed in by and still count as fitting, in points:
 /// a measured width and a stated box never agree to the last bit.
 pub(crate) const FIT: f64 = 0.001;
+
+/// The last of `opportunities` whose text fits, and the width it is drawn at: chosen from the running
+/// totals `running` — `running[at]` is the advance of the text's first `at` characters, compared with
+/// the room `room` — and confirmed by `measure`, which measures a prefix exactly and answers its
+/// width and whether it fits. `fits` is the arm's own comparison — it holds the space before the word
+/// and the edge the line is laid out to — so the totals cannot restate it in the last bit.
+///
+/// The running total is one shaping's own, so it can differ from the width the same characters are
+/// measured at by the kerning pair, the ligature or the joining form the cut falls inside. It
+/// therefore only proposes, and a line costs one measure of what is left of the word plus the ones
+/// confirming the break it takes: the candidate is measured, the opportunities above it until one
+/// does not fit, and the ones below it until one does.
+///
+/// Stopping at the first opportunity that does not fit rests on the text's invariant that a longer
+/// prefix is never narrower than a shorter one, which a combining mark or a kerning pair can falsify.
+/// Every prefix the walk measures is compared with the one measured before it — one of the same width,
+/// which a character nothing draws gives, falsifies nothing — and where one is narrower, the exact scan
+/// of the ones above decides instead. The prefixes beyond the first one that does not fit are taken on
+/// the invariant's word: that is the cost a line pays instead of measuring the whole word.
+pub(crate) fn last_break(
+    opportunities: &BTreeSet<usize>,
+    running: &[f64],
+    room: f64,
+    measure: impl Fn(usize) -> (f64, bool),
+) -> Option<(usize, f64)> {
+    let fitting = |at: usize| {
+        let (width, fits) = measure(at);
+        fits.then_some((at, width))
+    };
+    let Some(candidate) = opportunities
+        .iter()
+        .rev()
+        .copied()
+        .find(|at| running[*at] <= room)
+    else {
+        // No running total fits, so they are no guide: measure every opportunity, as a line with no
+        // running total does.
+        return opportunities.iter().rev().copied().find_map(fitting);
+    };
+    let below = || {
+        opportunities
+            .range(..candidate)
+            .rev()
+            .copied()
+            .find_map(fitting)
+    };
+    let (width, fits) = measure(candidate);
+    let mut last = fits.then_some((candidate, width));
+    let mut previous = width;
+    for at in opportunities.range(candidate + 1..).copied() {
+        let (width, fits) = measure(at);
+        if width < previous {
+            // Narrower than the one before it, which the invariant forbids: measure the ones above
+            // too, and keep the highest of those, this one and the ones below it.
+            return opportunities
+                .range(at + 1..)
+                .rev()
+                .copied()
+                .find_map(fitting)
+                .or(fits.then_some((at, width)))
+                .or(last)
+                .or_else(below);
+        }
+        previous = width;
+        if !fits {
+            break;
+        }
+        last = Some((at, width));
+    }
+    last.or_else(below)
+}
 
 /// Whether a part's own name states a vector drawing — EMF, WMF, SVG, PICT — which no rasteriser here
 /// draws: the kind a report names as [`UnshownKind::Drawing`] rather than a picture whose bytes it
@@ -135,6 +208,11 @@ pub(crate) struct Page {
     /// because that text is carried onto this page and the work spent is this page's. A cell, because
     /// a measurement takes the page by shared reference and still spends the bound.
     face_choice: std::rc::Rc<std::cell::Cell<usize>>,
+    /// How many times the page measured a run of text. Fitting a line into its column is what
+    /// measures text, so this is the work a page spends laying its text out; it is shared with the
+    /// pages a box builds, as the face-choice bound is, because that text is carried onto this page.
+    #[cfg(test)]
+    measures: std::rc::Rc<std::cell::Cell<usize>>,
 }
 
 /// One thing drawn on a page.
@@ -401,6 +479,8 @@ impl Page {
             face_choice: std::rc::Rc::new(std::cell::Cell::new(
                 vocabulary().render.items_max_per_page,
             )),
+            #[cfg(test)]
+            measures: std::rc::Rc::new(std::cell::Cell::new(0)),
         }
     }
 
@@ -432,6 +512,8 @@ impl Page {
     pub(crate) fn within(parent: &Page, width: f64, height: f64) -> Page {
         Page {
             face_choice: std::rc::Rc::clone(&parent.face_choice),
+            #[cfg(test)]
+            measures: std::rc::Rc::clone(&parent.measures),
             ..Page::new(width, height)
         }
     }
@@ -461,8 +543,33 @@ impl Page {
 
     /// The width `faces` draws `run` at, spending the page's face-choice bound as the drawing does.
     pub(crate) fn measure(&self, faces: &Faces, run: &Run<'_>, size_pt: f64) -> f64 {
+        #[cfg(test)]
+        self.counted();
         Self::spending(&self.face_choice, |work| {
             faces.measure_within(run, size_pt, work)
+        })
+    }
+
+    /// How many times the page measured a run of text.
+    #[must_use]
+    #[cfg(test)]
+    pub(crate) fn measures(&self) -> usize {
+        self.measures.get()
+    }
+
+    /// Count one measurement of a run of text.
+    #[cfg(test)]
+    fn counted(&self) {
+        self.measures.set(self.measures.get().saturating_add(1));
+    }
+
+    /// The advance of each prefix of `run`'s text, in points, spending the page's face-choice bound as
+    /// [`Page::measure`] does.
+    pub(crate) fn measure_prefixes(&self, faces: &Faces, run: &Run<'_>, size_pt: f64) -> Vec<f64> {
+        #[cfg(test)]
+        self.counted();
+        Self::spending(&self.face_choice, |work| {
+            faces.measure_prefixes(run, size_pt, work)
         })
     }
 
@@ -749,6 +856,67 @@ mod tests {
             .iter()
             .flat_map(|segment| segment.glyphs.iter().copied())
             .collect()
+    }
+
+    #[test]
+    fn a_break_the_running_total_proposes_is_confirmed_by_the_exact_measure() {
+        // One shaping's running total can differ from the width the same characters are measured at
+        // by the kerning pair the cut falls inside, so it only proposes the candidate: the ones above
+        // are measured until one does not fit, and the ones below until one does. Every opportunity
+        // taken is measured.
+        let opportunities: BTreeSet<usize> = [2, 4, 6, 8].into_iter().collect();
+        // The running total over the eight characters, stated at each opportunity.
+        let running = |totals: [f64; 4]| {
+            let mut running = vec![0.0; 9];
+            for (index, total) in totals.iter().enumerate() {
+                running[2 * index + 2] = *total;
+            }
+            running
+        };
+        // The exact measure of each opportunity: its width and whether it fits in seven points.
+        let measure = |widths: [f64; 4]| {
+            move |at: usize| {
+                let width = widths[at / 2 - 1];
+                (width, width <= 7.0)
+            }
+        };
+        let break_at = |totals: [f64; 4], widths: [f64; 4]| {
+            last_break(&opportunities, &running(totals), 7.0, measure(widths))
+        };
+        assert_eq!(
+            break_at([2.0, 4.0, 6.0, 8.0], [2.0, 4.0, 6.0, 8.0]),
+            Some((6, 6.0))
+        );
+        // The total understates a prefix, so the candidate it names does not fit and the one below
+        // does.
+        assert_eq!(
+            break_at([2.0, 4.0, 6.0, 8.0], [2.0, 5.0, 8.0, 9.0]),
+            Some((4, 5.0))
+        );
+        // The total overstates one, so an opportunity above the candidate fits too.
+        assert_eq!(
+            break_at([2.0, 4.0, 9.0, 9.0], [2.0, 5.0, 6.0, 8.0]),
+            Some((6, 6.0))
+        );
+        // No total fits, so they are no guide and every opportunity is measured.
+        assert_eq!(
+            break_at([9.0, 9.0, 9.0, 9.0], [2.0, 4.0, 6.0, 8.0]),
+            Some((6, 6.0))
+        );
+        // A prefix narrower than the one before it falsifies the invariant, so the ones above are
+        // measured: the break is the last that fits, not the one the walk stopped at.
+        assert_eq!(
+            break_at([5.0, 8.0, 9.0, 9.0], [5.0, 3.0, 9.0, 4.0]),
+            Some((8, 4.0))
+        );
+        // The total overstates the candidate, and the prefix above it is narrower still: the ones
+        // above are measured, and one of them is the break.
+        assert_eq!(
+            break_at([2.0, 4.0, 6.0, 8.0], [2.0, 4.0, 8.0, 5.0]),
+            Some((8, 5.0))
+        );
+        // Nothing fits, and the word is drawn where it stands.
+        assert_eq!(break_at([2.0, 4.0, 6.0, 8.0], [9.0, 9.0, 9.0, 9.0]), None);
     }
 
     #[test]
