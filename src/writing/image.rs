@@ -28,6 +28,7 @@ pub(super) const DEFAULT_IMAGE_WIDTH: f64 = 400.0;
 
 /// A picture the request embeds: its bytes, the kind its name claims, and the pixel size the frame
 /// header states.
+#[derive(Clone, Debug)]
 pub(crate) struct Picture {
     /// The file's own base name, as a refusal or a resource names it.
     pub(super) name: String,

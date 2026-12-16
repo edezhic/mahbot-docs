@@ -3451,6 +3451,36 @@ pub const RENDER_WITNESSES: &[Witness] = &[
         witness: "1 unsupported shape not drawn",
     },
     Witness {
+        mark: "render_unshown_shape_geometry",
+        document: "shape-unshown.pptx",
+        witness: "1 shape whose geometry is not drawn",
+    },
+    Witness {
+        mark: "render_unshown_shape_fill",
+        document: "shape-unshown.pptx",
+        witness: "1 shape fill not drawn as stated",
+    },
+    Witness {
+        mark: "render_unshown_shape_outline",
+        document: "shape-unshown.pptx",
+        witness: "1 shape outline not drawn as stated",
+    },
+    Witness {
+        mark: "render_unshown_shape_effect",
+        document: "shape-unshown.pptx",
+        witness: "1 shape effect not drawn",
+    },
+    Witness {
+        mark: "render_unshown_shape_property",
+        document: "shape-unshown.pptx",
+        witness: "1 shape attribute ignored",
+    },
+    Witness {
+        mark: "render_unshown_shape_text",
+        document: "shape-text.xlsx",
+        witness: "1 shape text not drawn",
+    },
+    Witness {
         mark: "render_unshown_link",
         document: "linked-video.docx",
         witness: "1 linked video or audio part not drawn",

@@ -352,6 +352,10 @@ const FORMAT_NAMES: &[(&str, &[(&str, &str)])] = &[
                 "the `w:val` a run's `w:ligatures` states for no ligatures, format knowledge rather \
                  than a printed word",
             ),
+            (
+                "square",
+                "the VML `endcap` value, format knowledge rather than a printed annotation word",
+            ),
         ],
     ),
     (
@@ -703,6 +707,33 @@ const FORMAT_NAMES: &[(&str, &[(&str, &str)])] = &[
             "the `<selection>` element's own name a pane shift matches, format knowledge rather than a printed word",
         )],
     ),
+    (
+        "src/render/shape/definitions.rs",
+        &[(
+            "none",
+            "the `fill` attribute value a preset path states for no fill, format knowledge rather than a printed word",
+        )],
+    ),
+    (
+        "src/render/shape/paint.rs",
+        &[(
+            "none",
+            "the `a:headEnd`/`a:tailEnd` type value for no arrowhead, format knowledge rather than a printed word",
+        )],
+    ),
+    (
+        "src/render/shape/geometry.rs",
+        &[
+            (
+                "line",
+                "the VML `<v:line>` element's local name, format knowledge rather than a printed word",
+            ),
+            (
+                "polyline",
+                "the VML `<v:polyline>` element's local name, format knowledge rather than a printed word",
+            ),
+        ],
+    ),
 ];
 
 /// The marks the scan looks for in `path`: every mark the crate could print, less the format names
@@ -733,6 +764,10 @@ struct Exemption {
     /// are read from states a quantity for each; an exemption whose reason already tells it from the
     /// bound it coincides with states none.
     quantity: &'static str,
+    /// A source token the literal stands beside when one file states the value for several
+    /// purposes, one entry per purpose; empty when the entry is the only one for that file and
+    /// value.
+    site: &'static str,
     /// Why the exemption is legitimate: format knowledge or a loop bound the vocabulary does not
     /// state.
     reason: &'static str,
@@ -742,13 +777,13 @@ struct Exemption {
 /// file that states it, the value, how many occurrences of it the file states, what the number
 /// counts and the reason it is not a restatement of a reading or `limits` bound.
 ///
-/// The file, the value and the count are the scope: a further occurrence of the same number in the
-/// same file is a finding until it is reviewed into the entry, and the same number in another file is
-/// a finding already. A rename or a reformat changes no count. Entries for one file and value are
-/// summed, so there is one exemption per file and value however many entries state it. The scope is
-/// the value rather than the purpose, so a literal that merely equals a reviewed value counts
-/// against the same exemption. The number scan is a cheap heuristic; the guarantee that a bound the
-/// crate's own halves enforce is read from the vocabulary is
+/// The file, the value, the count and an optional site are the scope: a further occurrence of the
+/// same number in the same file is a finding until it is reviewed into an entry, and the same number
+/// in another file is a finding already. An entry with a site accounts only for occurrences on lines
+/// containing that token, so one file can state the same value for several purposes with one entry
+/// each; a site-less entry is the only entry for its file and value. The number scan is a cheap
+/// heuristic;
+/// the guarantee that a bound the crate's own halves enforce is read from the vocabulary is
 /// [`every_bound_the_crate_enforces_is_read_from_the_vocabulary`].
 const EXEMPTIONS: &[Exemption] = &[
     // ── a format's own encoding range ───────────────────────────────────────────────────────────
@@ -757,6 +792,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 32767.0,
         count: 1,
         quantity: "the largest integer a CFF DICT operand states as a 16-bit value",
+        site: "",
         reason: "the encoding bound of the format's own operand type, not a bound this engine \
                  enforces; it collides with the longest text a cell may hold only as a number",
     },
@@ -766,6 +802,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 255.0,
         count: 1,
         quantity: "the zeroes `BASE` pads its answer to, which Excel caps at 255",
+        site: "",
         reason: "Excel's own limit on `BASE`'s third argument, not a bound this engine enforces: a \
                  longer one is `#NUM!` there and here, and the text a cell may hold is \
                  `formula_text_output_max`, which every text path reads",
@@ -776,6 +813,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 100.0,
         count: 1,
         quantity: "the passes a workbook that states no iteration count asks for",
+        site: "",
         reason: "Excel's own default for a workbook that turns iteration on and states no count, \
                  not a bound this engine enforces: the engine's own pass cap is \
                  `formula_iterations_max`, which the same file reads",
@@ -786,6 +824,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 10.0,
         count: 1,
         quantity: "the 16:9 deck's width in inches",
+        site: "",
         reason: "the 16:9 deck every self-placed measurement is drawn on: the engine's own geometry, \
                  not a bound this engine enforces",
     },
@@ -795,6 +834,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 255.0,
         count: 1,
         quantity: "a hyperlink fragment's bytes, which Word caps",
+        site: "",
         reason: "the longest fragment Word writes as a hyperlink's own anchor: Word's own limit, \
          not a bound this engine enforces",
     },
@@ -803,6 +843,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 100.0,
         count: 1,
         quantity: "a character scale in percent",
+        site: "",
         reason: "a character scale of a hundred percent, the unit a run's `w:w` states",
     },
     Exemption {
@@ -810,6 +851,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 16.0,
         count: 1,
         quantity: "the links of a style chain a lookup follows",
+        site: "",
         reason: "the most style links a chain is followed through, an implementation's own loop bound",
     },
     Exemption {
@@ -817,6 +859,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 10.0,
         count: 2,
         quantity: "the points a run that states no size is measured at",
+        site: "",
         reason: "the size in points a Word layout measures a run that states none at, and the tenth of a \
          thousandth the supplementary tables count a width in",
     },
@@ -825,6 +868,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 3.0,
         count: 4,
         quantity: "the digits a width token is written in",
+        site: "",
         reason: "the three base-64 digits a supplementary or Arabic width token is written in, and the \
          three bytes `*` and its two digits take",
     },
@@ -833,6 +877,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 4.0,
         count: 2,
         quantity: "the forms an Arabic letter is joined in",
+        site: "",
         reason: "the four forms an Arabic letter is joined in, and the four lam-alef ligature slots",
     },
     Exemption {
@@ -840,6 +885,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 1000.0,
         count: 1,
         quantity: "the thousandths of an em a width is stated in",
+        site: "",
         reason: "the thousandths of an em a width is stated in",
     },
     Exemption {
@@ -847,6 +893,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 64.0,
         count: 1,
         quantity: "the base of the width digits' encoding",
+        site: "",
         reason: "the base of the width tables' own base-64 digit encoding, not a bound",
     },
     Exemption {
@@ -854,6 +901,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 100.0,
         count: 1,
         quantity: "a character scale in percent",
+        site: "",
         reason: "a character scale of a hundred percent, the unit `w:w` states a scale in",
     },
     // ── the presentation edit's geometry ────────────────────────────────────────────────────────
@@ -862,6 +910,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 100.0,
         count: 1,
         quantity: "",
+        site: "",
         reason: "DrawingML states a text size in hundredths of a point, not a bound the vocabulary names: \
          the edit path's title and table and the created deck's runs each convert with it",
     },
@@ -870,6 +919,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 256.0,
         count: 1,
         quantity: "",
+        site: "",
         reason: "the lowest `<p:sldId>` id a real deck uses, which a created deck's first slide takes and \
          an entry the edit path adds steps past; not a bound",
     },
@@ -878,6 +928,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 3.0,
         count: 1,
         quantity: "",
+        site: "",
         reason: "the shape id the body placeholder of a generated slide takes, after the group's own id 1",
     },
     Exemption {
@@ -885,6 +936,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 100.0,
         count: 1,
         quantity: "",
+        site: "",
         reason: "DrawingML states a text size in hundredths of a point, not a bound the vocabulary names",
     },
     Exemption {
@@ -892,6 +944,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 6.0,
         count: 1,
         quantity: "",
+        site: "",
         reason: "the six members of DrawingML's `EG_FillProperties` choice group",
     },
     // ── pdf-lib's LZW decoder ─────────────────────────────────────────────────────────────
@@ -902,6 +955,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 256.0,
         count: 1,
         quantity: "",
+        site: "",
         reason: "the literal codes an LZW table starts with, past which a code names a sequence",
     },
     Exemption {
@@ -909,6 +963,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 512.0,
         count: 1,
         quantity: "",
+        site: "",
         reason: "the codes one block of pdf-lib's decoder holds, which is how many zero codes a \
          stream that ends inside a block is padded with",
     },
@@ -919,6 +974,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 6.0,
         count: 1,
         quantity: "",
+        site: "",
         reason: "the six letters a subset tag is",
     },
     Exemption {
@@ -926,6 +982,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 1000.0,
         count: 2,
         quantity: "",
+        site: "",
         reason: "PDF glyph space: a width is stated in thousandths of an em, and a face that states \
          no em is read in that space's own",
     },
@@ -936,6 +993,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 4.0,
         count: 3,
         quantity: "",
+        site: "",
         reason: "the four channels of one RGBA pixel: a pass's picture read against the page's own, \
          and the pass's own pixels written over it",
     },
@@ -946,6 +1004,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 16.0,
         count: 1,
         quantity: "",
+        site: "",
         reason: "the sixteen bytes of one sfnt table record",
     },
     Exemption {
@@ -953,6 +1012,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 6.0,
         count: 3,
         quantity: "",
+        site: "",
         reason: "the six bytes of the `name` table's header before its records, the name id of the \
          PostScript name, and the byte a `name` record's id sits at",
     },
@@ -961,6 +1021,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 4.0,
         count: 11,
         quantity: "",
+        site: "",
         reason: "the four bytes of a 32-bit word and of a table tag, and the byte offsets a `name`, \
          `OS/2` and `post` record states at byte 4",
     },
@@ -969,6 +1030,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 8.0,
         count: 3,
         quantity: "",
+        site: "",
         reason: "a table record's offset, a `name` record's length at byte 8, and the byte `OS/2` \
          states its embedding permission at",
     },
@@ -977,6 +1039,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 3.0,
         count: 7,
         quantity: "",
+        site: "",
         reason: "the Microsoft platform id a `name` record is read from, the score its Unicode \
          record earns, the three name ids the reader keeps, and the three bytes a 24-bit number \
          states a code point in",
@@ -986,6 +1049,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 10.0,
         count: 2,
         quantity: "",
+        site: "",
         reason: "a `name` record's string offset at byte 10, and the UCS-4 encoding id whose \
          records are read",
     },
@@ -994,6 +1058,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 128.0,
         count: 1,
         quantity: "",
+        site: "",
         reason: "the 128 characters a MacRoman name record states above ASCII",
     },
     // The scan reads the same records at the same offsets, from a file rather than from bytes in
@@ -1004,6 +1069,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 16.0,
         count: 2,
         quantity: "",
+        site: "",
         reason: "the sixteen bytes of one sfnt table record, and the stride between two of them",
     },
     Exemption {
@@ -1011,6 +1077,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 10.0,
         count: 2,
         quantity: "",
+        site: "",
         reason: "the ten bytes of a `GSUB` or `GPOS` header before its script list, and the length \
          that header must have",
     },
@@ -1019,6 +1086,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 8.0,
         count: 1,
         quantity: "",
+        site: "",
         reason: "the byte a table record states its offset at",
     },
     Exemption {
@@ -1026,6 +1094,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 6.0,
         count: 3,
         quantity: "",
+        site: "",
         reason: "the six bytes of a script record, the stride between two of them, and how many fit \
          in a table",
     },
@@ -1034,6 +1103,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 4.0,
         count: 8,
         quantity: "",
+        site: "",
         reason: "the four bytes of a tag and of a 32-bit word, and the byte a layout table states its \
          script list offset at",
     },
@@ -1042,6 +1112,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 3.0,
         count: 4,
         quantity: "",
+        site: "",
         reason: "the Microsoft platform id whose subtables are read, and the bytes a variation \
          selector record, a default range and a variation mapping state their second field at",
     },
@@ -1050,6 +1121,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 4.0,
         count: 10,
         quantity: "",
+        site: "",
         reason: "the format of the basic plane's segmented map — in the order the formats are tried \
          and as the name the subtable is read by — the byte a subtable's offset sits at, and the \
          four bytes of a variation default table's count, of its first record and of one mapping",
@@ -1059,6 +1131,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 6.0,
         count: 6,
         quantity: "",
+        site: "",
         reason: "the format of the trimmed list map, the byte a format 6 subtable's first code and a \
          format 4 subtable's segment count sit at, and the byte a format 14 subtable states its \
          selector count at",
@@ -1068,6 +1141,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 8.0,
         count: 5,
         quantity: "",
+        site: "",
         reason: "the eight bytes of one encoding record, the byte a format 6 subtable's entry count \
          sits at, and the format-8 name in a refusal",
     },
@@ -1076,6 +1150,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 10.0,
         count: 5,
         quantity: "",
+        site: "",
         reason: "the UCS-4 encoding id, the byte a format 6 subtable's glyph ids start at, the \
          format-10 name in a refusal, and the ten bytes a format 14 subtable states its header and \
          its first selector record in",
@@ -1085,6 +1160,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 16.0,
         count: 2,
         quantity: "",
+        site: "",
         reason: "the sixteen bytes of a format-12 subtable's header, and where its first group \
          starts",
     },
@@ -1093,6 +1169,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 4.0,
         count: 6,
         quantity: "",
+        site: "",
         reason: "the four bytes of a 32-bit word, the four-byte step between component records, the \
          four bytes two word-sized arguments take, and the four `i16`s a glyph's stated box holds",
     },
@@ -1101,6 +1178,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 6.0,
         count: 1,
         quantity: "",
+        site: "",
         reason: "the byte a glyph's stated box reaches its `xMax` at",
     },
     Exemption {
@@ -1108,6 +1186,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 8.0,
         count: 2,
         quantity: "",
+        site: "",
         reason: "the eight bytes four `F2Dot14` scales take, and the byte a glyph's stated box reaches \
          its `yMax` at",
     },
@@ -1116,6 +1195,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 10.0,
         count: 1,
         quantity: "",
+        site: "",
         reason: "a glyph record's ten-byte header, which a composite states before its components",
     },
     Exemption {
@@ -1123,6 +1203,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 4.0,
         count: 12,
         quantity: "the four edges of the engine's missing-glyph box",
+        site: "",
         reason: "the four fields of a font bounding box or of a glyph's stated box, the four bytes of \
          a table tag (five reads of one), the byte `hhea`'s ascent and `maxp`'s glyph count sit at, \
          and the four edges the engine's box for a character no face holds is drawn between",
@@ -1132,6 +1213,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 10.0,
         count: 1,
         quantity: "seven tenths of the em: the height of the engine's missing-glyph box",
+        site: "",
         reason: "the proportions the engine draws its box for a character no face holds at, not a \
          bound this engine enforces; it collides with a style chain's length only as a number",
     },
@@ -1140,6 +1222,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 25.0,
         count: 1,
         quantity: "a twentieth of the em: the border of the engine's missing-glyph box",
+        site: "",
         reason: "the proportions the engine draws its box for a character no face holds at, not a \
          bound this engine enforces; it collides with a chart's points only as a number",
     },
@@ -1148,6 +1231,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 6.0,
         count: 1,
         quantity: "",
+        site: "",
         reason: "the byte `hhea`'s descent sits at",
     },
     Exemption {
@@ -1155,6 +1239,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 50.0,
         count: 1,
         quantity: "",
+        site: "",
         reason: "`head`'s `indexToLocFormat` at byte 50",
     },
     Exemption {
@@ -1162,6 +1247,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 32.0,
         count: 2,
         quantity: "",
+        site: "",
         reason: "the 32 bytes a Word-embedded font has obfuscated, and the `maxp` table's 32 bytes",
     },
     Exemption {
@@ -1169,6 +1255,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 16.0,
         count: 3,
         quantity: "",
+        site: "",
         reason: "the sixteen bytes of a font key, and of one sfnt table record, and the byte a \
          program's em sits at in `head`",
     },
@@ -1177,6 +1264,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 4.0,
         count: 16,
         quantity: "",
+        site: "",
         reason: "the byte a collection's version sits at, the four-byte offsets a collection states, \
          the four bytes of a word and of the alignment tables take, the four bytes of a table's tag, \
          the four bytes a little-endian field is read in and the width it advances by, the byte an \
@@ -1189,6 +1277,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 8.0,
         count: 4,
         quantity: "",
+        site: "",
         reason: "the byte a collection's face count sits at, `head`'s checksum adjustment at byte 8 \
          in both the writer and the assembler, and the byte a blank program's descent ends at",
     },
@@ -1197,6 +1286,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 6.0,
         count: 6,
         quantity: "",
+        site: "",
         reason: "the byte `maxp`'s glyph count field ends at, the bytes a blank program's ascender, \
          descent and glyph count end at, and the six bytes a version 0.5 `maxp` states",
     },
@@ -1205,6 +1295,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 50.0,
         count: 2,
         quantity: "",
+        site: "",
         reason: "`head`'s `indexToLocFormat` at byte 50, copied from a face and written for a blank \
          program",
     },
@@ -1213,6 +1304,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 16.0,
         count: 2,
         quantity: "",
+        site: "",
         reason: "the Top DICT operator that states the encoding, and the passes the subset's layout \
          is solved in",
     },
@@ -1221,6 +1313,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 3.0,
         count: 13,
         quantity: "",
+        site: "",
         reason: "the format-3 FDSelect and the three bytes each of its ranges takes, the three-byte \
          stride of a format 1 charset range and of an encoding supplement, the three bytes an \
          INDEX's offsets begin at, and the three-byte operand and the fourth byte of the two longer \
@@ -1231,6 +1324,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 4.0,
         count: 5,
         quantity: "",
+        site: "",
         reason: "the four-byte offset size an INDEX states at most, the format-4 name in a refusal, \
          and the four bits a nibble holds",
     },
@@ -1239,6 +1333,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 8.0,
         count: 2,
         quantity: "",
+        site: "",
         reason: "the eight bits an offset is shifted by, one byte at a time",
     },
     Exemption {
@@ -1246,6 +1341,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 30.0,
         count: 1,
         quantity: "",
+        site: "",
         reason: "the DICT byte that states a real operand",
     },
     Exemption {
@@ -1253,6 +1349,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 32.0,
         count: 1,
         quantity: "",
+        site: "",
         reason: "the first of the one-byte DICT integer encodings",
     },
     Exemption {
@@ -1260,6 +1357,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 255.0,
         count: 1,
         quantity: "",
+        site: "",
         reason: "the DICT byte that states a fixed-point operand",
     },
     Exemption {
@@ -1267,6 +1365,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 256.0,
         count: 6,
         quantity: "",
+        site: "",
         reason: "the base of the two-byte DICT integer encoding, read and written in both of its \
          forms",
     },
@@ -1278,6 +1377,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 3.0,
         count: 6,
         quantity: "",
+        site: "",
         reason: "the lookup type of an alternate substitution, of a cursive attachment and of a \
          positioning context, the last of the anchor formats, and the glyph class a mark is",
     },
@@ -1286,6 +1386,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 4.0,
         count: 53,
         quantity: "",
+        site: "",
         reason: "the four bytes of a tag — including the tag set the head keeps — and the byte \
          offsets the format states a coverage's glyph count, a lookup's subtable count, a feature's \
          lookup count, a rule's record count and a value format at",
@@ -1295,6 +1396,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 6.0,
         count: 29,
         quantity: "",
+        site: "",
         reason: "the six bytes of a script, language system or feature record and of a coverage or \
          class range, and the byte offsets a subtable count, a coverage's glyphs and a rule's \
          lookup records are stated at",
@@ -1304,6 +1406,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 8.0,
         count: 13,
         quantity: "",
+        site: "",
         reason: "the eight bytes of an extension subtable's header, and the byte offsets a script's \
          language systems, a mark array's anchor and a pair's class definition are stated at",
     },
@@ -1312,6 +1415,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 9.0,
         count: 1,
         quantity: "",
+        site: "",
         reason: "the lookup type of a positioning extension",
     },
     Exemption {
@@ -1319,6 +1423,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 10.0,
         count: 7,
         quantity: "",
+        site: "",
         reason: "the byte offsets a chained rule's lookahead count, a pair adjustment's pair sets, a \
          mark attachment's base array and a glyph definition's mark attachment class are stated at",
     },
@@ -1327,6 +1432,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 16.0,
         count: 1,
         quantity: "",
+        site: "",
         reason: "the sixteen bytes of a pair adjustment's header, which its value records follow",
     },
     Exemption {
@@ -1334,6 +1440,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 3.0,
         count: 1,
         quantity: "",
+        site: "",
         reason: "the three features a final form may be drawn by: `fina`, `fin2` and `fin3`",
     },
     Exemption {
@@ -1341,6 +1448,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 4.0,
         count: 10,
         quantity: "",
+        site: "",
         reason: "the four bytes of an OpenType tag, which is how a script, a feature and a lookup's \
          type are named, and the tag set the head's answer reads",
     },
@@ -1349,6 +1457,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 8.0,
         count: 1,
         quantity: "",
+        site: "",
         reason: "the lookup type of a reverse chaining substitution, which runs from the end of the \
          segment",
     },
@@ -1357,6 +1466,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 4.0,
         count: 2,
         quantity: "",
+        site: "MARGIN.min",
         reason: "the two halves of a quarter inset",
     },
     Exemption {
@@ -1364,6 +1474,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 4.0,
         count: 1,
         quantity: "",
+        site: "Object::Integer",
         reason: "a font descriptor's symbolic flag",
     },
     Exemption {
@@ -1371,6 +1482,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 4.0,
         count: 1,
         quantity: "",
+        site: "Option<[f64;",
         reason: "the four corners of a rectangle the page states",
     },
     Exemption {
@@ -1378,6 +1490,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 4.0,
         count: 1,
         quantity: "",
+        site: "codes.len()",
         reason: "the bytes one glyph code takes in a string's own capacity, which is four",
     },
     Exemption {
@@ -1385,6 +1498,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 3.0,
         count: 1,
         quantity: "",
+        site: "",
         reason: "the three colour channels a hex colour is split into",
     },
     Exemption {
@@ -1392,6 +1506,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 16.0,
         count: 1,
         quantity: "",
+        site: "",
         reason: "the base a hex colour's digits are read in",
     },
     Exemption {
@@ -1399,6 +1514,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 255.0,
         count: 1,
         quantity: "",
+        site: "",
         reason: "the top of one colour channel, which a hex byte is divided by",
     },
     Exemption {
@@ -1406,6 +1522,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 1000.0,
         count: 2,
         quantity: "",
+        site: "",
         reason: "PDF glyph space: a font descriptor's metrics are stated in thousandths of an em, \
          and a face that states no em is read in that space's own",
     },
@@ -1414,6 +1531,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 8.0,
         count: 4,
         quantity: "",
+        site: "",
         reason: "the stamp box's inset on each side, in its mark and in the drawn path",
     },
     Exemption {
@@ -1421,6 +1539,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 16.0,
         count: 4,
         quantity: "",
+        site: "",
         reason: "the stamp box's padding on each side, in its mark and in the drawn path",
     },
     Exemption {
@@ -1428,6 +1547,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 3.0,
         count: 6,
         quantity: "",
+        site: "",
         reason: "the third quarter turn, the three RGB channels, the alpha channel's index and the JPEG \
          component defaults and offsets",
     },
@@ -1436,6 +1556,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 8.0,
         count: 1,
         quantity: "",
+        site: "Object::Integer",
         reason: "the bits per component a written image sample states",
     },
     Exemption {
@@ -1443,6 +1564,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 4.0,
         count: 2,
         quantity: "",
+        site: "",
         reason: "the four CMYK components and the four bytes of a JPEG marker's length field",
     },
     Exemption {
@@ -1450,6 +1572,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 8.0,
         count: 1,
         quantity: "",
+        site: "bytes.get(offset",
         reason: "the offset of a JPEG frame header's component count, past the length, precision, height \
          and width fields",
     },
@@ -1458,6 +1581,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 16.0,
         count: 1,
         quantity: "",
+        site: "",
         reason: "the button-flag bit that marks a push button",
     },
     Exemption {
@@ -1465,6 +1589,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 4.0,
         count: 2,
         quantity: "",
+        site: "draw::number",
         reason: "the quarter of a button's box the on-state's mark is inset by",
     },
     Exemption {
@@ -1472,6 +1597,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 4.0,
         count: 1,
         quantity: "",
+        site: "const MIN_FONT_SIZE",
         reason: "the smallest font size pdf-lib's own fitter tries",
     },
     Exemption {
@@ -1479,6 +1605,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 10.0,
         count: 1,
         quantity: "",
+        site: "",
         reason: "a table cell's point size, not a bound the vocabulary names",
     },
     Exemption {
@@ -1486,6 +1613,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 8.0,
         count: 1,
         quantity: "",
+        site: "",
         reason: "the gap under a table row, in points",
     },
     Exemption {
@@ -1493,6 +1621,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 3.0,
         count: 1,
         quantity: "",
+        site: "",
         reason: "a table cell's text indent, in points",
     },
     Exemption {
@@ -1500,6 +1629,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 0.5,
         count: 1,
         quantity: "",
+        site: "",
         reason: "a table rule's thickness, in points",
     },
     // ── the created deck's own geometry ─────────────────────────────────────────────────────────
@@ -1508,6 +1638,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 0.5,
         count: 4,
         quantity: "",
+        site: "",
         reason: "the half-inch a list item and a mid-deck heading each take of the flow, in inches on the \
          created deck: the deck's own layout, not a bound the vocabulary states",
     },
@@ -1516,6 +1647,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 16.0,
         count: 2,
         quantity: "",
+        site: "",
         reason: "a paragraph's and a list's point size, which `pptxgenjs` states; not the reading's \
          shortest page text",
     },
@@ -1524,6 +1656,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 100.0,
         count: 1,
         quantity: "",
+        site: "",
         reason: "the length at which `pptxgenjs` takes a measurement to be EMU already, in inches: \
          pptxgenjs's own threshold, not a bound the vocabulary states",
     },
@@ -1532,6 +1665,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 3.0,
         count: 1,
         quantity: "",
+        site: "",
         reason: "the third capture of the heading-variant pattern, which is the close tag's kind",
     },
     Exemption {
@@ -1539,6 +1673,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 10.0,
         count: 1,
         quantity: "",
+        site: "",
         reason: "the nine levels of a presentation's default text style, counted one past the last",
     },
     Exemption {
@@ -1546,6 +1681,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 3.0,
         count: 2,
         quantity: "",
+        site: "",
         reason: "the presentation relationships' first free id after the master and the slides, and the \
          three fixed parts its vector's size counts above the titles",
     },
@@ -1554,6 +1690,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 4.0,
         count: 1,
         quantity: "",
+        site: "",
         reason: "the presentation relationships' first free id after the master, the slides and the notes \
          master",
     },
@@ -1562,6 +1699,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 4.0,
         count: 2,
         quantity: "",
+        site: "",
         reason: "a crop area's four sides — x, y, width and height",
     },
     Exemption {
@@ -1569,6 +1707,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 3.0,
         count: 3,
         quantity: "",
+        site: "",
         reason: "the quarter turns a page's turn is counted in — one, two or three — and the fourth index \
          of a page box's four corners; not a scale",
     },
@@ -1577,6 +1716,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 3.0,
         count: 1,
         quantity: "",
+        site: "",
         reason: "the three months the algorithm adds to a March-based month to reach the civil month from \
          March on",
     },
@@ -1585,6 +1725,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 4.0,
         count: 1,
         quantity: "",
+        site: "",
         reason: "the leap year every fourth year in the algorithm's day-of-year correction",
     },
     Exemption {
@@ -1592,6 +1733,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 9.0,
         count: 1,
         quantity: "",
+        site: "",
         reason: "the nine months the algorithm subtracts for January and February, which belong to the year \
          before its March-based one",
     },
@@ -1600,6 +1742,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 10.0,
         count: 1,
         quantity: "",
+        site: "",
         reason: "the ten March-based months from March to December, after which the month is January or \
          February",
     },
@@ -1608,6 +1751,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 100.0,
         count: 1,
         quantity: "",
+        site: "",
         reason: "the century correction in the algorithm's day-of-year count, a century not being a leap year",
     },
     Exemption {
@@ -1615,6 +1759,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 4.0,
         count: 2,
         quantity: "",
+        site: "",
         reason: "a page box's four numbers and the four entries a page inherits",
     },
     Exemption {
@@ -1622,6 +1767,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 3.0,
         count: 4,
         quantity: "",
+        site: "",
         reason: "the most octal digits an escape sequence in a literal string states, the bits each one \
          shifts into the byte, the three characters a `#xx` escape in a name states, and the step \
          over them",
@@ -1631,6 +1777,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 4.0,
         count: 5,
         quantity: "",
+        site: "",
         reason: "the four bits one hexadecimal digit stands for, and the shift that places a nibble: once in \
          a hex string, once in a name's `#xx` escape, and twice in ASCIIHexDecode, whose odd final \
          digit is padded with a zero; and the bytes a decoded object stream needs to hold one entry \
@@ -1641,6 +1788,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 10.0,
         count: 3,
         quantity: "",
+        site: "",
         reason: "the value the hexadecimal digits `a` to `f` stand for, ten through fifteen, and the radix \
          the walk accumulates a number in",
     },
@@ -1649,6 +1797,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 8.0,
         count: 2,
         quantity: "",
+        site: "",
         reason: "the compression method a zlib header states, and the bits a zlib header's first byte is \
          shifted by before its check byte is computed",
     },
@@ -1657,6 +1806,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 0.5,
         count: 1,
         quantity: "",
+        site: "",
         reason: "the half JavaScript's `Math.round` adds before flooring, the rounding a negative half-tie \
          needs",
     },
@@ -1665,6 +1815,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 16.0,
         count: 1,
         quantity: "",
+        site: "",
         reason: "the radix of a hexadecimal character reference in XML text",
     },
     Exemption {
@@ -1672,6 +1823,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 8.0,
         count: 1,
         quantity: "",
+        site: "",
         reason: "the eight accents PDFDocEncoding places at `0x18..=0x1F`",
     },
     Exemption {
@@ -1679,6 +1831,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 16.0,
         count: 1,
         quantity: "",
+        site: "",
         reason: "the `/Ff` bit 16 pushbutton flag (`1 << 16`)",
     },
     Exemption {
@@ -1686,6 +1839,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 32.0,
         count: 1,
         quantity: "",
+        site: "",
         reason: "the `/F` bit 5 value 32, the annotation's not-shown flag",
     },
     Exemption {
@@ -1693,6 +1847,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 0.5,
         count: 1,
         quantity: "",
+        site: "",
         reason: "the half-unit added before truncating a normalised PDF channel to a byte",
     },
     Exemption {
@@ -1700,6 +1855,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 3.0,
         count: 12,
         quantity: "",
+        site: "",
         reason: "RGB's three samples per pixel, the PDF colour-space number 3 and its palette entries",
     },
     Exemption {
@@ -1707,6 +1863,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 4.0,
         count: 7,
         quantity: "",
+        site: "",
         reason: "CMYK's four samples per pixel, the PDF colour-space number 4 and a 4-bit sample width",
     },
     Exemption {
@@ -1714,6 +1871,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 8.0,
         count: 12,
         quantity: "",
+        site: "",
         reason: "a byte's bits, the default and declared 8-bit sample width and the byte stride of a row",
     },
     Exemption {
@@ -1721,6 +1879,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 16.0,
         count: 3,
         quantity: "",
+        site: "",
         reason: "a PDF image's 16-bit sample width",
     },
     Exemption {
@@ -1728,6 +1887,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 1000.0,
         count: 1,
         quantity: "",
+        site: "",
         reason: "the most suffixes the input-avoiding name tries, a loop bound rather than a reading limit",
     },
     Exemption {
@@ -1735,6 +1895,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 255.0,
         count: 6,
         quantity: "",
+        site: "",
         reason: "a byte's maximum, the range a channel is clamped to and the alpha blend's divisor",
     },
     Exemption {
@@ -1742,6 +1903,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 0.5,
         count: 1,
         quantity: "",
+        site: "",
         reason: "half an em: the text pass's own threshold for a character that moves back to the \
          left, which the reconstruction restates beside the pass it replays rather than reading \
          from the vocabulary",
@@ -1751,6 +1913,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 9.0,
         count: 3,
         quantity: "",
+        site: "",
         reason: "Word's nine outline and heading levels",
     },
     Exemption {
@@ -1758,6 +1921,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 3.0,
         count: 12,
         quantity: "",
+        site: "",
         reason: "BIFF built-in format code 3, the third section of a three-part format, the civil-date \
          month shift, and the run of three a stated date's year or month name is written at",
     },
@@ -1766,6 +1930,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 4.0,
         count: 4,
         quantity: "",
+        site: "",
         reason: "BIFF built-in format code 4, the condition arm it shares with code 3 and the leap-year divisor",
     },
     Exemption {
@@ -1773,6 +1938,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 6.0,
         count: 2,
         quantity: "",
+        site: "",
         reason: "BIFF built-in format code 6 and the six comparison operators (`CONDITIONS`)",
     },
     Exemption {
@@ -1780,6 +1946,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 8.0,
         count: 1,
         quantity: "",
+        site: "",
         reason: "BIFF built-in format code 8",
     },
     Exemption {
@@ -1787,6 +1954,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 9.0,
         count: 3,
         quantity: "",
+        site: "",
         reason: "BIFF built-in format code 9 and the civil-date month shift",
     },
     Exemption {
@@ -1794,6 +1962,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 10.0,
         count: 4,
         quantity: "",
+        site: "",
         reason: "BIFF built-in format code 10, the decimal base in `checked_mul(10)` and the month phase",
     },
     Exemption {
@@ -1801,6 +1970,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 16.0,
         count: 1,
         quantity: "",
+        site: "",
         reason: "BIFF built-in format code 16 (`d-mmm`)",
     },
     Exemption {
@@ -1808,6 +1978,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 30.0,
         count: 1,
         quantity: "",
+        site: "",
         reason: "the decimal digits before a display is declined (`MAX_SCALED`)",
     },
     Exemption {
@@ -1815,6 +1986,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 100.0,
         count: 5,
         quantity: "",
+        site: "",
         reason: "a percentage's scale factor, the civil-date century divisor and the two-digit year a \
          stated date's `yy` run names",
     },
@@ -1823,6 +1995,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 1000.0,
         count: 2,
         quantity: "",
+        site: "",
         reason: "a number format's thousands scaling",
     },
     Exemption {
@@ -1830,6 +2003,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 4.0,
         count: 2,
         quantity: "",
+        site: "",
         reason: "the buffer `decode_html_entities` encodes a character into, and the four hex digits \
          of an `_xHHHH_` escape",
     },
@@ -1838,6 +2012,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 16.0,
         count: 1,
         quantity: "",
+        site: "",
         reason: "the radix an `_xHHHH_` escape's four digits are read in",
     },
     Exemption {
@@ -1845,6 +2020,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 4.0,
         count: 1,
         quantity: "",
+        site: "Self::Reading",
         reason: "the four producers in `Producer::ALL`",
     },
     Exemption {
@@ -1852,6 +2028,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 4.0,
         count: 1,
         quantity: "",
+        site: "Self::Docx",
         reason: "the four families in `Family::ALL`",
     },
     Exemption {
@@ -1859,6 +2036,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 3.0,
         count: 1,
         quantity: "the channels a colour states",
+        site: "",
         reason: "red, green and blue, the channels a colour is stated in",
     },
     Exemption {
@@ -1866,6 +2044,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 16.0,
         count: 1,
         quantity: "the base a colour's digits are counted in",
+        site: "",
         reason: "hexadecimal, the base a colour is written in",
     },
     Exemption {
@@ -1873,6 +2052,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 3.0,
         count: 3,
         quantity: "",
+        site: "",
         reason: "a regular-expression capture-group index (the third group), not a bound",
     },
     Exemption {
@@ -1880,6 +2060,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 3.0,
         count: 6,
         quantity: "",
+        site: "",
         reason: "a regular-expression capture-group index (the third group), not a bound",
     },
     Exemption {
@@ -1887,6 +2068,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 4.0,
         count: 2,
         quantity: "",
+        site: "",
         reason: "a regular-expression capture-group index (the fourth group), not a bound",
     },
     Exemption {
@@ -1894,6 +2076,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 6.0,
         count: 1,
         quantity: "",
+        site: "",
         reason: "a regular-expression capture-group index (the sixth group), not a bound",
     },
     Exemption {
@@ -1901,6 +2084,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 4.0,
         count: 1,
         quantity: "",
+        site: "",
         reason: "a big-endian word's four bytes, the unit an image format's offsets are counted in",
     },
     Exemption {
@@ -1908,6 +2092,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 8.0,
         count: 2,
         quantity: "",
+        site: "",
         reason: "the eight bytes of two big-endian words, the unit an image format's offsets are counted in",
     },
     Exemption {
@@ -1915,6 +2100,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 256.0,
         count: 2,
         quantity: "",
+        site: "",
         reason: "the CRC-32 lookup table's one entry per byte value",
     },
     Exemption {
@@ -1922,6 +2108,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 3.0,
         count: 3,
         quantity: "",
+        site: "",
         reason: "an image format's own arithmetic: a VP8 key frame's three-byte frame tag and the three \
          bytes of start code the sides follow, and the three four-byte words a RIFF header holds",
     },
@@ -1930,6 +2117,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 3.0,
         count: 1,
         quantity: "",
+        site: "",
         reason: "a regular-expression capture-group index (the third group) in a merge rewrite",
     },
     // ── the template fill's port of `docxtemplater` ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -1938,6 +2126,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 30.0,
         count: 1,
         quantity: "",
+        site: "",
         reason: "`docxtemplater`'s `substr(0, 30)` quotes the first thirty UTF-16 units of the text around a \
          malformed tag",
     },
@@ -1946,6 +2135,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 10.0,
         count: 1,
         quantity: "",
+        site: "",
         reason: "`docxtemplater` lists an unidentified archive's first ten entries in its message",
     },
     Exemption {
@@ -1953,6 +2143,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 4.0,
         count: 3,
         quantity: "",
+        site: "",
         reason: "`docxtemplater` widens the text it quotes around a doubled opening tag by four units, starts \
          a doubled closing tag's context four units back, and widens that context by the same four",
     },
@@ -1961,6 +2152,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 50.0,
         count: 1,
         quantity: "",
+        site: "",
         reason: "`docxtemplater` searches at most fifty neighbouring section tags for the one a closing tag \
          matches",
     },
@@ -1969,6 +2161,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 3.0,
         count: 1,
         quantity: "the copies of a PNG's samples a page holds at its peak",
+        site: "",
         reason: "the image's own samples, the stream's copy of them and the built document's bytes: \
          what `held`'s doc counts",
     },
@@ -1977,6 +2170,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 4.0,
         count: 2,
         quantity: "",
+        site: "",
         reason: "the four bytes of an RGBA pixel, in a page's own raster and in each picture it embeds",
     },
     Exemption {
@@ -1984,6 +2178,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 16_384.0,
         count: 1,
         quantity: "",
+        site: "",
         reason: "Excel's last column (XFD), the grid every address the engine reads is held inside",
     },
     Exemption {
@@ -1991,6 +2186,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 1_048_576.0,
         count: 1,
         quantity: "",
+        site: "",
         reason: "Excel's last row, the grid every address the engine reads is held inside",
     },
     Exemption {
@@ -1998,6 +2194,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 10.0,
         count: 1,
         quantity: "",
+        site: "",
         reason: "the smallest percentage a `pageSetup` scale may state: the format's own range, not a \
          bound this engine enforces",
     },
@@ -2007,6 +2204,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 4.0,
         count: 1,
         quantity: "the members a font entry states",
+        site: "",
         reason: "a `w:font` states four members — regular, bold, italic and bold-italic — which is the \
          format's own shape, not a bound this engine enforces",
     },
@@ -2015,15 +2213,24 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 4.0,
         count: 1,
         quantity: "the members a font entry states",
+        site: "const MEMBERS",
         reason: "a `p:embeddedFont` states four members — regular, bold, italic and bold-italic — which \
          is the format's own shape, not a bound this engine enforces",
     },
     Exemption {
         file: "src/render/pptx.rs",
         value: 4.0,
-        count: 2,
-        quantity: "the sector of the colour wheel a hue passes into blue, and the offset the blue \
-                    sector is counted from",
+        count: 1,
+        quantity: "the sector of the colour wheel a hue passes into blue",
+        site: "sector <",
+        reason: "the format's own colour model, not a bound this engine enforces",
+    },
+    Exemption {
+        file: "src/render/pptx.rs",
+        value: 4.0,
+        count: 1,
+        quantity: "the offset the blue sector is counted from",
+        site: "(red - green) / span",
         reason: "the format's own colour model, not a bound this engine enforces",
     },
     Exemption {
@@ -2031,6 +2238,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 6.0,
         count: 1,
         quantity: "the sectors a full turn of the colour wheel is divided into",
+        site: "",
         reason: "a colour modifier states a luminance, so the hue is read as the sector it stands \
                  in: the format's own colour model, not a bound this engine enforces",
     },
@@ -2039,6 +2247,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 3.0,
         count: 1,
         quantity: "the sector of the colour wheel a hue passes as it turns from green into blue",
+        site: "",
         reason: "the same colour model, not a bound this engine enforces",
     },
     Exemption {
@@ -2046,16 +2255,26 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 4.0,
         count: 1,
         quantity: "the high nibble a GUID's second hexadecimal digit is shifted by",
+        site: "",
         reason: "a GUID's byte is two hexadecimal digits, the high one shifted by four: the key an \
          obfuscated font is stored under, not a bound this engine enforces",
     },
     Exemption {
         file: "src/render/package.rs",
         value: 16.0,
-        count: 5,
-        quantity: "the bytes of a package's font-key GUID, and the base its digits are read in",
-        reason: "a GUID is sixteen bytes and hexadecimal is its base: the key an obfuscated font is \
-         stored under, not a bound this engine enforces",
+        count: 4,
+        quantity: "the bytes of a package's font-key GUID",
+        site: "[u8;",
+        reason: "a GUID is sixteen bytes: the key an obfuscated font is stored under, not a bound this \
+         engine enforces",
+    },
+    Exemption {
+        file: "src/render/package.rs",
+        value: 16.0,
+        count: 1,
+        quantity: "the base a GUID's hexadecimal digits are read in",
+        site: "to_digit",
+        reason: "hexadecimal is the base the key's digits are read in, not a bound this engine enforces",
     },
     // ── the names a PDF's own dictionaries state ─────────────────────────────────────────────────
     Exemption {
@@ -2063,6 +2282,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 4.0,
         count: 1,
         quantity: "",
+        site: "",
         reason: "the exponent below which the General format prints a value positionally, which is \
          the display's own rule and not a bound this engine enforces",
     },
@@ -2071,6 +2291,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 8192.0,
         count: 1,
         quantity: "",
+        site: "",
         reason: "the bytes one pass of a stream's inflation reads at a time, a buffer size and not a \
          bound this engine enforces",
     },
@@ -2079,6 +2300,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 3.0,
         count: 2,
         quantity: "the bytes of a PDF name's `#`-escape",
+        site: "",
         reason: "a name's escaped byte is written `#` and two hexadecimal digits, which is the \
          format's own spelling and not a bound this engine enforces",
     },
@@ -2087,6 +2309,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 16.0,
         count: 1,
         quantity: "the base an escaped name's digits are read in",
+        site: "",
         reason: "hexadecimal is the base a `#`-escape states, not a bound this engine enforces",
     },
     // ── the formula engine's own calendar, codes and argument positions ─────────────────────────
@@ -2095,6 +2318,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 30.0,
         count: 1,
         quantity: "the bits splitmix64's first mixer shifts by",
+        site: "",
         reason: "a generator's own mixing constant, not a bound this engine enforces",
     },
     Exemption {
@@ -2102,6 +2326,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 8.0,
         count: 6,
         quantity: "the radix of an octal numeral",
+        site: "",
         reason: "`OCT2*` and `*2OCT` read and write base 8, which is the function's own semantics, \
                  not a bound this engine enforces",
     },
@@ -2110,6 +2335,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 8.0,
         count: 1,
         quantity: "the code `ERROR.TYPE` answers `#GETTING_DATA` with",
+        site: "",
         reason: "Excel's own error code, not a bound this engine enforces",
     },
     Exemption {
@@ -2117,6 +2343,7 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 8.0,
         count: 1,
         quantity: "the index `AGGREGATE` reads as `STDEV.P`",
+        site: "",
         reason: "a function's own argument value, not a bound this engine enforces",
     },
     Exemption {
@@ -2124,26 +2351,486 @@ const EXEMPTIONS: &[Exemption] = &[
         value: 8.0,
         count: 1,
         quantity: "the month August, which has thirty-one days",
+        site: "",
         reason: "a month's number and its length, not a bound this engine enforces",
+    },
+    // ── shape-rendering format and arithmetic constants ─────────────────────────────────────────
+    Exemption {
+        file: "src/render/docx.rs",
+        value: 3.0,
+        count: 1,
+        quantity: "the digits of a VML shorthand hexadecimal colour",
+        site: "",
+        reason: "VML's three-digit colour spelling, format knowledge rather than a bound",
+    },
+    Exemption {
+        file: "src/render/docx.rs",
+        value: 0.5,
+        count: 1,
+        quantity: "the note rule width",
+        site: "",
+        reason: "a layout rule's half-point width, not a bound",
+    },
+    Exemption {
+        file: "src/render/draw.rs",
+        value: 0.5,
+        count: 1,
+        quantity: "the radial gradient's half side",
+        site: "width.max(height)",
+        reason: "gradient sampling arithmetic, not a bound",
+    },
+    Exemption {
+        file: "src/render/draw.rs",
+        value: 0.5,
+        count: 1,
+        quantity: "a reflection strip's midpoint",
+        site: "strip as f64",
+        reason: "reflection sampling arithmetic, not a bound",
+    },
+    Exemption {
+        file: "src/render/draw.rs",
+        value: 3.0,
+        count: 1,
+        quantity: "the PDF stitching function's type code",
+        site: "PDF_STITCHING_FUNCTION",
+        reason: "a PDF format type code, not a bound",
+    },
+    Exemption {
+        file: "src/render/draw.rs",
+        value: 3.0,
+        count: 1,
+        quantity: "the PDF radial shading's type code",
+        site: "PDF_RADIAL_SHADING",
+        reason: "a PDF format type code, not a bound",
+    },
+    Exemption {
+        file: "src/render/draw.rs",
+        value: 3.0,
+        count: 1,
+        quantity: "the cubic Bézier control coefficient",
+        site: "const BEZIER",
+        reason: "curve geometry arithmetic, not a bound",
+    },
+    Exemption {
+        file: "src/render/draw.rs",
+        value: 3.0,
+        count: 1,
+        quantity: "the divisor of a line width into thirds",
+        site: "const THIRDS",
+        reason: "compound-line geometry arithmetic, not a bound",
+    },
+    Exemption {
+        file: "src/render/draw.rs",
+        value: 3.0,
+        count: 1,
+        quantity: "the medium arrowhead's length multiplier",
+        site: "ArrowSize::Medium",
+        reason: "arrowhead geometry arithmetic, not a bound",
+    },
+    Exemption {
+        file: "src/render/draw.rs",
+        value: 4.0,
+        count: 1,
+        quantity: "a picture crop's four edges",
+        site: "crop.unwrap_or",
+        reason: "crop arithmetic, not a bound",
+    },
+    Exemption {
+        file: "src/render/draw.rs",
+        value: 4.0,
+        count: 1,
+        quantity: "a full turn's four quarters",
+        site: "for quarter in",
+        reason: "circular arrow geometry arithmetic, not a bound",
+    },
+    Exemption {
+        file: "src/render/draw.rs",
+        value: 6.0,
+        count: 1,
+        quantity: "the divisor of a line width into sixths",
+        site: "",
+        reason: "compound-line width shares, format geometry rather than a bound",
+    },
+    Exemption {
+        file: "src/render/colour.rs",
+        value: 3.0,
+        count: 1,
+        quantity: "the HSL sector boundary at three",
+        site: "",
+        reason: "colour-space arithmetic, format knowledge rather than a bound",
+    },
+    Exemption {
+        file: "src/render/colour.rs",
+        value: 4.0,
+        count: 1,
+        quantity: "the HSL sector boundary at four",
+        site: "sector <",
+        reason: "colour-space arithmetic, format knowledge rather than a bound",
+    },
+    Exemption {
+        file: "src/render/colour.rs",
+        value: 4.0,
+        count: 1,
+        quantity: "the red–green hue offset",
+        site: "(red - green) / span",
+        reason: "colour-space arithmetic, format knowledge rather than a bound",
+    },
+    Exemption {
+        file: "src/render/colour.rs",
+        value: 6.0,
+        count: 1,
+        quantity: "the hue circle's sector count",
+        site: "",
+        reason: "hue arithmetic, format knowledge rather than a bound",
+    },
+    Exemption {
+        file: "src/render/colour.rs",
+        value: 100.0,
+        count: 1,
+        quantity: "the percent denominator",
+        site: "",
+        reason: "DrawingML percentages are stated in hundredths, format knowledge rather than a bound",
+    },
+    Exemption {
+        file: "src/render/shape/definitions.rs",
+        value: 3.0,
+        count: 1,
+        quantity: "the minimum arity of a variable-arity operator",
+        site: "args.len()",
+        reason: "formula arity, not a bound",
+    },
+    Exemption {
+        file: "src/render/shape/definitions.rs",
+        value: 3.0,
+        count: 1,
+        quantity: "the fixed arity of the operators taking three operands",
+        site: "Operator::Mod",
+        reason: "formula arity, not a bound",
+    },
+    Exemption {
+        file: "src/render/shape/definitions.rs",
+        value: 3.0,
+        count: 1,
+        quantity: "the `wd3` guide divisor",
+        site: "wd3",
+        reason: "the standard's guide-name divisor, not a bound",
+    },
+    Exemption {
+        file: "src/render/shape/definitions.rs",
+        value: 3.0,
+        count: 1,
+        quantity: "the `hd3` guide divisor",
+        site: "hd3",
+        reason: "the standard's guide-name divisor, not a bound",
+    },
+    Exemption {
+        file: "src/render/shape/definitions.rs",
+        value: 4.0,
+        count: 1,
+        quantity: "the `wd4` guide divisor",
+        site: "wd4",
+        reason: "the standard's guide-name divisor, not a bound",
+    },
+    Exemption {
+        file: "src/render/shape/definitions.rs",
+        value: 4.0,
+        count: 1,
+        quantity: "the `hd4` guide divisor",
+        site: "hd4",
+        reason: "the standard's guide-name divisor, not a bound",
+    },
+    Exemption {
+        file: "src/render/shape/definitions.rs",
+        value: 4.0,
+        count: 1,
+        quantity: "the `ssd4` guide divisor",
+        site: "ssd4",
+        reason: "the standard's guide-name divisor, not a bound",
+    },
+    Exemption {
+        file: "src/render/shape/definitions.rs",
+        value: 6.0,
+        count: 1,
+        quantity: "the `wd6` guide divisor",
+        site: "wd6",
+        reason: "the standard's guide-name divisor, not a bound",
+    },
+    Exemption {
+        file: "src/render/shape/definitions.rs",
+        value: 6.0,
+        count: 1,
+        quantity: "the `hd6` guide divisor",
+        site: "hd6",
+        reason: "the standard's guide-name divisor, not a bound",
+    },
+    Exemption {
+        file: "src/render/shape/definitions.rs",
+        value: 6.0,
+        count: 1,
+        quantity: "the `ssd6` guide divisor",
+        site: "ssd6",
+        reason: "the standard's guide-name divisor, not a bound",
+    },
+    Exemption {
+        file: "src/render/shape/definitions.rs",
+        value: 8.0,
+        count: 1,
+        quantity: "the `wd8` guide divisor",
+        site: "wd8",
+        reason: "the standard's guide-name divisor, not a bound",
+    },
+    Exemption {
+        file: "src/render/shape/definitions.rs",
+        value: 8.0,
+        count: 1,
+        quantity: "the `hd8` guide divisor",
+        site: "hd8",
+        reason: "the standard's guide-name divisor, not a bound",
+    },
+    Exemption {
+        file: "src/render/shape/definitions.rs",
+        value: 8.0,
+        count: 1,
+        quantity: "the `ssd8` guide divisor",
+        site: "ssd8",
+        reason: "the standard's guide-name divisor, not a bound",
+    },
+    Exemption {
+        file: "src/render/shape/definitions.rs",
+        value: 10.0,
+        count: 1,
+        quantity: "the `wd10` guide divisor",
+        site: "wd10",
+        reason: "the standard's guide-name divisor, not a bound",
+    },
+    Exemption {
+        file: "src/render/shape/definitions.rs",
+        value: 10.0,
+        count: 1,
+        quantity: "the `hd10` guide divisor",
+        site: "hd10",
+        reason: "the standard's guide-name divisor, not a bound",
+    },
+    Exemption {
+        file: "src/render/shape/definitions.rs",
+        value: 16.0,
+        count: 1,
+        quantity: "the `ssd16` guide divisor",
+        site: "",
+        reason: "the standard's guide-name divisor, not a bound",
+    },
+    Exemption {
+        file: "src/render/shape/definitions.rs",
+        value: 32.0,
+        count: 1,
+        quantity: "the `wd32` guide divisor",
+        site: "wd32",
+        reason: "the standard's guide-name divisor, not a bound",
+    },
+    Exemption {
+        file: "src/render/shape/definitions.rs",
+        value: 32.0,
+        count: 1,
+        quantity: "the `hd32` guide divisor",
+        site: "hd32",
+        reason: "the standard's guide-name divisor, not a bound",
+    },
+    Exemption {
+        file: "src/render/shape/definitions.rs",
+        value: 32.0,
+        count: 1,
+        quantity: "the `ssd32` guide divisor",
+        site: "ssd32",
+        reason: "the standard's guide-name divisor, not a bound",
+    },
+    Exemption {
+        file: "src/render/shape/geometry.rs",
+        value: 0.5,
+        count: 1,
+        quantity: "the round-rectangle corner half",
+        site: "min(shortest",
+        reason: "corner geometry arithmetic, not a bound",
+    },
+    Exemption {
+        file: "src/render/shape/geometry.rs",
+        value: 0.5,
+        count: 1,
+        quantity: "the maximum arc-size fraction",
+        site: "clamp",
+        reason: "arc geometry arithmetic, not a bound",
+    },
+    Exemption {
+        file: "src/render/shape/geometry.rs",
+        value: 3.0,
+        count: 1,
+        quantity: "the quadratic Bézier's two-thirds control factor",
+        site: "",
+        reason: "curve geometry arithmetic, not a bound",
+    },
+    Exemption {
+        file: "src/render/shape/geometry.rs",
+        value: 4.0,
+        count: 1,
+        quantity: "the quarter-turn divisor of an arc step",
+        site: "FOUR_THIRDS",
+        reason: "arc geometry arithmetic, not a bound",
+    },
+    Exemption {
+        file: "src/render/shape/geometry.rs",
+        value: 4.0,
+        count: 1,
+        quantity: "the ellipse's four quadrants",
+        site: "for _ in",
+        reason: "ellipse geometry arithmetic, not a bound",
+    },
+    Exemption {
+        file: "src/render/shape/geometry.rs",
+        value: 4.0,
+        count: 1,
+        quantity: "the coordinates of one VML path point",
+        site: "cx, cy",
+        reason: "the VML path grammar's coordinate count, format knowledge rather than a bound",
+    },
+    Exemption {
+        file: "src/render/shape/geometry.rs",
+        value: 6.0,
+        count: 2,
+        quantity: "the VML cubic's six coordinates per segment",
+        site: "",
+        reason: "the VML path grammar's coordinate count, format knowledge rather than a bound",
+    },
+    Exemption {
+        file: "src/render/shape/geometry.rs",
+        value: 90.0,
+        count: 1,
+        quantity: "the VML arc's default end angle",
+        site: "None =>",
+        reason: "the VML arc grammar's angle convention, format knowledge rather than a bound",
+    },
+    Exemption {
+        file: "src/render/shape/geometry.rs",
+        value: 90.0,
+        count: 1,
+        quantity: "the quarter-turn origin of a VML arc",
+        site: "theta",
+        reason: "the VML arc grammar's angle convention, format knowledge rather than a bound",
+    },
+    Exemption {
+        file: "src/render/page.rs",
+        value: 4.0,
+        count: 1,
+        quantity: "the crop tuple length",
+        site: "type Crop",
+        reason: "an array size, not a bound",
+    },
+    Exemption {
+        file: "src/render/page.rs",
+        value: 4.0,
+        count: 1,
+        quantity: "the 2x2 matrix length",
+        site: "type Matrix",
+        reason: "an array size, not a bound",
+    },
+    Exemption {
+        file: "src/render/page.rs",
+        value: 8.0,
+        count: 1,
+        quantity: "DrawingML's default miter limit",
+        site: "",
+        reason: "the format's default line join limit, not a bound",
+    },
+    Exemption {
+        file: "src/render/shape/paint.rs",
+        value: 0.5,
+        count: 1,
+        quantity: "the reflection's default start alpha",
+        site: "REFLECTION_START",
+        reason: "DrawingML effect default, format knowledge rather than a bound",
+    },
+    Exemption {
+        file: "src/render/shape/paint.rs",
+        value: 0.5,
+        count: 2,
+        quantity: "the gradient path's default centre",
+        site: "map_or",
+        reason: "DrawingML gradient defaults, format knowledge rather than a bound",
+    },
+    Exemption {
+        file: "src/render/shape/paint.rs",
+        value: 0.5,
+        count: 4,
+        quantity: "the gradient fillToRect side defaults",
+        site: "value(",
+        reason: "DrawingML gradient defaults, format knowledge rather than a bound",
+    },
+    Exemption {
+        file: "src/render/shape/paint.rs",
+        value: 0.5,
+        count: 1,
+        quantity: "the lightening fill shade's strength",
+        site: "FillShade::Lighten",
+        reason: "DrawingML shade defaults, format knowledge rather than a bound",
+    },
+    Exemption {
+        file: "src/render/shape/paint.rs",
+        value: 0.5,
+        count: 1,
+        quantity: "the darkening fill shade's strength",
+        site: "FillShade::Darken",
+        reason: "DrawingML shade defaults, format knowledge rather than a bound",
+    },
+    Exemption {
+        file: "src/render/shape/paint.rs",
+        value: 3.0,
+        count: 1,
+        quantity: "the DrawingML dash patterns' gap length",
+        site: "",
+        reason: "the format's dash patterns, not a bound",
+    },
+    Exemption {
+        file: "src/render/shape/paint.rs",
+        value: 4.0,
+        count: 1,
+        quantity: "the standard dash length",
+        site: "",
+        reason: "the format's dash patterns, not a bound",
+    },
+    Exemption {
+        file: "src/render/shape/paint.rs",
+        value: 8.0,
+        count: 1,
+        quantity: "DrawingML's default miter limit",
+        site: "DEFAULT_MITER",
+        reason: "the format's default line join limit, not a bound",
+    },
+    Exemption {
+        file: "src/render/shape/paint.rs",
+        value: 8.0,
+        count: 1,
+        quantity: "the long dash length",
+        site: "const LONG",
+        reason: "the format's dash patterns, not a bound",
     },
 ];
 
-/// The exemptions one file gets: each value its reviewed entries cover, with the occurrences of it
-/// they account for.
-fn exemptions_for(path: &Path) -> Vec<(f64, usize)> {
+/// The exemptions one file gets: each entry whose file the path names.
+fn exemptions_for(path: &Path) -> Vec<&'static Exemption> {
     let text = path.to_string_lossy().replace('\\', "/");
     EXEMPTIONS
         .iter()
         .filter(|exemption| text.ends_with(exemption.file))
-        .map(|exemption| (exemption.value, exemption.count))
         .collect()
 }
 
-/// The occurrences the reviewed entries account for, one per file and value: entries for one file and
-/// value are summed, as [`scan`] sums them.
+/// The occurrences the entries without a site account for, one per file and value: entries for one
+/// file and value are summed, as [`scan`] sums them. An entry with a site is checked against that
+/// site instead.
 fn reviewed() -> BTreeMap<(&'static str, u64), usize> {
     let mut counts = BTreeMap::new();
-    for exemption in EXEMPTIONS {
+    for exemption in EXEMPTIONS
+        .iter()
+        .filter(|exemption| exemption.site.is_empty())
+    {
         *counts
             .entry((exemption.file, exemption.value.to_bits()))
             .or_default() += exemption.count;
@@ -2157,16 +2844,20 @@ struct Literal {
     value: String,
 }
 
-/// `source` split into the code it runs and the literals it holds.
+/// `source` split into the code it runs, a comment-free view that keeps literal text, and the
+/// literals it holds.
 ///
 /// Comments are removed, and every string, byte-string, raw-string and char literal is blanked out
 /// of the code with its newlines kept, so line numbers still line up. A mention of a bound in prose
 /// or in any literal therefore cannot satisfy a check that the code reads it, while a mark inside a
-/// literal is found from the returned values. Char literals are lexed because `'"'` would otherwise
-/// open a string and invert the lexer; raw strings because `//` inside one is not a comment.
-fn lex(source: &str) -> (String, Vec<Literal>) {
+/// literal is found from the returned values. The comment-free view keeps literal contents so an
+/// exemption's site may name a guide, but a prose mention still names nothing. Char literals are
+/// lexed because `'"'` would otherwise open a string and invert the lexer; raw strings because `//`
+/// inside one is not a comment.
+fn lex(source: &str) -> (String, String, Vec<Literal>) {
     let bytes = source.as_bytes();
     let mut code = String::with_capacity(source.len());
+    let mut shown = String::with_capacity(source.len());
     let mut literals = Vec::new();
     let mut line = 1;
     let mut index = 0;
@@ -2185,6 +2876,7 @@ fn lex(source: &str) -> (String, Vec<Literal>) {
                 } else {
                     let c = char_at(source, index);
                     mask(&mut code, &mut line, c);
+                    shown.push(if c == '\n' { '\n' } else { ' ' });
                     index += c.len_utf8();
                 }
             }
@@ -2202,6 +2894,7 @@ fn lex(source: &str) -> (String, Vec<Literal>) {
                 value: source[content_start..content_end].to_string(),
             });
             mask_span(&mut code, &mut line, source, index, end);
+            shown.push_str(&source[index..end]);
             index = end;
             continue;
         }
@@ -2231,6 +2924,7 @@ fn lex(source: &str) -> (String, Vec<Literal>) {
                 value: unescape(&value),
             });
             mask_span(&mut code, &mut line, source, index, end);
+            shown.push_str(&source[index..end]);
             index = end;
             continue;
         }
@@ -2239,17 +2933,19 @@ fn lex(source: &str) -> (String, Vec<Literal>) {
         {
             literals.push(Literal { line, value });
             mask_span(&mut code, &mut line, source, index, end);
+            shown.push_str(&source[index..end]);
             index = end;
             continue;
         }
         let c = char_at(source, index);
         code.push(c);
+        shown.push(c);
         if c == '\n' {
             line += 1;
         }
         index += c.len_utf8();
     }
-    (code, literals)
+    (code, shown, literals)
 }
 
 fn char_at(source: &str, index: usize) -> char {
@@ -2424,36 +3120,27 @@ fn test_module_start(text: &str) -> usize {
     text.len()
 }
 
-/// The restatements in one source text, as `line: what` findings. `exemptions` names the values the
-/// reviewed list covers in this file, each with how many occurrences it accounts for; a further
-/// occurrence of an exempted value is a restatement, as is any literal that repeats a bound.
-fn scan(text: &str, limits: &[f64], exemptions: &[(f64, usize)], marks: &[String]) -> Vec<String> {
+static NUMBER: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\b\d[\d_]*(?:\.\d+)?(?:[eE][+-]?\d+)?\b").expect("the number pattern")
+});
+
+/// The restatements in one source text, as `line: what` findings. `exemptions` names the reviewed
+/// entries that apply in this file; each entry accounts for its own count, and one with a site only
+/// for occurrences on lines naming that site. A further occurrence is a restatement, as is any
+/// literal that repeats a bound.
+fn scan(text: &str, limits: &[f64], exemptions: &[&Exemption], marks: &[String]) -> Vec<String> {
     // Test code exercises the data rather than shipping a second copy of it; it is also where a
     // mark is spelled to assert the formatter, so the scan stops at the test module.
-    let (code, literals) = lex(&text[..test_module_start(text)]);
+    let clipped = &text[..test_module_start(text)];
+    let (code, shown, literals) = lex(clipped);
     let mut found = Vec::new();
     for literal in &literals {
         if marks.contains(&literal.value) {
             found.push(format!("{}: mark {:?}", literal.line, literal.value));
         }
     }
-    static NUMBER: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"\b\d[\d_]*(?:\.\d+)?(?:[eE][+-]?\d+)?\b").expect("the number pattern")
-    });
-    // How many times each bound's value has been stated so far, by its bits: two spellings of one
-    // value are one exemption, and the count is what keeps the exemption from covering a use the
-    // reviewed reason does not name.
-    let mut stated: BTreeMap<u64, usize> = BTreeMap::new();
-    // The reviewed occurrences of each value, summed so there is one exemption per value however
-    // many entries state it.
-    let exempted: BTreeMap<u64, usize> =
-        exemptions
-            .iter()
-            .fold(BTreeMap::new(), |mut sums, &(value, count)| {
-                *sums.entry(value.to_bits()).or_default() += count;
-                sums
-            });
-    for (index, line) in code.lines().enumerate() {
+    let mut remaining: Vec<usize> = exemptions.iter().map(|entry| entry.count).collect();
+    for (index, (line, shown_line)) in code.lines().zip(shown.lines()).enumerate() {
         for literal in NUMBER.find_iter(line) {
             let Ok(value) = literal.as_str().replace('_', "").parse::<f64>() else {
                 continue;
@@ -2461,14 +3148,41 @@ fn scan(text: &str, limits: &[f64], exemptions: &[(f64, usize)], marks: &[String
             if !limits.contains(&value) {
                 continue;
             }
-            let count = stated.entry(value.to_bits()).or_default();
-            *count += 1;
-            if *count > exempted.get(&value.to_bits()).copied().unwrap_or(0) {
+            let mut matched = None;
+            for (at, entry) in exemptions.iter().enumerate() {
+                if remaining[at] == 0 || entry.value.to_bits() != value.to_bits() {
+                    continue;
+                }
+                if entry.site.is_empty() {
+                    if matched.is_none() {
+                        matched = Some(at);
+                    }
+                } else if shown_line.contains(entry.site) {
+                    matched = Some(at);
+                    break;
+                }
+            }
+            if let Some(at) = matched {
+                remaining[at] -= 1;
+            } else {
                 found.push(format!("{}: limit {value}", index + 1));
             }
         }
     }
     found
+}
+
+/// How many occurrences of `value` the code of `text` states on lines containing `site`.
+fn stated_in(text: &str, value: f64, site: &str) -> usize {
+    let clipped = &text[..test_module_start(text)];
+    let (code, shown, _) = lex(clipped);
+    code.lines()
+        .zip(shown.lines())
+        .filter(|(_, shown)| shown.contains(site))
+        .flat_map(|(line, _)| NUMBER.find_iter(line))
+        .filter_map(|literal| literal.as_str().replace('_', "").parse::<f64>().ok())
+        .filter(|stated| stated.to_bits() == value.to_bits())
+        .count()
 }
 
 #[test]
@@ -2638,11 +3352,11 @@ fn the_mark_check_leaves_format_knowledge_alone() {
 
 #[test]
 fn the_number_check_leaves_specification_constants_alone() {
-    // The exemption is scoped to the file that states the literal: the same number in a file with
-    // no entry is a restatement. A rename or a reformat inside the file changes nothing.
+    // The exemption is scoped to the file and, where one is named, the site stating the literal: the
+    // same number in a file with no entry, or beside another site, is a restatement.
     for exemption in EXEMPTIONS {
-        let (file, value) = (exemption.file, exemption.value);
-        let source = format!("fn specification() -> f64 {{ {value} }}\n");
+        let (file, value, site) = (exemption.file, exemption.value, exemption.site);
+        let source = format!("fn specification() -> f64 {{ {value} }} {site}\n");
         let exempt = scan(
             &source,
             &all_bounds(),
@@ -2668,7 +3382,7 @@ fn the_exemption_covers_exactly_the_reviewed_occurrences() {
     // A file's exemption is as wide as its entries say: the reviewed number of occurrences passes and
     // one more is a restatement, so a bound restated beside a specification constant fails the scan
     // rather than disappearing into the entry that already exempts the value. Entries for one file and
-    // value are summed, as the scan sums them.
+    // value are summed, as the scan sums them; an entry with a site covers only its own line.
     for ((file, value), count) in reviewed() {
         let value = f64::from_bits(value);
         let source = |occurrences: usize| {
@@ -2684,6 +3398,32 @@ fn the_exemption_covers_exactly_the_reviewed_occurrences() {
             scan(&source(count + 1), &all_bounds(), &exemptions, &[]).len(),
             1,
             "`{file}` must flag occurrence {} of {value}",
+            count + 1
+        );
+    }
+    for exemption in EXEMPTIONS
+        .iter()
+        .filter(|exemption| !exemption.site.is_empty())
+    {
+        let (file, value, count, site) = (
+            exemption.file,
+            exemption.value,
+            exemption.count,
+            exemption.site,
+        );
+        let source = |occurrences: usize| {
+            let uses = vec![value.to_string(); occurrences].join(" + ");
+            format!("fn specification() -> f64 {{ {uses} }} {site}\n")
+        };
+        let exemptions = exemptions_for(Path::new(file));
+        assert!(
+            scan(&source(count), &all_bounds(), &exemptions, &[]).is_empty(),
+            "`{file}` must exempt {count} occurrence(s) of {value} beside `{site}`"
+        );
+        assert_eq!(
+            scan(&source(count + 1), &all_bounds(), &exemptions, &[]).len(),
+            1,
+            "`{file}` must flag occurrence {} of {value} beside `{site}`",
             count + 1
         );
     }
@@ -2744,12 +3484,53 @@ fn every_specification_constant_still_collides_with_a_vocabulary_bound() {
 }
 
 #[test]
+fn every_value_stated_for_several_purposes_names_each_site() {
+    let mut groups: BTreeMap<(&'static str, u64), Vec<&'static Exemption>> = BTreeMap::new();
+    for exemption in EXEMPTIONS {
+        groups
+            .entry((exemption.file, exemption.value.to_bits()))
+            .or_default()
+            .push(exemption);
+    }
+    for ((file, value), entries) in groups {
+        let value = f64::from_bits(value);
+        if let [entry] = entries.as_slice() {
+            assert!(
+                entry.site.is_empty(),
+                "`{file}` must not name a site for its only {value} entry: {}",
+                entry.quantity
+            );
+            continue;
+        }
+        let mut sites = BTreeSet::new();
+        for entry in entries {
+            assert!(
+                !entry.site.is_empty(),
+                "`{file}` must name a site for its {value} entry: {}",
+                entry.quantity
+            );
+            assert!(
+                sites.insert(entry.site),
+                "`{file}` must name a distinct site for its {value} entry `{}`",
+                entry.site
+            );
+        }
+    }
+}
+
+#[test]
 fn every_specification_constant_accounts_for_every_occurrence() {
     // The count is the scope: an occurrence the entries do not account for is a restatement until it
     // is reviewed, so a count that no longer matches the file is a finding in either direction. This is
     // what keeps the list from masking a bound restated anywhere in a file it already exempts.
     let mut findings = Vec::new();
-    for ((file, value), count) in reviewed() {
+    let mut totals: BTreeMap<(&'static str, u64), usize> = BTreeMap::new();
+    for exemption in EXEMPTIONS {
+        *totals
+            .entry((exemption.file, exemption.value.to_bits()))
+            .or_default() += exemption.count;
+    }
+    for ((file, value), count) in totals {
         let value = f64::from_bits(value);
         let text = std::fs::read_to_string(root().join(file))
             .unwrap_or_else(|e| panic!("cannot read `{file}`: {e}"));
@@ -2757,6 +3538,25 @@ fn every_specification_constant_accounts_for_every_occurrence() {
         if stated != count {
             findings.push(format!(
                 "`{file}` states {value} {stated} time(s); its entries say {count}"
+            ));
+        }
+    }
+    for exemption in EXEMPTIONS
+        .iter()
+        .filter(|exemption| !exemption.site.is_empty())
+    {
+        let (file, value, count, site) = (
+            exemption.file,
+            exemption.value,
+            exemption.count,
+            exemption.site,
+        );
+        let text = std::fs::read_to_string(root().join(file))
+            .unwrap_or_else(|e| panic!("cannot read `{file}`: {e}"));
+        let stated = stated_in(&text, value, site);
+        if stated != count {
+            findings.push(format!(
+                "`{file}` states {value} {stated} time(s) beside `{site}`; its entry says {count}"
             ));
         }
     }
@@ -3017,7 +3817,7 @@ fn a_namespace_constant_in_the_writing_half_is_read_from_the_vocabulary() {
     let mut literals = 0_usize;
     for path in common::rust_files(&root().join("src").join("writing")) {
         let text = std::fs::read_to_string(&path).expect("a source");
-        let (_, found) = lex(&text[..test_module_start(&text)]);
+        let (_, _, found) = lex(&text[..test_module_start(&text)]);
         literals += found.len();
         for literal in &found {
             for uri in &stated {

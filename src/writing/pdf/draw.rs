@@ -694,7 +694,7 @@ fn metric_space(value: i16, units_per_em: u16) -> i64 {
 }
 
 /// A page's `/ExtGState`: the fill alpha, and the stroke alpha when one is stated.
-pub(super) fn graphics_state(document: &mut Document, fill: f64, stroke: Option<f64>) -> ObjectId {
+pub(crate) fn graphics_state(document: &mut Document, fill: f64, stroke: Option<f64>) -> ObjectId {
     // A dictionary built here states its entries in this order and replaces nothing, so it is written
     // in one expression rather than through `graph::set`.
     let mut entries = vec![

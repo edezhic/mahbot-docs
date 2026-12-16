@@ -18,12 +18,13 @@
 //! `a:schemeClr` names — which colour a logical slot like `tx1` means is the presentation arm's
 //! question, decided by the master's colour map, so [`Palette`] reads the scheme and nothing else.
 
-use std::collections::BTreeMap;
-
+#[cfg(test)]
 use super::package::Package;
-use super::page::{self, Colour};
+use super::page::Colour;
 use crate::font::set::Named;
 use crate::font::unicode::{self, Slot};
+use crate::render::colour;
+use crate::render::xml::Node;
 
 /// The faces a document's theme states, for its major and minor font sets.
 #[derive(Default, Clone)]
@@ -51,11 +52,17 @@ impl Theme {
     /// The two font sets stand inside the theme's font scheme, `a:themeElements/a:fontScheme`, which
     /// is where the format puts them: a lookup of the root's own children would find neither and a
     /// document's theme reference would resolve to nothing.
+    #[cfg(test)]
     pub(crate) fn read(package: &Package<'_>, part: &str) -> Self {
+        package
+            .tree(part)
+            .map(|root| Self::from_root(&root))
+            .unwrap_or_default()
+    }
+
+    /// The theme a parsed theme part states.
+    pub(crate) fn from_root(root: &Node) -> Self {
         let mut theme = Self::default();
-        let Some(root) = package.tree(part) else {
-            return theme;
-        };
         for (name, set) in [
             ("a:majorFont", &mut theme.major),
             ("a:minorFont", &mut theme.minor),
@@ -159,47 +166,27 @@ impl Theme {
 /// A deck rarely states a colour of its own: a shape states `a:schemeClr val="tx1"` and the scheme —
 /// through the master's colour map — decides what that is. A slot the theme states no colour for is
 /// absent, so a colour the deck cannot resolve stays unresolved rather than becoming an invented one.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Palette {
-    slots: BTreeMap<String, Colour>,
+    scheme: colour::Scheme,
 }
 
 impl Palette {
-    /// The colour scheme `part` states, or an empty one when the package holds none.
-    ///
-    /// The slots stand inside `a:themeElements/a:clrScheme`, and each states its colour either as an
-    /// RGB triple or as a system colour whose `lastClr` is the one the scheme was authored with.
-    pub(crate) fn read(package: &Package<'_>, part: &str) -> Self {
-        let mut palette = Self::default();
-        let Some(root) = package.tree(part) else {
-            return palette;
-        };
-        let Some(scheme) = root
-            .child("a:themeElements")
-            .and_then(|elements| elements.child("a:clrScheme"))
-        else {
-            return palette;
-        };
-        for slot in &scheme.children {
-            let colour = slot
-                .child("a:srgbClr")
-                .and_then(|colour| page::colour(colour.attribute("val")))
-                .or_else(|| {
-                    slot.child("a:sysClr")
-                        .and_then(|colour| page::colour(colour.attribute("lastClr")))
-                });
-            if let Some(colour) = colour {
-                palette
-                    .slots
-                    .insert(slot.name.trim_start_matches("a:").to_string(), colour);
-            }
+    /// The colour scheme a parsed theme part states.
+    pub(crate) fn from_root(root: &Node) -> Self {
+        Self {
+            scheme: colour::Scheme::read(root),
         }
-        palette
     }
 
     /// The colour the scheme states for `slot`.
     pub(crate) fn get(&self, slot: &str) -> Option<Colour> {
-        self.slots.get(slot).copied()
+        self.scheme.slot(slot)
+    }
+
+    /// The underlying colour scheme, for the shape paint reader.
+    pub(crate) fn scheme(&self) -> &colour::Scheme {
+        &self.scheme
     }
 }
 

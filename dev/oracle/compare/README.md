@@ -127,7 +127,8 @@ pictures are committed.
 
 A page's class is derived from what the record holds for it, so no page's class is a person's
 judgement: a picture or chart image covering more than half the page is the **picture** class, a
-page holding any painted area or stroke is the **shapes** class, and otherwise it is **text**. The
+page holding any painted area or stroke or a picture with no text is the **shapes** class, and
+otherwise it is **text**. The
 targets are 1 % for text, 3 % for shapes and 5 % for a picture, and they never decide acceptance:
 a page above its class's target is printed as a **known gap of its class** and does not fail. What
 decides is the ratchet: each compared page's fraction is recorded in `record/pixel-fractions.json`,
@@ -176,11 +177,12 @@ cannot share, so it is neither right nor wrong.
 - **Picture crop.** The record holds a picture's box and not how much of the picture is shown; the
   crop is not a recorded quantity, and a cropped picture's effect is judged by its page's pixels.
   `pptx/cropped-picture` exercises the placement and the pixels, and the crop itself is stated here.
-- **Fills and strokes the model cannot express.** A filled area is recorded by its extent, colour
-  and alpha,
-  not its outline, so a non-rectangular fill is not distinguished from a rectangle of the same
-  extent; gradient, pattern and image fills, shadings and inline images are not recorded. The
-  coverage table names each gap, and the corpus paints none of them.
+- **Fills and strokes the model cannot express.** A filled area is recorded by its extent, colour,
+  alpha and path geometry, so a non-rectangular fill is distinguished from a rectangle of the same
+  extent. Gradient and picture fills are judged by the page's pixels; pattern fills are named by the
+  engine; dash patterns, caps, joins, compound lines, arrowheads and effects are judged by the
+  pixels and the engine's unshown report. The coverage table names each gap, and the corpus paints
+  none the engine cannot draw.
 - **The distance between two words.** A line's words are compared as words, so a glued or a dropped
   word is a difference; how far apart the words stand inside the line is not compared.
 - **Hidden slides, notes pages, animations.** The export draws a slide's final state and no notes
@@ -215,11 +217,11 @@ stated column widths, row heights and page setup (a created workbook states none
 placeholder (a created deck places its text in frames of its own), charts, diagrams and OLE objects
 (the writer emits none), equations (the writer emits none), floating or rotated pictures (the writer
 places a picture inline and never rotates one), and what the record's painted model cannot express —
-picture crop, non-rectangular fill outlines, gradient, pattern and image fills, shadings and inline
-images, a line whose runs draw in more than one colour, clipping narrower than a fill or stroke,
-stroke dash patterns, line caps and joins, and text and other transparency beyond area and path
-alpha. **Legacy `.doc`, `.xls` and `.ppt` are a named exception**: the engine reads them only, with their
-structure lost, and rendering them is a separate body of work.
+picture crop and picture-fill clipping, gradient and pattern fills, shadings and inline images, a
+line whose runs draw in more than one colour, clipping narrower than a fill or stroke, stroke dash
+patterns, line caps and joins, compound lines, arrowheads, effects, and text and other transparency
+beyond area and path alpha. **Legacy `.doc`, `.xls` and `.ppt` are a named exception**: the engine
+reads them only, with their structure lost, and rendering them is a separate body of work.
 
 ## Compared per PDF page
 

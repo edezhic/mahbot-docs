@@ -34,7 +34,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 /// The shape version of the record, so a change to it is deliberate rather than silent.
-pub const SCHEMA: u32 = 11;
+pub const SCHEMA: u32 = 12;
 
 /// Everything the record states once for the whole corpus.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -397,6 +397,9 @@ pub struct FillRecord {
     pub colour: [u8; 3],
     /// Its alpha, as eight bits.
     pub alpha: u8,
+    /// Its geometry, in absolute page coordinates with the origin at the top left.
+    #[serde(default)]
+    pub segments: Vec<PathSegmentRecord>,
     /// Its paint order among the page's painted operations.
     pub order: u32,
 }

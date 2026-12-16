@@ -66,6 +66,7 @@ pub fn crate_identity() -> &'static Identity {
             ("assets/docx-layout", "docx-layout"),
             ("assets/fonts", "fonts"),
             ("assets/linebreak", "linebreak"),
+            ("assets/shape-definitions", "shape-definitions"),
         ] {
             let captured_root = root.join(directory);
             let mut captured = Vec::new();

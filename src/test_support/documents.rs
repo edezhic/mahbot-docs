@@ -2025,6 +2025,52 @@ pub const PICTURE_OVERSIZE: Document = Document {
     build: build::oversize_png,
 };
 
+/// A Word document with a filled, outlined and rotated ellipse shape.
+pub const DOCX_SHAPE: Document = Document {
+    name: "shape.docx",
+    build: build::docx_shape_filled_outlined_rotated,
+};
+/// A deck with a filled, outlined and rotated ellipse shape.
+pub const PPTX_SHAPE: Document = Document {
+    name: "shape.pptx",
+    build: build::pptx_shape_filled_outlined_rotated,
+};
+/// A workbook with a filled, outlined and rotated ellipse shape.
+pub const XLSX_SHAPE: Document = Document {
+    name: "shape.xlsx",
+    build: build::xlsx_shape_filled_outlined_rotated,
+};
+/// A workbook with a painted shape carrying text the workbook arm does not draw.
+pub const XLSX_SHAPE_TEXT: Document = Document {
+    name: "shape-text.xlsx",
+    build: build::xlsx_shape_text,
+};
+/// A deck with a gradient-filled rectangle.
+pub const PPTX_GRADIENT_FILL: Document = Document {
+    name: "gradient-fill.pptx",
+    build: build::pptx_shape_gradient_fill,
+};
+/// A deck with a picture-filled rectangle.
+pub const PPTX_PICTURE_FILL: Document = Document {
+    name: "picture-fill.pptx",
+    build: build::pptx_shape_picture_fill,
+};
+/// A deck with a shape drawn from a custom outline.
+pub const PPTX_CUSTOM_OUTLINE: Document = Document {
+    name: "custom-outline.pptx",
+    build: build::pptx_shape_custom_outline,
+};
+/// A deck whose shapes are all presets.
+pub const PPTX_SHAPE_PRESETS: Document = Document {
+    name: "shape-presets.pptx",
+    build: build::pptx_shape_presets,
+};
+/// A deck whose shapes each state a property the engine cannot draw.
+pub const PPTX_SHAPE_UNSHOWN: Document = Document {
+    name: "shape-unshown.pptx",
+    build: build::pptx_shape_unshown,
+};
+
 /// The corpus document with this name, when the corpus declares one: a reading document, one the
 /// writing half's own cases build, or one the renderer's own tests render.
 #[must_use]
@@ -2547,6 +2593,15 @@ pub fn render_documents() -> Vec<Document> {
         XLSX_CUT_SHEET_ROOT,
         XLSX_CUT_WORKBOOK_ROOT,
         DOCX_CUT_BODY_ROOT,
+        DOCX_SHAPE,
+        PPTX_SHAPE,
+        XLSX_SHAPE,
+        XLSX_SHAPE_TEXT,
+        PPTX_GRADIENT_FILL,
+        PPTX_PICTURE_FILL,
+        PPTX_CUSTOM_OUTLINE,
+        PPTX_SHAPE_PRESETS,
+        PPTX_SHAPE_UNSHOWN,
     ]
 }
 

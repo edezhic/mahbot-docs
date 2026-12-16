@@ -1,0 +1,15 @@
+The preset shape definitions under this directory are an unchanged copy of the
+`presetShapeDefinitions.xml` file published in the DrawingML geometry electronic
+addendum to ECMA-376, Part 1 (Office Open XML File Formats), 5th edition,
+December 2016.
+
+Source: https://ecma-international.org/publications-and-standards/standards/ecma-376/
+Package: ECMA-376-1_5th_edition_december_2016.zip
+Package SHA-256: 9d0bcad9cf06054785b03762fcfadbf6bab7e54a5f9d69434e34b7fd464d4129
+Archive: OfficeOpenXML-DrawingMLGeometries.zip
+Archive SHA-256: a8517838a3a60492d267d1ff92e1ebd831adc04584de79a38a5532a68902abf6
+File: presetShapeDefinitions.xml
+File SHA-256: 2f7c868d857c1e3c4b5a6068759fe0e07d77ad58377a6618d1b02ba3507b6939
+
+The definitions are covered by Ecma International's text copyright notice, kept
+beside them as `ECMA-text-copyright-notice.txt`.

@@ -13,6 +13,7 @@
 //! answer it was given there, so one run is shaped once however many pages it is drawn on.
 
 use std::collections::BTreeSet;
+use std::rc::Rc;
 
 use crate::font::order::Direction;
 use crate::font::set::{Drawn, Event, Faces, Named, Run};
@@ -32,6 +33,8 @@ const HEX_RADIX: u32 = 16;
 
 /// The points one English Metric Unit is worth: a point is 12 700 of them.
 pub(crate) const EMU_PER_POINT: f64 = 12_700.0;
+/// The points one pixel at 96 DPI states: 0.75.
+pub(crate) const POINTS_PER_PIXEL: f64 = 0.75;
 
 /// The black a page draws what states no colour of its own in.
 pub(crate) const BLACK: Colour = [0.0, 0.0, 0.0];
@@ -124,27 +127,40 @@ pub(crate) fn is_drawing(part: &str) -> bool {
     )
 }
 
-/// A colour from its hexadecimal digits, each channel in `0.0..=1.0`: six digits for a colour and
-/// eight for one with an alpha channel, which is dropped. Anything else — a theme reference, `auto`,
-/// a name — states no colour this renderer can draw.
-pub(crate) fn colour(value: Option<&str>) -> Option<Colour> {
+/// A colour from its hexadecimal digits, each channel in `0.0..=1.0`, and its alpha: six digits
+/// for an opaque colour and eight for one whose last byte is its alpha. Anything else states no
+/// colour this renderer can draw.
+pub(crate) fn rgba(value: Option<&str>) -> Option<(Colour, f64)> {
     let digits = value?.trim();
-    // Six digits state a colour and eight one whose alpha channel is dropped. The digits fill a word
-    // from its top, so six leave the word's first byte unused and eight put the alpha channel there.
-    let opaque = CHANNELS * BYTE_DIGITS;
-    let skip = match digits.len() {
-        length if length == opaque => 1,
-        length if length == opaque + BYTE_DIGITS => 0,
+    if !digits.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    let (offset, has_alpha) = match digits.len() {
+        length if length == CHANNELS * BYTE_DIGITS => (1, false),
+        length if length == (CHANNELS + 1) * BYTE_DIGITS => (0, true),
         _ => return None,
     };
     let value = u32::from_str_radix(digits, HEX_RADIX).ok()?;
     let bytes = value.to_be_bytes();
     let channel = |byte: u8| f64::from(byte) / f64::from(u8::MAX);
-    Some([
-        channel(bytes[skip]),
-        channel(bytes[skip + 1]),
-        channel(bytes[skip + 2]),
-    ])
+    let colour = [
+        channel(bytes[offset]),
+        channel(bytes[offset + 1]),
+        channel(bytes[offset + 2]),
+    ];
+    let alpha = if has_alpha {
+        channel(bytes[CHANNELS])
+    } else {
+        1.0
+    };
+    Some((colour, alpha))
+}
+
+/// A colour from its hexadecimal digits, each channel in `0.0..=1.0`: six digits for a colour and
+/// eight for one with an alpha channel, which is dropped. Anything else — a theme reference, `auto`,
+/// a name — states no colour this renderer can draw.
+pub(crate) fn colour(value: Option<&str>) -> Option<Colour> {
+    rgba(value).map(|(colour, _)| colour)
 }
 
 /// One page, in the document's own points.
@@ -229,6 +245,243 @@ pub(crate) struct Page {
     measures: std::rc::Rc<std::cell::Cell<usize>>,
 }
 
+/// A colour with the alpha the document states for it: each channel and the alpha in `0.0..=1.0`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Ink {
+    pub(crate) colour: Colour,
+    pub(crate) alpha: f64,
+}
+
+impl Ink {
+    /// An opaque colour.
+    pub(crate) fn opaque(colour: Colour) -> Self {
+        Self { colour, alpha: 1.0 }
+    }
+}
+
+/// How a stroke ends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LineCap {
+    Flat,
+    Round,
+    Square,
+}
+
+/// How a stroke joins two segments.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LineJoin {
+    Miter,
+    Round,
+    Bevel,
+}
+
+/// The compound line forms DrawingML states: one line, two, or three.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Compound {
+    Single,
+    Double,
+    ThickThin,
+    ThinThick,
+    Triple,
+}
+
+/// The arrowhead forms a line or a connector states, at either end.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ArrowType {
+    None,
+    Triangle,
+    Stealth,
+    Diamond,
+    Oval,
+    Arrow,
+}
+
+/// How large an arrowhead is drawn along its axis and across it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ArrowSize {
+    Small,
+    Medium,
+    Large,
+}
+
+/// One arrowhead.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Arrow {
+    pub(crate) kind: ArrowType,
+    pub(crate) width: ArrowSize,
+    pub(crate) length: ArrowSize,
+}
+
+impl Arrow {
+    /// An end with no arrowhead.
+    pub(crate) fn none() -> Self {
+        Self {
+            kind: ArrowType::None,
+            width: ArrowSize::Medium,
+            length: ArrowSize::Medium,
+        }
+    }
+}
+
+/// One outline: its width, colour, dash, ends and compound form, in points.
+#[derive(Clone, Debug)]
+pub(crate) struct Stroke {
+    pub(crate) ink: Ink,
+    pub(crate) width_pt: f64,
+    pub(crate) cap: LineCap,
+    pub(crate) join: LineJoin,
+    pub(crate) miter: f64,
+    /// The dash pattern as alternating on and off lengths in points; `None` for a solid line.
+    pub(crate) dash: Option<Vec<(f64, f64)>>,
+    pub(crate) compound: Compound,
+    pub(crate) head: Arrow,
+    pub(crate) tail: Arrow,
+}
+
+impl Stroke {
+    /// A single solid stroke of `ink`.
+    pub(crate) fn solid(ink: Ink, width_pt: f64) -> Self {
+        Self {
+            ink,
+            width_pt,
+            cap: LineCap::Flat,
+            join: LineJoin::Miter,
+            miter: 8.0,
+            dash: None,
+            compound: Compound::Single,
+            head: Arrow::none(),
+            tail: Arrow::none(),
+        }
+    }
+}
+
+/// How a gradient runs across the shape.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum GradientKind {
+    /// A linear gradient at an angle clockwise from the page's x axis, in degrees.
+    Linear { angle_deg: f64 },
+    /// A gradient that follows the shape's own outline, centred at `(cx, cy)`, as fractions of the
+    /// shape's frame; the page description draws it as a radial gradient centred there.
+    Path { cx: f64, cy: f64 },
+}
+
+/// A gradient's stops, in order of position `0.0..=1.0`.
+#[derive(Clone, Debug)]
+pub(crate) struct Gradient {
+    pub(crate) kind: GradientKind,
+    pub(crate) stops: Vec<(f64, Ink)>,
+}
+
+/// A picture fill's crop, as fractions removed from each side: left, top, right, bottom.
+pub(crate) type Crop = [f64; 4];
+
+/// How a picture fill is placed inside the shape.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum PictureFit {
+    /// Stretched across the shape.
+    Stretch,
+    /// Tiled at its own size, repeated.
+    Tile,
+}
+
+/// What fills a shape.
+#[derive(Clone, Debug)]
+pub(crate) enum Fill {
+    None,
+    Solid(Ink),
+    Gradient(Gradient),
+    Picture {
+        picture: Rc<Embedded>,
+        crop: Option<Crop>,
+        fit: PictureFit,
+        alpha: f64,
+    },
+}
+
+/// A visual effect the page can approximate as far as a PDF page description allows.
+#[derive(Clone, Debug)]
+pub(crate) enum Effect {
+    /// An outer shadow: the shape's silhouette, offset and painted in the shadow's ink.
+    Shadow {
+        ink: Ink,
+        offset_x_pt: f64,
+        offset_y_pt: f64,
+    },
+    /// A reflection: a flipped copy below the shape whose alpha fades between the two bounds.
+    Reflection {
+        offset_x_pt: f64,
+        offset_y_pt: f64,
+        start_alpha: f64,
+        end_alpha: f64,
+        start_pos: f64,
+        end_pos: f64,
+    },
+}
+
+impl Effect {
+    /// The effect's offset from the shape, in points.
+    pub(crate) fn offsets_mut(&mut self) -> (&mut f64, &mut f64) {
+        match self {
+            Self::Shadow {
+                offset_x_pt,
+                offset_y_pt,
+                ..
+            }
+            | Self::Reflection {
+                offset_x_pt,
+                offset_y_pt,
+                ..
+            } => (offset_x_pt, offset_y_pt),
+        }
+    }
+}
+
+/// A 2x2 linear matrix as `[a, b, c, d]`.
+pub(crate) type Matrix = [f64; 4];
+
+/// The 2x2 matrix a rotation and flip state, mapping `(x, y)` to `(a x + b y, c x + d y)`.
+pub(crate) fn matrix(rotation_deg: f64, flip_h: bool, flip_v: bool) -> Matrix {
+    let (sin, cos) = rotation_deg.to_radians().sin_cos();
+    let sx = if flip_h { -1.0 } else { 1.0 };
+    let sy = if flip_v { -1.0 } else { 1.0 };
+    [sx * cos, -sy * sin, sx * sin, sy * cos]
+}
+
+/// A shape's rotation and flip about its frame's centre, in points on the page.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Transform {
+    /// Clockwise turn in degrees.
+    pub(crate) rotation_deg: f64,
+    pub(crate) flip_h: bool,
+    pub(crate) flip_v: bool,
+    pub(crate) centre_x: f64,
+    pub(crate) centre_y: f64,
+}
+
+impl Transform {
+    /// Whether this transform moves nothing.
+    pub(crate) fn is_identity(&self) -> bool {
+        self.rotation_deg == 0.0 && !self.flip_h && !self.flip_v
+    }
+
+    /// Map one point of the page through this transform.
+    pub(crate) fn apply(&self, x: f64, y: f64) -> (f64, f64) {
+        let [xx, xy, yx, yy] = matrix(self.rotation_deg, self.flip_h, self.flip_v);
+        let dx = x - self.centre_x;
+        let dy = y - self.centre_y;
+        (
+            self.centre_x + xx * dx + xy * dy,
+            self.centre_y + yx * dx + yy * dy,
+        )
+    }
+
+    /// Map a vector through the transform's linear part.
+    pub(crate) fn vector(&self, dx: f64, dy: f64) -> (f64, f64) {
+        let [xx, xy, yx, yy] = matrix(self.rotation_deg, self.flip_h, self.flip_v);
+        (xx * dx + xy * dy, yx * dx + yy * dy)
+    }
+}
+
 /// One thing drawn on a page.
 pub(crate) enum Item {
     /// A run of text, placed at its baseline.
@@ -240,6 +493,47 @@ pub(crate) enum Item {
     /// A stroked path: the geometry an equation's radicals, growing delimiters and group characters
     /// are drawn as.
     Path(Path),
+    /// A shape: its filled and stroked sub-paths, with the effects the document states for it.
+    Shape(Shape),
+}
+
+/// One shape drawn on a page: its sub-paths in absolute page coordinates, and its effects.
+#[derive(Clone, Debug)]
+pub(crate) struct Shape {
+    pub(crate) paths: Vec<ShapePath>,
+    pub(crate) effects: Vec<Effect>,
+}
+
+/// The original frame and shape transform a path's fill is placed in, so a gradient or picture fill
+/// turns and scales with the shape.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct FillSpace {
+    pub(crate) frame: Frame,
+    pub(crate) transform: Transform,
+}
+
+/// One sub-path of a shape, in absolute page coordinates with the top-left origin.
+#[derive(Clone, Debug)]
+pub(crate) struct ShapePath {
+    pub(crate) segments: Vec<PathSegment>,
+    pub(crate) fill: Fill,
+    pub(crate) stroke: Option<Stroke>,
+    pub(crate) space: FillSpace,
+}
+
+impl Shape {
+    /// Move every point of the shape by `(dx, dy)`.
+    pub(crate) fn move_by(&mut self, dx: f64, dy: f64) {
+        for path in &mut self.paths {
+            for segment in &mut path.segments {
+                segment.map(|x, y| (x + dx, y + dy));
+            }
+            path.space.frame.x += dx;
+            path.space.frame.y += dy;
+            path.space.transform.centre_x += dx;
+            path.space.transform.centre_y += dy;
+        }
+    }
 }
 
 /// One stroked path, in points from the page's top-left corner.
@@ -255,12 +549,26 @@ pub(crate) struct Path {
 }
 
 /// One step of a stroked path, in points from the path's origin.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub(crate) enum PathSegment {
     Move(f64, f64),
     Line(f64, f64),
     /// A cubic Bézier: its two control points and its end.
     Curve(f64, f64, f64, f64, f64, f64),
+}
+
+impl PathSegment {
+    /// Map every point of the segment through `point`.
+    pub(crate) fn map(&mut self, point: impl Fn(f64, f64) -> (f64, f64)) {
+        match self {
+            Self::Move(x, y) | Self::Line(x, y) => (*x, *y) = point(*x, *y),
+            Self::Curve(x1, y1, x2, y2, x, y) => {
+                (*x1, *y1) = point(*x1, *y1);
+                (*x2, *y2) = point(*x2, *y2);
+                (*x, *y) = point(*x, *y);
+            }
+        }
+    }
 }
 
 /// One run of text, in points.
@@ -318,6 +626,8 @@ pub(crate) struct Text {
     pub(crate) ascent_pt: f64,
     /// ... and below it, in points, positive downwards.
     pub(crate) descent_pt: f64,
+    /// The transform the text is drawn under, when it belongs to a rotated or flipped shape.
+    pub(crate) transform: Option<Transform>,
 }
 
 impl Text {
@@ -342,10 +652,16 @@ impl Text {
 /// Move one thing sideways by `dx`: a run keeps its baseline, a rule or a path keeps its top.
 fn moved(item: &mut Item, dx: f64) {
     match item {
-        Item::Text(text) => text.x_pt += dx,
+        Item::Text(text) => {
+            text.x_pt += dx;
+            if let Some(transform) = &mut text.transform {
+                transform.centre_x += dx;
+            }
+        }
         Item::Rule(rule) => rule.x_pt += dx,
         Item::Image(image) => image.x_pt += dx,
         Item::Path(path) => path.x_pt += dx,
+        Item::Shape(_) => {}
     }
 }
 
@@ -397,7 +713,7 @@ pub(crate) struct Rule {
 }
 
 /// A rectangle in points from the page's top-left corner.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct Frame {
     pub(crate) x: f64,
     pub(crate) y: f64,
@@ -413,6 +729,10 @@ pub(crate) struct Image {
     pub(crate) height_pt: f64,
     /// Its turn about its own centre, in degrees clockwise.
     pub(crate) rotation_deg: f64,
+    /// Whether the picture is mirrored horizontally about its centre.
+    pub(crate) flip_h: bool,
+    /// Whether the picture is mirrored vertically about its centre.
+    pub(crate) flip_v: bool,
     pub(crate) picture: Embedded,
 }
 
@@ -865,6 +1185,7 @@ mod tests {
             drawn: None,
             ascent_pt: 0.0,
             descent_pt: 0.0,
+            transform: None,
         }
     }
 

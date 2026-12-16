@@ -732,6 +732,41 @@ pub struct RenderBounds {
     /// never a glyph. A decision also states the unit's own characters, so what a document's decisions
     /// hold is bounded by this count and by the document's own text.
     pub face_decisions_max: usize,
+    /// How deep a guide formula's operands may nest: 16. Every preset definition evaluates its own
+    /// published formulas; a document's custom geometry states its own, and a formula nested past
+    /// this is not evaluated.
+    pub shape_formula_depth_max: usize,
+    /// The most path entries, commands or emitted segments an outline may state: 6000. A custom
+    /// path's entries and commands are bounded while parsing and every path's emitted segments
+    /// while it is evaluated; one past this is drawn as the shape's frame and named.
+    pub shape_path_commands_max: usize,
+    /// How deeply a group of shapes may nest: 8. A group states its children's coordinates; a
+    /// group past this depth is not descended into.
+    pub shape_group_depth_max: usize,
+    /// The largest side an arrowhead or a line end is drawn at, in points: 144. An arrowhead is
+    /// stated as a size relative to the line's width, and a line wide enough to ask for more is
+    /// drawn at this size.
+    pub shape_arrow_pt_max: f64,
+    /// The most tiles a tiled picture fill is repeated in one direction: 64. A tile fill is sized
+    /// from the picture's own dimensions and repeated across the shape; a fill asking for more
+    /// tiles is clamped so one shape cannot flood a page with image draws.
+    pub shape_tile_max: usize,
+    /// The line segments a cubic curve is flattened into when a path is offset, bounded or given an
+    /// arrowhead: 16. More steps would be lost in rasterisation; fewer would distort curves.
+    pub shape_curve_steps_max: usize,
+    /// The strips a reflection's fade is split into: 16. The page description has no alpha
+    /// gradient on a fill, so the reflection is drawn as this many fading bands.
+    pub shape_reflection_strips_max: usize,
+    /// The steps an ExtGState alpha is quantised into: 255, the eight-bit channel's resolution.
+    /// Quantising keeps a page from adding one state object per micro-difference in a translucent
+    /// stop or a reflection's fade.
+    pub shape_alpha_steps_max: usize,
+    /// The most gradient stops a gradient fill may state and be drawn with: 256. A fill stating
+    /// more keeps the first entries and names the fill.
+    pub shape_gradient_stops_max: usize,
+    /// The most effects a shape may state and be drawn with: 64. An effect list stating more keeps
+    /// the first entries and names the effect.
+    pub shape_effects_max: usize,
 }
 
 /// The page a document that states none is drawn on, and the paper sizes a page setup names.

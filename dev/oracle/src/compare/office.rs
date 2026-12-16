@@ -182,25 +182,36 @@ pub const COVERAGE: &[(&str, Option<&str>, Option<&str>)] = &[
             "the record holds a picture's box and not how much of the picture is shown; the crop is stated in the not-compared list and a cropped picture's effect is judged by its page's pixels",
         ),
     ),
+    ("Word shapes", Some("docx/shape"), None),
+    ("Excel shapes", Some("xlsx/shape"), None),
+    ("shape rotation", Some("pptx/shape"), None),
+    ("shape transparency", Some("pptx/shape"), None),
+    ("non-rectangular filled shapes", Some("pptx/shape"), None),
+    ("custom shape outlines", Some("pptx/custom-outline"), None),
+    ("gradient fills", Some("pptx/gradient-fill"), None),
+    ("picture fills", Some("pptx/picture-fill"), None),
     (
-        "non-rectangular filled shapes",
+        "pattern fills",
         None,
-        Some(
-            "the record holds a filled area's extent, colour and alpha, not its path outline, and the writer draws only rectangles; the corpus paints no rounded or elliptical fill",
-        ),
-    ),
-    (
-        "gradient, pattern and image fills, shadings and inline images",
-        None,
-        Some(
-            "the record holds solid fills and strokes; the writer emits none of these and the corpus paints none",
-        ),
+        Some("the engine draws no pattern fill and names it; the record holds no pattern paint"),
     ),
     (
         "non-axis-aligned stroked path geometry",
+        Some("pptx/shape"),
+        None,
+    ),
+    (
+        "outline dash, cap, join, compound and arrowheads",
         None,
         Some(
-            "no corpus document draws a stroked path that normalises to geometry rather than to painted areas; the comparison of such paths is exercised by unit tests until an equation-bearing document joins the corpus",
+            "the record holds a stroke's path, width, colour and alpha, not its dash pattern, cap, join, compound lines or arrowheads; the page's pixels judge them and the engine's unshown report names an outline it cannot draw",
+        ),
+    ),
+    (
+        "shape effects",
+        None,
+        Some(
+            "the record holds no effect: an outer shadow and a reflection are drawn as far as a page description allows and a glow or soft edge is named, judged by the page's pixels and unshown report",
         ),
     ),
     (
@@ -1244,7 +1255,9 @@ fn compare_areas(
     for (index, area) in recorded.iter().enumerate() {
         if let Some(other) = matched_record[index] {
             let drawn_area = &drawn[other];
-            divergences.extend(area_colour_alpha_divergences(number, area, drawn_area));
+            divergences.extend(area_paint_divergences(
+                number, area, drawn_area, tolerances, true,
+            ));
             matched.push(area_matched(area, drawn_area));
             continue;
         }
@@ -1270,7 +1283,9 @@ fn compare_areas(
                 )
                 .because(Cause::Unexplained),
             );
-            divergences.extend(area_colour_alpha_divergences(number, area, candidate));
+            divergences.extend(area_paint_divergences(
+                number, area, candidate, tolerances, false,
+            ));
             matched.push(area_matched(area, candidate));
             continue;
         }
@@ -1296,7 +1311,9 @@ fn compare_areas(
                 )
                 .because(Cause::Unexplained),
             );
-            divergences.extend(area_colour_alpha_divergences(number, area, candidate));
+            divergences.extend(area_paint_divergences(
+                number, area, candidate, tolerances, false,
+            ));
             matched.push(area_matched(area, candidate));
         }
     }
@@ -1346,10 +1363,40 @@ fn compare_areas(
     (divergences, matched)
 }
 
-/// The colour and alpha divergences between one recorded painted area and the engine area paired
-/// with it, whichever matching branch paired them.
-fn area_colour_alpha_divergences(number: u32, area: &Area, drawn_area: &Area) -> Vec<Divergence> {
+/// The geometry, colour and alpha divergences between one recorded painted area and the engine
+/// area paired with it, whichever matching branch paired them.
+fn area_paint_divergences(
+    number: u32,
+    area: &Area,
+    drawn_area: &Area,
+    tolerances: &OfficeTolerances,
+    check_geometry: bool,
+) -> Vec<Divergence> {
     let mut divergences = Vec::new();
+    let recorded_relative = paint::shifted(&area.segments, -area.x, -area.y);
+    let drawn_relative = paint::shifted(&drawn_area.segments, -drawn_area.x, -drawn_area.y);
+    if check_geometry
+        && !same_geometry(
+            &recorded_relative,
+            &drawn_relative,
+            tolerances.path_geometry_tolerance_pt,
+        )
+    {
+        divergences.push(
+            Divergence::about(
+                Some(number),
+                DivergenceKind::Fill,
+                "geometry",
+                Attribution::Undetermined,
+                format!(
+                    "the recorded painted area at ({:.3}, {:.3}) pt, {:.3} by {:.3} pt, has a \
+                     geometry the engine does not draw within the {:.3} pt tolerance",
+                    area.x, area.y, area.width, area.height, tolerances.path_geometry_tolerance_pt
+                ),
+            )
+            .because(Cause::Unexplained),
+        );
+    }
     if area.colour != drawn_area.colour {
         divergences.push(
             Divergence::about(
@@ -1555,8 +1602,8 @@ fn boxes_near(one: PaintBox, other: PaintBox, tolerance: f64) -> bool {
 /// Whether two paths' geometry matches within `tolerance`: pointwise when they have the same
 /// segment kinds, and by dense sampled point distance when one is segmented differently.
 fn same_geometry(one: &[paint::Segment], other: &[paint::Segment], tolerance: f64) -> bool {
-    if same_shape(one, other) {
-        return one.iter().zip(other).all(|(a, b)| match (a, b) {
+    if same_shape(one, other)
+        && one.iter().zip(other).all(|(a, b)| match (a, b) {
             (paint::Segment::Move(ax, ay), paint::Segment::Move(bx, by)) => {
                 pointwise_within(&[(ax, bx), (ay, by)], tolerance)
             }
@@ -1578,7 +1625,9 @@ fn same_geometry(one: &[paint::Segment], other: &[paint::Segment], tolerance: f6
                 tolerance,
             ),
             _ => false,
-        });
+        })
+    {
+        return true;
     }
     let (Some(one_points), Some(other_points)) = (flatten(one), flatten(other)) else {
         return false;
@@ -1776,41 +1825,16 @@ fn pointwise_within(pairs: &[(&f64, &f64)], tolerance: f64) -> bool {
 
 /// The bounding box of a path's points, for overlap tests.
 fn path_box(segments: &[paint::Segment]) -> Option<PaintBox> {
-    let mut min_x = f64::INFINITY;
-    let mut min_y = f64::INFINITY;
-    let mut max_x = f64::NEG_INFINITY;
-    let mut max_y = f64::NEG_INFINITY;
-    let mut any = false;
-    let mut include = |x: f64, y: f64| {
-        any = true;
-        min_x = min_x.min(x);
-        min_y = min_y.min(y);
-        max_x = max_x.max(x);
-        max_y = max_y.max(y);
-    };
-    for segment in segments {
-        match *segment {
-            paint::Segment::Move(x, y) | paint::Segment::Line(x, y, _, _) => {
-                include(x, y);
-                if let paint::Segment::Line(_, _, x2, y2) = *segment {
-                    include(x2, y2);
-                }
-            }
-            paint::Segment::Curve(x1, y1, x2, y2, x, y) => {
-                include(x1, y1);
-                include(x2, y2);
-                include(x, y);
-            }
-        }
+    if let Some((left, top, right, bottom)) = paint::geometry_bounds(segments) {
+        return Some(PaintBox {
+            x: left,
+            y: top,
+            width: right - left,
+            height: bottom - top,
+        });
     }
-    any.then_some(PaintBox {
-        x: min_x,
-        y: min_y,
-        width: max_x - min_x,
-        height: max_y - min_y,
-    })
+    None
 }
-
 /// Draw order among matched elements that overlap on both sides.
 fn compare_order(number: u32, matched: &[Matched]) -> Vec<Divergence> {
     let mut divergences = Vec::new();
@@ -2769,14 +2793,18 @@ mod tests {
             height: 10.0,
             colour: [0, 0, 0],
             alpha: 255,
+            segments: Vec::new(),
             order: 0,
         };
         let moved = Area {
             x: 90.0,
             y: 70.0,
+            width: 30.0,
+            height: 10.0,
             colour: [255, 0, 0],
             alpha: 64,
-            ..recorded
+            segments: recorded.segments.clone(),
+            order: 0,
         };
         let (divergences, matched) =
             compare_areas(1, std::slice::from_ref(&recorded), &[moved], &tolerances());
@@ -2793,9 +2821,11 @@ mod tests {
             x: 10.0,
             y: 20.0,
             width: 60.0,
+            height: 10.0,
             colour: [0, 255, 0],
             alpha: 128,
-            ..recorded
+            segments: recorded.segments.clone(),
+            order: 0,
         };
         let (divergences, _) = compare_areas(
             1,
@@ -2810,6 +2840,72 @@ mod tests {
         assert!(subs.contains("resized"), "{subs:?}");
         assert!(subs.contains("colour"), "{subs:?}");
         assert!(subs.contains("alpha"), "{subs:?}");
+    }
+
+    #[test]
+    fn an_ellipse_drawn_as_its_bounding_rectangle_is_a_fill_geometry_divergence() {
+        let ellipse = Area {
+            x: 10.0,
+            y: 10.0,
+            width: 100.0,
+            height: 60.0,
+            colour: [0, 0, 0],
+            alpha: 255,
+            segments: vec![
+                paint::Segment::Move(60.0, 10.0),
+                paint::Segment::Curve(87.6, 10.0, 110.0, 23.4, 110.0, 40.0),
+                paint::Segment::Curve(110.0, 56.6, 87.6, 70.0, 60.0, 70.0),
+                paint::Segment::Curve(32.4, 70.0, 10.0, 56.6, 10.0, 40.0),
+                paint::Segment::Curve(10.0, 23.4, 32.4, 10.0, 60.0, 10.0),
+            ],
+            order: 0,
+        };
+        let rectangle = Area {
+            segments: paint::rectangle_segments(10.0, 10.0, 100.0, 60.0),
+            ..ellipse.clone()
+        };
+        let (divergences, matched) = compare_areas(
+            1,
+            std::slice::from_ref(&ellipse),
+            &[rectangle],
+            &tolerances(),
+        );
+        assert_eq!(matched.len(), 1, "the extents still pair");
+        assert!(
+            divergences
+                .iter()
+                .any(|divergence| divergence.kind == DivergenceKind::Fill
+                    && divergence.sub == "geometry"),
+            "{divergences:?}"
+        );
+    }
+
+    #[test]
+    fn non_overlapping_elements_may_be_painted_in_any_order() {
+        let box_ = |x: f64| PaintBox {
+            x,
+            y: 0.0,
+            width: 10.0,
+            height: 10.0,
+        };
+        let matched = [
+            Matched {
+                what: "one".to_string(),
+                record_box: box_(0.0),
+                engine_box: box_(0.0),
+                record_order: 0,
+                engine_order: 1,
+            },
+            Matched {
+                what: "two".to_string(),
+                record_box: box_(20.0),
+                engine_box: box_(20.0),
+                record_order: 1,
+                engine_order: 0,
+            },
+        ];
+        let divergences = compare_order(1, &matched);
+        assert!(divergences.is_empty(), "{divergences:?}");
     }
 
     #[test]

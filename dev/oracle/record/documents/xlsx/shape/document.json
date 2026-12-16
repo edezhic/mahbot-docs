@@ -1,0 +1,410 @@
+{
+  "id": "xlsx/shape",
+  "format": "xlsx",
+  "direct": true,
+  "chain": [],
+  "source": {
+    "digest": "sha256-1c8e873d73c46967dc54c663a3a007074b6678d99b1b2b3882dcbd159fb09e02",
+    "metadata_excluded": [
+      "the two dcterms dates in docProps/core.xml, which the writer stamps with the time it wrote the file"
+    ]
+  },
+  "produced": {
+    "filter": "calc_pdf_Export",
+    "metadata_excluded": [
+      "the document dates and the trailer's identifier, which the reference stamps with the time it ran",
+      "the document checksum the reference writes into the trailer, which covers those stamps",
+      "the whole XMP packet, which carries the reference's own dates and document identifiers and is replaced by a placeholder rather than read",
+      "the six-letter tag the reference puts in front of every font subset's name",
+      "the reference's own encoding of a face — the subset it splits the face into, the program, the widths and the character map of that subset — which the reference chooses differently from one run to the next; what a page drew in is recorded by the face's name and the face file's digest instead"
+    ],
+    "digest": "sha256-adbfef3505ce8c7d4adf4a19b4fd9a8fedbf1eb8224b8e06beff241db138d730"
+  },
+  "pages": {
+    "blank": [],
+    "pages": [
+      {
+        "page": 1,
+        "width_pt": 595.304,
+        "height_pt": 841.89,
+        "faces": [],
+        "lines": [],
+        "pictures": [],
+        "fills": [
+          {
+            "x_pt": 180.68,
+            "y_pt": 154.829,
+            "width_pt": 182.608,
+            "height_pt": 134.306,
+            "colour": [
+              46,
+              116,
+              181
+            ],
+            "alpha": 191,
+            "segments": [
+              {
+                "Move": {
+                  "x_pt": 185.386,
+                  "y_pt": 171.979
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 185.386,
+                  "y_pt": 171.979
+                }
+              },
+              {
+                "Curve": {
+                  "x1_pt": 189.751,
+                  "y1_pt": 164.382,
+                  "x2_pt": 198.085,
+                  "y2_pt": 159.223,
+                  "x_pt": 209.48,
+                  "y_pt": 157.012
+                }
+              },
+              {
+                "Curve": {
+                  "x1_pt": 220.876,
+                  "y1_pt": 154.829,
+                  "x2_pt": 234.964,
+                  "y2_pt": 155.68,
+                  "x_pt": 250.328,
+                  "y_pt": 159.478
+                }
+              },
+              {
+                "Curve": {
+                  "x1_pt": 265.691,
+                  "y1_pt": 163.277,
+                  "x2_pt": 281.792,
+                  "y2_pt": 169.91,
+                  "x_pt": 296.986,
+                  "y_pt": 178.669
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 296.986,
+                  "y_pt": 178.669
+                }
+              },
+              {
+                "Curve": {
+                  "x1_pt": 312.18,
+                  "y1_pt": 187.456,
+                  "x2_pt": 325.956,
+                  "y2_pt": 198.086,
+                  "x_pt": 336.954,
+                  "y_pt": 209.481
+                }
+              },
+              {
+                "Curve": {
+                  "x1_pt": 347.924,
+                  "y1_pt": 220.877,
+                  "x2_pt": 355.691,
+                  "y2_pt": 232.669,
+                  "x_pt": 359.49,
+                  "y_pt": 243.639
+                }
+              },
+              {
+                "Curve": {
+                  "x1_pt": 363.288,
+                  "y1_pt": 254.609,
+                  "x2_pt": 362.976,
+                  "y2_pt": 264.388,
+                  "x_pt": 358.583,
+                  "y_pt": 271.985
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 358.583,
+                  "y_pt": 271.985
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 358.583,
+                  "y_pt": 271.985
+                }
+              },
+              {
+                "Curve": {
+                  "x1_pt": 354.217,
+                  "y1_pt": 279.582,
+                  "x2_pt": 345.883,
+                  "y2_pt": 284.741,
+                  "x_pt": 334.488,
+                  "y_pt": 286.952
+                }
+              },
+              {
+                "Curve": {
+                  "x1_pt": 323.093,
+                  "y1_pt": 289.135,
+                  "x2_pt": 309.005,
+                  "y2_pt": 288.284,
+                  "x_pt": 293.641,
+                  "y_pt": 284.486
+                }
+              },
+              {
+                "Curve": {
+                  "x1_pt": 278.277,
+                  "y1_pt": 280.688,
+                  "x2_pt": 262.176,
+                  "y2_pt": 274.055,
+                  "x_pt": 246.983,
+                  "y_pt": 265.295
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 246.983,
+                  "y_pt": 265.295
+                }
+              },
+              {
+                "Curve": {
+                  "x1_pt": 231.789,
+                  "y1_pt": 256.508,
+                  "x2_pt": 218.013,
+                  "y2_pt": 245.878,
+                  "x_pt": 207.014,
+                  "y_pt": 234.483
+                }
+              },
+              {
+                "Curve": {
+                  "x1_pt": 196.044,
+                  "y1_pt": 223.088,
+                  "x2_pt": 188.277,
+                  "y2_pt": 211.295,
+                  "x_pt": 184.479,
+                  "y_pt": 200.325
+                }
+              },
+              {
+                "Curve": {
+                  "x1_pt": 180.68,
+                  "y1_pt": 189.355,
+                  "x2_pt": 180.992,
+                  "y2_pt": 179.576,
+                  "x_pt": 185.386,
+                  "y_pt": 171.979
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 185.386,
+                  "y_pt": 171.979
+                }
+              }
+            ],
+            "order": 0
+          }
+        ],
+        "paths": [
+          {
+            "segments": [
+              {
+                "Move": {
+                  "x_pt": 185.386,
+                  "y_pt": 171.979
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 185.386,
+                  "y_pt": 171.979
+                }
+              },
+              {
+                "Curve": {
+                  "x1_pt": 189.751,
+                  "y1_pt": 164.382,
+                  "x2_pt": 198.085,
+                  "y2_pt": 159.223,
+                  "x_pt": 209.48,
+                  "y_pt": 157.012
+                }
+              },
+              {
+                "Curve": {
+                  "x1_pt": 220.876,
+                  "y1_pt": 154.829,
+                  "x2_pt": 234.964,
+                  "y2_pt": 155.68,
+                  "x_pt": 250.328,
+                  "y_pt": 159.478
+                }
+              },
+              {
+                "Curve": {
+                  "x1_pt": 265.691,
+                  "y1_pt": 163.277,
+                  "x2_pt": 281.792,
+                  "y2_pt": 169.91,
+                  "x_pt": 296.986,
+                  "y_pt": 178.669
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 296.986,
+                  "y_pt": 178.669
+                }
+              },
+              {
+                "Curve": {
+                  "x1_pt": 312.18,
+                  "y1_pt": 187.456,
+                  "x2_pt": 325.956,
+                  "y2_pt": 198.086,
+                  "x_pt": 336.954,
+                  "y_pt": 209.481
+                }
+              },
+              {
+                "Curve": {
+                  "x1_pt": 347.924,
+                  "y1_pt": 220.877,
+                  "x2_pt": 355.691,
+                  "y2_pt": 232.669,
+                  "x_pt": 359.49,
+                  "y_pt": 243.639
+                }
+              },
+              {
+                "Curve": {
+                  "x1_pt": 363.288,
+                  "y1_pt": 254.609,
+                  "x2_pt": 362.976,
+                  "y2_pt": 264.388,
+                  "x_pt": 358.583,
+                  "y_pt": 271.985
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 358.583,
+                  "y_pt": 271.985
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 358.583,
+                  "y_pt": 271.985
+                }
+              },
+              {
+                "Curve": {
+                  "x1_pt": 354.217,
+                  "y1_pt": 279.582,
+                  "x2_pt": 345.883,
+                  "y2_pt": 284.741,
+                  "x_pt": 334.488,
+                  "y_pt": 286.952
+                }
+              },
+              {
+                "Curve": {
+                  "x1_pt": 323.093,
+                  "y1_pt": 289.135,
+                  "x2_pt": 309.005,
+                  "y2_pt": 288.284,
+                  "x_pt": 293.641,
+                  "y_pt": 284.486
+                }
+              },
+              {
+                "Curve": {
+                  "x1_pt": 278.277,
+                  "y1_pt": 280.688,
+                  "x2_pt": 262.176,
+                  "y2_pt": 274.055,
+                  "x_pt": 246.983,
+                  "y_pt": 265.295
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 246.983,
+                  "y_pt": 265.295
+                }
+              },
+              {
+                "Curve": {
+                  "x1_pt": 231.789,
+                  "y1_pt": 256.508,
+                  "x2_pt": 218.013,
+                  "y2_pt": 245.878,
+                  "x_pt": 207.014,
+                  "y_pt": 234.483
+                }
+              },
+              {
+                "Curve": {
+                  "x1_pt": 196.044,
+                  "y1_pt": 223.088,
+                  "x2_pt": 188.277,
+                  "y2_pt": 211.295,
+                  "x_pt": 184.479,
+                  "y_pt": 200.325
+                }
+              },
+              {
+                "Curve": {
+                  "x1_pt": 180.68,
+                  "y1_pt": 189.355,
+                  "x2_pt": 180.992,
+                  "y2_pt": 179.576,
+                  "x_pt": 185.386,
+                  "y_pt": 171.979
+                }
+              }
+            ],
+            "width_pt": 2.239,
+            "colour": [
+              192,
+              0,
+              0
+            ],
+            "alpha": 255,
+            "order": 1
+          }
+        ]
+      }
+    ]
+  },
+  "cells": {
+    "recalculation": "always",
+    "sheets": [
+      {
+        "name": "Shapes",
+        "cells": []
+      }
+    ]
+  },
+  "faces": {
+    "named": [
+      {
+        "face": "Calibri",
+        "source": "the workbook's font table",
+        "metric_substitute": "Carlito"
+      }
+    ],
+    "default": null,
+    "used": [],
+    "metric_compatible": [],
+    "not_metric_compatible": [],
+    "without_metric_substitute": []
+  },
+  "engine_computed": [],
+  "not_shown": []
+}

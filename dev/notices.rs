@@ -14,6 +14,13 @@ pub const LINEBREAK_NOTICES: &[&str] = &["NOTICE"];
 /// `LICENSE` beside the three files still derived from it, the `README.md` that states what the data
 /// is, and the records that state where its numbers come from and what moved.
 pub const LAYOUT_NOTICES: &[&str] = &["LICENSE", "README.md", "sources.json", "moves.json"];
+/// The notice, licence, provenance and documentation beside the standard's preset shape definitions.
+pub const SHAPE_NOTICES: &[&str] = &[
+    "ECMA-text-copyright-notice.txt",
+    "NOTICE",
+    "README.md",
+    "sources.json",
+];
 /// The licence that sits beside the font programs the character data is drawn with, under
 /// `assets/fonts` and `assets`: a notice rather than data a shaper reads, so it stays out of the
 /// identity however the face beside it is spelled.
@@ -35,6 +42,7 @@ pub fn notices(directory: &str) -> &'static [&'static str] {
         "docx-layout" => LAYOUT_NOTICES,
         "linebreak" => LINEBREAK_NOTICES,
         "fonts" => FONT_NOTICES,
+        "shape-definitions" => SHAPE_NOTICES,
         _ => &[],
     }
 }

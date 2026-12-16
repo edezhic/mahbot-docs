@@ -94,7 +94,7 @@ pub const OFFICE_SCOPE: &[(&str, &str)] = &[
     ),
     (
         "painted areas",
-        "every filled area — a rule, a border or a fill — with its extent, eight-bit colour and alpha, matched one-to-one within stated tolerances",
+        "every filled area — a rule, a border or a fill — with its extent, geometry, eight-bit colour and alpha, matched one-to-one within stated tolerances",
     ),
     (
         "stroked paths",
@@ -142,16 +142,24 @@ pub const OFFICE_NOT_COMPARED: &[(&str, &str)] = &[
         "the faces differ, so the same characters are drawn with different outlines; a shape comparison would compare the two faces, not the two documents",
     ),
     (
-        "picture crop",
-        "the record holds a picture's box and not how much of the picture is shown; the crop is not a recorded quantity, and a cropped picture's effect is judged by the page's pixels",
+        "picture crop and picture-fill clipping",
+        "the record holds a picture's box and not how much of the picture is shown; the crop is not a recorded quantity, and a cropped picture or a clipped picture fill's effect is judged by the page's pixels",
+    ),
+    (
+        "gradient and pattern fills",
+        "the record's filled-area model holds a solid colour and alpha, not a gradient's stops or a pattern's definition: the reference exports a gradient as a clipped sequence of filled bands the engine draws as one shading, and the engine names a pattern fill it cannot draw; both are judged by the page's pixels and a reviewed allowance",
     ),
     (
         "word spacing",
         "a line's words are compared as words, so a word glued to its neighbour or dropped is caught; how far apart two words sit inside the line is not compared",
     ),
     (
-        "stroke dash pattern, caps and joins",
-        "the record holds a stroked path's geometry, width, colour and alpha, and not its dash pattern, line cap or line join; the renderer draws dashed and dotted borders solid, and these details are judged only by the page's pixels where the pixels are compared",
+        "stroke dash pattern, caps and joins, compound lines and arrowheads",
+        "the record holds a stroked path's geometry, width, colour and alpha, and not its dash pattern, line cap, line join, compound lines or arrowheads; these details are judged only by the page's pixels where the pixels are compared",
+    ),
+    (
+        "shape effects",
+        "the record holds no shadow, reflection, glow or soft edge; an outer shadow and a reflection are drawn as far as a page description allows, a glow or soft edge is named, and all are judged by the page's pixels and the engine's unshown report",
     ),
     (
         "text transparency",

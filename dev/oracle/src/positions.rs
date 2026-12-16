@@ -690,6 +690,7 @@ impl Walker<'_> {
                 height_pt: round_pt(height),
                 colour: state.fill_colour,
                 alpha: channel(state.fill_alpha),
+                segments: path.segments.clone(),
                 order,
             });
         }
@@ -1846,6 +1847,28 @@ mod tests {
                 height_pt: 40.0,
                 colour: [255, 0, 0],
                 alpha: 128,
+                segments: vec![
+                    crate::oracle::record::PathSegmentRecord::Move {
+                        x_pt: 10.0,
+                        y_pt: 80.0,
+                    },
+                    crate::oracle::record::PathSegmentRecord::Line {
+                        x_pt: 40.0,
+                        y_pt: 80.0,
+                    },
+                    crate::oracle::record::PathSegmentRecord::Line {
+                        x_pt: 40.0,
+                        y_pt: 40.0,
+                    },
+                    crate::oracle::record::PathSegmentRecord::Line {
+                        x_pt: 10.0,
+                        y_pt: 40.0,
+                    },
+                    crate::oracle::record::PathSegmentRecord::Line {
+                        x_pt: 10.0,
+                        y_pt: 80.0,
+                    },
+                ],
                 order: 0,
             }]
         );

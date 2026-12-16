@@ -806,6 +806,15 @@ pub fn print(report: &Report, out: &mut dyn Write) {
         );
         let _ = writeln!(
             out,
+            "office pixels: each page's changed-pixel fraction is ratcheted against its recorded \
+             fraction — a rise is a regression and fails, a fall is an improvement recorded only by \
+             re-recording — and a page above its class's target is printed as a known gap; the \
+             structure cannot express gradient stops, pattern definitions, picture-fill clipping, \
+             dash patterns, caps, joins, compound lines, arrowheads or effects, which the page's \
+             pixels and the engine's unshown report judge"
+        );
+        let _ = writeln!(
+            out,
             "what the office comparison does not prove: {}",
             report.scope.office_does_not_prove
         );

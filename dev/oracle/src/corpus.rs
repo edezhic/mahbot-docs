@@ -278,6 +278,12 @@ pub fn documents() -> &'static [Document] {
         DECK,
         LAYOUT_DECK,
         FILLS_OUTLINES,
+        DOCX_SHAPE,
+        PPTX_SHAPE,
+        XLSX_SHAPE,
+        PPTX_GRADIENT_FILL,
+        PPTX_PICTURE_FILL,
+        PPTX_CUSTOM_OUTLINE,
         CROPPED_PICTURE,
         WORKBOOK,
         FORMULAS,
@@ -997,6 +1003,96 @@ pub const FILLS_OUTLINES: Document = Document {
     id: "pptx/fills-outlines",
     format: Format::Pptx,
     source: Source::Direct(document_engine::test_support::build::pptx_shape_fills_outlines),
+    formula: NO_INPUT,
+    volatile_cells: &[],
+    steps: &[],
+    layout: Layout::PagesClaimed,
+    blank: &[],
+    not_shown: &[],
+    engine_computed: &[],
+};
+
+/// A Word document with a filled, outlined and rotated ellipse shape.
+pub const DOCX_SHAPE: Document = Document {
+    id: "docx/shape",
+    format: Format::Docx,
+    source: Source::Direct(
+        document_engine::test_support::build::docx_shape_filled_outlined_rotated,
+    ),
+    formula: NO_INPUT,
+    volatile_cells: &[],
+    steps: &[],
+    layout: Layout::PagesClaimed,
+    blank: &[],
+    not_shown: &[],
+    engine_computed: &[],
+};
+
+/// A deck with a filled, outlined and rotated ellipse shape.
+pub const PPTX_SHAPE: Document = Document {
+    id: "pptx/shape",
+    format: Format::Pptx,
+    source: Source::Direct(
+        document_engine::test_support::build::pptx_shape_filled_outlined_rotated,
+    ),
+    formula: NO_INPUT,
+    volatile_cells: &[],
+    steps: &[],
+    layout: Layout::PagesClaimed,
+    blank: &[],
+    not_shown: &[],
+    engine_computed: &[],
+};
+
+/// A workbook with a filled, outlined and rotated ellipse shape.
+pub const XLSX_SHAPE: Document = Document {
+    id: "xlsx/shape",
+    format: Format::Xlsx,
+    source: Source::Direct(
+        document_engine::test_support::build::xlsx_shape_filled_outlined_rotated,
+    ),
+    formula: NO_INPUT,
+    volatile_cells: &[],
+    steps: &[],
+    layout: Layout::PagesClaimed,
+    blank: &[],
+    not_shown: &[],
+    engine_computed: &[],
+};
+
+/// A deck with a gradient-filled shape.
+pub const PPTX_GRADIENT_FILL: Document = Document {
+    id: "pptx/gradient-fill",
+    format: Format::Pptx,
+    source: Source::Direct(document_engine::test_support::build::pptx_shape_gradient_fill),
+    formula: NO_INPUT,
+    volatile_cells: &[],
+    steps: &[],
+    layout: Layout::PagesClaimed,
+    blank: &[],
+    not_shown: &[],
+    engine_computed: &[],
+};
+
+/// A deck with a picture-filled shape.
+pub const PPTX_PICTURE_FILL: Document = Document {
+    id: "pptx/picture-fill",
+    format: Format::Pptx,
+    source: Source::Direct(document_engine::test_support::build::pptx_shape_picture_fill),
+    formula: NO_INPUT,
+    volatile_cells: &[],
+    steps: &[],
+    layout: Layout::PagesClaimed,
+    blank: &[],
+    not_shown: &[],
+    engine_computed: &[],
+};
+
+/// A deck with a shape drawn from a custom outline.
+pub const PPTX_CUSTOM_OUTLINE: Document = Document {
+    id: "pptx/custom-outline",
+    format: Format::Pptx,
+    source: Source::Direct(document_engine::test_support::build::pptx_shape_custom_outline),
     formula: NO_INPUT,
     volatile_cells: &[],
     steps: &[],

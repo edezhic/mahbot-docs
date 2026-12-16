@@ -30,7 +30,7 @@ use crate::vocabulary::vocabulary;
 /// One element of a part: its name, its attributes and its children, with the text it holds.
 ///
 /// Its name and its attributes' names are the ones [`crate::names`] answers for them.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(crate) struct Node {
     pub(crate) name: String,
     attributes: Vec<(String, String)>,

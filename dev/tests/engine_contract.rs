@@ -435,9 +435,16 @@ fn the_crate_identity_covers_the_captured_parts() {
             "the crate's identity does not cover the captured part `{name}`"
         );
     }
+    assert!(
+        identity
+            .components
+            .contains_key("shape-definitions:presetShapeDefinitions.xml"),
+        "the crate's identity does not cover the preset shape definitions"
+    );
     for notice in crate::notices::PPTX_NOTICES
         .iter()
         .chain(crate::notices::DOCX_NOTICES)
+        .chain(crate::notices::SHAPE_NOTICES)
     {
         assert!(
             !identity.components.keys().any(|key| key.ends_with(notice)),
@@ -459,6 +466,7 @@ fn every_asset_notice_is_present() {
         "linebreak",
         "docx-layout",
         "fonts",
+        "shape-definitions",
     ] {
         let named = notices(directory);
         assert!(

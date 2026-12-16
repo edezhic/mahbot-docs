@@ -53,6 +53,18 @@ pub(crate) enum UnshownKind {
     Equation,
     /// A shape whose kind a renderer does not draw.
     Shape,
+    /// A shape geometry a renderer could not construct; the shape is drawn as its own frame.
+    ShapeGeometry,
+    /// A shape fill a renderer could not draw as the document states it.
+    ShapeFill,
+    /// A shape outline a renderer could not draw as the document states it.
+    ShapeOutline,
+    /// A shape effect a renderer could not draw.
+    ShapeEffect,
+    /// A shape property a renderer ignored and drew nothing of.
+    ShapeProperty,
+    /// Shape text a renderer did not draw.
+    ShapeText,
     /// A picture a renderer could not place or embed.
     Picture,
     /// A formula cell the engine could not compute and the workbook states no value for, so there
@@ -93,6 +105,12 @@ impl UnshownKind {
             Self::Page => Words::Reading(marks.get("unshown_page")),
             Self::Equation => Words::Render("render_unshown_equation"),
             Self::Shape => Words::Render("render_unshown_shape"),
+            Self::ShapeGeometry => Words::Render("render_unshown_shape_geometry"),
+            Self::ShapeFill => Words::Render("render_unshown_shape_fill"),
+            Self::ShapeOutline => Words::Render("render_unshown_shape_outline"),
+            Self::ShapeEffect => Words::Render("render_unshown_shape_effect"),
+            Self::ShapeProperty => Words::Render("render_unshown_shape_property"),
+            Self::ShapeText => Words::Render("render_unshown_shape_text"),
             Self::Picture => Words::Render("render_unshown_picture"),
             Self::Formula => Words::Render("render_unshown_formula"),
             Self::Crop => Words::Render("render_unshown_crop"),

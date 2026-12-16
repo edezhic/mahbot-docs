@@ -563,7 +563,17 @@
     "shape_work_max": 65536,
     "faces_retained_max": 32,
     "faces_retained_bytes_max": 134217728,
-    "face_decisions_max": 131072
+    "face_decisions_max": 131072,
+    "shape_formula_depth_max": 16,
+    "shape_path_commands_max": 6000,
+    "shape_group_depth_max": 8,
+    "shape_arrow_pt_max": 144.0,
+    "shape_tile_max": 64,
+    "shape_curve_steps_max": 16,
+    "shape_reflection_strips_max": 16,
+    "shape_alpha_steps_max": 255,
+    "shape_gradient_stops_max": 256,
+    "shape_effects_max": 64
   },
   "page": {
     "width_pt": 595.28,
@@ -4982,6 +4992,42 @@
         "rendering"
       ]
     },
+    "render_unshown_shape_geometry": {
+      "text": "{count} shape{s} whose geometry is not drawn",
+      "printed_by": [
+        "rendering"
+      ]
+    },
+    "render_unshown_shape_fill": {
+      "text": "{count} shape fill{s} not drawn as stated",
+      "printed_by": [
+        "rendering"
+      ]
+    },
+    "render_unshown_shape_outline": {
+      "text": "{count} shape outline{s} not drawn as stated",
+      "printed_by": [
+        "rendering"
+      ]
+    },
+    "render_unshown_shape_effect": {
+      "text": "{count} shape effect{s} not drawn",
+      "printed_by": [
+        "rendering"
+      ]
+    },
+    "render_unshown_shape_property": {
+      "text": "{count} shape attribute{s} ignored",
+      "printed_by": [
+        "rendering"
+      ]
+    },
+    "render_unshown_shape_text": {
+      "text": "{count} shape text{s} not drawn",
+      "printed_by": [
+        "rendering"
+      ]
+    },
     "render_unshown_picture": {
       "text": "{count} picture{s} not drawn",
       "printed_by": [
@@ -5630,6 +5676,36 @@
       "rendering"
     ],
     "face_decisions_max": [
+      "rendering"
+    ],
+    "shape_formula_depth_max": [
+      "rendering"
+    ],
+    "shape_path_commands_max": [
+      "rendering"
+    ],
+    "shape_group_depth_max": [
+      "rendering"
+    ],
+    "shape_arrow_pt_max": [
+      "rendering"
+    ],
+    "shape_tile_max": [
+      "rendering"
+    ],
+    "shape_curve_steps_max": [
+      "rendering"
+    ],
+    "shape_reflection_strips_max": [
+      "rendering"
+    ],
+    "shape_alpha_steps_max": [
+      "rendering"
+    ],
+    "shape_gradient_stops_max": [
+      "rendering"
+    ],
+    "shape_effects_max": [
       "rendering"
     ],
     "formula_depth_max": [

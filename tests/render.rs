@@ -1537,11 +1537,17 @@ const DOCUMENT_KINDS: [&str; 8] = [
 ];
 
 /// The marks content on a page owns: a page names each, and the document's report never does.
-const PAGE_KINDS: [&str; 8] = [
+const PAGE_KINDS: [&str; 14] = [
     "render_unshown_picture",
     "render_unshown_missing_part",
     "render_unshown_equation",
     "render_unshown_shape",
+    "render_unshown_shape_geometry",
+    "render_unshown_shape_fill",
+    "render_unshown_shape_outline",
+    "render_unshown_shape_effect",
+    "render_unshown_shape_property",
+    "render_unshown_shape_text",
     "render_unshown_link",
     "render_unshown_crop",
     "render_unshown_formula",
@@ -5891,5 +5897,143 @@ fn a_document_reads_a_face_once_however_many_cells_ask() {
         parsed(40, 40, false),
         parsed(40, 1, false),
         "a candidate that states no character of the block is read once, not once per cell"
+    );
+}
+
+#[test]
+fn a_page_of_preset_shapes_names_nothing_undrawn() {
+    let directory = scratch();
+    for name in [
+        "shape.docx",
+        "shape.pptx",
+        "shape.xlsx",
+        "shape-presets.pptx",
+        "gradient-fill.pptx",
+        "picture-fill.pptx",
+        "custom-outline.pptx",
+    ] {
+        let strings = render_strings(&directory, name);
+        for mark in [
+            "render_unshown_shape_geometry",
+            "render_unshown_shape_fill",
+            "render_unshown_shape_outline",
+            "render_unshown_shape_effect",
+            "render_unshown_shape_property",
+            "render_unshown_shape_text",
+        ] {
+            let pattern = sentence(vocabulary().marks.get(mark)).expect("a sentence");
+            for line in &strings {
+                assert!(!pattern.is_match(line), "{name} prints {line:?}");
+            }
+        }
+        let document =
+            documents::document(name).unwrap_or_else(|| panic!("`{name}` is a corpus document"));
+        let path = write(directory.path(), name, &(document.build)());
+        let (rendered, marks) =
+            document_engine::test_support::drawn::render_with_marks(&path, name, faces());
+        let Rendered::Pages { pages, .. } = rendered else {
+            panic!("{name} was refused");
+        };
+        assert_eq!(marks.len(), pages.len(), "{name} draws every page");
+        for page in &marks {
+            assert!(
+                !page.fills.is_empty() || !page.paths.is_empty() || !page.pictures.is_empty(),
+                "{name} page {} drew nothing",
+                page.number
+            );
+        }
+        if name == "shape-presets.pptx" {
+            let curved = marks.iter().any(|page| {
+                page.fills.iter().any(|fill| {
+                    fill.segments.iter().any(|segment| {
+                        matches!(
+                            segment,
+                            document_engine::test_support::drawn::MarkedSegment::Curve(..)
+                        )
+                    })
+                })
+            });
+            assert!(curved, "{name} draws its ellipses as curves");
+        }
+    }
+}
+
+#[test]
+fn each_shape_property_the_engine_cannot_draw_is_named_as_what_it_is() {
+    let strings = render_strings(&scratch(), "shape-unshown.pptx");
+    for mark in [
+        "render_unshown_shape_geometry",
+        "render_unshown_shape_fill",
+        "render_unshown_shape_outline",
+        "render_unshown_shape_effect",
+        "render_unshown_shape_property",
+    ] {
+        let expected = vocabulary()
+            .marks
+            .format(mark, &[("count", "1"), ("s", "")]);
+        assert!(
+            strings.iter().any(|line| line.contains(&expected)),
+            "shape-unshown.pptx does not print {expected:?} in {strings:?}"
+        );
+    }
+}
+
+#[test]
+fn a_translucent_open_arrowhead_carries_the_stroke_s_alpha() {
+    let document = |arrow: bool| {
+        let stroke = if arrow {
+            r#"<v:stroke endarrow="arrow" opacity="50%"/>"#
+        } else {
+            r#"<v:stroke opacity="50%"/>"#
+        };
+        format!(
+            concat!(
+                r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" "#,
+                r#"xmlns:v="urn:schemas-microsoft-com:vml"><w:body><w:p><w:r><w:pict>"#,
+                r##"<v:shape style="width:120pt;height:40pt" path="m 0,20 l 120,20 e" "##,
+                r##"filled="f" stroked="t" strokecolor="#000000" strokeweight="4pt">"##,
+                "{stroke}</v:shape></w:pict></w:r></w:p>",
+                r#"<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr></w:body></w:document>"#,
+            ),
+            stroke = stroke
+        )
+    };
+    let picture = |arrow: bool| {
+        let directory = scratch();
+        let bytes = zip_parts(&[("word/document.xml", document(arrow).as_bytes())]);
+        let path = write(directory.path(), "arrow.docx", &bytes);
+        let (_, pages) = pages(&path, "arrow.docx");
+        pages[0].picture.clone().expect("the page is drawn")
+    };
+    let plain = picture(false);
+    let arrowed = picture(true);
+    assert_eq!(
+        (plain.width, plain.height),
+        (arrowed.width, arrowed.height),
+        "the two documents draw the same page"
+    );
+    let mut arrow_pixels = 0_usize;
+    let mut darkest = u8::MAX;
+    for (one, other) in plain
+        .rgba
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(arrowed.rgba.as_chunks::<4>().0)
+    {
+        if i32::from(other[0]) + 8 < i32::from(one[0])
+            || i32::from(other[1]) + 8 < i32::from(one[1])
+            || i32::from(other[2]) + 8 < i32::from(one[2])
+        {
+            arrow_pixels += 1;
+            darkest = darkest.min(other[0].min(other[1]).min(other[2]));
+        }
+    }
+    assert!(arrow_pixels > 0, "the open arrowhead drew pixels");
+    // Where the arrowhead overlaps the line its half alpha compounds once more, to a quarter of
+    // black; an opaque arrowhead would reach black.
+    assert!(
+        darkest > 50,
+        "the open arrowhead draws at the stroke's half alpha, darkest channel {darkest}"
     );
 }

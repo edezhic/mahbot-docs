@@ -55,12 +55,12 @@
 //!
 //! # Where it deliberately differs
 //!
-//! * A shape's solid fill and its solid outline are drawn: the fill as a rule across the shape's
-//!   frame, the outline as four rules, one per side. A gradient, a pattern or an image fill is not
-//!   drawn and is named; a freeform and a three-dimensional shape are counted as shapes not drawn. A
-//!   shape that draws no text and names no placeholder is counted only when it had no decoration to
-//!   draw: an empty placeholder — one holding the single empty paragraph an edit gives it — draws
-//!   nothing and is no loss.
+//! * A shape's fill, outline, geometry, effects and transform are drawn through the shared shape
+//!   paint layer, which names each property it cannot draw rather than silently replacing it. A
+//!   three-dimensional shape is drawn flat and its property named; a pattern fill is named. A shape
+//!   that draws no text and names no placeholder is counted only when it had no paint to draw: an
+//!   empty placeholder — one holding the single empty paragraph an edit gives it — draws nothing and
+//!   is no loss.
 //! * A picture's `a:srcRect` crop is not applied: the picture is drawn whole into the box the slide
 //!   states, and the report names the crop.
 //! * A justified paragraph is drawn flush left: the word spacing a justification adds is not
@@ -101,7 +101,8 @@ use crate::writing::docx::layout::read::on;
 
 use super::frame::{Holds, Media, Stated};
 use super::package::Package;
-use super::page::{self, Canvas, Colour, Frame, Image, ROTATION_UNITS, Size};
+use super::page::{self, Canvas, Colour, Frame, Image, Size};
+use super::shape::{Fill, Orientation, Placement, apply_placement, paint};
 use super::theme::{self, Palette, Set, Theme};
 use super::xml::Node;
 use super::{Item, Laid, Page, Rule, Text, parsed};
@@ -496,6 +497,8 @@ fn draw_slide(
             placeholders,
             faces,
             deck,
+            None,
+            0,
         );
     }
 }
@@ -528,6 +531,8 @@ struct Scheme {
     /// through: a slide's `p:clrMapOvr` may mean a different scheme slot by the same name than its
     /// layout does. Shared rather than copied: every slide of the master takes the same scheme.
     palette: Rc<Palette>,
+    /// The theme's format scheme: the fill, line and effect style lists its shapes refer to.
+    formats: paint::ThemeScheme,
     /// What the presentation states once for its pages: its default text style, its first master's
     /// styles and the theme's minor set.
     defaults: Defaults,
@@ -739,12 +744,23 @@ impl Placeholders {
 impl Scheme {
     /// The theme, palette and defaults a master's theme part states.
     fn read(package: &Package<'_>, presentation: &Node, theme_part: &str) -> Self {
-        let theme = Theme::read(package, theme_part);
-        let palette = Rc::new(Palette::read(package, theme_part));
+        let (theme, palette, formats) = match package.tree(theme_part) {
+            Some(root) => {
+                let formats = paint::ThemeScheme::read(&root);
+                let palette = std::rc::Rc::clone(&formats.colours);
+                (Theme::from_root(&root), palette, formats)
+            }
+            None => (
+                Theme::default(),
+                Rc::new(Palette::default()),
+                paint::ThemeScheme::default(),
+            ),
+        };
         let defaults = Defaults::read(package, presentation, &theme);
         Self {
             theme,
             palette,
+            formats,
             defaults,
         }
     }
@@ -756,6 +772,7 @@ impl Scheme {
         map.override_with(slide.child("p:clrMapOvr"));
         Deck {
             theme: &self.theme,
+            formats: &self.formats,
             defaults: &self.defaults,
             colours: Colours {
                 palette: Rc::clone(&self.palette),
@@ -770,6 +787,8 @@ impl Scheme {
 struct Deck<'a> {
     /// The theme the slide's master names, which answers every theme reference a run makes.
     theme: &'a Theme,
+    /// The theme's format scheme, which answers every shape style reference.
+    formats: &'a paint::ThemeScheme,
     /// The presentation's own default text style and its first master's styles.
     defaults: &'a Defaults,
     /// The colours the slide resolves its logical slots through.
@@ -794,7 +813,7 @@ fn placeholder_shapes(root: &Node) -> Vec<Placeholder> {
                 frame: shape
                     .child("p:spPr")
                     .and_then(|properties| properties.child("a:xfrm"))
-                    .and_then(frame_of),
+                    .and_then(|xfrm| super::shape::shape_frame(xfrm).ok().flatten()),
                 levels: Levels::read(text.and_then(|text| text.child("a:lstStyle"))),
                 boxed: Boxed::read(text.and_then(|text| text.child("a:bodyPr"))),
             })
@@ -867,115 +886,6 @@ fn length(node: &Node, name: &str) -> Option<f64> {
 }
 
 // ── frames and groups ──────────────────────────────────────────────────────────────────────────
-
-/// The frame an `a:xfrm` states, in points, or `None` when it states no offset or extent.
-fn frame_of(xfrm: &Node) -> Option<Frame> {
-    let offset = xfrm.child("a:off")?;
-    let extent = xfrm.child("a:ext")?;
-    Some(Frame {
-        x: length(offset, "x")?,
-        y: length(offset, "y")?,
-        width: length(extent, "cx")?,
-        height: length(extent, "cy")?,
-    })
-}
-
-/// A group's mapping of its children's own coordinates onto the page: a child's x is multiplied by
-/// [`across`](Self::across) and moved [`right`](Self::right), its y by [`down`](Self::down) and
-/// moved [`under`](Self::under).
-#[derive(Clone, Copy)]
-struct Placement {
-    /// The factor a child's x coordinates are scaled by.
-    across: f64,
-    /// The factor a child's y coordinates are scaled by, and its text's size with them.
-    down: f64,
-    /// How far right a child's origin moves, in points.
-    right: f64,
-    /// How far down a child's origin moves, in points.
-    under: f64,
-}
-
-impl Placement {
-    /// The mapping that moves nothing.
-    fn identity() -> Self {
-        Self {
-            across: 1.0,
-            down: 1.0,
-            right: 0.0,
-            under: 0.0,
-        }
-    }
-
-    /// The mapping a group's `a:xfrm` states: its own offset and extent against the extent its
-    /// children were drawn in.
-    fn of(xfrm: &Node) -> Option<Self> {
-        let offset = xfrm.child("a:off")?;
-        let extent = xfrm.child("a:ext")?;
-        let child_offset = xfrm.child("a:chOff")?;
-        let child_extent = xfrm.child("a:chExt")?;
-        let across = ratio(length(extent, "cx")?, length(child_extent, "cx")?);
-        let down = ratio(length(extent, "cy")?, length(child_extent, "cy")?);
-        Some(Self {
-            across,
-            down,
-            right: length(offset, "x")? - length(child_offset, "x")? * across,
-            under: length(offset, "y")? - length(child_offset, "y")? * down,
-        })
-    }
-
-    /// This mapping applied outside `inner`. Two groups whose stated extents multiply past what a
-    /// coordinate can hold move nothing rather than drawing the page at an infinity.
-    fn then(self, inner: Self) -> Self {
-        let composed = Self {
-            across: self.across * inner.across,
-            down: self.down * inner.down,
-            right: self.across * inner.right + self.right,
-            under: self.down * inner.under + self.under,
-        };
-        if composed.finite() {
-            composed
-        } else {
-            Self::identity()
-        }
-    }
-
-    /// Whether every factor and offset is a finite number.
-    fn finite(self) -> bool {
-        [self.across, self.down, self.right, self.under]
-            .iter()
-            .all(|value| value.is_finite())
-    }
-
-    /// `frame` in the page's own coordinates, each held to the largest page a render draws so a
-    /// stated length that overflows on multiplication never reaches the page as an infinity.
-    fn frame(self, frame: Frame) -> Frame {
-        let max = vocabulary().render.page_pt_max;
-        let held = |value: f64| {
-            if value.is_finite() {
-                value.clamp(-max, max)
-            } else {
-                0.0
-            }
-        };
-        Frame {
-            x: held(frame.x * self.across + self.right),
-            y: held(frame.y * self.down + self.under),
-            width: held(frame.width * self.across),
-            height: held(frame.height * self.down),
-        }
-    }
-}
-
-/// The factor a child's length is scaled by: `outer` over `inner`, and one when the group states no
-/// extent for its children or a ratio that is no finite number.
-fn ratio(outer: f64, inner: f64) -> f64 {
-    if inner > 0.0 {
-        let ratio = outer / inner;
-        if ratio.is_finite() { ratio } else { 1.0 }
-    } else {
-        1.0
-    }
-}
 
 // ── colours: the scheme, the map, and the fill a shape states ───────────────────────────────────
 
@@ -1151,6 +1061,11 @@ impl ColourMap {
             *self = Self::read(Some(stated));
         }
     }
+
+    /// The map's pairs.
+    fn pairs(&self) -> BTreeMap<String, String> {
+        self.0.clone()
+    }
 }
 
 /// The colours a slide's shapes resolve through: the deck's own scheme and the map each logical name
@@ -1173,6 +1088,11 @@ impl Colours {
     /// The colour a fill states, when it is one this arm can draw.
     fn solid(&self, fill: &Node) -> Option<Colour> {
         fill.children.iter().find_map(Paint::read)?.resolve(self)
+    }
+
+    /// The slide's colour map, as the shape paint layer reads it.
+    fn map(&self) -> BTreeMap<String, String> {
+        self.map.pairs()
     }
 }
 
@@ -1697,7 +1617,7 @@ impl Style {
         page.measure(
             faces,
             &self.asked(&named, text, direction, scale),
-            self.size * scale,
+            scaled(self.size, scale),
         )
     }
 
@@ -1715,7 +1635,7 @@ impl Style {
         page.measure_prefixes(
             faces,
             &self.asked(&named, text, direction, scale),
-            self.size * scale,
+            scaled(self.size, scale),
         )
     }
 
@@ -1733,7 +1653,7 @@ impl Style {
             bold: self.bold,
             italic: self.italic,
             direction,
-            kerning: self.kerns(self.size * scale),
+            kerning: self.kerns(scaled(self.size, scale)),
             ligatures: self.ligatures,
         }
     }
@@ -2549,6 +2469,11 @@ fn wrap(
     wrapping.finish()
 }
 
+/// A length scaled by an enclosing group, held to the largest page a render draws.
+fn scaled(value: f64, scale: f64) -> f64 {
+    super::shape::held(value * scale)
+}
+
 /// How far a line reaches above its baseline and below it, in points: as far above as its text or its
 /// tallest equation does, as far below as the deeper of the two, with the surplus of the line's
 /// stated height falling below the baseline, and the gap a display equation keeps above itself added
@@ -2565,11 +2490,14 @@ fn extent_of(line: &Line, scale: f64) -> (f64, f64) {
         height => (floor.max(height), line.descent),
     };
     let (ascent, descent) = super::math::reach(
-        height * scale,
-        ((height - descent) * scale, descent * scale),
-        (line.math_ascent * scale, line.math_descent * scale),
+        scaled(height, scale),
+        (scaled(height - descent, scale), scaled(descent, scale)),
+        (
+            scaled(line.math_ascent, scale),
+            scaled(line.math_descent, scale),
+        ),
     );
-    (ascent + line.space_before * scale, descent)
+    (ascent + scaled(line.space_before, scale), descent)
 }
 
 /// Note the face each line stands on, when it is not one its run names: the page is taller than the
@@ -2599,10 +2527,11 @@ fn draw_body(
     theme: &Theme,
 ) {
     let first = page.items.len();
-    let left = frame.x + body.left * scale;
-    let top = frame.y + body.top * scale;
-    let across = (frame.width - (body.left + body.right) * scale).max(page::FIT);
-    let down = (frame.height - (body.top + body.bottom) * scale).max(0.0);
+    let left = frame.x + scaled(body.left, scale);
+    let top = frame.y + scaled(body.top, scale);
+    let across =
+        (frame.width - (scaled(body.left, scale) + scaled(body.right, scale))).max(page::FIT);
+    let down = (frame.height - (scaled(body.top, scale) + scaled(body.bottom, scale))).max(0.0);
     let width = if body.wrap { across } else { f64::INFINITY };
     let laid: Vec<(&Paragraph, Direction, Vec<Line>)> = body
         .paragraphs
@@ -2721,7 +2650,7 @@ impl Drawing<'_> {
                 self.page,
                 self.faces,
                 self.theme,
-                self.left + (paragraph.margin + shift + x) * self.scale,
+                self.left + scaled(paragraph.margin + shift + x, self.scale),
                 baseline,
                 &segment.text,
                 &segment.style,
@@ -2738,7 +2667,7 @@ impl Drawing<'_> {
             math.place(
                 self.page,
                 self.faces,
-                self.left + (paragraph.margin + shift + x) * self.scale,
+                self.left + scaled(paragraph.margin + shift + x, self.scale),
                 baseline,
                 self.scale,
             );
@@ -2754,7 +2683,7 @@ impl Drawing<'_> {
                 paragraph,
                 marker,
                 self.counted,
-                self.left + shift + (paragraph.margin + paragraph.indent) * self.scale,
+                self.left + shift + scaled(paragraph.margin + paragraph.indent, self.scale),
                 baseline,
                 self.scale,
                 direction,
@@ -2847,7 +2776,7 @@ fn draw_text(
             text: text.to_string(),
             x_pt: x,
             baseline_pt: baseline,
-            size_pt: style.size * scale,
+            size_pt: scaled(style.size, scale),
             bold: style.bold,
             italic: style.italic,
             colour: style.colour,
@@ -2855,11 +2784,12 @@ fn draw_text(
             spaced: false,
             named: style.named(theme, text),
             direction,
-            kerning: style.kerns(style.size * scale),
+            kerning: style.kerns(scaled(style.size, scale)),
             ligatures: style.ligatures,
             drawn: None,
             ascent_pt: 0.0,
             descent_pt: 0.0,
+            transform: None,
         },
     );
 }
@@ -2870,7 +2800,8 @@ fn draw_text(
 #[expect(
     clippy::too_many_arguments,
     reason = "one tree: the package, the page, the element, its relationships, where it stands, the \
-              placeholders it inherits, the faces it draws with and what the slide is drawn with"
+              placeholders it inherits, the faces it draws with, what the slide is drawn with, the \
+              fill its group hands down and how many groups enclose it"
 )]
 fn draw_shapes(
     package: &Package<'_>,
@@ -2881,6 +2812,8 @@ fn draw_shapes(
     placeholders: &Placeholders,
     faces: &Faces,
     deck: &Deck<'_>,
+    group_fill: Option<&Fill>,
+    depth: usize,
 ) {
     for shape in &parent.children {
         draw_shape(
@@ -2892,6 +2825,8 @@ fn draw_shapes(
             placeholders,
             faces,
             deck,
+            group_fill,
+            depth,
         );
     }
 }
@@ -2901,7 +2836,8 @@ fn draw_shapes(
     clippy::too_many_arguments,
     reason = "one shape of a tree: the package it is read from, the page, the shape, its \
               relationships, where it stands, the placeholders it inherits, the faces it draws \
-              with and what the slide is drawn with"
+              with, what the slide is drawn with, the fill its group hands down and how many groups \
+              enclose it"
 )]
 fn draw_shape(
     package: &Package<'_>,
@@ -2912,9 +2848,21 @@ fn draw_shape(
     placeholders: &Placeholders,
     faces: &Faces,
     deck: &Deck<'_>,
+    group_fill: Option<&Fill>,
+    depth: usize,
 ) {
     match node.name.as_str() {
-        "p:sp" => shape(page, node, placement, placeholders, faces, deck),
+        "p:sp" | "p:cxnSp" => shape(
+            package,
+            page,
+            node,
+            rels,
+            placement,
+            placeholders,
+            faces,
+            deck,
+            group_fill,
+        ),
         "p:pic" => picture(package, page, node, rels, placement),
         "p:graphicFrame" => {
             graphic_frame(package, page, node, rels, placement, faces, deck);
@@ -2928,6 +2876,8 @@ fn draw_shape(
             placeholders,
             faces,
             deck,
+            group_fill,
+            depth,
         ),
         // The tree's own properties and the group's are not shapes.
         "p:nvGrpSpPr" | "p:grpSpPr" => {}
@@ -2948,6 +2898,8 @@ fn draw_shape(
                         placeholders,
                         faces,
                         deck,
+                        group_fill,
+                        depth,
                     );
                 }
             } else {
@@ -2957,25 +2909,29 @@ fn draw_shape(
     }
 }
 
-/// A `p:sp`: the text its body holds, at the frame it states or the one its placeholder inherits.
+/// A `p:sp`: its paint and the text its body holds, at the frame it states or the one its
+/// placeholder inherits.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one shape: the package it is read from, the page, the shape, its relationships, where \
+              it stands, the placeholders it inherits, the faces it draws with, what the slide is \
+              drawn with and the fill its group hands down"
+)]
 fn shape(
+    package: &Package<'_>,
     page: &mut Page,
     node: &Node,
+    rels: &BTreeMap<String, String>,
     placement: Placement,
     placeholders: &Placeholders,
     faces: &Faces,
     deck: &Deck<'_>,
+    group_fill: Option<&Fill>,
 ) {
     let properties = node.child("p:spPr");
-    if properties.is_some_and(|properties| {
-        properties.child("a:custGeom").is_some() || properties.child("a:sp3d").is_some()
-    }) {
-        page.add_unshown(UnshownKind::Shape, 1);
-        return;
-    }
     let own = properties
         .and_then(|properties| properties.child("a:xfrm"))
-        .and_then(frame_of)
+        .and_then(|xfrm| super::shape::shape_frame(xfrm).ok().flatten())
         .map(|frame| placement.frame(frame));
     let kind = Kind::of(node);
     let (frame, defaulted) = if let Some(frame) = own {
@@ -2999,15 +2955,50 @@ fn shape(
         .child("p:txBody")
         .map(|text| body(text, &inherited, &deck.colours))
         .filter(has_text);
-    let handled = decoration(page, frame, properties, &deck.colours);
+    let map = deck.colours.map();
+    let fetch = |part: &str| package.picture(part);
+    let context = paint::Context {
+        theme: deck.formats,
+        map: &map,
+        rels: Some(rels),
+        pictures: Some(&fetch),
+        group_fill,
+    };
+    let mut painted = paint::read(properties, node.child("p:style"), frame, &context);
+    let named = !painted.issues.is_empty();
+    let paints = painted.paint.paints();
+    super::shape::note_issues(page, painted.issues);
+    apply_placement(&mut painted.paint, placement);
+    let (item, text_rect, transform) = paint::to_item(&painted.paint, frame);
+    let mut handled = false;
+    if let Item::Shape(shape) = item
+        && !shape.paths.is_empty()
+    {
+        page.push(Item::Shape(shape));
+        handled = true;
+    }
     if text.is_none() && !handled {
-        if placeholder(node).is_none() {
+        if placeholder(node).is_none() && !named && paints {
             page.add_unshown(UnshownKind::Shape, 1);
         }
         return;
     }
     if let Some(text) = &text {
-        draw_body(page, frame, text, placement.down, false, faces, deck.theme);
+        let first = page.items.len();
+        draw_body(
+            page,
+            text_rect.unwrap_or(frame),
+            text,
+            placement.vertical_scale(),
+            false,
+            faces,
+            deck.theme,
+        );
+        for item in &mut page.items[first..] {
+            if let Item::Text(text) = item {
+                text.transform = transform;
+            }
+        }
     }
     if defaulted && page.items.len() > drawn {
         page.default_placeholder();
@@ -3029,67 +3020,12 @@ fn has_text(body: &Body) -> bool {
     })
 }
 
-/// Draw a shape's solid fill and its solid outline, and count a fill kind this arm does not draw.
-/// Answers whether the shape had any decoration at all.
-fn decoration(page: &mut Page, frame: Frame, properties: Option<&Node>, colours: &Colours) -> bool {
-    let Some(properties) = properties else {
-        return false;
-    };
-    let mut handled = false;
-    if let Some(colour) = properties
-        .child("a:solidFill")
-        .and_then(|fill| colours.solid(fill))
-    {
-        page.push(Item::Rule(Rule {
-            x_pt: frame.x,
-            y_pt: frame.y,
-            width_pt: frame.width,
-            height_pt: frame.height,
-            colour,
-        }));
-        handled = true;
-    } else if ["a:gradFill", "a:blipFill", "a:pattFill"]
-        .iter()
-        .any(|name| properties.child(name).is_some())
-    {
-        page.add_unshown(UnshownKind::Shape, 1);
-        handled = true;
-    }
-    if let Some(line) = properties.child("a:ln")
-        && let Some(colour) = line
-            .child("a:solidFill")
-            .and_then(|fill| colours.solid(fill))
-    {
-        let width = line
-            .attribute("w")
-            .and_then(parsed)
-            .map_or(1.0, |emu| emu / page::EMU_PER_POINT)
-            .max(0.25);
-        let sides = [
-            (frame.x, frame.y, frame.width, width),
-            (frame.x, frame.y + frame.height - width, frame.width, width),
-            (frame.x, frame.y, width, frame.height),
-            (frame.x + frame.width - width, frame.y, width, frame.height),
-        ];
-        for (x_pt, y_pt, width_pt, height_pt) in sides {
-            page.push(Item::Rule(Rule {
-                x_pt,
-                y_pt,
-                width_pt,
-                height_pt,
-                colour,
-            }));
-        }
-        handled = true;
-    }
-    handled
-}
-
-/// A `p:grpSp`: its children under its own scale and offset.
+/// A `p:grpSp`: its children under its own scale and offset, with the fill it states for them.
 #[expect(
     clippy::too_many_arguments,
     reason = "one group: the package, the page, the element, its relationships, where it stands, the \
-              placeholders it inherits, the faces it draws with and what the slide is drawn with"
+              placeholders it inherits, the faces it draws with, what the slide is drawn with, the \
+              fill its parent hands down and how many groups enclose it"
 )]
 fn group(
     package: &Package<'_>,
@@ -3100,21 +3036,47 @@ fn group(
     placeholders: &Placeholders,
     faces: &Faces,
     deck: &Deck<'_>,
+    group_fill: Option<&Fill>,
+    depth: usize,
 ) {
-    let inner = node
-        .child("p:grpSpPr")
-        .and_then(|properties| properties.child("a:xfrm"))
-        .and_then(Placement::of)
-        .unwrap_or_else(Placement::identity);
+    if depth >= vocabulary().render.shape_group_depth_max {
+        page.add_unshown(UnshownKind::Shape, 1);
+        return;
+    }
+    let properties = node.child("p:grpSpPr");
+    let xfrm = properties.and_then(|properties| properties.child("a:xfrm"));
+    let (placement, lost) = super::shape::compose_group_placement(placement, xfrm, None);
+    if lost {
+        page.add_unshown(UnshownKind::ShapeProperty, 1);
+    }
+    let map = deck.colours.map();
+    let fetch = |part: &str| package.picture(part);
+    let context = paint::Context {
+        theme: deck.formats,
+        map: &map,
+        rels: Some(rels),
+        pictures: Some(&fetch),
+        group_fill,
+    };
+    let fill = properties
+        .and_then(super::shape::fill_child)
+        .map(|element| {
+            let mut issues = Vec::new();
+            let fill = paint::fill_element(element, &context, &mut issues);
+            super::shape::note_issues(page, issues);
+            fill
+        });
     draw_shapes(
         package,
         page,
         node,
         rels,
-        placement.then(inner),
+        placement,
         placeholders,
         faces,
         deck,
+        fill.as_ref().or(group_fill),
+        depth + 1,
     );
 }
 
@@ -3127,10 +3089,11 @@ fn picture(
     rels: &BTreeMap<String, String>,
     placement: Placement,
 ) {
-    let Some(frame) = node
+    let xfrm = node
         .child("p:spPr")
-        .and_then(|properties| properties.child("a:xfrm"))
-        .and_then(frame_of)
+        .and_then(|properties| properties.child("a:xfrm"));
+    let Some(frame) = xfrm
+        .and_then(|xfrm| super::shape::shape_frame(xfrm).ok().flatten())
         .map(|frame| placement.frame(frame))
     else {
         page.add_unshown(UnshownKind::Picture, 1);
@@ -3169,18 +3132,19 @@ fn picture(
     if cropped(node) {
         page.add_unshown(UnshownKind::Crop, 1);
     }
-    let rotation_deg = node
-        .child("p:spPr")
-        .and_then(|properties| properties.child("a:xfrm"))
-        .and_then(|transform| transform.attribute("rot"))
-        .and_then(parsed)
-        .map_or(0.0, |value| value / ROTATION_UNITS);
+    let mut issues = Vec::new();
+    let orientation = placement
+        .orientation()
+        .then(Orientation::checked(xfrm, &mut issues));
+    super::shape::note_issues(page, issues);
     page.push(Item::Image(Image {
         x_pt: frame.x,
         y_pt: frame.y,
         width_pt: frame.width,
         height_pt: frame.height,
-        rotation_deg,
+        rotation_deg: orientation.rotation_deg,
+        flip_h: orientation.flip_h,
+        flip_v: orientation.flip_v,
         picture,
     }));
 }
@@ -3211,13 +3175,27 @@ fn graphic_frame(
 ) {
     let data = node.find("a:graphicData");
     if let Some(table) = data.and_then(|data| data.child("a:tbl")) {
-        if let Some(frame) = node
-            .child("p:xfrm")
-            .and_then(frame_of)
+        let Some(xfrm) = node.child("p:xfrm") else {
+            page.add_unshown(UnshownKind::ShapeProperty, 1);
+            return;
+        };
+        let Some(frame) = super::shape::shape_frame(xfrm)
+            .ok()
+            .flatten()
             .map(|frame| placement.frame(frame))
-        {
-            draw_table(page, frame, table, placement.down, faces, deck);
+        else {
+            page.add_unshown(UnshownKind::ShapeProperty, 1);
+            return;
+        };
+        let mut issues = Vec::new();
+        let orientation = placement
+            .orientation()
+            .then(Orientation::checked(Some(xfrm), &mut issues));
+        if !orientation.is_identity() && !issues.contains(&super::shape::Issue::Property) {
+            issues.push(super::shape::Issue::Property);
         }
+        super::shape::note_issues(page, issues);
+        draw_table(page, frame, table, placement.vertical_scale(), faces, deck);
         return;
     }
     let stated = Stated {
@@ -3305,12 +3283,12 @@ fn draw_table(
     let mut y = frame.y;
     for row in rows {
         let cells: Vec<&Node> = row.children_named("a:tc").collect();
-        let stated = length(row, "h").unwrap_or(0.0) * scale;
+        let stated = scaled(length(row, "h").unwrap_or(0.0), scale);
         let mut height = stated;
         for (index, cell) in cells.iter().enumerate() {
-            let column = columns.get(index).copied().unwrap_or(0.0) * scale;
+            let column = scaled(columns.get(index).copied().unwrap_or(0.0), scale);
             let margins = margins(cell);
-            let across = (column - (margins.left + margins.right) * scale).max(page::FIT);
+            let across = (column - scaled(margins.left + margins.right, scale)).max(page::FIT);
             let content = body_height(
                 &*page,
                 &cell_body(cell, deck),
@@ -3318,12 +3296,12 @@ fn draw_table(
                 scale,
                 faces,
                 deck.theme,
-            ) + (margins.top + margins.bottom) * scale;
+            ) + scaled(margins.top + margins.bottom, scale);
             height = height.max(content);
         }
         let mut x = frame.x;
         for (index, cell) in cells.iter().enumerate() {
-            let column = columns.get(index).copied().unwrap_or(0.0) * scale;
+            let column = scaled(columns.get(index).copied().unwrap_or(0.0), scale);
             draw_body(
                 page,
                 Frame {
@@ -3437,7 +3415,7 @@ fn borders(page: &mut Page, cell: &Node, frame: Frame, scale: f64) {
         }));
     };
     if let Some(border) = &borders.left {
-        let thickness = border.width * scale;
+        let thickness = scaled(border.width, scale);
         rule(
             frame.x - thickness / 2.0,
             frame.y,
@@ -3447,7 +3425,7 @@ fn borders(page: &mut Page, cell: &Node, frame: Frame, scale: f64) {
         );
     }
     if let Some(border) = &borders.right {
-        let thickness = border.width * scale;
+        let thickness = scaled(border.width, scale);
         rule(
             frame.x + frame.width - thickness / 2.0,
             frame.y,
@@ -3457,7 +3435,7 @@ fn borders(page: &mut Page, cell: &Node, frame: Frame, scale: f64) {
         );
     }
     if let Some(border) = &borders.top {
-        let thickness = border.width * scale;
+        let thickness = scaled(border.width, scale);
         rule(
             frame.x,
             frame.y - thickness / 2.0,
@@ -3467,7 +3445,7 @@ fn borders(page: &mut Page, cell: &Node, frame: Frame, scale: f64) {
         );
     }
     if let Some(border) = &borders.bottom {
-        let thickness = border.width * scale;
+        let thickness = scaled(border.width, scale);
         rule(
             frame.x,
             frame.y + frame.height - thickness / 2.0,
@@ -3481,6 +3459,7 @@ fn borders(page: &mut Page, cell: &Node, frame: Frame, scale: f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::render::page::PathSegment;
     use crate::render::{lines_of, pictures_of};
 
     /// [`super::render`] with the default formula input: a deck holds no formula.
@@ -3768,6 +3747,49 @@ mod tests {
         bytes
     }
 
+    /// The first shape item `page` drew.
+    fn shape_of(page: &Page) -> &crate::render::page::Shape {
+        page.items
+            .iter()
+            .find_map(|item| match item {
+                Item::Shape(shape) => Some(shape),
+                _ => None,
+            })
+            .expect("the page drew a shape")
+    }
+
+    /// The fill of the first path of the first shape `page` drew.
+    fn fill_of(page: &Page) -> &Fill {
+        &shape_of(page).paths[0].fill
+    }
+
+    /// The left, top, right and bottom of a path's segments.
+    fn bounds(segments: &[PathSegment]) -> (f64, f64, f64, f64) {
+        let (mut left, mut top, mut right, mut bottom) = (
+            f64::INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NEG_INFINITY,
+        );
+        let mut visit = |x: f64, y: f64| {
+            left = left.min(x);
+            top = top.min(y);
+            right = right.max(x);
+            bottom = bottom.max(y);
+        };
+        for segment in segments {
+            match *segment {
+                PathSegment::Move(x, y) | PathSegment::Line(x, y) => visit(x, y),
+                PathSegment::Curve(x1, y1, x2, y2, x, y) => {
+                    visit(x1, y1);
+                    visit(x2, y2);
+                    visit(x, y);
+                }
+            }
+        }
+        (left, top, right, bottom)
+    }
+
     #[test]
     fn a_display_equation_stands_on_the_line_its_paragraph_measures() {
         // A display equation of its own is measured by the paragraph's mark, as a line of the same
@@ -4040,6 +4062,45 @@ mod tests {
             "the slide's stated turn is drawn: {:?}",
             pictures[0]
         );
+    }
+
+    #[test]
+    fn a_flipped_picture_is_drawn_mirrored_without_being_named() {
+        let shapes = "<p:pic><p:nvPicPr><p:cNvPr id=\"2\" name=\"Picture 0\"/></p:nvPicPr>\
+             <p:blipFill><a:blip r:embed=\"rId1\"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>\
+             <p:spPr><a:xfrm flipH=\"1\"><a:off x=\"1270000\" y=\"635000\"/>\
+             <a:ext cx=\"2540000\" cy=\"1270000\"/></a:xfrm></p:spPr></p:pic>";
+        let relationships = format!(
+            "<Relationships xmlns=\"{REL}\"><Relationship Id=\"rId1\" Type=\"{R}/image\" \
+             Target=\"../media/image1.png\"/></Relationships>"
+        );
+        let parts = deck(
+            WIDESCREEN,
+            shapes,
+            &[
+                (
+                    "ppt/slides/_rels/slide1.xml.rels",
+                    relationships.into_bytes(),
+                ),
+                ("ppt/media/image1.png", png()),
+            ],
+        );
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert_eq!(page.unshown.count(UnshownKind::ShapeProperty), 0);
+        let image = page
+            .items
+            .iter()
+            .find_map(|item| match item {
+                Item::Image(image) => Some(image),
+                _ => None,
+            })
+            .expect("the picture is drawn");
+        let (sin, cos) = image.rotation_deg.to_radians().sin_cos();
+        let sx = if image.flip_h { -1.0 } else { 1.0 };
+        let sy = if image.flip_v { -1.0 } else { 1.0 };
+        assert!((sx * cos + 1.0).abs() < 1e-9 && (sy * sin).abs() < 1e-9);
+        assert!((sx * sin).abs() < 1e-9 && (sy * cos - 1.0).abs() < 1e-9);
     }
 
     #[test]
@@ -4723,7 +4784,7 @@ mod tests {
         // shape is what `add_slide` instantiates a deck's spare content placeholders with, so it is no
         // loss either. An empty body, a body of spaces and one stating no `p:txBody` at all are each
         // the same answer: nothing was drawn, so neither the note nor the count fires. A fill this arm
-        // cannot draw is still a shape the page names.
+        // cannot draw is named as a fill.
         let shapes = "<p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"Title 1\"/>\
              <p:nvPr><p:ph type=\"title\"/></p:nvPr></p:nvSpPr></p:sp>\
              <p:sp><p:nvSpPr><p:cNvPr id=\"3\" name=\"Title 2\"/>\
@@ -4738,7 +4799,8 @@ mod tests {
         let laid = laid_out(&deck(WIDESCREEN, shapes, &[]), Faces::carried()).expect("it renders");
         let page = &laid.pages[0];
         assert_eq!(page.defaulted(), 0);
-        assert_eq!(page.unshown.count(UnshownKind::Shape), 1);
+        assert_eq!(page.unshown.count(UnshownKind::ShapeFill), 1);
+        assert_eq!(page.unshown.count(UnshownKind::Shape), 0);
         assert!(laid.notes.is_empty(), "{:?}", laid.notes);
     }
 
@@ -4764,19 +4826,21 @@ mod tests {
              <a:t>Filled</a:t></a:r></a:p></p:txBody></p:sp>";
         let parts = deck(WIDESCREEN, shapes, &[]);
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
-        let fill = laid.pages[0].items.iter().find_map(|item| match item {
-            Item::Rule(rule)
-                if (rule.colour[0] - 1.0).abs() < f64::EPSILON
-                    && rule.colour[1].abs() < f64::EPSILON
-                    && rule.colour[2].abs() < f64::EPSILON =>
-            {
-                Some(rule)
-            }
-            _ => None,
-        });
-        let fill = fill.expect("the solid fill is drawn");
-        assert!((fill.width_pt - 100.0).abs() < 0.001, "{fill:?}");
-        assert!((fill.height_pt - 50.0).abs() < 0.001, "{fill:?}");
+        let page = &laid.pages[0];
+        let shape = shape_of(page);
+        let (left, top, right, bottom) = bounds(&shape.paths[0].segments);
+        assert!((left - 0.0).abs() < 0.001, "{left}");
+        assert!((top - 0.0).abs() < 0.001, "{top}");
+        assert!((right - 100.0).abs() < 0.001, "{right}");
+        assert!((bottom - 50.0).abs() < 0.001, "{bottom}");
+        assert!(
+            matches!(fill_of(page), Fill::Solid(ink)
+                if (ink.colour[0] - 1.0).abs() < f64::EPSILON
+                    && ink.colour[1].abs() < f64::EPSILON
+                    && ink.colour[2].abs() < f64::EPSILON),
+            "{:?}",
+            fill_of(page)
+        );
         assert!(
             lines_of(&laid.pages[0].items)
                 .iter()
@@ -5536,19 +5600,14 @@ mod tests {
         let parts = layout_deck(&layout(TITLE_STATES, CONTENT_STATES), &slide(shapes));
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         let page = &laid.pages[0];
-        let rule = page
-            .items
-            .iter()
-            .find_map(|item| match item {
-                Item::Rule(rule) => Some(rule),
-                _ => None,
-            })
-            .expect("the shape's fill is drawn");
-        assert_eq!(
-            rule.colour,
-            page::colour(Some("4472C4")).expect("the scheme's first accent")
+        let (left, _, right, _) = bounds(&shape_of(page).paths[0].segments);
+        assert!(
+            matches!(fill_of(page), Fill::Solid(ink) if ink.colour.iter().zip(page::colour(Some("4472C4")).expect("the scheme's first accent")).all(|(got, want)| (*got - want).abs() < f64::EPSILON)),
+            "{:?}",
+            fill_of(page)
         );
-        assert!((rule.x_pt - 100.0).abs() < 0.01, "{}", rule.x_pt);
+        assert!((left - 100.0).abs() < 0.01, "{left}");
+        assert!((right - 300.0).abs() < 0.01, "{right}");
         assert_eq!(page.unshown.count(UnshownKind::Shape), 0);
     }
 
@@ -5566,14 +5625,10 @@ mod tests {
             );
             let parts = layout_deck(&layout(TITLE_STATES, CONTENT_STATES), &slide(&shapes));
             let laid = laid_out(&parts, Faces::carried()).expect("it renders");
-            laid.pages[0]
-                .items
-                .iter()
-                .find_map(|item| match item {
-                    Item::Rule(rule) => Some(rule.colour),
-                    _ => None,
-                })
-                .expect("the shape's fill is drawn")
+            match fill_of(&laid.pages[0]) {
+                Fill::Solid(ink) => ink.colour,
+                other => panic!("the shape's fill is solid: {other:?}"),
+            }
         };
         let brightness = |colour: Colour| colour.iter().sum::<f64>();
         let plain = brightness(fill(""));
@@ -5589,5 +5644,570 @@ mod tests {
             brightness(fill(r#"<a:shade val="50000"/>"#)) < plain,
             "a shade darkens the colour"
         );
+    }
+
+    /// The fixture's theme with one fill and one line style entry, each taking the placeholder
+    /// colour its reference states.
+    fn styled_theme() -> Vec<u8> {
+        let text = String::from_utf8(theme_part()).expect("the theme is UTF-8");
+        text.replace(
+            "</a:themeElements>",
+            "<a:fmtScheme name=\"Test\"><a:fillStyleLst>\
+             <a:solidFill><a:schemeClr val=\"phClr\"/></a:solidFill>\
+             </a:fillStyleLst><a:lnStyleLst>\
+             <a:ln w=\"25400\"><a:solidFill><a:schemeClr val=\"phClr\"/></a:solidFill></a:ln>\
+             </a:lnStyleLst><a:effectStyleLst><a:effectStyle><a:effectLst/></a:effectStyle>\
+             <a:effectStyle><a:effectLst><a:outerShdw dist=\"127000\" dir=\"0\" rotWithShape=\"0\">\
+             <a:srgbClr val=\"000000\"/></a:outerShdw></a:effectLst></a:effectStyle>\
+             </a:effectStyleLst></a:fmtScheme></a:themeElements>",
+        )
+        .into_bytes()
+    }
+
+    #[test]
+    fn an_ellipse_preset_is_drawn_as_four_curves() {
+        let shapes = "<p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"Oval\"/></p:nvSpPr>\
+             <p:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"1270000\" cy=\"635000\"/></a:xfrm>\
+             <a:prstGeom prst=\"ellipse\"><a:avLst/></a:prstGeom>\
+             <a:solidFill><a:srgbClr val=\"00FF00\"/></a:solidFill></p:spPr></p:sp>";
+        let laid = laid_out(&deck(WIDESCREEN, shapes, &[]), Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        let shape = shape_of(page);
+        let curves = shape.paths[0]
+            .segments
+            .iter()
+            .filter(|segment| matches!(segment, PathSegment::Curve(..)))
+            .count();
+        assert_eq!(curves, 4, "{:?}", shape.paths[0].segments);
+        let (left, top, right, bottom) = bounds(&shape.paths[0].segments);
+        assert!(
+            (left - 0.0).abs() < 0.01 && (top - 0.0).abs() < 0.01,
+            "{left} {top}"
+        );
+        assert!(
+            (right - 100.0).abs() < 0.01 && (bottom - 50.0).abs() < 0.01,
+            "{right} {bottom}"
+        );
+    }
+
+    #[test]
+    fn a_gradient_fill_keeps_its_stops() {
+        let shapes = "<p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"Gradient\"/></p:nvSpPr>\
+             <p:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"1270000\" cy=\"635000\"/></a:xfrm>\
+             <a:gradFill><a:gsLst>\
+             <a:gs pos=\"0\"><a:srgbClr val=\"FF0000\"/></a:gs>\
+             <a:gs pos=\"100000\"><a:srgbClr val=\"0000FF\"/></a:gs>\
+             </a:gsLst><a:lin ang=\"5400000\"/></a:gradFill></p:spPr></p:sp>";
+        let laid = laid_out(&deck(WIDESCREEN, shapes, &[]), Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        let Fill::Gradient(gradient) = fill_of(page) else {
+            panic!("the fill is a gradient: {:?}", fill_of(page));
+        };
+        assert!(
+            matches!(
+                gradient.kind,
+                crate::render::shape::GradientKind::Linear { angle_deg }
+                    if (angle_deg - 90.0).abs() < 0.001
+            ),
+            "{:?}",
+            gradient.kind
+        );
+        assert_eq!(gradient.stops.len(), 2);
+        assert!((gradient.stops[0].0 - 0.0).abs() < 0.001);
+        assert!((gradient.stops[1].0 - 1.0).abs() < 0.001);
+        assert_eq!(gradient.stops[0].1.colour, [1.0, 0.0, 0.0]);
+        assert_eq!(gradient.stops[1].1.colour, [0.0, 0.0, 1.0]);
+    }
+
+    #[test]
+    fn a_picture_fill_resolves_through_its_relationship_and_package_media() {
+        let shapes = "<p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"Picture fill\"/></p:nvSpPr>\
+             <p:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"1270000\" cy=\"635000\"/></a:xfrm>\
+             <a:blipFill><a:blip r:embed=\"rId1\"/><a:stretch><a:fillRect/></a:stretch>\
+             </a:blipFill></p:spPr></p:sp>";
+        let relationships = format!(
+            "<Relationships xmlns=\"{REL}\"><Relationship Id=\"rId1\" Type=\"{R}/image\" \
+             Target=\"../media/image1.png\"/></Relationships>"
+        );
+        let parts = deck(
+            WIDESCREEN,
+            shapes,
+            &[
+                (
+                    "ppt/slides/_rels/slide1.xml.rels",
+                    relationships.into_bytes(),
+                ),
+                ("ppt/media/image1.png", png()),
+            ],
+        );
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        let Fill::Picture {
+            picture, crop, fit, ..
+        } = fill_of(page)
+        else {
+            panic!("the fill is a picture: {:?}", fill_of(page));
+        };
+        assert_eq!(*crop, None);
+        assert_eq!(*fit, crate::render::shape::PictureFit::Stretch);
+        assert_eq!(picture.kind(), "png");
+    }
+
+    #[test]
+    fn a_custom_geometry_is_evaluated_in_the_shape_frame() {
+        let shapes = "<p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"Custom\"/></p:nvSpPr>\
+             <p:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"1270000\" cy=\"635000\"/></a:xfrm>\
+             <a:custGeom><a:pathLst><a:path w=\"100\" h=\"100\">\
+             <a:moveTo><a:pt x=\"0\" y=\"0\"/></a:moveTo>\
+             <a:lnTo><a:pt x=\"100\" y=\"0\"/></a:lnTo>\
+             <a:lnTo><a:pt x=\"100\" y=\"100\"/></a:lnTo>\
+             <a:close/></a:path></a:pathLst></a:custGeom>\
+             <a:solidFill><a:srgbClr val=\"FF0000\"/></a:solidFill></p:spPr></p:sp>";
+        let laid = laid_out(&deck(WIDESCREEN, shapes, &[]), Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        let shape = shape_of(page);
+        let (left, top, right, bottom) = bounds(&shape.paths[0].segments);
+        assert!(
+            (left - 0.0).abs() < 0.01 && (top - 0.0).abs() < 0.01,
+            "{left} {top}"
+        );
+        assert!(
+            (right - 100.0).abs() < 0.01 && (bottom - 50.0).abs() < 0.01,
+            "{right} {bottom}"
+        );
+        assert_eq!(page.unshown.count(UnshownKind::ShapeGeometry), 0);
+    }
+
+    #[test]
+    fn a_shape_styled_from_the_theme_format_scheme_draws_its_fill_and_outline() {
+        let shapes = "<p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"Styled\"/></p:nvSpPr>\
+             <p:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"1270000\" cy=\"635000\"/></a:xfrm>\
+             </p:spPr><p:style><a:lnRef idx=\"1\"><a:schemeClr val=\"accent2\"/></a:lnRef>\
+             <a:fillRef idx=\"1\"><a:schemeClr val=\"accent1\"/></a:fillRef>\
+             <a:effectRef idx=\"0\"><a:schemeClr val=\"accent1\"/></a:effectRef>\
+             <a:fontRef idx=\"minor\"><a:schemeClr val=\"tx1\"/></a:fontRef></p:style></p:sp>";
+        let parts = deck(
+            WIDESCREEN,
+            shapes,
+            &[("ppt/theme/theme1.xml", styled_theme())],
+        );
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        let shape = shape_of(page);
+        assert!(
+            matches!(fill_of(page), Fill::Solid(ink) if ink.colour.iter().zip(page::colour(Some("4472C4")).expect("accent1")).all(|(got, want)| (*got - want).abs() < f64::EPSILON)),
+            "{:?}",
+            fill_of(page)
+        );
+        let stroke = shape.paths[0]
+            .stroke
+            .as_ref()
+            .expect("the line style states an outline");
+        assert_eq!(
+            stroke.ink.colour,
+            page::colour(Some("ED7D31")).expect("accent2")
+        );
+        assert!((stroke.width_pt - 2.0).abs() < 0.001, "{}", stroke.width_pt);
+    }
+
+    #[test]
+    fn a_shape_styled_from_the_theme_draws_the_theme_s_effect() {
+        let shapes = "<p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"Styled effect\"/></p:nvSpPr>\
+             <p:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"1270000\" cy=\"635000\"/></a:xfrm>\
+             </p:spPr><p:style><a:lnRef idx=\"1\"><a:schemeClr val=\"accent2\"/></a:lnRef>\
+             <a:fillRef idx=\"1\"><a:schemeClr val=\"accent1\"/></a:fillRef>\
+             <a:effectRef idx=\"2\"><a:schemeClr val=\"accent1\"/></a:effectRef>\
+             <a:fontRef idx=\"minor\"><a:schemeClr val=\"tx1\"/></a:fontRef></p:style></p:sp>";
+        let parts = deck(
+            WIDESCREEN,
+            shapes,
+            &[("ppt/theme/theme1.xml", styled_theme())],
+        );
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        let shape = shape_of(page);
+        assert!(
+            matches!(
+                shape.effects.as_slice(),
+                [crate::render::shape::Effect::Shadow { offset_x_pt, offset_y_pt, .. }]
+                    if (offset_x_pt - 10.0).abs() < 0.001 && offset_y_pt.abs() < 0.001
+            ),
+            "{:?}",
+            shape.effects
+        );
+        assert_eq!(page.unshown.count(UnshownKind::ShapeEffect), 0);
+    }
+
+    #[test]
+    fn a_shadow_effect_is_kept_on_the_shape() {
+        let shapes = "<p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"Shadowed\"/></p:nvSpPr>\
+             <p:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"1270000\" cy=\"635000\"/></a:xfrm>\
+             <a:solidFill><a:srgbClr val=\"FF0000\"/></a:solidFill>\
+             <a:effectLst><a:outerShdw dist=\"127000\" dir=\"0\" rotWithShape=\"0\">\
+             <a:srgbClr val=\"000000\"/></a:outerShdw></a:effectLst></p:spPr></p:sp>";
+        let laid = laid_out(&deck(WIDESCREEN, shapes, &[]), Faces::carried()).expect("it renders");
+        let shape = shape_of(&laid.pages[0]);
+        assert!(
+            matches!(
+                shape.effects.as_slice(),
+                [crate::render::shape::Effect::Shadow { offset_x_pt, offset_y_pt, .. }]
+                    if (offset_x_pt - 10.0).abs() < 0.001 && offset_y_pt.abs() < 0.001
+            ),
+            "{:?}",
+            shape.effects
+        );
+    }
+
+    #[test]
+    fn a_shape_s_outline_and_effects_carry_their_stated_details() {
+        let shapes = "<p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"Detailed\"/></p:nvSpPr>\
+             <p:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"2540000\" cy=\"1270000\"/></a:xfrm>\
+             <a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom>\
+             <a:solidFill><a:srgbClr val=\"FF0000\"/></a:solidFill>\
+             <a:ln w=\"25400\" cap=\"rnd\" cmpd=\"dbl\">\
+             <a:solidFill><a:srgbClr val=\"0000FF\"/></a:solidFill>\
+             <a:prstDash val=\"dash\"/><a:round/>\
+             <a:headEnd type=\"triangle\" w=\"lg\" len=\"sm\"/>\
+             <a:tailEnd type=\"stealth\"/></a:ln>\
+             <a:effectLst><a:outerShdw dist=\"127000\" dir=\"0\" rotWithShape=\"1\">\
+             <a:srgbClr val=\"000000\"/></a:outerShdw>\
+             <a:reflection dist=\"63500\" dir=\"0\" stA=\"50000\" endA=\"0\"/></a:effectLst>\
+             </p:spPr></p:sp>";
+        let laid = laid_out(&deck(WIDESCREEN, shapes, &[]), Faces::carried()).expect("it renders");
+        let shape = shape_of(&laid.pages[0]);
+        let stroke = shape.paths[0].stroke.as_ref().expect("an outline");
+        assert!((stroke.width_pt - 2.0).abs() < 0.001);
+        assert!(matches!(stroke.cap, crate::render::shape::LineCap::Round));
+        assert!(matches!(stroke.join, crate::render::shape::LineJoin::Round));
+        assert!(matches!(
+            stroke.compound,
+            crate::render::shape::Compound::Double
+        ));
+        assert!(matches!(stroke.dash.as_deref(), Some([(8.0, 6.0), ..])));
+        assert!(matches!(
+            stroke.head.kind,
+            crate::render::shape::ArrowType::Triangle
+        ));
+        assert!(matches!(
+            stroke.head.width,
+            crate::render::shape::ArrowSize::Large
+        ));
+        assert!(matches!(
+            stroke.head.length,
+            crate::render::shape::ArrowSize::Small
+        ));
+        assert!(matches!(
+            stroke.tail.kind,
+            crate::render::shape::ArrowType::Stealth
+        ));
+        assert!(
+            matches!(
+                shape.effects.as_slice(),
+                [
+                    crate::render::shape::Effect::Shadow {
+                        offset_x_pt,
+                        offset_y_pt,
+                        ..
+                    },
+                    crate::render::shape::Effect::Reflection {
+                        offset_x_pt: rx,
+                        offset_y_pt: ry,
+                        ..
+                    }
+                ] if (*offset_x_pt - 10.0).abs() < 0.001
+                    && offset_y_pt.abs() < 0.001
+                    && (*rx - 5.0).abs() < 0.001
+                    && ry.abs() < 0.001
+            ),
+            "{:?}",
+            shape.effects
+        );
+    }
+
+    #[test]
+    fn a_three_dimensional_shape_is_drawn_flat_and_its_property_is_named() {
+        let shapes = "<p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"Solid\"/></p:nvSpPr>\
+             <p:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"1270000\" cy=\"635000\"/></a:xfrm>\
+             <a:solidFill><a:srgbClr val=\"FF0000\"/></a:solidFill>\
+             <a:sp3d><a:extrusionH val=\"63500\"/></a:sp3d></p:spPr></p:sp>";
+        let laid = laid_out(&deck(WIDESCREEN, shapes, &[]), Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert!(!shape_of(page).paths.is_empty());
+        assert_eq!(page.unshown.count(UnshownKind::ShapeProperty), 1);
+    }
+
+    #[test]
+    fn a_pattern_fill_is_named_and_draws_no_flat_fill() {
+        let shapes = "<p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"Pattern\"/></p:nvSpPr>\
+             <p:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"1270000\" cy=\"635000\"/></a:xfrm>\
+             <a:pattFill prst=\"pct5\"><a:fgClr><a:srgbClr val=\"FF0000\"/></a:fgClr>\
+             <a:bgClr><a:srgbClr val=\"FFFFFF\"/></a:bgClr></a:pattFill></p:spPr></p:sp>";
+        let laid = laid_out(&deck(WIDESCREEN, shapes, &[]), Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert_eq!(page.unshown.count(UnshownKind::ShapeFill), 1);
+        assert!(
+            page.items
+                .iter()
+                .all(|item| !matches!(item, Item::Shape(_))),
+            "a pattern fill draws no flat fill"
+        );
+    }
+
+    #[test]
+    fn a_rotated_and_flipped_shape_moves_its_geometry_and_text_together() {
+        let body = format!("<a:bodyPr/><a:p>{}</a:p>", run("Turned", 1_800));
+        let shapes = format!(
+            "<p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"Turned\"/></p:nvSpPr>\
+             <p:spPr><a:xfrm rot=\"5400000\" flipH=\"1\"><a:off x=\"1270000\" y=\"635000\"/>\
+             <a:ext cx=\"2540000\" cy=\"1270000\"/></a:xfrm>\
+             <a:solidFill><a:srgbClr val=\"FF0000\"/></a:solidFill></p:spPr>\
+             <p:txBody>{body}</p:txBody></p:sp>"
+        );
+        let laid = laid_out(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        let shape = shape_of(page);
+        assert!(
+            matches!(
+                shape.paths[0].segments[0],
+                PathSegment::Move(x, y) if (x - 250.0).abs() < 0.01 && (y - 200.0).abs() < 0.01
+            ),
+            "{:?}",
+            shape.paths[0].segments[0]
+        );
+        let transform = text_of(page, "Turned")
+            .transform
+            .expect("the text carries its shape's transform");
+        assert!((transform.rotation_deg - 90.0).abs() < 0.01);
+        assert!(transform.flip_h && !transform.flip_v);
+        assert!((transform.centre_x - 200.0).abs() < 0.01);
+        assert!((transform.centre_y - 100.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn a_connector_is_drawn_with_its_arrowhead() {
+        let shapes = "<p:cxnSp><p:nvCxnSpPr><p:cNvPr id=\"2\" name=\"Connector\"/></p:nvCxnSpPr>\
+             <p:spPr><a:xfrm><a:off x=\"1270000\" y=\"635000\"/>\
+             <a:ext cx=\"2540000\" cy=\"1270000\"/></a:xfrm>\
+             <a:prstGeom prst=\"line\"><a:avLst/></a:prstGeom>\
+             <a:ln w=\"19050\"><a:solidFill><a:srgbClr val=\"FF0000\"/></a:solidFill>\
+             <a:tailEnd type=\"triangle\"/></a:ln></p:spPr></p:cxnSp>";
+        let laid = laid_out(&deck(WIDESCREEN, shapes, &[]), Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert_eq!(page.unshown.count(UnshownKind::Shape), 0);
+        let shape = shape_of(page);
+        assert!(
+            matches!(&shape.paths[0].stroke, Some(stroke) if stroke.tail.kind == crate::render::shape::ArrowType::Triangle),
+            "a connector draws its outline"
+        );
+    }
+
+    #[test]
+    fn a_none_arrow_with_malformed_sizes_is_not_an_outline_loss() {
+        let shapes = "<p:cxnSp><p:nvCxnSpPr><p:cNvPr id=\"2\" name=\"Connector\"/></p:nvCxnSpPr>\
+             <p:spPr><a:xfrm><a:off x=\"1270000\" y=\"635000\"/>\
+             <a:ext cx=\"2540000\" cy=\"1270000\"/></a:xfrm>\
+             <a:prstGeom prst=\"line\"><a:avLst/></a:prstGeom>\
+             <a:ln w=\"19050\"><a:solidFill><a:srgbClr val=\"FF0000\"/></a:solidFill>\
+             <a:tailEnd type=\"none\" w=\"bogus\" len=\"bogus\"/></a:ln></p:spPr></p:cxnSp>";
+        let laid = laid_out(&deck(WIDESCREEN, shapes, &[]), Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert_eq!(page.unshown.count(UnshownKind::ShapeOutline), 0);
+        let shape = shape_of(page);
+        assert_eq!(
+            shape.paths[0]
+                .stroke
+                .as_ref()
+                .expect("an outline")
+                .tail
+                .kind,
+            crate::render::shape::ArrowType::None
+        );
+    }
+
+    #[test]
+    fn a_rotated_group_turns_its_children() {
+        let child = "<p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"Child\"/></p:nvSpPr>\
+             <p:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"1270000\" cy=\"635000\"/></a:xfrm>\
+             <a:solidFill><a:srgbClr val=\"FF0000\"/></a:solidFill></p:spPr></p:sp>";
+        let shapes = format!(
+            "<p:grpSp><p:grpSpPr><a:xfrm rot=\"5400000\"><a:off x=\"0\" y=\"0\"/>\
+             <a:ext cx=\"1270000\" cy=\"635000\"/><a:chOff x=\"0\" y=\"0\"/>\
+             <a:chExt cx=\"1270000\" cy=\"635000\"/></a:xfrm></p:grpSpPr>{child}</p:grpSp>"
+        );
+        let laid = laid_out(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert_eq!(page.unshown.count(UnshownKind::ShapeProperty), 0);
+        let (left, top, right, bottom) = bounds(&shape_of(page).paths[0].segments);
+        assert!((right - left - 50.0).abs() < 0.01, "{left}..{right}");
+        assert!((bottom - top - 100.0).abs() < 0.01, "{top}..{bottom}");
+    }
+
+    #[test]
+    fn a_group_fill_is_inherited_by_its_children() {
+        let child = "<p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"Child\"/></p:nvSpPr>\
+             <p:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"1270000\" cy=\"635000\"/></a:xfrm>\
+             <a:grpFill/></p:spPr></p:sp>";
+        let shapes = format!(
+            "<p:grpSp><p:grpSpPr><a:xfrm><a:off x=\"0\" y=\"0\"/>\
+             <a:ext cx=\"1270000\" cy=\"635000\"/><a:chOff x=\"0\" y=\"0\"/>\
+             <a:chExt cx=\"1270000\" cy=\"635000\"/></a:xfrm>\
+             <a:solidFill><a:srgbClr val=\"00FF00\"/></a:solidFill></p:grpSpPr>{child}</p:grpSp>"
+        );
+        let laid = laid_out(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders");
+        assert!(
+            matches!(fill_of(&laid.pages[0]), Fill::Solid(ink)
+                if ink.colour.iter().zip([0.0, 1.0, 0.0]).all(|(got, want)| (*got - want).abs() < f64::EPSILON)),
+            "{:?}",
+            fill_of(&laid.pages[0])
+        );
+    }
+
+    #[test]
+    fn a_table_without_a_usable_transform_is_named() {
+        let table = |xfrm: &str| {
+            format!(
+                "<p:graphicFrame>{xfrm}<a:graphic><a:graphicData uri=\"{A}/table\">\
+                 <a:tbl><a:tblPr/><a:tblGrid><a:gridCol w=\"3048000\"/></a:tblGrid>\
+                 <a:tr h=\"457200\">{}</a:tr></a:tbl></a:graphicData></a:graphic></p:graphicFrame>",
+                cell("Cell")
+            )
+        };
+        for xfrm in [
+            String::new(),
+            "<p:xfrm><a:off x=\"bad\" y=\"0\"/><a:ext cx=\"6096000\" cy=\"914400\"/></p:xfrm>"
+                .to_string(),
+        ] {
+            let laid = laid_out(&deck(WIDESCREEN, &table(&xfrm), &[]), Faces::carried())
+                .expect("it renders");
+            assert_eq!(laid.pages[0].unshown.count(UnshownKind::ShapeProperty), 1);
+            assert!(
+                lines_of(&laid.pages[0].items).is_empty(),
+                "the table drew text"
+            );
+        }
+    }
+
+    #[test]
+    fn malformed_gradient_and_effect_values_are_named() {
+        let shapes = "<p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"Bad\"/></p:nvSpPr>\
+             <p:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"1270000\" cy=\"635000\"/></a:xfrm>\
+             <a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom><a:gradFill><a:gsLst>\
+             <a:gs pos=\"bad\"><a:srgbClr val=\"FF0000\"/></a:gs>\
+             <a:gs pos=\"100000\"><a:srgbClr val=\"0000FF\"/></a:gs></a:gsLst>\
+             <a:lin ang=\"bad\"/></a:gradFill><a:effectLst>\
+             <a:outerShdw dist=\"bad\" dir=\"bad\"><a:srgbClr val=\"000000\"/></a:outerShdw>\
+             <a:reflection dist=\"bad\" dir=\"bad\"/></a:effectLst></p:spPr></p:sp>";
+        let laid = laid_out(&deck(WIDESCREEN, shapes, &[]), Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert_eq!(page.unshown.count(UnshownKind::ShapeFill), 1);
+        assert_eq!(page.unshown.count(UnshownKind::ShapeEffect), 1);
+    }
+
+    #[test]
+    fn malformed_outline_and_style_reference_values_are_named() {
+        let outline = "<p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"Bad outline\"/></p:nvSpPr>\
+             <p:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"1270000\" cy=\"635000\"/></a:xfrm>\
+             <a:ln w=\"bad\"><a:solidFill><a:srgbClr val=\"000000\"/></a:solidFill>\
+             <a:miter lim=\"bad\"/></a:ln></p:spPr></p:sp>";
+        let laid = laid_out(&deck(WIDESCREEN, outline, &[]), Faces::carried()).expect("it renders");
+        assert_eq!(laid.pages[0].unshown.count(UnshownKind::ShapeOutline), 1);
+
+        let references = "<p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"Bad refs\"/></p:nvSpPr>\
+             <p:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"1270000\" cy=\"635000\"/></a:xfrm>\
+             </p:spPr><p:style><a:lnRef idx=\"bad\"/><a:fillRef idx=\"bad\"/>\
+             <a:effectRef idx=\"bad\"/></p:style></p:sp>";
+        let laid =
+            laid_out(&deck(WIDESCREEN, references, &[]), Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert_eq!(page.unshown.count(UnshownKind::ShapeFill), 1);
+        assert_eq!(page.unshown.count(UnshownKind::ShapeOutline), 1);
+        assert_eq!(page.unshown.count(UnshownKind::ShapeEffect), 1);
+    }
+
+    #[test]
+    fn a_malformed_custom_dash_stop_is_named() {
+        let outline = "<p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"Bad dash\"/></p:nvSpPr>\
+             <p:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"1270000\" cy=\"635000\"/></a:xfrm>\
+             <a:ln w=\"25400\"><a:solidFill><a:srgbClr val=\"000000\"/></a:solidFill>\
+             <a:custDash><a:ds d=\"bad\" sp=\"100000\"/></a:custDash></a:ln></p:spPr></p:sp>";
+        let laid = laid_out(&deck(WIDESCREEN, outline, &[]), Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        let shape = shape_of(page);
+        assert!(shape.paths[0].stroke.is_some(), "the outline is drawn");
+        assert_eq!(page.unshown.count(UnshownKind::ShapeOutline), 1);
+    }
+
+    #[test]
+    fn a_malformed_picture_alpha_is_named() {
+        let shapes = "<p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"Bad alpha\"/></p:nvSpPr>\
+             <p:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"1270000\" cy=\"635000\"/></a:xfrm>\
+             <a:blipFill><a:blip r:embed=\"rId1\"><a:alphaModFix amt=\"bad\"/></a:blip>\
+             <a:stretch><a:fillRect/></a:stretch></a:blipFill></p:spPr></p:sp>";
+        let relationships = format!(
+            "<Relationships xmlns=\"{REL}\"><Relationship Id=\"rId1\" Type=\"{R}/image\" \
+             Target=\"../media/image1.png\"/></Relationships>"
+        );
+        let parts = deck(
+            WIDESCREEN,
+            shapes,
+            &[
+                (
+                    "ppt/slides/_rels/slide1.xml.rels",
+                    relationships.into_bytes(),
+                ),
+                ("ppt/media/image1.png", png()),
+            ],
+        );
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert_eq!(page.unshown.count(UnshownKind::ShapeFill), 1);
+        assert!(
+            matches!(fill_of(page), Fill::Picture { alpha, .. } if (*alpha - 1.0).abs() < 1e-9),
+            "{:?}",
+            fill_of(page)
+        );
+    }
+
+    #[test]
+    fn picture_fill_insets_are_named() {
+        for (rect, expected) in [
+            ("<a:fillRect l=\"10000\"/>", 1),
+            ("<a:fillRect l=\"bad\"/>", 1),
+            ("<a:fillRect l=\"0\"/>", 0),
+        ] {
+            let shapes = format!(
+                "<p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"Inset\"/></p:nvSpPr>\
+                 <p:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"1270000\" cy=\"635000\"/></a:xfrm>\
+                 <a:blipFill><a:blip r:embed=\"rId1\"/><a:stretch>{rect}</a:stretch></a:blipFill>\
+                 </p:spPr></p:sp>"
+            );
+            let relationships = format!(
+                "<Relationships xmlns=\"{REL}\"><Relationship Id=\"rId1\" Type=\"{R}/image\" \
+                 Target=\"../media/image1.png\"/></Relationships>"
+            );
+            let parts = deck(
+                WIDESCREEN,
+                &shapes,
+                &[
+                    (
+                        "ppt/slides/_rels/slide1.xml.rels",
+                        relationships.into_bytes(),
+                    ),
+                    ("ppt/media/image1.png", png()),
+                ],
+            );
+            let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+            let page = &laid.pages[0];
+            assert_eq!(
+                page.unshown.count(UnshownKind::ShapeFill),
+                expected,
+                "{rect}"
+            );
+            assert!(
+                matches!(fill_of(page), Fill::Picture { .. }),
+                "{:?}",
+                fill_of(page)
+            );
+        }
     }
 }

@@ -189,6 +189,12 @@ empty chain for a direct document, so its provenance is never mistaken for the w
 | `pptx/deck` | a widescreen deck with title and body frames, a table, a placed picture, speaker notes and three slides |
 | `pptx/layout-deck` | a slide added to a deck that carries a real template: the deck states five layouts and a master whose own title and body styles state another size, and the slide is built on a named layout, so the page shows the layout's frame and the layout's size rather than the engine's |
 | `pptx/fills-outlines` | a direct deck with one plain rectangle shape: a solid fill and a solid outline, so the record holds a painted area and stroked edges the writer's `create` cannot produce |
+| `docx/shape` | a direct Word document with a filled, outlined and rotated ellipse shape |
+| `pptx/shape` | a direct deck with a filled, outlined and rotated ellipse shape |
+| `xlsx/shape` | a direct workbook with a filled, outlined and rotated ellipse shape |
+| `pptx/gradient-fill` | a direct deck with a gradient-filled shape |
+| `pptx/picture-fill` | a direct deck with a picture-filled shape |
+| `pptx/custom-outline` | a direct deck with a shape drawn from a custom outline |
 | `pptx/cropped-picture` | a direct deck with one picture cropped on its left side: the box and the page's pixels are recorded and compared, and the crop itself is stated rather than recorded |
 | `xlsx/workbook` | three sheets, values of several kinds, a merged range, and number formats set by a second operation — the chain a created workbook needs, because a created workbook states one plain cell style |
 | `xlsx/formulas` | the formula reading's whole surface in one direct workbook: arithmetic, a shared formula, a spill, a cross-sheet reference, a converging circular reference, a lookup, two defined names, a stale cached value and the errors a formula can compute |

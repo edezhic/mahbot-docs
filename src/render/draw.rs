@@ -14,6 +14,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use crate::font::set::{Event, Faces, Segment};
@@ -26,8 +27,15 @@ use crate::writing::pdf::{
 };
 
 use super::finish::{Drawn, PagePicture, Unsupported};
-use super::page::{Path, PathSegment};
+use super::page::{FillSpace, Path, PathSegment, Shape as PageShape, ShapePath, matrix};
+use super::shape::{
+    Arrow, ArrowSize, ArrowType, Compound, Effect, Fill, Gradient, GradientKind, Ink, LineCap,
+    LineJoin, PictureFit, Stroke,
+};
 use super::{Image, Item, Page, Rule, Text};
+use crate::vocabulary::vocabulary;
+use crate::writing::image::Picture as Embedded;
+use crate::writing::pdf::graph::Document as PdfDocument;
 
 /// How thick a bold run's stroke is, as a fraction of its size: a face that states no bold member is
 /// stroked rather than selected.
@@ -35,6 +43,12 @@ const BOLD_STROKE: f64 = 0.04;
 
 /// How far a simulated italic leans: the tangent of about twelve degrees.
 const ITALIC_SHEAR: f64 = 0.21;
+
+/// The cubic Bézier control coefficient.
+const BEZIER: f64 = 3.0;
+/// The divisors of a line width into thirds and into sixths.
+const THIRDS: f64 = 3.0;
+const SIXTHS: f64 = 6.0;
 
 /// What a page states about a face it could not embed: the face could not be parsed, or its glyphs
 /// do not fit a subset's own ids. The mark around each names the face itself.
@@ -114,6 +128,20 @@ fn build(pages: &mut [Page], pictures_for: usize, faces: &Faces) -> Result<Vec<u
     for page in pages.iter_mut().take(pictures_for) {
         let id = page::blank_page_sized(&mut document, page.width_pt, page.height_pt);
         page::add_page(&mut document, id)?;
+        let mut states: BTreeMap<(u32, u32), String> = BTreeMap::new();
+        let mut shape_preps: Vec<Option<ShapePrep>> = Vec::with_capacity(page.items.len());
+        let mut raster = 0_usize;
+        let mut missing_fills = 0_usize;
+        for item in &page.items {
+            match item {
+                Item::Shape(shape) => {
+                    let prep = prepare_shape(&mut document, id, shape, &mut states, &mut raster)?;
+                    missing_fills += prep.missing;
+                    shape_preps.push(Some(prep));
+                }
+                _ => shape_preps.push(None),
+            }
+        }
         // One subset and one font resource per face the page draws in, keyed by the face's id: the
         // glyphs its own segments name, so a page embeds nothing it does not draw.
         let mut fonts: BTreeMap<usize, Font> = BTreeMap::new();
@@ -171,11 +199,16 @@ fn build(pages: &mut [Page], pictures_for: usize, faces: &Faces) -> Result<Vec<u
         let mut content = String::new();
         let mut drawn = 0_usize;
         let mut boxed = 0_usize;
-        for item in &page.items {
+        for (at, item) in page.items.iter().enumerate() {
             match item {
                 Item::Text(text) => boxed += draw_text(&mut content, &fonts, page, text),
                 Item::Rule(rule) => draw_rule(&mut content, page, rule),
                 Item::Path(path) => draw_path(&mut content, page, path),
+                Item::Shape(shape) => {
+                    if let Some(prep) = shape_preps[at].as_ref() {
+                        draw_page_shape(&mut content, page, shape, prep);
+                    }
+                }
                 Item::Image(image) => {
                     let key = images.get(drawn).and_then(Option::as_ref);
                     drawn += 1;
@@ -185,6 +218,7 @@ fn build(pages: &mut [Page], pictures_for: usize, faces: &Faces) -> Result<Vec<u
                 }
             }
         }
+        page.add_unshown(UnshownKind::ShapeFill, missing_fills);
         page.boxed = boxed;
         draw::push_content(&mut document, id, content.as_bytes())?;
         page.add_unshown(UnshownKind::Picture, missed);
@@ -224,6 +258,10 @@ fn glyphs_by_face(page: &Page) -> BTreeMap<usize, Vec<(u16, Option<String>)>> {
 /// Draw one run of text: the glyphs of every stretch the shaper placed, in the face that drew it,
 /// and then what a character no face holds puts on the page — answering how many of the page's
 /// missing-glyph boxes it drew.
+#[expect(
+    clippy::many_single_char_names,
+    reason = "PDF's six matrix entries are named a to f, as the cm operator states them"
+)]
 fn draw_text(
     content: &mut String,
     fonts: &BTreeMap<usize, Font>,
@@ -236,6 +274,19 @@ fn draw_text(
     let Some(drawn) = &text.drawn else {
         return 0;
     };
+    if let Some(transform) = text.transform {
+        let (a, b, c, d, e, f) = text_matrix(&transform, page.height_pt);
+        let _ = write!(
+            content,
+            "q {} {} {} {} {} {} cm ",
+            draw::number(a),
+            draw::number(b),
+            draw::number(c),
+            draw::number(d),
+            draw::number(e),
+            draw::number(f)
+        );
+    }
     let characters: Vec<char> = text.text.chars().collect();
     for segment in &drawn.segments {
         let Some(font) = fonts.get(&segment.face) else {
@@ -243,7 +294,34 @@ fn draw_text(
         };
         draw_segment(content, font, page, text, &characters, segment);
     }
-    draw_page_ink(content, fonts, page, text, &characters)
+    let boxes = draw_page_ink(content, fonts, page, text, &characters);
+    if text.transform.is_some() {
+        let _ = writeln!(content, "Q");
+    }
+    boxes
+}
+
+/// The PDF matrix that applies a page-space transform about its centre, in PDF's y-up user space.
+#[expect(
+    clippy::many_single_char_names,
+    reason = "PDF's six matrix entries are named a to f, as the cm operator states them"
+)]
+fn text_matrix(
+    transform: &super::shape::Transform,
+    page_height: f64,
+) -> (f64, f64, f64, f64, f64, f64) {
+    let fh = if transform.flip_h { -1.0 } else { 1.0 };
+    let fv = if transform.flip_v { -1.0 } else { 1.0 };
+    let (sin, cos) = transform.rotation_deg.to_radians().sin_cos();
+    let cx = transform.centre_x;
+    let cy = page_height - transform.centre_y;
+    let a = fh * cos;
+    let b = -fh * sin;
+    let c = fv * sin;
+    let d = fv * cos;
+    let e = cx - a * cx - c * cy;
+    let f = cy - b * cx - d * cy;
+    (a, b, c, d, e, f)
 }
 
 /// Draw one stretch of a run in the face that shaped it, one `Tm` per glyph whose position differs
@@ -518,15 +596,19 @@ fn draw_image(content: &mut String, page: &Page, image: &Image, key: &str) {
         page.height_pt - image.y_pt - height / 2.0,
     );
     let (sin, cos) = image.rotation_deg.to_radians().sin_cos();
+    let sx = if image.flip_h { -1.0 } else { 1.0 };
+    let sy = if image.flip_v { -1.0 } else { 1.0 };
     let _ = writeln!(
         content,
-        "q {} {} {} {} {} {} cm 1 0 0 1 {} {} cm {} 0 0 {} 0 0 cm /{} Do Q",
+        "q {} {} {} {} {} {} cm {} 0 0 {} 0 0 cm 1 0 0 1 {} {} cm {} 0 0 {} 0 0 cm /{} Do Q",
         draw::number(cos),
         draw::number(sin),
         draw::number(-sin),
         draw::number(cos),
         draw::number(centre_x),
         draw::number(centre_y),
+        draw::number(sx),
+        draw::number(sy),
         draw::number(-width / 2.0),
         draw::number(-height / 2.0),
         draw::number(width),
@@ -586,6 +668,1179 @@ fn draw_rule(content: &mut String, page: &Page, rule: &Rule) {
     );
 }
 
+// ── shapes ─────────────────────────────────────────────────────────────────────────────────────
+
+/// The resources one shape item needs on a page, prepared before the content stream is written.
+struct ShapePrep {
+    paths: Vec<PathPrep>,
+    shadows: Vec<String>,
+    reflections: Vec<Vec<String>>,
+    missing: usize,
+}
+
+/// The resources one sub-path needs.
+struct PathPrep {
+    fill: FillPrep,
+    stroke: Option<String>,
+}
+
+/// The resource one fill needs.
+enum FillPrep {
+    None,
+    Solid(String),
+    Gradient(String, String),
+    Picture(String, String),
+}
+
+/// The vocabulary's alpha quantisation levels, as a factor.
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "the vocabulary's alpha-step bound fits f64 exactly"
+)]
+fn alpha_steps() -> f64 {
+    vocabulary().render.shape_alpha_steps_max as f64
+}
+
+/// Quantise an alpha share to its state level.
+fn alpha_level(alpha: f64) -> u32 {
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "clamped to 0..=1 and scaled to a bounded integer"
+    )]
+    {
+        (alpha.clamp(0.0, 1.0) * alpha_steps()).round() as u32
+    }
+}
+
+/// The page resource name for the ExtGState `(fill alpha, stroke alpha)` states, adding it when it
+/// is new.
+fn state_key(
+    document: &mut PdfDocument,
+    page_id: lopdf::ObjectId,
+    states: &mut BTreeMap<(u32, u32), String>,
+    fill: f64,
+    stroke: f64,
+) -> Result<String, Failure> {
+    let key = (alpha_level(fill), alpha_level(stroke));
+    if let Some(existing) = states.get(&key) {
+        return Ok(existing.clone());
+    }
+    let fill = f64::from(key.0) / alpha_steps();
+    let stroke = f64::from(key.1) / alpha_steps();
+    let object = draw::graphics_state(document, fill, Some(stroke));
+    let name = draw::add_resource(document, page_id, "ExtGState", object, "GS")?;
+    states.insert(key, name.clone());
+    Ok(name)
+}
+
+/// One PDF real object.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "PDF reals are single precision"
+)]
+fn pdf_real(value: f64) -> lopdf::Object {
+    lopdf::Object::Real(value as f32)
+}
+
+/// A PDF array of reals.
+fn pdf_reals(values: &[f64]) -> lopdf::Object {
+    lopdf::Object::Array(values.iter().copied().map(pdf_real).collect())
+}
+
+/// The PDF function type code for a stitching function.
+const PDF_STITCHING_FUNCTION: i64 = 3;
+/// The PDF shading type code for an axial shading.
+const PDF_AXIAL_SHADING: i64 = 2;
+/// The PDF shading type code for a radial shading.
+const PDF_RADIAL_SHADING: i64 = 3;
+/// The page resource name for a shading that paints `gradient` across `bbox` (page points, top-left
+/// origin), adding the function and shading objects to `document`.
+fn shading_key(
+    document: &mut PdfDocument,
+    page_id: lopdf::ObjectId,
+    gradient: &Gradient,
+    bbox: (f64, f64, f64, f64),
+    page_height: f64,
+) -> Result<Option<String>, Failure> {
+    let mut stops: Vec<(f64, Ink)> = gradient.stops.clone();
+    stops.sort_by(|one, other| one.0.total_cmp(&other.0));
+    stops.dedup_by(|one, other| (one.0 - other.0).abs() < f64::EPSILON);
+    if stops.len() < 2 {
+        return Ok(None);
+    }
+    if stops[0].0 > 0.0 {
+        let first = stops[0].1;
+        stops.insert(0, (0.0, first));
+    }
+    if stops[stops.len() - 1].0 < 1.0 {
+        let last = stops[stops.len() - 1].1;
+        stops.push((1.0, last));
+    }
+    let mut functions = Vec::new();
+    for pair in stops.windows(2) {
+        let [red0, green0, blue0] = pair[0].1.colour;
+        let [red1, green1, blue1] = pair[1].1.colour;
+        let function =
+            document.add_object(lopdf::Object::Dictionary(lopdf::Dictionary::from_iter([
+                ("FunctionType", lopdf::Object::Integer(2)),
+                ("Domain", pdf_reals(&[0.0, 1.0])),
+                ("C0", pdf_reals(&[red0, green0, blue0])),
+                ("C1", pdf_reals(&[red1, green1, blue1])),
+                ("N", lopdf::Object::Integer(1)),
+            ])));
+        functions.push(lopdf::Object::Reference(function));
+    }
+    let bounds: Vec<f64> = stops[1..stops.len() - 1]
+        .iter()
+        .map(|(position, _)| *position)
+        .collect();
+    let mut encode = Vec::new();
+    for _ in &functions {
+        encode.push(0.0);
+        encode.push(1.0);
+    }
+    let stitching = document.add_object(lopdf::Object::Dictionary(lopdf::Dictionary::from_iter([
+        (
+            "FunctionType",
+            lopdf::Object::Integer(PDF_STITCHING_FUNCTION),
+        ),
+        ("Domain", pdf_reals(&[0.0, 1.0])),
+        ("Functions", lopdf::Object::Array(functions)),
+        ("Bounds", pdf_reals(&bounds)),
+        ("Encode", pdf_reals(&encode)),
+    ])));
+    let (x, y, width, height) = bbox;
+    let coords = match gradient.kind {
+        GradientKind::Linear { angle_deg } => {
+            let (sin, cos) = angle_deg.to_radians().sin_cos();
+            let cx = x + width / 2.0;
+            let cy = y + height / 2.0;
+            let half = f64::midpoint(cos.abs() * width, sin.abs() * height);
+            vec![
+                cx - cos * half,
+                page_height - (cy - sin * half),
+                cx + cos * half,
+                page_height - (cy + sin * half),
+            ]
+        }
+        GradientKind::Path { cx, cy } => {
+            let px = x + cx * width;
+            let py = y + cy * height;
+            let r = (0.5 * width.max(height)).max(0.001);
+            vec![px, page_height - py, 0.0, px, page_height - py, r]
+        }
+    };
+    let shading_type: i64 = match gradient.kind {
+        GradientKind::Linear { .. } => PDF_AXIAL_SHADING,
+        GradientKind::Path { .. } => PDF_RADIAL_SHADING,
+    };
+    let shading = document.add_object(lopdf::Object::Dictionary(lopdf::Dictionary::from_iter([
+        ("ShadingType", lopdf::Object::Integer(shading_type)),
+        ("ColorSpace", lopdf::Object::Name(b"DeviceRGB".to_vec())),
+        ("Coords", pdf_reals(&coords)),
+        ("Domain", pdf_reals(&[0.0, 1.0])),
+        ("Function", lopdf::Object::Reference(stitching)),
+        (
+            "Extend",
+            lopdf::Object::Array(vec![
+                lopdf::Object::Boolean(true),
+                lopdf::Object::Boolean(true),
+            ]),
+        ),
+    ])));
+    let key = draw::add_resource(document, page_id, "Shading", shading, "Shading")?;
+    Ok(Some(key))
+}
+
+/// The bounding box of a path's flattened points, as left, top, width and height.
+fn path_bounds(segments: &[PathSegment]) -> Option<(f64, f64, f64, f64)> {
+    let paths = flatten(segments);
+    let mut min_x = f64::INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+    for path in &paths {
+        for &(x, y) in path {
+            min_x = min_x.min(x);
+            min_y = min_y.min(y);
+            max_x = max_x.max(x);
+            max_y = max_y.max(y);
+        }
+    }
+    (min_x.is_finite() && max_x > min_x && max_y > min_y).then_some((
+        min_x,
+        min_y,
+        max_x - min_x,
+        max_y - min_y,
+    ))
+}
+
+/// Flatten a path into polylines of points, sampling every cubic curve.
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "a curve is sampled at a step count far below 2^53"
+)]
+fn flatten(segments: &[PathSegment]) -> Vec<Vec<(f64, f64)>> {
+    let mut paths: Vec<Vec<(f64, f64)>> = Vec::new();
+    let mut current: Vec<(f64, f64)> = Vec::new();
+    let mut at = (0.0, 0.0);
+    for segment in segments {
+        match *segment {
+            PathSegment::Move(x, y) => {
+                if !current.is_empty() {
+                    paths.push(std::mem::take(&mut current));
+                }
+                current.push((x, y));
+                at = (x, y);
+            }
+            PathSegment::Line(x, y) => {
+                if current.is_empty() {
+                    current.push(at);
+                }
+                current.push((x, y));
+                at = (x, y);
+            }
+            PathSegment::Curve(x1, y1, x2, y2, x, y) => {
+                if current.is_empty() {
+                    current.push(at);
+                }
+                let (x0, y0) = at;
+                let curve_steps = vocabulary().render.shape_curve_steps_max;
+                for step in 1..=curve_steps {
+                    let t = step as f64 / curve_steps as f64;
+                    let u = 1.0 - t;
+                    let px = u * u * u * x0
+                        + BEZIER * u * u * t * x1
+                        + BEZIER * u * t * t * x2
+                        + t * t * t * x;
+                    let py = u * u * u * y0
+                        + BEZIER * u * u * t * y1
+                        + BEZIER * u * t * t * y2
+                        + t * t * t * y;
+                    current.push((px, py));
+                }
+                at = (x, y);
+            }
+        }
+    }
+    if !current.is_empty() {
+        paths.push(current);
+    }
+    paths
+}
+
+/// The bounding box of every path of a shape, padded by `pad`.
+fn shape_bounds(shape: &PageShape, pad: f64) -> Option<(f64, f64, f64, f64)> {
+    let mut min_x = f64::INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+    for path in &shape.paths {
+        if let Some((x, y, width, height)) = path_bounds(&path.segments) {
+            min_x = min_x.min(x);
+            min_y = min_y.min(y);
+            max_x = max_x.max(x + width);
+            max_y = max_y.max(y + height);
+        }
+    }
+    (min_x.is_finite() && max_x > min_x && max_y > min_y).then_some((
+        min_x - pad,
+        min_y - pad,
+        max_x - min_x + pad * 2.0,
+        max_y - min_y + pad * 2.0,
+    ))
+}
+
+/// Prepare one shape item's resources on a page.
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "a reflection's strip index and count are bounded by the vocabulary's strip bound"
+)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one arm for each fill kind and its page resources"
+)]
+fn prepare_shape(
+    document: &mut PdfDocument,
+    page_id: lopdf::ObjectId,
+    shape: &PageShape,
+    states: &mut BTreeMap<(u32, u32), String>,
+    raster: &mut usize,
+) -> Result<ShapePrep, Failure> {
+    let mut missing = 0_usize;
+    let mut paths = Vec::with_capacity(shape.paths.len());
+    let mut pictures: Vec<(Rc<Embedded>, String)> = Vec::new();
+    for path in &shape.paths {
+        let fill = match &path.fill {
+            Fill::None => FillPrep::None,
+            Fill::Solid(ink) => {
+                let state = state_key(document, page_id, states, ink.alpha, ink.alpha)?;
+                FillPrep::Solid(state)
+            }
+            Fill::Gradient(gradient) => {
+                let alpha = gradient
+                    .stops
+                    .iter()
+                    .map(|(_, ink)| ink.alpha)
+                    .fold(1.0_f64, f64::min);
+                let state = state_key(document, page_id, states, alpha, alpha)?;
+                let bbox = (0.0, 0.0, path.space.frame.width, path.space.frame.height);
+                if let Some(key) =
+                    shading_key(document, page_id, gradient, bbox, path.space.frame.height)?
+                {
+                    FillPrep::Gradient(key, state)
+                } else {
+                    missing += 1;
+                    FillPrep::None
+                }
+            }
+            Fill::Picture {
+                picture,
+                alpha,
+                fit,
+                ..
+            } => {
+                let (width, height) = (path.space.frame.width, path.space.frame.height);
+                if matches!(fit, PictureFit::Tile) && {
+                    let (_, _, _, _, clipped) = tile_grid(picture, width, height);
+                    clipped
+                } {
+                    missing += 1;
+                }
+                let key = if let Some((_, key)) =
+                    pictures.iter().find(|(seen, _)| Rc::ptr_eq(seen, picture))
+                {
+                    Some(key.clone())
+                } else {
+                    let name = format!("ShapeImage{}", *raster + 1);
+                    *raster += 1;
+                    if let Ok(object) = picture::embed(document, picture, &name) {
+                        let key = draw::add_resource(document, page_id, "XObject", object, &name)?;
+                        pictures.push((Rc::clone(picture), key.clone()));
+                        Some(key)
+                    } else {
+                        missing += 1;
+                        None
+                    }
+                };
+                if let Some(key) = key {
+                    let state = state_key(document, page_id, states, *alpha, *alpha)?;
+                    FillPrep::Picture(key, state)
+                } else {
+                    FillPrep::None
+                }
+            }
+        };
+        let stroke = match &path.stroke {
+            Some(stroke) => Some(state_key(
+                document,
+                page_id,
+                states,
+                stroke.ink.alpha,
+                stroke.ink.alpha,
+            )?),
+            None => None,
+        };
+        paths.push(PathPrep { fill, stroke });
+    }
+    let mut shadows = Vec::new();
+    let mut reflections = Vec::new();
+    for effect in &shape.effects {
+        match effect {
+            Effect::Shadow { ink, .. } => {
+                shadows.push(state_key(document, page_id, states, ink.alpha, ink.alpha)?);
+            }
+            Effect::Reflection {
+                start_alpha,
+                end_alpha,
+                start_pos,
+                end_pos,
+                ..
+            } => {
+                let strip_count = vocabulary().render.shape_reflection_strips_max;
+                let mut strips = Vec::with_capacity(strip_count);
+                for strip in 0..strip_count {
+                    let t = (strip as f64 + 0.5) / strip_count as f64;
+                    let alpha = reflection_alpha(*start_alpha, *end_alpha, *start_pos, *end_pos, t);
+                    strips.push(state_key(document, page_id, states, alpha, alpha)?);
+                }
+                reflections.push(strips);
+            }
+        }
+    }
+    Ok(ShapePrep {
+        paths,
+        shadows,
+        reflections,
+        missing,
+    })
+}
+
+/// A reflection's alpha at position `t` through its height.
+fn reflection_alpha(start: f64, end: f64, start_pos: f64, end_pos: f64, t: f64) -> f64 {
+    if t <= start_pos {
+        return start;
+    }
+    if t >= end_pos || end_pos <= start_pos {
+        return end;
+    }
+    start + (end - start) * ((t - start_pos) / (end_pos - start_pos))
+}
+
+/// Draw one shape item: its shadows, its body and its reflections.
+fn draw_page_shape(content: &mut String, page: &Page, shape: &PageShape, prep: &ShapePrep) {
+    let pad = shape
+        .paths
+        .iter()
+        .filter_map(|path| path.stroke.as_ref().map(|stroke| stroke.width_pt))
+        .fold(0.0_f64, f64::max)
+        / 2.0;
+    let mut shadow_at = 0_usize;
+    for effect in &shape.effects {
+        if let Effect::Shadow {
+            ink,
+            offset_x_pt,
+            offset_y_pt,
+        } = effect
+        {
+            let state = prep.shadows.get(shadow_at);
+            shadow_at += 1;
+            if let Some(state) = state {
+                let moved: Vec<Vec<PathSegment>> = shape
+                    .paths
+                    .iter()
+                    .map(|path| translated(&path.segments, *offset_x_pt, *offset_y_pt))
+                    .collect();
+                for (path, segments) in shape.paths.iter().zip(&moved) {
+                    draw_silhouette(content, page, path, segments, *ink, state);
+                }
+            }
+        }
+    }
+    for (path, path_prep) in shape.paths.iter().zip(&prep.paths) {
+        draw_body_path(content, page, path, path_prep);
+    }
+    let mut reflection_at = 0_usize;
+    for effect in &shape.effects {
+        if let Effect::Reflection {
+            offset_x_pt,
+            offset_y_pt,
+            ..
+        } = effect
+        {
+            let states = prep.reflections.get(reflection_at);
+            reflection_at += 1;
+            if let (Some(states), Some(bbox)) = (states, shape_bounds(shape, pad)) {
+                draw_reflection(
+                    content,
+                    page,
+                    shape,
+                    bbox,
+                    *offset_x_pt,
+                    *offset_y_pt,
+                    states,
+                );
+            }
+        }
+    }
+}
+
+/// A copy of `segments` moved by `(dx, dy)`.
+fn translated(segments: &[PathSegment], dx: f64, dy: f64) -> Vec<PathSegment> {
+    segments
+        .iter()
+        .map(|segment| {
+            let mut moved = *segment;
+            moved.map(|x, y| (x + dx, y + dy));
+            moved
+        })
+        .collect()
+}
+
+/// Draw a shadow silhouette: the path filled in the shadow's ink, or stroked when it has no fill.
+fn draw_silhouette(
+    content: &mut String,
+    page: &Page,
+    path: &ShapePath,
+    segments: &[PathSegment],
+    ink: Ink,
+    state: &str,
+) {
+    let [red, green, blue] = ink.colour;
+    let colour = format!(
+        "{} {} {}",
+        draw::number(red),
+        draw::number(green),
+        draw::number(blue)
+    );
+    if !matches!(path.fill, Fill::None) {
+        let _ = write!(content, "q /{state} gs {colour} rg ");
+        emit_segments(content, page.height_pt, segments);
+        let _ = writeln!(content, "f Q");
+    } else if let Some(stroke) = &path.stroke {
+        let _ = write!(
+            content,
+            "q /{state} gs {colour} RG {} w ",
+            draw::number(stroke.width_pt)
+        );
+        emit_segments(content, page.height_pt, segments);
+        let _ = writeln!(content, "S Q");
+    }
+}
+
+/// Draw one sub-path's fill and outline.
+fn draw_body_path(content: &mut String, page: &Page, path: &ShapePath, prep: &PathPrep) {
+    draw_fill(content, page, path, prep);
+    if let Some(stroke) = &path.stroke
+        && let Some(state) = &prep.stroke
+    {
+        draw_stroke(content, page, &path.segments, stroke, state);
+    }
+}
+
+/// The tile count, natural tile size and whether the tile bound clipped a tiled picture fill.
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "a picture's pixel size is far below the range where f64 loses a whole number"
+)]
+fn tile_grid(
+    picture: &crate::writing::image::Picture,
+    width: f64,
+    height: f64,
+) -> (f64, f64, f64, f64, bool) {
+    let natural_w = (f64::from(picture.width()) * super::page::POINTS_PER_PIXEL).max(1.0);
+    let natural_h = (f64::from(picture.height()) * super::page::POINTS_PER_PIXEL).max(1.0);
+    let tile_limit = vocabulary().render.shape_tile_max as f64;
+    let want_x = (width / natural_w).ceil().max(1.0);
+    let want_y = (height / natural_h).ceil().max(1.0);
+    let tiles_x = want_x.min(tile_limit);
+    let tiles_y = want_y.min(tile_limit);
+    (
+        tiles_x,
+        tiles_y,
+        natural_w,
+        natural_h,
+        want_x > tile_limit || want_y > tile_limit,
+    )
+}
+
+/// The affine PDF matrix mapping a rotated or flipped shape's local frame coordinates onto the page.
+fn fill_space_matrix(space: FillSpace, page_height: f64) -> (f64, f64, f64, f64, f64, f64) {
+    let frame = space.frame;
+    let transform = space.transform;
+    let [xx, xy, yx, yy] = matrix(transform.rotation_deg, transform.flip_h, transform.flip_v);
+    let e = transform.centre_x
+        + xx * (frame.x - transform.centre_x)
+        + xy * (frame.y + frame.height - transform.centre_y);
+    let f = page_height
+        - transform.centre_y
+        - yx * (frame.x - transform.centre_x)
+        - yy * (frame.y + frame.height - transform.centre_y);
+    (xx, -yx, -xy, yy, e, f)
+}
+
+/// Write the local-to-page transform for a rotated or flipped fill, when it has one.
+#[expect(
+    clippy::many_single_char_names,
+    reason = "the six values are the PDF affine matrix's own names"
+)]
+fn write_fill_space(content: &mut String, space: FillSpace, page_height: f64) {
+    let (a, b, c, d, e, f) = fill_space_matrix(space, page_height);
+    let _ = write!(
+        content,
+        "{} {} {} {} {} {} cm ",
+        draw::number(a),
+        draw::number(b),
+        draw::number(c),
+        draw::number(d),
+        draw::number(e),
+        draw::number(f)
+    );
+}
+
+/// Draw one sub-path's fill.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_precision_loss,
+    reason = "tile counts are clamped between one and the vocabulary's tile bound"
+)]
+fn draw_fill(content: &mut String, page: &Page, path: &ShapePath, prep: &PathPrep) {
+    if matches!(path.fill, Fill::None) || matches!(prep.fill, FillPrep::None) {
+        return;
+    }
+    match (&path.fill, &prep.fill) {
+        (Fill::Solid(ink), FillPrep::Solid(state)) => {
+            let [r, g, b] = ink.colour;
+            let _ = write!(
+                content,
+                "q /{state} gs {} {} {} rg ",
+                draw::number(r),
+                draw::number(g),
+                draw::number(b)
+            );
+            emit_segments(content, page.height_pt, &path.segments);
+            let _ = writeln!(content, "f Q");
+        }
+        (Fill::Gradient(_), FillPrep::Gradient(key, state)) => {
+            let _ = write!(content, "q /{state} gs ");
+            emit_segments(content, page.height_pt, &path.segments);
+            let _ = write!(content, "W n ");
+            write_fill_space(content, path.space, page.height_pt);
+            let _ = writeln!(content, "/{key} sh Q");
+        }
+        (
+            Fill::Picture {
+                crop, fit, picture, ..
+            },
+            FillPrep::Picture(key, state),
+        ) => {
+            let width = path.space.frame.width;
+            let height = path.space.frame.height;
+            let _ = write!(content, "q /{state} gs ");
+            emit_segments(content, page.height_pt, &path.segments);
+            let _ = write!(content, "W n ");
+            write_fill_space(content, path.space, page.height_pt);
+            let [left, top, right, below] = crop.unwrap_or([0.0; 4]);
+            let across = (1.0 - left - right).max(0.001);
+            let down = (1.0 - top - below).max(0.001);
+            match fit {
+                PictureFit::Stretch => {
+                    let sx = width / across;
+                    let sy = height / down;
+                    let x0 = -left * sx;
+                    let y0 = -below * sy;
+                    let _ = writeln!(
+                        content,
+                        "{} 0 0 {} {} {} cm /{key} Do Q",
+                        draw::number(sx),
+                        draw::number(sy),
+                        draw::number(x0),
+                        draw::number(y0)
+                    );
+                }
+                PictureFit::Tile => {
+                    let (tiles_x, tiles_y, tile_w, tile_h, _) = tile_grid(picture, width, height);
+                    for row in 0..tiles_y as usize {
+                        for column in 0..tiles_x as usize {
+                            let tx = column as f64 * tile_w;
+                            let ty = height - (row as f64 + 1.0) * tile_h;
+                            let _ = write!(
+                                content,
+                                "q {} 0 0 {} {} {} cm /{key} Do Q ",
+                                draw::number(tile_w),
+                                draw::number(tile_h),
+                                draw::number(tx),
+                                draw::number(ty)
+                            );
+                        }
+                    }
+                    let _ = writeln!(content, "Q");
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Write a stroke's dash, cap, join and miter state, after the colour and width.
+fn write_stroke_state(content: &mut String, stroke: &Stroke) {
+    let cap = match stroke.cap {
+        LineCap::Flat => 0,
+        LineCap::Round => 1,
+        LineCap::Square => 2,
+    };
+    let join = match stroke.join {
+        LineJoin::Miter => 0,
+        LineJoin::Round => 1,
+        LineJoin::Bevel => 2,
+    };
+    let _ = write!(
+        content,
+        "{} J {} j {} M ",
+        cap,
+        join,
+        draw::number(stroke.miter)
+    );
+    match &stroke.dash {
+        Some(pairs) if !pairs.is_empty() => {
+            let mut values = String::new();
+            for (on, off) in pairs {
+                values.push_str(&draw::number(*on));
+                values.push(' ');
+                values.push_str(&draw::number(*off));
+                values.push(' ');
+            }
+            let _ = write!(content, "[{values}] 0 d ");
+        }
+        _ => {
+            let _ = write!(content, "[] 0 d ");
+        }
+    }
+}
+
+/// Draw a path's outline: its compound parts and its arrowheads.
+fn draw_stroke(
+    content: &mut String,
+    page: &Page,
+    segments: &[PathSegment],
+    stroke: &Stroke,
+    state: &str,
+) {
+    let [r, g, b] = stroke.ink.colour;
+    let color = format!(
+        "{} {} {}",
+        draw::number(r),
+        draw::number(g),
+        draw::number(b)
+    );
+    let _ = write!(
+        content,
+        "q /{state} gs {color} RG {} w ",
+        draw::number(stroke.width_pt)
+    );
+    write_stroke_state(content, stroke);
+    match stroke.compound {
+        Compound::Single => {
+            emit_segments(content, page.height_pt, segments);
+            let _ = writeln!(content, "S Q");
+        }
+        compound => {
+            let flattened = flatten(segments);
+            for (offset, width) in compound_parts(compound, stroke.width_pt) {
+                let _ = write!(content, "{} w ", draw::number(width));
+                let offset_paths = offset_paths(&flattened, offset);
+                for path in &offset_paths {
+                    emit_polyline(content, page.height_pt, path);
+                }
+                let _ = writeln!(content, "S");
+            }
+            let _ = writeln!(content, "Q");
+        }
+    }
+    draw_arrows(content, page, segments, stroke, state);
+}
+
+/// The parallel strokes a compound line form states: each offset from the centre line, and its
+/// width.
+fn compound_parts(compound: Compound, width: f64) -> Vec<(f64, f64)> {
+    match compound {
+        Compound::Single => vec![(0.0, width)],
+        Compound::Double => vec![
+            (-width / THIRDS, width / THIRDS),
+            (width / THIRDS, width / THIRDS),
+        ],
+        Compound::ThickThin => vec![
+            (-width / SIXTHS, width * 2.0 / THIRDS),
+            (width / THIRDS, width / THIRDS),
+        ],
+        Compound::ThinThick => vec![
+            (width / SIXTHS, width * 2.0 / THIRDS),
+            (-width / THIRDS, width / THIRDS),
+        ],
+        Compound::Triple => vec![
+            (-width * 2.0 / 5.0, width / 5.0),
+            (0.0, width / 5.0),
+            (width * 2.0 / 5.0, width / 5.0),
+        ],
+    }
+}
+
+/// Offset each flattened polyline sideways by `distance`, joining at the vertices.
+fn offset_paths(paths: &[Vec<(f64, f64)>], distance: f64) -> Vec<Vec<(f64, f64)>> {
+    if distance == 0.0 {
+        return paths.to_vec();
+    }
+    let mut out = Vec::new();
+    for points in paths {
+        let mut clean: Vec<(f64, f64)> = Vec::new();
+        for &point in points {
+            if clean.last().is_none_or(|last| {
+                (last.0 - point.0).abs() > f64::EPSILON || (last.1 - point.1).abs() > f64::EPSILON
+            }) {
+                clean.push(point);
+            }
+        }
+        if clean.len() < 2 {
+            continue;
+        }
+        let closed = clean.len() > 2
+            && (clean[0].0 - clean[clean.len() - 1].0).abs() <= f64::EPSILON
+            && (clean[0].1 - clean[clean.len() - 1].1).abs() <= f64::EPSILON;
+        let count = if closed { clean.len() - 1 } else { clean.len() };
+        let mut offset = Vec::with_capacity(count + 1);
+        let normal = |dx: f64, dy: f64| (-dy, dx);
+        for index in 0..count {
+            let current = clean[index];
+            let before = if closed || index > 0 {
+                let previous = if index == 0 { count - 1 } else { index - 1 };
+                normalize(clean[index], clean[previous])
+            } else {
+                normalize(clean[1], current)
+            };
+            let next = if !closed && index + 1 == count {
+                before
+            } else {
+                normalize(clean[(index + 1) % count], current)
+            };
+            let before = normal(before.0, before.1);
+            let next = normal(next.0, next.1);
+            let nx = before.0 + next.0;
+            let ny = before.1 + next.1;
+            let length = (nx * nx + ny * ny).sqrt();
+            let (nx, ny) = if length <= f64::EPSILON {
+                next
+            } else {
+                (nx / length, ny / length)
+            };
+            let scale = distance / (nx * next.0 + ny * next.1).max(0.25);
+            offset.push((current.0 + nx * scale, current.1 + ny * scale));
+        }
+        if closed {
+            let first = offset[0];
+            offset.push(first);
+        }
+        out.push(offset);
+    }
+    out
+}
+
+/// One point minus another, normalised.
+fn normalize(from: (f64, f64), origin: (f64, f64)) -> (f64, f64) {
+    let (dx, dy) = (from.0 - origin.0, from.1 - origin.1);
+    let length = (dx * dx + dy * dy).sqrt();
+    if length <= f64::EPSILON {
+        (0.0, 0.0)
+    } else {
+        (dx / length, dy / length)
+    }
+}
+
+/// Draw a line's or connector's arrowheads at the ends of its sub-paths.
+fn draw_arrows(
+    content: &mut String,
+    page: &Page,
+    segments: &[PathSegment],
+    stroke: &Stroke,
+    state: &str,
+) {
+    if stroke.head.kind == ArrowType::None && stroke.tail.kind == ArrowType::None {
+        return;
+    }
+    let paths = flatten(segments);
+    let Some(first) = paths.first() else {
+        return;
+    };
+    let Some(last) = paths.last() else {
+        return;
+    };
+    if stroke.head.kind != ArrowType::None && first.len() >= 2 {
+        let tip = first[0];
+        let direction = normalize(tip, first[1]);
+        draw_arrow(content, page, tip, direction, stroke.head, stroke, state);
+    }
+    if stroke.tail.kind != ArrowType::None && last.len() >= 2 {
+        let tip = last[last.len() - 1];
+        let direction = normalize(tip, last[last.len() - 2]);
+        draw_arrow(content, page, tip, direction, stroke.tail, stroke, state);
+    }
+}
+
+/// Draw one arrowhead at `tip`, pointing along `axis`.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one arm for each arrowhead form, each writing its own path once"
+)]
+fn draw_arrow(
+    content: &mut String,
+    page: &Page,
+    tip: (f64, f64),
+    axis: (f64, f64),
+    arrow: Arrow,
+    stroke: &Stroke,
+    state: &str,
+) {
+    let factor = |size: ArrowSize| match size {
+        ArrowSize::Small => 2.0,
+        ArrowSize::Medium => 3.0,
+        ArrowSize::Large => 5.0,
+    };
+    let max = vocabulary().render.shape_arrow_pt_max;
+    let length = (stroke.width_pt * factor(arrow.length)).min(max);
+    let half_width = (stroke.width_pt * factor(arrow.width) / 2.0).min(max / 2.0);
+    if length <= 0.0 || half_width <= 0.0 {
+        return;
+    }
+    let perpendicular = (-axis.1, axis.0);
+    let back = (tip.0 - axis.0 * length, tip.1 - axis.1 * length);
+    let [r, g, b] = stroke.ink.colour;
+    let color = format!(
+        "{} {} {}",
+        draw::number(r),
+        draw::number(g),
+        draw::number(b)
+    );
+    let point = |content: &mut String, p: (f64, f64)| {
+        let _ = write!(
+            content,
+            "{} {} ",
+            draw::number(p.0),
+            draw::number(page.height_pt - p.1)
+        );
+    };
+    match arrow.kind {
+        ArrowType::None => {}
+        ArrowType::Triangle => {
+            let left = (
+                back.0 + perpendicular.0 * half_width,
+                back.1 + perpendicular.1 * half_width,
+            );
+            let right = (
+                back.0 - perpendicular.0 * half_width,
+                back.1 - perpendicular.1 * half_width,
+            );
+            let _ = write!(content, "q /{state} gs {color} rg ");
+            point(content, tip);
+            let _ = write!(content, "m ");
+            point(content, left);
+            let _ = write!(content, "l ");
+            point(content, right);
+            let _ = writeln!(content, "l f Q");
+        }
+        ArrowType::Stealth => {
+            let left = (
+                back.0 + perpendicular.0 * half_width,
+                back.1 + perpendicular.1 * half_width,
+            );
+            let right = (
+                back.0 - perpendicular.0 * half_width,
+                back.1 - perpendicular.1 * half_width,
+            );
+            let notch = (tip.0 - axis.0 * length * 0.7, tip.1 - axis.1 * length * 0.7);
+            let _ = write!(content, "q /{state} gs {color} rg ");
+            point(content, tip);
+            let _ = write!(content, "m ");
+            point(content, left);
+            let _ = write!(content, "l ");
+            point(content, notch);
+            let _ = write!(content, "l ");
+            point(content, right);
+            let _ = writeln!(content, "l f Q");
+        }
+        ArrowType::Diamond => {
+            let mid = (tip.0 - axis.0 * length / 2.0, tip.1 - axis.1 * length / 2.0);
+            let left = (
+                mid.0 + perpendicular.0 * half_width,
+                mid.1 + perpendicular.1 * half_width,
+            );
+            let right = (
+                mid.0 - perpendicular.0 * half_width,
+                mid.1 - perpendicular.1 * half_width,
+            );
+            let _ = write!(content, "q /{state} gs {color} rg ");
+            point(content, tip);
+            let _ = write!(content, "m ");
+            point(content, left);
+            let _ = write!(content, "l ");
+            point(content, back);
+            let _ = write!(content, "l ");
+            point(content, right);
+            let _ = writeln!(content, "l f Q");
+        }
+        ArrowType::Oval => {
+            let centre = (tip.0 - axis.0 * length / 2.0, tip.1 - axis.1 * length / 2.0);
+            let rx = length / 2.0;
+            let ry = half_width;
+            let k = 0.552_284_8;
+            let point_on = |angle: f64| -> (f64, f64) {
+                let (sin, cos) = angle.sin_cos();
+                (
+                    centre.0 + axis.0 * rx * cos + perpendicular.0 * ry * sin,
+                    centre.1 + axis.1 * rx * cos + perpendicular.1 * ry * sin,
+                )
+            };
+            let tangent = |angle: f64| -> (f64, f64) {
+                let (sin, cos) = angle.sin_cos();
+                (
+                    -axis.0 * rx * sin + perpendicular.0 * ry * cos,
+                    -axis.1 * rx * sin + perpendicular.1 * ry * cos,
+                )
+            };
+            let _ = write!(content, "q /{state} gs {color} rg ");
+            point(content, point_on(0.0));
+            let _ = write!(content, "m ");
+            let mut previous = 0.0;
+            for quarter in 1..=4 {
+                let angle = f64::from(quarter) * std::f64::consts::FRAC_PI_2;
+                let p0 = point_on(previous);
+                let t0 = tangent(previous);
+                let p1 = point_on(angle);
+                let t1 = tangent(angle);
+                let c1 = (p0.0 + t0.0 * k, p0.1 + t0.1 * k);
+                let c2 = (p1.0 - t1.0 * k, p1.1 - t1.1 * k);
+                point(content, c1);
+                point(content, c2);
+                point(content, p1);
+                let _ = write!(content, "c ");
+                previous = angle;
+            }
+            let _ = writeln!(content, "f Q");
+        }
+        ArrowType::Arrow => {
+            let left = (
+                back.0 + perpendicular.0 * half_width,
+                back.1 + perpendicular.1 * half_width,
+            );
+            let right = (
+                back.0 - perpendicular.0 * half_width,
+                back.1 - perpendicular.1 * half_width,
+            );
+            let _ = write!(
+                content,
+                "q /{state} gs {color} RG {} w 1 J 1 j ",
+                draw::number(stroke.width_pt)
+            );
+            point(content, left);
+            let _ = write!(content, "m ");
+            point(content, tip);
+            let _ = write!(content, "l ");
+            point(content, right);
+            let _ = writeln!(content, "l S Q");
+        }
+    }
+}
+
+/// Draw the reflected copy of a shape in fading strips below it.
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "a reflection's strip index and count are bounded by the vocabulary's strip bound"
+)]
+fn draw_reflection(
+    content: &mut String,
+    page: &Page,
+    shape: &PageShape,
+    bbox: (f64, f64, f64, f64),
+    dx: f64,
+    dy: f64,
+    states: &[String],
+) {
+    let (x, y, width, height) = bbox;
+    let bottom = y + height;
+    let reflected: Vec<Vec<PathSegment>> = shape
+        .paths
+        .iter()
+        .map(|path| {
+            path.segments
+                .iter()
+                .map(|segment| match *segment {
+                    PathSegment::Move(px, py) => PathSegment::Move(px + dx, 2.0 * bottom - py + dy),
+                    PathSegment::Line(px, py) => PathSegment::Line(px + dx, 2.0 * bottom - py + dy),
+                    PathSegment::Curve(x1, y1, x2, y2, px, py) => PathSegment::Curve(
+                        x1 + dx,
+                        2.0 * bottom - y1 + dy,
+                        x2 + dx,
+                        2.0 * bottom - y2 + dy,
+                        px + dx,
+                        2.0 * bottom - py + dy,
+                    ),
+                })
+                .collect()
+        })
+        .collect();
+    let top = bottom + dy;
+    let step = height / states.len().max(1) as f64;
+    for (index, state) in states.iter().enumerate() {
+        let band_top = top + index as f64 * step;
+        let band_bottom = band_top + step;
+        let _ = write!(
+            content,
+            "q {} {} {} {} re W n /{state} gs ",
+            draw::number(x + dx),
+            draw::number(page.height_pt - band_bottom),
+            draw::number(width),
+            draw::number(step)
+        );
+        for (path, segments) in shape.paths.iter().zip(&reflected) {
+            if let Fill::Solid(ink) = &path.fill {
+                let [red, green, blue] = ink.colour;
+                let _ = write!(
+                    content,
+                    "{} {} {} rg ",
+                    draw::number(red),
+                    draw::number(green),
+                    draw::number(blue)
+                );
+                emit_segments(content, page.height_pt, segments);
+                let _ = write!(content, "f ");
+            }
+            if let Some(stroke) = &path.stroke {
+                let [red, green, blue] = stroke.ink.colour;
+                let _ = write!(
+                    content,
+                    "{} {} {} RG {} w 1 J 1 j ",
+                    draw::number(red),
+                    draw::number(green),
+                    draw::number(blue),
+                    draw::number(stroke.width_pt)
+                );
+                emit_segments(content, page.height_pt, segments);
+                let _ = write!(content, "S ");
+            }
+        }
+        let _ = writeln!(content, "Q");
+    }
+}
+
+/// Emit a path's segments in PDF's bottom-left coordinates.
+fn emit_segments(content: &mut String, page_height: f64, segments: &[PathSegment]) {
+    for segment in segments {
+        match *segment {
+            PathSegment::Move(x, y) => {
+                let _ = write!(
+                    content,
+                    "{} {} m ",
+                    draw::number(x),
+                    draw::number(page_height - y)
+                );
+            }
+            PathSegment::Line(x, y) => {
+                let _ = write!(
+                    content,
+                    "{} {} l ",
+                    draw::number(x),
+                    draw::number(page_height - y)
+                );
+            }
+            PathSegment::Curve(x1, y1, x2, y2, x, y) => {
+                let _ = write!(
+                    content,
+                    "{} {} {} {} {} {} c ",
+                    draw::number(x1),
+                    draw::number(page_height - y1),
+                    draw::number(x2),
+                    draw::number(page_height - y2),
+                    draw::number(x),
+                    draw::number(page_height - y)
+                );
+            }
+        }
+    }
+}
+
+/// Emit a flattened polyline as a path.
+fn emit_polyline(content: &mut String, page_height: f64, points: &[(f64, f64)]) {
+    for (index, &(x, y)) in points.iter().enumerate() {
+        let operator = if index == 0 { 'm' } else { 'l' };
+        let _ = write!(
+            content,
+            "{} {} {operator} ",
+            draw::number(x),
+            draw::number(page_height - y)
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -640,6 +1895,7 @@ mod tests {
             drawn: None,
             ascent_pt: 0.0,
             descent_pt: 0.0,
+            transform: None,
         })
     }
 
@@ -666,6 +1922,7 @@ mod tests {
                 drawn: None,
                 ascent_pt: 0.0,
                 descent_pt: 0.0,
+                transform: None,
             },
         );
         page.push(Item::Rule(Rule {
@@ -745,6 +2002,85 @@ mod tests {
                 "the page drew a line no operator here states: {line:?}"
             );
         }
+    }
+
+    #[test]
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "the test samples fixed points inside the page's pixel bounds"
+    )]
+    fn a_rotated_shape_turns_its_gradient_fill() {
+        use crate::render::page::{FillSpace, Frame, Item, Shape, Transform};
+        let frame = Frame {
+            x: 50.0,
+            y: 25.0,
+            width: 100.0,
+            height: 50.0,
+        };
+        let transform = Transform {
+            rotation_deg: 90.0,
+            flip_h: false,
+            flip_v: false,
+            centre_x: 100.0,
+            centre_y: 50.0,
+        };
+        let corners = [(50.0, 25.0), (150.0, 25.0), (150.0, 75.0), (50.0, 75.0)];
+        let points: Vec<(f64, f64)> = corners
+            .iter()
+            .map(|(x, y)| transform.apply(*x, *y))
+            .collect();
+        let segments = vec![
+            PathSegment::Move(points[0].0, points[0].1),
+            PathSegment::Line(points[1].0, points[1].1),
+            PathSegment::Line(points[2].0, points[2].1),
+            PathSegment::Line(points[3].0, points[3].1),
+            PathSegment::Line(points[0].0, points[0].1),
+        ];
+        let mut page = Page::new(200.0, 100.0);
+        page.push(Item::Shape(Shape {
+            paths: vec![ShapePath {
+                segments,
+                fill: Fill::Gradient(Gradient {
+                    kind: GradientKind::Linear { angle_deg: 0.0 },
+                    stops: vec![
+                        (0.0, Ink::opaque([1.0, 0.0, 0.0])),
+                        (1.0, Ink::opaque([0.0, 0.0, 1.0])),
+                    ],
+                }),
+                stroke: None,
+                space: FillSpace { frame, transform },
+            }],
+            effects: Vec::new(),
+        }));
+        let drawn =
+            draw_pages(&mut [page], 1, 400, 4.0, Faces::carried()).expect("the page renders");
+        let PagePicture::Drawn(picture) = drawn.pictures.into_iter().next().expect("one page")
+        else {
+            panic!("the page drew");
+        };
+        let sample = |x_pt: f64, y_pt: f64| -> [u8; 4] {
+            let x = (x_pt / 200.0 * f64::from(picture.width)) as usize;
+            let y = (y_pt / 100.0 * f64::from(picture.height)) as usize;
+            let at = (y * picture.width as usize + x) * 4;
+            picture.rgba[at..at + 4].try_into().expect("RGBA")
+        };
+        let top = sample(100.0, 5.0);
+        let bottom = sample(100.0, 90.0);
+        assert!(
+            top[0] > top[2] + 40,
+            "the gradient's first stop turns to the top: {top:?}"
+        );
+        assert!(
+            bottom[2] > bottom[0] + 40,
+            "the gradient's last stop turns to the bottom: {bottom:?}"
+        );
+    }
+
+    #[test]
+    fn a_compound_line_offsets_across_the_path() {
+        let offset = offset_paths(&[vec![(0.0, 0.0), (10.0, 0.0)]], 2.0);
+        assert_eq!(offset, vec![vec![(0.0, 2.0), (10.0, 2.0)]]);
     }
 
     #[test]

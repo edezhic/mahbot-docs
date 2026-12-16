@@ -1,0 +1,17 @@
+{
+  "data": "The preset shape definitions the renderer evaluates: an unchanged copy of `presetShapeDefinitions.xml` from the DrawingML geometry electronic addendum to ECMA-376 Part 1, 5th edition (December 2016).",
+  "standard": {
+    "name": "ECMA-376 Office Open XML File Formats, Part 1, 5th edition",
+    "date": "2016-12",
+    "url": "https://ecma-international.org/publications-and-standards/standards/ecma-376/",
+    "package": "ECMA-376-1_5th_edition_december_2016.zip",
+    "package_sha256": "9d0bcad9cf06054785b03762fcfadbf6bab7e54a5f9d69434e34b7fd464d4129",
+    "archive": "OfficeOpenXML-DrawingMLGeometries.zip",
+    "archive_sha256": "a8517838a3a60492d267d1ff92e1ebd831adc04584de79a38a5532a68902abf6"
+  },
+  "file": "assets/shape-definitions/presetShapeDefinitions.xml",
+  "sha256": "2f7c868d857c1e3c4b5a6068759fe0e07d77ad58377a6618d1b02ba3507b6939",
+  "licence": "Ecma International text copyright notice",
+  "licence_file": "assets/shape-definitions/ECMA-text-copyright-notice.txt",
+  "notice_file": "assets/shape-definitions/NOTICE"
+}

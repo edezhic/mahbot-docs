@@ -80,12 +80,15 @@
 //! element in a sheet, a style or a drawing is carried rather than drawn.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::rc::Rc;
 
 use quick_xml::Reader;
 use quick_xml::events::{BytesEnd, BytesRef, BytesStart, Event};
 
 use super::frame::{Holds, Media, Stated};
 use super::package::{Package, Relationship};
+use super::shape::{Fill, Placement as GroupPlacement, apply_placement, paint};
+use super::xml::Node;
 use crate::font::order::{self, Direction};
 use crate::font::set::{Faces, Named, Run};
 use crate::formula;
@@ -99,16 +102,15 @@ use crate::support::{
 use crate::unshown::UnshownKind;
 use crate::vocabulary::vocabulary;
 
-use super::page::{self, Canvas, Colour, EMU_PER_POINT, Image, ROTATION_UNITS, Size, colour};
+use super::page::{
+    self, Canvas, Colour, EMU_PER_POINT, Image, POINTS_PER_PIXEL, ROTATION_UNITS, Size, colour,
+};
 use super::{Item, Laid, Page, Rule, Text, parsed};
 
 // ── the numbers this arm states ────────────────────────────────────────────────────────────────
 //
 // Everything below is format knowledge — Excel's own conversions and the shape of a value's display —
 // rather than a bound this engine enforces.
-
-/// The points one pixel is worth at the 96 dots per inch a spreadsheet column is measured at.
-const POINTS_PER_PIXEL: f64 = 0.75;
 
 /// The points in an inch: 96 of those pixels.
 const POINTS_PER_INCH: f64 = 96.0 * POINTS_PER_PIXEL;
@@ -182,6 +184,8 @@ fn default_row_height() -> f64 {
 
 /// The part holding a workbook's cell formats.
 const STYLES_PART: &str = "xl/styles.xml";
+/// The part holding a workbook's theme.
+const THEME_PART: &str = "xl/theme/theme1.xml";
 
 /// The folder a worksheet's part stands in, for a package that states no relationships.
 const SHEET_DIR: &str = "xl/worksheets";
@@ -1440,8 +1444,9 @@ fn worksheet(
     let placements = placements(frames);
     for placement in &placements {
         let (column, row) = placement.anchor();
-        max_row = max_row.max(row);
-        max_column = max_column.max(column);
+        let (end_column, end_row) = placement.span();
+        max_row = max_row.max(row).max(end_row + 1);
+        max_column = max_column.max(column).max(end_column);
     }
     sheet.placements = placements;
     sheet.max_row = max_row;
@@ -1878,16 +1883,57 @@ enum Placement {
         row: u32,
         kind: UnshownKind,
     },
+    /// A shape at the anchor its drawing states, with its own properties, enclosing groups and the
+    /// drawing's relationship list.
+    Shape {
+        anchor: Box<Anchor>,
+        plan: Rc<ShapePlan>,
+        rels: Rc<BTreeMap<String, String>>,
+    },
 }
 
 impl Placement {
     /// The cell the placement hangs from, which decides the page it is counted on.
     fn anchor(&self) -> (u32, u32) {
         match self {
-            Self::Picture { anchor, .. } => (anchor.first_column, anchor.first_row),
+            Self::Picture { anchor, .. } | Self::Shape { anchor, .. } => {
+                (anchor.first_column, anchor.first_row)
+            }
             Self::Frame { column, row, .. } => (*column, *row),
         }
     }
+
+    /// The last cell the placement's anchor reaches, so the sheet's column and row offsets cover the
+    /// frame it states even when no cell stands there.
+    fn span(&self) -> (u32, u32) {
+        match self {
+            Self::Picture { anchor, .. } | Self::Shape { anchor, .. } => (
+                anchor.last_column.unwrap_or(anchor.first_column),
+                anchor.last_row.unwrap_or(anchor.first_row),
+            ),
+            Self::Frame { column, row, .. } => (*column, *row),
+        }
+    }
+}
+
+/// One shape a drawing part's anchor states: its properties, the groups enclosing it and whether it
+/// states text.
+#[derive(Clone)]
+struct ShapePlan {
+    properties: Option<Node>,
+    style: Option<Node>,
+    /// The enclosing `xdr:grpSpPr` elements, outermost first.
+    groups: Vec<Rc<Node>>,
+    text: bool,
+}
+
+/// The shapes one anchor holds, with the drawing's relationship list and the group losses above
+/// them.
+struct ShapeAnchor {
+    anchor: Anchor,
+    plans: Vec<Rc<ShapePlan>>,
+    rels: Rc<BTreeMap<String, String>>,
+    issues: Vec<UnshownKind>,
 }
 
 /// One offset a drawing's anchor states.
@@ -1914,6 +1960,8 @@ struct Frame {
     /// The media part the anchor names, when its drawing's own relationship list holds it.
     part: Option<String>,
     holds: Holds,
+    /// The shapes the anchor holds, when its part was readable as a tree.
+    shape: Option<ShapeAnchor>,
 }
 
 /// What every worksheet's drawings place, read once for the whole workbook before any page is laid
@@ -1926,6 +1974,9 @@ struct Frame {
 /// spend the bytes a drawn page's pictures are held to.
 struct Drawings<'a> {
     frames: BTreeMap<&'a str, Vec<Frame>>,
+    /// The workbook's theme, and the logical colour map its shapes resolve against.
+    theme: paint::ThemeScheme,
+    map: BTreeMap<String, String>,
 }
 
 impl<'a> Drawings<'a> {
@@ -1942,7 +1993,15 @@ impl<'a> Drawings<'a> {
             }
             frames.insert(name, sheet_frames(package, name));
         }
-        Self { frames }
+        let theme = package
+            .tree(THEME_PART)
+            .map(|root| paint::ThemeScheme::read(&root))
+            .unwrap_or_default();
+        Self {
+            frames,
+            theme,
+            map: paint::default_map(),
+        }
     }
 
     /// One sheet's frames, or none for a part the package does not hold.
@@ -1981,6 +2040,11 @@ fn sheet_frames(package: &Package<'_>, target: &str) -> Vec<Frame> {
         };
         let drawing = package.targets(&relationship.target);
         let (stated, fault) = anchors(xml);
+        let planned = package
+            .tree(&relationship.target)
+            .map(|root| planned_anchors(&root))
+            .unwrap_or_default();
+        let mut planned = planned.into_iter();
         // A drawing part that is present but not readable XML is named with its own name and the
         // fault the reader found, and the anchors it did state are drawn: a part the reader stops in
         // is still a part that stated something.
@@ -1988,6 +2052,15 @@ fn sheet_frames(package: &Package<'_>, target: &str) -> Vec<Frame> {
             package.reach(&relationship.target, bound);
         }
         for anchor in stated {
+            let shape = planned
+                .next()
+                .filter(|anchor| !anchor.plans.is_empty())
+                .map(|anchor| ShapeAnchor {
+                    anchor: anchor.anchor,
+                    plans: anchor.plans,
+                    rels: Rc::clone(&drawing),
+                    issues: anchor.issues,
+                });
             let part = anchor
                 .embed
                 .as_deref()
@@ -2021,6 +2094,7 @@ fn sheet_frames(package: &Package<'_>, target: &str) -> Vec<Frame> {
                 anchor,
                 part,
                 holds,
+                shape,
             });
         }
     }
@@ -2108,13 +2182,18 @@ fn object_frame(
 fn placements(frames: &[Frame]) -> Vec<Placement> {
     let mut placements = Vec::new();
     for frame in frames {
+        let shape = frame.shape.as_ref().filter(|shape| !shape.plans.is_empty());
         let kind = match frame.holds {
             Holds::Counted | Holds::Object => continue,
             Holds::Picture => {
-                placements.push(Placement::Picture {
-                    anchor: Box::new(frame.anchor.clone()),
-                    part: frame.part.clone(),
-                });
+                if let Some(shape) = shape {
+                    push_shapes(&mut placements, shape);
+                } else {
+                    placements.push(Placement::Picture {
+                        anchor: Box::new(frame.anchor.clone()),
+                        part: frame.part.clone(),
+                    });
+                }
                 continue;
             }
             // A video or an audio link is not played, so the sheet's page names it; the still picture
@@ -2125,10 +2204,20 @@ fn placements(frames: &[Frame]) -> Vec<Placement> {
                     row: frame.anchor.first_row,
                     kind: UnshownKind::Link,
                 });
-                placements.push(Placement::Picture {
-                    anchor: Box::new(frame.anchor.clone()),
-                    part: frame.part.clone(),
-                });
+                if let Some(shape) = shape {
+                    push_shapes(&mut placements, shape);
+                } else {
+                    placements.push(Placement::Picture {
+                        anchor: Box::new(frame.anchor.clone()),
+                        part: frame.part.clone(),
+                    });
+                }
+                continue;
+            }
+            Holds::Unshown(UnshownKind::Shape) if shape.is_some() => {
+                if let Some(shape) = shape {
+                    push_shapes(&mut placements, shape);
+                }
                 continue;
             }
             Holds::Unshown(kind) => kind,
@@ -2140,6 +2229,24 @@ fn placements(frames: &[Frame]) -> Vec<Placement> {
         });
     }
     placements
+}
+
+/// Push one placement for each shape an anchor holds, after any group loss it names.
+fn push_shapes(placements: &mut Vec<Placement>, shape: &ShapeAnchor) {
+    for kind in &shape.issues {
+        placements.push(Placement::Frame {
+            column: shape.anchor.first_column,
+            row: shape.anchor.first_row,
+            kind: *kind,
+        });
+    }
+    for plan in &shape.plans {
+        placements.push(Placement::Shape {
+            anchor: Box::new(shape.anchor.clone()),
+            plan: Rc::clone(plan),
+            rels: Rc::clone(&shape.rels),
+        });
+    }
 }
 
 /// The chart parts a chart sheet draws: the charts its own relationships name, and the charts of the
@@ -2165,11 +2272,12 @@ fn chart_sheet_charts(package: &Package<'_>, sheet: &str) -> Vec<String> {
 /// offset its end states, or by the extent it states instead.
 fn box_of(anchor: &Anchor, columns: &[f64], rows: &[f64]) -> (f64, f64, f64, f64) {
     let left = offset(columns, anchor.first_column) + emu(anchor.column_off);
-    let top = offset(rows, anchor.first_row) + emu(anchor.row_off);
+    // An anchor numbers its rows from zero and the sheet's row offsets from one.
+    let top = offset(rows, anchor.first_row + 1) + emu(anchor.row_off);
     match (anchor.last_column, anchor.last_row) {
         (Some(last_column), Some(last_row)) => {
             let right = offset(columns, last_column) + emu(anchor.last_column_off);
-            let bottom = offset(rows, last_row) + emu(anchor.last_row_off);
+            let bottom = offset(rows, last_row + 1) + emu(anchor.last_row_off);
             (left, top, (right - left).max(0.0), (bottom - top).max(0.0))
         }
         _ => (left, top, anchor.width, anchor.height),
@@ -2332,6 +2440,20 @@ fn anchor_element(
         "rowOff" if in_ns("xdr") => *field = Some(AnchorField::RowOff),
         "cx" if in_ns("xdr") => *field = Some(AnchorField::Width),
         "cy" if in_ns("xdr") => *field = Some(AnchorField::Height),
+        "pos" if in_ns("xdr") => {
+            if let Some(anchor) = anchor.as_mut() {
+                if let Some(x) =
+                    attr(scopes, event, "x").and_then(|value| value.trim().parse().ok())
+                {
+                    anchor.set(AnchorField::ColumnOff, x, true, false);
+                }
+                if let Some(y) =
+                    attr(scopes, event, "y").and_then(|value| value.trim().parse().ok())
+                {
+                    anchor.set(AnchorField::RowOff, y, true, false);
+                }
+            }
+        }
         "cNvPr" if in_ns("xdr") => {
             // The anchor's first shape id is the one a worksheet's `<oleObject>` names.
             if let Some(anchor) = anchor.as_mut()
@@ -2414,6 +2536,158 @@ impl Anchor {
             _ => {}
         }
     }
+}
+
+/// One anchor read from a drawing part's tree, with the shapes it holds.
+struct PlannedAnchor {
+    anchor: Anchor,
+    plans: Vec<Rc<ShapePlan>>,
+    issues: Vec<UnshownKind>,
+}
+
+/// Every anchor of a drawing part's tree, in document order, with its shape children.
+fn planned_anchors(root: &Node) -> Vec<PlannedAnchor> {
+    let mut nodes = Vec::new();
+    collect_anchor_nodes(root, &mut nodes);
+    nodes
+        .into_iter()
+        .map(|node| {
+            let mut plans = Vec::new();
+            let mut issues = Vec::new();
+            for child in &node.children {
+                match child.name.as_str() {
+                    "xdr:sp" | "xdr:cxnSp" => plans.push(Rc::new(shape_plan(child, &[]))),
+                    "xdr:grpSp" => {
+                        collect_group(child, &mut Vec::new(), 0, &mut plans, &mut issues);
+                    }
+                    _ => {}
+                }
+            }
+            PlannedAnchor {
+                anchor: read_anchor(node),
+                plans,
+                issues,
+            }
+        })
+        .collect()
+}
+
+/// Every anchor element below `node`, in document order.
+fn collect_anchor_nodes<'a>(node: &'a Node, anchors: &mut Vec<&'a Node>) {
+    for child in &node.children {
+        if matches!(
+            child.name.as_str(),
+            "xdr:twoCellAnchor" | "xdr:oneCellAnchor" | "xdr:absoluteAnchor"
+        ) {
+            anchors.push(child);
+        } else {
+            collect_anchor_nodes(child, anchors);
+        }
+    }
+}
+
+/// One anchor's cell range and extent, read from its tree.
+fn read_anchor(node: &Node) -> Anchor {
+    let mut anchor = Anchor::default();
+    if let Some(from) = node.child("xdr:from") {
+        read_anchor_part(&mut anchor, from, true);
+    }
+    if let Some(to) = node.child("xdr:to") {
+        read_anchor_part(&mut anchor, to, false);
+    }
+    if let Some(pos) = node.child("xdr:pos") {
+        if let Some(x) = pos
+            .attribute("x")
+            .and_then(|value| value.trim().parse().ok())
+        {
+            anchor.set(AnchorField::ColumnOff, x, true, false);
+        }
+        if let Some(y) = pos
+            .attribute("y")
+            .and_then(|value| value.trim().parse().ok())
+        {
+            anchor.set(AnchorField::RowOff, y, true, false);
+        }
+    }
+    if let Some(ext) = node.child("xdr:ext") {
+        if let Some(cx) = ext
+            .attribute("cx")
+            .and_then(|value| value.trim().parse().ok())
+        {
+            anchor.set(AnchorField::Width, cx, false, false);
+        }
+        if let Some(cy) = ext
+            .attribute("cy")
+            .and_then(|value| value.trim().parse().ok())
+        {
+            anchor.set(AnchorField::Height, cy, false, false);
+        }
+    }
+    anchor
+}
+
+/// One end of an anchor's cell range.
+fn read_anchor_part(anchor: &mut Anchor, part: &Node, from: bool) {
+    let value = |name: &str| {
+        part.child(name)
+            .and_then(|node| node.text.trim().parse().ok())
+            .unwrap_or_default()
+    };
+    anchor.set(AnchorField::Column, value("xdr:col"), from, !from);
+    anchor.set(AnchorField::ColumnOff, value("xdr:colOff"), from, !from);
+    anchor.set(AnchorField::Row, value("xdr:row"), from, !from);
+    anchor.set(AnchorField::RowOff, value("xdr:rowOff"), from, !from);
+}
+
+/// One shape of a group, with the groups enclosing it.
+fn shape_plan(node: &Node, groups: &[Rc<Node>]) -> ShapePlan {
+    ShapePlan {
+        properties: node.child("xdr:spPr").cloned(),
+        style: node.child("xdr:style").cloned(),
+        groups: groups.to_vec(),
+        text: node.child("xdr:txBody").is_some_and(has_text),
+    }
+}
+
+/// Collect the shapes a group holds, stopping at the vocabulary's group nesting bound.
+fn collect_group(
+    node: &Node,
+    groups: &mut Vec<Rc<Node>>,
+    depth: usize,
+    plans: &mut Vec<Rc<ShapePlan>>,
+    issues: &mut Vec<UnshownKind>,
+) {
+    if depth >= vocabulary().render.shape_group_depth_max {
+        issues.push(UnshownKind::Shape);
+        return;
+    }
+    let properties = node.child("xdr:grpSpPr").map(|node| Rc::new(node.clone()));
+    if let Some(properties) = &properties {
+        groups.push(Rc::clone(properties));
+    }
+    for child in &node.children {
+        match child.name.as_str() {
+            "xdr:sp" | "xdr:cxnSp" => plans.push(Rc::new(shape_plan(child, groups))),
+            "xdr:grpSp" => collect_group(child, groups, depth + 1, plans, issues),
+            _ => {}
+        }
+    }
+    if properties.is_some() {
+        groups.pop();
+    }
+}
+
+/// Whether a text body holds a word.
+fn has_text(node: &Node) -> bool {
+    if node.name == "a:t"
+        && node
+            .text
+            .chars()
+            .any(|character| !character.is_whitespace())
+    {
+        return true;
+    }
+    node.children.iter().any(has_text)
 }
 
 // ── the pages ─────────────────────────────────────────────────────────────────────────────────
@@ -2581,7 +2855,15 @@ pub(crate) fn render(
             ));
             continue;
         };
-        let every_page = draw(&mut laid, &mut sheet, &styles, &package, &entry.name, faces);
+        let every_page = draw(
+            &mut laid,
+            &mut sheet,
+            &styles,
+            &package,
+            &entry.name,
+            faces,
+            &drawings,
+        );
         cached = cached.saturating_add(sheet.cached);
         if !every_page {
             complete = false;
@@ -2637,6 +2919,7 @@ fn draw(
     package: &Package<'_>,
     name: &str,
     faces: &Faces,
+    drawings: &Drawings<'_>,
 ) -> bool {
     let bound = vocabulary().render.pages_max;
     // The bound is checked before the grid's offsets are built: a sheet whose rows or columns reach
@@ -2693,6 +2976,8 @@ fn draw(
                 last_row: *last_row,
                 origin_x: offset(&columns, *first_column),
                 origin_y: offset(&rows, *first_row),
+                theme: &drawings.theme,
+                map: &drawings.map,
             };
             band.draw(&mut page, &placements);
             // A column wider than the printable area cannot be banded any narrower, so the values in
@@ -2871,6 +3156,8 @@ struct Band<'a> {
     last_row: u32,
     origin_x: f64,
     origin_y: f64,
+    theme: &'a paint::ThemeScheme,
+    map: &'a BTreeMap<String, String>,
 }
 
 impl Band<'_> {
@@ -2911,7 +3198,9 @@ impl Band<'_> {
                 self.cell(page, cell, right, bottom);
             }
         }
-        self.pictures(page, placements);
+        for placement in placements {
+            self.anchored(page, placement);
+        }
     }
 
     /// The printed grid: a hairline along every row's top and every column's left, and along the
@@ -3034,6 +3323,7 @@ impl Band<'_> {
                 drawn: None,
                 ascent_pt: 0.0,
                 descent_pt: 0.0,
+                transform: None,
             },
         );
         // A column the sheet states wider than the printable area cannot be banded any narrower, so
@@ -3076,47 +3366,199 @@ impl Band<'_> {
         }
     }
 
-    /// Draw the pictures anchored on this band, and count the pictures and frames it cannot draw.
-    ///
-    /// A picture is decoded here, where the page that holds it is being laid out: a picture on a page
-    /// the render does not draw is never read, and never spends the bytes a drawn page's pictures are
-    /// held to.
-    fn pictures(&self, page: &mut Page, placements: &[Placement]) {
+    /// Draw one anchor in drawing order — a picture, a frame named, or a shape — decoding a picture
+    /// only where the page that holds it is being laid out.
+    fn anchored(&self, page: &mut Page, placement: &Placement) {
         let scale = self.sheet.scale;
-        for placement in placements {
-            match placement {
-                Placement::Picture { anchor, part } => {
-                    if !self.holds(anchor.first_column, anchor.first_row) {
-                        continue;
-                    }
-                    let Some(picture) = part.as_deref().and_then(|part| self.package.picture(part))
-                    else {
-                        page.add_unshown(UnshownKind::Picture, 1);
-                        continue;
-                    };
-                    let (left, top, width, height) = box_of(anchor, self.columns, self.rows);
-                    page.push(Item::Image(Image {
-                        x_pt: self.x(left - self.origin_x),
-                        y_pt: self.y(top - self.origin_y),
-                        width_pt: width * scale,
-                        height_pt: height * scale,
-                        rotation_deg: anchor.rotation_deg,
-                        picture,
-                    }));
+        match placement {
+            Placement::Picture { anchor, part } => {
+                if !self.holds(anchor.first_column, anchor.first_row) {
+                    return;
                 }
-                Placement::Frame { column, row, kind } => {
-                    if self.holds(*column, *row) {
-                        page.add_unshown(*kind, 1);
-                    }
+                let Some(picture) = part.as_deref().and_then(|part| self.package.picture(part))
+                else {
+                    page.add_unshown(UnshownKind::Picture, 1);
+                    return;
+                };
+                let (left, top, width, height) = box_of(anchor, self.columns, self.rows);
+                page.push(Item::Image(Image {
+                    x_pt: self.x(left - self.origin_x),
+                    y_pt: self.y(top - self.origin_y),
+                    width_pt: width * scale,
+                    height_pt: height * scale,
+                    rotation_deg: anchor.rotation_deg,
+                    flip_h: false,
+                    flip_v: false,
+                    picture,
+                }));
+            }
+            Placement::Frame { column, row, kind } => {
+                if self.holds(*column, *row) {
+                    page.add_unshown(*kind, 1);
+                }
+            }
+            Placement::Shape { anchor, plan, rels } => {
+                if self.holds(anchor.first_column, anchor.first_row) {
+                    self.shape(page, anchor, plan, rels);
                 }
             }
         }
     }
 
-    /// Whether a cell stands in this band.
+    /// Draw one shape anchor, resolving its groups' placement and naming what it does not draw.
+    fn shape(
+        &self,
+        page: &mut Page,
+        anchor: &Anchor,
+        plan: &ShapePlan,
+        rels: &BTreeMap<String, String>,
+    ) {
+        let scale = self.sheet.scale;
+        let (left, top, width, height) = box_of(anchor, self.columns, self.rows);
+        let ShapeBox {
+            frame: boxed,
+            placement,
+            lost,
+        } = shape_box(
+            (left, top, width, height),
+            &plan.groups,
+            plan.properties.as_ref(),
+        );
+        let frame = page::Frame {
+            x: super::shape::held(self.x(boxed.x - self.origin_x)),
+            y: super::shape::held(self.y(boxed.y - self.origin_y)),
+            width: super::shape::held(boxed.width * scale),
+            height: super::shape::held(boxed.height * scale),
+        };
+        let fetch = |part: &str| self.package.picture(part);
+        let mut group_fill: Option<Fill> = None;
+        let mut group_issues = Vec::new();
+        for group in &plan.groups {
+            let fill = super::shape::fill_child(group).map(|element| {
+                let context = paint::Context {
+                    theme: self.theme,
+                    map: self.map,
+                    rels: Some(rels),
+                    pictures: Some(&fetch),
+                    group_fill: group_fill.as_ref(),
+                };
+                paint::fill_element(element, &context, &mut group_issues)
+            });
+            if let Some(fill) = fill {
+                group_fill = Some(fill);
+            }
+        }
+        super::shape::note_issues(page, group_issues);
+        let context = paint::Context {
+            theme: self.theme,
+            map: self.map,
+            rels: Some(rels),
+            pictures: Some(&fetch),
+            group_fill: group_fill.as_ref(),
+        };
+        let mut painted = paint::read(
+            plan.properties.as_ref(),
+            plan.style.as_ref(),
+            frame,
+            &context,
+        );
+        if lost && !painted.issues.contains(&super::shape::Issue::Property) {
+            painted.issues.push(super::shape::Issue::Property);
+        }
+        let named = !painted.issues.is_empty();
+        let paints = painted.paint.paints();
+        super::shape::note_issues(page, painted.issues);
+        apply_placement(&mut painted.paint, placement);
+        let (item, _text_rect, _transform) = paint::to_item(&painted.paint, frame);
+        let mut handled = false;
+        if let Item::Shape(shape) = item
+            && !shape.paths.is_empty()
+        {
+            page.push(Item::Shape(shape));
+            handled = true;
+        }
+        if plan.text {
+            page.add_unshown(UnshownKind::ShapeText, 1);
+        } else if !handled && !named && paints {
+            page.add_unshown(UnshownKind::Shape, 1);
+        }
+    }
+
+    /// Whether a cell stands in this band. An anchor numbers its rows from zero and a band's rows
+    /// from one.
     fn holds(&self, column: u32, row: u32) -> bool {
         (self.first_column..self.last_column).contains(&column)
-            && (self.first_row..self.last_row).contains(&row)
+            && (self.first_row..self.last_row).contains(&(row + 1))
+    }
+}
+
+/// One shape's frame, its enclosing group placement and whether a stated transform could not be
+/// parsed or composed.
+struct ShapeBox {
+    frame: page::Frame,
+    placement: GroupPlacement,
+    lost: bool,
+}
+
+/// The shape's box in content points and the placement its enclosing groups give it.
+fn shape_box(
+    base: (f64, f64, f64, f64),
+    groups: &[Rc<Node>],
+    properties: Option<&Node>,
+) -> ShapeBox {
+    let (base_x, base_y, base_width, base_height) = base;
+    let anchor = page::Frame {
+        x: super::shape::held(base_x),
+        y: super::shape::held(base_y),
+        width: super::shape::held(base_width),
+        height: super::shape::held(base_height),
+    };
+    let mut placement = GroupPlacement::identity();
+    let mut fallback = anchor;
+    let mut lost = false;
+    for (index, group) in groups.iter().enumerate() {
+        let xfrm = group.child("a:xfrm");
+        let (combined, group_lost) =
+            super::shape::compose_group_placement(placement, xfrm, (index == 0).then_some(anchor));
+        if group_lost {
+            lost = true;
+            continue;
+        }
+        if index > 0 {
+            let boxed = xfrm.and_then(super::shape::group_box).unwrap_or(anchor);
+            fallback = placement.frame(boxed);
+        }
+        placement = combined;
+    }
+    let own_frame = match properties
+        .and_then(|node| node.child("a:xfrm"))
+        .map(super::shape::shape_frame)
+    {
+        Some(Ok(frame)) => frame,
+        Some(Err(())) => {
+            lost = true;
+            None
+        }
+        None => None,
+    };
+    let mapped = if let Some(frame) = own_frame {
+        if groups.is_empty() {
+            GroupPlacement::scale_translate(1.0, 1.0, anchor.x, anchor.y).frame(frame)
+        } else {
+            placement.frame(frame)
+        }
+    } else {
+        fallback
+    };
+    ShapeBox {
+        frame: page::Frame {
+            x: super::shape::held(mapped.x),
+            y: super::shape::held(mapped.y),
+            width: super::shape::held(mapped.width),
+            height: super::shape::held(mapped.height),
+        },
+        placement,
+        lost,
     }
 }
 
@@ -4051,9 +4493,7 @@ mod tests {
     }
 
     #[test]
-    fn a_frame_holding_no_image_is_a_page_shape_loss() {
-        // A shape or a text box is neither a picture nor a part the document report counts: the page
-        // names it, as the Word and PowerPoint arms do.
+    fn a_shape_that_states_no_paint_is_not_named() {
         let parts = drawing_book(
             "",
             &[format!(
@@ -4063,8 +4503,346 @@ mod tests {
             &[],
         );
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
-        assert_eq!(laid.pages[0].unshown.count(UnshownKind::Shape), 1);
+        assert_eq!(laid.pages[0].unshown.count(UnshownKind::Shape), 0);
         assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
+    }
+
+    /// The first shape drawn on `page`.
+    fn shape_of(page: &Page) -> &page::Shape {
+        page.items
+            .iter()
+            .find_map(|item| match item {
+                Item::Shape(shape) => Some(shape),
+                _ => None,
+            })
+            .expect("a shape is drawn")
+    }
+
+    /// The bounds of the first shape drawn on `page`.
+    fn bounds_of(page: &Page) -> (f64, f64, f64, f64) {
+        let mut left = f64::INFINITY;
+        let mut top = f64::INFINITY;
+        let mut right = f64::NEG_INFINITY;
+        let mut bottom = f64::NEG_INFINITY;
+        for segment in &shape_of(page).paths[0].segments {
+            let mut visit = |x: f64, y: f64| {
+                left = left.min(x);
+                top = top.min(y);
+                right = right.max(x);
+                bottom = bottom.max(y);
+            };
+            match *segment {
+                page::PathSegment::Move(x, y) | page::PathSegment::Line(x, y) => visit(x, y),
+                page::PathSegment::Curve(x1, y1, x2, y2, x, y) => {
+                    visit(x1, y1);
+                    visit(x2, y2);
+                    visit(x, y);
+                }
+            }
+        }
+        (left, top, right, bottom)
+    }
+
+    #[test]
+    fn an_ellipse_shape_is_drawn_with_its_fill_and_outline() {
+        let parts = drawing_book(
+            "",
+            &[format!(
+                "{ANCHOR_BOX}<sp><nvSpPr><cNvPr id=\"2\" name=\"Ellipse\"/></nvSpPr>\
+                 <spPr><a:prstGeom prst=\"ellipse\"><a:avLst/></a:prstGeom>\
+                 <a:solidFill><a:srgbClr val=\"FF0000\"/></a:solidFill>\
+                 <a:ln w=\"12700\"><a:solidFill><a:srgbClr val=\"0000FF\"/></a:solidFill></a:ln>\
+                 </spPr></sp>"
+            )],
+            &[],
+            &[],
+        );
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let shape = shape_of(&laid.pages[0]);
+        let path = &shape.paths[0];
+        assert!(
+            path.segments
+                .iter()
+                .any(|segment| matches!(segment, crate::render::page::PathSegment::Curve(..))),
+            "an ellipse is drawn with curves"
+        );
+        let Fill::Solid(ink) = &path.fill else {
+            panic!("the shape carries a solid fill");
+        };
+        let red = page::colour(Some("FF0000")).expect("red");
+        assert!(
+            ink.colour
+                .iter()
+                .zip(red)
+                .all(|(one, other)| (one - other).abs() < 0.01),
+            "the shape carries its solid fill"
+        );
+        let stroke = path.stroke.as_ref().expect("the shape carries its outline");
+        let blue = page::colour(Some("0000FF")).expect("blue");
+        assert!(
+            stroke
+                .ink
+                .colour
+                .iter()
+                .zip(blue)
+                .all(|(one, other)| (one - other).abs() < 0.01),
+            "the outline keeps its colour"
+        );
+        assert_eq!(laid.pages[0].unshown.count(UnshownKind::Shape), 0);
+    }
+
+    #[test]
+    fn a_gradient_filled_shape_keeps_its_stops() {
+        let parts = drawing_book(
+            "",
+            &[format!(
+                "{ANCHOR_BOX}<sp><nvSpPr><cNvPr id=\"2\" name=\"Gradient\"/></nvSpPr>\
+                 <spPr><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom>\
+                 <a:gradFill><a:gsLst>\
+                 <a:gs pos=\"0\"><a:srgbClr val=\"FF0000\"/></a:gs>\
+                 <a:gs pos=\"100000\"><a:srgbClr val=\"0000FF\"/></a:gs>\
+                 </a:gsLst><a:lin ang=\"5400000\"/></a:gradFill></spPr></sp>"
+            )],
+            &[],
+            &[],
+        );
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let shape = shape_of(&laid.pages[0]);
+        let Fill::Gradient(gradient) = &shape.paths[0].fill else {
+            panic!("the fill is a gradient");
+        };
+        assert_eq!(gradient.stops.len(), 2, "both stops are kept");
+        assert_eq!(laid.pages[0].unshown.count(UnshownKind::Shape), 0);
+    }
+
+    #[test]
+    fn a_picture_filled_shape_embeds_its_picture() {
+        let mut parts = drawing_book(
+            "",
+            &[format!(
+                "{ANCHOR_BOX}<sp><nvSpPr><cNvPr id=\"2\" name=\"Picture\"/></nvSpPr>\
+                 <spPr><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom>\
+                 <a:blipFill><a:blip r:embed=\"rId1\"/></a:blipFill></spPr></sp>"
+            )],
+            &[("rId1", "image1.png")],
+            &[],
+        );
+        parts.push((
+            "xl/media/image1.png".to_string(),
+            crate::test_support::build::png(),
+        ));
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let shape = shape_of(&laid.pages[0]);
+        assert!(
+            matches!(shape.paths[0].fill, Fill::Picture { .. }),
+            "the shape is filled with the referenced picture"
+        );
+        assert_eq!(laid.pages[0].unshown.count(UnshownKind::Picture), 0);
+    }
+
+    #[test]
+    fn a_rotated_group_turns_its_child() {
+        let shape = |rot: &str| {
+            format!(
+                "<grpSp><grpSpPr><a:xfrm{rot}><a:off x=\"0\" y=\"0\"/>\
+                 <a:ext cx=\"1270000\" cy=\"635000\"/><a:chOff x=\"0\" y=\"0\"/>\
+                 <a:chExt cx=\"1270000\" cy=\"635000\"/></a:xfrm></grpSpPr>\
+                 <sp><nvSpPr><cNvPr id=\"2\" name=\"Child\"/></nvSpPr>\
+                 <spPr><a:xfrm><a:off x=\"127000\" y=\"127000\"/>\
+                 <a:ext cx=\"254000\" cy=\"127000\"/></a:xfrm>\
+                 <a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom>\
+                 <a:solidFill><a:srgbClr val=\"FF0000\"/></a:solidFill></spPr></sp></grpSp>"
+            )
+        };
+        let bounds = |rot: &str| {
+            let parts = drawing_book("", &[format!("{ANCHOR_BOX}{}", shape(rot))], &[], &[]);
+            let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+            assert_eq!(laid.pages[0].unshown.count(UnshownKind::ShapeProperty), 0);
+            let (left, top, right, bottom) = bounds_of(&laid.pages[0]);
+            (right - left, bottom - top)
+        };
+        let (plain_width, plain_height) = bounds("");
+        let (turned_width, turned_height) = bounds(" rot=\"5400000\"");
+        assert!((turned_width - plain_height).abs() < 0.01);
+        assert!((turned_height - plain_width).abs() < 0.01);
+    }
+
+    #[test]
+    fn a_rotated_outer_group_turns_a_nested_group_s_child() {
+        let shape = |rot: &str| {
+            format!(
+                "<grpSp><grpSpPr><a:xfrm{rot}><a:off x=\"0\" y=\"0\"/>\
+                 <a:ext cx=\"1270000\" cy=\"635000\"/><a:chOff x=\"0\" y=\"0\"/>\
+                 <a:chExt cx=\"1270000\" cy=\"635000\"/></a:xfrm></grpSpPr>\
+                 <grpSp><grpSpPr><a:xfrm><a:off x=\"0\" y=\"0\"/>\
+                 <a:ext cx=\"1270000\" cy=\"635000\"/><a:chOff x=\"0\" y=\"0\"/>\
+                 <a:chExt cx=\"1270000\" cy=\"635000\"/></a:xfrm></grpSpPr>\
+                 <sp><nvSpPr><cNvPr id=\"2\" name=\"Child\"/></nvSpPr>\
+                 <spPr><a:xfrm><a:off x=\"127000\" y=\"127000\"/>\
+                 <a:ext cx=\"254000\" cy=\"127000\"/></a:xfrm>\
+                 <a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom>\
+                 <a:solidFill><a:srgbClr val=\"FF0000\"/></a:solidFill></spPr></sp></grpSp></grpSp>"
+            )
+        };
+        let bounds = |rot: &str| {
+            let parts = drawing_book("", &[format!("{ANCHOR_BOX}{}", shape(rot))], &[], &[]);
+            let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+            assert_eq!(laid.pages[0].unshown.count(UnshownKind::ShapeProperty), 0);
+            let (left, top, right, bottom) = bounds_of(&laid.pages[0]);
+            (right - left, bottom - top)
+        };
+        let (plain_width, plain_height) = bounds("");
+        let (turned_width, turned_height) = bounds(" rot=\"5400000\"");
+        assert!((turned_width - plain_height).abs() < 0.01);
+        assert!((turned_height - plain_width).abs() < 0.01);
+    }
+
+    #[test]
+    fn a_malformed_group_or_shape_transform_is_named() {
+        let group = "<grpSp><grpSpPr><a:xfrm rot=\"bad\"><a:off x=\"0\" y=\"0\"/>\
+             <a:ext cx=\"1270000\" cy=\"635000\"/><a:chOff x=\"0\" y=\"0\"/>\
+             <a:chExt cx=\"1270000\" cy=\"635000\"/></a:xfrm></grpSpPr>\
+             <sp><nvSpPr><cNvPr id=\"2\" name=\"Child\"/></nvSpPr>\
+             <spPr><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom>\
+             <a:solidFill><a:srgbClr val=\"FF0000\"/></a:solidFill></spPr></sp></grpSp>";
+        let parts = drawing_book("", &[format!("{ANCHOR_BOX}{group}")], &[], &[]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert_eq!(laid.pages[0].unshown.count(UnshownKind::ShapeProperty), 1);
+        let shape = "<sp><nvSpPr><cNvPr id=\"2\" name=\"Child\"/></nvSpPr>\
+             <spPr><a:xfrm rot=\"bad\"><a:off x=\"0\" y=\"0\"/>\
+             <a:ext cx=\"1270000\" cy=\"635000\"/></a:xfrm>\
+             <a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom>\
+             <a:solidFill><a:srgbClr val=\"FF0000\"/></a:solidFill></spPr></sp>";
+        let parts = drawing_book("", &[format!("{ANCHOR_BOX}{shape}")], &[], &[]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert_eq!(laid.pages[0].unshown.count(UnshownKind::ShapeProperty), 1);
+    }
+
+    #[test]
+    fn a_shape_xfrm_may_state_only_rotation_and_a_bad_rotation_is_named_once() {
+        let shape = |rot: &str| {
+            format!(
+                "<sp><nvSpPr><cNvPr id=\"2\" name=\"Child\"/></nvSpPr>\
+                 <spPr><a:xfrm rot=\"{rot}\"/>\
+                 <a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom>\
+                 <a:solidFill><a:srgbClr val=\"FF0000\"/></a:solidFill></spPr></sp>"
+            )
+        };
+        let parts = drawing_book("", &[format!("{ANCHOR_BOX}{}", shape("5400000"))], &[], &[]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert_eq!(laid.pages[0].unshown.count(UnshownKind::ShapeProperty), 0);
+        let parts = drawing_book("", &[format!("{ANCHOR_BOX}{}", shape("bad"))], &[], &[]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert_eq!(laid.pages[0].unshown.count(UnshownKind::ShapeProperty), 1);
+    }
+
+    #[test]
+    fn a_nested_group_without_a_frame_uses_its_child_space_and_enclosing_placement() {
+        let bounds = |shape: String| {
+            let parts = drawing_book("", &[format!("{ANCHOR_BOX}{shape}")], &[], &[]);
+            let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+            assert_eq!(laid.pages[0].unshown.count(UnshownKind::ShapeProperty), 0);
+            let (left, top, right, bottom) = bounds_of(&laid.pages[0]);
+            (right - left, bottom - top)
+        };
+        let shape = |groups: &str| {
+            format!(
+                "{groups}<sp><nvSpPr><cNvPr id=\"2\" name=\"Child\"/></nvSpPr>\
+                 <spPr><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom>\
+                 <a:solidFill><a:srgbClr val=\"FF0000\"/></a:solidFill></spPr></sp>"
+            )
+        };
+        let outer = "<grpSp><grpSpPr><a:xfrm><a:off x=\"0\" y=\"0\"/>\
+             <a:ext cx=\"1270000\" cy=\"635000\"/><a:chOff x=\"0\" y=\"0\"/>\
+             <a:chExt cx=\"1270000\" cy=\"635000\"/></a:xfrm></grpSpPr>";
+        let nested = "<grpSp><grpSpPr><a:xfrm><a:off x=\"0\" y=\"0\"/>\
+             <a:ext cx=\"1270000\" cy=\"635000\"/><a:chOff x=\"0\" y=\"0\"/>\
+             <a:chExt cx=\"1270000\" cy=\"635000\"/></a:xfrm></grpSpPr>";
+        let child_frame = "<grpSp><grpSpPr><a:xfrm><a:chOff x=\"0\" y=\"0\"/>\
+             <a:chExt cx=\"635000\" cy=\"317500\"/></a:xfrm></grpSpPr>";
+        let (plain_width, plain_height) = bounds(shape(""));
+        let grouped = format!(
+            "{outer}{nested}{child_frame}{}</grpSp></grpSp></grpSp>",
+            shape("")
+        );
+        let (nested_width, nested_height) = bounds(grouped);
+        assert!(
+            (nested_width - plain_width / 2.0).abs() < 0.05,
+            "{nested_width} vs {plain_width}"
+        );
+        assert!(
+            (nested_height - plain_height / 2.0).abs() < 0.05,
+            "{nested_height} vs {plain_height}"
+        );
+    }
+
+    #[test]
+    fn a_nested_group_s_shape_without_a_frame_is_placed_in_page_points() {
+        let shape = "<grpSp><grpSpPr><a:xfrm><a:off x=\"0\" y=\"0\"/>\
+             <a:ext cx=\"1270000\" cy=\"635000\"/><a:chOff x=\"0\" y=\"0\"/>\
+             <a:chExt cx=\"1270000\" cy=\"635000\"/></a:xfrm></grpSpPr>\
+             <grpSp><grpSpPr><a:xfrm><a:off x=\"0\" y=\"0\"/>\
+             <a:ext cx=\"1270000\" cy=\"635000\"/><a:chOff x=\"0\" y=\"0\"/>\
+             <a:chExt cx=\"1270000\" cy=\"635000\"/></a:xfrm></grpSpPr>\
+             <sp><nvSpPr><cNvPr id=\"2\" name=\"Child\"/></nvSpPr>\
+             <spPr><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom>\
+             <a:solidFill><a:srgbClr val=\"FF0000\"/></a:solidFill></spPr></sp></grpSp></grpSp>";
+        let parts = drawing_book("", &[format!("{ANCHOR_BOX}{shape}")], &[], &[]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert_eq!(laid.pages[0].unshown.count(UnshownKind::ShapeProperty), 0);
+        let page = &laid.pages[0];
+        for segment in &shape_of(page).paths[0].segments {
+            match *segment {
+                page::PathSegment::Move(x, y) | page::PathSegment::Line(x, y) => {
+                    assert!(x.is_finite() && y.is_finite());
+                    assert!(x.abs() < page.width_pt && y.abs() < page.height_pt);
+                }
+                page::PathSegment::Curve(x1, y1, x2, y2, x, y) => {
+                    assert!([x1, y1, x2, y2, x, y].iter().all(|value| value.is_finite()));
+                    assert!(x.abs() < page.width_pt && y.abs() < page.height_pt);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn an_unknown_preset_geometry_is_named_and_drawn_as_its_frame() {
+        let parts = drawing_book(
+            "",
+            &[format!(
+                "{ANCHOR_BOX}<sp><nvSpPr><cNvPr id=\"2\" name=\"Unknown\"/></nvSpPr>\
+                 <spPr><a:prstGeom prst=\"not-a-preset\"><a:avLst/></a:prstGeom>\
+                 <a:solidFill><a:srgbClr val=\"00FF00\"/></a:solidFill></spPr></sp>"
+            )],
+            &[],
+            &[],
+        );
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert_eq!(laid.pages[0].unshown.count(UnshownKind::ShapeGeometry), 1);
+        assert!(
+            matches!(shape_of(&laid.pages[0]).paths[0].fill, Fill::Solid(_)),
+            "the fallback rectangle is filled"
+        );
+    }
+
+    #[test]
+    fn a_pattern_fill_is_named_as_unshown() {
+        let parts = drawing_book(
+            "",
+            &[format!(
+                "{ANCHOR_BOX}<sp><nvSpPr><cNvPr id=\"2\" name=\"Pattern\"/></nvSpPr>\
+                 <spPr><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom>\
+                 <a:pattFill prst=\"pct5\"><a:fgClr><a:srgbClr val=\"FF0000\"/></a:fgClr>\
+                 <a:bgClr><a:srgbClr val=\"FFFFFF\"/></a:bgClr></a:pattFill>\
+                 <a:ln><a:solidFill><a:srgbClr val=\"000000\"/></a:solidFill></a:ln>\
+                 </spPr></sp>"
+            )],
+            &[],
+            &[],
+        );
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert_eq!(laid.pages[0].unshown.count(UnshownKind::ShapeFill), 1);
+        assert!(shape_of(&laid.pages[0]).paths[0].stroke.is_some());
     }
 
     #[test]
@@ -4822,6 +5600,21 @@ mod tests {
     }
 
     #[test]
+    fn an_anchor_row_is_numbered_from_zero_where_a_sheet_row_starts_at_one() {
+        let anchor = Anchor {
+            first_column: 1,
+            first_row: 1,
+            last_column: Some(3),
+            last_row: Some(2),
+            ..Anchor::default()
+        };
+        let columns = [0.0, 48.0, 96.0, 144.0, 192.0];
+        let rows = [0.0, 0.0, 15.0, 30.0, 45.0];
+        let (x, y, width, height) = box_of(&anchor, &columns, &rows);
+        assert_eq!((x, y, width, height), (48.0, 15.0, 96.0, 15.0));
+    }
+
+    #[test]
     fn a4_is_drawn_at_the_vocabulary_s_own_page() {
         let size = Canvas::default().size;
         assert_eq!(paper_size(9), Some(size));
@@ -4952,5 +5745,55 @@ mod tests {
         assert_eq!(laid.pages[0].unshown.count(UnshownKind::Link), 1);
         assert_eq!(pictures_of(&laid.pages[0].items).len(), 1);
         assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
+    }
+
+    #[test]
+    fn a_nested_group_without_a_transform_uses_its_enclosing_placement() {
+        let shape = "<sp><nvSpPr><cNvPr id=\"2\" name=\"Child\"/></nvSpPr>\
+             <spPr><a:xfrm><a:off x=\"127000\" y=\"63500\"/>\
+             <a:ext cx=\"254000\" cy=\"127000\"/></a:xfrm>\
+             <a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom>\
+             <a:solidFill><a:srgbClr val=\"FF0000\"/></a:solidFill></spPr></sp>";
+        let outer = "<grpSp><grpSpPr><a:xfrm><a:off x=\"0\" y=\"0\"/>\
+             <a:ext cx=\"1270000\" cy=\"635000\"/><a:chOff x=\"0\" y=\"0\"/>\
+             <a:chExt cx=\"635000\" cy=\"317500\"/></a:xfrm></grpSpPr>";
+        let bounds = |shapes: String| {
+            let parts = drawing_book("", &[format!("{ANCHOR_BOX}{shapes}")], &[], &[]);
+            let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+            bounds_of(&laid.pages[0])
+        };
+        let plain = bounds(shape.to_string());
+        let placed = bounds(format!("{outer}{shape}</grpSp>"));
+        let nested = bounds(format!("{outer}<grpSp><grpSpPr/>{shape}</grpSp></grpSp>"));
+        // The outer group maps its 50 × 25 point child space onto the two-column, one-row anchor,
+        // and the nested group without a transform leaves that placement alone.
+        let column = super::default_column_width();
+        let row = super::default_row_height();
+        let left = page::Canvas::default().left + 10.0 * (2.0 * column / 50.0);
+        let top = page::Canvas::default().top + row + 5.0 * (row / 25.0);
+        let right = left + 20.0 * (2.0 * column / 50.0);
+        let bottom = top + 10.0 * (row / 25.0);
+        for (name, actual) in [("placed", placed), ("nested", nested)] {
+            assert!(
+                (actual.0 - left).abs() < 0.01
+                    && (actual.1 - top).abs() < 0.01
+                    && (actual.2 - right).abs() < 0.01
+                    && (actual.3 - bottom).abs() < 0.01,
+                "{name}: {actual:?} vs ({left}, {top}, {right}, {bottom})"
+            );
+        }
+        assert!(
+            (plain.2 - plain.0 - 20.0).abs() < 0.01,
+            "the plain shape is not scaled by the group: {plain:?}"
+        );
+    }
+
+    #[test]
+    fn a_shape_frame_is_held_to_the_page_bound() {
+        let boxed = shape_box((0.0, 0.0, f64::MAX, 1e308), &[], None);
+        let max = vocabulary().render.page_pt_max;
+        assert_eq!(boxed.frame.width, max);
+        assert_eq!(boxed.frame.height, max);
+        assert!(boxed.frame.x.is_finite() && boxed.frame.y.is_finite());
     }
 }

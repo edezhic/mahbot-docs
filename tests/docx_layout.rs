@@ -31,11 +31,16 @@ fn document(content: Value, footer: &str) -> Value {
 
 /// The path of a sample picture the writer can read, written once per test process.
 fn picture() -> String {
-    static DIRECTORY: std::sync::LazyLock<tempfile::TempDir> =
-        std::sync::LazyLock::new(|| tempfile::TempDir::new().expect("a directory"));
-    let path = DIRECTORY.path().join("picture.png");
-    std::fs::write(&path, document_engine::test_support::build::png()).expect("the picture");
-    path.display().to_string()
+    static PICTURE: std::sync::LazyLock<(tempfile::TempDir, String)> =
+        std::sync::LazyLock::new(|| {
+            let directory = tempfile::TempDir::new().expect("a directory");
+            let path = directory.path().join("picture.png");
+            std::fs::write(&path, document_engine::test_support::build::png())
+                .expect("the picture");
+            let path = path.display().to_string();
+            (directory, path)
+        });
+    PICTURE.1.clone()
 }
 
 /// `count` paragraphs whose text differs, so a table of contents would list them all.

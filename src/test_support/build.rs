@@ -5462,6 +5462,329 @@ pub fn pptx_cropped_picture() -> Vec<u8> {
     )
 }
 
+/// A Word document whose body holds one filled, outlined and rotated ellipse drawn as a
+/// DrawingML shape: the document the record compares a Word shape's paint by.
+#[must_use]
+pub fn docx_shape_filled_outlined_rotated() -> Vec<u8> {
+    let body = concat!(
+        r#"<w:p><w:r><w:drawing><wp:anchor distT="0" distB="0" distL="0" distR="0" "#,
+        r#"behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1" relativeHeight="0" simplePos="0">"#,
+        r#"<wp:simplePos x="0" y="0"/>"#,
+        r#"<wp:positionH relativeFrom="page"><wp:posOffset>1270000</wp:posOffset></wp:positionH>"#,
+        r#"<wp:positionV relativeFrom="page"><wp:posOffset>1714500</wp:posOffset></wp:positionV>"#,
+        r#"<wp:extent cx="2540000" cy="1270000"/>"#,
+        r#"<wp:effectExtent l="0" t="0" r="0" b="0"/><wp:wrapNone/>"#,
+        r#"<wp:docPr id="1" name="Shape 1"/>"#,
+        r#"<a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingDrawing">"#,
+        r#"<wps:wsp><wps:spPr><a:xfrm rot="1800000"><a:off x="0" y="0"/>"#,
+        r#"<a:ext cx="2540000" cy="1270000"/></a:xfrm>"#,
+        r#"<a:prstGeom prst="ellipse"><a:avLst/></a:prstGeom>"#,
+        r#"<a:solidFill><a:srgbClr val="2E74B5"><a:alpha val="75000"/></a:srgbClr></a:solidFill>"#,
+        r#"<a:ln w="28575"><a:solidFill><a:srgbClr val="C00000"/></a:solidFill></a:ln>"#,
+        r#"</wps:spPr><wps:bodyPr/></wps:wsp></a:graphicData></a:graphic>"#,
+        r#"</wp:anchor></w:drawing></w:r></w:p>"#,
+        r#"<w:sectPr><w:pgSz w:w="11906" w:h="16838"/>"#,
+        r#"<w:pgMar w:top="1418" w:right="1418" w:bottom="1418" w:left="1418"/></w:sectPr>"#,
+    );
+    let rels = docx_rels(&[("rId1", "styles", "styles.xml")]);
+    let types = docx_content_types(&[], &[("/word/styles.xml", DOCX_STYLES_TYPE)]);
+    docx_package_around(
+        body,
+        &docx_rich_namespaces(),
+        &rels,
+        &types,
+        &[("word/styles.xml", DOCX_STYLES.as_bytes())],
+    )
+}
+
+/// A deck whose one slide holds a filled, outlined and rotated ellipse.
+#[must_use]
+pub fn pptx_shape_filled_outlined_rotated() -> Vec<u8> {
+    let shape = concat!(
+        r#"<p:sp><p:nvSpPr><p:cNvPr id="3" name="Rotated Ellipse"/>"#,
+        r#"<p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>"#,
+        r#"<a:xfrm rot="1800000"><a:off x="1270000" y="1714500"/>"#,
+        r#"<a:ext cx="3810000" cy="1905000"/></a:xfrm>"#,
+        r#"<a:prstGeom prst="ellipse"><a:avLst/></a:prstGeom>"#,
+        r#"<a:solidFill><a:srgbClr val="2E74B5"><a:alpha val="75000"/></a:srgbClr></a:solidFill>"#,
+        r#"<a:ln w="28575"><a:solidFill><a:srgbClr val="C00000"/></a:solidFill></a:ln>"#,
+        r#"</p:spPr></p:sp>"#,
+    );
+    pptx_deck(&[PptxSlide::new(pptx_slide(shape))], "", "", &[])
+}
+
+/// A workbook whose one sheet holds a filled, outlined and rotated ellipse.
+#[must_use]
+pub fn xlsx_shape_filled_outlined_rotated() -> Vec<u8> {
+    let workbook = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+        r#"<sheets><sheet name="Shapes" sheetId="1" r:id="rId1"/></sheets></workbook>"#,
+    );
+    let workbook_rels = xlsx_rels(&[
+        ("rId1", "worksheet", "worksheets/sheet1.xml"),
+        ("rId2", "styles", "styles.xml"),
+    ]);
+    let content_types = xlsx_content_types(&[
+        ("/xl/worksheets/sheet1.xml", XLSX_WORKSHEET_TYPE),
+        ("/xl/drawings/drawing1.xml", XLSX_DRAWING_TYPE),
+        ("/xl/styles.xml", XLSX_STYLES_TYPE),
+    ]);
+    let sheet = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+        r#"<sheetData/>"#,
+        r#"<pageMargins left="1" right="1" top="1" bottom="1" header="0.5" footer="0.5"/>"#,
+        r#"<pageSetup paperSize="9"/>"#,
+        r#"<drawing r:id="rId1"/></worksheet>"#,
+    );
+    let sheet_rels = xlsx_rels(&[("rId1", "drawing", "../drawings/drawing1.xml")]);
+    let drawing = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" "#,
+        r#"xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" "#,
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+        r#"<xdr:absoluteAnchor><xdr:pos x="1270000" y="1270000"/>"#,
+        r#"<xdr:ext cx="2540000" cy="1270000"/>"#,
+        r#"<xdr:sp><xdr:nvSpPr><xdr:cNvPr id="3" name="Rotated Ellipse"/>"#,
+        r#"<xdr:cNvSpPr/><xdr:nvPr/></xdr:nvSpPr><xdr:spPr>"#,
+        r#"<a:xfrm rot="1800000"><a:off x="0" y="0"/><a:ext cx="2540000" cy="1270000"/></a:xfrm>"#,
+        r#"<a:prstGeom prst="ellipse"><a:avLst/></a:prstGeom>"#,
+        r#"<a:solidFill><a:srgbClr val="2E74B5"><a:alpha val="75000"/></a:srgbClr></a:solidFill>"#,
+        r#"<a:ln w="28575"><a:solidFill><a:srgbClr val="C00000"/></a:solidFill></a:ln>"#,
+        r#"</xdr:spPr></xdr:sp><xdr:clientData/></xdr:absoluteAnchor></xdr:wsDr>"#,
+    );
+    xlsx_package_around(
+        workbook,
+        &workbook_rels,
+        &content_types,
+        &[
+            ("xl/worksheets/sheet1.xml", sheet.as_bytes()),
+            ("xl/worksheets/_rels/sheet1.xml.rels", sheet_rels.as_bytes()),
+            ("xl/drawings/drawing1.xml", drawing.as_bytes()),
+            ("xl/styles.xml", XLSX_STYLES.as_bytes()),
+        ],
+    )
+}
+
+/// A workbook whose one sheet holds a painted shape carrying text the workbook arm does not draw.
+#[must_use]
+pub fn xlsx_shape_text() -> Vec<u8> {
+    let workbook = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+        r#"<sheets><sheet name="Shapes" sheetId="1" r:id="rId1"/></sheets></workbook>"#,
+    );
+    let workbook_rels = xlsx_rels(&[
+        ("rId1", "worksheet", "worksheets/sheet1.xml"),
+        ("rId2", "styles", "styles.xml"),
+    ]);
+    let content_types = xlsx_content_types(&[
+        ("/xl/worksheets/sheet1.xml", XLSX_WORKSHEET_TYPE),
+        ("/xl/drawings/drawing1.xml", XLSX_DRAWING_TYPE),
+        ("/xl/styles.xml", XLSX_STYLES_TYPE),
+    ]);
+    let sheet = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+        r#"<sheetData/>"#,
+        r#"<pageMargins left="1" right="1" top="1" bottom="1" header="0.5" footer="0.5"/>"#,
+        r#"<pageSetup paperSize="9"/>"#,
+        r#"<drawing r:id="rId1"/></worksheet>"#,
+    );
+    let sheet_rels = xlsx_rels(&[("rId1", "drawing", "../drawings/drawing1.xml")]);
+    let drawing = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" "#,
+        r#"xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" "#,
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+        r#"<xdr:absoluteAnchor><xdr:pos x="1270000" y="1270000"/>"#,
+        r#"<xdr:ext cx="2540000" cy="1270000"/>"#,
+        r#"<xdr:sp><xdr:nvSpPr><xdr:cNvPr id="3" name="Text Shape"/>"#,
+        r#"<xdr:cNvSpPr/><xdr:nvPr/></xdr:nvSpPr><xdr:spPr>"#,
+        r#"<a:xfrm><a:off x="0" y="0"/><a:ext cx="2540000" cy="1270000"/></a:xfrm>"#,
+        r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>"#,
+        r#"<a:solidFill><a:srgbClr val="2E74B5"/></a:solidFill>"#,
+        r#"</xdr:spPr><xdr:txBody><a:bodyPr/><a:p><a:r><a:t>Hello</a:t></a:r></a:p>"#,
+        r#"</xdr:txBody></xdr:sp><xdr:clientData/></xdr:absoluteAnchor></xdr:wsDr>"#,
+    );
+    xlsx_package_around(
+        workbook,
+        &workbook_rels,
+        &content_types,
+        &[
+            ("xl/worksheets/sheet1.xml", sheet.as_bytes()),
+            ("xl/worksheets/_rels/sheet1.xml.rels", sheet_rels.as_bytes()),
+            ("xl/drawings/drawing1.xml", drawing.as_bytes()),
+            ("xl/styles.xml", XLSX_STYLES.as_bytes()),
+        ],
+    )
+}
+
+/// A deck whose one slide holds a rectangle painted with a two-stop linear gradient.
+#[must_use]
+pub fn pptx_shape_gradient_fill() -> Vec<u8> {
+    let shape = concat!(
+        r#"<p:sp><p:nvSpPr><p:cNvPr id="3" name="Gradient"/>"#,
+        r#"<p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>"#,
+        r#"<a:xfrm><a:off x="1270000" y="1714500"/><a:ext cx="3810000" cy="1905000"/></a:xfrm>"#,
+        r#"<a:prstGeom prst="roundRect"><a:avLst/></a:prstGeom>"#,
+        r#"<a:gradFill><a:gsLst>"#,
+        r#"<a:gs pos="0"><a:srgbClr val="2E74B5"/></a:gs>"#,
+        r#"<a:gs pos="100000"><a:srgbClr val="C00000"/></a:gs>"#,
+        r#"</a:gsLst><a:lin ang="2700000" scaled="1"/></a:gradFill>"#,
+        r#"<a:ln><a:noFill/></a:ln></p:spPr></p:sp>"#,
+    );
+    pptx_deck(&[PptxSlide::new(pptx_slide(shape))], "", "", &[])
+}
+
+/// A deck whose one slide holds a rectangle filled with a picture.
+#[must_use]
+pub fn pptx_shape_picture_fill() -> Vec<u8> {
+    let shape = concat!(
+        r#"<p:sp><p:nvSpPr><p:cNvPr id="3" name="Picture Fill"/>"#,
+        r#"<p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>"#,
+        r#"<a:xfrm><a:off x="1270000" y="1714500"/><a:ext cx="3810000" cy="1905000"/></a:xfrm>"#,
+        r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>"#,
+        r#"<a:blipFill><a:blip r:embed="rId4"/><a:stretch><a:fillRect/></a:stretch></a:blipFill>"#,
+        r#"<a:ln><a:noFill/></a:ln></p:spPr></p:sp>"#,
+    );
+    let slide = PptxSlide::new(pptx_slide(shape)).with_rels(pptx_rel(
+        "rId4",
+        "image",
+        "../media/image1.png",
+    ));
+    pptx_deck(
+        &[slide],
+        "",
+        r#"<Default Extension="png" ContentType="image/png"/>"#,
+        &[("ppt/media/image1.png", &png())],
+    )
+}
+
+/// A deck whose one slide holds a shape drawn from a custom outline: a filled and outlined
+/// triangle.
+#[must_use]
+pub fn pptx_shape_custom_outline() -> Vec<u8> {
+    let shape = concat!(
+        r#"<p:sp><p:nvSpPr><p:cNvPr id="3" name="Custom Outline"/>"#,
+        r#"<p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>"#,
+        r#"<a:xfrm><a:off x="1270000" y="1714500"/><a:ext cx="3810000" cy="2857500"/></a:xfrm>"#,
+        r#"<a:custGeom><a:avLst/><a:gdLst/><a:ahLst/><a:cxnLst/><a:rect l="0" t="0" r="r" b="b"/>"#,
+        r#"<a:pathLst><a:path w="1000" h="1000">"#,
+        r#"<a:moveTo><a:pt x="500" y="0"/></a:moveTo>"#,
+        r#"<a:lnTo><a:pt x="1000" y="1000"/></a:lnTo>"#,
+        r#"<a:lnTo><a:pt x="0" y="1000"/></a:lnTo>"#,
+        r#"<a:close/></a:path></a:pathLst></a:custGeom>"#,
+        r#"<a:solidFill><a:srgbClr val="2E74B5"/></a:solidFill>"#,
+        r#"<a:ln w="19050"><a:solidFill><a:srgbClr val="C00000"/></a:solidFill></a:ln>"#,
+        r#"</p:spPr></p:sp>"#,
+    );
+    pptx_deck(&[PptxSlide::new(pptx_slide(shape))], "", "", &[])
+}
+
+/// A deck whose one slide holds presets only — an ellipse, a rounded rectangle, a triangle, an
+/// arrow, a chevron and a callout — so a page drawing presets reports no unshown shape.
+#[must_use]
+pub fn pptx_shape_presets() -> Vec<u8> {
+    let mut shapes = String::new();
+    for (index, preset) in [
+        "ellipse",
+        "roundRect",
+        "triangle",
+        "rightArrow",
+        "chevron",
+        "callout1",
+    ]
+    .iter()
+    .enumerate()
+    {
+        shapes.push_str(&format!(
+            concat!(
+                r#"<p:sp><p:nvSpPr><p:cNvPr id="{}" name="{}"/>"#,
+                r#"<p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>"#,
+                r#"<a:xfrm><a:off x="{}" y="{}"/><a:ext cx="1270000" cy="635000"/></a:xfrm>"#,
+                r#"<a:prstGeom prst="{}"><a:avLst/></a:prstGeom>"#,
+                r#"<a:solidFill><a:srgbClr val="2E74B5"/></a:solidFill></p:spPr></p:sp>"#,
+            ),
+            index + 3,
+            preset,
+            254000 + (index as u32) * 1905000,
+            1270000 + (index % 2) as u32 * 1905000,
+            preset,
+        ));
+    }
+    pptx_deck(&[PptxSlide::new(pptx_slide(&shapes))], "", "", &[])
+}
+
+/// A deck whose shapes each state one property the engine cannot draw: an unknown preset, a
+/// pattern fill, a gradient outline, a glow and three dimensions.
+#[must_use]
+pub fn pptx_shape_unshown() -> Vec<u8> {
+    let shape = |id: u32, name: &str, properties: &str| {
+        format!(
+            concat!(
+                r#"<p:sp><p:nvSpPr><p:cNvPr id="{}" name="{}"/>"#,
+                r#"<p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>"#,
+                r#"<a:xfrm><a:off x="{}" y="254000"/><a:ext cx="1270000" cy="635000"/></a:xfrm>"#,
+                r#"{}"#,
+                r#"</p:spPr></p:sp>"#,
+            ),
+            id,
+            name,
+            (id - 3) * 1905000,
+            properties,
+        )
+    };
+    let mut shapes = String::new();
+    shapes.push_str(&shape(
+        3,
+        "Unknown",
+        r#"<a:prstGeom prst="notARealPreset"><a:avLst/></a:prstGeom>"#,
+    ));
+    shapes.push_str(&shape(
+        4,
+        "Pattern",
+        concat!(
+            r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>"#,
+            r#"<a:pattFill prst="pct20"><a:fgClr><a:srgbClr val="FF0000"/></a:fgClr>"#,
+            r#"<a:bgClr><a:srgbClr val="FFFFFF"/></a:bgClr></a:pattFill>"#,
+        ),
+    ));
+    shapes.push_str(&shape(
+        5,
+        "Outline",
+        concat!(
+            r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>"#,
+            r#"<a:ln><a:gradFill><a:gsLst><a:gs pos="0"><a:srgbClr val="FF0000"/></a:gs>"#,
+            r#"<a:gs pos="100000"><a:srgbClr val="0000FF"/></a:gs></a:gsLst></a:gradFill></a:ln>"#,
+        ),
+    ));
+    shapes.push_str(&shape(
+        6,
+        "Glow",
+        concat!(
+            r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>"#,
+            r#"<a:solidFill><a:srgbClr val="00FF00"/></a:solidFill>"#,
+            r#"<a:effectLst><a:glow rad="63500"><a:srgbClr val="FF0000"/></a:glow></a:effectLst>"#,
+        ),
+    ));
+    shapes.push_str(&shape(
+        7,
+        "Depth",
+        concat!(
+            r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>"#,
+            r#"<a:solidFill><a:srgbClr val="0000FF"/></a:solidFill>"#,
+            r#"<a:sp3d><a:extrusionH val="63500"/></a:sp3d>"#,
+        ),
+    ));
+    pptx_deck(&[PptxSlide::new(pptx_slide(&shapes))], "", "", &[])
+}
+
 /// The `a:tbl` a slide draws: two rows of two cells, each cell's text a paragraph.
 fn pptx_table(id: u32, name: &str, rows: [[&str; 2]; 2]) -> String {
     let mut cells = String::new();

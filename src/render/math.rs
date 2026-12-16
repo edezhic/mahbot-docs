@@ -85,7 +85,7 @@ pub(crate) struct MathBox {
 #[derive(Clone)]
 pub(crate) enum MathPiece {
     /// A run of text in the math face, at its own baseline.
-    Text(Text),
+    Text(Box<Text>),
     /// A filled rule: a fraction bar, a vinculum, an accent bar, a border.
     Rule(Rule),
     /// A stroked path: a radical's check mark, a delimiter that grows, a group character's brace.
@@ -200,7 +200,7 @@ impl MathBox {
                     MathPiece::Text(mut text) => {
                         text.x_pt += x;
                         text.baseline_pt += baseline;
-                        Item::Text(text)
+                        Item::Text(*text)
                     }
                     MathPiece::Rule(mut rule) => {
                         rule.x_pt += x;
@@ -650,7 +650,7 @@ fn text_of(faces: &Faces, text: &str, size: f64, style: Style) -> MathBox {
         width,
         ascent,
         descent,
-        vec![MathPiece::Text(Text {
+        vec![MathPiece::Text(Box::new(Text {
             text: text.clone(),
             x_pt: 0.0,
             baseline_pt: 0.0,
@@ -667,7 +667,8 @@ fn text_of(faces: &Faces, text: &str, size: f64, style: Style) -> MathBox {
             drawn: Some(drawn),
             ascent_pt: ascent,
             descent_pt: descent,
-        })],
+            transform: None,
+        }))],
     )
 }
 
@@ -1409,7 +1410,7 @@ mod tests {
             .pieces
             .iter()
             .find_map(|piece| match piece {
-                MathPiece::Text(text) if text.text == wanted => Some(text),
+                MathPiece::Text(text) if text.text == wanted => Some(text.as_ref()),
                 _ => None,
             })
             .unwrap_or_else(|| panic!("`{wanted}` is drawn"))
@@ -1519,7 +1520,7 @@ mod tests {
             .pieces
             .iter()
             .find_map(|piece| match piece {
-                MathPiece::Text(text) if text.text != "x" => Some(text),
+                MathPiece::Text(text) if text.text != "x" => Some(text.as_ref()),
                 _ => None,
             })
             .expect("the accent is drawn");
@@ -1687,7 +1688,7 @@ mod tests {
                 .pieces
                 .iter()
                 .find_map(|piece| match piece {
-                    MathPiece::Text(text) if text.text == wanted => Some(text),
+                    MathPiece::Text(text) if text.text == wanted => Some(text.as_ref()),
                     _ => None,
                 })
                 .unwrap_or_else(|| panic!("`{wanted}` is drawn"))
@@ -1821,7 +1822,7 @@ mod tests {
             .pieces
             .iter()
             .find_map(|piece| match piece {
-                MathPiece::Text(text) if text.text.starts_with('i') => Some(text),
+                MathPiece::Text(text) if text.text.starts_with('i') => Some(text.as_ref()),
                 _ => None,
             })
             .expect("the lower limit");

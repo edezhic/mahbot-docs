@@ -95,6 +95,11 @@ use crate::writing::docx::layout::text::{Font, tab_stop};
 use super::frame::{Holds, Media, Stated};
 use super::package::Package;
 use super::page::{self, ROTATION_UNITS};
+use super::shape::{
+    Arrow, ArrowSize, ArrowType, Effect, Fill, Gradient, GradientKind, Ink, Issue, LineCap,
+    LineJoin, Orientation, Placement as GroupPlacement, ShapePaint, Stroke, Transform,
+    apply_placement, fill_child, geometry, paint, truthy, unique_issues,
+};
 use super::theme::{self, Theme};
 use super::xml::Node;
 use super::{Item, Laid, Page, Rule, Text, parsed};
@@ -136,11 +141,12 @@ pub(crate) fn render(
             _ => Ok(Laid::default()),
         };
     };
-    let styles = Styles::read(&package);
+    let settings = read_settings(&package);
+    let styles = Styles::read(&package, &settings.scheme_map);
     // The faces the document embeds outrank everything the caller's set holds. The pages' glyphs and
     // face ids are recorded against this set, so it is the one the drawing half is handed.
     let faces = &faces.with_document(embedded(&package));
-    let ideographs = ideographs(&package);
+    let ideographs = settings.ideographs;
     // The media parts an object's preview names, from the package's own statement before any page is
     // laid out: an object is one loss where the census counts the object's own part, so its preview
     // is not also a drawing, whether or not a page draws the part that holds it. An object states
@@ -180,7 +186,7 @@ pub(crate) fn render(
             read_part(&package, &styles, faces, footer_even),
         ),
         title_pg: title_pg(last),
-        even_and_odd: even_and_odd(&package),
+        even_and_odd: settings.even_and_odd,
     };
     let footnotes = read_footnotes(&package, &styles, faces);
 
@@ -296,21 +302,42 @@ fn embedded(package: &Package<'_>) -> Vec<Embedded> {
     faces
 }
 
-/// Whether the document breaks between Chinese and Japanese characters: its compatibility mode,
-/// from `word/settings.xml`, is at or past Word 2010's. A document that states none is a modern one,
-/// and Word breaks between ideographs in it.
-fn ideographs(package: &Package<'_>) -> bool {
+/// What a Word document's `word/settings.xml` states for the renderer.
+struct Settings {
+    /// Whether the document breaks between Chinese and Japanese characters: its compatibility mode
+    /// is at or past Word 2010's, the default when it states none.
+    ideographs: bool,
+    /// Whether it draws its even pages differently.
+    even_and_odd: bool,
+    /// The scheme slots its own `w:clrSchemeMapping` applies.
+    scheme_map: BTreeMap<String, String>,
+}
+
+/// Read the settings part once for every setting the renderer reads from it.
+fn read_settings(package: &Package<'_>) -> Settings {
     let Some(settings) = package.tree("word/settings.xml") else {
-        return true;
+        return Settings {
+            ideographs: true,
+            even_and_odd: false,
+            scheme_map: paint::default_map(),
+        };
     };
-    settings
+    let ideographs = settings
         .child("w:compat")
         .into_iter()
         .flat_map(|compat| compat.children_named("w:compatSetting"))
         .find(|setting| setting.attribute("w:name") == Some("compatibilityMode"))
         .and_then(|setting| setting.attribute("w:val"))
         .and_then(|value| value.trim().parse::<u32>().ok())
-        .is_none_or(|mode| mode >= 14)
+        .is_none_or(|mode| mode >= 14);
+    let even_and_odd = settings
+        .child("w:evenAndOddHeaders")
+        .is_some_and(|even| on(even.attribute("w:val")).unwrap_or(true));
+    Settings {
+        ideographs,
+        even_and_odd,
+        scheme_map: word_scheme_map(&settings),
+    }
 }
 
 /// What a Word package states an embedded object by: the elements the arm reads a frame from —
@@ -403,19 +430,6 @@ fn title_pg(section: Option<&Node>) -> bool {
     section
         .and_then(|section| section.child("w:titlePg"))
         .is_some_and(|title| on(title.attribute("w:val")).unwrap_or(true))
-}
-
-/// Whether the document draws its even pages differently: `<w:evenAndOddHeaders/>` in
-/// `word/settings.xml`, unless it states `w:val="false"`. A settings part refused for one of its own
-/// bounds is treated as absent here; the package names the first part it refused, which is this one
-/// only when nothing before it was.
-fn even_and_odd(package: &Package<'_>) -> bool {
-    let Some(settings) = package.tree("word/settings.xml") else {
-        return false;
-    };
-    settings
-        .child("w:evenAndOddHeaders")
-        .is_some_and(|even| on(even.attribute("w:val")).unwrap_or(true))
 }
 
 /// The blocks of one part — a header or a footer — or none when the package does not hold it.
@@ -550,6 +564,22 @@ const SHARE_OF_COLUMN: f64 = 0.0002;
 /// Where a Word package keeps its media, diagrams, charts and embedded parts.
 const ROOT: &str = "word";
 
+/// The namespace URI Word binds `wps` to.
+const WPS_URI: &str = "http://schemas.microsoft.com/office/word/2010/wordprocessingShape";
+/// The namespace URI Word binds `wpg` to.
+const WPG_URI: &str = "http://schemas.microsoft.com/office/word/2010/wordprocessingGroup";
+/// The VML vector elements: the older shapes besides `v:shape` and `v:group`.
+const VML_VECTORS: &[&str] = &[
+    "v:rect",
+    "v:roundrect",
+    "v:oval",
+    "v:line",
+    "v:polyline",
+    "v:curve",
+    "v:arc",
+    "v:group",
+];
+
 // ── the page ────────────────────────────────────────────────────────────────────────────────────
 
 /// One Word section's page: its own size, its margins, where its header and footer stand, and how
@@ -650,13 +680,23 @@ struct Styles {
     numbering: Numbering,
     /// The theme the document's runs resolve their face references through.
     theme: Theme,
+    /// The theme's fill, line and effect styles, plus its colour scheme, for shape paint.
+    formats: paint::ThemeScheme,
+    /// The scheme slots a document's own `w:clrSchemeMapping` resolves logical colours to.
+    scheme_map: BTreeMap<String, String>,
 }
 
 impl Styles {
     /// Read the style table and the numbering definitions a package states.
-    fn read(package: &Package<'_>) -> Self {
+    fn read(package: &Package<'_>, scheme_map: &BTreeMap<String, String>) -> Self {
+        let (theme, formats) = match package.tree(THEME_PART) {
+            Some(root) => (Theme::from_root(&root), paint::ThemeScheme::read(&root)),
+            None => (Theme::default(), paint::ThemeScheme::default()),
+        };
         let mut table = Self {
-            theme: Theme::read(package, THEME_PART),
+            theme,
+            formats,
+            scheme_map: scheme_map.clone(),
             ..Self::default()
         };
         if let Some(root) = package.tree("word/styles.xml") {
@@ -1295,6 +1335,8 @@ enum Piece {
     Picture(Drawing),
     /// A text box: its blocks, laid out in a box of its own on the page it stands on.
     Box(TextBox),
+    /// A shape: its geometry and paint, its text and where it stands.
+    Shape(ShapePiece),
     /// Something the renderer found and does not draw.
     Unshown(UnshownKind),
     /// The mark of a footnote: the number a reference names it by.
@@ -1335,12 +1377,14 @@ struct Drawing {
 }
 
 /// Where an anchored picture states it stands, before the flow resolves it against the page.
+#[derive(Clone)]
 struct Anchor {
     horizontal: Option<Placement>,
     vertical: Option<Placement>,
 }
 
 /// One axis of an anchor: what it is measured from, and the offset or the alignment it states.
+#[derive(Clone)]
 struct Placement {
     relative: String,
     offset_pt: Option<f64>,
@@ -1899,6 +1943,34 @@ struct TextBox {
     anchor: Option<Anchor>,
 }
 
+/// A shape drawn on the page: its parts, any text they hold, and where it stands.
+struct ShapePiece {
+    /// The width the shape states, in points: how far an inline shape advances its line.
+    width: f64,
+    /// Its height, in points: how tall it makes its line.
+    height: f64,
+    /// Its parts, in drawing order, in points from the shape's own origin.
+    parts: Vec<ShapePart>,
+    /// Where it floats, when it is anchored; `None` when it stands inline.
+    anchor: Option<Anchor>,
+    /// Whether an anchored shape is drawn behind the page's text.
+    behind: bool,
+    /// Its order among anchored shapes on its side: `relativeHeight` or `z-index`.
+    order: i64,
+    /// The property kinds the shape could not draw, counted when it is placed.
+    issues: Vec<Issue>,
+}
+
+/// One part of a shape: a whole shape, or one member of a group.
+struct ShapePart {
+    /// Its frame, in points from the outer shape's origin.
+    frame: page::Frame,
+    /// Its geometry and paint, whose transform centre is in the same coordinates.
+    paint: ShapePaint,
+    /// The blocks its `w:txbxContent` holds.
+    text: Option<Vec<Block>>,
+}
+
 /// One equation as the paragraph draws it: laid out against the faces the set holds, inline or as a
 /// display paragraph with its own justification, and placed where the drawing that holds it states
 /// when that drawing is anchored.
@@ -1938,17 +2010,35 @@ fn math_piece(
 /// from the package. Two pieces for the one frame that holds two things: a video or an audio link,
 /// named, beside the still picture the same frame carries.
 fn drawing_of(node: &Node, styles: &Styles, look: &Look, context: &Context<'_>) -> Vec<Piece> {
+    // Word's own shape markup: a DrawingML `wps:wsp`/`wpg:wgp`, or the older VML vector element.
+    if let Some(shape) = word_shape_element(node)
+        && let Some(piece) = word_shape_piece(node, shape, styles, context)
+    {
+        return vec![Piece::Shape(piece)];
+    }
+    if let Some(shape) = vml_shape_element(node) {
+        return vec![Piece::Shape(vml_shape_piece(node, shape, styles, context))];
+    }
     // A shape's own style states its box in points, and where an absolutely positioned one stands:
     // the older markup a `w:pict` carries places its shape this way rather than through `wp:extent`
     // and `wp:anchor`.
-    let (vml_size, vml_anchor) = node
+    let mut style_issues = Vec::new();
+    let vml = node
         .find("v:shape")
         .and_then(|shape| shape.attribute("style"))
-        .map_or((None, None), vml_style);
+        .map(|style| vml_style(style, &mut style_issues));
+    let with_style = |mut pieces: Vec<Piece>| {
+        if !style_issues.is_empty() {
+            pieces.push(Piece::Unshown(UnshownKind::ShapeProperty));
+        }
+        pieces
+    };
+    let vml_size = vml.as_ref().and_then(|style| style.size);
+    let vml_anchor = vml.and_then(|style| style.anchor);
     // A text box is drawn as the box it is: its own paragraphs, laid out where the shape stands. A
     // shape with text is the same shape, so a `wps:txbx` and a `v:textbox` read alike.
     if let Some(content) = node.find("w:txbxContent") {
-        return vec![Piece::Box(TextBox {
+        return with_style(vec![Piece::Box(TextBox {
             width: node
                 .find("wp:extent")
                 .and_then(|extent| extent.attribute("cx"))
@@ -1964,21 +2054,25 @@ fn drawing_of(node: &Node, styles: &Styles, look: &Look, context: &Context<'_>) 
                 context,
             ),
             anchor: node.find("wp:anchor").and_then(anchor_of).or(vml_anchor),
-        })];
+        })]);
     }
     // An equation a drawing holds is the content the drawing draws: its markup states the construct,
     // so it is laid out rather than counted as a drawing this arm does not draw. A frame that states
     // where it stands places the equation there, as it places a picture.
     let anchor = node.find("wp:anchor").and_then(anchor_of).or(vml_anchor);
     if let Some(math) = node.find("m:oMathPara") {
-        return math_piece(math, look, context, true, anchor)
-            .into_iter()
-            .collect();
+        return with_style(
+            math_piece(math, look, context, true, anchor)
+                .into_iter()
+                .collect(),
+        );
     }
     if let Some(math) = node.find("m:oMath") {
-        return math_piece(math, look, context, false, anchor)
-            .into_iter()
-            .collect();
+        return with_style(
+            math_piece(math, look, context, false, anchor)
+                .into_iter()
+                .collect(),
+        );
     }
     let embed = node
         .find("a:blip")
@@ -2000,7 +2094,7 @@ fn drawing_of(node: &Node, styles: &Styles, look: &Look, context: &Context<'_>) 
             .and_then(|object| object.attribute("r:id"))
             .map(|id| context.rels.get(id).map_or(id, String::as_str)),
     };
-    match stated.holds(context.package, ROOT, context.rels) {
+    with_style(match stated.holds(context.package, ROOT, context.rels) {
         // The document's report counts the frame — from the object's own part, or from the part the
         // frame names — so nothing of it is the page's.
         Holds::Counted | Holds::Object => Vec::new(),
@@ -2012,7 +2106,7 @@ fn drawing_of(node: &Node, styles: &Styles, look: &Look, context: &Context<'_>) 
         ],
         Holds::Unshown(kind) => vec![Piece::Unshown(kind)],
         Holds::Picture => vec![placed_picture(node, vml_size, part)],
-    }
+    })
 }
 
 /// A drawing's picture at its own size, or the kind the page names when this arm cannot place it: a
@@ -2090,39 +2184,1341 @@ fn anchor_of(anchor: &Node) -> Option<Anchor> {
     })
 }
 
-/// The size a `v:shape`'s style states, in points: `width:72pt;height:36pt`.
-/// The box a `v:shape` states in its own `style`, in points: its width and height, and where an
-/// absolutely positioned one stands from the page's own edges. The older markup a `w:pict` carries
-/// places its shape this way, in points, rather than through `wp:extent` and `wp:anchor`.
-fn vml_style(style: &str) -> (Option<(f64, f64)>, Option<Anchor>) {
-    let length = |name: &str| -> Option<f64> {
-        let rest = &style[style.find(name)? + name.len()..];
-        let value: String = rest
-            .chars()
-            .skip_while(|character| *character == ':' || character.is_whitespace())
-            .take_while(|character| character.is_ascii_digit() || *character == '.')
-            .collect();
-        parsed(&value)
-    };
-    let size = length("width").zip(length("height"));
-    let axis = |name: &str| {
-        length(name).map(|offset_pt| Placement {
-            relative: "page".to_string(),
-            offset_pt: Some(offset_pt),
-            align: None,
-        })
-    };
-    let anchor = if style.contains("position:absolute") {
-        let horizontal = axis("margin-left");
-        let vertical = axis("margin-top");
-        (horizontal.is_some() || vertical.is_some()).then_some(Anchor {
-            horizontal,
-            vertical,
-        })
+/// The local name of a WordprocessingML shape element, under the namespace Word binds `wps`/`wpg`
+/// to or the conventional prefix when a vocabulary states it.
+fn word_local(node: &Node) -> Option<&str> {
+    if let Some(local) = node
+        .name
+        .strip_prefix("wps:")
+        .or_else(|| node.name.strip_prefix("wpg:"))
+    {
+        return Some(local);
+    }
+    let inner = node.name.strip_prefix('{')?;
+    let (uri, local) = inner.split_once('}')?;
+    (uri == WPS_URI
+        || uri == WPG_URI
+        || uri.ends_with("/wordprocessingShape")
+        || uri.ends_with("/wordprocessingGroup")
+        || uri.ends_with("/wordprocessingCanvas"))
+    .then_some(local)
+}
+
+/// The first child of a WordprocessingML shape element with the local name `local`.
+fn word_child<'a>(node: &'a Node, local: &str) -> Option<&'a Node> {
+    node.children
+        .iter()
+        .find(|child| word_local(child) == Some(local))
+}
+
+/// The first WordprocessingML shape or group a drawing holds, not descending into a text box's own
+/// content.
+fn word_shape_element(node: &Node) -> Option<&Node> {
+    for child in &node.children {
+        if child.name == "w:txbxContent" {
+            continue;
+        }
+        if matches!(word_local(child), Some("wsp" | "wgp")) {
+            return Some(child);
+        }
+        if let Some(found) = word_shape_element(child) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+/// Whether a VML attribute states a false XML value.
+fn xml_false(value: &str) -> bool {
+    matches!(
+        value.trim().to_ascii_lowercase().as_str(),
+        "0" | "false" | "off" | "f" | "none"
+    )
+}
+
+/// One coordinate length in points, from a node's attribute in EMU.
+fn emu(node: &Node, name: &str) -> Option<f64> {
+    node.attribute(name)
+        .and_then(parsed)
+        .map(|value| value / page::EMU_PER_POINT)
+}
+
+/// A shape's own frame from its properties' `a:xfrm`.
+fn word_own_frame(shape: &Node) -> Option<page::Frame> {
+    let properties = if word_local(shape) == Some("wgp") {
+        word_child(shape, "grpSpPr")
     } else {
-        None
+        word_child(shape, "spPr")
     };
-    (size, anchor)
+    super::shape::shape_frame(properties?.child("a:xfrm")?)
+        .ok()
+        .flatten()
+}
+
+/// The width and height a drawing's `wp:extent` states, in points.
+fn word_extent(node: &Node) -> Option<(f64, f64)> {
+    let extent = node.find("wp:extent")?;
+    Some((emu(extent, "cx")?, emu(extent, "cy")?))
+}
+
+/// The scheme slots a Word document's `w:clrSchemeMapping` applies, falling back to the default
+/// logical map when the settings part states none.
+fn word_scheme_map(settings: &Node) -> BTreeMap<String, String> {
+    let mut map = paint::default_map();
+    let Some(mapping) = settings.child("w:clrSchemeMapping") else {
+        return map;
+    };
+    let slots = [
+        ("bg1", "bg1"),
+        ("t1", "tx1"),
+        ("bg2", "bg2"),
+        ("t2", "tx2"),
+        ("accent1", "accent1"),
+        ("accent2", "accent2"),
+        ("accent3", "accent3"),
+        ("accent4", "accent4"),
+        ("accent5", "accent5"),
+        ("accent6", "accent6"),
+        ("hyperlink", "hlink"),
+        ("followedHyperlink", "folHlink"),
+    ];
+    for (name, logical) in slots {
+        let attribute = format!("w:{name}");
+        if let Some(value) = mapping
+            .attribute(&attribute)
+            .or_else(|| mapping.attribute(name))
+        {
+            let target = match value.trim() {
+                "dark1" | "dk1" => "dk1",
+                "light1" | "lt1" => "lt1",
+                "dark2" | "dk2" => "dk2",
+                "light2" | "lt2" => "lt2",
+                "hyperlink" => "hlink",
+                "followedHyperlink" => "folHlink",
+                other => other,
+            };
+            if target != logical {
+                map.insert(logical.to_string(), target.to_string());
+            }
+        }
+    }
+    map
+}
+
+/// The theme, colour map, relationships and media a document's shapes read their paint against.
+struct ShapePalette<'a> {
+    theme: &'a paint::ThemeScheme,
+    map: &'a BTreeMap<String, String>,
+    rels: &'a BTreeMap<String, String>,
+    fetch: &'a dyn Fn(&str) -> Option<crate::writing::image::Picture>,
+}
+
+/// Scale every text size, spacing and length a shape's blocks state, as an enclosing group scales
+/// the shape's text, holding each to the largest page a render draws.
+#[expect(
+    clippy::too_many_lines,
+    reason = "every scaled field of a shape's text blocks is held in one pass"
+)]
+fn scale_blocks(blocks: &mut [Block], scale: f64) {
+    if (scale - 1.0).abs() <= f64::EPSILON {
+        return;
+    }
+    let scaled = |value: f64| super::shape::held(value * scale);
+    let scale_look = |look: &mut Look| {
+        look.font.size = Some(scaled(look.font.size()));
+        look.font.character_spacing = scaled(look.font.character_spacing);
+        look.rise_pt = scaled(look.rise_pt);
+        if let Some(kerning) = &mut look.kerning {
+            *kerning = scaled(*kerning);
+        }
+    };
+    for block in blocks {
+        match block {
+            Block::Paragraph(paragraph) => {
+                scale_look(&mut paragraph.mark);
+                let format = &mut paragraph.format;
+                format.indent_left = scaled(format.indent_left);
+                format.indent_right = scaled(format.indent_right);
+                format.first_line = scaled(format.first_line);
+                for space in [&mut format.space_before, &mut format.space_after]
+                    .into_iter()
+                    .flatten()
+                {
+                    *space = scaled(*space);
+                }
+                if let Some(spacing) = &mut format.line_spacing {
+                    match spacing {
+                        LineSpacing::Multiple(_) => {}
+                        LineSpacing::Exact(value) | LineSpacing::AtLeast(value) => {
+                            *value = scaled(*value);
+                        }
+                    }
+                }
+                for tab in &mut format.tabs {
+                    tab.position = scaled(tab.position);
+                }
+                for piece in &mut paragraph.items {
+                    match piece {
+                        Piece::Text(_, look)
+                        | Piece::Tab(look)
+                        | Piece::Footnote(_, look)
+                        | Piece::Mark(_, look)
+                        | Piece::Field(_, look) => scale_look(look),
+                        Piece::Picture(drawing) => {
+                            drawing.width = scaled(drawing.width);
+                            drawing.height = scaled(drawing.height);
+                        }
+                        Piece::Box(text_box) => {
+                            if let Some(width) = &mut text_box.width {
+                                *width = scaled(*width);
+                            }
+                            scale_blocks(&mut text_box.blocks, scale);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            Block::Table(table) => {
+                for column in &mut table.columns {
+                    *column = scaled(*column);
+                }
+                if let Some(width) = &mut table.width {
+                    *width = scaled(*width);
+                }
+                table.indent = scaled(table.indent);
+                for margin in [
+                    &mut table.margins.left,
+                    &mut table.margins.right,
+                    &mut table.margins.top,
+                    &mut table.margins.bottom,
+                ]
+                .into_iter()
+                .flatten()
+                {
+                    *margin = scaled(*margin);
+                }
+                for edge in [
+                    &mut table.borders.top,
+                    &mut table.borders.bottom,
+                    &mut table.borders.left,
+                    &mut table.borders.right,
+                    &mut table.borders.inside_horizontal,
+                    &mut table.borders.inside_vertical,
+                ] {
+                    edge.width = scaled(edge.width);
+                }
+                for row in &mut table.rows {
+                    for cell in &mut row.cells {
+                        for edge in [
+                            &mut cell.top,
+                            &mut cell.bottom,
+                            &mut cell.left,
+                            &mut cell.right,
+                        ]
+                        .into_iter()
+                        .flatten()
+                        {
+                            edge.width = scaled(edge.width);
+                        }
+                        scale_blocks(&mut cell.blocks, scale);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The blocks a shape's `w:txbxContent` holds, when it has one.
+fn shape_text_blocks(node: &Node, styles: &Styles, context: &Context<'_>) -> Option<Vec<Block>> {
+    let text = node.find("w:txbxContent")?;
+    Some(read_blocks(
+        text,
+        styles,
+        &mut Counters::new(),
+        &mut Fields::default(),
+        None,
+        context,
+    ))
+}
+
+/// Read a DrawingML Word shape or group into the parts it draws.
+fn word_shape_piece(
+    source: &Node,
+    shape: &Node,
+    styles: &Styles,
+    context: &Context<'_>,
+) -> Option<ShapePiece> {
+    let local = word_local(shape)?;
+    let anchor_node = source.find("wp:anchor");
+    let anchor = anchor_node.and_then(anchor_of);
+    let behind = anchor_node
+        .and_then(|anchor| anchor.attribute("behindDoc"))
+        .is_some_and(truthy);
+    let order = anchor_node
+        .and_then(|anchor| anchor.attribute("relativeHeight"))
+        .and_then(|value| value.trim().parse::<i64>().ok())
+        .unwrap_or(0);
+    let fetch = |part: &str| context.package.picture(part);
+    let palette = ShapePalette {
+        theme: &styles.formats,
+        map: &styles.scheme_map,
+        rels: context.rels,
+        fetch: &fetch,
+    };
+    let (width, height) = word_extent(source)
+        .or_else(|| word_own_frame(shape).map(|frame| (frame.width, frame.height)))
+        .map_or((0.0, 0.0), |(width, height)| {
+            (super::shape::held(width), super::shape::held(height))
+        });
+    let mut issues = Vec::new();
+    let mut parts = Vec::new();
+    match local {
+        "wsp" => {
+            let frame = page::Frame {
+                x: 0.0,
+                y: 0.0,
+                width,
+                height,
+            };
+            let paint_context = paint::Context {
+                theme: palette.theme,
+                map: palette.map,
+                rels: Some(palette.rels),
+                pictures: Some(palette.fetch),
+                group_fill: None,
+            };
+            let painted = paint::read(word_child(shape, "spPr"), None, frame, &paint_context);
+            issues.extend(painted.issues);
+            let text = shape_text_blocks(shape, styles, context);
+            parts.push(ShapePart {
+                frame,
+                paint: painted.paint,
+                text,
+            });
+        }
+        "wgp" => {
+            let xfrm =
+                word_child(shape, "grpSpPr").and_then(|properties| properties.child("a:xfrm"));
+            let placement = match xfrm.map(|xfrm| {
+                super::shape::group_placement_into(
+                    xfrm,
+                    page::Frame {
+                        x: 0.0,
+                        y: 0.0,
+                        width,
+                        height,
+                    },
+                )
+            }) {
+                Some(Some(placement)) => placement,
+                Some(None) => {
+                    issues.push(Issue::Property);
+                    GroupPlacement::identity()
+                }
+                None => GroupPlacement::identity(),
+            };
+            collect_word_group(
+                shape,
+                placement,
+                0,
+                &palette,
+                styles,
+                context,
+                None,
+                &mut parts,
+                &mut issues,
+            );
+        }
+        _ => return None,
+    }
+    Some(ShapePiece {
+        width,
+        height,
+        parts,
+        anchor,
+        behind,
+        order,
+        issues,
+    })
+}
+
+/// Expand a DrawingML group's children into parts under `placement`, carrying the fill a child
+/// inherits from its group.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one group: the palette, the document context, the fill its children inherit, the \
+              parts gathered and the losses named, and how many groups enclose it"
+)]
+fn collect_word_group(
+    group: &Node,
+    placement: GroupPlacement,
+    depth: usize,
+    palette: &ShapePalette<'_>,
+    styles: &Styles,
+    context: &Context<'_>,
+    inherited_fill: Option<&Fill>,
+    parts: &mut Vec<ShapePart>,
+    issues: &mut Vec<Issue>,
+) {
+    if depth >= vocabulary().render.shape_group_depth_max {
+        issues.push(Issue::Shape);
+        return;
+    }
+    let properties = word_child(group, "grpSpPr");
+    let group_context = paint::Context {
+        theme: palette.theme,
+        map: palette.map,
+        rels: Some(palette.rels),
+        pictures: Some(palette.fetch),
+        group_fill: inherited_fill,
+    };
+    let fill = properties.and_then(fill_child).map(|element| {
+        let mut fill_issues = Vec::new();
+        let fill = paint::fill_element(element, &group_context, &mut fill_issues);
+        issues.extend(fill_issues);
+        fill
+    });
+    let group_fill = fill.as_ref().or(inherited_fill);
+    let child_context = paint::Context {
+        theme: palette.theme,
+        map: palette.map,
+        rels: Some(palette.rels),
+        pictures: Some(palette.fetch),
+        group_fill,
+    };
+    for child in &group.children {
+        match word_local(child) {
+            Some("wsp") => {
+                let Some(own) = word_own_frame(child) else {
+                    issues.push(Issue::Shape);
+                    continue;
+                };
+                let frame = placement.frame(own);
+                let mut painted =
+                    paint::read(word_child(child, "spPr"), None, frame, &child_context);
+                apply_placement(&mut painted.paint, placement);
+                issues.extend(painted.issues);
+                let mut text = shape_text_blocks(child, styles, context);
+                if let Some(blocks) = &mut text {
+                    scale_blocks(blocks, placement.vertical_scale());
+                }
+                parts.push(ShapePart {
+                    frame,
+                    paint: painted.paint,
+                    text,
+                });
+            }
+            Some("wgp") => {
+                let xfrm =
+                    word_child(child, "grpSpPr").and_then(|properties| properties.child("a:xfrm"));
+                let (combined, lost) = super::shape::compose_group_placement(placement, xfrm, None);
+                if lost {
+                    issues.push(Issue::Property);
+                }
+                collect_word_group(
+                    child,
+                    combined,
+                    depth + 1,
+                    palette,
+                    styles,
+                    context,
+                    group_fill,
+                    parts,
+                    issues,
+                );
+            }
+            Some("grpSpPr" | "cNvGrpSpPr" | "nvGrpSpPr") | None => {}
+            Some(_) => issues.push(Issue::Shape),
+        }
+    }
+}
+
+/// The rotation a VML style states.
+#[derive(Default, Clone, Copy)]
+enum VmlRotation {
+    #[default]
+    Unstated,
+    Degrees(f64),
+    Malformed,
+}
+
+/// The declarations a VML element's `style` states that the renderer reads.
+#[derive(Default, Clone)]
+struct VmlStyle {
+    size: Option<(f64, f64)>,
+    left: Option<f64>,
+    top: Option<f64>,
+    anchor: Option<Anchor>,
+    rotation: VmlRotation,
+    flip_h: bool,
+    flip_v: bool,
+    behind: bool,
+    order: i64,
+}
+
+/// A CSS-like length in points: `pt`, `in`, `cm`, `mm`, `px`, `pc`, `emu` or twips.
+fn vml_length(value: &str) -> Option<f64> {
+    let text = value.trim();
+    let end = text
+        .char_indices()
+        .take_while(|(_, character)| {
+            character.is_ascii_digit() || matches!(character, '.' | '-' | '+')
+        })
+        .last()
+        .map_or(0, |(at, character)| at + character.len_utf8());
+    if end == 0 {
+        return None;
+    }
+    let number = parsed(&text[..end])?;
+    let unit = text[end..].trim().to_ascii_lowercase();
+    let factor = match unit.as_str() {
+        "" | "pt" => 1.0,
+        "in" => 72.0,
+        "cm" => 72.0 / 2.54,
+        "mm" => 72.0 / 25.4,
+        "px" => page::POINTS_PER_PIXEL,
+        "pc" => 12.0,
+        "emu" => 1.0 / page::EMU_PER_POINT,
+        "twip" | "twips" => 1.0 / 20.0,
+        _ => return None,
+    };
+    let value = number * factor;
+    value.is_finite().then_some(value)
+}
+
+/// A degree value in VML's `rotation` style, with an optional `deg` suffix.
+fn vml_degrees(value: &str) -> Option<f64> {
+    let text = value.trim().to_ascii_lowercase();
+    let text = text.strip_suffix("deg").unwrap_or(&text);
+    parsed(text.trim())
+}
+
+/// A pair of values separated by a comma or whitespace, each read by `read`.
+fn vml_pair(text: &str, read: impl Fn(&str) -> Option<f64>) -> Option<(f64, f64)> {
+    let mut values = text
+        .split(|character: char| character == ',' || character.is_whitespace())
+        .filter(|part| !part.trim().is_empty());
+    let first = values.next()?;
+    let second = values.next()?;
+    if values.next().is_some() {
+        return None;
+    }
+    Some((read(first)?, read(second)?))
+}
+
+/// A VML percentage or fraction as a share of one.
+fn vml_opacity(value: &str) -> Option<f64> {
+    let text = value.trim();
+    let (number, percent) = match text.strip_suffix('%') {
+        Some(number) => (parsed(number.trim())?, true),
+        None => (parsed(text)?, false),
+    };
+    let share = if percent || number > 1.0 {
+        number * 0.01
+    } else {
+        number
+    };
+    Some(share.clamp(0.0, 1.0))
+}
+/// Parse a document-stated VML value, naming the property when its spelling is malformed.
+fn vml_parsed<T>(
+    text: Option<&str>,
+    parse: impl Fn(&str) -> Option<T>,
+    issue: Issue,
+    issues: &mut Vec<Issue>,
+) -> Option<T> {
+    let text = text?;
+    if let Some(value) = parse(text) {
+        Some(value)
+    } else {
+        issues.push(issue);
+        None
+    }
+}
+
+/// A VML colour, hexadecimal or a preset name, with its own alpha when stated.
+fn vml_colour(value: &str) -> Option<Ink> {
+    let text = value.trim();
+    if text.is_empty() || text.eq_ignore_ascii_case("none") || text.eq_ignore_ascii_case("auto") {
+        return None;
+    }
+    if let Some(hex) = text.strip_prefix('#') {
+        let hex = hex.trim();
+        if !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return None;
+        }
+        let expanded = if hex.len() == 3 {
+            hex.chars()
+                .flat_map(|character| [character, character])
+                .collect()
+        } else {
+            hex.to_string()
+        };
+        return page::rgba(Some(&expanded)).map(|(colour, alpha)| Ink { colour, alpha });
+    }
+    super::colour::preset(text).map(Ink::opaque)
+}
+
+/// An ink with a VML opacity applied to its alpha.
+fn faded(mut ink: Ink, opacity: Option<f64>) -> Ink {
+    if let Some(opacity) = opacity {
+        ink.alpha *= opacity;
+    }
+    ink
+}
+
+/// An attribute a VML shape states, or the one its `v:shapetype` states when the shape does not.
+fn vml_attribute<'a>(
+    element: &'a Node,
+    shapetype: Option<&'a Node>,
+    name: &str,
+) -> Option<&'a str> {
+    element
+        .attribute(name)
+        .or_else(|| shapetype.and_then(|shapetype| shapetype.attribute(name)))
+}
+
+/// A child a VML shape states, or the one its `v:shapetype` states when the shape does not.
+fn vml_child<'a>(element: &'a Node, shapetype: Option<&'a Node>, name: &str) -> Option<&'a Node> {
+    element
+        .child(name)
+        .or_else(|| shapetype.and_then(|shapetype| shapetype.child(name)))
+}
+
+/// The fill a VML shape states, naming a form it cannot draw.
+fn vml_fill(element: &Node, shapetype: Option<&Node>, issues: &mut Vec<Issue>) -> Fill {
+    let own = element.child("v:fill");
+    let inherited = shapetype.and_then(|shapetype| shapetype.child("v:fill"));
+    let pick = |name: &str| {
+        own.and_then(|fill| fill.attribute(name))
+            .or_else(|| element.attribute(name))
+            .or_else(|| inherited.and_then(|fill| fill.attribute(name)))
+            .or_else(|| shapetype.and_then(|shapetype| shapetype.attribute(name)))
+    };
+    let own_colour = own
+        .and_then(|fill| fill.attribute("color"))
+        .or_else(|| element.attribute("fillcolor"));
+    let inherited_colour = inherited
+        .and_then(|fill| fill.attribute("color"))
+        .or_else(|| shapetype.and_then(|shapetype| shapetype.attribute("fillcolor")));
+    let is_none =
+        |value: Option<&str>| value.is_some_and(|v| v.trim().eq_ignore_ascii_case("none"));
+    let own_disable = element.attribute("filled").is_some_and(xml_false)
+        || own
+            .and_then(|fill| fill.attribute("on"))
+            .is_some_and(xml_false)
+        || is_none(own_colour);
+    let inherited_disable = shapetype
+        .and_then(|shapetype| shapetype.attribute("filled"))
+        .is_some_and(xml_false)
+        || inherited
+            .and_then(|fill| fill.attribute("on"))
+            .is_some_and(xml_false)
+        || is_none(inherited_colour);
+    let own_stated = own.is_some_and(|fill| fill.attributes().next().is_some())
+        || element.attribute("filled").is_some()
+        || element.attribute("fillcolor").is_some()
+        || element.attribute("fillopacity").is_some()
+        || element.attribute("opacity").is_some();
+    if own_disable || (inherited_disable && !own_stated) {
+        return Fill::None;
+    }
+    let colour = own_colour.or_else(|| inherited_colour.filter(|value| !is_none(Some(value))));
+    let fill_type = own
+        .and_then(|fill| fill.attribute("type"))
+        .or_else(|| inherited.and_then(|fill| fill.attribute("type")))
+        .unwrap_or("solid")
+        .trim()
+        .to_ascii_lowercase();
+    let opacity = vml_parsed(
+        own.and_then(|fill| {
+            fill.attribute("opacity")
+                .or_else(|| fill.attribute("fillopacity"))
+        })
+        .or_else(|| {
+            element
+                .attribute("fillopacity")
+                .or_else(|| element.attribute("opacity"))
+        })
+        .or_else(|| {
+            inherited.and_then(|fill| {
+                fill.attribute("opacity")
+                    .or_else(|| fill.attribute("fillopacity"))
+            })
+        })
+        .or_else(|| {
+            vml_attribute(element, shapetype, "fillopacity")
+                .or_else(|| vml_attribute(element, shapetype, "opacity"))
+        }),
+        vml_opacity,
+        Issue::Fill,
+        issues,
+    );
+    let picture = pick("src").or_else(|| pick("o:relid"));
+    if picture.is_some() || matches!(fill_type.as_str(), "pattern" | "tile" | "frame" | "image") {
+        issues.push(Issue::Fill);
+        return Fill::None;
+    }
+    if fill_type == "gradient" {
+        let first = colour.and_then(vml_colour);
+        let second = pick("color2").and_then(vml_colour);
+        let (Some(first), Some(second)) = (first, second) else {
+            issues.push(Issue::Fill);
+            return first.map_or(Fill::None, |ink| Fill::Solid(faded(ink, opacity)));
+        };
+        let angle = vml_parsed(pick("angle"), vml_degrees, Issue::Fill, issues).unwrap_or(0.0);
+        return Fill::Gradient(Gradient {
+            kind: GradientKind::Linear { angle_deg: angle },
+            stops: vec![(0.0, faded(first, opacity)), (1.0, faded(second, opacity))],
+        });
+    }
+    if fill_type != "solid" {
+        issues.push(Issue::Fill);
+        return Fill::None;
+    }
+    match colour.and_then(vml_colour) {
+        Some(ink) => Fill::Solid(faded(ink, opacity)),
+        None if colour.is_some() => {
+            issues.push(Issue::Fill);
+            Fill::None
+        }
+        None => Fill::Solid(faded(Ink::opaque([1.0, 1.0, 1.0]), opacity)),
+    }
+}
+
+/// A VML dash style as alternating on and off lengths in points.
+fn vml_dash(style: &str, width: f64, issues: &mut Vec<Issue>) -> Option<Vec<(f64, f64)>> {
+    let style = style.trim().to_ascii_lowercase();
+    let name = match style.as_str() {
+        "solid" => return None,
+        "dot" | "rounddot" | "squaredot" => "dot",
+        "dash" | "shortdash" => "dash",
+        "longdash" => "lgDash",
+        "dashdot" => "dashDot",
+        "longdashdot" => "lgDashDot",
+        "dashdotdot" | "longdashdotdot" => "lgDashDotDot",
+        _ => {
+            issues.push(Issue::Outline);
+            return None;
+        }
+    };
+    let pattern = super::shape::paint::dash_pattern(name)?;
+    super::shape::paint::preset_dash(pattern, width)
+}
+
+/// A VML arrow size name as the neutral size.
+fn vml_arrow_size(value: Option<&str>) -> Option<ArrowSize> {
+    match value
+        .map(|value| value.trim().to_ascii_lowercase())
+        .as_deref()
+    {
+        None | Some("med" | "medium") => Some(ArrowSize::Medium),
+        Some("narrow" | "sm" | "small") => Some(ArrowSize::Small),
+        Some("wide" | "lg" | "large") => Some(ArrowSize::Large),
+        Some(_) => None,
+    }
+}
+
+/// One VML arrowhead from its kind, width and length attributes.
+fn vml_arrow(
+    kind: Option<&str>,
+    width: Option<&str>,
+    length: Option<&str>,
+    issues: &mut Vec<Issue>,
+) -> Arrow {
+    let kind = match kind.map(|value| value.trim().to_ascii_lowercase()) {
+        None => ArrowType::None,
+        Some(value) if value.is_empty() || value == "none" => ArrowType::None,
+        Some(value) => match value.as_str() {
+            "block" | "triangle" => ArrowType::Triangle,
+            "classic" | "stealth" => ArrowType::Stealth,
+            "open" | "arrow" => ArrowType::Arrow,
+            "diamond" => ArrowType::Diamond,
+            "oval" => ArrowType::Oval,
+            _ => {
+                issues.push(Issue::Outline);
+                ArrowType::None
+            }
+        },
+    };
+    if kind == ArrowType::None {
+        return Arrow {
+            kind,
+            width: ArrowSize::Medium,
+            length: ArrowSize::Medium,
+        };
+    }
+    let width = vml_arrow_size(width);
+    let length = vml_arrow_size(length);
+    if width.is_none() || length.is_none() {
+        issues.push(Issue::Outline);
+    }
+    Arrow {
+        kind,
+        width: width.unwrap_or(ArrowSize::Medium),
+        length: length.unwrap_or(ArrowSize::Medium),
+    }
+}
+
+/// The outline a VML shape states, naming a form it cannot draw.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one VML outline resolves every property it inherits from its type"
+)]
+fn vml_stroke(element: &Node, shapetype: Option<&Node>, issues: &mut Vec<Issue>) -> Option<Stroke> {
+    let own = element.child("v:stroke");
+    let inherited = shapetype.and_then(|shapetype| shapetype.child("v:stroke"));
+    let child = |name: &str| {
+        own.and_then(|stroke| stroke.attribute(name))
+            .or_else(|| inherited.and_then(|stroke| stroke.attribute(name)))
+    };
+    let pick = |name: &str| {
+        own.and_then(|stroke| stroke.attribute(name))
+            .or_else(|| element.attribute(name))
+            .or_else(|| inherited.and_then(|stroke| stroke.attribute(name)))
+            .or_else(|| shapetype.and_then(|shapetype| shapetype.attribute(name)))
+    };
+    let own_colour = own
+        .and_then(|stroke| stroke.attribute("color"))
+        .or_else(|| element.attribute("strokecolor"));
+    let inherited_colour = inherited
+        .and_then(|stroke| stroke.attribute("color"))
+        .or_else(|| shapetype.and_then(|shapetype| shapetype.attribute("strokecolor")));
+    let is_none =
+        |value: Option<&str>| value.is_some_and(|v| v.trim().eq_ignore_ascii_case("none"));
+    let own_disable = element.attribute("stroked").is_some_and(xml_false)
+        || own
+            .and_then(|stroke| stroke.attribute("on"))
+            .is_some_and(xml_false)
+        || is_none(own_colour);
+    let inherited_disable = shapetype
+        .and_then(|shapetype| shapetype.attribute("stroked"))
+        .is_some_and(xml_false)
+        || inherited
+            .and_then(|stroke| stroke.attribute("on"))
+            .is_some_and(xml_false)
+        || is_none(inherited_colour);
+    let own_stated = own.is_some_and(|stroke| stroke.attributes().next().is_some())
+        || element.attribute("stroked").is_some()
+        || element.attribute("strokecolor").is_some()
+        || element.attribute("strokeweight").is_some()
+        || element.attribute("startarrow").is_some()
+        || element.attribute("endarrow").is_some()
+        || element.attribute("startarrowwidth").is_some()
+        || element.attribute("startarrowlength").is_some()
+        || element.attribute("endarrowwidth").is_some()
+        || element.attribute("endarrowlength").is_some();
+    if own_disable || (inherited_disable && !own_stated) {
+        return None;
+    }
+    let colour = own_colour.or_else(|| inherited_colour.filter(|value| !is_none(Some(value))));
+    let ink = match colour {
+        Some(text) => {
+            if let Some(ink) = vml_colour(text) {
+                ink
+            } else {
+                issues.push(Issue::Outline);
+                return None;
+            }
+        }
+        None => Ink::opaque([0.0, 0.0, 0.0]),
+    };
+    let opacity = vml_parsed(pick("opacity"), vml_opacity, Issue::Outline, issues);
+    let ink = faded(ink, opacity);
+    let width = vml_parsed(
+        own.and_then(|stroke| stroke.attribute("weight"))
+            .or_else(|| element.attribute("strokeweight"))
+            .or_else(|| inherited.and_then(|stroke| stroke.attribute("weight")))
+            .or_else(|| shapetype.and_then(|shapetype| shapetype.attribute("strokeweight"))),
+        vml_length,
+        Issue::Outline,
+        issues,
+    )
+    .unwrap_or(page::POINTS_PER_PIXEL)
+    .max(0.0);
+    let mut stroke = Stroke::solid(ink, width);
+    if let Some(cap) = child("endcap") {
+        let cap = cap.trim().to_ascii_lowercase();
+        stroke.cap = if matches!(cap.as_str(), "flat" | "butt") {
+            LineCap::Flat
+        } else if cap == "round" {
+            LineCap::Round
+        } else if cap == "square" {
+            LineCap::Square
+        } else {
+            issues.push(Issue::Outline);
+            LineCap::Flat
+        };
+    }
+    if let Some(join) = child("joinstyle") {
+        stroke.join = match join.trim().to_ascii_lowercase().as_str() {
+            "round" => LineJoin::Round,
+            "bevel" => LineJoin::Bevel,
+            "miter" => LineJoin::Miter,
+            _ => {
+                issues.push(Issue::Outline);
+                LineJoin::Miter
+            }
+        };
+    }
+    if let Some(limit) = child("miterlimit") {
+        match parsed(limit) {
+            Some(limit) => stroke.miter = limit.max(1.0),
+            None => issues.push(Issue::Outline),
+        }
+    }
+    if let Some(style) = child("dashstyle") {
+        stroke.dash = vml_dash(style, width, issues);
+    }
+    let kind = |name: &str| {
+        own.and_then(|stroke| stroke.attribute(name))
+            .or_else(|| element.attribute(name))
+            .or_else(|| inherited.and_then(|stroke| stroke.attribute(name)))
+            .or_else(|| shapetype.and_then(|shapetype| shapetype.attribute(name)))
+    };
+    stroke.head = vml_arrow(
+        kind("startarrow"),
+        kind("startarrowwidth"),
+        kind("startarrowlength"),
+        issues,
+    );
+    stroke.tail = vml_arrow(
+        kind("endarrow"),
+        kind("endarrowwidth"),
+        kind("endarrowlength"),
+        issues,
+    );
+    Some(stroke)
+}
+
+/// The effects a VML shape states, naming a form it cannot draw.
+fn vml_effects(element: &Node, shapetype: Option<&Node>, issues: &mut Vec<Issue>) -> Vec<Effect> {
+    let mut effects = Vec::new();
+    if vml_child(element, shapetype, "v:extrusion").is_some()
+        || vml_child(element, shapetype, "v:skew").is_some()
+        || vml_child(element, shapetype, "v:3d").is_some()
+    {
+        issues.push(Issue::Property);
+    }
+    if vml_child(element, shapetype, "v:glow").is_some()
+        || vml_child(element, shapetype, "v:softedge").is_some()
+    {
+        issues.push(Issue::Effect);
+    }
+    let Some(shadow) = vml_child(element, shapetype, "v:shadow") else {
+        return effects;
+    };
+    if shadow.attribute("on").is_some_and(xml_false) {
+        return effects;
+    }
+    let explicit = shadow
+        .attribute("offset")
+        .or_else(|| shadow.attribute("offset2"));
+    let (dx, dy) = if explicit.is_some() {
+        let Some(offset) = vml_parsed(
+            explicit,
+            |text| vml_pair(text, vml_length),
+            Issue::Effect,
+            issues,
+        ) else {
+            return effects;
+        };
+        offset
+    } else {
+        let across = vml_parsed(
+            shadow.attribute("offsetx"),
+            vml_length,
+            Issue::Effect,
+            issues,
+        );
+        let down = vml_parsed(
+            shadow.attribute("offsety"),
+            vml_length,
+            Issue::Effect,
+            issues,
+        );
+        (across.unwrap_or(2.0), down.unwrap_or(2.0))
+    };
+    let ink = match shadow.attribute("color") {
+        Some(text) => {
+            if let Some(ink) = vml_colour(text) {
+                ink
+            } else {
+                issues.push(Issue::Effect);
+                Ink::opaque([0.0, 0.0, 0.0])
+            }
+        }
+        None => Ink::opaque([0.0, 0.0, 0.0]),
+    };
+    let opacity = vml_parsed(
+        shadow.attribute("opacity"),
+        vml_opacity,
+        Issue::Effect,
+        issues,
+    );
+    let ink = faded(ink, opacity);
+    effects.push(Effect::Shadow {
+        ink,
+        offset_x_pt: dx,
+        offset_y_pt: dy,
+    });
+    effects
+}
+
+/// Read one VML shape's geometry, fill, outline, effects and transform.
+fn vml_shape_paint(
+    element: &Node,
+    shapetype: Option<&Node>,
+    frame: page::Frame,
+    style: &VmlStyle,
+    issues: &mut Vec<Issue>,
+) -> ShapePaint {
+    let start = issues.len();
+    let geometry = if let Ok(geometry) = geometry::vml(element, shapetype, frame) {
+        geometry
+    } else {
+        issues.push(Issue::Geometry);
+        geometry::rectangle_geometry(frame)
+    };
+    let fill = vml_fill(element, shapetype, issues);
+    let stroke = vml_stroke(element, shapetype, issues);
+    let effects = vml_effects(element, shapetype, issues);
+    let unique = unique_issues(issues.drain(start..));
+    issues.extend(unique);
+    let centre = (frame.x + frame.width / 2.0, frame.y + frame.height / 2.0);
+    let transform = Transform {
+        rotation_deg: vml_orientation(style).rotation_deg,
+        flip_h: style.flip_h,
+        flip_v: style.flip_v,
+        centre_x: centre.0,
+        centre_y: centre.1,
+    };
+    ShapePaint {
+        geometry,
+        fill,
+        stroke,
+        effects,
+        transform,
+    }
+}
+
+/// The `v:shapetype` a VML shape's `type` attribute references within its containing element.
+fn vml_shapetype<'a>(scope: &'a Node, shape: &Node) -> Option<&'a Node> {
+    fn find<'a>(node: &'a Node, id: &str) -> Option<&'a Node> {
+        for child in &node.children {
+            if child.name == "v:shapetype" && child.attribute("id") == Some(id) {
+                return Some(child);
+            }
+            if let Some(found) = find(child, id) {
+                return Some(found);
+            }
+        }
+        None
+    }
+    let id = shape.attribute("type")?.trim().strip_prefix('#')?;
+    find(scope, id)
+}
+
+/// The first VML vector shape or group a `w:pict`/`w:object`/`w:drawing` holds.
+fn vml_shape_element(node: &Node) -> Option<&Node> {
+    for child in &node.children {
+        if child.name == "v:group" || VML_VECTORS.contains(&child.name.as_str()) {
+            return Some(child);
+        }
+        if child.name == "v:shape" && vml_vector_shape(child) {
+            return Some(child);
+        }
+    }
+    None
+}
+
+/// Whether a VML element is a vector shape rather than the older picture or text box form.
+fn vml_vector_shape(element: &Node) -> bool {
+    if element.name != "v:shape" {
+        return true;
+    }
+    let marked = element.attribute("path").is_some()
+        || element.attribute("coordsize").is_some()
+        || element.attribute("filled").is_some()
+        || element.attribute("stroked").is_some()
+        || element.attribute("fillcolor").is_some()
+        || element.attribute("strokecolor").is_some()
+        || element.attribute("strokeweight").is_some()
+        || [
+            "v:fill",
+            "v:stroke",
+            "v:shadow",
+            "v:extrusion",
+            "v:skew",
+            "v:glow",
+            "v:softedge",
+        ]
+        .iter()
+        .any(|name| element.child(name).is_some());
+    marked
+        || (element.child("v:imagedata").is_none()
+            && element.child("v:textbox").is_none()
+            && element.find("o:OLEObject").is_none())
+}
+
+/// The orientation a VML style states.
+fn vml_orientation(style: &VmlStyle) -> Orientation {
+    Orientation {
+        rotation_deg: match style.rotation {
+            VmlRotation::Degrees(degrees) => degrees,
+            VmlRotation::Unstated | VmlRotation::Malformed => 0.0,
+        },
+        flip_h: style.flip_h,
+        flip_v: style.flip_v,
+    }
+}
+
+/// A VML group's mapping from its child coordinate space onto the outer shape's points.
+fn vml_group_placement(
+    group: &Node,
+    frame: page::Frame,
+    orientation: Orientation,
+) -> Option<GroupPlacement> {
+    let origin = match group.attribute("coordorigin") {
+        None => (0.0, 0.0),
+        Some(text) => vml_pair(text, |value| parsed(value.trim()))?,
+    };
+    let size = match group.attribute("coordsize") {
+        None => None,
+        Some(text) => Some(vml_pair(text, |value| parsed(value.trim()))?),
+    };
+    let (across, down) = match size {
+        Some((width, height)) if width > 0.0 && height > 0.0 => (
+            super::shape::ratio(frame.width, width),
+            super::shape::ratio(frame.height, height),
+        ),
+        _ => (1.0, 1.0),
+    };
+    GroupPlacement::scale_translate(
+        across,
+        down,
+        frame.x - origin.0 * across,
+        frame.y - origin.1 * down,
+    )
+    .oriented(
+        orientation,
+        (frame.x + frame.width / 2.0, frame.y + frame.height / 2.0),
+    )
+}
+
+/// A VML child's own frame in its parent's coordinates, in points.
+fn vml_local_frame(style: &VmlStyle) -> page::Frame {
+    page::Frame {
+        x: super::shape::held(style.left.unwrap_or(0.0)),
+        y: super::shape::held(style.top.unwrap_or(0.0)),
+        width: super::shape::held(style.size.map_or(0.0, |size| size.0)),
+        height: super::shape::held(style.size.map_or(0.0, |size| size.1)),
+    }
+}
+
+/// Read a VML shape or group into the parts it draws.
+fn vml_shape_piece(
+    scope: &Node,
+    element: &Node,
+    styles: &Styles,
+    context: &Context<'_>,
+) -> ShapePiece {
+    let mut issues = Vec::new();
+    let style = element
+        .attribute("style")
+        .map_or_else(VmlStyle::default, |style| vml_style(style, &mut issues));
+    let (width, height) = style.size.map_or((0.0, 0.0), |(width, height)| {
+        (super::shape::held(width), super::shape::held(height))
+    });
+    let mut parts = Vec::new();
+    let frame = page::Frame {
+        x: 0.0,
+        y: 0.0,
+        width,
+        height,
+    };
+    let shapetype = vml_shapetype(scope, element);
+    if element.name == "v:group" {
+        let placement = vml_group_placement(element, frame, vml_orientation(&style))
+            .unwrap_or_else(|| {
+                issues.push(Issue::Property);
+                GroupPlacement::identity()
+            });
+        collect_vml_group(
+            scope,
+            element,
+            shapetype,
+            placement,
+            0,
+            styles,
+            context,
+            &mut parts,
+            &mut issues,
+        );
+    } else {
+        let paint = vml_shape_paint(element, shapetype, frame, &style, &mut issues);
+        let text = shape_text_blocks(element, styles, context);
+        parts.push(ShapePart { frame, paint, text });
+    }
+    ShapePiece {
+        width,
+        height,
+        parts,
+        anchor: style.anchor,
+        behind: style.behind,
+        order: style.order,
+        issues,
+    }
+}
+
+/// Expand a VML group's children into parts under `placement`.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one group: its scope, inherited shapetype, placement, style, document context, parts and losses"
+)]
+fn collect_vml_group(
+    scope: &Node,
+    group: &Node,
+    shapetype: Option<&Node>,
+    placement: GroupPlacement,
+    depth: usize,
+    styles: &Styles,
+    context: &Context<'_>,
+    parts: &mut Vec<ShapePart>,
+    issues: &mut Vec<Issue>,
+) {
+    if depth >= vocabulary().render.shape_group_depth_max {
+        issues.push(Issue::Shape);
+        return;
+    }
+    for child in &group.children {
+        if child.name == "v:group" {
+            let style = child
+                .attribute("style")
+                .map_or_else(VmlStyle::default, |style| vml_style(style, issues));
+            let inner =
+                vml_group_placement(child, vml_local_frame(&style), vml_orientation(&style));
+            let combined = if let Some(combined) = inner.and_then(|inner| placement.then(inner)) {
+                combined
+            } else {
+                issues.push(Issue::Property);
+                placement
+            };
+            let inherited = vml_shapetype(scope, child).or(shapetype);
+            collect_vml_group(
+                scope,
+                child,
+                inherited,
+                combined,
+                depth + 1,
+                styles,
+                context,
+                parts,
+                issues,
+            );
+        } else if child.name == "v:shape" && vml_vector_shape(child)
+            || VML_VECTORS.contains(&child.name.as_str())
+        {
+            let style = child
+                .attribute("style")
+                .map_or_else(VmlStyle::default, |style| vml_style(style, issues));
+            let frame = placement.frame(vml_local_frame(&style));
+            let inherited = vml_shapetype(scope, child).or(shapetype);
+            let mut paint = vml_shape_paint(child, inherited, frame, &style, issues);
+            apply_placement(&mut paint, placement);
+            let mut text = shape_text_blocks(child, styles, context);
+            if let Some(blocks) = &mut text {
+                scale_blocks(blocks, placement.vertical_scale());
+            }
+            parts.push(ShapePart { frame, paint, text });
+        } else if matches!(
+            child.name.as_str(),
+            "v:shapetype" | "v:fill" | "v:stroke" | "v:textbox" | "w:txbxContent"
+        ) {
+        } else if child.name.starts_with("v:") {
+            issues.push(Issue::Shape);
+        }
+    }
+}
+
+/// The size a `v:shape`'s style states, in points: `width:72pt;height:36pt`, and where an
+/// absolutely positioned one stands from the page's own edges, its rotation and flip, and its
+/// `z-index`.
+fn vml_style(style: &str, issues: &mut Vec<Issue>) -> VmlStyle {
+    let mut parsed_style = VmlStyle::default();
+    let mut positioned = false;
+    let mut width = None;
+    let mut height = None;
+    let mut order = None;
+    let mut malformed = false;
+    for declaration in style.split(';') {
+        let Some((key, value)) = declaration.split_once(':') else {
+            continue;
+        };
+        let key = key.trim().to_ascii_lowercase();
+        let value = value.trim();
+        match key.as_str() {
+            "width" => {
+                width = vml_length(value);
+                malformed |= width.is_none();
+            }
+            "height" => {
+                height = vml_length(value);
+                malformed |= height.is_none();
+            }
+            "margin-left" | "left" => parsed_style.left = vml_length(value),
+            "margin-top" | "top" => parsed_style.top = vml_length(value),
+            "position" => positioned = value.eq_ignore_ascii_case("absolute"),
+            "mso-position-horizontal" | "mso-position-vertical" => {
+                positioned |= value.eq_ignore_ascii_case("absolute");
+            }
+            "rotation" => {
+                parsed_style.rotation = match vml_degrees(value) {
+                    Some(degrees) => VmlRotation::Degrees(degrees),
+                    None => VmlRotation::Malformed,
+                };
+            }
+            "flip" => {
+                let value = value.to_ascii_lowercase();
+                parsed_style.flip_h = value.contains('x');
+                parsed_style.flip_v = value.contains('y');
+            }
+            "z-index" => {
+                if let Ok(parsed) = value.parse::<i64>() {
+                    order = Some(parsed);
+                } else {
+                    malformed = true;
+                }
+            }
+            _ => {}
+        }
+    }
+    if malformed || matches!(parsed_style.rotation, VmlRotation::Malformed) {
+        issues.push(Issue::Property);
+    }
+    parsed_style.size = width.zip(height);
+    if let Some(order) = order {
+        parsed_style.behind = order < 0;
+        parsed_style.order = order;
+    }
+    if positioned {
+        let axis = |offset_pt: Option<f64>| {
+            offset_pt.map(|offset_pt| Placement {
+                relative: "page".to_string(),
+                offset_pt: Some(offset_pt),
+                align: None,
+            })
+        };
+        let horizontal = axis(parsed_style.left);
+        let vertical = axis(parsed_style.top);
+        if horizontal.is_some() || vertical.is_some() {
+            parsed_style.anchor = Some(Anchor {
+                horizontal,
+                vertical,
+            });
+        }
+    }
+    parsed_style
 }
 
 /// The field the renderer works a number out for, from the instruction its `w:instrText` elements
@@ -2296,6 +3692,7 @@ enum Atom<'a> {
     Tab(&'a Look),
     Picture(&'a Drawing),
     Box(&'a TextBox),
+    Shape(&'a ShapePiece),
     Unshown(UnshownKind),
     LineBreak,
     PageBreak,
@@ -2338,6 +3735,7 @@ fn atoms_of(items: &[Piece]) -> Vec<Atom<'_>> {
             Piece::PageBreak => atoms.push(Atom::PageBreak),
             Piece::Picture(drawing) => atoms.push(Atom::Picture(drawing)),
             Piece::Box(text_box) => atoms.push(Atom::Box(text_box)),
+            Piece::Shape(shape) => atoms.push(Atom::Shape(shape)),
             Piece::Unshown(kind) => atoms.push(Atom::Unshown(*kind)),
             Piece::Footnote(id, look) => atoms.push(Atom::Footnote(*id, look)),
             Piece::Mark(id, look) => atoms.push(Atom::Mark(*id, look)),
@@ -2377,6 +3775,8 @@ struct Line<'a> {
     counts: Vec<(f64, Look, bool)>,
     /// The pictures on it.
     pictures: Vec<(f64, &'a Drawing)>,
+    /// The shapes on it.
+    shapes: Vec<(f64, &'a ShapePiece)>,
     /// The tallest picture on it, in points.
     tallest: f64,
     /// The equations standing on it, each at its own left edge.
@@ -2418,6 +3818,7 @@ impl<'a> Line<'a> {
             segments: Vec::new(),
             counts: Vec::new(),
             pictures: Vec::new(),
+            shapes: Vec::new(),
             tallest: 0.0,
             maths: Vec::new(),
             math_ascent: 0.0,
@@ -2451,7 +3852,10 @@ impl<'a> Line<'a> {
 
     /// Whether nothing stands on the line yet.
     fn empty(&self) -> bool {
-        self.segments.is_empty() && self.pictures.is_empty() && self.maths.is_empty()
+        self.segments.is_empty()
+            && self.pictures.is_empty()
+            && self.shapes.is_empty()
+            && self.maths.is_empty()
     }
 
     /// Place one run of text at `x`.
@@ -2497,6 +3901,13 @@ impl<'a> Line<'a> {
         self.tallest = self.tallest.max(drawing.height);
         self.end = self.end.max(x + drawing.width);
         self.pictures.push((x, drawing));
+    }
+
+    /// Place one inline shape at `x`.
+    fn shape(&mut self, x: f64, shape: &'a ShapePiece) {
+        self.tallest = self.tallest.max(shape.height);
+        self.end = self.end.max(x + shape.width);
+        self.shapes.push((x, shape));
     }
 
     /// Note a run's size and face, so the line is as tall as the tallest of the faces its runs are
@@ -2568,6 +3979,12 @@ struct Layout<'a> {
     faces: &'a Faces,
     /// Whether the document breaks between Chinese and Japanese characters.
     ideographs: bool,
+    /// Anchored shapes behind the current page's flow content, by order and encounter.
+    behind: Vec<(i64, usize, Vec<Item>)>,
+    /// Anchored shapes in front of the current page's flow content, by order and encounter.
+    front: Vec<(i64, usize, Vec<Item>)>,
+    /// How many anchored shapes the current page has met, so ties keep encounter order.
+    shapes_seen: usize,
 }
 
 impl<'a> Layout<'a> {
@@ -2600,6 +4017,9 @@ impl<'a> Layout<'a> {
             total: 0,
             faces,
             ideographs,
+            behind: Vec::new(),
+            front: Vec::new(),
+            shapes_seen: 0,
         }
     }
 
@@ -2641,6 +4061,9 @@ impl<'a> Layout<'a> {
             total: 0,
             faces,
             ideographs,
+            behind: Vec::new(),
+            front: Vec::new(),
+            shapes_seen: 0,
         }
     }
 
@@ -2674,6 +4097,7 @@ impl<'a> Layout<'a> {
         if !self.paginates || !self.open {
             return;
         }
+        self.flush_anchored();
         let page = std::mem::replace(
             &mut self.page,
             Page::new(self.section.page.width, self.section.page.height),
@@ -2681,6 +4105,120 @@ impl<'a> Layout<'a> {
         self.carried.push(std::mem::take(&mut self.footnotes));
         self.pages.push(page);
         self.open = false;
+    }
+
+    /// Fold the current page's anchored shapes into its items: those behind the text first, the
+    /// flow's own items, then those in front, each ordered by its height or z-index and encounter.
+    fn flush_anchored(&mut self) {
+        if self.behind.is_empty() && self.front.is_empty() {
+            return;
+        }
+        let sorted = |mut entries: Vec<(i64, usize, Vec<Item>)>| {
+            entries.sort_by_key(|(order, sequence, _)| (*order, *sequence));
+            entries
+                .into_iter()
+                .flat_map(|(_, _, items)| items)
+                .collect::<Vec<_>>()
+        };
+        let mut items = sorted(std::mem::take(&mut self.behind));
+        items.append(&mut self.page.items);
+        items.extend(sorted(std::mem::take(&mut self.front)));
+        let max = vocabulary().render.items_max_per_page;
+        if items.len() > max {
+            self.page.dropped = self.page.dropped.saturating_add(items.len() - max);
+            items.truncate(max);
+        }
+        self.page.items = items;
+    }
+
+    /// The items a shape draws at `(x, y)`: each part's shape before its text, with the shape's
+    /// issues counted on the page.
+    fn shape_items(&mut self, piece: &ShapePiece, x: f64, y: f64) -> Vec<Item> {
+        super::shape::note_issues(&mut self.page, piece.issues.iter().copied());
+        let mut items = Vec::new();
+        for part in &piece.parts {
+            let frame = page::Frame {
+                x: x + part.frame.x,
+                y: y + part.frame.y,
+                width: part.frame.width,
+                height: part.frame.height,
+            };
+            let (item, text_rect, transform) = paint::to_item_at(&part.paint, frame, x, y);
+            if let Item::Shape(shape) = item
+                && !shape.paths.is_empty()
+            {
+                items.push(Item::Shape(shape));
+            }
+            if let Some(blocks) = &part.text {
+                let rect = text_rect.unwrap_or(frame);
+                items.extend(self.shape_text(blocks, rect, transform));
+            }
+        }
+        items
+    }
+
+    /// Lay a shape's own blocks in `rect`, applying the shape's transform to every run it draws.
+    fn shape_text(
+        &mut self,
+        blocks: &[Block],
+        rect: page::Frame,
+        transform: Option<Transform>,
+    ) -> Vec<Item> {
+        let mut section = self.section;
+        section.page.left = rect.x;
+        section.page.right = (section.page.width - rect.x - rect.width.max(0.0)).max(0.0);
+        let mut flow = Self::lay_boxed(
+            self.styles,
+            self.package,
+            section,
+            blocks,
+            rect.y,
+            self.number,
+            self.total,
+            self.faces,
+            self.ideographs,
+            &self.page,
+        );
+        flow.flush_anchored();
+        self.footnotes.append(&mut flow.footnotes);
+        let mut items = Vec::new();
+        for mut item in std::mem::take(&mut flow.page.items) {
+            if let Item::Text(text) = &mut item
+                && transform.is_some()
+            {
+                text.transform = transform;
+            }
+            items.push(item);
+        }
+        self.page.absorb(self.faces, flow.page);
+        items
+    }
+
+    /// Draw an anchored shape behind or in front of the page's flow according to its stated order;
+    /// `false` when its anchor names something this flow cannot measure from.
+    fn anchored_shape(&mut self, piece: &ShapePiece, line: &Line<'_>, paragraph_top: f64) -> bool {
+        let Some(anchor) = &piece.anchor else {
+            return false;
+        };
+        let Some((x, y)) = self.anchored(anchor, line, paragraph_top, piece.width, piece.height)
+        else {
+            self.page.note(
+                vocabulary()
+                    .marks
+                    .get("render_anchor_unresolved")
+                    .to_string(),
+            );
+            return false;
+        };
+        let items = self.shape_items(piece, x, y);
+        let sequence = self.shapes_seen;
+        self.shapes_seen += 1;
+        if piece.behind {
+            self.behind.push((piece.order, sequence, items));
+        } else {
+            self.front.push((piece.order, sequence, items));
+        }
+        true
     }
 
     /// Draw a text box: its blocks laid out in a box of its own, at the anchor it states or on its
@@ -2797,7 +4335,7 @@ impl<'a> Layout<'a> {
             },
             height,
         )?;
-        Some((x, y))
+        Some((super::shape::held(x), super::shape::held(y)))
     }
 
     /// Draw equations where the anchored drawing that holds them states: the box the anchor resolves
@@ -2950,6 +4488,8 @@ impl<'a> Layout<'a> {
                                         width_pt: drawing.width,
                                         height_pt: drawing.height,
                                         rotation_deg: drawing.rotation_deg,
+                                        flip_h: false,
+                                        flip_v: false,
                                         picture,
                                     }));
                                 }
@@ -3040,6 +4580,21 @@ impl<'a> Layout<'a> {
                     closed = false;
                     pending = None;
                     self.text_box(text_box, &line, paragraph_top);
+                }
+                Atom::Shape(shape) => {
+                    closed = false;
+                    if self.anchored_shape(shape, &line, paragraph_top) {
+                        continue;
+                    }
+                    let space = pending.take().unwrap_or(0.0);
+                    if !line.empty() && x + space + shape.width > right + page::FIT {
+                        self.flush(&mut line, format, &paragraph.mark, left, right);
+                        x = left;
+                    } else {
+                        x += space;
+                    }
+                    line.shape(x, shape);
+                    x += shape.width;
                 }
                 Atom::Mark(id, look) => {
                     closed = false;
@@ -3182,6 +4737,7 @@ impl<'a> Layout<'a> {
             Atom::Word(text, look) => look.measure(page, self.faces, text, direction),
             Atom::Space(look) => look.measure(page, self.faces, " ", direction),
             Atom::Picture(drawing) => drawing.width,
+            Atom::Shape(shape) => shape.width,
             Atom::Math(math, _) => math.width,
             Atom::Footnote(id, look) | Atom::Mark(id, look) => {
                 look.measure(page, self.faces, &id.to_string(), direction)
@@ -3406,6 +4962,7 @@ impl<'a> Layout<'a> {
                     drawn: None,
                     ascent_pt: 0.0,
                     descent_pt: 0.0,
+                    transform: None,
                 },
             );
             self.counted.push((self.number, self.page.items.len() - 1));
@@ -3468,6 +5025,7 @@ impl<'a> Layout<'a> {
                 drawn: None,
                 ascent_pt: 0.0,
                 descent_pt: 0.0,
+                transform: None,
             };
             self.page.shape_text(self.faces, &mut item);
             runs.push((item, look.rise_pt));
@@ -3549,10 +5107,18 @@ impl<'a> Layout<'a> {
                         width_pt: drawing.width,
                         height_pt: drawing.height,
                         rotation_deg: drawing.rotation_deg,
+                        flip_h: false,
+                        flip_v: false,
                         picture,
                     }));
                 }
                 None => self.page.add_unshown(UnshownKind::Picture, 1),
+            }
+        }
+        for (x, shape) in std::mem::take(&mut line.shapes) {
+            let items = self.shape_items(shape, x + alignment, line.top);
+            for item in items {
+                self.page.push(item);
             }
         }
         // A box drawn while the line was being built may already have moved the flow past itself.
@@ -3633,6 +5199,7 @@ impl<'a> Layout<'a> {
                 // beside it by a space however narrow the gap between them, as a spreadsheet's
                 // adjacent cells are separated.
                 let mut first = true;
+                inside.flush_anchored();
                 for item in std::mem::take(&mut inside.page.items) {
                     let mut item = moved(item, shift);
                     if first && let Item::Text(text) = &mut item {
@@ -3752,6 +5319,7 @@ impl<'a> Layout<'a> {
 
     /// Move a box's own items onto `page`, shifted by `shift`, and fold its report into the page's.
     fn carry(page: &mut Page, faces: &Faces, mut flow: Layout<'_>, shift: f64) {
+        flow.flush_anchored();
         for item in std::mem::take(&mut flow.page.items) {
             page.push(moved(item, shift));
         }
@@ -3806,6 +5374,7 @@ impl<'a> Layout<'a> {
                     styles, package, section, blocks, top, number, total, faces, ideographs, page,
                 );
                 top = flow.y;
+                flow.flush_anchored();
                 items.extend(std::mem::take(&mut flow.page.items));
                 page.absorb(faces, flow.page);
             }
@@ -3829,7 +5398,7 @@ impl<'a> Layout<'a> {
 const NOTE_GAP: f64 = 5.0;
 
 /// The thickness of a page's footnote separator rule, in points.
-const NOTE_RULE: f64 = 1.0 / 2.0;
+const NOTE_RULE: f64 = 0.5;
 
 /// The faces one line stands on, as each face drawn on it joins: the tallest ascent, the deepest
 /// descent and the gap the face that set the ascent states between lines. Each component records
@@ -3978,10 +5547,16 @@ fn moved(mut item: Item, shift: f64) -> Item {
 /// Move one placed thing down the page by `drop`.
 fn shifted(item: &mut Item, drop: f64) {
     match item {
-        Item::Text(text) => text.baseline_pt += drop,
+        Item::Text(text) => {
+            text.baseline_pt += drop;
+            if let Some(transform) = &mut text.transform {
+                transform.centre_y += drop;
+            }
+        }
         Item::Rule(rule) => rule.y_pt += drop,
         Item::Path(path) => path.y_pt += drop,
         Item::Image(image) => image.y_pt += drop,
+        Item::Shape(shape) => shape.move_by(0.0, drop),
     }
 }
 
@@ -4063,6 +5638,10 @@ mod tests {
         (
             "wps",
             "http://schemas.microsoft.com/office/word/2010/wordprocessingShape",
+        ),
+        (
+            "wpg",
+            "http://schemas.microsoft.com/office/word/2010/wordprocessingGroup",
         ),
         ("v", "urn:schemas-microsoft-com:vml"),
         ("o", "urn:schemas-microsoft-com:office:office"),
@@ -4500,6 +6079,17 @@ mod tests {
                 _ => None,
             })
             .expect("the page holds a run")
+    }
+
+    /// The shapes drawn in `items`, in order.
+    fn shapes_of(items: &[Item]) -> Vec<&page::Shape> {
+        items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Shape(shape) => Some(shape),
+                _ => None,
+            })
+            .collect()
     }
 
     #[test]
@@ -5163,6 +6753,46 @@ mod tests {
         )
     }
 
+    /// A DrawingML WordprocessingShape drawing anchored at `x`/`y` EMU from the page, with `attrs`
+    /// on `wp:anchor`.
+    fn anchored_wps(attrs: &str, cx: &str, cy: &str, x: &str, y: &str, shape: &str) -> String {
+        let open = if attrs.is_empty() {
+            "<wp:anchor>".to_string()
+        } else {
+            format!("<wp:anchor {attrs}>")
+        };
+        format!(
+            concat!(
+                r#"<w:drawing>{open}<wp:simplePos x="0" y="0"/>"#,
+                r#"<wp:positionH relativeFrom="page"><wp:posOffset>{x}</wp:posOffset></wp:positionH>"#,
+                r#"<wp:positionV relativeFrom="page"><wp:posOffset>{y}</wp:posOffset></wp:positionV>"#,
+                r#"<wp:extent cx="{cx}" cy="{cy}"/><a:graphic>"#,
+                r#"<a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">"#,
+                r#"{shape}</a:graphicData></a:graphic></wp:anchor></w:drawing>"#,
+            ),
+            open = open,
+            x = x,
+            y = y,
+            cx = cx,
+            cy = cy,
+            shape = shape,
+        )
+    }
+
+    /// An inline DrawingML WordprocessingShape drawing of the stated EMUs.
+    fn inline_wps(cx: &str, cy: &str, shape: &str) -> String {
+        format!(
+            concat!(
+                r#"<w:drawing><wp:inline><wp:extent cx="{cx}" cy="{cy}"/><a:graphic>"#,
+                r#"<a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">"#,
+                r#"{shape}</a:graphicData></a:graphic></wp:inline></w:drawing>"#,
+            ),
+            cx = cx,
+            cy = cy,
+            shape = shape,
+        )
+    }
+
     #[test]
     fn an_anchored_picture_is_drawn_at_its_anchor() {
         let picture = crate::test_support::build::png();
@@ -5331,10 +6961,9 @@ mod tests {
     }
 
     #[test]
-    fn a_vml_shape_holding_no_picture_is_a_page_shape_loss() {
-        // A VML shape that names no picture of its own draws nothing this arm can name: it is a
-        // shape, as the workbook and PowerPoint arms name a frame holding nothing — not a picture
-        // whose part is missing.
+    fn a_vml_shape_whose_geometry_is_missing_is_drawn_as_its_frame() {
+        // A VML shape stating no path cannot have its geometry constructed: its frame is drawn and
+        // the page names the geometry loss rather than an unsupported shape.
         let laid = laid_out(
             &alone(concat!(
                 r#"<w:p><w:r><w:pict><v:shape style="width:10pt;height:10pt">"#,
@@ -5343,8 +6972,1033 @@ mod tests {
             Faces::carried(),
         )
         .expect("it renders");
-        assert_eq!(laid.pages[0].unshown.count(UnshownKind::Shape), 1);
+        assert_eq!(laid.pages[0].unshown.count(UnshownKind::ShapeGeometry), 1);
+        assert_eq!(laid.pages[0].unshown.count(UnshownKind::Shape), 0);
         assert_eq!(laid.pages[0].unshown.count(UnshownKind::Picture), 0);
+    }
+
+    #[test]
+    fn an_anchored_ellipse_shape_draws_its_curve_and_lays_its_text_in_the_preset_rect() {
+        let shape = concat!(
+            r"<wps:wsp><wps:spPr>",
+            r#"<a:prstGeom prst="ellipse"><a:avLst/></a:prstGeom>"#,
+            r#"<a:solidFill><a:srgbClr val="FF0000"/></a:solidFill>"#,
+            r#"<a:ln w="25400"><a:solidFill><a:srgbClr val="0000FF"/></a:solidFill></a:ln>"#,
+            r"</wps:spPr><wps:txbx><w:txbxContent>",
+            r"<w:p><w:r><w:t>Inside</w:t></w:r></w:p>",
+            r"</w:txbxContent></wps:txbx></wps:wsp>",
+        );
+        let drawing = anchored_wps("", "914400", "457200", "914400", "914400", shape);
+        let blocks = format!(r"<w:p><w:r>{drawing}</w:r></w:p>");
+        let laid = laid_out(&alone(&blocks), Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        let shapes = shapes_of(&page.items);
+        assert_eq!(shapes.len(), 1, "{shapes:?}");
+        let drawn = shapes[0];
+        assert_eq!(drawn.paths.len(), 1);
+        assert!(
+            drawn.paths[0]
+                .segments
+                .iter()
+                .any(|segment| matches!(segment, page::PathSegment::Curve(..))),
+            "an ellipse is drawn with curves: {:?}",
+            drawn.paths[0].segments
+        );
+        assert!(matches!(drawn.paths[0].fill, Fill::Solid(_)));
+        assert!(drawn.paths[0].stroke.is_some());
+        let lines = lines_of(&page.items);
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].text, "Inside");
+        let expected_x = 72.0 + 36.0 - 36.0 * std::f64::consts::FRAC_1_SQRT_2;
+        assert!(
+            (lines[0].x_pt - expected_x).abs() < 0.01,
+            "the text stands in the ellipse's preset rectangle: {} is not {expected_x}",
+            lines[0].x_pt
+        );
+        assert!(
+            lines[0].y_pt > 72.0 + 5.0 && lines[0].y_pt < 100.0,
+            "the text stands below the rectangle's top: {}",
+            lines[0].y_pt
+        );
+    }
+
+    #[test]
+    fn a_rotated_and_flipped_shape_transforms_its_geometry_and_text() {
+        let shape = concat!(
+            r#"<wps:wsp><wps:spPr><a:xfrm rot="-5400000" flipH="1"/>"#,
+            r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>"#,
+            r#"<a:solidFill><a:srgbClr val="00FF00"/></a:solidFill>"#,
+            r"</wps:spPr><wps:txbx><w:txbxContent>",
+            r"<w:p><w:r><w:t>Turned</w:t></w:r></w:p>",
+            r"</w:txbxContent></wps:txbx></wps:wsp>",
+        );
+        let drawing = anchored_wps("", "914400", "457200", "914400", "914400", shape);
+        let blocks = format!(r"<w:p><w:r>{drawing}</w:r></w:p>");
+        let laid = laid_out(&alone(&blocks), Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        let shapes = shapes_of(&page.items);
+        assert_eq!(shapes.len(), 1);
+        let first = match shapes[0].paths[0].segments[0] {
+            page::PathSegment::Move(x, y) => (x, y),
+            ref other => panic!("a rectangle starts with a move: {other:?}"),
+        };
+        assert!(
+            (first.0 - 90.0).abs() < 0.01 && (first.1 - 54.0).abs() < 0.01,
+            "the geometry turns about the shape's centre: {first:?}"
+        );
+        let text = page
+            .items
+            .iter()
+            .find_map(|item| match item {
+                Item::Text(text) if text.text == "Turned" => Some(text),
+                _ => None,
+            })
+            .expect("the shape's text is drawn");
+        let transform = text
+            .transform
+            .expect("the text carries the shape's transform");
+        assert!(
+            (transform.rotation_deg + 90.0).abs() < 0.01,
+            "{}",
+            transform.rotation_deg
+        );
+        assert!(transform.flip_h && !transform.flip_v);
+    }
+
+    #[test]
+    fn a_word_shape_in_a_group_is_scaled_by_the_group_s_frame() {
+        let group = concat!(
+            r#"<wpg:wgp><wpg:grpSpPr><a:xfrm>"#,
+            r#"<a:off x="0" y="0"/><a:ext cx="2540000" cy="1270000"/>"#,
+            r#"<a:chOff x="0" y="0"/><a:chExt cx="1270000" cy="635000"/>"#,
+            r#"</a:xfrm></wpg:grpSpPr>"#,
+            r#"<wps:wsp><wps:spPr>"#,
+            r#"<a:xfrm><a:off x="127000" y="127000"/><a:ext cx="254000" cy="127000"/></a:xfrm>"#,
+            r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>"#,
+            r#"<a:solidFill><a:srgbClr val="00FF00"/></a:solidFill>"#,
+            r"</wps:spPr><wps:txbx><w:txbxContent><w:p><w:r><w:t>Scaled</w:t></w:r></w:p>",
+            r"</w:txbxContent></wps:txbx></wps:wsp></wpg:wgp>",
+        );
+        let drawing = format!(
+            concat!(
+                r#"<w:drawing><wp:inline><wp:extent cx="2540000" cy="1270000"/><a:graphic>"#,
+                r#"<a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingGroup">"#,
+                r#"{group}</a:graphicData></a:graphic></wp:inline></w:drawing>"#,
+            ),
+            group = group
+        );
+        let blocks = format!(r"<w:p><w:r>{drawing}</w:r></w:p>");
+        let laid = laid_out(&alone(&blocks), Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        let shapes = shapes_of(&page.items);
+        assert_eq!(shapes.len(), 1, "{shapes:?}");
+        let segments = &shapes[0].paths[0].segments;
+        let move_point = match segments[0] {
+            page::PathSegment::Move(x, y) => (x, y),
+            ref other => panic!("a rectangle starts with a move: {other:?}"),
+        };
+        assert!(
+            (move_point.0 - 92.0).abs() < 0.01 && (move_point.1 - 92.0).abs() < 0.01,
+            "the child is scaled and offset by the group: {move_point:?}"
+        );
+        let line_point = match segments[1] {
+            page::PathSegment::Line(x, y) => (x, y),
+            ref other => panic!("a rectangle's second point is a line: {other:?}"),
+        };
+        assert!(
+            (line_point.0 - 132.0).abs() < 0.01 && (line_point.1 - 92.0).abs() < 0.01,
+            "the child's width is scaled by the group: {line_point:?}"
+        );
+        let text = page
+            .items
+            .iter()
+            .find_map(|item| match item {
+                Item::Text(text) if text.text == "Scaled" => Some(text),
+                _ => None,
+            })
+            .expect("the shape's text is drawn");
+        assert!(
+            (text.size_pt - 20.0).abs() < 0.01,
+            "the group scales the shape's text: {}",
+            text.size_pt
+        );
+    }
+    #[test]
+    fn a_rotated_word_group_turns_its_child() {
+        let group = concat!(
+            r#"<wpg:wgp><wpg:grpSpPr><a:xfrm rot="5400000">"#,
+            r#"<a:off x="0" y="0"/><a:ext cx="2540000" cy="1270000"/>"#,
+            r#"<a:chOff x="0" y="0"/><a:chExt cx="1270000" cy="635000"/>"#,
+            r#"</a:xfrm></wpg:grpSpPr>"#,
+            r#"<wps:wsp><wps:spPr>"#,
+            r#"<a:xfrm><a:off x="127000" y="127000"/><a:ext cx="254000" cy="127000"/></a:xfrm>"#,
+            r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>"#,
+            r#"<a:solidFill><a:srgbClr val="00FF00"/></a:solidFill>"#,
+            r"</wps:spPr></wps:wsp></wpg:wgp>",
+        );
+        let drawing = format!(
+            concat!(
+                r#"<w:drawing><wp:inline><wp:extent cx="2540000" cy="1270000"/><a:graphic>"#,
+                r#"<a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingGroup">"#,
+                r#"{group}</a:graphicData></a:graphic></wp:inline></w:drawing>"#,
+            ),
+            group = group
+        );
+        let blocks = format!(r"<w:p><w:r>{drawing}</w:r></w:p>");
+        let laid = laid_out(&alone(&blocks), Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert_eq!(page.unshown.count(UnshownKind::ShapeProperty), 0);
+        let shapes = shapes_of(&page.items);
+        assert_eq!(shapes.len(), 1, "{shapes:?}");
+        let segments = &shapes[0].paths[0].segments;
+        let (x0, y0) = match segments[0] {
+            page::PathSegment::Move(x, y) => (x, y),
+            ref other => panic!("a rectangle starts with a move: {other:?}"),
+        };
+        let (x1, y1) = match segments[1] {
+            page::PathSegment::Line(x, y) => (x, y),
+            ref other => panic!("a rectangle's second point is a line: {other:?}"),
+        };
+        assert!(
+            (x1 - x0).abs() < 0.01 && (y1 - y0).abs() - 40.0 < 0.01,
+            "the child's width turns vertical under a quarter turn: ({x0}, {y0}) -> ({x1}, {y1})"
+        );
+    }
+
+    #[test]
+    fn a_vml_shape_path_draws_its_geometry_with_its_fill_and_stroke() {
+        let vml = concat!(
+            r#"<w:p><w:r><w:pict><v:shape style="width:100pt;height:50pt" "#,
+            r#"path="m 0,0 l 100,0 l 100,50 l 0,50 x e" "#,
+            r##"fillcolor="#ff0000" strokecolor="#0000ff" strokeweight="2pt">"##,
+            r##"<v:fill type="solid" color="#ff0000"/><v:stroke/></v:shape></w:pict></w:r></w:p>"##,
+        );
+        let laid = laid_out(&alone(vml), Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        let shapes = shapes_of(&page.items);
+        assert_eq!(shapes.len(), 1, "{shapes:?}");
+        let drawn = &shapes[0].paths[0];
+        assert_eq!(drawn.segments.len(), 5, "{:?}", drawn.segments);
+        let move_point = match drawn.segments[0] {
+            page::PathSegment::Move(x, y) => (x, y),
+            ref other => panic!("the path starts with a move: {other:?}"),
+        };
+        assert!((move_point.0 - 72.0).abs() < 0.01 && (move_point.1 - 72.0).abs() < 0.01);
+        let line_point = match drawn.segments[1] {
+            page::PathSegment::Line(x, y) => (x, y),
+            ref other => panic!("the path continues with a line: {other:?}"),
+        };
+        assert!((line_point.0 - 172.0).abs() < 0.01 && (line_point.1 - 72.0).abs() < 0.01);
+        let Fill::Solid(ink) = &drawn.fill else {
+            panic!("the fill is solid: {:?}", drawn.fill);
+        };
+        assert!((ink.colour[0] - 1.0).abs() < 0.01 && ink.colour[1].abs() < 0.01);
+        let stroke = drawn.stroke.as_ref().expect("the shape is stroked");
+        assert!((stroke.width_pt - 2.0).abs() < 0.01, "{}", stroke.width_pt);
+        assert!((stroke.ink.colour[2] - 1.0).abs() < 0.01 && stroke.ink.colour[0].abs() < 0.01);
+    }
+
+    #[test]
+    fn a_vml_oval_and_round_rectangle_draw_their_own_paths() {
+        let blocks = concat!(
+            r#"<w:p><w:r><w:pict><v:oval style="width:80pt;height:40pt" "#,
+            r##"fillcolor="#00ff00" stroked="f"/></w:pict></w:r></w:p>"##,
+            r#"<w:p><w:r><w:pict><v:roundrect style="width:80pt;height:40pt" "#,
+            r##"arcsize="20%" fillcolor="#0000ff" stroked="f"/></w:pict></w:r></w:p>"##,
+        );
+        let laid = laid_out(&alone(blocks), Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        let shapes = shapes_of(&page.items);
+        assert_eq!(shapes.len(), 2, "{shapes:?}");
+        let oval = &shapes[0].paths[0];
+        assert!(
+            oval.segments
+                .iter()
+                .any(|segment| matches!(segment, page::PathSegment::Curve(..))),
+            "an oval is drawn with curves: {:?}",
+            oval.segments
+        );
+        assert!(
+            oval.segments
+                .iter()
+                .filter(|segment| matches!(segment, page::PathSegment::Curve(..)))
+                .count()
+                > 2,
+            "an oval is curved on four sides: {:?}",
+            oval.segments
+        );
+        let round = &shapes[1].paths[0];
+        assert!(
+            round
+                .segments
+                .iter()
+                .any(|segment| matches!(segment, page::PathSegment::Curve(..))),
+            "a rounded rectangle has corner curves: {:?}",
+            round.segments
+        );
+        assert!(
+            round
+                .segments
+                .iter()
+                .any(|segment| matches!(segment, page::PathSegment::Line(..)))
+        );
+    }
+
+    #[test]
+    fn a_vml_group_scales_its_children_into_its_own_frame() {
+        let blocks = concat!(
+            r#"<w:p><w:r><w:pict><v:group style="width:200pt;height:100pt" "#,
+            r##"coordorigin="0,0" coordsize="100,50">"##,
+            r#"<v:rect style="left:10pt;top:10pt;width:20pt;height:10pt" "#,
+            r##"fillcolor="#ff0000" stroked="f"/>"##,
+            r"</v:group></w:pict></w:r></w:p>",
+        );
+        let laid = laid_out(&alone(blocks), Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        let shapes = shapes_of(&page.items);
+        assert_eq!(shapes.len(), 1, "{shapes:?}");
+        let segments = &shapes[0].paths[0].segments;
+        let move_point = match segments[0] {
+            page::PathSegment::Move(x, y) => (x, y),
+            ref other => panic!("a rectangle starts with a move: {other:?}"),
+        };
+        assert!(
+            (move_point.0 - 92.0).abs() < 0.01 && (move_point.1 - 92.0).abs() < 0.01,
+            "the child is scaled and offset by the group: {move_point:?}"
+        );
+        let line_point = match segments[1] {
+            page::PathSegment::Line(x, y) => (x, y),
+            ref other => panic!("a rectangle's second point is a line: {other:?}"),
+        };
+        assert!(
+            (line_point.0 - 132.0).abs() < 0.01 && (line_point.1 - 92.0).abs() < 0.01,
+            "the child's width is scaled by the group: {line_point:?}"
+        );
+    }
+
+    #[test]
+    fn a_rotated_vml_group_turns_its_child() {
+        let blocks = concat!(
+            r#"<w:p><w:r><w:pict><v:group style="width:200pt;height:100pt;rotation:90deg" "#,
+            r##"coordorigin="0,0" coordsize="100,50">"##,
+            r#"<v:rect style="left:10pt;top:10pt;width:20pt;height:10pt" "#,
+            r##"fillcolor="#ff0000" stroked="f"/>"##,
+            r"</v:group></w:pict></w:r></w:p>",
+        );
+        let laid = laid_out(&alone(blocks), Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert_eq!(page.unshown.count(UnshownKind::ShapeProperty), 0);
+        let shapes = shapes_of(&page.items);
+        assert_eq!(shapes.len(), 1, "{shapes:?}");
+        let segments = &shapes[0].paths[0].segments;
+        let (x0, y0) = match segments[0] {
+            page::PathSegment::Move(x, y) => (x, y),
+            ref other => panic!("a rectangle starts with a move: {other:?}"),
+        };
+        let (x1, y1) = match segments[1] {
+            page::PathSegment::Line(x, y) => (x, y),
+            ref other => panic!("a rectangle's second point is a line: {other:?}"),
+        };
+        assert!(
+            (x1 - x0).abs() < 0.01 && (y1 - y0).abs() - 40.0 < 0.01,
+            "the child's width turns vertical under a quarter turn: ({x0}, {y0}) -> ({x1}, {y1})"
+        );
+    }
+
+    #[test]
+    fn a_vml_shape_referencing_a_shapetype_draws_the_type_s_path() {
+        let blocks = concat!(
+            r#"<w:p><w:r><w:pict>"#,
+            r##"<v:shapetype id="_x0000_t5" coordsize="100,50" path="m 0,0 l 100,0 l 50,50 x e" "##,
+            r##"fillcolor="#ff0000" stroked="f"/>"##,
+            r##"<v:shape type="#_x0000_t5" style="width:100pt;height:50pt"/>"##,
+            r"</w:pict></w:r></w:p>",
+        );
+        let laid = laid_out(&alone(blocks), Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert_eq!(page.unshown.count(UnshownKind::ShapeGeometry), 0);
+        let shapes = shapes_of(&page.items);
+        assert_eq!(shapes.len(), 1, "{shapes:?}");
+        let segments = &shapes[0].paths[0].segments;
+        let (x0, y0) = match segments[0] {
+            page::PathSegment::Move(x, y) => (x, y),
+            ref other => panic!("the type's first point is a move: {other:?}"),
+        };
+        let (x1, y1) = match segments[1] {
+            page::PathSegment::Line(x, y) => (x, y),
+            ref other => panic!("the type's second point is a line: {other:?}"),
+        };
+        assert!(
+            (x1 - x0 - 100.0).abs() < 0.01 && (y1 - y0).abs() < 0.01,
+            "the type's path is drawn at the shape's frame: ({x0}, {y0}) -> ({x1}, {y1})"
+        );
+        assert!(
+            segments.iter().any(|segment| matches!(
+                segment,
+                page::PathSegment::Line(x, y)
+                    if (x - x0 - 50.0).abs() < 0.01 && (y - y0 - 50.0).abs() < 0.01
+            )),
+            "the type's path has its apex at the middle of the frame: {segments:?}"
+        );
+        assert!(
+            matches!(&shapes[0].paths[0].fill, Fill::Solid(ink)
+                if ink.colour[0] > 0.99 && ink.colour[1] < 0.01 && ink.colour[2] < 0.01),
+            "the type's red fill is drawn: {:?}",
+            shapes[0].paths[0].fill
+        );
+    }
+
+    #[test]
+    fn a_vml_shape_inside_a_group_finds_a_sibling_shapetype() {
+        let blocks = concat!(
+            r#"<w:p><w:r><w:pict>"#,
+            r#"<v:shapetype id="_x0000_t5" coordsize="100,50" path="m 0,0 l 100,0 l 50,50 x e"/>"#,
+            r##"<v:group style="width:100pt;height:50pt" coordsize="100,50" coordorigin="0,0">"##,
+            r##"<v:shape type="#_x0000_t5" style="width:100pt;height:50pt" stroked="f"/>"##,
+            r"</v:group></w:pict></w:r></w:p>",
+        );
+        let laid = laid_out(&alone(blocks), Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert_eq!(page.unshown.count(UnshownKind::ShapeGeometry), 0);
+        let shapes = shapes_of(&page.items);
+        assert_eq!(shapes.len(), 1, "{shapes:?}");
+        let mut previous: Option<(f64, f64)> = None;
+        let mut diagonal = false;
+        for segment in &shapes[0].paths[0].segments {
+            let point = match *segment {
+                crate::render::page::PathSegment::Move(x, y)
+                | crate::render::page::PathSegment::Line(x, y)
+                | crate::render::page::PathSegment::Curve(_, _, _, _, x, y) => (x, y),
+            };
+            if let Some((x0, y0)) = previous {
+                diagonal |= (point.0 - x0).abs() > 0.01 && (point.1 - y0).abs() > 0.01;
+            }
+            previous = Some(point);
+        }
+        assert!(diagonal, "the type's triangle has a diagonal edge");
+    }
+
+    #[test]
+    fn vml_shapetype_paint_is_inherited_per_property() {
+        let blocks = concat!(
+            r#"<w:p><w:r><w:pict>"#,
+            r#"<v:shapetype id="_x0000_t5" coordsize="100,50" path="m 0,0 l 100,0 x e"><v:stroke dashstyle="dash" endcap="round" joinstyle="round"/></v:shapetype>"#,
+            r##"<v:shape type="#_x0000_t5" style="width:100pt;height:50pt" filled="f"><v:stroke color="#ff0000" weight="1pt"/></v:shape>"##,
+            r"</w:pict></w:r></w:p>",
+        );
+        let laid = laid_out(&alone(blocks), Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert_eq!(page.unshown.count(UnshownKind::ShapeOutline), 0);
+        let shapes = shapes_of(&page.items);
+        let stroke = shapes[0].paths[0].stroke.as_ref().expect("a stroke");
+        assert!(stroke.dash.is_some());
+        assert_eq!(stroke.cap, page::LineCap::Round);
+        assert_eq!(stroke.join, page::LineJoin::Round);
+        assert!(stroke.ink.colour[0] > 0.99 && stroke.ink.colour[1] < 0.01);
+    }
+
+    #[test]
+    fn vml_inherited_disabled_paint_is_not_a_loss() {
+        let blocks = concat!(
+            r#"<w:p><w:r><w:pict>"#,
+            r#"<v:shapetype id="_x0000_t5" coordsize="100,50" path="m 0,0 l 100,0 x e"><v:fill on="f"/><v:stroke color="none"/></v:shapetype>"#,
+            r##"<v:shape type="#_x0000_t5" style="width:100pt;height:50pt"/>"##,
+            r"</w:pict></w:r></w:p>",
+        );
+        let laid = laid_out(&alone(blocks), Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert_eq!(page.unshown.count(UnshownKind::ShapeFill), 0);
+        assert_eq!(page.unshown.count(UnshownKind::ShapeOutline), 0);
+        assert!(shapes_of(&page.items).is_empty());
+    }
+
+    #[test]
+    fn vml_own_paint_overrides_an_inherited_disabled_type() {
+        let blocks = concat!(
+            r#"<w:p><w:r><w:pict>"#,
+            r#"<v:shapetype id="_x0000_t5" coordsize="100,50" path="m 0,0 l 100,0 x e"><v:fill on="f"/><v:stroke color="none"/></v:shapetype>"#,
+            r##"<v:shape type="#_x0000_t5" style="width:100pt;height:50pt"><v:fill color="#00ff00"/><v:stroke color="#0000ff"/></v:shape>"##,
+            r"</w:pict></w:r></w:p>",
+        );
+        let laid = laid_out(&alone(blocks), Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert_eq!(page.unshown.count(UnshownKind::ShapeFill), 0);
+        assert_eq!(page.unshown.count(UnshownKind::ShapeOutline), 0);
+        let shapes = shapes_of(&page.items);
+        assert!(
+            matches!(&shapes[0].paths[0].fill, Fill::Solid(ink)
+                if ink.colour[1] > 0.99 && ink.colour[0] < 0.01),
+            "the shape's own fill overrides the type's disabled fill"
+        );
+        let stroke = shapes[0].paths[0].stroke.as_ref().expect("a stroke");
+        assert!(stroke.ink.colour[2] > 0.99 && stroke.ink.colour[0] < 0.01);
+    }
+
+    #[test]
+    fn an_empty_own_vml_paint_keeps_the_type_s_disabled_paint() {
+        let blocks = concat!(
+            r#"<w:p><w:r><w:pict>"#,
+            r#"<v:shapetype id="_x0000_t6" coordsize="100,50" path="m 0,0 l 100,0 x e"><v:fill on="f"/><v:stroke color="none"/></v:shapetype>"#,
+            r##"<v:shape type="#_x0000_t6" style="width:100pt;height:50pt"><v:fill/><v:stroke/></v:shape>"##,
+            r"</w:pict></w:r></w:p>",
+        );
+        let laid = laid_out(&alone(blocks), Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert_eq!(page.unshown.count(UnshownKind::ShapeFill), 0);
+        assert_eq!(page.unshown.count(UnshownKind::ShapeOutline), 0);
+        assert!(shapes_of(&page.items).is_empty());
+    }
+
+    #[test]
+    fn malformed_vml_paint_values_are_named() {
+        let blocks = concat!(
+            r#"<w:p><w:r><w:pict>"#,
+            r##"<v:shape style="width:100pt;height:50pt"><v:fill type="gradient" color="#ff0000" color2="#0000ff" angle="bogus" opacity="bogus"/><v:stroke color="#000000" weight="bogus" opacity="bogus"/></v:shape>"##,
+            r"</w:pict></w:r></w:p>",
+        );
+        let laid = laid_out(&alone(blocks), Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert_eq!(page.unshown.count(UnshownKind::ShapeFill), 1);
+        assert_eq!(page.unshown.count(UnshownKind::ShapeOutline), 1);
+    }
+
+    #[test]
+    fn a_malformed_vml_rotation_is_named() {
+        let blocks = concat!(
+            r#"<w:p><w:r><w:pict>"#,
+            r##"<v:shape style="width:100pt;height:50pt;rotation:bogus" stroked="f"><v:fill color="#ff0000"/></v:shape>"##,
+            r"</w:pict></w:r></w:p>",
+        );
+        let laid = laid_out(&alone(blocks), Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert_eq!(page.unshown.count(UnshownKind::ShapeProperty), 1);
+        assert_eq!(page.unshown.count(UnshownKind::ShapeFill), 0);
+        assert!(!shapes_of(&page.items).is_empty());
+    }
+
+    #[test]
+    fn a_malformed_vml_style_size_or_order_is_named_once() {
+        let blocks = concat!(
+            r#"<w:p><w:r><w:pict>"#,
+            r##"<v:shape style="width:bogus;height:50pt;z-index:oops" stroked="f"><v:fill color="#ff0000"/></v:shape>"##,
+            r"</w:pict></w:r></w:p>",
+        );
+        let laid = laid_out(&alone(blocks), Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert_eq!(page.unshown.count(UnshownKind::ShapeProperty), 1);
+        assert_eq!(page.unshown.count(UnshownKind::ShapeFill), 0);
+        assert!(!shapes_of(&page.items).is_empty());
+    }
+
+    #[test]
+    fn a_vml_arrow_with_no_type_raises_nothing_for_its_size() {
+        let blocks = concat!(
+            r#"<w:p><w:r><w:pict>"#,
+            r##"<v:shape style="width:100pt;height:50pt" stroked="t"><v:stroke color="#000000" endarrow="none" endarrowwidth="bogus" endarrowlength="bogus"/></v:shape>"##,
+            r"</w:pict></w:r></w:p>",
+        );
+        let laid = laid_out(&alone(blocks), Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert_eq!(page.unshown.count(UnshownKind::ShapeOutline), 0);
+    }
+
+    #[test]
+    fn vml_named_colours_come_from_the_preset_table() {
+        let silver = vml_colour("silver").expect("silver is a preset");
+        assert!(
+            (silver.colour[0] - 0.75).abs() < 0.01,
+            "{:?}",
+            silver.colour
+        );
+        assert!(vml_colour("cornflowerblue").is_some());
+        assert!(vml_colour("darkblue").is_some());
+    }
+
+    #[test]
+    fn an_effect_list_written_as_an_effect_dag_draws_its_shadow() {
+        let shape = concat!(
+            r#"<wps:wsp><wps:spPr><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>"#,
+            r#"<a:solidFill><a:srgbClr val="00FF00"/></a:solidFill>"#,
+            r#"<a:effectDag><a:outerShdw dist="127000" dir="5400000" rotWithShape="0">"#,
+            r#"<a:srgbClr val="000000"><a:alpha val="50000"/></a:srgbClr>"#,
+            r"</a:outerShdw></a:effectDag></wps:spPr></wps:wsp>",
+        );
+        let drawing = anchored_wps("", "914400", "457200", "0", "0", shape);
+        let laid = laid_out(
+            &alone(&format!("<w:p><w:r>{drawing}</w:r></w:p>")),
+            Faces::carried(),
+        )
+        .expect("it renders");
+        let page = &laid.pages[0];
+        assert_eq!(page.unshown.count(UnshownKind::ShapeEffect), 0);
+        let shapes = shapes_of(&page.items);
+        assert_eq!(shapes.len(), 1, "{shapes:?}");
+        assert!(matches!(
+            shapes[0].effects.as_slice(),
+            [Effect::Shadow { .. }]
+        ));
+    }
+
+    #[test]
+    fn a_solid_preset_dash_and_unknown_line_values_are_handled() {
+        let solid = concat!(
+            r#"<wps:wsp><wps:spPr><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>"#,
+            r#"<a:solidFill><a:srgbClr val="00FF00"/></a:solidFill>"#,
+            r#"<a:ln w="12700"><a:solidFill><a:srgbClr val="000000"/></a:solidFill>"#,
+            r#"<a:prstDash val="solid"/></a:ln></wps:spPr></wps:wsp>"#,
+        );
+        let drawing = anchored_wps("", "914400", "457200", "0", "0", solid);
+        let laid = laid_out(
+            &alone(&format!("<w:p><w:r>{drawing}</w:r></w:p>")),
+            Faces::carried(),
+        )
+        .expect("it renders");
+        let page = &laid.pages[0];
+        assert_eq!(page.unshown.count(UnshownKind::ShapeOutline), 0);
+        let shapes = shapes_of(&page.items);
+        assert!(
+            shapes[0].paths[0]
+                .stroke
+                .as_ref()
+                .expect("outlined")
+                .dash
+                .is_none()
+        );
+
+        let unknown = concat!(
+            r#"<wps:wsp><wps:spPr><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>"#,
+            r#"<a:solidFill><a:srgbClr val="00FF00"/></a:solidFill>"#,
+            r#"<a:ln w="12700" cap="bogus"><a:solidFill><a:srgbClr val="000000"/></a:solidFill>"#,
+            r#"<a:headEnd type="triangle" w="bogus"/></a:ln></wps:spPr></wps:wsp>"#,
+        );
+        let drawing = anchored_wps("", "914400", "457200", "0", "0", unknown);
+        let laid = laid_out(
+            &alone(&format!("<w:p><w:r>{drawing}</w:r></w:p>")),
+            Faces::carried(),
+        )
+        .expect("it renders");
+        assert!(laid.pages[0].unshown.count(UnshownKind::ShapeOutline) > 0);
+    }
+
+    #[test]
+    fn a_word_document_s_clr_scheme_mapping_overrides_the_default_slots() {
+        let theme = concat!(
+            r#"<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">"#,
+            r#"<a:themeElements><a:clrScheme name="Test">"#,
+            r#"<a:dk1><a:srgbClr val="000000"/></a:dk1>"#,
+            r#"<a:lt1><a:srgbClr val="FFFFFF"/></a:lt1>"#,
+            r#"<a:accent1><a:srgbClr val="FF0000"/></a:accent1>"#,
+            r"</a:clrScheme></a:themeElements></a:theme>",
+        );
+        let settings = concat!(
+            r#"<w:settings><w:clrSchemeMapping w:bg1="light1" w:t1="light1" "#,
+            r#"w:bg2="dark2" w:t2="dark1" w:hyperlink="accent1"/></w:settings>"#,
+        );
+        let shape = concat!(
+            r#"<wps:wsp><wps:spPr><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>"#,
+            r#"<a:solidFill><a:schemeClr val="tx1"/></a:solidFill></wps:spPr></wps:wsp>"#,
+        );
+        let hyperlink_shape = concat!(
+            r#"<wps:wsp><wps:spPr><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>"#,
+            r#"<a:solidFill><a:schemeClr val="hlink"/></a:solidFill></wps:spPr></wps:wsp>"#,
+        );
+        let drawing = anchored_wps("", "914400", "457200", "0", "0", shape);
+        let inline = inline_wps("914400", "457200", hyperlink_shape);
+        let parts = package(&[
+            (
+                "word/document.xml",
+                body(
+                    &format!("<w:p><w:r>{drawing}</w:r></w:p><w:p><w:r>{inline}</w:r></w:p>"),
+                    SECTION,
+                )
+                .as_bytes(),
+            ),
+            ("word/settings.xml", settings.as_bytes()),
+            ("word/theme/theme1.xml", theme.as_bytes()),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let shapes = shapes_of(&laid.pages[0].items);
+        assert_eq!(shapes.len(), 2, "{shapes:?}");
+        assert!(
+            shapes
+                .iter()
+                .any(|shape| matches!(&shape.paths[0].fill, Fill::Solid(ink)
+                if ink.colour.iter().all(|channel| (*channel - 1.0).abs() < 0.001))),
+            "tx1 maps to light1 and draws white: {shapes:?}"
+        );
+        assert!(
+            shapes
+                .iter()
+                .any(|shape| matches!(&shape.paths[0].fill, Fill::Solid(ink)
+                if ink.colour[0] > 0.99 && ink.colour[1] < 0.01 && ink.colour[2] < 0.01)),
+            "hyperlink maps to accent1 and draws red: {shapes:?}"
+        );
+    }
+
+    #[test]
+    fn a_nested_word_group_without_a_complete_xfrm_still_draws_its_child() {
+        let group = concat!(
+            r#"<wpg:wgp><wpg:grpSpPr><a:xfrm>"#,
+            r#"<a:off x="0" y="0"/><a:ext cx="1270000" cy="635000"/>"#,
+            r"</a:xfrm></wpg:grpSpPr>",
+            r#"<wpg:wgp><wpg:grpSpPr/><wps:wsp><wps:spPr>"#,
+            r#"<a:xfrm><a:off x="0" y="0"/><a:ext cx="1270000" cy="635000"/></a:xfrm>"#,
+            r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>"#,
+            r#"<a:solidFill><a:srgbClr val="00FF00"/></a:solidFill></wps:spPr></wps:wsp>"#,
+            r"</wpg:wgp></wpg:wgp>",
+        );
+        let drawing = format!(
+            concat!(
+                r#"<w:drawing><wp:inline><wp:extent cx="1270000" cy="635000"/><a:graphic>"#,
+                r#"<a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingGroup">"#,
+                r#"{group}</a:graphicData></a:graphic></wp:inline></w:drawing>"#,
+            ),
+            group = group
+        );
+        let laid = laid_out(
+            &alone(&format!("<w:p><w:r>{drawing}</w:r></w:p>")),
+            Faces::carried(),
+        )
+        .expect("it renders");
+        let page = &laid.pages[0];
+        assert_eq!(page.unshown.count(UnshownKind::ShapeProperty), 0);
+        assert_eq!(shapes_of(&page.items).len(), 1);
+    }
+
+    #[test]
+    fn a_vml_shape_without_paint_uses_the_format_defaults() {
+        let blocks = concat!(
+            r#"<w:p><w:r><w:pict><v:shape style="width:120pt;height:40pt" "#,
+            r#"path="m 0,0 l 120,0 l 120,40 l 0,40 x e"></v:shape>"#,
+            r"</w:pict></w:r></w:p>",
+        );
+        let laid = laid_out(&alone(blocks), Faces::carried()).expect("it renders");
+        let shapes = shapes_of(&laid.pages[0].items);
+        assert_eq!(shapes.len(), 1, "{shapes:?}");
+        let shape = shapes[0];
+        assert!(
+            matches!(shape.paths[0].fill, Fill::Solid(ink)
+                if ink.colour.iter().all(|channel| (*channel - 1.0).abs() < 0.001)),
+            "VML's default fill is white: {:?}",
+            shape.paths[0].fill
+        );
+        let stroke = shape.paths[0]
+            .stroke
+            .as_ref()
+            .expect("VML's default outline is drawn");
+        assert!(stroke.ink.colour.iter().all(|channel| *channel == 0.0));
+        assert!((stroke.width_pt - 0.75).abs() < 0.001);
+    }
+
+    #[test]
+    fn a_vml_shape_carries_its_dash_arrows_and_shadow() {
+        let blocks = concat!(
+            r#"<w:p><w:r><w:pict><v:shape style="width:120pt;height:40pt" "#,
+            r##"path="m 0,20 l 120,20 e" stroked="t" strokecolor="#112233" strokeweight="2pt" "##,
+            r##"fillcolor="#ffffff">"##,
+            r#"<v:stroke dashstyle="longdashdot" startarrow="block" endarrow="classic" "#,
+            r#"startarrowwidth="wide" endarrowlength="narrow" opacity="50%"/>"#,
+            r##"<v:shadow on="t" offset="4pt,3pt" color="#112233" opacity="0.5"/>"##,
+            r"</v:shape></w:pict></w:r></w:p>",
+        );
+        let laid = laid_out(&alone(blocks), Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        let shapes = shapes_of(&page.items);
+        assert_eq!(shapes.len(), 1, "{shapes:?}");
+        let shape = shapes[0];
+        let stroke = shape.paths[0]
+            .stroke
+            .as_ref()
+            .expect("the shape is stroked");
+        assert!(stroke.dash.is_some(), "the stroke is dashed");
+        assert_eq!(stroke.head.kind, ArrowType::Triangle);
+        assert_eq!(stroke.head.width, ArrowSize::Large);
+        assert_eq!(stroke.tail.kind, ArrowType::Stealth);
+        assert_eq!(stroke.tail.length, ArrowSize::Small);
+        assert!(
+            (stroke.ink.alpha - 0.5).abs() < 0.01,
+            "{}",
+            stroke.ink.alpha
+        );
+        assert_eq!(shape.effects.len(), 1, "{:?}", shape.effects);
+        let Effect::Shadow {
+            ink,
+            offset_x_pt,
+            offset_y_pt,
+        } = &shape.effects[0]
+        else {
+            panic!("the shadow is a shadow");
+        };
+        assert!((offset_x_pt - 4.0).abs() < 0.01 && (offset_y_pt - 3.0).abs() < 0.01);
+        assert!((ink.alpha - 0.5).abs() < 0.01, "{}", ink.alpha);
+    }
+
+    #[test]
+    fn a_vml_shadow_stating_one_axis_keeps_it() {
+        let blocks = concat!(
+            r#"<w:p><w:r><w:pict>"#,
+            r##"<v:shape style="width:120pt;height:40pt" "##,
+            r##"path="m 0,20 l 120,20 e" stroked="t" strokecolor="#112233" "##,
+            r##"fillcolor="#ffffff"><v:shadow on="t" offsetx="5pt"/></v:shape></w:pict></w:r></w:p>"##,
+        );
+        let laid = laid_out(&alone(blocks), Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert_eq!(page.unshown.count(UnshownKind::ShapeEffect), 0);
+        let shapes = shapes_of(&page.items);
+        let Effect::Shadow {
+            offset_x_pt,
+            offset_y_pt,
+            ..
+        } = &shapes[0].effects[0]
+        else {
+            panic!("the shadow is a shadow");
+        };
+        assert!(
+            (*offset_x_pt - 5.0).abs() < 0.01 && (*offset_y_pt - 2.0).abs() < 0.01,
+            "{offset_x_pt} {offset_y_pt}"
+        );
+    }
+
+    #[test]
+    fn a_malformed_vml_shadow_offset_is_named() {
+        for (shadow, expected) in [
+            (
+                r#"<v:shadow on="t" offsetx="bad" offsety="3pt"/>"#,
+                (2.0, 3.0),
+            ),
+            (
+                r#"<v:shadow on="t" offsetx="4pt" offsety="bad"/>"#,
+                (4.0, 2.0),
+            ),
+        ] {
+            let blocks = format!(
+                concat!(
+                    r##"<w:p><w:r><w:pict><v:shape style="width:120pt;height:40pt" "##,
+                    r##"path="m 0,20 l 120,20 e" stroked="t" strokecolor="#112233" "##,
+                    r##"fillcolor="#ffffff">{shadow}</v:shape></w:pict></w:r></w:p>"##,
+                ),
+                shadow = shadow
+            );
+            let laid = laid_out(&alone(&blocks), Faces::carried()).expect("it renders");
+            let page = &laid.pages[0];
+            assert_eq!(
+                page.unshown.count(UnshownKind::ShapeEffect),
+                1,
+                "{shadow}: {:?}",
+                page.unshown
+            );
+            let shapes = shapes_of(&page.items);
+            let Effect::Shadow {
+                offset_x_pt,
+                offset_y_pt,
+                ..
+            } = &shapes[0].effects[0]
+            else {
+                panic!("the shadow falls back to its default offset");
+            };
+            assert!(
+                (*offset_x_pt - expected.0).abs() < 0.01
+                    && (*offset_y_pt - expected.1).abs() < 0.01,
+                "{offset_x_pt} {offset_y_pt}"
+            );
+        }
+    }
+
+    #[test]
+    fn anchored_shapes_paint_behind_or_in_front_of_the_flow_by_their_order() {
+        let shape = |colour: &str, text: &str| {
+            format!(
+                concat!(
+                    r#"<wps:wsp><wps:spPr>"#,
+                    r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>"#,
+                    r#"<a:solidFill><a:srgbClr val="{}"/></a:solidFill>"#,
+                    r"</wps:spPr><wps:txbx><w:txbxContent>",
+                    r"<w:p><w:r><w:t>{}</w:t></w:r></w:p>",
+                    r"</w:txbxContent></wps:txbx></wps:wsp>",
+                ),
+                colour, text
+            )
+        };
+        let blocks = format!(
+            concat!(
+                r"<w:p><w:r><w:t>Middle</w:t></w:r></w:p>",
+                r"<w:p><w:r>{two}</w:r></w:p>",
+                r"<w:p><w:r>{one}</w:r></w:p>",
+                r"<w:p><w:r>{front}</w:r></w:p>",
+            ),
+            two = anchored_wps(
+                r#"behindDoc="1" relativeHeight="2""#,
+                "914400",
+                "457200",
+                "914400",
+                "914400",
+                &shape("00FF00", "BehindTwo"),
+            ),
+            one = anchored_wps(
+                r#"behindDoc="1" relativeHeight="1""#,
+                "914400",
+                "457200",
+                "914400",
+                "914400",
+                &shape("00FFFF", "BehindOne"),
+            ),
+            front = anchored_wps(
+                r#"behindDoc="0" relativeHeight="5""#,
+                "914400",
+                "457200",
+                "914400",
+                "914400",
+                &shape("FF00FF", "Front"),
+            ),
+        );
+        let laid = laid_out(&alone(&blocks), Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        let labels: Vec<&str> = page
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Text(text) => Some(text.text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            labels,
+            vec!["BehindOne", "BehindTwo", "Middle", "Front"],
+            "{labels:?}"
+        );
+        let shapes_at: Vec<usize> = page
+            .items
+            .iter()
+            .enumerate()
+            .filter_map(|(at, item)| matches!(item, Item::Shape(_)).then_some(at))
+            .collect();
+        let texts_at: Vec<usize> = page
+            .items
+            .iter()
+            .enumerate()
+            .filter_map(|(at, item)| matches!(item, Item::Text(_)).then_some(at))
+            .collect();
+        assert_eq!(shapes_at.len(), 3, "{shapes_at:?}");
+        assert!(
+            shapes_at[0] < texts_at[0],
+            "the behind shape precedes its text"
+        );
+        assert!(
+            shapes_at[1] < texts_at[1],
+            "the second shape precedes its text"
+        );
+        assert!(
+            shapes_at[2] < texts_at[3],
+            "the front shape precedes its text"
+        );
+    }
+
+    #[test]
+    fn an_unknown_shape_geometry_draws_the_shape_s_frame_and_names_the_geometry() {
+        let shape = concat!(
+            r#"<wps:wsp><wps:spPr><a:prstGeom prst="notARealPreset"><a:avLst/></a:prstGeom>"#,
+            r#"<a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></wps:spPr></wps:wsp>"#,
+        );
+        let drawing = inline_wps("914400", "457200", shape);
+        let blocks = format!(r"<w:p><w:r>{drawing}</w:r></w:p>");
+        let laid = laid_out(&alone(&blocks), Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert_eq!(page.unshown.count(UnshownKind::ShapeGeometry), 1);
+        let shapes = shapes_of(&page.items);
+        assert_eq!(shapes.len(), 1, "{shapes:?}");
+        let move_point = match shapes[0].paths[0].segments[0] {
+            page::PathSegment::Move(x, y) => (x, y),
+            ref other => panic!("the fallback is a rectangle: {other:?}"),
+        };
+        assert!((move_point.0 - 72.0).abs() < 0.01 && (move_point.1 - 72.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn a_vml_shape_with_an_unreadable_path_draws_its_frame_and_names_the_geometry() {
+        let blocks = concat!(
+            r#"<w:p><w:r><w:pict><v:shape style="width:10pt;height:10pt" "#,
+            r##"path="not a path" fillcolor="#ff0000"/></w:pict></w:r></w:p>"##,
+        );
+        let laid = laid_out(&alone(blocks), Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert_eq!(page.unshown.count(UnshownKind::ShapeGeometry), 1);
+        assert_eq!(shapes_of(&page.items).len(), 1);
+    }
+
+    #[test]
+    fn a_vml_extrusion_and_an_unsupported_fill_name_their_own_properties() {
+        let blocks = concat!(
+            r#"<w:p><w:r><w:pict><v:shape style="width:80pt;height:40pt" "#,
+            r##"path="m 0,0 l 80,0 l 80,40 x e" fillcolor="#ff0000">"##,
+            r#"<v:extrusion on="t"/></v:shape></w:pict></w:r></w:p>"#,
+            r#"<w:p><w:r><w:pict><v:shape style="width:80pt;height:40pt" "#,
+            r#"path="m 0,0 l 80,0 l 80,40 x e"><v:fill type="pattern"/></v:shape>"#,
+            r"</w:pict></w:r></w:p>",
+        );
+        let laid = laid_out(&alone(blocks), Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert_eq!(page.unshown.count(UnshownKind::ShapeProperty), 1);
+        assert_eq!(page.unshown.count(UnshownKind::ShapeFill), 1);
+        assert_eq!(page.unshown.count(UnshownKind::ShapeGeometry), 0);
+    }
+
+    #[test]
+    fn a_shape_s_text_is_drawn_past_its_frame_without_clipping() {
+        let shape = concat!(
+            r#"<wps:wsp><wps:spPr>"#,
+            r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>"#,
+            r#"<a:solidFill><a:srgbClr val="FF0000"/></a:solidFill>"#,
+            r"</wps:spPr><wps:txbx><w:txbxContent><w:p><w:r><w:t>",
+            r"One two three four five six seven eight nine ten eleven twelve",
+            r"</w:t></w:r></w:p></w:txbxContent></wps:txbx></wps:wsp>",
+        );
+        let drawing = inline_wps("1270000", "254000", shape);
+        let blocks = format!(r"<w:p><w:r>{drawing}</w:r></w:p>");
+        let laid = laid_out(&alone(&blocks), Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        let lines = lines_of(&page.items);
+        assert!(lines.len() > 1, "the text wraps: {lines:?}");
+        let last = lines.last().expect("a line");
+        assert!(
+            last.y_pt > 72.0 + 20.0,
+            "the last line is drawn below the shape's frame: {}",
+            last.y_pt
+        );
+    }
+
+    #[test]
+    fn a_vml_shape_applies_its_rotation_flip_and_behind_z_index() {
+        let drawing = concat!(
+            r#"<w:p><w:r><w:pict><v:shape style="position:absolute;margin-left:72pt;"#,
+            r#"margin-top:72pt;width:80pt;height:40pt;rotation:90;flip:x;z-index:-1" "#,
+            r##"path="m 0,0 l 80,0 l 80,40 l 0,40 x e" fillcolor="#ff0000"/>"##,
+            r"</w:pict></w:r></w:p>",
+            r"<w:p><w:r><w:t>Flow</w:t></w:r></w:p>",
+        );
+        let laid = laid_out(&alone(drawing), Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        let shape_at = page
+            .items
+            .iter()
+            .position(|item| matches!(item, Item::Shape(_)))
+            .expect("the shape is drawn");
+        let text_at = page
+            .items
+            .iter()
+            .position(|item| matches!(item, Item::Text(text) if text.text == "Flow"))
+            .expect("the flow text is drawn");
+        assert!(shape_at < text_at, "a negative z-index paints behind text");
+        let Item::Shape(shape) = &page.items[shape_at] else {
+            unreachable!();
+        };
+        let move_point = match shape.paths[0].segments[0] {
+            page::PathSegment::Move(x, y) => (x, y),
+            ref other => panic!("the path starts with a move: {other:?}"),
+        };
+        assert!(
+            (move_point.0 - 132.0).abs() < 0.01 && (move_point.1 - 132.0).abs() < 0.01,
+            "the VML transform rotates and flips the geometry: {move_point:?}"
+        );
     }
 
     /// The body's relationship list, with one chart relationship naming `target`.

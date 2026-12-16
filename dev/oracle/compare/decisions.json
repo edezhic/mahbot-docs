@@ -93,6 +93,20 @@
       "reason": "the comparison shows: the recorded painted area at (72.050, 233.701) pt is painted by the engine at (72.000, 278.732) pt. Recorded as a known gap until the drawing work closes it."
     },
     {
+      "key": "pptx/gradient-fill/1/fill/geometry",
+      "count": 1,
+      "cause": "unexplained",
+      "category": "outside-quirk",
+      "reason": "The reference exports a DrawingML gradient fill as 91 clipped filled bands; its first band is recorded as a plain rectangle while the engine draws the shape's actual rounded rectangle, so the recorded area's geometry differs from the engine's path. The page's pixels judge the gradient, and the structure comparison agrees on every other painted area."
+    },
+    {
+      "key": "pptx/gradient-fill/1/fill/missing",
+      "count": 90,
+      "cause": "unexplained",
+      "category": "outside-quirk",
+      "reason": "The reference exports a DrawingML gradient fill as 91 clipped filled bands whose colours interpolate between the stops; the engine records the same gradient as one filled area at its first stop, and draws it as one PDF shading, which the record's filled-area model cannot equate with the remaining bands. The page's pixels judge the gradient (first-run fraction 0.001316 of the shapes class), and the structure comparison compares every other painted area."
+    },
+    {
       "key": "xlsx/workbook/1/page-size",
       "count": 1,
       "cause": "default-paper",

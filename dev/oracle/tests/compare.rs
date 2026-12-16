@@ -899,7 +899,40 @@ fn own_entry(id: &str) -> crate::oracle::record::DocumentRecord {
                         width_pt: fill.width_pt,
                         height_pt: fill.height_pt,
                         colour: crate::oracle::compare::paint::quantise(fill.colour),
-                        alpha: 255,
+                        alpha: crate::oracle::compare::paint::alpha_channel(fill.alpha),
+                        segments: fill
+                            .segments
+                            .iter()
+                            .map(|segment| match segment {
+                                document_engine::test_support::drawn::MarkedSegment::Move(x, y) => {
+                                    PathSegmentRecord::Move {
+                                        x_pt: fill.x_pt + x,
+                                        y_pt: fill.y_pt + y,
+                                    }
+                                }
+                                document_engine::test_support::drawn::MarkedSegment::Line(x, y) => {
+                                    PathSegmentRecord::Line {
+                                        x_pt: fill.x_pt + x,
+                                        y_pt: fill.y_pt + y,
+                                    }
+                                }
+                                document_engine::test_support::drawn::MarkedSegment::Curve(
+                                    x1,
+                                    y1,
+                                    x2,
+                                    y2,
+                                    x,
+                                    y,
+                                ) => PathSegmentRecord::Curve {
+                                    x1_pt: fill.x_pt + x1,
+                                    y1_pt: fill.y_pt + y1,
+                                    x2_pt: fill.x_pt + x2,
+                                    y2_pt: fill.y_pt + y2,
+                                    x_pt: fill.x_pt + x,
+                                    y_pt: fill.y_pt + y,
+                                },
+                            })
+                            .collect(),
                         order: fill.order,
                     })
                     .collect(),
@@ -942,7 +975,7 @@ fn own_entry(id: &str) -> crate::oracle::record::DocumentRecord {
                             .collect(),
                         width_pt: path.width_pt,
                         colour: crate::oracle::compare::paint::quantise(path.colour),
-                        alpha: 255,
+                        alpha: crate::oracle::compare::paint::alpha_channel(path.alpha),
                         order: path.order,
                     })
                     .collect(),
@@ -965,6 +998,53 @@ fn an_office_document_the_record_agrees_with_compares_cleanly() {
     assert!(outcome.divergences.is_empty(), "{:?}", outcome.divergences);
     assert!(outcome.mechanism_failures.is_empty());
     assert!(outcome.not_compared.is_empty());
+}
+
+#[test]
+fn non_overlapping_elements_may_be_painted_in_any_order() {
+    let mut entry = own_entry("docx/report");
+    let page = &mut entry.pages.pages[0];
+    let (one, other) = adjacent_fills(page, false);
+    let order = page.fills[one].order;
+    page.fills[one].order = page.fills[other].order;
+    page.fills[other].order = order;
+    let outcome = compare_with("docx/report", Some(&entry));
+    assert!(outcome.divergences.is_empty(), "{:?}", outcome.divergences);
+}
+
+#[test]
+fn overlapping_elements_painted_in_another_order_are_an_order_divergence() {
+    let mut entry = own_entry("docx/report");
+    let page = &mut entry.pages.pages[0];
+    let (one, other) = adjacent_fills(page, true);
+    let order = page.fills[one].order;
+    page.fills[one].order = page.fills[other].order;
+    page.fills[other].order = order;
+    let outcome = compare_with("docx/report", Some(&entry));
+    assert!(
+        !kinds(&outcome, DivergenceKind::Order).is_empty(),
+        "{:?}",
+        outcome.divergences
+    );
+}
+
+/// Two fills with adjacent paint orders, either overlapping or disjoint.
+fn adjacent_fills(page: &crate::oracle::record::PageRecord, overlapping: bool) -> (usize, usize) {
+    for (index, one) in page.fills.iter().enumerate() {
+        for (other_index, other) in page.fills.iter().enumerate().skip(index + 1) {
+            if one.order.abs_diff(other.order) != 1 {
+                continue;
+            }
+            let overlaps = one.x_pt < other.x_pt + other.width_pt
+                && other.x_pt < one.x_pt + one.width_pt
+                && one.y_pt < other.y_pt + other.height_pt
+                && other.y_pt < one.y_pt + one.height_pt;
+            if overlaps == overlapping {
+                return (index, other_index);
+            }
+        }
+    }
+    panic!("the page holds an adjacent pair with overlapping={overlapping}");
 }
 
 #[test]
@@ -1471,70 +1551,6 @@ fn a_text_line_drawn_in_another_colour_is_a_colour_divergence() {
     let texts = kinds(&outcome, DivergenceKind::Text);
     assert!(
         texts.iter().any(|divergence| divergence.sub == "colour"),
-        "{:?}",
-        outcome.divergences
-    );
-}
-
-#[test]
-fn non_overlapping_elements_may_be_painted_in_any_order() {
-    let mut entry = own_entry("pptx/fills-outlines");
-    let page = &mut entry.pages.pages[0];
-    let (one, other) = {
-        let mut pair = None;
-        for (index, one) in page.fills.iter().enumerate() {
-            for (other_index, other) in page.fills.iter().enumerate().skip(index + 1) {
-                let overlaps = one.x_pt < other.x_pt + other.width_pt
-                    && other.x_pt < one.x_pt + one.width_pt
-                    && one.y_pt < other.y_pt + other.height_pt
-                    && other.y_pt < one.y_pt + one.height_pt;
-                if !overlaps && one.order != other.order {
-                    pair = Some((index, other_index));
-                    break;
-                }
-            }
-            if pair.is_some() {
-                break;
-            }
-        }
-        pair.expect("the shape's outline has non-overlapping sides")
-    };
-    let order = page.fills[one].order;
-    page.fills[one].order = page.fills[other].order;
-    page.fills[other].order = order;
-    let outcome = compare_with("pptx/fills-outlines", Some(&entry));
-    assert!(outcome.divergences.is_empty(), "{:?}", outcome.divergences);
-}
-
-#[test]
-fn overlapping_elements_painted_in_another_order_are_an_order_divergence() {
-    let mut entry = own_entry("pptx/fills-outlines");
-    let page = &mut entry.pages.pages[0];
-    let (one, other) = {
-        let mut pair = None;
-        for (index, one) in page.fills.iter().enumerate() {
-            for (other_index, other) in page.fills.iter().enumerate().skip(index + 1) {
-                let overlaps = one.x_pt < other.x_pt + other.width_pt
-                    && other.x_pt < one.x_pt + one.width_pt
-                    && one.y_pt < other.y_pt + other.height_pt
-                    && other.y_pt < one.y_pt + one.height_pt;
-                if overlaps && one.order != other.order {
-                    pair = Some((index, other_index));
-                    break;
-                }
-            }
-            if pair.is_some() {
-                break;
-            }
-        }
-        pair.expect("the shape's fill overlaps its outline rules")
-    };
-    let order = page.fills[one].order;
-    page.fills[one].order = page.fills[other].order;
-    page.fills[other].order = order;
-    let outcome = compare_with("pptx/fills-outlines", Some(&entry));
-    assert!(
-        !kinds(&outcome, DivergenceKind::Order).is_empty(),
         "{:?}",
         outcome.divergences
     );

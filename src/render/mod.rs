@@ -92,6 +92,7 @@
 //! paragraph may state, and the one canvas a document stating none is drawn on — are read from
 //! [`crate::vocabulary`], never restated here.
 
+pub(crate) mod colour;
 mod docx;
 mod draw;
 mod finish;
@@ -101,6 +102,7 @@ mod package;
 mod page;
 mod pdf;
 mod pptx;
+pub(crate) mod shape;
 mod theme;
 mod xlsx;
 mod xml;
@@ -116,6 +118,8 @@ use crate::writing::package::PackageError;
 pub(crate) use page::Colour;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use page::PathSegment;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use page::Shape;
 pub(crate) use page::{Image, Item, Page, Rule, Text};
 
 /// The faces a page may draw with.

@@ -467,12 +467,13 @@ a picture that changed is still reported. Both halves of the rule are held by on
 their identity: one build digest over every Rust source in `/src`, its
 `vocabulary.json`, its font, the parts a created deck is captured from (`assets/pptx-create/`), the
 parts and fragments a created Word document is built from (`assets/docx-create/`), the layout data it
-is measured with (`assets/docx-layout/`), the faces the page view draws with (`assets/fonts/`) and the
+is measured with (`assets/docx-layout/`), the faces the page view draws with (`assets/fonts/`), the
+standard's preset shape definitions the renderer evaluates (`assets/shape-definitions/`) and the
 line-break prohibitions the breaker reads (`assets/linebreak/`), each recorded as its own component
-under `pptx-create:`, `docx-create:`, `docx-layout:`, `fonts:` and `linebreak:` respectively, so the
-two are one crate and one digest and a replaced part moves both. A licence notice, the layout's
-`README.md`, its records and its probes are documentation rather than bytes the writer produces or the
-layout reads, so they are left out of the identity. Every engine identity also records a `codecs`
+under `pptx-create:`, `docx-create:`, `docx-layout:`, `fonts:`, `shape-definitions:` and
+`linebreak:` respectively, so the two are one crate and one digest and a replaced part moves both. A
+licence notice, the layout's `README.md`, its records and its probes are documentation rather than
+bytes the writer produces or the layout reads, so they are left out of the identity. Every engine identity also records a `codecs`
 digest over the resolved versions of the JPEG encoder and decoder, the PDF parser and object model,
 rasterizer and image decoders, the
 font program parser and glyph rasterizer the renderer draws a glyph with (`hayro-font`, the OpenType

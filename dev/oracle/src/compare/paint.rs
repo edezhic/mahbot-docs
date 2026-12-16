@@ -9,7 +9,8 @@
 //!
 //! A page's pixel class follows from what the record holds for it, so no page's class is a
 //! person's judgement: a picture or chart image covering more than half the page is the picture
-//! class, a page holding any painted area or stroke is the shapes class, and otherwise it is text.
+//! class, a page holding any painted area or stroke or a picture with no text is the shapes class,
+//! and otherwise it is text.
 
 use document_engine::reading::Picture;
 use document_engine::test_support::drawn::{MarkedFill, MarkedPath, MarkedSegment};
@@ -27,6 +28,8 @@ pub struct Area {
     pub height: f64,
     pub colour: [u8; 3],
     pub alpha: u8,
+    /// Its geometry, in absolute page coordinates; an empty list is the bounding rectangle.
+    pub segments: Vec<Segment>,
     pub order: u32,
 }
 
@@ -69,7 +72,8 @@ impl Box {
 
 named_readable! {
     /// A page's pixel class, derived from what the record holds: more than half the page covered
-    /// by pictures is the picture class, any painted area or stroke is the shapes class, else text.
+    /// by pictures is the picture class, painted areas or strokes or a picture on a page with no
+    /// text is the shapes class, else text.
     OfficePixelClass {
         Text => "text",
         Shapes => "shapes",
@@ -83,6 +87,102 @@ pub fn quantise(colour: [f64; 3]) -> [u8; 3] {
     colour.map(|channel| (channel.clamp(0.0, 1.0) * 255.0).round() as u8)
 }
 
+/// Quantise an engine alpha to the eight-bit value the record holds.
+#[must_use]
+pub fn alpha_channel(alpha: f64) -> u8 {
+    (alpha.clamp(0.0, 1.0) * 255.0).round() as u8
+}
+
+/// The four sides of a rectangle, in absolute page coordinates.
+#[must_use]
+pub fn rectangle_segments(x: f64, y: f64, width: f64, height: f64) -> Vec<Segment> {
+    vec![
+        Segment::Move(x, y),
+        Segment::Line(x, y, x + width, y),
+        Segment::Line(x + width, y, x + width, y + height),
+        Segment::Line(x + width, y + height, x, y + height),
+        Segment::Line(x, y + height, x, y),
+    ]
+}
+
+/// Recorded path segments in absolute page coordinates, with a rectangle when none are stored.
+fn recorded_segments(
+    segments: &[PathSegmentRecord],
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+) -> Vec<Segment> {
+    if segments.is_empty() {
+        return rectangle_segments(x, y, width, height);
+    }
+    let mut out = Vec::with_capacity(segments.len());
+    let mut current = (x, y);
+    for segment in segments {
+        match segment {
+            PathSegmentRecord::Move { x_pt, y_pt } => {
+                out.push(Segment::Move(*x_pt, *y_pt));
+                current = (*x_pt, *y_pt);
+            }
+            PathSegmentRecord::Line { x_pt, y_pt } => {
+                out.push(Segment::Line(current.0, current.1, *x_pt, *y_pt));
+                current = (*x_pt, *y_pt);
+            }
+            PathSegmentRecord::Curve {
+                x1_pt,
+                y1_pt,
+                x2_pt,
+                y2_pt,
+                x_pt,
+                y_pt,
+            } => {
+                out.push(Segment::Curve(*x1_pt, *y1_pt, *x2_pt, *y2_pt, *x_pt, *y_pt));
+                current = (*x_pt, *y_pt);
+            }
+        }
+    }
+    out
+}
+
+/// Marked path segments made absolute, with a rectangle when none are stored.
+fn marked_segments(
+    segments: &[MarkedSegment],
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+) -> Vec<Segment> {
+    if segments.is_empty() {
+        return rectangle_segments(x, y, width, height);
+    }
+    let mut out = Vec::with_capacity(segments.len());
+    let mut current = (0.0, 0.0);
+    for segment in segments {
+        match segment {
+            MarkedSegment::Move(sx, sy) => {
+                out.push(Segment::Move(x + sx, y + sy));
+                current = (*sx, *sy);
+            }
+            MarkedSegment::Line(sx, sy) => {
+                out.push(Segment::Line(x + current.0, y + current.1, x + sx, y + sy));
+                current = (*sx, *sy);
+            }
+            MarkedSegment::Curve(x1, y1, x2, y2, sx, sy) => {
+                out.push(Segment::Curve(
+                    x + x1,
+                    y + y1,
+                    x + x2,
+                    y + y2,
+                    x + sx,
+                    y + sy,
+                ));
+                current = (*sx, *sy);
+            }
+        }
+    }
+    out
+}
+
 /// Normalise one recorded page's fills and paths into the painted model.
 #[must_use]
 pub fn record_paint(page: &PageRecord) -> (Vec<Area>, Vec<PathMark>) {
@@ -91,15 +191,22 @@ pub fn record_paint(page: &PageRecord) -> (Vec<Area>, Vec<PathMark>) {
     let mut paths = Vec::new();
     for fill in &page.fills {
         push_area(
-            Area {
+            bounds_of(Area {
                 x: fill.x_pt,
                 y: fill.y_pt,
                 width: fill.width_pt,
                 height: fill.height_pt,
                 colour: fill.colour,
                 alpha: fill.alpha,
+                segments: recorded_segments(
+                    &fill.segments,
+                    fill.x_pt,
+                    fill.y_pt,
+                    fill.width_pt,
+                    fill.height_pt,
+                ),
                 order: fill.order,
-            },
+            }),
             page_area,
             &mut areas,
         );
@@ -155,15 +262,22 @@ pub fn engine_paint(
     let mut out_paths = Vec::new();
     for fill in fills {
         push_area(
-            Area {
+            bounds_of(Area {
                 x: fill.x_pt,
                 y: fill.y_pt,
                 width: fill.width_pt,
                 height: fill.height_pt,
                 colour: quantise(fill.colour),
-                alpha: 255,
+                alpha: alpha_channel(fill.alpha),
+                segments: marked_segments(
+                    &fill.segments,
+                    fill.x_pt,
+                    fill.y_pt,
+                    fill.width_pt,
+                    fill.height_pt,
+                ),
                 order: fill.order,
-            },
+            }),
             page_area,
             &mut areas,
         );
@@ -204,7 +318,7 @@ pub fn engine_paint(
             segments,
             path.width_pt,
             quantise(path.colour),
-            255,
+            alpha_channel(path.alpha),
             path.order,
             page_area,
             &mut areas,
@@ -212,6 +326,119 @@ pub fn engine_paint(
         );
     }
     (areas, out_paths)
+}
+
+/// The bounds of a path's painted geometry, from its curves' true extrema rather than their control
+/// points: a rounded curve stated by four cubic segments and one stated by twelve enclose the same
+/// shape, though their control points reach differently far.
+#[must_use]
+pub fn geometry_bounds(segments: &[Segment]) -> Option<(f64, f64, f64, f64)> {
+    let mut bounds: Option<(f64, f64, f64, f64)> = None;
+    let mut include = |x: f64, y: f64| {
+        if !x.is_finite() || !y.is_finite() {
+            return;
+        }
+        bounds = Some(match bounds {
+            Some((left, top, right, bottom)) => {
+                (left.min(x), top.min(y), right.max(x), bottom.max(y))
+            }
+            None => (x, y, x, y),
+        });
+    };
+    let mut current = (0.0, 0.0);
+    for segment in segments {
+        match *segment {
+            Segment::Move(x, y) => {
+                include(x, y);
+                current = (x, y);
+            }
+            Segment::Line(x0, y0, x1, y1) => {
+                include(x0, y0);
+                include(x1, y1);
+                current = (x1, y1);
+            }
+            Segment::Curve(x1, y1, x2, y2, x3, y3) => {
+                let (x0, y0) = current;
+                include(x0, y0);
+                include(x3, y3);
+                for axis in 0..2 {
+                    let (p0, p1, p2, p3) = if axis == 0 {
+                        (x0, x1, x2, x3)
+                    } else {
+                        (y0, y1, y2, y3)
+                    };
+                    let a = -p0 + 3.0 * p1 - 3.0 * p2 + p3;
+                    let b = 2.0 * (p0 - 2.0 * p1 + p2);
+                    let c = p1 - p0;
+                    let mut roots = Vec::new();
+                    if a.abs() <= f64::EPSILON {
+                        if b.abs() > f64::EPSILON {
+                            roots.push(-c / b);
+                        }
+                    } else {
+                        let discriminant = b * b - 4.0 * a * c;
+                        if discriminant >= 0.0 {
+                            let root = discriminant.sqrt();
+                            roots.push((-b + root) / (2.0 * a));
+                            roots.push((-b - root) / (2.0 * a));
+                        }
+                    }
+                    for t in roots {
+                        if t > 0.0 && t < 1.0 {
+                            let value = cubic(p0, p1, p2, p3, t);
+                            if axis == 0 {
+                                include(value, y0);
+                            } else {
+                                include(x0, value);
+                            }
+                        }
+                    }
+                }
+                current = (x3, y3);
+            }
+        }
+    }
+    bounds
+}
+
+/// A cubic Bézier's coordinate at `t`.
+fn cubic(p0: f64, p1: f64, p2: f64, p3: f64, t: f64) -> f64 {
+    let u = 1.0 - t;
+    u * u * u * p0 + 3.0 * u * u * t * p1 + 3.0 * u * t * t * p2 + t * t * t * p3
+}
+
+/// One path's segments moved by `(dx, dy)`.
+#[must_use]
+pub fn shifted(segments: &[Segment], dx: f64, dy: f64) -> Vec<Segment> {
+    segments
+        .iter()
+        .map(|segment| match *segment {
+            Segment::Move(x, y) => Segment::Move(x + dx, y + dy),
+            Segment::Line(x0, y0, x1, y1) => Segment::Line(x0 + dx, y0 + dy, x1 + dx, y1 + dy),
+            Segment::Curve(x1, y1, x2, y2, x, y) => {
+                Segment::Curve(x1 + dx, y1 + dy, x2 + dx, y2 + dy, x + dx, y + dy)
+            }
+        })
+        .collect()
+}
+
+/// One area with its extent taken from its painted geometry's true bounds when a curve's control
+/// points reach past the shape; a path of straight sides already has its bounds stored exactly.
+fn bounds_of(mut area: Area) -> Area {
+    if !area
+        .segments
+        .iter()
+        .any(|segment| matches!(segment, Segment::Curve(..)))
+    {
+        return area;
+    }
+    if let Some((left, top, right, bottom)) = geometry_bounds(&area.segments) {
+        area.x = left;
+        area.y = top;
+        area.width = right - left;
+        area.height = bottom - top;
+    }
+    area
 }
 
 /// Add one filled area unless it is empty or the page's own paper.
@@ -262,28 +489,35 @@ fn push_stroke(
             if (x1 - x0).abs() <= EPSILON && (y1 - y0).abs() <= EPSILON {
                 continue;
             }
-            let area = if (y1 - y0).abs() <= (x1 - x0).abs() {
-                Area {
-                    x: x0.min(x1),
-                    y: (y0 + y1) / 2.0 - width / 2.0,
-                    width: (x1 - x0).abs(),
-                    height: width,
-                    colour,
-                    alpha,
-                    order,
-                }
-            } else {
-                Area {
-                    x: (x0 + x1) / 2.0 - width / 2.0,
-                    y: y0.min(y1),
+            let (x, y, extent_width, extent_height) = if (y1 - y0).abs() <= (x1 - x0).abs() {
+                (
+                    x0.min(x1),
+                    (y0 + y1) / 2.0 - width / 2.0,
+                    (x1 - x0).abs(),
                     width,
-                    height: (y1 - y0).abs(),
+                )
+            } else {
+                (
+                    (x0 + x1) / 2.0 - width / 2.0,
+                    y0.min(y1),
+                    width,
+                    (y1 - y0).abs(),
+                )
+            };
+            push_area(
+                Area {
+                    x,
+                    y,
+                    width: extent_width,
+                    height: extent_height,
                     colour,
                     alpha,
+                    segments: rectangle_segments(x, y, extent_width, extent_height),
                     order,
-                }
-            };
-            push_area(area, page_area, areas);
+                },
+                page_area,
+                areas,
+            );
         }
         return;
     }
@@ -424,14 +658,17 @@ pub fn class_of(page: &PageRecord, areas: &[Area], paths: &[PathMark]) -> Office
     if page_area > 0.0 && picture_area(page) > 0.5 * page_area {
         return OfficePixelClass::Picture;
     }
-    if !areas.is_empty() || !paths.is_empty() {
+    if !areas.is_empty()
+        || !paths.is_empty()
+        || (page.lines.is_empty() && !page.pictures.is_empty())
+    {
         return OfficePixelClass::Shapes;
     }
     OfficePixelClass::Text
 }
 
 /// The pixel class a page's record implies: a picture or chart image covering most of the page,
-/// otherwise any painted area or stroke, otherwise text.
+/// otherwise any painted area, stroke or textless picture, otherwise text.
 #[must_use]
 pub fn page_class(page: &PageRecord) -> OfficePixelClass {
     let (areas, paths) = record_paint(page);
@@ -632,6 +869,7 @@ mod tests {
             height_pt: 100.0,
             colour: [255, 255, 255],
             alpha: 255,
+            segments: Vec::new(),
             order: 0,
         });
         page.paths.push(PathRecord {
@@ -660,6 +898,27 @@ mod tests {
     }
 
     #[test]
+    fn a_fill_with_no_stored_geometry_is_its_bounding_rectangle() {
+        let mut page = empty_page();
+        page.fills.push(FillRecord {
+            x_pt: 10.0,
+            y_pt: 20.0,
+            width_pt: 30.0,
+            height_pt: 40.0,
+            colour: [0, 0, 0],
+            alpha: 255,
+            segments: Vec::new(),
+            order: 0,
+        });
+        let (areas, _) = record_paint(&page);
+        assert_eq!(areas.len(), 1);
+        assert_eq!(
+            areas[0].segments,
+            rectangle_segments(10.0, 20.0, 30.0, 40.0)
+        );
+    }
+
+    #[test]
     fn pixel_classes_follow_from_what_the_record_holds() {
         let page = empty_page();
         assert_eq!(class_of(&page, &[], &[]), OfficePixelClass::Text);
@@ -671,6 +930,7 @@ mod tests {
             height_pt: 20.0,
             colour: [0, 0, 0],
             alpha: 255,
+            segments: Vec::new(),
             order: 0,
         });
         let (areas, paths) = record_paint(&with_fill);
@@ -690,6 +950,36 @@ mod tests {
                 order: 0,
             });
         assert_eq!(class_of(&with_picture, &[], &[]), OfficePixelClass::Picture);
+
+        let mut with_small_picture = empty_page();
+        with_small_picture
+            .pictures
+            .push(crate::oracle::record::PictureRecord {
+                x_pt: 10.0,
+                y_pt: 10.0,
+                width_pt: 20.0,
+                height_pt: 20.0,
+                order: 0,
+            });
+        assert_eq!(
+            class_of(&with_small_picture, &[], &[]),
+            OfficePixelClass::Shapes
+        );
+        with_small_picture
+            .lines
+            .push(crate::oracle::record::LineRecord {
+                text: "Caption".to_string(),
+                x_pt: 10.0,
+                y_pt: 40.0,
+                size_pt: 12.0,
+                colour: [0, 0, 0],
+                width_pt: 40.0,
+                order: 1,
+            });
+        assert_eq!(
+            class_of(&with_small_picture, &[], &[]),
+            OfficePixelClass::Text
+        );
     }
 
     #[test]
