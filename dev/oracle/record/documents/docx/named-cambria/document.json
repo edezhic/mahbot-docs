@@ -35,70 +35,149 @@
             "text": "A paragraph long enough to reach the end of",
             "x_pt": 144.1,
             "y_pt": 87.201,
-            "size_pt": 16.0
+            "size_pt": 16.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 306.32,
+            "order": 0
           },
           {
             "text": "its column and break where the face's own",
             "x_pt": 144.1,
             "y_pt": 105.951,
-            "size_pt": 16.0
+            "size_pt": 16.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 294.32,
+            "order": 2
           },
           {
             "text": "advances put the break, so a page states",
             "x_pt": 144.1,
             "y_pt": 124.701,
-            "size_pt": 16.0
+            "size_pt": 16.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 275.02,
+            "order": 4
           },
           {
             "text": "whether the counterpart keeps the family's",
             "x_pt": 144.1,
             "y_pt": 143.451,
-            "size_pt": 16.0
+            "size_pt": 16.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 298.02,
+            "order": 6
           },
           {
             "text": "metrics: every line here is measured in the",
             "x_pt": 144.1,
             "y_pt": 162.201,
-            "size_pt": 16.0
+            "size_pt": 16.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 293.57,
+            "order": 8
           },
           {
             "text": "face that stands in for the one named.",
             "x_pt": 144.1,
             "y_pt": 180.951,
-            "size_pt": 16.0
+            "size_pt": 16.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 254.784,
+            "order": 10
           },
           {
             "text": "A paragraph long enough to reach the end of its column and",
             "x_pt": 144.1,
             "y_pt": 194.951,
-            "size_pt": 11.0
+            "size_pt": 11.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 282.02,
+            "order": 11
           },
           {
             "text": "break where the face's own advances put the break, so a page",
             "x_pt": 144.1,
             "y_pt": 207.851,
-            "size_pt": 11.0
+            "size_pt": 11.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 289.97,
+            "order": 13
           },
           {
             "text": "states whether the counterpart keeps the family's metrics: every",
             "x_pt": 144.1,
             "y_pt": 220.751,
-            "size_pt": 11.0
+            "size_pt": 11.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 304.52,
+            "order": 15
           },
           {
             "text": "line here is measured in the face that stands in for the one",
             "x_pt": 144.1,
             "y_pt": 233.651,
-            "size_pt": 11.0
+            "size_pt": 11.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 273.22,
+            "order": 17
           },
           {
             "text": "named.",
             "x_pt": 144.1,
             "y_pt": 246.551,
-            "size_pt": 11.0
+            "size_pt": 11.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 34.353,
+            "order": 19
           }
         ],
-        "pictures": []
+        "pictures": [],
+        "fills": [],
+        "paths": []
       }
     ]
   },

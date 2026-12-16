@@ -63,364 +63,786 @@
             "text": "Canadian Aboriginal",
             "x_pt": 72.1,
             "y_pt": 86.251,
-            "size_pt": 16.0
+            "size_pt": 16.0,
+            "colour": [
+              46,
+              116,
+              181
+            ],
+            "width_pt": 133.584,
+            "order": 4
           },
           {
             "text": "The word  stands in a line of Latin prose, which breaks at its spaces. The word ᐁᐅᐌᐍᐒᐓᐝᐞᐟᐡᐣᐥᐦᐫᐬᐭ",
             "x_pt": 72.1,
             "y_pt": 99.301,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 428.8,
+            "order": 5
           },
           {
             "text": "stands in a line of Latin prose, which breaks at its spaces. The word  stands in a line of Latinᐮᐳᑉᑊᑌᑐᑗᑘ",
             "x_pt": 72.1,
             "y_pt": 110.851,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 429.75,
+            "order": 8
           },
           {
             "text": "prose, which breaks at its spaces. The word  stands in a line of Latin prose, which breaks at itsᑝᑞᑡᑦᑧᑩᑪᑫ",
             "x_pt": 72.1,
             "y_pt": 122.401,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 440.8,
+            "order": 11
           },
           {
             "text": "spaces. The word  stands in a line of Latin prose, which breaks at its spaces. The wordᑴᑵᑶᑷᒃᒅᒆᒡ",
             "x_pt": 72.1,
             "y_pt": 133.951,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 401.35,
+            "order": 14
           },
           {
             "text": "ᒣᒤᒬᒭᒮᒯᒻᓀᓉᓊᓋᓐᓑᓟᓦᓭ stands in a line of Latin prose, which breaks at its spaces. The word  stands in a",
             "x_pt": 72.1,
             "y_pt": 145.501,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 445.55,
+            "order": 17
           },
           {
             "text": "line of Latin prose, which breaks at its spaces. The word  stands in a line of Latin prose, whichᓷᓸᓹᔅᔆᔐᔓᔗ",
             "x_pt": 72.1,
             "y_pt": 157.051,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 438.2,
+            "order": 20
           },
           {
             "text": "breaks at its spaces. The word  stands in a line of Latin prose, which breaks at its spaces. Theᔘᔝᔞᔥᔦᔯᔰᔲ",
             "x_pt": 72.1,
             "y_pt": 168.601,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 438.9,
+            "order": 23
           },
           {
             "text": "word  stands in a line of Latin prose, which breaks at its spaces. The word  standsᕁᕂᕗᕛᕴᕻᕼᕾᖅᖎᖑᖕᖖᖧᗞᗡ",
             "x_pt": 72.1,
             "y_pt": 180.151,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 453.65,
+            "order": 26
           },
           {
             "text": "in a line of Latin prose, which breaks at its spaces. The word  stands in a line of Latin prose, whichᙆ᙮ᙰᙱᙳ",
             "x_pt": 72.1,
             "y_pt": 191.701,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 444.9,
+            "order": 29
           },
           {
             "text": "breaks at its spaces. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin",
             "x_pt": 72.1,
             "y_pt": 203.251,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 427.35,
+            "order": 32
           },
           {
             "text": "alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its",
             "x_pt": 72.1,
             "y_pt": 214.801,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 450.95,
+            "order": 34
           },
           {
             "text": "words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks",
             "x_pt": 72.1,
             "y_pt": 226.351,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 450.15,
+            "order": 36
           },
           {
             "text": "at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is",
             "x_pt": 72.1,
             "y_pt": 237.901,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 452.65,
+            "order": 38
           },
           {
             "text": "Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces",
             "x_pt": 72.1,
             "y_pt": 249.451,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 426.8,
+            "order": 40
           },
           {
             "text": "between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone,",
             "x_pt": 72.1,
             "y_pt": 261.001,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 449.85,
+            "order": 42
           },
           {
             "text": "so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words.",
             "x_pt": 72.1,
             "y_pt": 272.551,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 453.75,
+            "order": 44
           },
           {
             "text": "This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the",
             "x_pt": 72.1,
             "y_pt": 284.101,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 445.15,
+            "order": 46
           },
           {
             "text": "spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin",
             "x_pt": 72.1,
             "y_pt": 295.651,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 451.8,
+            "order": 48
           },
           {
             "text": "alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its",
             "x_pt": 72.1,
             "y_pt": 307.201,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 450.95,
+            "order": 50
           },
           {
             "text": "words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks",
             "x_pt": 72.1,
             "y_pt": 318.751,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 450.15,
+            "order": 52
           },
           {
             "text": "at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is",
             "x_pt": 72.1,
             "y_pt": 330.301,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 452.65,
+            "order": 54
           },
           {
             "text": "Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces",
             "x_pt": 72.1,
             "y_pt": 341.851,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 426.8,
+            "order": 56
           },
           {
             "text": "between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone,",
             "x_pt": 72.1,
             "y_pt": 353.401,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 449.85,
+            "order": 58
           },
           {
             "text": "so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words.",
             "x_pt": 72.1,
             "y_pt": 364.951,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 453.75,
+            "order": 60
           },
           {
             "text": "This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the",
             "x_pt": 72.1,
             "y_pt": 376.501,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 445.15,
+            "order": 62
           },
           {
             "text": "spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin",
             "x_pt": 72.1,
             "y_pt": 388.051,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 451.8,
+            "order": 64
           },
           {
             "text": "alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its",
             "x_pt": 72.1,
             "y_pt": 399.601,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 450.95,
+            "order": 66
           },
           {
             "text": "words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks",
             "x_pt": 72.1,
             "y_pt": 411.151,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 450.15,
+            "order": 68
           },
           {
             "text": "at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is",
             "x_pt": 72.1,
             "y_pt": 422.701,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 452.65,
+            "order": 70
           },
           {
             "text": "Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces",
             "x_pt": 72.1,
             "y_pt": 434.251,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 426.8,
+            "order": 72
           },
           {
             "text": "between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone,",
             "x_pt": 72.1,
             "y_pt": 445.801,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 449.85,
+            "order": 74
           },
           {
             "text": "so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words.",
             "x_pt": 72.1,
             "y_pt": 457.351,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 453.75,
+            "order": 76
           },
           {
             "text": "This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the",
             "x_pt": 72.1,
             "y_pt": 468.901,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 445.15,
+            "order": 78
           },
           {
             "text": "spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin",
             "x_pt": 72.1,
             "y_pt": 480.451,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 451.8,
+            "order": 80
           },
           {
             "text": "alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its",
             "x_pt": 72.1,
             "y_pt": 492.001,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 450.95,
+            "order": 82
           },
           {
             "text": "words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks",
             "x_pt": 72.1,
             "y_pt": 503.551,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 450.15,
+            "order": 84
           },
           {
             "text": "at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is",
             "x_pt": 72.1,
             "y_pt": 515.101,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 452.65,
+            "order": 86
           },
           {
             "text": "Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces",
             "x_pt": 72.1,
             "y_pt": 526.651,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 426.8,
+            "order": 88
           },
           {
             "text": "between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone,",
             "x_pt": 72.1,
             "y_pt": 538.201,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 449.85,
+            "order": 90
           },
           {
             "text": "so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words.",
             "x_pt": 72.1,
             "y_pt": 549.751,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 453.75,
+            "order": 92
           },
           {
             "text": "This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the",
             "x_pt": 72.1,
             "y_pt": 561.301,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 445.15,
+            "order": 94
           },
           {
             "text": "spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin",
             "x_pt": 72.1,
             "y_pt": 572.851,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 451.8,
+            "order": 96
           },
           {
             "text": "alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its",
             "x_pt": 72.1,
             "y_pt": 584.401,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 450.95,
+            "order": 98
           },
           {
             "text": "words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks",
             "x_pt": 72.1,
             "y_pt": 595.951,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 450.15,
+            "order": 100
           },
           {
             "text": "at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is",
             "x_pt": 72.1,
             "y_pt": 607.501,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 452.65,
+            "order": 102
           },
           {
             "text": "Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces",
             "x_pt": 72.1,
             "y_pt": 619.051,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 426.8,
+            "order": 104
           },
           {
             "text": "between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone,",
             "x_pt": 72.1,
             "y_pt": 630.601,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 449.85,
+            "order": 106
           },
           {
             "text": "so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words.",
             "x_pt": 72.1,
             "y_pt": 642.151,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 453.75,
+            "order": 108
           },
           {
             "text": "This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the",
             "x_pt": 72.1,
             "y_pt": 653.701,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 445.15,
+            "order": 110
           },
           {
             "text": "spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin",
             "x_pt": 72.1,
             "y_pt": 665.251,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 451.8,
+            "order": 112
           },
           {
             "text": "alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its",
             "x_pt": 72.1,
             "y_pt": 676.801,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 450.95,
+            "order": 114
           },
           {
             "text": "words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks",
             "x_pt": 72.1,
             "y_pt": 688.351,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 450.15,
+            "order": 116
           },
           {
             "text": "at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is",
             "x_pt": 72.1,
             "y_pt": 699.901,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 452.65,
+            "order": 118
           },
           {
             "text": "Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces",
             "x_pt": 72.1,
             "y_pt": 711.451,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 426.8,
+            "order": 120
           },
           {
             "text": "between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone,",
             "x_pt": 72.1,
             "y_pt": 723.001,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 449.85,
+            "order": 122
           },
           {
             "text": "so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words.",
             "x_pt": 72.1,
             "y_pt": 734.551,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 453.75,
+            "order": 124
           },
           {
             "text": "This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the",
             "x_pt": 72.1,
             "y_pt": 746.101,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 445.15,
+            "order": 126
           },
           {
             "text": "spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin",
             "x_pt": 72.1,
             "y_pt": 757.651,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 451.8,
+            "order": 128
           },
           {
             "text": "Page 1 of 2",
             "x_pt": 72.1,
             "y_pt": 803.851,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 45.2,
+            "order": 0
           }
         ],
-        "pictures": []
+        "pictures": [],
+        "fills": [],
+        "paths": []
       },
       {
         "page": 2,
@@ -434,64 +856,136 @@
             "text": "alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its",
             "x_pt": 72.1,
             "y_pt": 80.901,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 450.95,
+            "order": 4
           },
           {
             "text": "words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks",
             "x_pt": 72.1,
             "y_pt": 92.451,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 450.15,
+            "order": 6
           },
           {
             "text": "at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is",
             "x_pt": 72.1,
             "y_pt": 104.001,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 452.65,
+            "order": 8
           },
           {
             "text": "Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces",
             "x_pt": 72.1,
             "y_pt": 115.551,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 426.8,
+            "order": 10
           },
           {
             "text": "between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone,",
             "x_pt": 72.1,
             "y_pt": 127.101,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 449.85,
+            "order": 12
           },
           {
             "text": "so it breaks at the spaces between its words.",
             "x_pt": 72.1,
             "y_pt": 138.651,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 178.25,
+            "order": 14
           },
           {
             "text": "The second heading",
             "x_pt": 72.1,
             "y_pt": 155.551,
-            "size_pt": 16.0
+            "size_pt": 16.0,
+            "colour": [
+              46,
+              116,
+              181
+            ],
+            "width_pt": 127.856,
+            "order": 16
           },
           {
             "text": "Canadian Aboriginal.................................................................................................................................................1",
             "x_pt": 72.1,
             "y_pt": 168.601,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 451.3,
+            "order": 17
           },
           {
             "text": "The second heading.................................................................................................................................................. 2",
             "x_pt": 72.1,
             "y_pt": 180.151,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 451.3,
+            "order": 20
           },
           {
             "text": "Page 2 of 2",
             "x_pt": 72.1,
             "y_pt": 803.851,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 45.2,
+            "order": 0
           }
         ],
-        "pictures": []
+        "pictures": [],
+        "fills": [],
+        "paths": []
       }
     ]
   },

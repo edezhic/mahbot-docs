@@ -88,6 +88,10 @@
     "line_size_tolerance_pt": 0.5,
     "picture_position_tolerance_pt": 2.0,
     "picture_size_tolerance_pt": 2.0,
+    "fill_position_tolerance_pt": 2.0,
+    "fill_extent_tolerance_pt": 0.5,
+    "stroke_width_tolerance_pt": 0.5,
+    "path_geometry_tolerance_pt": 2.0,
     "symbol_faces": [
       "OpenSymbol",
       "Symbol",
@@ -95,6 +99,14 @@
       "Wingdings 2",
       "Wingdings 3",
       "Webdings"
-    ]
+    ],
+    "pixel": {
+      "channel_threshold": 16,
+      "classes": {
+        "text": 0.01,
+        "shapes": 0.03,
+        "picture": 0.05
+      }
+    }
   }
 }

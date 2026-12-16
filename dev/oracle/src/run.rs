@@ -203,12 +203,21 @@ pub fn verify(root: &Path, out: &mut dyn Write) -> Result<Summary, String> {
 ///
 /// # Errors
 ///
-/// The reference is absent, two runs do not reproduce the same pages, or the record written does not
-/// read back as the one it describes: a record that is not reproducible, or does not describe
-/// itself, is never reported as recorded. A document that cannot be produced or laid out is a
-/// verdict (`FAIL`), not a refusal: nothing is written while any document fails, and a document that
-/// fails only in the second survey is a verdict too.
+/// The reference is absent, a recovery copy from an earlier recording still exists, two runs do not
+/// reproduce the same pages, or the record written does not read back as the one it describes: a
+/// record that is not reproducible, or does not describe itself, is never reported as recorded. A
+/// document that cannot be produced or laid out is a verdict (`FAIL`), not a refusal: nothing is
+/// written while any document fails, and a document that fails only in the second survey is a
+/// verdict too. A failure after the record is written restores the previous record, or keeps the
+/// recovery copy and names its path; a recovery copy that cannot be removed is reported.
 pub fn record(root: &Path, out: &mut dyn Write) -> Result<Summary, String> {
+    let backup = recovery_path(root);
+    if backup.exists() {
+        return Err(format!(
+            "{} already exists: remove the recovery copy left by an earlier record before recording",
+            backup.display()
+        ));
+    }
     let reference = reference::find()?;
     let _ = writeln!(out, "{}", announce(&reference));
     let set = FontSet::resolve(&reference.installation)?;
@@ -265,19 +274,87 @@ pub fn record(root: &Path, out: &mut dyn Write) -> Result<Summary, String> {
             Outcome::Failed(_) => None,
         })
         .collect();
-    let removed = Record::write(root, &identity, &set.config, &laid)?;
-    // Read back what was written, and compare it with what was written: a record that does not
-    // describe itself, or reads back as something else, is a failed write — never a successful run
-    // that leaves a broken record for the next reader.
-    let written = Record::load(root).map_err(|error| {
+    let calibration = crate::oracle::compare::fractions::calibration_path(root)?;
+    let _ = writeln!(
+        out,
+        "measuring pixel fractions with calibration {}",
+        calibration.display()
+    );
+    std::fs::create_dir_all(root)
+        .map_err(|error| format!("cannot create {}: {error}", root.display()))?;
+    // Stage and validate the new record and measure its pixel fractions before the committed
+    // record changes, so a measurement or validation failure cannot leave it out of step.
+    let staged = temp.path().join("staged-record");
+    Record::write(&staged, &identity, &set.config, &laid)?;
+    let staged_written = Record::load(&staged).map_err(|error| {
         format!(
-            "the record written to {} does not describe itself: {error}",
-            root.display()
+            "the record staged at {} does not describe itself: {error}",
+            staged.display()
         )
     })?;
     let written_documents: Vec<&DocumentRecord> =
         laid.iter().map(|(document, _)| document).collect();
-    reads_back(root, &written, &identity, &written_documents)?;
+    reads_back(&staged, &staged_written, &identity, &written_documents)?;
+    let fractions = crate::oracle::compare::fractions::measure(&staged, &calibration)?;
+    let prepared = crate::oracle::compare::fractions::prepare(root, fractions)?;
+    if let Err(error) = snapshot_record(root, &backup) {
+        let cleanup = match std::fs::remove_dir_all(&backup) {
+            Ok(()) => String::new(),
+            Err(cleanup) => format!(
+                "; the partial recovery copy {} could not be removed: {cleanup}; remove it before recording again",
+                backup.display()
+            ),
+        };
+        return Err(format!("{error}{cleanup}"));
+    }
+    let committed = (|| -> Result<(Vec<String>, usize), String> {
+        let removed = Record::write(root, &identity, &set.config, &laid)?;
+        // Read back what was written, and compare it with what was written: a record that does not
+        // describe itself, or reads back as something else, is a failed write — never a successful
+        // run that leaves a broken record for the next reader.
+        let written = Record::load(root).map_err(|error| {
+            format!(
+                "the record written to {} does not describe itself: {error}",
+                root.display()
+            )
+        })?;
+        reads_back(root, &written, &identity, &written_documents)?;
+        let count = prepared.publish()?;
+        Ok((removed, count))
+    })();
+    let (removed, count) = match committed {
+        Ok(committed) => {
+            if let Err(error) = std::fs::remove_dir_all(&backup) {
+                return Err(format!(
+                    "the record was written, but the recovery copy {} could not be removed: {error}; remove it before recording again",
+                    backup.display()
+                ));
+            }
+            committed
+        }
+        Err(error) => {
+            let cleanup = match restore_record(root, &backup) {
+                Ok(()) => match std::fs::remove_dir_all(&backup) {
+                    Ok(()) => String::new(),
+                    Err(cleanup) => format!(
+                        "; the previous record was restored, but the recovery copy {} could not be removed: {cleanup}; remove it before recording again",
+                        backup.display()
+                    ),
+                },
+                Err(restore) => format!(
+                    "; the previous record could not be restored: {restore}; the recovery copy is \
+                     at {}",
+                    backup.display()
+                ),
+            };
+            return Err(format!("{error}{cleanup}"));
+        }
+    };
+    let _ = writeln!(
+        out,
+        "recorded {count} pixel fractions in {}",
+        crate::oracle::compare::fractions::path(root).display()
+    );
     for (document, _) in &laid {
         let _ = writeln!(out, "RECORDED {}", document.id);
     }
@@ -333,6 +410,98 @@ fn reproduced<'a>(
         }
     }
     (differences, failed)
+}
+
+/// The recovery copy's path: beside the record root, never inside the committed record tree.
+fn recovery_path(root: &Path) -> PathBuf {
+    let absolute = std::path::absolute(root).unwrap_or_else(|_| root.to_path_buf());
+    let name = absolute.file_name().map_or_else(
+        || "record".to_string(),
+        |name| name.to_string_lossy().into_owned(),
+    );
+    match absolute.parent() {
+        Some(parent) => parent.join(format!("{name}-record-before")),
+        None => std::env::temp_dir().join(format!("{name}-record-before")),
+    }
+}
+
+/// The entries [`Record::write`] owns; a rollback restores only these, leaving the record's README
+/// and other hand-kept files alone.
+const RECORD_ENTRIES: [&str; 3] = ["documents", "fonts.conf", "identity.json"];
+
+/// Copy the record-owned entries of `root` under `backup`, when they exist, so a failure after a
+/// commit can restore them.
+fn snapshot_record(root: &Path, backup: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(backup)
+        .map_err(|error| format!("cannot create {}: {error}", backup.display()))?;
+    for name in RECORD_ENTRIES {
+        let source = root.join(name);
+        if record_entry(&source)?.is_some() {
+            copy_path(&source, &backup.join(name))?;
+        }
+    }
+    Ok(())
+}
+
+/// Restore the record-owned entries of `root` from `backup`, removing entries the failed write
+/// created that did not exist before.
+fn restore_record(root: &Path, backup: &Path) -> Result<(), String> {
+    for name in RECORD_ENTRIES {
+        let target = root.join(name);
+        if let Some(metadata) = record_entry(&target)? {
+            if metadata.is_dir() {
+                std::fs::remove_dir_all(&target)
+                    .map_err(|error| format!("cannot remove {}: {error}", target.display()))?;
+            } else {
+                std::fs::remove_file(&target)
+                    .map_err(|error| format!("cannot remove {}: {error}", target.display()))?;
+            }
+        }
+        let source = backup.join(name);
+        if record_entry(&source)?.is_some() {
+            copy_path(&source, &target)?;
+        }
+    }
+    Ok(())
+}
+
+/// The metadata of a record entry, `None` when it is absent, and a refusal for an entry that is a
+/// symlink: a rollback must copy what the record holds, never materialise another target.
+fn record_entry(path: &Path) -> Result<Option<std::fs::Metadata>, String> {
+    match std::fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_symlink() => {
+            Err(format!("{} is a symlink", path.display()))
+        }
+        Ok(metadata) => Ok(Some(metadata)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(format!("cannot read {}: {error}", path.display())),
+    }
+}
+
+/// Copy a file or a directory tree.
+fn copy_path(from: &Path, to: &Path) -> Result<(), String> {
+    let Some(metadata) = record_entry(from)? else {
+        return Err(format!("{} does not exist", from.display()));
+    };
+    if metadata.is_dir() {
+        std::fs::create_dir_all(to)
+            .map_err(|error| format!("cannot create {}: {error}", to.display()))?;
+        let entries = std::fs::read_dir(from)
+            .map_err(|error| format!("cannot read {}: {error}", from.display()))?;
+        for entry in entries {
+            let entry =
+                entry.map_err(|error| format!("cannot read {}: {error}", from.display()))?;
+            copy_path(&entry.path(), &to.join(entry.file_name()))?;
+        }
+    } else {
+        if let Some(parent) = to.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|error| format!("cannot create {}: {error}", parent.display()))?;
+        }
+        std::fs::copy(from, to)
+            .map_err(|error| format!("cannot copy {}: {error}", from.display()))?;
+    }
+    Ok(())
 }
 
 /// Refuse a record that does not read back as the one just written: the same identity, and every
@@ -865,8 +1034,13 @@ mod tests {
                         x_pt: 72.0,
                         y_pt: 100.0,
                         size_pt: 10.0,
+                        colour: [0, 0, 0],
+                        width_pt: 0.0,
+                        order: 0,
                     }],
                     pictures: Vec::new(),
+                    fills: Vec::new(),
+                    paths: Vec::new(),
                 }],
             },
             cells: None,
@@ -1051,6 +1225,9 @@ mod tests {
             x_pt: 72.0,
             y_pt: 100.0,
             size_pt: 10.0,
+            colour: [0, 0, 0],
+            width_pt: 0.0,
+            order: 0,
         }];
         let written = Record {
             identity: identity.clone(),
@@ -1077,5 +1254,28 @@ mod tests {
         )
         .expect_err("a record missing an entry must be refused");
         assert!(message.contains("0 entries"), "{message}");
+    }
+
+    #[test]
+    fn a_leftover_recovery_copy_refuses_before_the_reference_is_needed() {
+        let temp = TempArea::new("run-recovery").unwrap();
+        let root = temp.path().join("record");
+        let backup = recovery_path(&root);
+        assert!(
+            !backup.starts_with(&root),
+            "the recovery copy is beside the root"
+        );
+        assert!(
+            !recovery_path(Path::new(".")).starts_with(Path::new(".")),
+            "a root with no file name still gets a copy beside it"
+        );
+        std::fs::create_dir_all(&backup).unwrap();
+        let mut out = Vec::new();
+        let error = match record(&root, &mut out) {
+            Err(error) => error,
+            Ok(_) => panic!("a leftover recovery copy must refuse"),
+        };
+        assert!(error.contains(&backup.display().to_string()), "{error}");
+        assert!(error.contains("already exists"), "{error}");
     }
 }

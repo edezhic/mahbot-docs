@@ -2,8 +2,9 @@
 //! documents the engine's writer produces, and the engine's own PDF pages compared against an
 //! independent rasteriser.
 //!
-//! It is a report, never a gate: a disagreement is reviewed by a person rather than by an exit
-//! code. Its own invariants need no outside program.
+//! It is a gate for what a page shows: a structural divergence no decision or statement covers, a
+//! pixel regression, a stale decision or statement, or a failed control fails it. Its own
+//! invariants need no outside program.
 //!
 //! The modes are `#[ignore]`d tests, listed with their arguments in `dev/oracle/README.md`. A mode's
 //! own arguments are everything after libtest's `--` separator; `--exact` is required, because a

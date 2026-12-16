@@ -30,7 +30,8 @@
 //! (`Calc!B2:B9`) or a function family (`function:VLOOKUP`) — and states the side it blames, its
 //! own cause, and why. It is used when it covers at least one disagreement this run; a decision that
 //! covers none is **stale** and fails the run, exactly as a page decision does. An unreviewed
-//! disagreement is reported and does not fail the run: this is a report, not a gate.
+//! disagreement is reported and does not fail the run: the gate's verdict is about what a page
+//! shows, and the next review reads the printed cell line.
 
 use std::collections::BTreeMap;
 use std::path::Path;

@@ -35,94 +35,201 @@
             "text": "A paragraph long enough to reach",
             "x_pt": 144.1,
             "y_pt": 85.301,
-            "size_pt": 16.0
+            "size_pt": 16.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 316.85,
+            "order": 0
           },
           {
             "text": "the end of its column and break",
             "x_pt": 144.1,
             "y_pt": 103.451,
-            "size_pt": 16.0
+            "size_pt": 16.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 307.2,
+            "order": 2
           },
           {
             "text": "where the face's own advances",
             "x_pt": 144.1,
             "y_pt": 121.601,
-            "size_pt": 16.0
+            "size_pt": 16.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 288.0,
+            "order": 4
           },
           {
             "text": "put the break, so a page states",
             "x_pt": 144.1,
             "y_pt": 139.751,
-            "size_pt": 16.0
+            "size_pt": 16.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 307.2,
+            "order": 6
           },
           {
             "text": "whether the counterpart keeps",
             "x_pt": 144.1,
             "y_pt": 157.901,
-            "size_pt": 16.0
+            "size_pt": 16.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 288.0,
+            "order": 8
           },
           {
             "text": "the family's metrics: every line",
             "x_pt": 144.1,
             "y_pt": 176.051,
-            "size_pt": 16.0
+            "size_pt": 16.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 316.85,
+            "order": 10
           },
           {
             "text": "here is measured in the face",
             "x_pt": 144.1,
             "y_pt": 194.201,
-            "size_pt": 16.0
+            "size_pt": 16.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 278.4,
+            "order": 12
           },
           {
             "text": "that stands in for the one",
             "x_pt": 144.1,
             "y_pt": 212.351,
-            "size_pt": 16.0
+            "size_pt": 16.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 259.2,
+            "order": 14
           },
           {
             "text": "named.",
             "x_pt": 144.1,
             "y_pt": 230.501,
-            "size_pt": 16.0
+            "size_pt": 16.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 57.6,
+            "order": 16
           },
           {
             "text": "A paragraph long enough to reach the end of",
             "x_pt": 144.1,
             "y_pt": 244.501,
-            "size_pt": 11.0
+            "size_pt": 11.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 290.4,
+            "order": 17
           },
           {
             "text": "its column and break where the face's own",
             "x_pt": 144.1,
             "y_pt": 256.951,
-            "size_pt": 11.0
+            "size_pt": 11.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 277.2,
+            "order": 19
           },
           {
             "text": "advances put the break, so a page states",
             "x_pt": 144.1,
             "y_pt": 269.401,
-            "size_pt": 11.0
+            "size_pt": 11.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 270.6,
+            "order": 21
           },
           {
             "text": "whether the counterpart keeps the family's",
             "x_pt": 144.1,
             "y_pt": 281.851,
-            "size_pt": 11.0
+            "size_pt": 11.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 283.8,
+            "order": 23
           },
           {
             "text": "metrics: every line here is measured in the",
             "x_pt": 144.1,
             "y_pt": 294.301,
-            "size_pt": 11.0
+            "size_pt": 11.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 290.4,
+            "order": 25
           },
           {
             "text": "face that stands in for the one named.",
             "x_pt": 144.1,
             "y_pt": 306.751,
-            "size_pt": 11.0
+            "size_pt": 11.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 250.8,
+            "order": 27
           }
         ],
-        "pictures": []
+        "pictures": [],
+        "fills": [],
+        "paths": []
       }
     ]
   },

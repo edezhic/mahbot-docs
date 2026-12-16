@@ -60,22 +60,45 @@
             "text": "Quarterly report",
             "x_pt": 72.1,
             "y_pt": 44.301,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 64.61,
+            "order": 0
           },
           {
             "text": "Before the page that carries only the header and the footer.",
             "x_pt": 72.1,
             "y_pt": 80.901,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 234.38,
+            "order": 5
           },
           {
             "text": "Page 1 of 3",
             "x_pt": 72.1,
             "y_pt": 803.851,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 45.2,
+            "order": 1
           }
         ],
-        "pictures": []
+        "pictures": [],
+        "fills": [],
+        "paths": []
       },
       {
         "page": 2,
@@ -89,16 +112,32 @@
             "text": "Quarterly report",
             "x_pt": 72.1,
             "y_pt": 44.301,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 64.61,
+            "order": 0
           },
           {
             "text": "Page 2 of 3",
             "x_pt": 72.1,
             "y_pt": 803.851,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 45.2,
+            "order": 1
           }
         ],
-        "pictures": []
+        "pictures": [],
+        "fills": [],
+        "paths": []
       },
       {
         "page": 3,
@@ -112,22 +151,45 @@
             "text": "Quarterly report",
             "x_pt": 72.1,
             "y_pt": 44.301,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 64.61,
+            "order": 0
           },
           {
             "text": "After it.",
             "x_pt": 72.1,
             "y_pt": 80.901,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 31.61,
+            "order": 5
           },
           {
             "text": "Page 3 of 3",
             "x_pt": 72.1,
             "y_pt": 803.851,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 45.2,
+            "order": 1
           }
         ],
-        "pictures": []
+        "pictures": [],
+        "fills": [],
+        "paths": []
       }
     ]
   },

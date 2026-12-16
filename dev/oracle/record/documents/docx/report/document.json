@@ -141,141 +141,539 @@
             "text": "Quarterly report",
             "x_pt": 72.1,
             "y_pt": 44.301,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 64.61,
+            "order": 0
           },
           {
             "text": "Quarterly report",
             "x_pt": 72.1,
             "y_pt": 86.251,
-            "size_pt": 16.0
+            "size_pt": 16.0,
+            "colour": [
+              46,
+              116,
+              181
+            ],
+            "width_pt": 103.36,
+            "order": 5
           },
           {
             "text": "Every page in this record is the writer's own output, laid out by the outside reference. This paragraph is long",
             "x_pt": 72.1,
             "y_pt": 99.301,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 435.0,
+            "order": 6
           },
           {
             "text": "enough that the reference has to break it across several lines, which is what makes a page boundary worth",
             "x_pt": 72.1,
             "y_pt": 110.851,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 425.4,
+            "order": 8
           },
           {
             "text": "recording at all. The words after it are ordinary prose.",
             "x_pt": 72.1,
             "y_pt": 122.401,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 214.4,
+            "order": 10
           },
           {
             "text": "Revenue by region",
             "x_pt": 72.1,
             "y_pt": 136.651,
-            "size_pt": 13.0
+            "size_pt": 13.0,
+            "colour": [
+              46,
+              116,
+              181
+            ],
+            "width_pt": 98.111,
+            "order": 11
           },
           {
             "text": "● North",
             "x_pt": 90.1,
             "y_pt": 148.901,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 41.29,
+            "order": 12
           },
           {
             "text": "● South",
             "x_pt": 90.1,
             "y_pt": 160.451,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 41.3,
+            "order": 14
           },
           {
             "text": "● East",
             "x_pt": 90.1,
             "y_pt": 172.001,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 35.16,
+            "order": 16
           },
           {
             "text": "● West",
             "x_pt": 90.1,
             "y_pt": 183.551,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 38.5,
+            "order": 18
           },
           {
             "text": "The same regions, in the order the report reads them:",
             "x_pt": 72.1,
             "y_pt": 195.101,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 211.38,
+            "order": 20
           },
           {
             "text": "1. North",
             "x_pt": 72.1,
             "y_pt": 206.651,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 59.29,
+            "order": 21
           },
           {
             "text": "2. South",
             "x_pt": 72.1,
             "y_pt": 218.201,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 59.3,
+            "order": 23
           },
           {
             "text": "3. East",
             "x_pt": 72.1,
             "y_pt": 229.751,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 53.16,
+            "order": 25
           },
           {
             "text": "4. West",
             "x_pt": 72.1,
             "y_pt": 241.301,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 56.5,
+            "order": 27
           },
           {
             "text": "Detail",
             "x_pt": 72.1,
             "y_pt": 254.651,
-            "size_pt": 12.0
+            "size_pt": 12.0,
+            "colour": [
+              31,
+              77,
+              120
+            ],
+            "width_pt": 29.256,
+            "order": 29
           },
           {
             "text": "Region Revenue Growth",
             "x_pt": 77.75,
             "y_pt": 267.151,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 334.14,
+            "order": 30
           },
           {
             "text": "North 1 200 4%",
             "x_pt": 77.75,
             "y_pt": 279.201,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 314.18,
+            "order": 33
           },
           {
             "text": "South 980 2%",
             "x_pt": 77.75,
             "y_pt": 291.251,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 314.18,
+            "order": 36
           },
           {
             "text": "East 1 540 7%",
             "x_pt": 77.75,
             "y_pt": 303.301,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 314.18,
+            "order": 39
           },
           {
             "text": "The full breakdown is published.",
             "x_pt": 72.1,
             "y_pt": 445.351,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              5,
+              99,
+              193
+            ],
+            "width_pt": 131.81,
+            "order": 52
           },
           {
             "text": "Page 1 of 2",
             "x_pt": 72.1,
             "y_pt": 803.851,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 45.2,
+            "order": 1
           }
         ],
         "pictures": [
           {
             "x_pt": 72.0,
-            "y_pt": 306.401,
+            "y_pt": 306.5,
             "width_pt": 240.0,
-            "height_pt": 120.0
+            "height_pt": 119.9,
+            "order": 51
+          }
+        ],
+        "fills": [],
+        "paths": [
+          {
+            "segments": [
+              {
+                "Move": {
+                  "x_pt": 72.05,
+                  "y_pt": 258.051
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 523.85,
+                  "y_pt": 258.051
+                }
+              }
+            ],
+            "width_pt": 0.5,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "alpha": 255,
+            "order": 42
+          },
+          {
+            "segments": [
+              {
+                "Move": {
+                  "x_pt": 72.55,
+                  "y_pt": 270.051
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 523.35,
+                  "y_pt": 270.051
+                }
+              }
+            ],
+            "width_pt": 0.5,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "alpha": 255,
+            "order": 43
+          },
+          {
+            "segments": [
+              {
+                "Move": {
+                  "x_pt": 72.55,
+                  "y_pt": 282.151
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 523.35,
+                  "y_pt": 282.151
+                }
+              }
+            ],
+            "width_pt": 0.5,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "alpha": 255,
+            "order": 44
+          },
+          {
+            "segments": [
+              {
+                "Move": {
+                  "x_pt": 72.55,
+                  "y_pt": 294.151
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 523.35,
+                  "y_pt": 294.151
+                }
+              }
+            ],
+            "width_pt": 0.5,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "alpha": 255,
+            "order": 45
+          },
+          {
+            "segments": [
+              {
+                "Move": {
+                  "x_pt": 72.05,
+                  "y_pt": 306.251
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 523.85,
+                  "y_pt": 306.251
+                }
+              }
+            ],
+            "width_pt": 0.5,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "alpha": 255,
+            "order": 46
+          },
+          {
+            "segments": [
+              {
+                "Move": {
+                  "x_pt": 72.3,
+                  "y_pt": 257.801
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 72.3,
+                  "y_pt": 306.501
+                }
+              }
+            ],
+            "width_pt": 0.5,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "alpha": 255,
+            "order": 47
+          },
+          {
+            "segments": [
+              {
+                "Move": {
+                  "x_pt": 222.7,
+                  "y_pt": 258.301
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 222.7,
+                  "y_pt": 306.001
+                }
+              }
+            ],
+            "width_pt": 0.5,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "alpha": 255,
+            "order": 48
+          },
+          {
+            "segments": [
+              {
+                "Move": {
+                  "x_pt": 373.1,
+                  "y_pt": 258.301
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 373.1,
+                  "y_pt": 306.001
+                }
+              }
+            ],
+            "width_pt": 0.5,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "alpha": 255,
+            "order": 49
+          },
+          {
+            "segments": [
+              {
+                "Move": {
+                  "x_pt": 523.6,
+                  "y_pt": 257.801
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 523.6,
+                  "y_pt": 306.501
+                }
+              }
+            ],
+            "width_pt": 0.5,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "alpha": 255,
+            "order": 50
+          },
+          {
+            "segments": [
+              {
+                "Move": {
+                  "x_pt": 72.1,
+                  "y_pt": 446.651
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 204.0,
+                  "y_pt": 446.651
+                }
+              }
+            ],
+            "width_pt": 0.5,
+            "colour": [
+              5,
+              99,
+              193
+            ],
+            "alpha": 255,
+            "order": 53
           }
         ]
       },
@@ -291,58 +689,180 @@
             "text": "Quarterly report",
             "x_pt": 72.1,
             "y_pt": 44.301,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 64.61,
+            "order": 0
           },
           {
             "text": "Appendix",
             "x_pt": 72.1,
             "y_pt": 83.601,
-            "size_pt": 13.0
+            "size_pt": 13.0,
+            "colour": [
+              46,
+              116,
+              181
+            ],
+            "width_pt": 51.233,
+            "order": 5
           },
           {
             "text": "Quarterly report........................................................................................................................................................ 1",
             "x_pt": 72.1,
             "y_pt": 95.851,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 451.3,
+            "order": 6
           },
           {
             "text": "Revenue by region...............................................................................................................................................1",
             "x_pt": 83.1,
             "y_pt": 107.401,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 440.3,
+            "order": 9
           },
           {
             "text": "Detail...............................................................................................................................................................1",
             "x_pt": 94.1,
             "y_pt": 118.951,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 429.3,
+            "order": 12
           },
           {
             "text": "Appendix.............................................................................................................................................................. 2",
             "x_pt": 83.1,
             "y_pt": 130.501,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 440.3,
+            "order": 15
           },
           {
             "text": "A paragraph carrying a footnote.1",
             "x_pt": 72.1,
             "y_pt": 153.601,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 133.65,
+            "order": 18
           },
           {
             "text": "1The footnote's own text, on the page the reference gives it.",
             "x_pt": 72.1,
             "y_pt": 767.251,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 236.61,
+            "order": 20
           },
           {
             "text": "Page 2 of 2",
             "x_pt": 72.1,
             "y_pt": 803.851,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 45.2,
+            "order": 1
           }
         ],
-        "pictures": []
+        "pictures": [],
+        "fills": [
+          {
+            "x_pt": 72.0,
+            "y_pt": 753.701,
+            "width_pt": 144.0,
+            "height_pt": 0.5,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "alpha": 255,
+            "order": 22
+          }
+        ],
+        "paths": [
+          {
+            "segments": [
+              {
+                "Move": {
+                  "x_pt": 72.0,
+                  "y_pt": 754.201
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 216.0,
+                  "y_pt": 754.201
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 216.0,
+                  "y_pt": 753.701
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 72.0,
+                  "y_pt": 753.701
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 72.0,
+                  "y_pt": 754.201
+                }
+              }
+            ],
+            "width_pt": 0.1,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "alpha": 255,
+            "order": 22
+          }
+        ]
       }
     ]
   },

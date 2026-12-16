@@ -6,13 +6,17 @@
 //! compared when they do not; a machine without PDFium prints the PDF half as not compared, with
 //! the reason, and still compares the Office pages.
 //!
-//! It is a report, not a gate: a divergence does not fail it. The exit code is the mechanism's
-//! verdict — `0` when something was compared and the mechanism held, `1` when the mechanism failed
-//! (nothing compared, a control did not fire, a stale decision, the outside tool produced nothing,
-//! the outside tool could not be driven, it answered in a shape this comparison does not know, or a
-//! document the record covers could not be rendered), `2` when the invocation cannot mean anything
-//! (a different rasteriser digest, a rasteriser, calibration, decisions or cell-decisions record that
-//! does not hold, or an evidence directory that is not this tool's own).
+//! It is a gate for what a page shows: a structural divergence no decision or statement covers, a
+//! pixel regression, a stale decision or statement, or a failed control exits `1`. The exit code is
+//! the verdict — `0` when the gate held (including a run whose families were all explicitly not
+//! compared, which is neither a pass nor a failure), `1` when it failed (including a run with no
+//! compared page and no stated reason for that, a control that did not fire, the outside tool
+//! produced nothing, the outside tool could not be driven, it answered in a shape this comparison
+//! does not know, or a document the record covers could not be rendered), `2` when the invocation
+//! cannot mean anything (a
+//! different rasteriser digest, a rasteriser, calibration, decisions, statements or cell-decisions
+//! record that does not hold, a record with no pixel fraction for a compared page, or an evidence
+//! directory that is not this tool's own).
 //!
 //! `--measure` prints the numbers a deliberate re-calibration is written from; it is not part of a
 //! run, and it is PDF-only, so it does need the rasteriser.
@@ -86,6 +90,8 @@ against PDFium, and say what was not compared
     --helper <file>         run this rasteriser helper
     --document <id>         narrow the Office half to this corpus document (repeatable); every other
                             document's decisions are then neither used nor stale
+    --generate-decisions    write decisions.json and statements.json from this run's divergences
+                            for a person to review; an ordinary run never rewrites them
 
 The Office half needs no outside program; the PDF half needs PDFium and is reported as not compared
 without it. Both are hidden modes of the crate's `oracle` test target, and a mode's own arguments

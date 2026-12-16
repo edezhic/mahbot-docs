@@ -154,6 +154,32 @@ pub(crate) fn finish(
     laid: Laid,
     draw: impl FnOnce(&mut [Page], usize) -> Result<Drawn, Failure>,
 ) -> Rendered {
+    finish_inner(family, laid, draw).0
+}
+
+/// [`finish`], also returning the laid-out pages and whether each gave way to the picture budget,
+/// for the test-support surface that reads what the neutral page holds beyond its lines and pictures.
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn finish_with_pages(
+    family: Family,
+    laid: Laid,
+    draw: impl FnOnce(&mut [Page], usize) -> Result<Drawn, Failure>,
+) -> (Rendered, Vec<Page>, Vec<bool>) {
+    let (rendered, kept) = finish_inner(family, laid, draw);
+    let (pages, over_budget) = kept.unwrap_or_default();
+    (rendered, pages, over_budget)
+}
+
+/// The laid-out pages and over-budget flags test support keeps beside the answer.
+type KeptPages = (Vec<Page>, Vec<bool>);
+
+/// Finish one family's layout, also returning the laid-out pages and over-budget flags for test
+/// support to read; the ordinary answer discards them.
+fn finish_inner(
+    family: Family,
+    laid: Laid,
+    draw: impl FnOnce(&mut [Page], usize) -> Result<Drawn, Failure>,
+) -> (Rendered, Option<KeptPages>) {
     // A document-level loss is one line however many parts of the document state it: two sections
     // that each state two columns are one sentence, not two.
     let mut unshown = laid.unshown;
@@ -168,77 +194,40 @@ pub(crate) fn finish(
         // whose slides are all hidden, or a workbook whose sheets are, draws no page and names each
         // one, which is an answer rather than a refusal.
         if unshown.is_empty() {
-            return super::refused_mark("render_no_pages");
+            return (super::refused_mark("render_no_pages"), None);
         }
-        return Rendered::Pages {
-            family,
-            pages: Vec::new(),
-            unshown,
-            unsupported: Vec::new(),
-            notes,
-        };
+        return (
+            Rendered::Pages {
+                family,
+                pages: Vec::new(),
+                unshown,
+                unsupported: Vec::new(),
+                notes,
+            },
+            None,
+        );
     }
     for page in &mut pages {
         drop_undrawable(page);
         gaps(page);
         faces_past(page);
     }
-    let max = page_max();
-    // Two different faults, two different sentences: a page of no size at all is one the document
-    // does not state, and a page past the bound is one it states too large.
-    let stated = |value: f64| value.is_finite() && value > 0.0;
-    for page in &pages {
-        if !stated(page.width_pt) || !stated(page.height_pt) {
-            return Rendered::Refused(Failure::usage(vocabulary().marks.format(
-                "render_page_empty",
-                &[
-                    ("width", &mark_value(page.width_pt)),
-                    ("height", &mark_value(page.height_pt)),
-                ],
-            )));
-        }
-        if page.width_pt > max || page.height_pt > max {
-            return Rendered::Refused(Failure::usage(vocabulary().marks.format(
-                "render_page_size",
-                &[
-                    ("width", &mark_value(page.width_pt)),
-                    ("height", &mark_value(page.height_pt)),
-                    ("max", &mark_value(max)),
-                ],
-            )));
-        }
+    if let Err(rendered) = check_page_sizes(&pages) {
+        return (rendered, None);
     }
-    // The pictures are bounded by a byte budget, not by the page count alone: a thousand pages at
-    // the stated long side would need gigabytes, and so would the samples of the pictures a page
-    // embeds. A page's pictures give way before its own raster does — the largest first, each named
-    // as the page's gap — so one large picture cannot cost every page its picture.
-    let budget = vocabulary().render.picture_bytes_max;
-    let mut used = 0_u64;
-    let mut fit = 0_usize;
-    for page in &mut pages {
-        let room = budget.saturating_sub(used);
-        // A page is drawn when the budget still holds its own raster; its pictures then give way to
-        // what is left. A page the budget cannot hold at all is not drawn, and nothing on it is
-        // named as a picture that gave way.
-        if picture_bytes(page.width_pt, page.height_pt) > room {
-            break;
-        }
-        trim_pictures(page, room);
-        used = used.saturating_add(page_bytes(page));
-        fit += 1;
-    }
+    let fit = fit_pictures(&mut pages);
     let Drawn {
         mut pictures,
         unsupported,
         notes: drawn_notes,
     } = match draw(&mut pages, fit) {
         Ok(drawn) => drawn,
-        Err(failure) => return Rendered::Refused(failure),
+        Err(failure) => return (Rendered::Refused(failure), None),
     };
     if pictures.len() != fit {
         // A producer that answers fewer pages than it was asked to draw is a defect of this crate,
         // not a document's condition.
-        return Rendered::Refused(Failure::engine());
+        return (Rendered::Refused(Failure::engine()), None);
     }
     pictures.resize_with(pages.len(), || PagePicture::OverBudget);
     // The document's notes are the facts true of the whole document, stated once: what a page found
@@ -254,21 +243,93 @@ pub(crate) fn finish(
         .chain(more)
         .filter(|line| seen_notes.insert(line.clone()))
         .collect();
-    let pages: Vec<RenderedPage> = pages
+    #[cfg(any(test, feature = "test-support"))]
+    let over_budget: Vec<bool> = pictures
+        .iter()
+        .map(|picture| matches!(picture, PagePicture::OverBudget))
+        .collect();
+    #[cfg(not(any(test, feature = "test-support")))]
+    let over_budget = Vec::new();
+    let rendered_pages = rendered_pages(&pages, pictures);
+    let rendered = Rendered::Pages {
+        family,
+        pages: rendered_pages,
+        unshown,
+        unsupported,
+        notes,
+    };
+    (rendered, Some((pages, over_budget)))
+}
+
+/// Refuse a page whose stated size is missing or past the bound.
+fn check_page_sizes(pages: &[Page]) -> Result<(), Rendered> {
+    let max = page_max();
+    // Two different faults, two different sentences: a page of no size at all is one the document
+    // does not state, and a page past the bound is one it states too large.
+    let stated = |value: f64| value.is_finite() && value > 0.0;
+    for page in pages {
+        if !stated(page.width_pt) || !stated(page.height_pt) {
+            return Err(Rendered::Refused(Failure::usage(
+                vocabulary().marks.format(
+                    "render_page_empty",
+                    &[
+                        ("width", &mark_value(page.width_pt)),
+                        ("height", &mark_value(page.height_pt)),
+                    ],
+                ),
+            )));
+        }
+        if page.width_pt > max || page.height_pt > max {
+            return Err(Rendered::Refused(Failure::usage(
+                vocabulary().marks.format(
+                    "render_page_size",
+                    &[
+                        ("width", &mark_value(page.width_pt)),
+                        ("height", &mark_value(page.height_pt)),
+                        ("max", &mark_value(max)),
+                    ],
+                ),
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Fit as many pages as the picture byte budget affords, trimming each page's pictures to the room
+/// left, and answer how many pages the producer is asked to draw.
+fn fit_pictures(pages: &mut [Page]) -> usize {
+    // The pictures are bounded by a byte budget, not by the page count alone: a thousand pages at
+    // the stated long side would need gigabytes, and so would the samples of the pictures a page
+    // embeds. A page's pictures give way before its own raster does — the largest first, each named
+    // as the page's gap — so one large picture cannot cost every page its picture.
+    let budget = vocabulary().render.picture_bytes_max;
+    let mut used = 0_u64;
+    let mut fit = 0_usize;
+    for page in pages {
+        let room = budget.saturating_sub(used);
+        // A page is drawn when the budget still holds its own raster; its pictures then give way to
+        // what is left. A page the budget cannot hold at all is not drawn, and nothing on it is
+        // named as a picture that gave way.
+        if picture_bytes(page.width_pt, page.height_pt) > room {
+            break;
+        }
+        trim_pictures(page, room);
+        used = used.saturating_add(page_bytes(page));
+        fit += 1;
+    }
+    fit
+}
+
+/// Build the answer's pages.
+fn rendered_pages(pages: &[Page], pictures: Vec<PagePicture>) -> Vec<RenderedPage> {
+    pages
         .iter()
         .zip(pictures)
         .enumerate()
         .map(|(index, (page, picture))| {
             rendered_page(page.number.unwrap_or(index + 1), page, picture)
         })
-        .collect();
-    Rendered::Pages {
-        family,
-        pages,
-        unshown,
-        unsupported,
-        notes,
-    }
+        .collect()
 }
 
 /// The characters no face drew, and how many more there were than the answer names.

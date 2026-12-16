@@ -3,9 +3,14 @@
 Two halves, because the two sides can be read two ways.
 
 - **Office** (Word, PowerPoint, Excel): the engine's own pages against the **committed record** — the
-  pages the outside reference laid out for the same documents. Compared on content: page count, page
-  size, every line's text, position and size, every picture's box, and whether a page drew text.
-  Pixels are not compared. A workbook is also compared **cell by cell**: the engine's own computed
+  pages the outside reference laid out for the same documents. Compared on structure: page count,
+  page size, every line's text, position, size and colour, every picture's box, every painted area —
+  a rule, a border or a fill — with its extent, colour and alpha, every stroked path with its
+  geometry, width, colour and alpha, the draw order of overlapping elements, and whether a page
+  drew text. Each
+  claimed page is also rasterised on both sides, the record's own produced PDF by the engine's own
+  rasteriser and the engine's page from its own render, and their difference is a fraction that is
+  recorded and ratcheted. A workbook is also compared **cell by cell**: the engine's own computed
   values against the values the reference recorded, because a page draws a formatted display and a
   cell's answer is not a display. A workbook the corpus builds is compared **on its cells only**: it
   states no column widths, row heights, margins or paper, so each side lays its cells out on its own
@@ -13,14 +18,18 @@ Two halves, because the two sides can be read two ways.
   reads the record and the engine's renderer, so it needs no outside software at compare time and
   runs on a machine whose faces' files match the record's.
 - **PDF**: the engine's own pages against **PDFium**, an independent rasteriser. Compared on the
-  drawing: page count, pixel dimensions and the drawn page.
+  drawing: page count, pixel dimensions and the drawn page, with its existing calibrated block
+  metric, classes and decisions untouched.
 
-It is a report, not a gate: a divergence is printed and recorded with evidence, and it does not fail
-the run. The run fails only when the mechanism failed — nothing was compared, a control did not fire,
-a recorded decision (a page's or a cell's) no longer attaches, the outside tool produced nothing, the
-outside tool could not be driven, it answered in a shape this comparison does not know, or a document
-the record covers could not be rendered. An invocation that cannot mean anything refuses before it
-judges a page.
+It is a **gate for what a page shows**: a structural divergence that no recorded decision or
+document-level statement covers fails the run, a page whose pixel fraction is higher than the
+recorded one fails the run, and a stale decision or statement fails the run. A page above its
+class's pixel target is printed as a known gap and does not fail. Each divergence is still printed
+and recorded with evidence. The run also fails when the mechanism failed — no page or cell was
+compared and no reason states every family as not compared, a control did not fire, the outside tool
+produced nothing, the outside tool could not be driven, it answered in a shape this comparison does
+not know, or a document the record covers could not be rendered. An invocation that cannot mean
+anything refuses before it judges a page.
 
 The Office half runs whenever this machine's faces match the record's: the digest of the whole set
 folds in every face's family, PostScript name, weight, slant and file digest, so a set holding another
@@ -33,13 +42,14 @@ set: no face decides a value, so a machine whose faces are not the record's stil
 ## What it proves, and what it does not
 
 The Office half compares two independent descriptions of the same document: the engine's renderer and
-the outside reference's layout. It proves that the engine places the same content, at the same size
-and in the same place, draws the same pictures and covers the same pages, under a face set the record
-states. The formula workbooks state no page geometry, so their pages are not compared; each is
-judged on its cells instead — `xlsx/formulas-written` included, whose produced file is the writer's
-own and whose cells are therefore the reference's recomputation of it. It does not prove that the
-pages look alike — a face's shape is not compared, the pixels are not compared, and the reference is
-a second opinion rather than the truth.
+the outside reference's layout. It proves that the engine places the same content with the same
+colours, at the same size and in the same place, draws the same pictures and the same painted areas
+and stroked paths, paints overlapping elements in the same order, covers the same pages, and draws a
+page whose pixels stay within the recorded fraction, under a face set the record states. The formula
+workbooks state no page geometry, so their pages are not compared; each is judged on its cells
+instead — `xlsx/formulas-written` included, whose produced file is the writer's own and whose cells
+are therefore the reference's recomputation of it. A face's shape and a glyph's outline are still not
+compared structurally, and the reference is a second opinion rather than the truth.
 
 The PDF half reads one file with two renderers, so the text and the faces are the same input by
 construction. What it proves is the **drawing**: that the engine renders the pages the file holds, at
@@ -54,18 +64,28 @@ output; a file the engine did not write is not its business here.
 |---|---|
 | page count | the engine's pages against the record's, for a document that states its own geometry |
 | page size | each page's width and height in points, within `office.page_size_pt` |
-| line text, position and size | each recorded line against an engine line whose words are the same words in the same order — a run of whitespace counts as one space, and a word glued to its neighbour is a different line — and whose start is within `office.line_position_tolerance_pt` and size within `office.line_size_tolerance_pt`. A line drawn at another size is a `resized` divergence, apart from one drawn at another place. Matching is one-to-one, greedy by nearest position, so two identical lines on a page are never counted twice. An empty line is not compared |
+| line text, position, size and colour | each recorded line against an engine line whose words are the same words in the same order — a run of whitespace counts as one space, and a word glued to its neighbour is a different line — and whose start is within `office.line_position_tolerance_pt` and size within `office.line_size_tolerance_pt`. A line drawn somewhere else is a `moved` divergence and one drawn at another size is a `resized` divergence, so one that both moved and resized is both; one drawn in another colour is a `colour` divergence, its eight-bit channels required to be equal. Matching is one-to-one, greedy by nearest position, so two identical lines on a page are never counted twice. An empty line is not compared |
 | pictures drawn | every picture's box, matched one-to-one within `office.picture_position_tolerance_pt` and `office.picture_size_tolerance_pt` |
+| painted areas | every rule, border and filled area, normalised to one model — extent, eight-bit colour and alpha — matched one-to-one within `office.fill_position_tolerance_pt` and `office.fill_extent_tolerance_pt`. An area the engine paints that the record does not hold is a `fill` divergence of the sub-quantity `extra` |
+| stroked paths | every stroked path that still carries geometry, after collinear segments merge and an axis-aligned stroke becomes the area it paints; geometry compared within `office.path_geometry_tolerance_pt`, width within `office.stroke_width_tolerance_pt`, colour and alpha exactly |
+| draw order | the relative order of matched elements whose boxes overlap on both sides; two elements painted in the same operation are unordered on that side and are not compared |
 | faces used | whether a page drew text at all, not counting the faces in `office.symbol_faces` (a bullet or a check box is a symbol, and its own face is a substitution rather than a difference) |
+| the drawn page | the page rasterised on both sides at the same long side — the record's own produced PDF through the engine's own rasteriser, one page at a time, and the engine's page from its own render — and the fraction of pixels whose colour differs by more than `office.pixel.channel_threshold` of 255 in any channel, ratcheted against the recorded fraction |
 
 A recorded line the engine does not draw is a `text` divergence of the sub-quantity `missing`; a
 line the engine draws where the record does not hold one is `extra`; a line drawn somewhere else is
-one `moved` divergence saying where each side put it; and a line drawn at another size is one
-`resized` divergence, which a decision accepting a placement does not accept. A picture with no counterpart is a
-`picture` divergence of the same sub-quantities, and a page whose size differs, or which drew text on
-one side and none on the other, is a `page-size` or `faces` divergence. A page whose compared
-quantities all agree is a pass. The sub-quantity is part of the divergence's key, so a decision that
-accepts lines moving on a page does not also accept a line going missing from it.
+one `moved` divergence saying where each side put it; a line drawn at another size is one `resized`
+divergence, which a decision accepting a placement does not accept; and a line drawn in another
+colour is one `colour` divergence. A picture with no counterpart is a `picture` divergence of
+`missing` or `extra`; a recorded picture whose size matches one the engine draws elsewhere carries
+the `picture-moved` cause. A painted area with no counterpart is a `fill` divergence of `missing`,
+`extra`, `moved`, `resized`, `colour` or `alpha`; a path that differs is a `path` divergence of
+`missing`, `extra`, `geometry`, `width`, `colour` or `alpha`; and a page whose overlapping elements
+are painted in another order is an `order` divergence. A page whose size differs, or which drew text on one side and none on the
+other, is a `page-size` or `faces` divergence. A page whose compared quantities all agree is a pass.
+The sub-quantity is part of the divergence's key, so a decision that accepts lines moving on a page
+does not also accept a line going missing from it. A structural divergence no recorded decision or
+statement covers fails the run.
 
 The tolerances are in `calibration.json` under `office`, beside the pixel metric, and a calibration
 that states none is refused:
@@ -77,13 +97,48 @@ that states none is refused:
   "line_size_tolerance_pt": 0.5,
   "picture_position_tolerance_pt": 2.0,
   "picture_size_tolerance_pt": 2.0,
-  "symbol_faces": ["OpenSymbol", "Symbol", "Wingdings", "Wingdings 2", "Wingdings 3", "Webdings"]
+  "fill_position_tolerance_pt": 2.0,
+  "fill_extent_tolerance_pt": 0.5,
+  "stroke_width_tolerance_pt": 0.5,
+  "path_geometry_tolerance_pt": 2.0,
+  "symbol_faces": ["OpenSymbol", "Symbol", "Wingdings", "Wingdings 2", "Wingdings 3", "Webdings"],
+  "pixel": {
+    "channel_threshold": 16,
+    "classes": { "text": 0.01, "shapes": 0.03, "picture": 0.05 }
+  }
 }
 ```
 
 They are stated in points because the record states a page in points. Two points is above the
-reference's own line-placement noise on these documents and far below a line of text; the committed
-values were reviewed against the first run's divergences, not chosen to make them pass.
+reference's own line-placement noise on these documents and far below a line of text; half a point
+is the extent and stroke-width tolerance; colour is compared on eight-bit channels, each rounded to
+the nearest 1/255. The committed tolerances were reviewed against the first run's divergences, not
+chosen to make them pass.
+
+## The Office pixel metric
+
+Every compared Office page is rasterised on both sides at the same long side. The record's page is
+rasterised from the record's own committed `produced.pdf` by the engine's own rasteriser (one page at
+a time, so the per-call picture budget is not multiplied), and the engine's page is its own rendered
+picture; both sides therefore share one rasteriser and the fraction measures drawing, not a
+difference between renderers. A one-pixel rounding difference on the short side at the same long
+side is resampled onto the engine's pixel grid rather than suppressing the page. No reference page
+pictures are committed.
+
+A page's class is derived from what the record holds for it, so no page's class is a person's
+judgement: a picture or chart image covering more than half the page is the **picture** class, a
+page holding any painted area or stroke is the **shapes** class, and otherwise it is **text**. The
+targets are 1 % for text, 3 % for shapes and 5 % for a picture, and they never decide acceptance:
+a page above its class's target is printed as a **known gap of its class** and does not fail. What
+decides is the ratchet: each compared page's fraction is recorded in `record/pixel-fractions.json`,
+a run whose fraction is higher than the recorded one fails, and a lower one is printed as an
+improvement and enters the file only through the record mode. The first run records the fractions
+as they are; a class above its target is closed by drawing, never by raising the threshold.
+
+A page whose pixels cannot be compared is **stated**, never silently skipped, while its structure
+is still compared: a page whose size diverged cannot be aligned, and a page the record drew under a
+face this run does not have has no comparable picture. A document-level face-set difference still
+reports the Office cases as not compared, neither a pass nor a failure.
 
 ## Compared per workbook cell
 
@@ -116,9 +171,16 @@ cannot share, so it is neither right nor wrong.
   glyph's outline are still not compared: two faces that name the same family and draw different
   outlines pass, and only whether a page drew text is compared — symbol faces excepted, because a
   bullet's own face is a substitution, not a difference.
-- **Glyph shapes.** A face's outline is not compared, so the same characters may be drawn with
-  different outlines under the same set.
-- **Pixel appearance.** The Office pages are compared on content, not on pixels.
+- **Glyph shapes.** A face's outline is not compared structurally, so the same characters may be
+  drawn with different outlines under the same set; the pixel metric sees what the rasteriser draws.
+- **Picture crop.** The record holds a picture's box and not how much of the picture is shown; the
+  crop is not a recorded quantity, and a cropped picture's effect is judged by its page's pixels.
+  `pptx/cropped-picture` exercises the placement and the pixels, and the crop itself is stated here.
+- **Fills and strokes the model cannot express.** A filled area is recorded by its extent, colour
+  and alpha,
+  not its outline, so a non-rectangular fill is not distinguished from a rectangle of the same
+  extent; gradient, pattern and image fills, shadings and inline images are not recorded. The
+  coverage table names each gap, and the corpus paints none of them.
 - **The distance between two words.** A line's words are compared as words, so a glued or a dropped
   word is a difference; how far apart the words stand inside the line is not compared.
 - **Hidden slides, notes pages, animations.** The export draws a slide's final state and no notes
@@ -126,9 +188,9 @@ cannot share, so it is neither right nor wrong.
   compare against.
 - **A cell's formatting.** The cell comparison judges values, not how a cell is drawn, and the
   record states a cell's value and not its style. A number format is judged only where a claimed
-  page's comparison sees the text it prints; an alignment and a fill are compared nowhere, and for
-  a workbook whose pages are not compared (the formula workbooks) nothing of a cell's style is
-  judged at all.
+  page's comparison sees the text it prints; an alignment and a fill are the page comparison's
+  subject where a workbook's pages are claimed, and for a workbook whose pages are not compared
+  (the formula workbooks) nothing of a cell's style is judged at all.
 - **The pages of a workbook the corpus builds.** A workbook the corpus builds is held to its cells
   alone: its pages are not compared, and the record states that as the reason for each. It states no
   column widths, row heights, margins or paper, so each side lays its cells out on its own defaults
@@ -148,13 +210,16 @@ recorded pages exercise it, or the reason no recorded document exercises it. `..
 table's one home, and a row that names no document and states no reason — or names a document the
 corpus does not declare — is refused before a page is judged.
 
-The features with no recorded document are the gaps in what the writer can produce, not silent
-omissions: a workbook's stated column widths, row heights and page setup (a created workbook states
-none), a slide master placeholder (a created deck places its text in frames of its own), charts,
-diagrams and OLE objects (the writer emits none), equations (the writer emits none), and floating or
-rotated pictures (the writer places a picture inline and never rotates one). **Legacy `.doc`, `.xls`
-and `.ppt` are a named exception**: the engine reads them only, with their structure lost, and
-rendering them is a separate body of work.
+The features with no recorded document are stated gaps rather than silent omissions: a workbook's
+stated column widths, row heights and page setup (a created workbook states none), a slide master
+placeholder (a created deck places its text in frames of its own), charts, diagrams and OLE objects
+(the writer emits none), equations (the writer emits none), floating or rotated pictures (the writer
+places a picture inline and never rotates one), and what the record's painted model cannot express —
+picture crop, non-rectangular fill outlines, gradient, pattern and image fills, shadings and inline
+images, a line whose runs draw in more than one colour, clipping narrower than a fill or stroke,
+stroke dash patterns, line caps and joins, and text and other transparency beyond area and path
+alpha. **Legacy `.doc`, `.xls` and `.ppt` are a named exception**: the engine reads them only, with their
+structure lost, and rendering them is a separate body of work.
 
 ## Compared per PDF page
 
@@ -177,9 +242,12 @@ rendering them is a separate body of work.
   compares the sizes it reports; this half judges the drawing, and says what it leaves out.
 
 The Office half compares what the PDF half cannot: it reads a page's size in points from both
-sides, and it compares the lines' text, position and size, the pictures' boxes and whether a page
-drew text at all. Text is compared there because the two sides are two independent descriptions of
-the same document rather than one file read twice.
+sides, compares the lines' text, position, size and colour, the pictures' boxes, the painted areas
+(rules, borders and fills) by extent, colour and alpha, the stroked paths by geometry, width, colour
+and alpha, the draw order of overlapping elements, and whether a page drew text at all. Each claimed
+page is also rasterised on both sides and its changed-pixel fraction ratcheted against the recorded
+one. Text is compared there because the two sides are two independent descriptions of the same
+document rather than one file read twice.
 
 ## The fixed set
 
@@ -294,8 +362,12 @@ They are the only thing proving the comparison can see, so they run every time, 
 | dimensions changed | a dimension divergence |
 | page blanked | a pixel divergence |
 | element moved | a pixel divergence, by a visible 24 pixels |
+| office-pixels-self | an Office page compared with itself changes no pixel |
+| office-pixels-perturbed | an Office page compared with a deliberately perturbed copy exceeds its class's target |
 
-A control that does not fire fails the run.
+A control that does not fire fails the run. The first six are the PDF half's and run when a
+rasteriser is present; the two Office pixel controls run whenever the Office half compares pages,
+on a measured page or a record page when every page was suppressed.
 
 ## The report, its evidence, its identity
 
@@ -308,20 +380,21 @@ committed. It is bounded: each side is scaled to `EVIDENCE_LONG_SIDE_PX` and the
 against `EVIDENCE_MAX_BYTES`. A failed write removes the directory it created, so a half-written run
 does not wedge the next one. A PDF page divergence gets both page images side by side — the engine's page
 on the left, the outside tool's on the right; a document-level divergence, and an Office page
-divergence, get a text file naming what differed, because an Office page has no pixels on either
-side to show.
+divergence, get a text file naming what differed, because the evidence images are the PDF half's.
 
 The comparison has its own identity, in the report: the engine build under the harness's own rule
 (the same computation the crate's `crate_identity` uses, whose component digests include hayro's resolved
 versions), the outside rasteriser's release and library digest, the calibration's digest and the
-digests of the decisions and the cell decisions. It is not an extension of the companion record's
-identity, and it changes neither that record nor the gate's baseline.
+digests of the decisions, the cell decisions and the statements. It is not an extension of the
+companion record's identity, and it changes neither that record nor the gate's baseline.
 
 ## Decisions
 
-A divergence states a stable key — family, document, page, kind and, for a text or picture
-divergence, what within it: `missing`, `moved`, `extra` or `resized` — in the report and in the
-printed line, so a recorded decision attaches to the same divergence across runs without anyone
+A divergence states a stable key — family, document, page, kind and, for a divergence whose kind
+states one, what within it: for text `missing`, `moved`, `extra`, `resized` or `colour`; for pictures
+`missing` or `extra`; for painted areas `missing`, `extra`, `moved`, `resized`, `colour` or `alpha`;
+for paths `missing`, `extra`, `geometry`, `width`, `colour` or `alpha` — in the report and in the printed
+line, so a recorded decision attaches to the same divergence across runs without anyone
 reconstructing it. A decision says `engine-defect`, `writer-defect`, `outside-quirk` or
 `out-of-scope` with a reason, and states **how many** divergences its key had when it was
 reviewed. The `writer-defect` category is reachable here: a construct the writer emits can be
@@ -343,10 +416,10 @@ its size, or a page that moved to another paper has to be reviewed rather than a
 for a document this run did not compare — narrowed out with `--document`, or reported as not
 compared — was judged on nothing, so it is neither used nor stale; one for a document no run
 declares is stale. A decision stating `unexplained` says, in its reason, that a person reviewed a
-divergence the comparison could not attribute. A divergence with no decision is still reported. A
-decision never turns a mechanism failure into a pass. A changed decisions file is not a refusal: its
-digest changes the report's identity, and every decision is then checked against what this run
-produced.
+divergence the comparison could not attribute. A divergence with no decision or statement **fails
+the run**: the comparison is a gate for what a page shows. A decision never turns a mechanism
+failure into a pass. A changed decisions file is not a refusal: its digest changes the report's
+identity, and every decision is then checked against what this run produced.
 
 The committed decisions are the ones the Office run needs, each reviewed against the divergences it
 attaches to:
@@ -367,21 +440,36 @@ attaches to:
   number differs with them. The footnote's mark is one line more: the engine separates the mark from
   the word it belongs to, so the line reads `footnote. 1` where the record glues the two. The words
   themselves agree.
-Every divergence the eight decisions cover attaches to one of them, and each decision states how many
-of its kind it accounts for; the witness documents' divergences are stated rather than decided, as the
-next paragraph says. A divergence a later run reports without a decision — or one more of a
-kind than a decision states, or one the comparison now shows to be another cause — stays reported
-rather than passing: a decision attaches to a divergence a reviewer has judged, and a divergence
-without one is what the next review reads. The pages a document's own record says are not a
-picture claim are reported as not compared rather than as divergences, so they need no decision
-and cannot hide one: the run's own summary states how many there are.
+Every divergence a decision or statement covers attaches to one of them, and each decision states
+how many of its kind it accounts for. The first run's generated allowance also carries the
+painted-area gaps the drawing work has not closed: the table borders and cell fills on
+`docx/report` (pages 1 and 2), `docx/symbols` and `docx/core-symbols` — each `engine-defect`, cause
+`unexplained`, with its count and the first divergence's detail in its reason. They are reviewed
+allowances, retired by drawing rather than by widening the record's coverage. A divergence a later
+run reports without one — or one more of a kind than a decision states, or one the comparison now
+shows to be another cause — **fails the run**: a decision attaches to a divergence a reviewer has
+judged, and a divergence without one is what the next review reads. The pages a document's own
+record says are not a picture claim are reported as not compared rather than as divergences, so
+they need no decision and cannot hide one: the run's own summary states how many there are.
 
-The witness documents the moves record names are the one group whose text divergences are neither
-decided nor left unexplained: each states the cause once, as a `line-height` statement whose detail
-the report prints — the record's line height is a fraction of a point taller than the engine's own
-for the same face and size, every recorded page is within the tolerance, the difference accumulates
-down a long page, and the cause is not established — and a line of script text is drawn in a face the
-reference substituted on this machine, whose advances differ. A divergence that statement does not
+The first run's allowance is generated from the run's own output and reviewed in the diff; writing a
+hundred and fifty entries by hand is not the plan. `compare -- --generate-decisions` writes one entry
+per divergence key into `decisions.json` and one statement per witness document into
+`statements.json`, preserving entries for documents the run did not compare; an ordinary run never
+rewrites either file.
+
+### Statements
+
+The witness documents the moves record names carry one document-level reviewed allowance beside the
+per-key decisions: `statements.json` states a key (`<family>/<document>/document/line-height`), a
+count and a reason, and the report prints the `line-height` statement's detail — the record's line
+height is a fraction of a point taller than the engine's own for the same face and size, every
+recorded page is within the tolerance, the difference accumulates down a long page, and the cause is
+not established — and a line of script text is drawn in a face the reference substituted on this
+machine, whose advances differ. A statement attaches to exactly the count of unexplained text and
+page-count divergences it was reviewed on and covers them; one that no longer attaches, or whose count changed,
+is stale and fails the run exactly as a stale decision does. Both mechanisms are reviewed, both must
+attach, and both retire when the gap they tolerate closes. A divergence that statement does not
 explain needs a decision.
 
 ### Cell decisions
@@ -409,8 +497,8 @@ decision does: the cell it was reviewed on agrees now, or the key no longer occu
 document no run declares is stale too. A decision whose document was not compared — the record could
 not be read, the document was narrowed out with `--document`, or the record holds no cells for it — is
 neither used nor stale: the absence is the stated reason, not a stale judgement. An **unreviewed
-disagreement is reported and does not fail the run**: the oracle is a report, and what the next review
-reads is the printed line with the sheet, the cell and both values.
+disagreement is reported and does not fail the run**: the page gate judges pages, and what the next
+review reads is the printed line with the sheet, the cell and both values.
 
 The committed cell decisions are:
 
@@ -505,6 +593,9 @@ cargo test --test oracle -- --ignored --exact compare -- \
 cargo test --test oracle -- --ignored --exact compare -- \
     --document docx/report --document xlsx/formulas
                                      # the Office half, on the documents it names
+cargo test --test oracle -- --ignored --exact compare -- \
+    --generate-decisions             # generate decisions.json and statements.json for review
+cargo test --test oracle             # the ordinary suite runs the Office comparison and its controls
 ```
 
 `--document <id>` narrows the Office half to the documents it names, so the pipeline can be
@@ -518,24 +609,26 @@ caller's own instead, run as it is.
 
 The oracle's own tests need neither PDFium nor LibreOffice: the controls, the calibration's
 consistency, the digest check, the stale-decision check and the whole Office half run without
-either. The comparison itself is invoked deliberately; the Office half runs on a machine whose faces'
-files match the record's, and a machine whose set differs prints the Office families as not compared
-with the reason. A machine with no rasteriser prints the PDF half as `pdf: not compared — <reason>`
-and still passes when the Office pages were compared — the comparison is a report, and an ordinary
-`cargo test` run must not require PDFium.
+either. The Office comparison and its controls run in the ordinary test suite, so every change
+exercises it; the Office half runs on a machine whose faces' files match the record's, and a machine
+whose set differs prints the Office families as not compared with the reason. A machine with no
+rasteriser prints the PDF half as `pdf: not compared — <reason>` and still passes when the Office
+pages were compared — an ordinary `cargo test` run must not require PDFium.
 
-The exit code is the verdict: `0` when something was compared and the mechanism held, including a
-run whose PDF half was skipped because the rasteriser is absent or whose Office half was not
-compared because this machine's faces are not the record's; `1` when the mechanism failed —
-nothing compared, a control that did not fire, a stale decision or a stale cell decision, a
-document the record covers that the engine refused to render, the outside tool produced nothing,
-the outside tool drew pure background where the engine drew ink, the outside tool could not be
-driven at all (a library the caller named, or a helper it named, that is not there), or it
-answered in a shape this comparison does not know; `2` when the invocation cannot mean anything —
-a different rasteriser digest, a rasteriser, calibration, decisions or cell-decisions record that
-does not hold, or an evidence directory that is not this tool's own. A divergence never fails the
-run. `--root` and `--evidence` are independent: an explicit `--evidence` wins whichever order the
-two appear in.
+The exit code is the verdict: `0` when the mechanism held — something was compared, or every family
+was explicitly reported as not compared (printed as `verdict: NOT COMPARED`, neither a pass nor a
+failure) — including a run whose PDF half was skipped because the rasteriser is absent or whose
+Office half was not compared because this machine's faces are not the record's; `1` when the run
+failed — no page or cell compared and no reason stating every family as not compared, a control that
+did not fire, a stale decision, statement or cell decision, a divergence no decision or statement
+covers, a pixel fraction higher than the recorded one, a document the record covers that the engine
+refused to render, the outside tool produced nothing, the outside tool drew pure background where
+the engine drew ink, the outside tool could not be driven at all (a library the caller named, or a
+helper it named, that is not there), or it answered in a shape this comparison does not know; `2`
+when the invocation cannot mean anything — a different rasteriser digest, a rasteriser, calibration,
+decisions, statements or cell-decisions record that does not hold, a record that holds no pixel
+fraction for a compared page, or an evidence directory that is not this tool's own. `--root` and
+`--evidence` are independent: an explicit `--evidence` wins whichever order the two appear in.
 
 "The outside tool produced nothing" is judged by its output, not its exit code: it produced
 nothing when it answered with no pages at all where the engine holds pages, or with a page of pure

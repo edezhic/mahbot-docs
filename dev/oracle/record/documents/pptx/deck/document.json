@@ -105,34 +105,98 @@
             "text": "Quarterly review",
             "x_pt": 45.496,
             "y_pt": 78.378,
-            "size_pt": 28.006
+            "size_pt": 28.006,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 196.182,
+            "order": 2
           },
           {
             "text": "Three workstreams this quarter.",
             "x_pt": 45.496,
             "y_pt": 179.206,
-            "size_pt": 15.987
+            "size_pt": 15.987,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 206.376,
+            "order": 3
           },
           {
             "text": "• engine",
             "x_pt": 45.496,
             "y_pt": 289.587,
-            "size_pt": 15.987
+            "size_pt": 15.987,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 70.786,
+            "order": 4
           },
           {
             "text": "• oracle",
             "x_pt": 45.496,
             "y_pt": 308.778,
-            "size_pt": 15.987
+            "size_pt": 15.987,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 66.63,
+            "order": 6
           },
           {
             "text": "• renderer",
             "x_pt": 45.496,
             "y_pt": 327.969,
-            "size_pt": 15.987
+            "size_pt": 15.987,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 83.8,
+            "order": 8
           }
         ],
-        "pictures": []
+        "pictures": [],
+        "fills": [
+          {
+            "x_pt": 0.0,
+            "y_pt": 0.0,
+            "width_pt": 959.981,
+            "height_pt": 539.972,
+            "colour": [
+              255,
+              255,
+              255
+            ],
+            "alpha": 255,
+            "order": 0
+          },
+          {
+            "x_pt": 0.0,
+            "y_pt": 0.0,
+            "width_pt": 960.009,
+            "height_pt": 540.0,
+            "colour": [
+              255,
+              255,
+              255
+            ],
+            "alpha": 255,
+            "order": 1
+          }
+        ],
+        "paths": []
       },
       {
         "page": 2,
@@ -147,25 +211,53 @@
             "text": "Revenue by region",
             "x_pt": 45.496,
             "y_pt": 78.378,
-            "size_pt": 28.006
+            "size_pt": 28.006,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 215.002,
+            "order": 2
           },
           {
             "text": "Region Revenue",
             "x_pt": 45.609,
             "y_pt": 142.413,
-            "size_pt": 14.003
+            "size_pt": 14.003,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 491.951,
+            "order": 3
           },
           {
             "text": "North 1 200",
             "x_pt": 45.609,
             "y_pt": 166.45,
-            "size_pt": 14.003
+            "size_pt": 14.003,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 473.131,
+            "order": 5
           },
           {
             "text": "South 980",
             "x_pt": 45.609,
             "y_pt": 190.488,
-            "size_pt": 14.003
+            "size_pt": 14.003,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 462.867,
+            "order": 7
           }
         ],
         "pictures": [
@@ -173,9 +265,39 @@
             "x_pt": 38.409,
             "y_pt": 283.181,
             "width_pt": 319.975,
-            "height_pt": 159.959
+            "height_pt": 159.959,
+            "order": 9
           }
-        ]
+        ],
+        "fills": [
+          {
+            "x_pt": 0.0,
+            "y_pt": 0.0,
+            "width_pt": 959.981,
+            "height_pt": 539.972,
+            "colour": [
+              255,
+              255,
+              255
+            ],
+            "alpha": 255,
+            "order": 0
+          },
+          {
+            "x_pt": 0.0,
+            "y_pt": 0.0,
+            "width_pt": 960.009,
+            "height_pt": 540.0,
+            "colour": [
+              255,
+              255,
+              255
+            ],
+            "alpha": 255,
+            "order": 1
+          }
+        ],
+        "paths": []
       },
       {
         "page": 3,
@@ -190,16 +312,59 @@
             "text": "What comes next",
             "x_pt": 45.496,
             "y_pt": 78.378,
-            "size_pt": 28.006
+            "size_pt": 28.006,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 201.979,
+            "order": 2
           },
           {
             "text": "A renderer of our own, judged against this record.",
             "x_pt": 45.496,
             "y_pt": 179.206,
-            "size_pt": 15.987
+            "size_pt": 15.987,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 322.346,
+            "order": 3
           }
         ],
-        "pictures": []
+        "pictures": [],
+        "fills": [
+          {
+            "x_pt": 0.0,
+            "y_pt": 0.0,
+            "width_pt": 959.981,
+            "height_pt": 539.972,
+            "colour": [
+              255,
+              255,
+              255
+            ],
+            "alpha": 255,
+            "order": 0
+          },
+          {
+            "x_pt": 0.0,
+            "y_pt": 0.0,
+            "width_pt": 960.009,
+            "height_pt": 540.0,
+            "colour": [
+              255,
+              255,
+              255
+            ],
+            "alpha": 255,
+            "order": 1
+          }
+        ],
+        "paths": []
       }
     ]
   },

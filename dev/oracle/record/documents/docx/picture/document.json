@@ -56,23 +56,40 @@
             "text": "Above the picture.",
             "x_pt": 72.1,
             "y_pt": 80.901,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 74.05,
+            "order": 0
           },
           {
             "text": "Below the picture.",
             "x_pt": 72.1,
             "y_pt": 150.451,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 73.49,
+            "order": 2
           }
         ],
         "pictures": [
           {
             "x_pt": 72.0,
-            "y_pt": 83.501,
+            "y_pt": 83.6,
             "width_pt": 72.0,
-            "height_pt": 48.0
+            "height_pt": 47.9,
+            "order": 1
           }
-        ]
+        ],
+        "fills": [],
+        "paths": []
       }
     ]
   },

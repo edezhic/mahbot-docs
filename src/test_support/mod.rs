@@ -22,6 +22,7 @@ pub mod build;
 pub mod coverage;
 pub mod documents;
 pub mod docx_fixture;
+pub mod drawn;
 pub mod font;
 pub mod formulas;
 pub mod layout;

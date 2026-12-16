@@ -1,4 +1,6 @@
-//! Where a page draws: every line of text with its baseline and size, and every picture with its box.
+//! Where a page draws: every line of text with its baseline, size, colour and paint order; every
+//! picture with its box and paint order; every filled area with its extent, colour and alpha; and
+//! every stroked path with its geometry, width, colour and alpha, all in paint order.
 //!
 //! This is the record's only reading of a produced page's text. It walks the page's own content
 //! streams with `lopdf`, so it needs no outside extractor and no software beyond the crate: the
@@ -26,6 +28,11 @@
 //! naming a form is walked with the form's own resources and `/Matrix`, so text a form draws is part
 //! of the page.
 //!
+//! Every filled area and every stroked path is recorded in paint order: a fill states where it was
+//! painted, how large, and the colour and alpha it was painted with; a path keeps its segments,
+//! width, colour, alpha and paint position. A fill that paints the page's paper is skipped as
+//! paper, not a fill.
+//!
 //! # Coordinates
 //!
 //! A line's `x_pt` is the distance from the page's left edge to its first operation, `y_pt` the
@@ -34,8 +41,8 @@
 //! sides. Every value is rounded to three decimals of a point, the unit the record states a page's
 //! size in.
 //!
-//! A page that draws no text and no picture answers with two empty lists; this module never invents
-//! a line.
+//! A page that paints nothing answers with four empty lists; this module never invents a line,
+//! picture, fill or path.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -44,7 +51,7 @@ use lopdf::{Dictionary, Document, Object, ObjectId};
 
 use crate::oracle::FORM_DEPTH;
 use crate::oracle::pages::{dereference, dictionary, is_form, round_pt, size, stream};
-use crate::oracle::record::{LineRecord, PictureRecord};
+use crate::oracle::record::{FillRecord, LineRecord, PathRecord, PathSegmentRecord, PictureRecord};
 
 /// How far apart two baselines may be and still be one line, in points: the engine's own stated
 /// band, so a superscript marker or a bullet is part of the line it belongs to on both sides.
@@ -68,13 +75,18 @@ fn min_picture() -> f64 {
         .min_picture_pt
 }
 
-/// What one page draws: its lines and its pictures, in visual order.
+/// What one page draws: its lines and its pictures, in visual order, and its fills and paths in
+/// paint order.
 #[derive(Debug)]
 pub struct Positions {
     /// Every line of text, from the top of the page down and from the left across.
     pub lines: Vec<LineRecord>,
     /// Every picture, from the top of the page down and from the left across.
     pub pictures: Vec<PictureRecord>,
+    /// Every filled area, in paint order.
+    pub fills: Vec<FillRecord>,
+    /// Every stroked path, in paint order.
+    pub paths: Vec<PathRecord>,
 }
 
 /// Read every line and picture a page draws.
@@ -95,8 +107,11 @@ pub fn positions(document: &Document, page: ObjectId) -> Result<Positions, Strin
         height,
         shown: Vec::new(),
         pictures: Vec::new(),
+        fills: Vec::new(),
+        paths: Vec::new(),
         seen: BTreeSet::new(),
         masks: scope.masks.clone(),
+        order: 0,
     };
     walker.walk(&content, &scope, &State::default(), 0)?;
     Ok(walker.finish())
@@ -116,9 +131,13 @@ struct Shown {
     text: String,
     /// The device x where its advance ends.
     end_x: f64,
+    /// Its fill colour, as eight-bit RGB.
+    colour: [u8; 3],
+    /// Its paint order among the page's painted operations.
+    order: u32,
 }
 
-/// The text state a showing operator is read in.
+/// The text state and graphics-state colours a painting operator is read in.
 #[derive(Clone, Debug)]
 struct State {
     /// The current transform from user space to device space.
@@ -141,6 +160,19 @@ struct State {
     horizontal: f64,
     /// The rise `Ts` states.
     rise: f64,
+    /// The current fill colour, as eight-bit RGB.
+    fill_colour: [u8; 3],
+    /// The current stroke colour, as eight-bit RGB.
+    stroke_colour: [u8; 3],
+    /// The current fill alpha, from zero to one.
+    fill_alpha: f64,
+    /// The current stroke alpha, from zero to one.
+    stroke_alpha: f64,
+    /// The current line width, in user-space units.
+    line_width: f64,
+    /// The current clipping rectangle in page coordinates (left, top, right, bottom), when one is
+    /// narrower than the page.
+    clip: Option<(f64, f64, f64, f64)>,
 }
 
 impl Default for State {
@@ -156,6 +188,12 @@ impl Default for State {
             word_spacing: 0.0,
             horizontal: 1.0,
             rise: 0.0,
+            fill_colour: [0, 0, 0],
+            stroke_colour: [0, 0, 0],
+            fill_alpha: 1.0,
+            stroke_alpha: 1.0,
+            line_width: 1.0,
+            clip: None,
         }
     }
 }
@@ -230,10 +268,114 @@ struct Walker<'a> {
     shown: Vec<Shown>,
     /// Every picture drawn, before sorting.
     pictures: Vec<PictureRecord>,
+    /// Every filled area, in paint order.
+    fills: Vec<FillRecord>,
+    /// Every stroked path, in paint order.
+    paths: Vec<PathRecord>,
     /// The boxes already recorded, so a picture drawn twice is recorded once.
     seen: BTreeSet<(i64, i64, i64, i64)>,
     /// The images that are another image's mask, which are not drawn on their own.
     masks: BTreeSet<ObjectId>,
+    /// The paint order of the next painted operation, counted from zero.
+    order: u32,
+}
+
+/// The path a content stream is building, in absolute page coordinates.
+#[derive(Clone, Default)]
+struct Path {
+    /// The segments built so far.
+    segments: Vec<PathSegmentRecord>,
+    /// The current point, when a subpath has started.
+    current: Option<(f64, f64)>,
+    /// The start of the current subpath, when it has started.
+    start: Option<(f64, f64)>,
+}
+
+impl Path {
+    /// Start a subpath at `point`.
+    fn move_to(&mut self, point: (f64, f64)) {
+        self.segments.push(PathSegmentRecord::Move {
+            x_pt: round_pt(point.0),
+            y_pt: round_pt(point.1),
+        });
+        self.current = Some(point);
+        self.start = Some(point);
+    }
+
+    /// Draw a line from the current point to `point`.
+    fn line_to(&mut self, point: (f64, f64)) {
+        self.segments.push(PathSegmentRecord::Line {
+            x_pt: round_pt(point.0),
+            y_pt: round_pt(point.1),
+        });
+        self.current = Some(point);
+    }
+
+    /// Draw a cubic curve from the current point to `end`.
+    fn curve_to(&mut self, first: (f64, f64), second: (f64, f64), end: (f64, f64)) {
+        self.segments.push(PathSegmentRecord::Curve {
+            x1_pt: round_pt(first.0),
+            y1_pt: round_pt(first.1),
+            x2_pt: round_pt(second.0),
+            y2_pt: round_pt(second.1),
+            x_pt: round_pt(end.0),
+            y_pt: round_pt(end.1),
+        });
+        self.current = Some(end);
+    }
+
+    /// Close the current subpath with a line back to its start.
+    fn close(&mut self) {
+        if let (Some(start), Some(current)) = (self.start, self.current)
+            && current != start
+        {
+            self.line_to(start);
+        }
+    }
+
+    /// Clear every segment and subpath.
+    fn clear(&mut self) {
+        self.segments.clear();
+        self.current = None;
+        self.start = None;
+    }
+
+    /// The bounding box of every point the path states, as left, top, width and height.
+    fn bounds(&self) -> Option<(f64, f64, f64, f64)> {
+        let mut min_x = f64::INFINITY;
+        let mut min_y = f64::INFINITY;
+        let mut max_x = f64::NEG_INFINITY;
+        let mut max_y = f64::NEG_INFINITY;
+        let mut add = |x: f64, y: f64| {
+            min_x = min_x.min(x);
+            min_y = min_y.min(y);
+            max_x = max_x.max(x);
+            max_y = max_y.max(y);
+        };
+        for segment in &self.segments {
+            match segment {
+                PathSegmentRecord::Move { x_pt, y_pt } | PathSegmentRecord::Line { x_pt, y_pt } => {
+                    add(*x_pt, *y_pt)
+                }
+                PathSegmentRecord::Curve {
+                    x1_pt,
+                    y1_pt,
+                    x2_pt,
+                    y2_pt,
+                    x_pt,
+                    y_pt,
+                } => {
+                    add(*x1_pt, *y1_pt);
+                    add(*x2_pt, *y2_pt);
+                    add(*x_pt, *y_pt);
+                }
+            }
+        }
+        if self.segments.is_empty() {
+            return None;
+        }
+        Some((min_x, min_y, max_x - min_x, max_y - min_y))
+    }
 }
 
 impl Walker<'_> {
@@ -249,6 +391,8 @@ impl Walker<'_> {
             .map_err(|error| format!("a content stream cannot be decoded: {error}"))?;
         let mut state = inherited.clone();
         let mut saved: Vec<State> = Vec::new();
+        let mut path = Path::default();
+        let mut pending_clip: Option<(f64, f64, f64, f64)> = None;
         for operation in &decoded.operations {
             match operation.operator.as_str() {
                 "q" => saved.push(state.clone()),
@@ -261,6 +405,140 @@ impl Walker<'_> {
                     if let Some(matrix) = matrix(operation) {
                         state.ctm = matrix.multiply(state.ctm);
                     }
+                }
+                "g" => {
+                    if let Some([value]) = operands(operation) {
+                        state.fill_colour = grey(value);
+                    }
+                }
+                "G" => {
+                    if let Some([value]) = operands(operation) {
+                        state.stroke_colour = grey(value);
+                    }
+                }
+                "rg" => {
+                    if let Some([red, green, blue]) = operands(operation) {
+                        state.fill_colour = rgb(red, green, blue);
+                    }
+                }
+                "RG" => {
+                    if let Some([red, green, blue]) = operands(operation) {
+                        state.stroke_colour = rgb(red, green, blue);
+                    }
+                }
+                "k" => {
+                    if let Some([cyan, magenta, yellow, black]) = operands(operation) {
+                        state.fill_colour = cmyk(cyan, magenta, yellow, black);
+                    }
+                }
+                "K" => {
+                    if let Some([cyan, magenta, yellow, black]) = operands(operation) {
+                        state.stroke_colour = cmyk(cyan, magenta, yellow, black);
+                    }
+                }
+                "sc" => apply_sc(operation, &mut state, false),
+                "SC" => apply_sc(operation, &mut state, true),
+                "scn" => apply_sc(operation, &mut state, false),
+                "SCN" => apply_sc(operation, &mut state, true),
+                "gs" => {
+                    if let Some(resource) = operation
+                        .operands
+                        .first()
+                        .and_then(|operand| operand.as_name().ok())
+                        && let Some((fill, stroke)) = scope.extgstate.get(resource)
+                    {
+                        if let Some(fill) = fill {
+                            state.fill_alpha = *fill;
+                        }
+                        if let Some(stroke) = stroke {
+                            state.stroke_alpha = *stroke;
+                        }
+                    }
+                }
+                "w" => {
+                    if let Some([width]) = operands(operation) {
+                        state.line_width = width;
+                    }
+                }
+                "m" => {
+                    if let Some([x, y]) = operands(operation) {
+                        let point = self.page_point(state.ctm, x, y);
+                        path.move_to(point);
+                    }
+                }
+                "l" => {
+                    if let Some([x, y]) = operands(operation) {
+                        let point = self.page_point(state.ctm, x, y);
+                        path.line_to(point);
+                    }
+                }
+                "c" => {
+                    if let Some([x1, y1, x2, y2, x3, y3]) = operands::<6>(operation) {
+                        let first = self.page_point(state.ctm, x1, y1);
+                        let second = self.page_point(state.ctm, x2, y2);
+                        let end = self.page_point(state.ctm, x3, y3);
+                        path.curve_to(first, second, end);
+                    }
+                }
+                "v" => {
+                    if let Some([x2, y2, x3, y3]) = operands::<4>(operation) {
+                        let first = path
+                            .current
+                            .unwrap_or_else(|| self.page_point(state.ctm, 0.0, 0.0));
+                        let second = self.page_point(state.ctm, x2, y2);
+                        let end = self.page_point(state.ctm, x3, y3);
+                        path.curve_to(first, second, end);
+                    }
+                }
+                "y" => {
+                    if let Some([x1, y1, x3, y3]) = operands::<4>(operation) {
+                        let first = self.page_point(state.ctm, x1, y1);
+                        let end = self.page_point(state.ctm, x3, y3);
+                        path.curve_to(first, end, end);
+                    }
+                }
+                "h" => path.close(),
+                "re" => {
+                    if let Some([x, y, width, height]) = operands::<4>(operation) {
+                        let first = self.page_point(state.ctm, x, y);
+                        let second = self.page_point(state.ctm, x + width, y);
+                        let third = self.page_point(state.ctm, x + width, y + height);
+                        let fourth = self.page_point(state.ctm, x, y + height);
+                        path.move_to(first);
+                        path.line_to(second);
+                        path.line_to(third);
+                        path.line_to(fourth);
+                        path.line_to(first);
+                    }
+                }
+                "S" => {
+                    apply_clip(&mut state, pending_clip.take());
+                    self.paint_path(&mut path, &state, false, false, true);
+                }
+                "s" => {
+                    apply_clip(&mut state, pending_clip.take());
+                    self.paint_path(&mut path, &state, true, false, true);
+                }
+                "f" | "F" | "f*" => {
+                    apply_clip(&mut state, pending_clip.take());
+                    self.paint_path(&mut path, &state, false, true, false);
+                }
+                "B" | "B*" => {
+                    apply_clip(&mut state, pending_clip.take());
+                    self.paint_path(&mut path, &state, false, true, true);
+                }
+                "b" | "b*" => {
+                    apply_clip(&mut state, pending_clip.take());
+                    self.paint_path(&mut path, &state, true, true, true);
+                }
+                "n" => {
+                    apply_clip(&mut state, pending_clip.take());
+                    path.clear();
+                }
+                "W" | "W*" => {
+                    pending_clip = path
+                        .bounds()
+                        .map(|(x, y, width, height)| (x, y, x + width, y + height));
                 }
                 "BT" => {
                     state.tm = Matrix::IDENTITY;
@@ -380,6 +658,55 @@ impl Walker<'_> {
         Ok(())
     }
 
+    /// A user-space point through `ctm`, in absolute page coordinates with the origin at the top
+    /// left.
+    fn page_point(&self, ctm: Matrix, x: f64, y: f64) -> (f64, f64) {
+        let (device_x, device_y) = ctm.point(x, y);
+        (device_x, self.height - device_y)
+    }
+
+    /// Paint `path`, filling and/or stroking it, and advance the paint order once.
+    fn paint_path(
+        &mut self,
+        path: &mut Path,
+        state: &State,
+        close: bool,
+        fill: bool,
+        stroke: bool,
+    ) {
+        if close {
+            path.close();
+        }
+        let order = self.order;
+        if fill
+            && let Some((x, y, width, height)) = path.bounds()
+            && width > 0.0
+            && height > 0.0
+        {
+            self.fills.push(FillRecord {
+                x_pt: round_pt(x),
+                y_pt: round_pt(y),
+                width_pt: round_pt(width),
+                height_pt: round_pt(height),
+                colour: state.fill_colour,
+                alpha: channel(state.fill_alpha),
+                order,
+            });
+        }
+        if stroke && !path.segments.is_empty() {
+            let width = state.line_width * state.ctm.vertical_scale();
+            self.paths.push(PathRecord {
+                segments: path.segments.clone(),
+                width_pt: round_pt(width),
+                colour: state.stroke_colour,
+                alpha: channel(state.stroke_alpha),
+                order,
+            });
+        }
+        path.clear();
+        self.order = self.order.wrapping_add(1);
+    }
+
     /// Show one string, and advance the text matrix past it.
     fn show(&mut self, bytes: &[u8], state: &mut State, scope: &Scope) {
         let start = origin(state);
@@ -443,6 +770,8 @@ impl Walker<'_> {
 
     /// Record one shown operation, unless it shows nothing.
     fn record(&mut self, start: (f64, f64), end: (f64, f64), text: String, state: &State) {
+        let order = self.order;
+        self.order = self.order.wrapping_add(1);
         if text.is_empty() {
             return;
         }
@@ -452,6 +781,8 @@ impl Walker<'_> {
             size: state.size * state.ctm.vertical_scale(),
             text,
             end_x: end.0,
+            colour: state.fill_colour,
+            order,
         });
     }
 
@@ -478,6 +809,8 @@ impl Walker<'_> {
                 if self.masks.contains(id) {
                     return Ok(());
                 }
+                let order = self.order;
+                self.order = self.order.wrapping_add(1);
                 let corners = [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)]
                     .map(|(x, y)| state.ctm.point(x, y));
                 let x0 = corners
@@ -496,25 +829,36 @@ impl Walker<'_> {
                     .iter()
                     .map(|corner| corner.1)
                     .fold(f64::NEG_INFINITY, f64::max);
-                let (width, height) = (x1 - x0, y1 - y0);
+                let mut left = x0;
+                let mut top = self.height - y1;
+                let mut right = x1;
+                let mut bottom = self.height - y0;
+                if let Some((clip_left, clip_top, clip_right, clip_bottom)) = state.clip {
+                    left = left.max(clip_left);
+                    top = top.max(clip_top);
+                    right = right.min(clip_right);
+                    bottom = bottom.min(clip_bottom);
+                }
+                let (width, height) = (right - left, bottom - top);
                 let smallest = min_picture();
                 if width < smallest || height < smallest {
                     return Ok(());
                 }
                 let box_key = (
-                    (x0 * 1000.0).round() as i64,
-                    (y0 * 1000.0).round() as i64,
-                    (x1 * 1000.0).round() as i64,
-                    (y1 * 1000.0).round() as i64,
+                    (left * 1000.0).round() as i64,
+                    (top * 1000.0).round() as i64,
+                    (right * 1000.0).round() as i64,
+                    (bottom * 1000.0).round() as i64,
                 );
                 if !self.seen.insert(box_key) {
                     return Ok(());
                 }
                 self.pictures.push(PictureRecord {
-                    x_pt: round_pt(x0),
-                    y_pt: round_pt(self.height - y1),
+                    x_pt: round_pt(left),
+                    y_pt: round_pt(top),
                     width_pt: round_pt(width),
                     height_pt: round_pt(height),
+                    order,
                 });
             }
             XObject::Form {
@@ -551,8 +895,26 @@ impl Walker<'_> {
         Positions {
             lines,
             pictures: self.pictures,
+            fills: self.fills,
+            paths: self.paths,
         }
     }
+}
+
+/// Narrow the state's clipping rectangle by `clip`, when one was established.
+fn apply_clip(state: &mut State, clip: Option<(f64, f64, f64, f64)>) {
+    let Some((left, top, right, bottom)) = clip else {
+        return;
+    };
+    state.clip = Some(match state.clip {
+        None => (left, top, right, bottom),
+        Some((old_left, old_top, old_right, old_bottom)) => (
+            old_left.max(left),
+            old_top.max(top),
+            old_right.min(right),
+            old_bottom.min(bottom),
+        ),
+    });
 }
 
 /// Move the text matrix along its own x-axis by `advance` text-space units.
@@ -608,11 +970,25 @@ fn group(mut shown: Vec<Shown>, height: f64) -> Vec<LineRecord> {
         }
         let text = text.trim_end().to_string();
         if !text.is_empty() {
+            let min_x = runs.iter().map(|run| run.x).fold(f64::INFINITY, f64::min);
+            let max_end = runs
+                .iter()
+                .map(|run| run.end_x)
+                .fold(f64::NEG_INFINITY, f64::max);
+            let width = (max_end - min_x).max(0.0);
+            let order = runs
+                .iter()
+                .map(|run| run.order)
+                .min()
+                .unwrap_or(first.order);
             lines.push(LineRecord {
                 text,
                 x_pt: round_pt(first.x),
                 y_pt: round_pt(height - anchor.y),
                 size_pt: round_pt(size),
+                colour: anchor.colour,
+                width_pt: round_pt(width),
+                order,
             });
         }
         index = end;
@@ -637,6 +1013,8 @@ struct Scope {
     xobjects: BTreeMap<Vec<u8>, XObject>,
     /// The images that are another image's mask.
     masks: BTreeSet<ObjectId>,
+    /// The graphics states, by the resource name `gs` states, as fill and stroke alpha when stated.
+    extgstate: BTreeMap<Vec<u8>, (Option<f64>, Option<f64>)>,
 }
 
 /// An `XObject` a `Do` can name.
@@ -673,54 +1051,70 @@ impl Scope {
                 }
             }
         }
-        let Ok(xobjects) = resources.get(b"XObject") else {
-            return Ok(scope);
-        };
-        let Some(xobjects) = dictionary(document, xobjects)? else {
-            return Ok(scope);
-        };
-        for (resource, xobject) in xobjects {
-            let Ok(object) = dereference(document, xobject) else {
-                continue;
-            };
-            let Some(form) = stream(document, object)? else {
-                continue;
-            };
-            let subtype = form
-                .dict
-                .get(b"Subtype")
-                .ok()
-                .and_then(|value| value.as_name().ok());
-            if is_form(form) {
-                let content = form
-                    .decompressed_content()
-                    .map_err(|error| format!("a form XObject's content cannot be read: {error}"))?;
-                let matrix = match form.dict.get(b"Matrix") {
-                    Ok(value) => matrix_of(document, value)?.unwrap_or(Matrix::IDENTITY),
-                    Err(_) => Matrix::IDENTITY,
-                };
-                let own = match form.dict.get(b"Resources") {
-                    Ok(value) => dictionary(document, value)?.cloned(),
-                    Err(_) => None,
-                };
-                scope.xobjects.insert(
-                    resource.clone(),
-                    XObject::Form {
-                        content,
-                        resources: own,
-                        matrix,
-                    },
-                );
-            } else if subtype == Some(b"Image".as_slice()) {
-                let Object::Reference(id) = xobject else {
+        if let Ok(extgstate) = resources.get(b"ExtGState")
+            && let Some(extgstate) = dictionary(document, extgstate)?
+        {
+            for (resource, state) in extgstate {
+                let Some(state) = dictionary(document, state)? else {
                     continue;
                 };
-                if let Ok(mask) = form.dict.get(b"SMask")
-                    && let Object::Reference(mask) = mask
-                {
-                    scope.masks.insert(*mask);
+                let alpha = |key: &[u8]| {
+                    state
+                        .get(key)
+                        .ok()
+                        .and_then(|value| number_value(document, value).ok().flatten())
+                };
+                scope
+                    .extgstate
+                    .insert(resource.clone(), (alpha(b"ca"), alpha(b"CA")));
+            }
+        }
+        if let Ok(xobjects) = resources.get(b"XObject")
+            && let Some(xobjects) = dictionary(document, xobjects)?
+        {
+            for (resource, xobject) in xobjects {
+                let Ok(object) = dereference(document, xobject) else {
+                    continue;
+                };
+                let Some(form) = stream(document, object)? else {
+                    continue;
+                };
+                let subtype = form
+                    .dict
+                    .get(b"Subtype")
+                    .ok()
+                    .and_then(|value| value.as_name().ok());
+                if is_form(form) {
+                    let content = form.decompressed_content().map_err(|error| {
+                        format!("a form XObject's content cannot be read: {error}")
+                    })?;
+                    let matrix = match form.dict.get(b"Matrix") {
+                        Ok(value) => matrix_of(document, value)?.unwrap_or(Matrix::IDENTITY),
+                        Err(_) => Matrix::IDENTITY,
+                    };
+                    let own = match form.dict.get(b"Resources") {
+                        Ok(value) => dictionary(document, value)?.cloned(),
+                        Err(_) => None,
+                    };
+                    scope.xobjects.insert(
+                        resource.clone(),
+                        XObject::Form {
+                            content,
+                            resources: own,
+                            matrix,
+                        },
+                    );
+                } else if subtype == Some(b"Image".as_slice()) {
+                    let Object::Reference(id) = xobject else {
+                        continue;
+                    };
+                    if let Ok(mask) = form.dict.get(b"SMask")
+                        && let Object::Reference(mask) = mask
+                    {
+                        scope.masks.insert(*mask);
+                    }
+                    scope.xobjects.insert(resource.clone(), XObject::Image(*id));
                 }
-                scope.xobjects.insert(resource.clone(), XObject::Image(*id));
             }
         }
         Ok(scope)
@@ -1212,6 +1606,62 @@ fn hex(bytes: &[u8]) -> Vec<u8> {
     out
 }
 
+// ── colours ─────────────────────────────────────────────────────────────────────────────────────
+
+/// An eight-bit channel from a unit value.
+fn channel(value: f64) -> u8 {
+    (value.clamp(0.0, 1.0) * 255.0).round() as u8
+}
+
+/// An eight-bit RGB colour from a grey value.
+fn grey(value: f64) -> [u8; 3] {
+    [channel(value); 3]
+}
+
+/// An eight-bit RGB colour from red, green and blue.
+fn rgb(red: f64, green: f64, blue: f64) -> [u8; 3] {
+    [channel(red), channel(green), channel(blue)]
+}
+
+/// An eight-bit RGB colour from cyan, magenta, yellow and black.
+fn cmyk(cyan: f64, magenta: f64, yellow: f64, black: f64) -> [u8; 3] {
+    let black = 1.0 - black;
+    rgb(
+        (1.0 - cyan) * black,
+        (1.0 - magenta) * black,
+        (1.0 - yellow) * black,
+    )
+}
+
+/// Apply `sc`, `SC`, `scn` or `SCN` to the fill or stroke colour.
+fn apply_sc(operation: &Operation, state: &mut State, stroke: bool) {
+    if operation
+        .operands
+        .iter()
+        .any(|operand| matches!(operand, Object::Name(_)))
+    {
+        return;
+    }
+    let mut values = Vec::with_capacity(operation.operands.len());
+    for operand in &operation.operands {
+        let Some(value) = number(operand) else {
+            return;
+        };
+        values.push(value);
+    }
+    let colour = match values.as_slice() {
+        [value] => grey(*value),
+        [red, green, blue] => rgb(*red, *green, *blue),
+        [cyan, magenta, yellow, black] => cmyk(*cyan, *magenta, *yellow, *black),
+        _ => return,
+    };
+    if stroke {
+        state.stroke_colour = colour;
+    } else {
+        state.fill_colour = colour;
+    }
+}
+
 // ── operands ────────────────────────────────────────────────────────────────────────────────────
 
 /// The first `N` operands of an operation, when they are all numbers.
@@ -1290,8 +1740,9 @@ mod tests {
     use lopdf::{Object, Stream, dictionary};
 
     /// A one-page PDF whose text is drawn in a Type0 font with an Identity-H encoding and a
-    /// `/ToUnicode` CMap, so its codes are two bytes each.
-    fn type0() -> Vec<u8> {
+    /// `/ToUnicode` CMap, so its codes are two bytes each, and whose content and extra graphics
+    /// states the caller states.
+    fn sample(content: &[u8], extgstate: Option<Dictionary>) -> Vec<u8> {
         let mut document = Document::with_version("1.5");
         let pages_id = document.new_object_id();
         let cmap = document.add_object(Stream::new(
@@ -1316,13 +1767,14 @@ mod tests {
             "DescendantFonts" => vec![Object::Reference(descendant)],
             "ToUnicode" => cmap,
         });
-        let resources = document.add_object(dictionary! {
+        let mut resource_dict = dictionary! {
             "Font" => dictionary! { "F1" => font },
-        });
-        let content = document.add_object(Stream::new(
-            Dictionary::new(),
-            b"BT /F1 12 Tf 10 20 Td <00010002> Tj ET".to_vec(),
-        ));
+        };
+        if let Some(extgstate) = extgstate {
+            resource_dict.set("ExtGState", extgstate);
+        }
+        let resources = document.add_object(resource_dict);
+        let content = document.add_object(Stream::new(Dictionary::new(), content.to_vec()));
         let page = document.add_object(dictionary! {
             "Type" => "Page",
             "Parent" => pages_id,
@@ -1353,6 +1805,11 @@ mod tests {
         bytes
     }
 
+    /// A one-page PDF whose only content shows "Hi" in a Type0 font.
+    fn type0() -> Vec<u8> {
+        sample(b"BT /F1 12 Tf 10 20 Td <00010002> Tj ET", None)
+    }
+
     #[test]
     fn a_two_byte_font_is_decoded_through_its_to_unicode_cmap() {
         let pages = crate::oracle::pages::describe(&type0())
@@ -1365,6 +1822,97 @@ mod tests {
                 x_pt: 10.0,
                 y_pt: 80.0,
                 size_pt: 12.0,
+                colour: [0, 0, 0],
+                width_pt: 24.0,
+                order: 0,
+            }]
+        );
+    }
+
+    #[test]
+    fn a_filled_rectangle_records_its_extent_colour_alpha_and_order() {
+        let mut states = Dictionary::new();
+        states.set("GS1", dictionary! { "ca" => 0.5 });
+        let bytes = sample(b"1 0 0 rg /GS1 gs 10 20 30 40 re f", Some(states));
+        let pages = crate::oracle::pages::describe(&bytes)
+            .expect("a sample PDF must be described")
+            .pages;
+        assert_eq!(
+            pages[0].fills,
+            [crate::oracle::record::FillRecord {
+                x_pt: 10.0,
+                y_pt: 40.0,
+                width_pt: 30.0,
+                height_pt: 40.0,
+                colour: [255, 0, 0],
+                alpha: 128,
+                order: 0,
+            }]
+        );
+        assert!(pages[0].paths.is_empty());
+    }
+
+    #[test]
+    fn an_extgstate_that_states_no_alpha_keeps_the_alpha_already_set() {
+        let mut states = Dictionary::new();
+        states.set("GS1", dictionary! { "ca" => 0.5 });
+        states.set("GS2", dictionary! { "CA" => 0.25 });
+        let bytes = sample(
+            b"/GS1 gs 1 0 0 rg 10 20 30 40 re f /GS2 gs 10 20 30 40 re f",
+            Some(states),
+        );
+        let pages = crate::oracle::pages::describe(&bytes)
+            .expect("a sample PDF must be described")
+            .pages;
+        assert_eq!(pages[0].fills.len(), 2);
+        assert_eq!(pages[0].fills[0].alpha, 128);
+        assert_eq!(pages[0].fills[1].alpha, 128);
+    }
+
+    #[test]
+    fn a_stroked_line_records_its_geometry_width_and_colour() {
+        let bytes = sample(b"0 0 1 RG 2 w 10 20 m 40 60 l S", None);
+        let pages = crate::oracle::pages::describe(&bytes)
+            .expect("a sample PDF must be described")
+            .pages;
+        assert_eq!(
+            pages[0].paths,
+            [crate::oracle::record::PathRecord {
+                segments: vec![
+                    crate::oracle::record::PathSegmentRecord::Move {
+                        x_pt: 10.0,
+                        y_pt: 80.0,
+                    },
+                    crate::oracle::record::PathSegmentRecord::Line {
+                        x_pt: 40.0,
+                        y_pt: 40.0,
+                    },
+                ],
+                width_pt: 2.0,
+                colour: [0, 0, 255],
+                alpha: 255,
+                order: 0,
+            }]
+        );
+        assert!(pages[0].fills.is_empty());
+    }
+
+    #[test]
+    fn text_records_its_colour_width_and_order() {
+        let bytes = sample(b"0 0.5 0 rg BT /F1 12 Tf 10 20 Td <00010002> Tj ET", None);
+        let pages = crate::oracle::pages::describe(&bytes)
+            .expect("a sample PDF must be described")
+            .pages;
+        assert_eq!(
+            pages[0].lines,
+            [crate::oracle::record::LineRecord {
+                text: "Hi".to_string(),
+                x_pt: 10.0,
+                y_pt: 80.0,
+                size_pt: 12.0,
+                colour: [0, 128, 0],
+                width_pt: 24.0,
+                order: 0,
             }]
         );
     }

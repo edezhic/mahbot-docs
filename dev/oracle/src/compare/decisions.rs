@@ -20,7 +20,7 @@ use crate::oracle::compare::metric::{Cause, Occurrences};
 use crate::oracle::compare::words::named_readable;
 
 /// The committed decisions.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Decisions {
     /// The shape version.
     pub schema: u32,
@@ -132,7 +132,7 @@ impl Decisions {
         let mut used = Vec::new();
         let mut stale = Vec::new();
         for decision in &self.decisions {
-            let document = document_of(&decision.key);
+            let document = crate::oracle::compare::metric::document_of(&decision.key);
             if !documents.contains(document.as_str()) {
                 if !crate::oracle::compare::declared(&document) {
                     stale.push(format!(
@@ -176,13 +176,4 @@ impl Decisions {
         stale.sort();
         (used, stale)
     }
-}
-
-/// The document a decision's key names: `<family>/<document>/<page|document>/…`.
-fn document_of(key: &str) -> String {
-    let mut segments = key.splitn(3, '/');
-    let (Some(family), Some(document)) = (segments.next(), segments.next()) else {
-        return String::new();
-    };
-    format!("{family}/{document}")
 }

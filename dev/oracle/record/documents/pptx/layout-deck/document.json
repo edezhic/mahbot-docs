@@ -56,16 +56,46 @@
             "text": "Existing slide",
             "x_pt": 73.077,
             "y_pt": 121.55,
-            "size_pt": 39.997
+            "size_pt": 39.997,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 257.501,
+            "order": 1
           },
           {
             "text": "• Existing body",
             "x_pt": 73.077,
             "y_pt": 167.301,
-            "size_pt": 20.013
+            "size_pt": 20.013,
+            "colour": [
+              68,
+              114,
+              196
+            ],
+            "width_pt": 141.544,
+            "order": 2
           }
         ],
-        "pictures": []
+        "pictures": [],
+        "fills": [
+          {
+            "x_pt": 0.0,
+            "y_pt": -0.0,
+            "width_pt": 719.972,
+            "height_pt": 404.986,
+            "colour": [
+              255,
+              255,
+              255
+            ],
+            "alpha": 255,
+            "order": 0
+          }
+        ],
+        "paths": []
       },
       {
         "page": 2,
@@ -81,22 +111,59 @@
             "text": "A slide the deck frames",
             "x_pt": 73.077,
             "y_pt": 121.55,
-            "size_pt": 39.997
+            "size_pt": 39.997,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 444.807,
+            "order": 1
           },
           {
             "text": "• Its type is the layout's, not the engine's.",
             "x_pt": 73.077,
             "y_pt": 167.301,
-            "size_pt": 20.013
+            "size_pt": 20.013,
+            "colour": [
+              68,
+              114,
+              196
+            ],
+            "width_pt": 370.453,
+            "order": 2
           },
           {
             "text": "• Its colour comes from the theme's accent.",
             "x_pt": 73.077,
             "y_pt": 191.31,
-            "size_pt": 20.013
+            "size_pt": 20.013,
+            "colour": [
+              68,
+              114,
+              196
+            ],
+            "width_pt": 392.227,
+            "order": 4
           }
         ],
-        "pictures": []
+        "pictures": [],
+        "fills": [
+          {
+            "x_pt": 0.0,
+            "y_pt": -0.0,
+            "width_pt": 719.972,
+            "height_pt": 404.986,
+            "colour": [
+              255,
+              255,
+              255
+            ],
+            "alpha": 255,
+            "order": 0
+          }
+        ],
+        "paths": []
       }
     ]
   },

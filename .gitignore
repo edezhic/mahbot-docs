@@ -8,6 +8,8 @@ target/
 # The comparison report and its evidence are generated on every run, replaced rather than
 # accumulated, and never committed.
 /dev/oracle/compare/evidence/
+# The recovery copy a record leaves beside the record root when restoring or cleanup fails.
+/dev/oracle/record-record-before/
 
 # A recording interrupted between writing the sibling file and renaming it over the baseline.
 /dev/baseline/*.tmp

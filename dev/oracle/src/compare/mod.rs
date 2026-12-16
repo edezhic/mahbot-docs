@@ -4,37 +4,46 @@
 //!
 //! - the **Office** families (Word, PowerPoint, Excel) are compared page by page against the
 //!   committed record — the pages the outside reference laid out for the same documents. Page
-//!   count, page size, every line's text, position and size, every picture's box and whether a page
-//!   drew text at all are compared; pixels are not. A workbook is also compared **cell by cell**
+//!   count, page size, every line's text, position, size and colour, every picture's box, every
+//!   painted area, every stroked path and the draw order of overlapping elements are compared;
+//!   each claimed page is also rasterised on both sides at the same long side and its pixel
+//!   fraction is ratcheted against the recorded one. A workbook is also compared **cell by cell**
 //!   against the values the reference recorded, because a page draws a formatted display. It needs
-//!   no outside software at compare time
-//!   and runs on a machine whose faces match the record's, saying so when they do not ([`office`]);
+//!   no outside software at compare time and runs on a machine whose faces match the record's,
+//!   saying so when they do not ([`office`]);
 //! - a **PDF** is compared against PDFium, an independent rasteriser: the page count, the page's
-//!   pixel dimensions and the drawn page. It needs the rasteriser, and a machine without one
-//!   reports the PDF half as not compared and still runs the Office half ([`render`], [`metric`]).
+//!   pixel dimensions and the drawn page, through its existing calibrated block metric. It needs
+//!   the rasteriser, and a machine without one reports the PDF half as not compared and still runs
+//!   the Office half ([`render`], [`metric`]).
 //!
-//! This is a report, not a gate. A divergence is printed and recorded, with evidence; the run fails
-//! only when the mechanism failed — the outside tool could not be driven, it produced nothing, it
-//! answered in a shape this comparison does not know, nothing was compared, a control did not fire,
-//! a document the record covers could not be rendered, or a recorded decision (a page's or a cell's)
-//! no longer attaches to a divergence. A run refuses before it judges anything when it cannot mean
-//! anything: a different
-//! rasteriser digest, a rasteriser, calibration, decisions or cell-decisions record that does not
-//! hold, or an evidence directory this tool did not write.
+//! This is a gate for what a page shows: a structural divergence no recorded decision or statement
+//! covers fails the run, a page whose pixel fraction rose fails it, and a stale decision or statement
+//! fails it. A divergence above its class's pixel target is printed as a known gap and does not
+//! fail. The run also fails when the mechanism failed — the outside tool could not be driven, it
+//! produced nothing, it answered in a shape this comparison does not know, nothing was compared, a
+//! control did not fire, a document the record covers could not be rendered. A run refuses before it
+//! judges anything when it cannot mean anything: a different rasteriser digest, a rasteriser,
+//! calibration, decisions, statements or cell-decisions record that does not hold, or an evidence
+//! directory this tool did not write.
 //!
 //! Both sides of a PDF comparison read the same file, so text and faces are the same input by
 //! construction; what that half proves is the drawing. The Office half proves something else: that
-//! the engine's own renderer places the same content, at the same size, where the outside reference
-//! placed it.
+//! the engine's own renderer places the same content in the same colours, draws the same pictures,
+//! painted areas and paths in the same order, and rasterises to the same page within the recorded
+//! pixel fraction.
 
 pub mod cases;
 pub mod cells;
 pub mod decisions;
+pub mod fractions;
+pub mod generate;
 pub mod measure;
 pub mod metric;
 pub mod office;
+pub mod paint;
 pub mod render;
 pub mod report;
+pub mod statements;
 pub mod words;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -76,14 +85,30 @@ pub const OFFICE_SCOPE: &[(&str, &str)] = &[
         "each page's width and height in points, within a stated tolerance",
     ),
     (
-        "line text, position and size",
-        "every line's characters, its start and its size, matched one-to-one within stated tolerances",
+        "line text, position, size and colour",
+        "every line's characters, its start, its size and the eight-bit colour it is drawn in, matched one-to-one within stated tolerances",
     ),
     (
         "pictures drawn",
         "every picture's box, matched one-to-one within stated tolerances",
     ),
+    (
+        "painted areas",
+        "every filled area — a rule, a border or a fill — with its extent, eight-bit colour and alpha, matched one-to-one within stated tolerances",
+    ),
+    (
+        "stroked paths",
+        "every stroked path the reference can express, by its geometry, width, colour and alpha, within stated tolerances",
+    ),
+    (
+        "draw order",
+        "the order overlapping elements are painted in",
+    ),
     ("faces used", "whether a page drew text at all"),
+    (
+        "the drawn page",
+        "each page rasterised on both sides at the same long side, the fraction of pixels whose colour differs beyond a stated channel threshold, and the ratchet against the recorded fraction",
+    ),
     (
         "cell values",
         "every cell a workbook states: the engine's own computed value against the reference's, cell by cell, at fifteen significant digits for a number and exactly for text, a boolean or an error",
@@ -106,8 +131,7 @@ pub const NOT_COMPARED: &[(&str, &str)] = &[
     ),
 ];
 
-/// What the Office comparison does not compare, with the reason. Office pages are compared on
-/// content, not on pixels.
+/// What the Office comparison does not compare, with the reason.
 pub const OFFICE_NOT_COMPARED: &[(&str, &str)] = &[
     (
         "face identity",
@@ -118,12 +142,20 @@ pub const OFFICE_NOT_COMPARED: &[(&str, &str)] = &[
         "the faces differ, so the same characters are drawn with different outlines; a shape comparison would compare the two faces, not the two documents",
     ),
     (
-        "pixel appearance",
-        "the Office pages are compared on content, not on pixels: the engine's face, its antialiasing and the outside reference's rasteriser would differ on every page",
+        "picture crop",
+        "the record holds a picture's box and not how much of the picture is shown; the crop is not a recorded quantity, and a cropped picture's effect is judged by the page's pixels",
     ),
     (
         "word spacing",
         "a line's words are compared as words, so a word glued to its neighbour or dropped is caught; how far apart two words sit inside the line is not compared",
+    ),
+    (
+        "stroke dash pattern, caps and joins",
+        "the record holds a stroked path's geometry, width, colour and alpha, and not its dash pattern, line cap or line join; the renderer draws dashed and dotted borders solid, and these details are judged only by the page's pixels where the pixels are compared",
+    ),
+    (
+        "text transparency",
+        "the record holds a line's colour and not its alpha, and transparency beyond the alpha of painted areas and stroked paths is not a recorded quantity; its effect is judged only by the page's pixels where the pixels are compared",
     ),
     (
         "hidden slides",
@@ -139,7 +171,7 @@ pub const OFFICE_NOT_COMPARED: &[(&str, &str)] = &[
     ),
     (
         "a cell's formatting",
-        "the cell comparison judges values, not how a cell is drawn: a number format, an alignment and a fill are the page comparison's subject, and the record states a cell's value and not its style",
+        "the cell comparison judges values, not how a cell is drawn: a number format, an alignment and a fill are the page comparison's subject where a workbook's pages are claimed, and the record states a cell's value and not its style",
     ),
 ];
 
@@ -155,9 +187,10 @@ pub const DOES_NOT_PROVE: &str = "Both sides of a PDF comparison read the same f
 /// What the Office comparison does not prove.
 pub const OFFICE_DOES_NOT_PROVE: &str = "The Office half compares the engine's own renderer with the \
     pages an outside reference laid out for the same documents. It proves that the engine places the \
-    same content, at the same size and in the same place, and that it draws the same pictures and \
-    covers the same pages. It does not prove that the pages look alike: the faces differ, the pixels \
-    are not compared, and the outside reference is a second opinion rather than the truth.";
+    same content, in the same colours and in the same place, draws the same pictures, painted areas \
+    and stroked paths in the same order, covers the same pages, and draws a page whose pixels stay \
+    within the recorded fraction. A face's shape is not compared structurally, and the outside \
+    reference is a second opinion rather than the truth.";
 
 /// What one comparison run is asked to do.
 pub struct Options {
@@ -174,6 +207,9 @@ pub struct Options {
     pub helper: Option<PathBuf>,
     /// Whether to measure the calibration's numbers and print them instead of comparing.
     pub measure: bool,
+    /// Whether to generate the reviewed allowance from this run's divergences and write the
+    /// decisions and statements files. An ordinary run never rewrites committed data.
+    pub generate_decisions: bool,
     /// The corpus documents to compare, by id. Empty compares every document the record names.
     ///
     /// It narrows a run to the mechanism it is exercising — a test judges a corpus of its own
@@ -197,6 +233,7 @@ impl Options {
             library: None,
             helper: None,
             measure: false,
+            generate_decisions: false,
             documents: Vec::new(),
         }
     }
@@ -224,6 +261,7 @@ impl Options {
                 "--library" => options.library = Some(value("--library")?),
                 "--helper" => options.helper = Some(value("--helper")?),
                 "--measure" => options.measure = true,
+                "--generate-decisions" => options.generate_decisions = true,
                 "--document" => options.documents.push(crate::modes::value(
                     arguments.next().as_deref(),
                     "--document",
@@ -289,6 +327,8 @@ pub struct Prepared {
     pub decisions: Decisions,
     /// The committed cell decisions.
     pub cell_decisions: cells::CellDecisions,
+    /// The committed statements: document-level reviewed allowances beside the per-key decisions.
+    pub statements: statements::Statements,
     /// What this run is, as the report states it.
     pub identity: Identity,
     /// Why the PDF half does not run on this machine, when the outside rasteriser is absent. `None`
@@ -373,12 +413,15 @@ pub fn prepare(options: &Options) -> Result<Prepared, Error> {
         Decisions::read_with_digest(&options.root).map_err(Error::Refused)?;
     let (cell_decisions, cell_decisions_sha256) =
         cells::CellDecisions::read_with_digest(&options.root).map_err(Error::Refused)?;
+    let (statements, statements_sha256) =
+        statements::Statements::read_with_digest(&options.root).map_err(Error::Refused)?;
     let identity = Identity::new(
         record.clone(),
         &calibration,
         calibration_sha256,
         decisions_sha256,
         cell_decisions_sha256,
+        statements_sha256,
     );
     Ok(Prepared {
         record,
@@ -386,6 +429,7 @@ pub fn prepare(options: &Options) -> Result<Prepared, Error> {
         calibration,
         decisions,
         cell_decisions,
+        statements,
         identity,
         pdf_absence,
     })
@@ -394,10 +438,10 @@ pub fn prepare(options: &Options) -> Result<Prepared, Error> {
 /// Why the comparison cannot run on this machine: the outside rasteriser is absent, and this is the
 /// sentence naming what is missing.
 ///
-/// The comparison is a report, and an ordinary `cargo test` run must not require PDFium, so the mode
-/// that runs it prints this and passes. Only the recorded development location counts as absence: a
-/// library the caller named with `--library` is the caller's to fix, and a missing one fails the
-/// mechanism as it always did.
+/// The comparison still runs the Office half when PDFium is absent, so an ordinary `cargo test`
+/// run needs no outside rasteriser; the mode prints this and passes. Only the recorded development
+/// location counts as absence: a library the caller named with `--library` is the caller's to fix,
+/// and a missing one fails the mechanism as it always did.
 #[must_use]
 pub fn absence(options: &Options) -> Option<String> {
     if options.library.is_some() {
@@ -473,12 +517,20 @@ where
             short(&prepared.record.sha256)
         );
     }
-    let _ = writeln!(
-        out,
-        "  calibration {}, decisions {}",
-        short(&prepared.identity.calibration_sha256),
-        short(&prepared.identity.decisions_sha256)
-    );
+    if options.generate_decisions {
+        let _ = writeln!(
+            out,
+            "  calibration {}",
+            short(&prepared.identity.calibration_sha256)
+        );
+    } else {
+        let _ = writeln!(
+            out,
+            "  calibration {}, decisions {}",
+            short(&prepared.identity.calibration_sha256),
+            short(&prepared.identity.decisions_sha256)
+        );
+    }
     if !options.documents.is_empty() {
         let _ = writeln!(out, "  documents: {}", options.documents.join(", "));
     }
@@ -520,9 +572,9 @@ where
         .map_err(Error::Failed)?;
         return Ok(Ran::Measured);
     }
-    // The controls prove the pixel signal can see; they are the PDF half's, so a run without a
-    // rasteriser has none to fire.
-    let controls = if prepared.pdf_absence.is_none() {
+    // The controls prove the pixel signal can see; the PDF controls need the rasteriser, and the
+    // Office pixel controls are produced by the Office half.
+    let mut controls = if prepared.pdf_absence.is_none() {
         controls(&engine_rendered, &prepared.calibration)
     } else {
         Vec::new()
@@ -564,17 +616,13 @@ where
     // not compared and their decisions are not checked: neither a pass nor a failure. A cell's value
     // is no picture, so the workbook comparison runs either way.
     let office_absence = office.not_compared.clone();
+    controls.extend(office.controls);
     outcomes.extend(office.outcomes);
     // A document the run reported as not compared — the record holds no entry for it, or holds no
     // such page — was judged by nothing, so its decisions are neither used nor stale.
     let compared: BTreeSet<&str> = outcomes
         .iter()
-        .filter(|outcome| {
-            !outcome
-                .not_compared
-                .iter()
-                .any(|entry| entry.page.is_none())
-        })
+        .filter(|outcome| outcome.compared())
         .map(|outcome| outcome.document.as_str())
         .collect();
     let mut cell_outcomes = office.cells;
@@ -584,9 +632,46 @@ where
     for outcome in &outcomes {
         outcome.counts(&mut counts);
     }
-    let (used, stale) = prepared.decisions.check(&counts, &compared);
+    let statement_counts = statements::counts(&outcomes, &compared);
+    let (used_decisions, stale_decisions, statements_used, statements_stale) =
+        if options.generate_decisions {
+            let (generated_decisions, generated_statements) = generate::allowance(
+                &prepared.decisions,
+                &prepared.statements,
+                &outcomes,
+                &counts,
+                &statement_counts,
+                &compared,
+                &options.root,
+            )
+            .map_err(Error::Failed)?;
+            let (used, stale) = generated_decisions.check(&counts, &compared);
+            let (statements_used, statements_stale) =
+                generated_statements.check(&statement_counts, &compared);
+            (used, stale, statements_used, statements_stale)
+        } else {
+            let (used, stale) = prepared.decisions.check(&counts, &compared);
+            let (statements_used, statements_stale) =
+                prepared.statements.check(&statement_counts, &compared);
+            (used, stale, statements_used, statements_stale)
+        };
+    let mut identity = prepared.identity.clone();
+    if options.generate_decisions {
+        let (_, decisions_sha256) =
+            Decisions::read_with_digest(&options.root).map_err(Error::Failed)?;
+        let (_, statements_sha256) =
+            statements::Statements::read_with_digest(&options.root).map_err(Error::Failed)?;
+        identity.decisions_sha256 = pdfium::bare(&decisions_sha256).to_string();
+        identity.statements_sha256 = pdfium::bare(&statements_sha256).to_string();
+        let _ = writeln!(
+            out,
+            "  generated decisions {}, statements {}",
+            short(&identity.decisions_sha256),
+            short(&identity.statements_sha256)
+        );
+    }
     let mut report = Report::new(
-        prepared.identity.clone(),
+        identity,
         Scope::new(SCOPE, NOT_COMPARED, DOES_NOT_PROVE).with_office(
             OFFICE_SCOPE,
             OFFICE_NOT_COMPARED,
@@ -594,10 +679,11 @@ where
         ),
         controls,
         outcomes,
-        used,
-        stale,
+        used_decisions,
+        stale_decisions,
     )
-    .with_cells(cell_outcomes, cell_used, cell_stale);
+    .with_cells(cell_outcomes, cell_used, cell_stale)
+    .with_statements(statements_used, statements_stale);
     if let Some(reason) = &prepared.pdf_absence {
         report.not_compared(Family::Pdf, reason);
     }

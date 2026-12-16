@@ -35,184 +35,396 @@
             "text": "Family Formula More Array #NAME?",
             "x_pt": 54.822,
             "y_pt": 80.816,
-            "size_pt": 10.998
+            "size_pt": 10.998,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 375.535,
+            "order": 0
           },
           {
             "text": "Maths 1024 2 1",
             "x_pt": 54.822,
             "y_pt": 94.592,
-            "size_pt": 10.998
+            "size_pt": 10.998,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 186.756,
+            "order": 5
           },
           {
             "text": "Trigonome 1 0 2",
             "x_pt": 54.822,
             "y_pt": 108.369,
-            "size_pt": 10.998
+            "size_pt": 10.998,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 186.756,
+            "order": 9
           },
           {
             "text": "Statistics 1.118034 10",
             "x_pt": 54.822,
             "y_pt": 122.145,
-            "size_pt": 10.998
+            "size_pt": 10.998,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 139.568,
+            "order": 13
           },
           {
             "text": "Text 1,234.50 1 3",
             "x_pt": 54.822,
             "y_pt": 135.921,
-            "size_pt": 10.998
+            "size_pt": 10.998,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 186.756,
+            "order": 16
           },
           {
             "text": "Dates ### 3 4",
             "x_pt": 54.822,
             "y_pt": 149.698,
-            "size_pt": 10.998
+            "size_pt": 10.998,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 186.756,
+            "order": 20
           },
           {
             "text": "Logic small 1",
             "x_pt": 54.822,
             "y_pt": 163.474,
-            "size_pt": 10.998
+            "size_pt": 10.998,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 139.559,
+            "order": 24
           },
           {
             "text": "Informatio TRUE 2 $A$1",
             "x_pt": 54.822,
             "y_pt": 177.25,
-            "size_pt": 10.998
+            "size_pt": 10.998,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 164.643,
+            "order": 27
           },
           {
             "text": "Lookup 20 4 $A$2",
             "x_pt": 54.822,
             "y_pt": 191.027,
-            "size_pt": 10.998
+            "size_pt": 10.998,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 164.643,
+            "order": 31
           },
           {
             "text": "Financial $188.71 6",
             "x_pt": 54.822,
             "y_pt": 204.803,
-            "size_pt": 10.998
+            "size_pt": 10.998,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 139.559,
+            "order": 35
           },
           {
             "text": "EngineerinFF 12 1",
             "x_pt": 54.822,
             "y_pt": 218.58,
-            "size_pt": 10.998
+            "size_pt": 10.998,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 186.756,
+            "order": 38
           },
           {
             "text": "Database 55 0 2",
             "x_pt": 54.822,
             "y_pt": 232.356,
-            "size_pt": 10.998
+            "size_pt": 10.998,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 186.756,
+            "order": 42
           },
           {
             "text": "Rounding 1.01 0 3",
             "x_pt": 54.822,
             "y_pt": 246.132,
-            "size_pt": 10.998
+            "size_pt": 10.998,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 186.756,
+            "order": 46
           },
           {
             "text": "Rounding ( 1.01 8 4",
             "x_pt": 54.822,
             "y_pt": 259.909,
-            "size_pt": 10.998
+            "size_pt": 10.998,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 186.756,
+            "order": 50
           },
           {
             "text": "Array crite 5 6.5",
             "x_pt": 54.822,
             "y_pt": 273.685,
-            "size_pt": 10.998
+            "size_pt": 10.998,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 139.561,
+            "order": 54
           },
           {
             "text": "Array rank 7 5",
             "x_pt": 54.822,
             "y_pt": 287.461,
-            "size_pt": 10.998
+            "size_pt": 10.998,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 139.559,
+            "order": 57
           },
           {
             "text": "Array inde 3 3",
             "x_pt": 54.822,
             "y_pt": 301.238,
-            "size_pt": 10.998
+            "size_pt": 10.998,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 139.559,
+            "order": 60
           },
           {
             "text": "Array look 30 30",
             "x_pt": 54.822,
             "y_pt": 315.014,
-            "size_pt": 10.998
+            "size_pt": 10.998,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 139.568,
+            "order": 63
           },
           {
             "text": "Row of a r 10 6",
             "x_pt": 54.822,
             "y_pt": 328.791,
-            "size_pt": 10.998
+            "size_pt": 10.998,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 139.559,
+            "order": 66
           },
           {
             "text": "Stacked ch 21 3",
             "x_pt": 54.822,
             "y_pt": 342.567,
-            "size_pt": 10.998
+            "size_pt": 10.998,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 139.559,
+            "order": 69
           },
           {
             "text": "Array rows 33 110",
             "x_pt": 54.822,
             "y_pt": 356.343,
-            "size_pt": 10.998
+            "size_pt": 10.998,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 139.549,
+            "order": 72
           },
           {
             "text": "Array colu 22 30",
             "x_pt": 54.822,
             "y_pt": 370.12,
-            "size_pt": 10.998
+            "size_pt": 10.998,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 139.568,
+            "order": 75
           },
           {
             "text": "Array retu 22 21",
             "x_pt": 54.822,
             "y_pt": 383.896,
-            "size_pt": 10.998
+            "size_pt": 10.998,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 139.568,
+            "order": 78
           },
           {
             "text": "Let binding #NAME? #NAME?",
             "x_pt": 54.822,
             "y_pt": 397.672,
-            "size_pt": 10.998
+            "size_pt": 10.998,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 139.551,
+            "order": 81
           },
           {
             "text": "Let array #NAME? #NAME? #NAME?",
             "x_pt": 54.822,
             "y_pt": 411.449,
-            "size_pt": 10.998
+            "size_pt": 10.998,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 186.748,
+            "order": 84
           },
           {
             "text": "Approxima 30 20 #NAME?",
             "x_pt": 54.822,
             "y_pt": 425.225,
-            "size_pt": 10.998
+            "size_pt": 10.998,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 186.748,
+            "order": 88
           },
           {
             "text": "Approxima 3 2 #NAME?",
             "x_pt": 54.822,
             "y_pt": 439.002,
-            "size_pt": 10.998
+            "size_pt": 10.998,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 186.748,
+            "order": 92
           },
           {
             "text": "Spill ancho #NAME? #NAME?",
             "x_pt": 54.822,
             "y_pt": 452.778,
-            "size_pt": 10.998
+            "size_pt": 10.998,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 139.551,
+            "order": 96
           },
           {
             "text": "Ranges tha Err:502 #NAME?",
             "x_pt": 54.822,
             "y_pt": 466.554,
-            "size_pt": 10.998
+            "size_pt": 10.998,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 139.551,
+            "order": 99
           },
           {
             "text": "Negative m -3 -3 -2",
             "x_pt": 54.822,
             "y_pt": 480.331,
-            "size_pt": 10.998
+            "size_pt": 10.998,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 186.776,
+            "order": 102
           }
         ],
-        "pictures": []
+        "pictures": [],
+        "fills": [],
+        "paths": []
       },
       {
         "page": 2,
@@ -226,28 +438,58 @@
             "text": "1 10 1 Item Amount Amount",
             "x_pt": 94.422,
             "y_pt": 80.816,
-            "size_pt": 10.998
+            "size_pt": 10.998,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 279.731,
+            "order": 0
           },
           {
             "text": "2 20 #DIV/0! alpha 10 >20",
             "x_pt": 94.422,
             "y_pt": 94.592,
-            "size_pt": 10.998
+            "size_pt": 10.998,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 260.188,
+            "order": 6
           },
           {
             "text": "3 30 3 beta 25",
             "x_pt": 94.422,
             "y_pt": 108.369,
-            "size_pt": 10.998
+            "size_pt": 10.998,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 194.362,
+            "order": 12
           },
           {
             "text": "4 40 gamma 30",
             "x_pt": 94.422,
             "y_pt": 122.145,
-            "size_pt": 10.998
+            "size_pt": 10.998,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 194.362,
+            "order": 17
           }
         ],
-        "pictures": []
+        "pictures": [],
+        "fills": [],
+        "paths": []
       }
     ]
   },

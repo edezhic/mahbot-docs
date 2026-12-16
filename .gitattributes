@@ -29,3 +29,9 @@
 # The oracle's font configuration is compared byte for byte against the one this machine's font set
 # makes, so a line-ending conversion would break the comparison.
 /dev/oracle/record/fonts.conf -text
+
+# The oracle's compare calibration, decisions, cell decisions and statements are digested into its
+# report; its rasteriser record and the per-page fractions are parsed, the fractions ratcheted by
+# their counts. A line-ending conversion would change reviewed or counted bytes.
+/dev/oracle/compare/*.json -text
+/dev/oracle/record/pixel-fractions.json -text

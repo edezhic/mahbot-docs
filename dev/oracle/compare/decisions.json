@@ -2,11 +2,60 @@
   "schema": 1,
   "decisions": [
     {
-      "key": "docx/report/2/text/missing",
+      "key": "docx/core-symbols/2/fill/extra",
+      "count": 2,
+      "cause": "unexplained",
+      "category": "engine-defect",
+      "reason": "the comparison shows: the engine paints an area at (71.750, 187.240) pt, 0.500 by 11.831 pt, #000000, which the record does not hold. Recorded as a known gap until the drawing work closes it."
+    },
+    {
+      "key": "docx/core-symbols/2/fill/missing",
+      "count": 2,
+      "cause": "unexplained",
+      "category": "engine-defect",
+      "reason": "the comparison shows: the recorded painted area at (72.050, 164.401) pt, 0.500 by 12.600 pt, #000000 is missing from the engine's page. Recorded as a known gap until the drawing work closes it."
+    },
+    {
+      "key": "docx/core-symbols/2/fill/moved",
+      "count": 2,
+      "cause": "unexplained",
+      "category": "engine-defect",
+      "reason": "the comparison shows: the recorded painted area at (72.050, 164.401) pt is painted by the engine at (72.000, 186.740) pt. Recorded as a known gap until the drawing work closes it."
+    },
+    {
+      "key": "docx/report/1/fill/extra",
+      "count": 22,
+      "cause": "unexplained",
+      "category": "engine-defect",
+      "reason": "the comparison shows: the engine paints an area at (222.200, 257.384) pt, 0.500 by 11.499 pt, #000000, which the record does not hold. Recorded as a known gap until the drawing work closes it."
+    },
+    {
+      "key": "docx/report/1/fill/missing",
+      "count": 1,
+      "cause": "unexplained",
+      "category": "engine-defect",
+      "reason": "the comparison shows: the recorded painted area at (72.100, 446.401) pt, 131.900 by 0.500 pt, #0563C1 is missing from the engine's page. Recorded as a known gap until the drawing work closes it."
+    },
+    {
+      "key": "docx/report/1/fill/resized",
+      "count": 9,
+      "cause": "unexplained",
+      "category": "engine-defect",
+      "reason": "the comparison shows: the recorded painted area at (72.050, 257.801) pt is 451.800 by 0.500 pt and the engine paints it 150.450 by 0.500 pt. Recorded as a known gap until the drawing work closes it."
+    },
+    {
+      "key": "docx/report/2/fill/missing",
       "count": 4,
-      "cause": "dots-differ",
-      "category": "out-of-scope",
-      "reason": "The engine fills a contents entry's dot leader with its own count of dots to the tab stop, and the reference's count differs by one, so the entry's characters differ from the record's. The title and the page number agree; the dots and the space before the number do not. The footnote's mark is one line more: the engine separates the mark from the word it belongs to, so the line reads \"footnote. 1\" where the record glues the two, and the same words stand on both."
+      "cause": "unexplained",
+      "category": "engine-defect",
+      "reason": "the comparison shows: the recorded painted area at (72.000, 754.151) pt, 144.000 by 0.100 pt, #000000 is missing from the engine's page. Recorded as a known gap until the drawing work closes it."
+    },
+    {
+      "key": "docx/report/2/fill/resized",
+      "count": 1,
+      "cause": "unexplained",
+      "category": "engine-defect",
+      "reason": "the comparison shows: the recorded painted area at (72.000, 753.701) pt is 144.000 by 0.500 pt and the engine paints it 112.825 by 0.500 pt. Recorded as a known gap until the drawing work closes it."
     },
     {
       "key": "docx/report/2/text/extra",
@@ -16,21 +65,35 @@
       "reason": "The engine fills a contents entry's dot leader with its own count of dots to the tab stop, and the reference's count differs by one, so the entry's characters differ from the record's. The title and the page number agree; the dots and the space before the number do not. The footnote's mark is one line more: the engine separates the mark from the word it belongs to, so the line reads \"footnote. 1\" where the record glues the two, and the same words stand on both."
     },
     {
+      "key": "docx/report/2/text/missing",
+      "count": 4,
+      "cause": "dots-differ",
+      "category": "out-of-scope",
+      "reason": "The engine fills a contents entry's dot leader with its own count of dots to the tab stop, and the reference's count differs by one, so the entry's characters differ from the record's. The title and the page number agree; the dots and the space before the number do not. The footnote's mark is one line more: the engine separates the mark from the word it belongs to, so the line reads \"footnote. 1\" where the record glues the two, and the same words stand on both."
+    },
+    {
+      "key": "docx/symbols/2/fill/extra",
+      "count": 2,
+      "cause": "unexplained",
+      "category": "engine-defect",
+      "reason": "the comparison shows: the engine paints an area at (71.750, 279.232) pt, 0.500 by 13.398 pt, #000000, which the record does not hold. Recorded as a known gap until the drawing work closes it."
+    },
+    {
+      "key": "docx/symbols/2/fill/missing",
+      "count": 2,
+      "cause": "unexplained",
+      "category": "engine-defect",
+      "reason": "the comparison shows: the recorded painted area at (72.050, 233.701) pt, 0.500 by 12.600 pt, #000000 is missing from the engine's page. Recorded as a known gap until the drawing work closes it."
+    },
+    {
+      "key": "docx/symbols/2/fill/moved",
+      "count": 2,
+      "cause": "unexplained",
+      "category": "engine-defect",
+      "reason": "the comparison shows: the recorded painted area at (72.050, 233.701) pt is painted by the engine at (72.000, 278.732) pt. Recorded as a known gap until the drawing work closes it."
+    },
+    {
       "key": "xlsx/workbook/1/page-size",
-      "count": 1,
-      "cause": "default-paper",
-      "category": "out-of-scope",
-      "reason": "The workbook states no page setup, so each side prints it on its own default paper: the record's pages are Letter (612 by 792 pt), the paper the outside suite's pinned en-US locale gives a document that states none, and the engine's are A4 (595.28 by 841.89 pt), the vocabulary's stated default. Neither side is wrong about a paper the document never states."
-    },
-    {
-      "key": "xlsx/workbook/2/page-size",
-      "count": 1,
-      "cause": "default-paper",
-      "category": "out-of-scope",
-      "reason": "The workbook states no page setup, so each side prints it on its own default paper: the record's pages are Letter (612 by 792 pt), the paper the outside suite's pinned en-US locale gives a document that states none, and the engine's are A4 (595.28 by 841.89 pt), the vocabulary's stated default. Neither side is wrong about a paper the document never states."
-    },
-    {
-      "key": "xlsx/workbook/3/page-size",
       "count": 1,
       "cause": "default-paper",
       "category": "out-of-scope",
@@ -44,11 +107,25 @@
       "reason": "The workbook states no column widths, no row heights and no margins, so each side lays its cells out on its own defaults: the record's text starts at 54.822 pt on a 13.776 pt row pitch, the outside suite's defaults for a workbook that states none, and the engine's starts at 79.2 pt on a 15 pt pitch, the vocabulary's stated defaults. Every word agrees, the date cell included: both sides draw the stated dd/mm/yy, so only where each line sits differs."
     },
     {
+      "key": "xlsx/workbook/2/page-size",
+      "count": 1,
+      "cause": "default-paper",
+      "category": "out-of-scope",
+      "reason": "The workbook states no page setup, so each side prints it on its own default paper: the record's pages are Letter (612 by 792 pt), the paper the outside suite's pinned en-US locale gives a document that states none, and the engine's are A4 (595.28 by 841.89 pt), the vocabulary's stated default. Neither side is wrong about a paper the document never states."
+    },
+    {
       "key": "xlsx/workbook/2/text/moved",
       "count": 6,
       "cause": "words-agree",
       "category": "out-of-scope",
       "reason": "The workbook states no column widths, no row heights and no margins, so each side lays its cells out on its own defaults: the record's text starts at 54.822 pt on a 13.776 pt row pitch, the outside suite's defaults for a workbook that states none, and the engine's starts at 79.2 pt on a 15 pt pitch, the vocabulary's stated defaults. Every word agrees, the formula value included: the profile makes the reference recompute the cell, so both sides now draw 3,720.00, and only where each line sits differs."
+    },
+    {
+      "key": "xlsx/workbook/3/page-size",
+      "count": 1,
+      "cause": "default-paper",
+      "category": "out-of-scope",
+      "reason": "The workbook states no page setup, so each side prints it on its own default paper: the record's pages are Letter (612 by 792 pt), the paper the outside suite's pinned en-US locale gives a document that states none, and the engine's are A4 (595.28 by 841.89 pt), the vocabulary's stated default. Neither side is wrong about a paper the document never states."
     },
     {
       "key": "xlsx/workbook/3/text/moved",

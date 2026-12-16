@@ -6,8 +6,8 @@
 //! [`document_engine::render`], and compared page by page with the entry the record holds for it. A
 //! workbook is also compared cell by cell ([`super::cells`]), because a page draws a formatted
 //! display and a cell's own answer is not a display. Nothing outside the workspace is needed: the
-//! record is committed, the renderer is the engine's,
-//! and this half of the comparison reads no rasteriser and starts no process. It therefore runs on a
+//! record is committed, the renderer and rasteriser are the engine's, and this half starts no
+//! process. It therefore runs on a
 //! machine whose faces match the record's — the set's own digest, and the digest of every face's file
 //! the record pins — and reports the Office cases as not compared when they do not: the engine draws
 //! a character its own face cannot in a face this machine installs, so another set, or another
@@ -20,60 +20,70 @@
 //! - each page's size in points, within [`OfficeTolerances::page_size_pt`];
 //! - each page's lines: a recorded line and an engine line are the same line when their texts are
 //!   equal after a run of whitespace is counted as one space (case is kept, so a word glued to its
-//!   neighbour is a different line) and their start and size are within the tolerances. Matching is
-//!   one-to-one and greedy by nearest position, so two identical lines on a page are never counted
-//!   twice. A line whose size moved is a different divergence from one whose position moved. An
-//!   empty line is not compared;
+//!   neighbour is a different line) and their start and size are within the tolerances; a line
+//!   drawn in another colour is a `colour` divergence. Matching is one-to-one and greedy by nearest
+//!   position, so two identical lines on a page are never counted twice. An empty line is not
+//!   compared;
 //! - each page's pictures, by their box, within the picture tolerances;
-//! - whether a page drew text at all.
+//! - each page's painted areas — rules, borders and fills — in the normalised model, by extent,
+//!   colour and alpha;
+//! - each page's stroked paths whose geometry is not an axis-aligned area, by geometry, width,
+//!   colour and alpha;
+//! - the draw order of matched elements whose boxes overlap on both sides;
+//! - whether a page drew text at all;
+//! - each claimed page's pixels, rasterised on both sides at the same long side and ratcheted
+//!   against the recorded fraction ([`super::paint`]).
 //!
 //! # What is not compared, and why
 //!
-//! A face's **shape** is not compared: the record states the set the engine drew with and the digest
-//! of every face its pages drew text in, and a run whose set differs — or whose copy of a face is
-//! another file — reports the Office cases as not compared, but two faces that name the same family
-//! and draw different outlines still pass. Only whether a page drew text at all is compared, so a
-//! page whose text is drawn in one face on one side and in two on the other passes, and a page that
-//! draws text on one side and none on the other does not. Glyph outlines are outside what this
-//! comparison can see, as [`super::OFFICE_NOT_COMPARED`] states.
-//!
-//! Nothing here is a pixel comparison: the Office pages are compared on content, not on appearance.
-//! Glyph shapes, the exact break of a paragraph and a page's colour are outside what this comparison
-//! can see, and [`super::OFFICE_NOT_COMPARED`] states each of them in the report.
+//! A face's **shape** is not compared structurally: the record states the set the engine drew with
+//! and the digest of every face its pages drew text in, and a run whose set differs — or whose copy
+//! of a face is another file — reports the Office cases as not compared, but two faces that name the
+//! same family and draw different outlines still pass the structure comparison. Only whether a page
+//! drew text at all is compared there, and the pixel metric sees what the rasteriser draws.
+//! [`super::OFFICE_NOT_COMPARED`] states each gap in the report, including picture crop and the
+//! paints the record's model cannot express.
 //!
 //! # What a decision has to accept
 //!
 //! Every divergence states the [`Cause`] the comparison itself can show it to be — the page's words
 //! agree, only a run of dots differs, a picture stands at the recorded box elsewhere, the page is
-//! the stated default paper — and a recorded decision must state the same cause. A page-level
-//! decision therefore accepts a placement difference and cannot also accept a dropped word, a
-//! changed word or a changed size, which are different causes or different counts.
+//! the stated default paper — and a recorded decision or document-level statement must cover it. A
+//! divergence neither covers fails the run.
 //!
 //! # What a failure means
 //!
 //! A divergence is a difference between the engine's page and the record's, printed and keyed so a
-//! decision can attach to it. It never fails a run. A document the record covers and the engine
-//! refuses to render is a **mechanism failure** ([`MechanismKind::EngineRefused`]): the outside
-//! opinion exists and the engine produced none of its own. A document the record does not cover is
-//! **not compared**, with the reason.
+//! decision can attach to it; an undecided one fails the run. A document the record covers and the
+//! engine refuses to render is a **mechanism failure** ([`MechanismKind::EngineRefused`]): the
+//! outside opinion exists and the engine produced none of its own. A document the record does not
+//! cover is **not compared**, with the reason.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
 
-use document_engine::render::{Faces, PlacedLine, Rendered, RenderedPage};
+use document_engine::reading::Picture;
+use document_engine::render::{Faces, Rendered, RenderedPage};
+use document_engine::test_support::drawn::{MarkedLine, MarkedPicture, PageMarks};
 use document_engine::vocabulary::Family;
 
 use crate::oracle::chain::Assets;
 use crate::oracle::compare::Error;
 use crate::oracle::compare::cases::Class;
-use crate::oracle::compare::cells::CellOutcome;
-use crate::oracle::compare::metric::{
-    Attribution, Cause, Divergence, DivergenceKind, DocumentOutcome, MechanismFailure,
-    MechanismKind, NotCompared, OfficeTolerances, PageOutcome, PageState, Stated, StatedKind, key,
+use crate::oracle::compare::cells::{self, CellOutcome};
+use crate::oracle::compare::fractions::{
+    Fractions, PageMeasurement, Ratchet, fraction_string, measure_page, ratchet,
 };
+use crate::oracle::compare::metric::{
+    Attribution, Cause, Control, Divergence, DivergenceKind, DocumentOutcome, MechanismFailure,
+    MechanismKind, NotCompared, OfficePixel, OfficePixelOutcome, OfficeTolerances, PageOutcome,
+    PageState, Stated, StatedKind, key,
+};
+use crate::oracle::compare::paint::{self, Area, Box as PaintBox, OfficePixelClass, PathMark};
+use crate::oracle::compare::statements;
 use crate::oracle::corpus::{self, Document};
-use crate::oracle::record::{DocumentRecord, LineRecord, PageRecord, Record};
+use crate::oracle::record::{DocumentRecord, LineRecord, PageRecord, PictureRecord, Record};
 use crate::oracle::{Format, TempArea, engine, run};
 
 /// One feature the Office comparison promises, and what exercises it.
@@ -103,6 +113,7 @@ pub const COVERAGE: &[(&str, Option<&str>, Option<&str>)] = &[
     ("Word paragraphs", Some("docx/report"), None),
     ("Word lists", Some("docx/report"), None),
     ("Word tables", Some("docx/report"), None),
+    ("table borders", Some("docx/report"), None),
     (
         "a template fill's repeated table row",
         Some("docx/filled-report"),
@@ -124,6 +135,17 @@ pub const COVERAGE: &[(&str, Option<&str>, Option<&str>)] = &[
         Some("pptx/layout-deck"),
         None,
     ),
+    (
+        "PowerPoint shape fills and outlines",
+        Some("pptx/fills-outlines"),
+        None,
+    ),
+    (
+        "a cropped picture's placement and pixels",
+        Some("pptx/cropped-picture"),
+        None,
+    ),
+    ("a drawn page's pixels", Some("docx/report"), None),
     ("Excel cells", Some("xlsx/workbook"), None),
     ("Excel values", Some("xlsx/workbook"), None),
     ("Excel merged ranges", Some("xlsx/workbook"), None),
@@ -151,18 +173,48 @@ pub const COVERAGE: &[(&str, Option<&str>, Option<&str>)] = &[
             "the writer emits no page break and states no page setup, so a created workbook's pages break only where the reference's own pagination puts them",
         ),
     ),
+    ("Word run colours", Some("docx/report"), None),
+    ("PowerPoint run colours", Some("pptx/layout-deck"), None),
     (
-        "Word run colours",
+        "picture crop",
         None,
         Some(
-            "the writer states no Word run colour, so every recorded Word page draws its text in black",
+            "the record holds a picture's box and not how much of the picture is shown; the crop is stated in the not-compared list and a cropped picture's effect is judged by its page's pixels",
         ),
     ),
     (
-        "PowerPoint run colours",
+        "non-rectangular filled shapes",
         None,
         Some(
-            "the comparison reads each page's lines and pictures, not the colour a run draws them in, so a slide whose text the deck's theme colours is compared for its words and their placement and not for the colour it states",
+            "the record holds a filled area's extent, colour and alpha, not its path outline, and the writer draws only rectangles; the corpus paints no rounded or elliptical fill",
+        ),
+    ),
+    (
+        "gradient, pattern and image fills, shadings and inline images",
+        None,
+        Some(
+            "the record holds solid fills and strokes; the writer emits none of these and the corpus paints none",
+        ),
+    ),
+    (
+        "non-axis-aligned stroked path geometry",
+        None,
+        Some(
+            "no corpus document draws a stroked path that normalises to geometry rather than to painted areas; the comparison of such paths is exercised by unit tests until an equation-bearing document joins the corpus",
+        ),
+    ),
+    (
+        "a line whose runs state more than one colour",
+        None,
+        Some(
+            "the record holds one colour per line, its anchor run's; no recorded line draws its runs in two colours",
+        ),
+    ),
+    (
+        "clipping of fills and strokes",
+        None,
+        Some(
+            "the record applies a clipping path to a picture's box; a fill's extent and a stroke's geometry are recorded as painted, and no recorded page clips a fill or stroke narrower than its own path",
         ),
     ),
     (
@@ -176,13 +228,6 @@ pub const COVERAGE: &[(&str, Option<&str>, Option<&str>)] = &[
         "Word section columns",
         None,
         Some("the writer states no columns, so no recorded Word page is laid out in more than one"),
-    ),
-    (
-        "PowerPoint shape fills and outlines",
-        None,
-        Some(
-            "a created deck states neither a shape fill nor an outline, so no recorded slide draws one",
-        ),
     ),
     (
         "stated column widths and row heights",
@@ -306,6 +351,8 @@ pub struct Judged {
     /// picture is only comparable under the set it was drawn with. The workbook cells are compared
     /// either way: no face decides a value.
     pub not_compared: Option<String>,
+    /// The pixel metric's controls, run whenever the Office half compares pages.
+    pub controls: Vec<Control>,
 }
 
 /// Compare the named corpus documents against the record at `root` — every document the corpus
@@ -319,9 +366,9 @@ pub struct Judged {
 /// it.
 ///
 /// A record written under another ambient state — another reading of the pages, another line band,
-/// gap or picture floor — is **refused**: the record's lines and pictures were grouped by those
-/// numbers, so judging with different ones would report the difference as a drawing defect. The
-/// refusal is the same one `verify` answers, and it is answered before a page is judged.
+/// gap or picture floor — is **refused**: the record's lines, pictures and paints were grouped by
+/// those numbers, so judging with different ones would report the difference as a drawing defect.
+/// The refusal is the same one `verify` answers, and it is answered before a page is judged.
 ///
 /// The Office half runs on a machine whose faces match the record's, and says so when they do not:
 /// the engine draws a character its own face cannot in a face this machine installs, so another set
@@ -334,9 +381,10 @@ pub struct Judged {
 /// # Errors
 ///
 /// The record was produced under another identity ([`Error::Refused`]); the temporary area cannot be
-/// created, the corpus's assets cannot be written, or the engine's writer does not produce a document
-/// the corpus declares ([`Error::Failed`]). A render the engine refuses is a mechanism failure in the
-/// document's outcome, not an error of the run.
+/// created, the corpus's assets cannot be written, the record holds no pixel fraction for a compared
+/// page, or the engine's writer does not produce a document the corpus declares ([`Error::Failed`]).
+/// A render the engine refuses is a mechanism failure in the document's outcome, not an error of the
+/// run.
 pub fn run(
     tolerances: &OfficeTolerances,
     root: &std::path::Path,
@@ -346,6 +394,8 @@ pub fn run(
     let assets =
         Assets::write(&temp.path().join("assets"), corpus::ASSETS).map_err(Error::Failed)?;
     let wanted: BTreeSet<&str> = documents.iter().map(String::as_str).collect();
+    let mut fonts_map: BTreeMap<String, String> = BTreeMap::new();
+    let mut run_families: BTreeSet<String> = BTreeSet::new();
     // The ambient state is checked from the identity alone, before any document is read: a record
     // grouped by other numbers means something else, whatever its documents do.
     let (record, pages_absence) = match Record::identity(root) {
@@ -366,12 +416,25 @@ pub fn run(
                     identity.engine_fonts.digest
                 )
             });
+            for face in &identity.fonts.faces {
+                fonts_map.insert(face.face.clone(), face.family.clone());
+            }
+            run_families = Faces::system().names().into_iter().collect();
             (Record::read(root, identity), absence)
         }
         Err(reason) => (Err(reason), None),
     };
+    let fractions = match (&record, &pages_absence) {
+        (Ok(record), None) => match Fractions::read(root, &record.documents) {
+            Ok(fractions) => Some(fractions),
+            Err(reason) => return Err(Error::Refused(reason)),
+        },
+        _ => None,
+    };
     let mut outcomes = Vec::with_capacity(corpus::documents().len());
     let mut cells = Vec::new();
+    let mut controls = Vec::new();
+    let mut controls_done = false;
     for document in corpus::documents()
         .iter()
         .filter(|document| wanted.is_empty() || wanted.contains(document.id))
@@ -388,13 +451,17 @@ pub fn run(
             // The record was written by an outside program drawing with this machine's own faces, so
             // the engine draws with them too: the comparison is of two pictures of one machine's
             // fonts.
-            let rendered =
-                document_engine::render::render(&built.path, document.name(), Faces::system());
+            let (rendered, marks) = document_engine::test_support::drawn::render_with_marks(
+                &built.path,
+                document.name(),
+                Faces::system(),
+            );
             let mut outcome = match &record {
-                Ok(record) => compare_entry(
+                Ok(record) => compare_entry_with_marks(
                     document,
                     record.documents.get(document.id),
                     &rendered,
+                    &marks,
                     tolerances,
                 ),
                 Err(reason) => uncovered(
@@ -403,18 +470,30 @@ pub fn run(
                     &format!("the record cannot be read: {reason}"),
                 ),
             };
+            if let (Ok(record), Some(fractions)) = (&record, &fractions) {
+                compare_pixels(
+                    document,
+                    record.documents.get(document.id),
+                    &rendered,
+                    &marks,
+                    &mut outcome,
+                    root,
+                    fractions,
+                    &fonts_map,
+                    &run_families,
+                    tolerances,
+                    &mut controls,
+                    &mut controls_done,
+                )?;
+            }
             // A refusal can carry a path; the report must not change between runs.
             outcome.redact(&[temp.path()]);
             outcomes.push(outcome);
         }
         if document.format == Format::Xlsx {
             let mut outcome = match &record {
-                Ok(record) => crate::oracle::compare::cells::compare(
-                    document,
-                    &built,
-                    record.documents.get(document.id),
-                ),
-                Err(reason) => crate::oracle::compare::cells::CellOutcome::uncovered(
+                Ok(record) => cells::compare(document, &built, record.documents.get(document.id)),
+                Err(reason) => CellOutcome::uncovered(
                     document.id,
                     format!("the record cannot be read: {reason}"),
                 ),
@@ -423,22 +502,36 @@ pub fn run(
             cells.push(outcome);
         }
     }
+    if pages_absence.is_none()
+        && !controls_done
+        && outcomes.iter().any(DocumentOutcome::any_page_compared)
+    {
+        controls.extend(fallback_pixel_controls(
+            root,
+            record.as_ref().ok(),
+            tolerances,
+        ));
+    }
     Ok(Judged {
         outcomes,
         cells,
         not_compared: pages_absence,
+        controls,
     })
 }
 
-/// Compare one corpus document with its record entry.
+/// Compare one corpus document with its record entry, with the engine page's drawn marks supplied
+/// by the test-support surface: the painted areas, paths, line colours and paint order the public
+/// answer does not carry.
 ///
 /// `entry` is `None` when the record covers no such document, which is reported as not compared
 /// rather than as a divergence: the comparison has no outside opinion to judge against.
 #[must_use]
-pub fn compare_entry(
+pub fn compare_entry_with_marks(
     document: &Document,
     entry: Option<&DocumentRecord>,
     rendered: &Rendered,
+    marks: &[PageMarks],
     tolerances: &OfficeTolerances,
 ) -> DocumentOutcome {
     let Some(entry) = entry else {
@@ -493,6 +586,7 @@ pub fn compare_entry(
                 outside_points: None,
                 engine_points: Some((page.width_pt, page.height_pt)),
                 pixels: None,
+                office_pixels: None,
                 outcome: PageState::NotCompared,
             });
             outcome.not_compared.push(NotCompared {
@@ -529,6 +623,7 @@ pub fn compare_entry(
                 outside_points: None,
                 engine_points: Some((engine_page.width_pt, engine_page.height_pt)),
                 pixels: None,
+                office_pixels: None,
                 outcome: PageState::NotCompared,
             });
             outcome.not_compared.push(NotCompared {
@@ -537,7 +632,12 @@ pub fn compare_entry(
             });
             continue;
         };
-        let (page, divergences) = compare_page(number, record_page, engine_page, tolerances);
+        let page_marks = marks
+            .iter()
+            .find(|page| page.number as u32 == number)
+            .expect("the renderer returns marks for every page");
+        let (page, divergences) =
+            compare_page(number, record_page, engine_page, page_marks, tolerances);
         outcome.pages.push(page);
         outcome.divergences.extend(divergences);
     }
@@ -555,6 +655,7 @@ pub fn compare_entry(
             outside_points: Some((record_page.width_pt, record_page.height_pt)),
             engine_points: None,
             pixels: None,
+            office_pixels: None,
             outcome: PageState::NotCompared,
         });
         outcome.not_compared.push(NotCompared {
@@ -571,13 +672,10 @@ pub fn compare_entry(
             &divergence.sub,
         );
     }
-    let unexplained_text = outcome.divergences.iter().any(|divergence| {
-        divergence.kind == DivergenceKind::Text && divergence.cause == Cause::Unexplained
-    });
     // The record's line height is a fraction of a point taller than the engine's for the same face
     // and size, and the difference accumulates down a long page; the witness documents are the ones
     // the report states it for.
-    if unexplained_text && corpus::is_witness(document.id) {
+    if statements::line_height_document(&outcome) {
         let substituted: Vec<&str> = entry
             .faces
             .not_metric_compatible
@@ -642,25 +740,43 @@ fn family_of(format: Format) -> Family {
     }
 }
 
-/// One page's comparison: its size, its lines, its pictures and whether it drew text.
+/// One matched pair of elements across the two pages, with where each side puts it and paints it.
+#[derive(Clone)]
+struct Matched {
+    what: String,
+    record_box: PaintBox,
+    engine_box: PaintBox,
+    record_order: u32,
+    engine_order: u32,
+}
+
+/// One page's comparison: its size, its lines, its pictures, its painted areas and strokes, their
+/// order, and whether it drew text.
 fn compare_page(
     number: u32,
     record: &PageRecord,
     engine: &RenderedPage,
+    marks: &PageMarks,
     tolerances: &OfficeTolerances,
 ) -> (PageOutcome, Vec<Divergence>) {
     let mut divergences = Vec::new();
+    let (engine_lines, engine_pictures, engine_fills, engine_paths) = (
+        marks.lines.as_slice(),
+        marks.pictures.as_slice(),
+        marks.fills.as_slice(),
+        marks.paths.as_slice(),
+    );
     // What the page itself shows: whether the two sides say the same words in the same order,
     // whether they agree once a dot leader is set aside, and whether the only word one side lacks
     // is a formula value it named.
     let recorded_words = words_of(record.lines.iter().map(|line| line.text.as_str()));
-    let drawn_words = words_of(engine.lines.iter().map(|line| line.text.as_str()));
+    let drawn_words = words_of(engine_lines.iter().map(|line| line.text.as_str()));
     let text_cause = if recorded_words == drawn_words {
         Cause::WordsAgree
     } else if without_leaders(&page_text(
         record.lines.iter().map(|line| line.text.as_str()),
     )) == without_leaders(&page_text(
-        engine.lines.iter().map(|line| line.text.as_str()),
+        engine_lines.iter().map(|line| line.text.as_str()),
     )) {
         Cause::DotsDiffer
     } else if is_subsequence(&drawn_words, &recorded_words) && names_formula(engine) {
@@ -671,7 +787,7 @@ fn compare_page(
     } else {
         Cause::Unexplained
     };
-    if engine.picture.is_none() {
+    if engine.picture.is_none() && !marks.picture_over_budget {
         divergences.push(Divergence::new(
             Some(number),
             DivergenceKind::EngineFailed,
@@ -705,10 +821,27 @@ fn compare_page(
             }),
         );
     }
-    divergences.extend(missing_lines(
-        number, record, engine, tolerances, text_cause,
-    ));
-    divergences.extend(missing_pictures(number, record, engine, tolerances));
+    let mut matched = Vec::new();
+    let (line_divergences, line_matched) =
+        compare_lines(number, &record.lines, engine_lines, tolerances, text_cause);
+    divergences.extend(line_divergences);
+    matched.extend(line_matched);
+    let (picture_divergences, picture_matched) =
+        compare_pictures(number, &record.pictures, engine_pictures, tolerances);
+    divergences.extend(picture_divergences);
+    matched.extend(picture_matched);
+    let (record_areas, record_paths) = paint::record_paint(record);
+    let page_area = record.width_pt * record.height_pt;
+    let (engine_areas, engine_paths) = paint::engine_paint(engine_fills, engine_paths, page_area);
+    let (area_divergences, area_matched) =
+        compare_areas(number, &record_areas, &engine_areas, tolerances);
+    divergences.extend(area_divergences);
+    matched.extend(area_matched);
+    let (path_divergences, path_matched) =
+        compare_paths(number, &record_paths, &engine_paths, tolerances);
+    divergences.extend(path_divergences);
+    matched.extend(path_matched);
+    divergences.extend(compare_order(number, &matched));
     let recorded = drew_text(&record.faces, tolerances);
     let drawn = drew_text(&engine.faces, tolerances);
     if recorded != drawn {
@@ -731,6 +864,7 @@ fn compare_page(
         outside_points: Some((record.width_pt, record.height_pt)),
         engine_points: Some((engine.width_pt, engine.height_pt)),
         pixels: None,
+        office_pixels: None,
         outcome: if divergences.is_empty() {
             PageState::Pass
         } else {
@@ -740,52 +874,62 @@ fn compare_page(
     (outcome, divergences)
 }
 
-/// The lines the record holds and the engine does not draw, and the ones it draws and the record
-/// does not hold.
-fn missing_lines(
+/// One paired record and engine line for the draw-order comparison.
+fn line_matched(line: &LineRecord, placed: &MarkedLine) -> Matched {
+    Matched {
+        what: format!("the line {:?}", line.text),
+        record_box: paint::line_box(line.x_pt, line.y_pt, line.size_pt, line.width_pt),
+        engine_box: paint::line_box(placed.x_pt, placed.y_pt, placed.size_pt, placed.width_pt),
+        record_order: line.order,
+        engine_order: placed.order,
+    }
+}
+
+/// The lines the record holds and the engine does not draw, the ones it draws elsewhere, and the
+/// matched pairs whose colour and place in the paint order are compared.
+fn compare_lines(
     number: u32,
-    record: &PageRecord,
-    engine: &RenderedPage,
+    recorded: &[LineRecord],
+    drawn: &[MarkedLine],
     tolerances: &OfficeTolerances,
     cause: Cause,
-) -> Vec<Divergence> {
-    let recorded: Vec<(&LineRecord, String)> = record
-        .lines
+) -> (Vec<Divergence>, Vec<Matched>) {
+    let recorded: Vec<(&LineRecord, String)> = recorded
         .iter()
         .map(|line| (line, normalise(&line.text)))
         .filter(|(_, text)| !text.is_empty())
         .collect();
-    let drawn: Vec<(&PlacedLine, String)> = engine
-        .lines
+    let drawn: Vec<(&MarkedLine, String)> = drawn
         .iter()
         .map(|line| (line, normalise(&line.text)))
         .filter(|(_, text)| !text.is_empty())
         .collect();
-    let mut candidates = Vec::new();
-    for (recorded_index, (recorded_line, text)) in recorded.iter().enumerate() {
-        for (drawn_index, (drawn_line, other)) in drawn.iter().enumerate() {
+    let (mut matched_record, matched_engine) = pair_candidates(
+        &recorded,
+        &drawn,
+        |(recorded_line, text), (drawn_line, other)| {
             if text != other {
-                continue;
+                return None;
             }
             let dx = (recorded_line.x_pt - drawn_line.x_pt).abs();
             let dy = (recorded_line.y_pt - drawn_line.y_pt).abs();
             let size = (recorded_line.size_pt - drawn_line.size_pt).abs();
-            if dx <= tolerances.line_position_tolerance_pt
+            (dx <= tolerances.line_position_tolerance_pt
                 && dy <= tolerances.line_position_tolerance_pt
-                && size <= tolerances.line_size_tolerance_pt
-            {
-                candidates.push((dx * dx + dy * dy, recorded_index, drawn_index));
-            }
-        }
-    }
-    let (matched_record, matched_engine) = assign(candidates, recorded.len(), drawn.len());
-    // A line whose text the engine draws somewhere else on the page has moved rather than gone:
-    // pairing it with the nearest unclaimed engine line of the same text reports one difference
-    // once, and says where each side put it.
-    let mut claimed = matched_engine.clone();
+                && size <= tolerances.line_size_tolerance_pt)
+                .then_some(dx * dx + dy * dy)
+        },
+    );
+    let mut claimed = claimed_by(&matched_engine);
     let mut divergences = Vec::new();
+    let mut matched = Vec::new();
     for (index, (line, text)) in recorded.iter().enumerate() {
-        if matched_record[index] {
+        if let Some(other) = matched_record[index] {
+            let (placed, _) = drawn[other];
+            if let Some(divergence) = line_colour_divergence(number, line, placed, cause) {
+                divergences.push(divergence);
+            }
+            matched.push(line_matched(line, placed));
             continue;
         }
         let mut nearest: Option<(f64, usize)> = None;
@@ -798,104 +942,213 @@ fn missing_lines(
                 nearest = Some((distance, other));
             }
         }
-        match nearest {
-            Some((_, other)) => {
-                claimed[other] = true;
-                let (placed, _) = drawn[other];
-                // A line drawn at another size is a different finding from one drawn elsewhere at
-                // its own size: a page decision that accepts a placement cannot accept a resize.
-                let resized =
-                    (line.size_pt - placed.size_pt).abs() > tolerances.line_size_tolerance_pt;
+        if let Some((_, other)) = nearest {
+            claimed[other] = true;
+            matched_record[index] = Some(other);
+            let (placed, _) = drawn[other];
+            let moved = (line.x_pt - placed.x_pt).abs() > tolerances.line_position_tolerance_pt
+                || (line.y_pt - placed.y_pt).abs() > tolerances.line_position_tolerance_pt;
+            let resized = (line.size_pt - placed.size_pt).abs() > tolerances.line_size_tolerance_pt;
+            if moved {
                 divergences.push(
                     Divergence::about(
                         Some(number),
                         DivergenceKind::Text,
-                        if resized { "resized" } else { "moved" },
+                        "moved",
                         Attribution::Undetermined,
                         format!(
-                            "the recorded line {:?} is at ({:.3}, {:.3}) pt in {:.3} pt and the \
-                             engine draws it at ({:.3}, {:.3}) pt in {:.3} pt: beyond the \
-                             comparison's position or size tolerance",
-                            line.text,
-                            line.x_pt,
-                            line.y_pt,
-                            line.size_pt,
-                            placed.x_pt,
-                            placed.y_pt,
-                            placed.size_pt
+                            "the recorded line {:?} is at ({:.3}, {:.3}) pt and the engine draws \
+                             it at ({:.3}, {:.3}) pt: beyond the position tolerance",
+                            line.text, line.x_pt, line.y_pt, placed.x_pt, placed.y_pt
                         ),
                     )
                     .because(cause),
                 );
             }
-            None => divergences.push(
-                Divergence::about(
-                    Some(number),
-                    DivergenceKind::Text,
-                    "missing",
-                    Attribution::Undetermined,
-                    format!(
-                        "the recorded line {:?} at ({:.3}, {:.3}) pt is missing from the engine's \
-                         page",
-                        line.text, line.x_pt, line.y_pt
-                    ),
-                )
-                .because(cause),
+            if resized {
+                divergences.push(
+                    Divergence::about(
+                        Some(number),
+                        DivergenceKind::Text,
+                        "resized",
+                        Attribution::Undetermined,
+                        format!(
+                            "the recorded line {:?} is in {:.3} pt and the engine draws it in \
+                             {:.3} pt: beyond the size tolerance",
+                            line.text, line.size_pt, placed.size_pt
+                        ),
+                    )
+                    .because(cause),
+                );
+            }
+            if let Some(divergence) = line_colour_divergence(number, line, placed, cause) {
+                divergences.push(divergence);
+            }
+            matched.push(line_matched(line, placed));
+        }
+    }
+    push_missing_extra(
+        &recorded,
+        &drawn,
+        &matched_record,
+        &claimed,
+        &mut divergences,
+        |_, (line, _)| {
+            Divergence::about(
+                Some(number),
+                DivergenceKind::Text,
+                "missing",
+                Attribution::Undetermined,
+                format!(
+                    "the recorded line {:?} at ({:.3}, {:.3}) pt is missing from the engine's page",
+                    line.text, line.x_pt, line.y_pt
+                ),
+            )
+            .because(cause)
+        },
+        |_, (line, _)| {
+            Divergence::about(
+                Some(number),
+                DivergenceKind::Text,
+                "extra",
+                Attribution::Undetermined,
+                format!(
+                    "the engine draws the line {:?} at ({:.3}, {:.3}) pt, which the record does \
+                     not hold",
+                    line.text, line.x_pt, line.y_pt
+                ),
+            )
+            .because(cause)
+        },
+    );
+    (divergences, matched)
+}
+
+/// The colour divergence between one recorded line and the engine line paired with it, when their
+/// eight-bit colours differ.
+fn line_colour_divergence(
+    number: u32,
+    line: &LineRecord,
+    placed: &MarkedLine,
+    cause: Cause,
+) -> Option<Divergence> {
+    let drawn = paint::quantise(placed.colour);
+    (line.colour != drawn).then(|| {
+        Divergence::about(
+            Some(number),
+            DivergenceKind::Text,
+            "colour",
+            Attribution::Undetermined,
+            format!(
+                "the recorded line {:?} is drawn in {} and the engine draws it in {}",
+                line.text,
+                colour_text(line.colour),
+                colour_text(drawn)
             ),
-        }
+        )
+        .because(cause)
+    })
+}
+
+/// One paired record and engine picture for the draw-order comparison.
+fn picture_matched(picture: &PictureRecord, drawn: &MarkedPicture) -> Matched {
+    Matched {
+        what: format!(
+            "the picture at ({:.3}, {:.3}) pt",
+            picture.x_pt, picture.y_pt
+        ),
+        record_box: PaintBox {
+            x: picture.x_pt,
+            y: picture.y_pt,
+            width: picture.width_pt,
+            height: picture.height_pt,
+        },
+        engine_box: PaintBox {
+            x: drawn.x_pt,
+            y: drawn.y_pt,
+            width: drawn.width_pt,
+            height: drawn.height_pt,
+        },
+        record_order: picture.order,
+        engine_order: drawn.order,
     }
-    for (index, (line, _)) in drawn.iter().enumerate() {
-        if !claimed[index] {
-            divergences.push(
-                Divergence::about(
-                    Some(number),
-                    DivergenceKind::Text,
-                    "extra",
-                    Attribution::Undetermined,
-                    format!(
-                        "the engine draws the line {:?} at ({:.3}, {:.3}) pt, which the record does \
-                         not hold",
-                        line.text, line.x_pt, line.y_pt
-                    ),
-                )
-                .because(cause),
-            );
-        }
-    }
-    divergences
 }
 
 /// The pictures the record holds and the engine does not draw, and the ones it draws and the record
 /// does not hold.
-fn missing_pictures(
+fn compare_pictures(
     number: u32,
-    record: &PageRecord,
-    engine: &RenderedPage,
+    recorded: &[PictureRecord],
+    drawn: &[MarkedPicture],
     tolerances: &OfficeTolerances,
-) -> Vec<Divergence> {
-    let mut candidates = Vec::new();
-    for (recorded_index, recorded) in record.pictures.iter().enumerate() {
-        for (drawn_index, drawn) in engine.pictures.iter().enumerate() {
-            let dx = (recorded.x_pt - drawn.x_pt).abs();
-            let dy = (recorded.y_pt - drawn.y_pt).abs();
-            let width = (recorded.width_pt - drawn.width_pt).abs();
-            let height = (recorded.height_pt - drawn.height_pt).abs();
-            if dx <= tolerances.picture_position_tolerance_pt
-                && dy <= tolerances.picture_position_tolerance_pt
-                && width <= tolerances.picture_size_tolerance_pt
-                && height <= tolerances.picture_size_tolerance_pt
-            {
-                candidates.push((dx * dx + dy * dy, recorded_index, drawn_index));
-            }
+) -> (Vec<Divergence>, Vec<Matched>) {
+    let (matched_record, matched_engine) = pair_candidates(recorded, drawn, |recorded, drawn| {
+        let dx = (recorded.x_pt - drawn.x_pt).abs();
+        let dy = (recorded.y_pt - drawn.y_pt).abs();
+        let width = (recorded.width_pt - drawn.width_pt).abs();
+        let height = (recorded.height_pt - drawn.height_pt).abs();
+        (dx <= tolerances.picture_position_tolerance_pt
+            && dy <= tolerances.picture_position_tolerance_pt
+            && width <= tolerances.picture_size_tolerance_pt
+            && height <= tolerances.picture_size_tolerance_pt)
+            .then_some(dx * dx + dy * dy)
+    });
+    let claimed = claimed_by(&matched_engine);
+    let mut matched = Vec::new();
+    for (index, picture) in recorded.iter().enumerate() {
+        if let Some(other) = matched_record[index] {
+            matched.push(picture_matched(picture, &drawn[other]));
         }
     }
-    let (matched_record, matched_engine) =
-        assign(candidates, record.pictures.len(), engine.pictures.len());
-    // A picture the engine draws at the recorded box but not at the recorded place has moved, and
-    // the comparison can show that: the boxes pair up by their own size.
-    let moved = record.pictures.iter().enumerate().any(|(index, picture)| {
-        !matched_record[index]
-            && engine.pictures.iter().any(|drawn| {
+    // A picture whose box moved but still overlaps its recorded box is paired for the draw-order
+    // comparison; it remains missing and extra structurally because its box is beyond the picture
+    // tolerance. An unrelated same-size picture elsewhere is not treated as the moved one.
+    let unmatched_recorded: Vec<&PictureRecord> = recorded
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| matched_record[*index].is_none())
+        .map(|(_, picture)| picture)
+        .collect();
+    let unmatched_drawn: Vec<&MarkedPicture> = drawn
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| !claimed[*index])
+        .map(|(_, picture)| picture)
+        .collect();
+    let (moved_record, _) = pair_candidates(
+        &unmatched_recorded,
+        &unmatched_drawn,
+        |picture, drawn_picture| {
+            let same_size = (picture.width_pt - drawn_picture.width_pt).abs()
+                <= tolerances.picture_size_tolerance_pt
+                && (picture.height_pt - drawn_picture.height_pt).abs()
+                    <= tolerances.picture_size_tolerance_pt;
+            let record_box = PaintBox {
+                x: picture.x_pt,
+                y: picture.y_pt,
+                width: picture.width_pt,
+                height: picture.height_pt,
+            };
+            let drawn_box = PaintBox {
+                x: drawn_picture.x_pt,
+                y: drawn_picture.y_pt,
+                width: drawn_picture.width_pt,
+                height: drawn_picture.height_pt,
+            };
+            (same_size && record_box.overlaps(drawn_box)).then_some(
+                (picture.x_pt - drawn_picture.x_pt).powi(2)
+                    + (picture.y_pt - drawn_picture.y_pt).powi(2),
+            )
+        },
+    );
+    for (picture, pair) in unmatched_recorded.iter().zip(moved_record) {
+        if let Some(other) = pair {
+            matched.push(picture_matched(picture, unmatched_drawn[other]));
+        }
+    }
+    let moved = recorded.iter().enumerate().any(|(index, picture)| {
+        matched_record[index].is_none()
+            && drawn.iter().any(|drawn| {
                 (picture.width_pt - drawn.width_pt).abs() <= tolerances.picture_size_tolerance_pt
                     && (picture.height_pt - drawn.height_pt).abs()
                         <= tolerances.picture_size_tolerance_pt
@@ -907,43 +1160,926 @@ fn missing_pictures(
         Cause::Unexplained
     };
     let mut divergences = Vec::new();
-    for (index, picture) in record.pictures.iter().enumerate() {
-        if !matched_record[index] {
+    push_missing_extra(
+        recorded,
+        drawn,
+        &matched_record,
+        &claimed,
+        &mut divergences,
+        |_, picture| {
+            Divergence::about(
+                Some(number),
+                DivergenceKind::Picture,
+                "missing",
+                Attribution::Undetermined,
+                format!(
+                    "the recorded picture at ({:.3}, {:.3}) pt, {:.3} by {:.3} pt, is missing from \
+                     the engine's page",
+                    picture.x_pt, picture.y_pt, picture.width_pt, picture.height_pt
+                ),
+            )
+            .because(cause)
+        },
+        |_, picture| {
+            Divergence::about(
+                Some(number),
+                DivergenceKind::Picture,
+                "extra",
+                Attribution::Undetermined,
+                format!(
+                    "the engine draws a picture at ({:.3}, {:.3}) pt, {:.3} by {:.3} pt, which the \
+                     record does not hold",
+                    picture.x_pt, picture.y_pt, picture.width_pt, picture.height_pt
+                ),
+            )
+            .because(cause)
+        },
+    );
+    (divergences, matched)
+}
+
+/// One paired record and engine painted area for the draw-order comparison.
+fn area_matched(area: &Area, drawn_area: &Area) -> Matched {
+    Matched {
+        what: format!("the painted area at ({:.3}, {:.3}) pt", area.x, area.y),
+        record_box: PaintBox {
+            x: area.x,
+            y: area.y,
+            width: area.width,
+            height: area.height,
+        },
+        engine_box: PaintBox {
+            x: drawn_area.x,
+            y: drawn_area.y,
+            width: drawn_area.width,
+            height: drawn_area.height,
+        },
+        record_order: area.order,
+        engine_order: drawn_area.order,
+    }
+}
+
+/// The painted areas — rules, borders and fills — the two pages hold.
+fn compare_areas(
+    number: u32,
+    recorded: &[Area],
+    drawn: &[Area],
+    tolerances: &OfficeTolerances,
+) -> (Vec<Divergence>, Vec<Matched>) {
+    let (mut matched_record, matched_engine) =
+        pair_candidates(recorded, drawn, |recorded, drawn| {
+            let dx = (recorded.x - drawn.x).abs();
+            let dy = (recorded.y - drawn.y).abs();
+            let width = (recorded.width - drawn.width).abs();
+            let height = (recorded.height - drawn.height).abs();
+            (dx <= tolerances.fill_position_tolerance_pt
+                && dy <= tolerances.fill_position_tolerance_pt
+                && width <= tolerances.fill_extent_tolerance_pt
+                && height <= tolerances.fill_extent_tolerance_pt)
+                .then_some(dx * dx + dy * dy)
+        });
+    let mut claimed = claimed_by(&matched_engine);
+    let mut divergences = Vec::new();
+    let mut matched = Vec::new();
+    for (index, area) in recorded.iter().enumerate() {
+        if let Some(other) = matched_record[index] {
+            let drawn_area = &drawn[other];
+            divergences.extend(area_colour_alpha_divergences(number, area, drawn_area));
+            matched.push(area_matched(area, drawn_area));
+            continue;
+        }
+        let moved = drawn.iter().enumerate().find(|(other, candidate)| {
+            !claimed[*other]
+                && (area.width - candidate.width).abs() <= tolerances.fill_extent_tolerance_pt
+                && (area.height - candidate.height).abs() <= tolerances.fill_extent_tolerance_pt
+        });
+        if let Some((other, candidate)) = moved {
+            claimed[other] = true;
+            matched_record[index] = Some(other);
             divergences.push(
                 Divergence::about(
                     Some(number),
-                    DivergenceKind::Picture,
-                    "missing",
+                    DivergenceKind::Fill,
+                    "moved",
                     Attribution::Undetermined,
                     format!(
-                        "the recorded picture at ({:.3}, {:.3}) pt, {:.3} by {:.3} pt, is missing \
-                         from the engine's page",
-                        picture.x_pt, picture.y_pt, picture.width_pt, picture.height_pt
+                        "the recorded painted area at ({:.3}, {:.3}) pt is painted by the engine at \
+                         ({:.3}, {:.3}) pt",
+                        area.x, area.y, candidate.x, candidate.y
                     ),
                 )
-                .because(cause),
+                .because(Cause::Unexplained),
             );
+            divergences.extend(area_colour_alpha_divergences(number, area, candidate));
+            matched.push(area_matched(area, candidate));
+            continue;
+        }
+        let resized = drawn.iter().enumerate().find(|(other, candidate)| {
+            !claimed[*other]
+                && (area.x - candidate.x).abs() <= tolerances.fill_position_tolerance_pt
+                && (area.y - candidate.y).abs() <= tolerances.fill_position_tolerance_pt
+        });
+        if let Some((other, candidate)) = resized {
+            claimed[other] = true;
+            matched_record[index] = Some(other);
+            divergences.push(
+                Divergence::about(
+                    Some(number),
+                    DivergenceKind::Fill,
+                    "resized",
+                    Attribution::Undetermined,
+                    format!(
+                        "the recorded painted area at ({:.3}, {:.3}) pt is {:.3} by {:.3} pt and the \
+                         engine paints it {:.3} by {:.3} pt",
+                        area.x, area.y, area.width, area.height, candidate.width, candidate.height
+                    ),
+                )
+                .because(Cause::Unexplained),
+            );
+            divergences.extend(area_colour_alpha_divergences(number, area, candidate));
+            matched.push(area_matched(area, candidate));
         }
     }
-    for (index, picture) in engine.pictures.iter().enumerate() {
-        if !matched_engine[index] {
-            divergences.push(
-                Divergence::about(
-                    Some(number),
-                    DivergenceKind::Picture,
-                    "extra",
-                    Attribution::Undetermined,
-                    format!(
-                        "the engine draws a picture at ({:.3}, {:.3}) pt, {:.3} by {:.3} pt, which \
-                         the record does not hold",
-                        picture.x_pt, picture.y_pt, picture.width_pt, picture.height_pt
-                    ),
-                )
-                .because(cause),
-            );
+    push_missing_extra(
+        recorded,
+        drawn,
+        &matched_record,
+        &claimed,
+        &mut divergences,
+        |_, area| {
+            Divergence::about(
+                Some(number),
+                DivergenceKind::Fill,
+                "missing",
+                Attribution::Undetermined,
+                format!(
+                    "the recorded painted area at ({:.3}, {:.3}) pt, {:.3} by {:.3} pt, {} is \
+                     missing from the engine's page",
+                    area.x,
+                    area.y,
+                    area.width,
+                    area.height,
+                    colour_text(area.colour)
+                ),
+            )
+            .because(Cause::Unexplained)
+        },
+        |_, area| {
+            Divergence::about(
+                Some(number),
+                DivergenceKind::Fill,
+                "extra",
+                Attribution::Undetermined,
+                format!(
+                    "the engine paints an area at ({:.3}, {:.3}) pt, {:.3} by {:.3} pt, {}, which \
+                     the record does not hold",
+                    area.x,
+                    area.y,
+                    area.width,
+                    area.height,
+                    colour_text(area.colour)
+                ),
+            )
+            .because(Cause::Unexplained)
+        },
+    );
+    (divergences, matched)
+}
+
+/// The colour and alpha divergences between one recorded painted area and the engine area paired
+/// with it, whichever matching branch paired them.
+fn area_colour_alpha_divergences(number: u32, area: &Area, drawn_area: &Area) -> Vec<Divergence> {
+    let mut divergences = Vec::new();
+    if area.colour != drawn_area.colour {
+        divergences.push(
+            Divergence::about(
+                Some(number),
+                DivergenceKind::Fill,
+                "colour",
+                Attribution::Undetermined,
+                format!(
+                    "the recorded painted area at ({:.3}, {:.3}) pt, {:.3} by {:.3} pt, is {} and \
+                     the engine draws it {}",
+                    area.x,
+                    area.y,
+                    area.width,
+                    area.height,
+                    colour_text(area.colour),
+                    colour_text(drawn_area.colour),
+                ),
+            )
+            .because(Cause::Unexplained),
+        );
+    }
+    if area.alpha != drawn_area.alpha {
+        divergences.push(
+            Divergence::about(
+                Some(number),
+                DivergenceKind::Fill,
+                "alpha",
+                Attribution::Undetermined,
+                format!(
+                    "the recorded painted area at ({:.3}, {:.3}) pt, {:.3} by {:.3} pt, has alpha \
+                     {} and the engine paints it with alpha {}",
+                    area.x, area.y, area.width, area.height, area.alpha, drawn_area.alpha,
+                ),
+            )
+            .because(Cause::Unexplained),
+        );
+    }
+    divergences
+}
+
+/// The stroked paths whose geometry is not an axis-aligned painted area.
+fn compare_paths(
+    number: u32,
+    recorded: &[PathMark],
+    drawn: &[PathMark],
+    tolerances: &OfficeTolerances,
+) -> (Vec<Divergence>, Vec<Matched>) {
+    let tolerance = tolerances.path_geometry_tolerance_pt;
+    let (matched_record, matched_engine) = pair_candidates(recorded, drawn, |recorded, drawn| {
+        let (recorded_box, drawn_box) = (path_box(&recorded.segments), path_box(&drawn.segments));
+        let distance = match (recorded_box, drawn_box) {
+            (Some(a), Some(b)) => (a.x - b.x).powi(2) + (a.y - b.y).powi(2),
+            _ => 0.0,
+        };
+        let near = matches!(
+            (recorded_box, drawn_box),
+            (Some(a), Some(b)) if boxes_near(a, b, tolerance)
+        );
+        (same_shape(&recorded.segments, &drawn.segments) || near).then_some(distance)
+    });
+    let claimed = claimed_by(&matched_engine);
+    let mut divergences = Vec::new();
+    let mut matched = Vec::new();
+    for (index, path) in recorded.iter().enumerate() {
+        if let Some(other) = matched_record[index] {
+            let drawn_path = &drawn[other];
+            if !same_geometry(
+                &path.segments,
+                &drawn_path.segments,
+                tolerances.path_geometry_tolerance_pt,
+            ) {
+                divergences.push(
+                    Divergence::about(
+                        Some(number),
+                        DivergenceKind::Path,
+                        "geometry",
+                        Attribution::Undetermined,
+                        format!(
+                            "the recorded stroked path's geometry differs from the engine's beyond \
+                             the {:.3} pt tolerance",
+                            tolerances.path_geometry_tolerance_pt
+                        ),
+                    )
+                    .because(Cause::Unexplained),
+                );
+            }
+            if (path.width - drawn_path.width).abs() > tolerances.stroke_width_tolerance_pt {
+                divergences.push(
+                    Divergence::about(
+                        Some(number),
+                        DivergenceKind::Path,
+                        "width",
+                        Attribution::Undetermined,
+                        format!(
+                            "the recorded stroked path is {:.3} pt wide and the engine draws it \
+                             {:.3} pt wide",
+                            path.width, drawn_path.width
+                        ),
+                    )
+                    .because(Cause::Unexplained),
+                );
+            }
+            if path.colour != drawn_path.colour {
+                divergences.push(
+                    Divergence::about(
+                        Some(number),
+                        DivergenceKind::Path,
+                        "colour",
+                        Attribution::Undetermined,
+                        format!(
+                            "the recorded stroked path is {} and the engine draws it {}",
+                            colour_text(path.colour),
+                            colour_text(drawn_path.colour)
+                        ),
+                    )
+                    .because(Cause::Unexplained),
+                );
+            }
+            if path.alpha != drawn_path.alpha {
+                divergences.push(
+                    Divergence::about(
+                        Some(number),
+                        DivergenceKind::Path,
+                        "alpha",
+                        Attribution::Undetermined,
+                        format!(
+                            "the recorded stroked path has alpha {} and the engine draws it with \
+                             alpha {}",
+                            path.alpha, drawn_path.alpha
+                        ),
+                    )
+                    .because(Cause::Unexplained),
+                );
+            }
+            if let (Some(recorded_box), Some(engine_box)) =
+                (path_box(&path.segments), path_box(&drawn_path.segments))
+            {
+                matched.push(Matched {
+                    what: "a stroked path".to_string(),
+                    record_box: recorded_box,
+                    engine_box,
+                    record_order: path.order,
+                    engine_order: drawn_path.order,
+                });
+            }
+            continue;
+        }
+    }
+    push_missing_extra(
+        recorded,
+        drawn,
+        &matched_record,
+        &claimed,
+        &mut divergences,
+        |_, _| {
+            Divergence::about(
+                Some(number),
+                DivergenceKind::Path,
+                "missing",
+                Attribution::Undetermined,
+                "a recorded stroked path is missing from the engine's page".to_string(),
+            )
+            .because(Cause::Unexplained)
+        },
+        |_, path| {
+            Divergence::about(
+                Some(number),
+                DivergenceKind::Path,
+                "extra",
+                Attribution::Undetermined,
+                format!(
+                    "the engine strokes a path {} which the record does not hold",
+                    colour_text(path.colour)
+                ),
+            )
+            .because(Cause::Unexplained)
+        },
+    );
+    (divergences, matched)
+}
+
+/// Whether two paths have the same segment kinds and count.
+fn same_shape(one: &[paint::Segment], other: &[paint::Segment]) -> bool {
+    one.len() == other.len()
+        && one.iter().zip(other).all(|(a, b)| {
+            matches!(
+                (a, b),
+                (paint::Segment::Move(..), paint::Segment::Move(..))
+                    | (paint::Segment::Line(..), paint::Segment::Line(..))
+                    | (paint::Segment::Curve(..), paint::Segment::Curve(..))
+            )
+        })
+}
+
+/// Whether two path bounding boxes have every edge within `tolerance`.
+fn boxes_near(one: PaintBox, other: PaintBox, tolerance: f64) -> bool {
+    (one.x - other.x).abs() <= tolerance
+        && (one.y - other.y).abs() <= tolerance
+        && (one.x + one.width - (other.x + other.width)).abs() <= tolerance
+        && (one.y + one.height - (other.y + other.height)).abs() <= tolerance
+}
+
+/// Whether two paths' geometry matches within `tolerance`: pointwise when they have the same
+/// segment kinds, and by dense sampled point distance when one is segmented differently.
+fn same_geometry(one: &[paint::Segment], other: &[paint::Segment], tolerance: f64) -> bool {
+    if same_shape(one, other) {
+        return one.iter().zip(other).all(|(a, b)| match (a, b) {
+            (paint::Segment::Move(ax, ay), paint::Segment::Move(bx, by)) => {
+                pointwise_within(&[(ax, bx), (ay, by)], tolerance)
+            }
+            (paint::Segment::Line(ax, ay, az, aw), paint::Segment::Line(bx, by, bz, bw)) => {
+                pointwise_within(&[(ax, bx), (ay, by), (az, bz), (aw, bw)], tolerance)
+            }
+            (
+                paint::Segment::Curve(ax1, ay1, ax2, ay2, ax, ay),
+                paint::Segment::Curve(bx1, by1, bx2, by2, bx, by),
+            ) => pointwise_within(
+                &[
+                    (ax1, bx1),
+                    (ay1, by1),
+                    (ax2, bx2),
+                    (ay2, by2),
+                    (ax, bx),
+                    (ay, by),
+                ],
+                tolerance,
+            ),
+            _ => false,
+        });
+    }
+    let (Some(one_points), Some(other_points)) = (flatten(one), flatten(other)) else {
+        return false;
+    };
+    let close =
+        |points: &[(f64, f64)], target: &[(f64, f64)]| close_within(points, target, tolerance);
+    !one_points.is_empty()
+        && !other_points.is_empty()
+        && close(&one_points, &other_points)
+        && close(&other_points, &one_points)
+}
+
+/// Whether every point of `points` lies within `tolerance` of some point of `target`.
+fn close_within(points: &[(f64, f64)], target: &[(f64, f64)], tolerance: f64) -> bool {
+    use std::collections::HashMap;
+    let within = |x: f64, y: f64, tx: f64, ty: f64| (x - tx).hypot(y - ty) <= tolerance;
+    if !tolerance.is_finite() {
+        return false;
+    }
+    if tolerance <= 0.0 {
+        let target: std::collections::HashSet<(u64, u64)> = target
+            .iter()
+            .filter(|(x, y)| x.is_finite() && y.is_finite())
+            .map(|&(x, y)| (x.to_bits(), y.to_bits()))
+            .collect();
+        return points
+            .iter()
+            .all(|&(x, y)| target.contains(&(x.to_bits(), y.to_bits())));
+    }
+    // Half the tolerance keeps any two points in one cell within tolerance, so a populated cell
+    // answers without scanning its points.
+    let cell = tolerance / 2.0;
+    let index = |value: f64| -> Option<i64> {
+        if !value.is_finite() || !cell.is_finite() || cell <= 0.0 {
+            return None;
+        }
+        let scaled = (value / cell).floor();
+        if !scaled.is_finite() || scaled < i64::MIN as f64 || scaled > i64::MAX as f64 {
+            None
+        } else {
+            Some(scaled as i64)
+        }
+    };
+    let mut grid: HashMap<(i64, i64), Vec<(f64, f64)>> = HashMap::new();
+    let mut griddable = true;
+    for &(x, y) in target {
+        let (Some(gx), Some(gy)) = (index(x), index(y)) else {
+            griddable = false;
+            break;
+        };
+        grid.entry((gx, gy)).or_default().push((x, y));
+    }
+    let points_griddable = points
+        .iter()
+        .all(|&(x, y)| index(x).is_some() && index(y).is_some());
+    if !griddable || !points_griddable {
+        return direct_close_within(points, target, tolerance);
+    }
+    points.iter().all(|&(x, y)| {
+        let (Some(cx), Some(cy)) = (index(x), index(y)) else {
+            return false;
+        };
+        if grid.contains_key(&(cx, cy)) {
+            return true;
+        }
+        (-2..=2).any(|dx| {
+            (-2..=2).any(|dy| {
+                if dx == 0 && dy == 0 {
+                    return false;
+                }
+                let (gx, gy) = (cx.saturating_add(dx), cy.saturating_add(dy));
+                let Some(bucket) = grid.get(&(gx, gy)) else {
+                    return false;
+                };
+                let (min_x, max_x) = (gx as f64 * cell, gx.saturating_add(1) as f64 * cell);
+                let (min_y, max_y) = (gy as f64 * cell, gy.saturating_add(1) as f64 * cell);
+                let gap_x = (min_x - x).max(x - max_x).max(0.0);
+                let gap_y = (min_y - y).max(y - max_y).max(0.0);
+                if gap_x.hypot(gap_y) > tolerance {
+                    return false;
+                }
+                bucket.iter().any(|&(tx, ty)| within(x, y, tx, ty))
+            })
+        })
+    })
+}
+
+/// A bounded fallback for coordinates the grid cannot index: scan only the target points whose
+/// x lies within the tolerance, and give up rather than hanging past the safety cap.
+fn direct_close_within(points: &[(f64, f64)], target: &[(f64, f64)], tolerance: f64) -> bool {
+    const MAX_SCANS: usize = 20_000_000;
+    let mut target: Vec<(f64, f64)> = target
+        .iter()
+        .copied()
+        .filter(|(x, y)| x.is_finite() && y.is_finite())
+        .collect();
+    target.sort_by(|one, other| one.0.total_cmp(&other.0));
+    let mut scans = 0_usize;
+    points.iter().all(|&(x, y)| {
+        if !x.is_finite() || !y.is_finite() {
+            return false;
+        }
+        let low = target.partition_point(|&(tx, _)| tx < x - tolerance);
+        let high = target.partition_point(|&(tx, _)| tx <= x + tolerance);
+        target[low..high].iter().any(|&(tx, ty)| {
+            if scans >= MAX_SCANS {
+                return false;
+            }
+            scans += 1;
+            (x - tx).hypot(y - ty) <= tolerance
+        })
+    })
+}
+
+/// Sample a path into points at most half a point apart, so differently segmented curves can be
+/// compared by the distance between what they draw. Returns `None` for a non-finite coordinate or a
+/// path too long to sample within the safety bound.
+fn flatten(segments: &[paint::Segment]) -> Option<Vec<(f64, f64)>> {
+    const STEP_PT: f64 = 0.5;
+    const MAX_SAMPLES: usize = 200_000;
+    const MAX_COORD: f64 = 1.0e9;
+    let finite = |values: &[f64]| {
+        values
+            .iter()
+            .all(|value| value.is_finite() && value.abs() <= MAX_COORD)
+    };
+    let samples = |span: f64, used: usize| -> Option<usize> {
+        let raw = (span / STEP_PT).ceil();
+        if !raw.is_finite() || raw < 0.0 || raw > MAX_SAMPLES as f64 {
+            return None;
+        }
+        let count = (raw as usize).max(1);
+        (used.checked_add(count)? <= MAX_SAMPLES).then_some(count)
+    };
+    let mut points = Vec::new();
+    let mut current: Option<(f64, f64)> = None;
+    for segment in segments {
+        match *segment {
+            paint::Segment::Move(x, y) => {
+                if !finite(&[x, y]) || points.len() >= MAX_SAMPLES {
+                    return None;
+                }
+                points.push((x, y));
+                current = Some((x, y));
+            }
+            paint::Segment::Line(x0, y0, x1, y1) => {
+                if !finite(&[x0, y0, x1, y1]) {
+                    return None;
+                }
+                let (fx, fy) = current.unwrap_or((x0, y0));
+                let count = samples((x1 - fx).hypot(y1 - fy), points.len())?;
+                for step in 1..=count {
+                    let t = step as f64 / count as f64;
+                    points.push((fx + (x1 - fx) * t, fy + (y1 - fy) * t));
+                }
+                current = Some((x1, y1));
+            }
+            paint::Segment::Curve(x1, y1, x2, y2, x3, y3) => {
+                if !finite(&[x1, y1, x2, y2, x3, y3]) {
+                    return None;
+                }
+                let (fx, fy) = current.unwrap_or((x1, y1));
+                let span =
+                    (x1 - fx).hypot(y1 - fy) + (x2 - x1).hypot(y2 - y1) + (x3 - x2).hypot(y3 - y2);
+                let count = samples(span, points.len())?.max(8);
+                if points.len().checked_add(count)? > MAX_SAMPLES {
+                    return None;
+                }
+                for step in 1..=count {
+                    let t = step as f64 / count as f64;
+                    let u = 1.0 - t;
+                    let x = u * u * u * fx
+                        + 3.0 * u * u * t * x1
+                        + 3.0 * u * t * t * x2
+                        + t * t * t * x3;
+                    let y = u * u * u * fy
+                        + 3.0 * u * u * t * y1
+                        + 3.0 * u * t * t * y2
+                        + t * t * t * y3;
+                    points.push((x, y));
+                }
+                current = Some((x3, y3));
+            }
+        }
+    }
+    Some(points)
+}
+
+/// Whether every paired coordinate lies within `tolerance`.
+fn pointwise_within(pairs: &[(&f64, &f64)], tolerance: f64) -> bool {
+    pairs
+        .iter()
+        .all(|(one, other)| (**one - **other).abs() <= tolerance)
+}
+
+/// The bounding box of a path's points, for overlap tests.
+fn path_box(segments: &[paint::Segment]) -> Option<PaintBox> {
+    let mut min_x = f64::INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+    let mut any = false;
+    let mut include = |x: f64, y: f64| {
+        any = true;
+        min_x = min_x.min(x);
+        min_y = min_y.min(y);
+        max_x = max_x.max(x);
+        max_y = max_y.max(y);
+    };
+    for segment in segments {
+        match *segment {
+            paint::Segment::Move(x, y) | paint::Segment::Line(x, y, _, _) => {
+                include(x, y);
+                if let paint::Segment::Line(_, _, x2, y2) = *segment {
+                    include(x2, y2);
+                }
+            }
+            paint::Segment::Curve(x1, y1, x2, y2, x, y) => {
+                include(x1, y1);
+                include(x2, y2);
+                include(x, y);
+            }
+        }
+    }
+    any.then_some(PaintBox {
+        x: min_x,
+        y: min_y,
+        width: max_x - min_x,
+        height: max_y - min_y,
+    })
+}
+
+/// Draw order among matched elements that overlap on both sides.
+fn compare_order(number: u32, matched: &[Matched]) -> Vec<Divergence> {
+    let mut divergences = Vec::new();
+    for (index, one) in matched.iter().enumerate() {
+        for other in &matched[index + 1..] {
+            if !one.record_box.overlaps(other.record_box)
+                || !one.engine_box.overlaps(other.engine_box)
+            {
+                continue;
+            }
+            if one.record_order == other.record_order || one.engine_order == other.engine_order {
+                continue;
+            }
+            if (one.record_order < other.record_order) != (one.engine_order < other.engine_order) {
+                divergences.push(
+                    Divergence::new(
+                        Some(number),
+                        DivergenceKind::Order,
+                        Attribution::Undetermined,
+                        format!(
+                            "{} and {} overlap and are painted in another order",
+                            one.what, other.what
+                        ),
+                    )
+                    .because(Cause::Unexplained),
+                );
+            }
         }
     }
     divergences
+}
+
+/// A colour as the report and a detail sentence state it.
+fn colour_text(colour: [u8; 3]) -> String {
+    format!("#{:02X}{:02X}{:02X}", colour[0], colour[1], colour[2])
+}
+
+/// The pixel comparison of one document's claimed pages: rasterise the record's own produced PDF
+/// one page at a time with the engine's rasteriser, compare it with the engine's page picture, and
+/// check the recorded fraction.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one document's rendered pages, record files and accumulating outcomes in one place"
+)]
+fn compare_pixels(
+    document: &Document,
+    entry: Option<&DocumentRecord>,
+    rendered: &Rendered,
+    marks: &[PageMarks],
+    outcome: &mut DocumentOutcome,
+    root: &std::path::Path,
+    fractions: &Fractions,
+    fonts: &BTreeMap<String, String>,
+    run_families: &BTreeSet<String>,
+    tolerances: &OfficeTolerances,
+    controls: &mut Vec<Control>,
+    controls_done: &mut bool,
+) -> Result<(), Error> {
+    if document.layout != corpus::Layout::PagesClaimed {
+        return Ok(());
+    }
+    let Some(entry) = entry else {
+        return Ok(());
+    };
+    let Rendered::Pages { pages, .. } = rendered else {
+        return Ok(());
+    };
+    let record_pdf = entry.produced_path(root);
+    for record_page in &entry.pages.pages {
+        let Some(engine_page) = pages
+            .iter()
+            .find(|page| page.number as u32 == record_page.page)
+        else {
+            continue;
+        };
+        let Some(page_index) = outcome
+            .pages
+            .iter()
+            .position(|page| page.page == record_page.page)
+        else {
+            continue;
+        };
+        if outcome.pages[page_index].outcome == PageState::NotCompared {
+            continue;
+        }
+        let picture_over_budget = marks
+            .iter()
+            .find(|page| page.number as u32 == record_page.page)
+            .is_some_and(|page| page.picture_over_budget);
+        let measured = match measure_page(
+            record_page,
+            engine_page,
+            picture_over_budget,
+            &record_pdf,
+            fonts,
+            run_families,
+            tolerances,
+        ) {
+            PageMeasurement::Measured(measured) => measured,
+            PageMeasurement::Suppressed(reason) => {
+                suppress_pixels(outcome, page_index, reason);
+                continue;
+            }
+            PageMeasurement::Failed(detail) => {
+                outcome.mechanism_failures.push(MechanismFailure {
+                    page: Some(record_page.page),
+                    kind: MechanismKind::OutsideFailed,
+                    detail,
+                });
+                continue;
+            }
+        };
+        let class = measured.class;
+        if !*controls_done {
+            let picture = engine_page
+                .picture
+                .as_ref()
+                .expect("a measured page has a picture");
+            controls.extend(pixel_controls(picture, class, tolerances));
+            *controls_done = true;
+        }
+        let Some(recorded) = fractions.find(document.id, record_page.page) else {
+            return Err(Error::Refused(format!(
+                "the record holds no pixel fraction for {} page {}; run the oracle's `record` mode \
+                 to record it",
+                document.id, record_page.page
+            )));
+        };
+        let changed = measured.changed_pixels;
+        let total = measured.total_pixels;
+        let threshold = tolerances.pixel.threshold(class);
+        let fraction = changed as f64 / total as f64;
+        let trend = ratchet(recorded, changed, total);
+        let regression = trend == Ratchet::Regression;
+        let improvement = trend == Ratchet::Improvement;
+        outcome.pages[page_index].office_pixels = Some(OfficePixelOutcome {
+            class,
+            changed_pixels: changed,
+            total_pixels: total,
+            fraction: fraction_string(changed, total),
+            threshold: format!("{threshold:.6}"),
+            recorded_fraction: recorded.fraction.clone(),
+            known_gap: fraction > threshold,
+            regression,
+            improvement,
+        });
+    }
+    Ok(())
+}
+
+/// State that a page's pixels were not compared, while its structure still was.
+fn suppress_pixels(outcome: &mut DocumentOutcome, page_index: usize, reason: String) {
+    let page = outcome.pages[page_index].page;
+    outcome.stated.push(Stated {
+        page: Some(page),
+        kind: StatedKind::PixelSuppressed,
+        detail: reason,
+    });
+    if outcome.pages[page_index].outcome == PageState::Pass {
+        outcome.pages[page_index].outcome = PageState::Stated;
+    }
+}
+
+/// The names of the two Office pixel controls, shared by the live and fallback paths.
+const OFFICE_PIXEL_SELF_CONTROL: &str = "office-pixels-self";
+const OFFICE_PIXEL_PERTURBED_CONTROL: &str = "office-pixels-perturbed";
+
+/// The two controls proving the Office pixel metric can see: a page compared with itself is zero,
+/// and a page whose picture is deliberately perturbed exceeds its class's target. A picture that
+/// cannot be measured does not fire its control.
+fn pixel_controls(
+    picture: &Picture,
+    class: OfficePixelClass,
+    tolerances: &OfficeTolerances,
+) -> Vec<Control> {
+    let channel = tolerances.pixel.channel_threshold;
+    let threshold = tolerances.pixel.threshold(class);
+    let (self_fired, self_detail) = match paint::pixel_fraction(picture, picture, channel) {
+        Ok((changed, total)) => (
+            changed == 0,
+            format!("a page compared with itself changed {changed} of {total} pixels"),
+        ),
+        Err(error) => (
+            false,
+            format!("a page compared with itself could not be compared: {error}"),
+        ),
+    };
+    let perturbed = paint::perturb(picture);
+    let (perturbed_fired, perturbed_detail) =
+        match paint::pixel_fraction(picture, &perturbed, channel) {
+            Ok((changed, total)) => {
+                let fraction = changed as f64 / total as f64;
+                (
+                    fraction > threshold,
+                    format!(
+                        "a page compared with its perturbed copy changed {changed} of {total} \
+                         pixels ({fraction:.6}), against the {} target {threshold:.6}",
+                        class.as_str()
+                    ),
+                )
+            }
+            Err(error) => (
+                false,
+                format!("a page compared with its perturbed copy could not be compared: {error}"),
+            ),
+        };
+    vec![
+        Control {
+            name: OFFICE_PIXEL_SELF_CONTROL.to_string(),
+            quantity: None,
+            fired: self_fired,
+            detail: self_detail,
+        },
+        Control {
+            name: OFFICE_PIXEL_PERTURBED_CONTROL.to_string(),
+            quantity: None,
+            fired: perturbed_fired,
+            detail: perturbed_detail,
+        },
+    ]
+}
+
+/// Controls for a run where no compared page produced a picture: rasterise one record page so the
+/// metric still proves it can see through the real rasteriser; when none can be rasterised the
+/// controls fail rather than passing against a synthetic picture.
+fn fallback_pixel_controls(
+    root: &std::path::Path,
+    record: Option<&Record>,
+    tolerances: &OfficeTolerances,
+) -> Vec<Control> {
+    let vocabulary = document_engine::vocabulary::vocabulary();
+    let Some(record) = record else {
+        return failed_pixel_controls("the record could not be read for the Office pixel controls");
+    };
+    for document in corpus::documents()
+        .iter()
+        .filter(|document| document.layout == corpus::Layout::PagesClaimed)
+    {
+        let Some(entry) = record.documents.get(document.id) else {
+            continue;
+        };
+        let Some(page) = entry.pages.pages.first() else {
+            continue;
+        };
+        let produced = entry.produced_path(root);
+        if let Ok(picture) = document_engine::reading::render_page(
+            &produced,
+            page.page,
+            vocabulary.reading.raster_long_side_px,
+            vocabulary.reading.raster_max_scale,
+        ) {
+            let class = paint::page_class(page);
+            return pixel_controls(&picture, class, tolerances);
+        }
+    }
+    failed_pixel_controls("no record page could be rasterised for the Office pixel controls")
+}
+
+/// The two Office pixel controls, both marked as not fired, carrying `detail`.
+fn failed_pixel_controls(detail: &str) -> Vec<Control> {
+    [OFFICE_PIXEL_SELF_CONTROL, OFFICE_PIXEL_PERTURBED_CONTROL]
+        .into_iter()
+        .map(|name| Control {
+            name: name.to_string(),
+            quantity: None,
+            fired: false,
+            detail: detail.to_string(),
+        })
+        .collect()
 }
 
 /// A line's characters with every run of whitespace counted as one space, so the two readings of a
@@ -1034,27 +2170,72 @@ fn drew_text(stated: &[String], tolerances: &OfficeTolerances) -> bool {
         .any(|face| !tolerances.symbol_faces.contains(face))
 }
 
-/// Assign candidate pairs one-to-one, nearest first, so no line or picture is counted twice.
+/// Pair recorded and drawn elements by the best score `score` gives each possible pair.
+fn pair_candidates<R, D>(
+    recorded: &[R],
+    drawn: &[D],
+    mut score: impl FnMut(&R, &D) -> Option<f64>,
+) -> (Vec<Option<usize>>, Vec<Option<usize>>) {
+    let mut candidates = Vec::new();
+    for (recorded_index, recorded) in recorded.iter().enumerate() {
+        for (drawn_index, drawn) in drawn.iter().enumerate() {
+            if let Some(distance) = score(recorded, drawn) {
+                candidates.push((distance, recorded_index, drawn_index));
+            }
+        }
+    }
+    pair_up(candidates, recorded.len(), drawn.len())
+}
+
+/// Which drawn elements a pairing already claimed.
+fn claimed_by(matched_engine: &[Option<usize>]) -> Vec<bool> {
+    matched_engine.iter().map(Option::is_some).collect()
+}
+
+/// Emit a `missing` divergence for every unmatched recorded element and an `extra` one for every
+/// unclaimed drawn element.
+fn push_missing_extra<R, D>(
+    recorded: &[R],
+    drawn: &[D],
+    matched_record: &[Option<usize>],
+    claimed: &[bool],
+    divergences: &mut Vec<Divergence>,
+    mut missing: impl FnMut(usize, &R) -> Divergence,
+    mut extra: impl FnMut(usize, &D) -> Divergence,
+) {
+    for (index, item) in recorded.iter().enumerate() {
+        if matched_record[index].is_none() {
+            divergences.push(missing(index, item));
+        }
+    }
+    for (index, item) in drawn.iter().enumerate() {
+        if !claimed[index] {
+            divergences.push(extra(index, item));
+        }
+    }
+}
+
+/// Pair candidate matches one-to-one, nearest first, so no element is counted twice.
 ///
-/// A pair's distance is its position distance; the order is the distance, then the record's index,
-/// then the engine's, so the assignment is deterministic when two pairs are equally near.
-fn assign(
+/// A pair's distance decides; the order is the distance, then the record's index, then the engine's,
+/// so the assignment is deterministic when two pairs are equally near.
+fn pair_up(
     mut candidates: Vec<(f64, usize, usize)>,
     recorded: usize,
     drawn: usize,
-) -> (Vec<bool>, Vec<bool>) {
+) -> (Vec<Option<usize>>, Vec<Option<usize>>) {
     candidates.sort_by(|one, other| {
         one.0
             .total_cmp(&other.0)
             .then(one.1.cmp(&other.1))
             .then(one.2.cmp(&other.2))
     });
-    let mut matched_record = vec![false; recorded];
-    let mut matched_engine = vec![false; drawn];
+    let mut matched_record: Vec<Option<usize>> = vec![None; recorded];
+    let mut matched_engine: Vec<Option<usize>> = vec![None; drawn];
     for (_, recorded_index, drawn_index) in candidates {
-        if !matched_record[recorded_index] && !matched_engine[drawn_index] {
-            matched_record[recorded_index] = true;
-            matched_engine[drawn_index] = true;
+        if matched_record[recorded_index].is_none() && matched_engine[drawn_index].is_none() {
+            matched_record[recorded_index] = Some(drawn_index);
+            matched_engine[drawn_index] = Some(recorded_index);
         }
     }
     (matched_record, matched_engine)
@@ -1066,5 +2247,603 @@ fn page_count(count: usize) -> String {
         "1 page".to_string()
     } else {
         format!("{count} pages")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::oracle::compare::fractions::pixel_blocker;
+
+    fn tolerances() -> OfficeTolerances {
+        let mut classes = BTreeMap::new();
+        classes.insert("text".to_string(), 0.01);
+        classes.insert("shapes".to_string(), 0.03);
+        classes.insert("picture".to_string(), 0.05);
+        OfficeTolerances {
+            page_size_pt: 2.0,
+            line_position_tolerance_pt: 2.0,
+            line_size_tolerance_pt: 0.5,
+            picture_position_tolerance_pt: 2.0,
+            picture_size_tolerance_pt: 2.0,
+            fill_position_tolerance_pt: 2.0,
+            fill_extent_tolerance_pt: 0.5,
+            stroke_width_tolerance_pt: 0.5,
+            path_geometry_tolerance_pt: 2.0,
+            symbol_faces: Vec::new(),
+            pixel: OfficePixel {
+                channel_threshold: 16,
+                classes,
+            },
+        }
+    }
+
+    fn path(segments: Vec<paint::Segment>) -> PathMark {
+        PathMark {
+            segments,
+            width: 1.0,
+            colour: [0, 0, 0],
+            alpha: 255,
+            order: 0,
+        }
+    }
+
+    #[test]
+    fn path_geometry_holds_within_tolerance_and_rejects_a_moved_point() {
+        let one = [
+            paint::Segment::Move(0.0, 0.0),
+            paint::Segment::Line(0.0, 0.0, 10.0, 5.0),
+            paint::Segment::Curve(0.0, 0.0, 3.0, 3.0, 5.0, 1.0),
+        ];
+        let same = [
+            paint::Segment::Move(1.5, 1.5),
+            paint::Segment::Line(1.5, 1.5, 11.0, 6.5),
+            paint::Segment::Curve(1.5, 1.5, 4.0, 4.5, 6.5, 2.5),
+        ];
+        assert!(same_geometry(&one, &same, 2.0));
+        let mut moved = same;
+        moved[2] = paint::Segment::Curve(0.0, 0.0, 3.0, 3.0, 8.0, 1.0);
+        assert!(!same_geometry(&one, &moved, 2.0));
+
+        let line = [
+            paint::Segment::Move(0.0, 0.0),
+            paint::Segment::Line(0.0, 0.0, 10.0, 0.0),
+        ];
+        let split = [
+            paint::Segment::Move(0.0, 0.0),
+            paint::Segment::Line(0.0, 0.0, 5.0, 0.0),
+            paint::Segment::Line(5.0, 0.0, 10.0, 0.0),
+        ];
+        assert!(same_geometry(&line, &split, 2.0));
+        let bent = [
+            paint::Segment::Move(0.0, 0.0),
+            paint::Segment::Line(0.0, 0.0, 5.0, 5.0),
+            paint::Segment::Line(5.0, 5.0, 10.0, 0.0),
+        ];
+        assert!(!same_geometry(&line, &bent, 2.0));
+    }
+
+    #[test]
+    fn a_tiny_tolerance_does_not_collapse_or_underflow_path_points() {
+        let target = [(1.0e308, 1.0e308)];
+        let points = [(1.0e308, 1.0e308 - 1.0e300)];
+        assert!(!close_within(&points, &target, 1.0e-300));
+        assert!(!close_within(&[(1.0e-300, 0.0)], &[(0.0, 0.0)], 5.0e-301));
+        assert!(close_within(&[(1.0e-300, 0.0)], &[(0.0, 0.0)], 1.0e-300));
+    }
+
+    #[test]
+    fn a_long_curve_keeps_its_geometry_under_another_segmentation() {
+        let one = [
+            paint::Segment::Move(0.0, 0.0),
+            paint::Segment::Curve(1000.0, 3000.0, 2000.0, 3000.0, 3000.0, 0.0),
+        ];
+        let split = [
+            paint::Segment::Move(0.0, 0.0),
+            paint::Segment::Curve(500.0, 1500.0, 1000.0, 2250.0, 1500.0, 2250.0),
+            paint::Segment::Curve(2000.0, 2250.0, 2500.0, 1500.0, 3000.0, 0.0),
+        ];
+        assert!(same_geometry(&one, &split, 2.0));
+    }
+
+    #[test]
+    fn an_identical_stroked_path_does_not_diverge_and_a_changed_shape_does() {
+        let recorded = path(vec![
+            paint::Segment::Move(0.0, 0.0),
+            paint::Segment::Line(0.0, 0.0, 20.0, 20.0),
+        ]);
+        let (divergences, matched) = compare_paths(
+            1,
+            std::slice::from_ref(&recorded),
+            std::slice::from_ref(&recorded),
+            &tolerances(),
+        );
+        assert!(divergences.is_empty(), "{divergences:?}");
+        assert_eq!(matched.len(), 1);
+
+        let changed = path(vec![
+            paint::Segment::Move(0.0, 0.0),
+            paint::Segment::Line(0.0, 0.0, 20.0, 30.0),
+        ]);
+        let (divergences, _) = compare_paths(
+            1,
+            std::slice::from_ref(&recorded),
+            &[changed],
+            &tolerances(),
+        );
+        assert_eq!(divergences.len(), 1, "{divergences:?}");
+        assert_eq!(divergences[0].kind, DivergenceKind::Path);
+        assert_eq!(divergences[0].sub, "geometry");
+    }
+
+    #[test]
+    fn a_picture_that_gave_way_to_the_budget_is_suppressed_by_name() {
+        let page = PageRecord {
+            page: 1,
+            width_pt: 100.0,
+            height_pt: 100.0,
+            faces: Vec::new(),
+            lines: Vec::new(),
+            pictures: Vec::new(),
+            fills: Vec::new(),
+            paths: Vec::new(),
+        };
+        let engine = RenderedPage {
+            number: 1,
+            source: None,
+            width_pt: 100.0,
+            height_pt: 100.0,
+            picture: None,
+            lines: Vec::new(),
+            pictures: Vec::new(),
+            faces: Vec::new(),
+            notes: Vec::new(),
+            unshown: Vec::new(),
+        };
+        let tolerances = tolerances();
+        let budget = pixel_blocker(
+            &page,
+            &engine,
+            true,
+            &BTreeMap::new(),
+            &BTreeSet::new(),
+            &tolerances,
+        )
+        .expect("a page without a picture is blocked");
+        assert!(budget.contains("byte picture budget"), "{budget}");
+        let generic = pixel_blocker(
+            &page,
+            &engine,
+            false,
+            &BTreeMap::new(),
+            &BTreeSet::new(),
+            &tolerances,
+        )
+        .expect("a page without a picture is blocked");
+        assert_eq!(generic, "the engine produced no picture for the page");
+
+        let marks = PageMarks {
+            number: 1,
+            lines: Vec::new(),
+            pictures: Vec::new(),
+            fills: Vec::new(),
+            paths: Vec::new(),
+            picture_over_budget: true,
+        };
+        let (_, divergences) = compare_page(1, &page, &engine, &marks, &tolerances);
+        assert!(
+            !divergences
+                .iter()
+                .any(|divergence| divergence.kind == DivergenceKind::EngineFailed),
+            "{divergences:?}"
+        );
+        let not_budget = PageMarks {
+            picture_over_budget: false,
+            ..marks
+        };
+        let (_, divergences) = compare_page(1, &page, &engine, &not_budget, &tolerances);
+        assert!(
+            divergences
+                .iter()
+                .any(|divergence| divergence.kind == DivergenceKind::EngineFailed),
+            "{divergences:?}"
+        );
+    }
+
+    #[test]
+    fn a_malformed_picture_does_not_fire_the_pixel_controls() {
+        let picture = Picture {
+            width: 2,
+            height: 1,
+            rgba: vec![0; 4],
+        };
+        let controls = pixel_controls(&picture, OfficePixelClass::Text, &tolerances());
+        assert!(
+            controls.iter().all(|control| !control.fired),
+            "{controls:?}"
+        );
+        assert!(
+            controls
+                .iter()
+                .all(|control| control.detail.contains("could not be compared")),
+            "{controls:?}"
+        );
+    }
+
+    #[test]
+    fn the_pixel_controls_fire_without_a_measured_page() {
+        let root = crate::oracle::run::record_root();
+        let record = Record::load(&root).expect("the committed record");
+        let controls = fallback_pixel_controls(&root, Some(&record), &tolerances());
+        assert_eq!(controls.len(), 2, "{controls:?}");
+        assert!(controls.iter().all(|control| control.fired), "{controls:?}");
+    }
+
+    #[test]
+    fn fallback_pixel_controls_name_an_unreadable_record_rather_than_a_rasterised_page() {
+        let root = crate::oracle::run::record_root();
+        let controls = fallback_pixel_controls(&root, None, &tolerances());
+        assert_eq!(controls.len(), 2, "{controls:?}");
+        assert!(
+            controls.iter().all(|control| !control.fired),
+            "{controls:?}"
+        );
+        assert!(
+            controls
+                .iter()
+                .all(|control| control.detail.contains("could not be read")),
+            "{controls:?}"
+        );
+    }
+
+    #[test]
+    fn a_moved_picture_enters_the_draw_order_comparison_only_when_it_overlaps_its_recorded_box() {
+        let recorded = PictureRecord {
+            x_pt: 10.0,
+            y_pt: 10.0,
+            width_pt: 100.0,
+            height_pt: 100.0,
+            order: 0,
+        };
+        let drawn = MarkedPicture {
+            x_pt: 20.0,
+            y_pt: 20.0,
+            width_pt: 100.0,
+            height_pt: 100.0,
+            order: 5,
+        };
+        let (divergences, matched) =
+            compare_pictures(1, std::slice::from_ref(&recorded), &[drawn], &tolerances());
+        assert_eq!(matched.len(), 1, "{divergences:?}");
+        let other = Matched {
+            what: "an overlapping element".to_string(),
+            record_box: PaintBox {
+                x: 50.0,
+                y: 50.0,
+                width: 20.0,
+                height: 20.0,
+            },
+            engine_box: PaintBox {
+                x: 50.0,
+                y: 50.0,
+                width: 20.0,
+                height: 20.0,
+            },
+            record_order: 1,
+            engine_order: 2,
+        };
+        let order = compare_order(1, &[matched[0].clone(), other]);
+        assert_eq!(order.len(), 1, "{order:?}");
+
+        let far = MarkedPicture {
+            x_pt: 500.0,
+            y_pt: 500.0,
+            width_pt: 100.0,
+            height_pt: 100.0,
+            order: 5,
+        };
+        let (divergences, matched) =
+            compare_pictures(1, std::slice::from_ref(&recorded), &[far], &tolerances());
+        assert!(matched.is_empty(), "{divergences:?}");
+        assert_eq!(divergences.len(), 2, "{divergences:?}");
+    }
+
+    #[test]
+    fn a_changed_picture_with_unchanged_structure_is_a_pixel_regression() {
+        let id = "pptx/fills-outlines";
+        let root = crate::oracle::run::record_root();
+        let document = crate::oracle::corpus::documents()
+            .iter()
+            .find(|document| document.id == id)
+            .expect("the corpus declares the fills-and-outlines deck");
+        let record = crate::oracle::record::Record::load(&root).expect("the committed record");
+        let entry = record
+            .documents
+            .get(id)
+            .expect("the record covers the deck");
+        let fractions = Fractions::read(&root, &record.documents).expect("the committed fractions");
+        let temp = crate::oracle::TempArea::new("office-ratchet").unwrap();
+        let assets = crate::oracle::chain::Assets::write(
+            &temp.path().join("assets"),
+            crate::oracle::corpus::ASSETS,
+        )
+        .unwrap();
+        let built = crate::oracle::engine::build(document, temp.path(), &assets).unwrap();
+        let (mut rendered, marks) = document_engine::test_support::drawn::render_with_marks(
+            &built.path,
+            document.name(),
+            document_engine::render::Faces::system(),
+        );
+        let tolerances = tolerances();
+        let mut outcome =
+            compare_entry_with_marks(document, Some(entry), &rendered, &marks, &tolerances);
+        // The structure stays byte for byte the same; only the drawn picture changes.
+        let document_engine::render::Rendered::Pages { pages, .. } = &mut rendered else {
+            panic!("the engine renders the fills-and-outlines deck");
+        };
+        pages[0].picture = pages[0].picture.as_ref().map(paint::perturb);
+        let mut controls = Vec::new();
+        let mut controls_done = false;
+        compare_pixels(
+            document,
+            Some(entry),
+            &rendered,
+            &marks,
+            &mut outcome,
+            &root,
+            &fractions,
+            &BTreeMap::new(),
+            &BTreeSet::new(),
+            &tolerances,
+            &mut controls,
+            &mut controls_done,
+        )
+        .unwrap();
+        let pixels = outcome.pages[0]
+            .office_pixels
+            .as_ref()
+            .expect("the page's pixels are compared");
+        assert!(pixels.regression, "{pixels:?}");
+        assert!(!pixels.improvement, "{pixels:?}");
+    }
+
+    #[test]
+    fn a_suppressed_page_with_a_recorded_fraction_is_stated() {
+        let id = "pptx/fills-outlines";
+        let root = crate::oracle::run::record_root();
+        let document = crate::oracle::corpus::documents()
+            .iter()
+            .find(|document| document.id == id)
+            .expect("the corpus declares the fills-and-outlines deck");
+        let record = Record::load(&root).expect("the committed record");
+        let entry = record
+            .documents
+            .get(id)
+            .expect("the record covers the deck");
+        let fractions = Fractions::read(&root, &record.documents).expect("the committed fractions");
+        let temp = crate::oracle::TempArea::new("office-suppressed").unwrap();
+        let assets = crate::oracle::chain::Assets::write(
+            &temp.path().join("assets"),
+            crate::oracle::corpus::ASSETS,
+        )
+        .unwrap();
+        let built = crate::oracle::engine::build(document, temp.path(), &assets).unwrap();
+        let (mut rendered, marks) = document_engine::test_support::drawn::render_with_marks(
+            &built.path,
+            document.name(),
+            document_engine::render::Faces::system(),
+        );
+        let document_engine::render::Rendered::Pages { pages, .. } = &mut rendered else {
+            panic!("the engine renders the fills-and-outlines deck");
+        };
+        pages[0].width_pt += 10.0;
+        let tolerances = tolerances();
+        let mut outcome =
+            compare_entry_with_marks(document, Some(entry), &rendered, &marks, &tolerances);
+        let mut controls = Vec::new();
+        let mut controls_done = false;
+        compare_pixels(
+            document,
+            Some(entry),
+            &rendered,
+            &marks,
+            &mut outcome,
+            &root,
+            &fractions,
+            &BTreeMap::new(),
+            &BTreeSet::new(),
+            &tolerances,
+            &mut controls,
+            &mut controls_done,
+        )
+        .unwrap();
+        assert!(
+            outcome
+                .stated
+                .iter()
+                .any(|stated| stated.kind == StatedKind::PixelSuppressed),
+            "{:?}",
+            outcome.stated
+        );
+    }
+
+    #[test]
+    fn a_stroked_path_reports_colour_and_alpha_independently() {
+        let recorded = path(vec![
+            paint::Segment::Move(0.0, 0.0),
+            paint::Segment::Line(0.0, 0.0, 20.0, 20.0),
+        ]);
+        let mut changed = recorded.clone();
+        changed.colour = [255, 0, 0];
+        changed.alpha = 128;
+        let (divergences, _) = compare_paths(
+            1,
+            std::slice::from_ref(&recorded),
+            &[changed],
+            &tolerances(),
+        );
+        let subs: BTreeSet<&str> = divergences
+            .iter()
+            .map(|divergence| divergence.sub.as_str())
+            .collect();
+        assert_eq!(subs, BTreeSet::from(["alpha", "colour"]));
+    }
+
+    #[test]
+    fn a_non_finite_or_huge_path_is_not_sampled() {
+        let finite = [
+            paint::Segment::Move(0.0, 0.0),
+            paint::Segment::Line(0.0, 0.0, 10.0, 0.0),
+        ];
+        let infinite = [
+            paint::Segment::Move(0.0, 0.0),
+            paint::Segment::Line(0.0, 0.0, f64::INFINITY, 0.0),
+        ];
+        assert!(!same_geometry(&finite, &infinite, 2.0));
+        let huge = [
+            paint::Segment::Move(0.0, 0.0),
+            paint::Segment::Line(0.0, 0.0, 1.0e12, 0.0),
+        ];
+        assert!(flatten(&huge).is_none());
+    }
+
+    #[test]
+    fn a_moved_line_still_reports_a_colour_change() {
+        let recorded = LineRecord {
+            text: "hello".to_string(),
+            x_pt: 10.0,
+            y_pt: 20.0,
+            size_pt: 12.0,
+            colour: [0, 0, 0],
+            width_pt: 30.0,
+            order: 0,
+        };
+        let drawn = MarkedLine {
+            text: "hello".to_string(),
+            x_pt: 80.0,
+            y_pt: 60.0,
+            size_pt: 12.0,
+            width_pt: 30.0,
+            colour: [1.0, 0.0, 0.0],
+            order: 0,
+        };
+        let (divergences, matched) = compare_lines(
+            1,
+            std::slice::from_ref(&recorded),
+            std::slice::from_ref(&drawn),
+            &tolerances(),
+            Cause::Unexplained,
+        );
+        let subs: BTreeSet<&str> = divergences
+            .iter()
+            .map(|divergence| divergence.sub.as_str())
+            .collect();
+        assert_eq!(subs, BTreeSet::from(["colour", "moved"]));
+        assert_eq!(matched.len(), 1);
+
+        let resized = MarkedLine {
+            size_pt: 20.0,
+            ..drawn
+        };
+        let (divergences, _) = compare_lines(
+            1,
+            std::slice::from_ref(&recorded),
+            &[resized],
+            &tolerances(),
+            Cause::Unexplained,
+        );
+        let subs: BTreeSet<&str> = divergences
+            .iter()
+            .map(|divergence| divergence.sub.as_str())
+            .collect();
+        assert!(subs.contains("moved"), "{subs:?}");
+        assert!(subs.contains("resized"), "{subs:?}");
+    }
+
+    #[test]
+    fn a_moved_or_resized_area_still_reports_colour_and_alpha() {
+        let recorded = Area {
+            x: 10.0,
+            y: 20.0,
+            width: 30.0,
+            height: 10.0,
+            colour: [0, 0, 0],
+            alpha: 255,
+            order: 0,
+        };
+        let moved = Area {
+            x: 90.0,
+            y: 70.0,
+            colour: [255, 0, 0],
+            alpha: 64,
+            ..recorded
+        };
+        let (divergences, matched) =
+            compare_areas(1, std::slice::from_ref(&recorded), &[moved], &tolerances());
+        let subs: BTreeSet<&str> = divergences
+            .iter()
+            .map(|divergence| divergence.sub.as_str())
+            .collect();
+        assert!(subs.contains("moved"), "{subs:?}");
+        assert!(subs.contains("colour"), "{subs:?}");
+        assert!(subs.contains("alpha"), "{subs:?}");
+        assert_eq!(matched.len(), 1);
+
+        let resized = Area {
+            x: 10.0,
+            y: 20.0,
+            width: 60.0,
+            colour: [0, 255, 0],
+            alpha: 128,
+            ..recorded
+        };
+        let (divergences, _) = compare_areas(
+            1,
+            std::slice::from_ref(&recorded),
+            &[resized],
+            &tolerances(),
+        );
+        let subs: BTreeSet<&str> = divergences
+            .iter()
+            .map(|divergence| divergence.sub.as_str())
+            .collect();
+        assert!(subs.contains("resized"), "{subs:?}");
+        assert!(subs.contains("colour"), "{subs:?}");
+        assert!(subs.contains("alpha"), "{subs:?}");
+    }
+
+    #[test]
+    fn each_overlapping_inversion_is_its_own_order_divergence() {
+        let box_ = |x: f64| PaintBox {
+            x,
+            y: 0.0,
+            width: 10.0,
+            height: 10.0,
+        };
+        let matched = [
+            Matched {
+                what: "one".to_string(),
+                record_box: box_(0.0),
+                engine_box: box_(0.0),
+                record_order: 0,
+                engine_order: 2,
+            },
+            Matched {
+                what: "two".to_string(),
+                record_box: box_(0.0),
+                engine_box: box_(0.0),
+                record_order: 1,
+                engine_order: 1,
+            },
+            Matched {
+                what: "three".to_string(),
+                record_box: box_(0.0),
+                engine_box: box_(0.0),
+                record_order: 2,
+                engine_order: 0,
+            },
+        ];
+        let divergences = compare_order(1, &matched);
+        assert_eq!(divergences.len(), 3, "{divergences:?}");
     }
 }

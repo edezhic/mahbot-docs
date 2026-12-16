@@ -47,9 +47,14 @@ fn document(size: (f64, f64), lines: &[&str], source: &str) -> DocumentRecord {
                         x_pt: 72.0,
                         y_pt: 100.0 + index as f64 * 12.0,
                         size_pt: 10.0,
+                        colour: [0, 0, 0],
+                        width_pt: 0.0,
+                        order: 0,
                     })
                     .collect(),
                 pictures: Vec::<PictureRecord>::new(),
+                fills: Vec::new(),
+                paths: Vec::new(),
             }],
         },
         cells: None,
@@ -441,6 +446,9 @@ fn a_shown_string_is_recorded_where_its_text_matrix_puts_it() {
             x_pt: 10.0,
             y_pt: 832.0,
             size_pt: 12.0,
+            colour: [0, 0, 0],
+            width_pt: 12.0,
+            order: 0,
         }]
     );
     assert!(pages[0].pictures.is_empty());
@@ -459,6 +467,7 @@ fn a_drawn_image_is_recorded_at_the_box_the_transform_gives_it() {
             y_pt: 92.0,
             width_pt: 100.0,
             height_pt: 50.0,
+            order: 0,
         }]
     );
 }
@@ -501,7 +510,7 @@ fn write_record(root: &std::path::Path, pdf: &[u8]) -> DocumentRecord {
             digest: "sha256-face".to_string(),
         })
         .collect();
-    let entry = root.join("documents").join(&document.id);
+    let entry = root.join(document.directory());
     std::fs::create_dir_all(&entry).expect("an entry directory");
     std::fs::write(
         root.join("identity.json"),
@@ -760,6 +769,9 @@ fn a_record_entry_that_does_not_describe_its_kept_document_refuses() {
         x_pt: 72.0,
         y_pt: 100.0,
         size_pt: 10.0,
+        colour: [0, 0, 0],
+        width_pt: 0.0,
+        order: 0,
     }];
     std::fs::write(
         area.path().join("documents/docx/sample/document.json"),
@@ -782,11 +794,7 @@ fn a_record_entry_that_does_not_describe_its_kept_document_refuses() {
 fn a_re_record_that_changes_no_description_keeps_the_kept_document() {
     let area = area("keep");
     let first = write_record(area.path(), &pdf("first"));
-    let kept = area
-        .path()
-        .join("documents")
-        .join(&first.id)
-        .join("produced.pdf");
+    let kept = area.path().join(first.directory()).join("produced.pdf");
     let before = std::fs::read(&kept).expect("a kept document");
     let (identity, fonts) = Record::identity(area.path()).expect("a synthetic record's identity");
 
@@ -829,6 +837,9 @@ fn a_re_record_that_changes_no_description_keeps_the_kept_document() {
         x_pt: 72.0,
         y_pt: 100.0,
         size_pt: 10.0,
+        colour: [0, 0, 0],
+        width_pt: 0.0,
+        order: 0,
     }];
     let replacement = pdf("second");
     Record::write(
@@ -849,7 +860,7 @@ fn a_re_record_that_changes_no_description_keeps_the_kept_document() {
 fn a_kept_document_its_entry_no_longer_describes_is_not_kept() {
     let area = area("keep-description");
     let first = write_record(area.path(), &pdf("first"));
-    let directory = area.path().join("documents").join(&first.id);
+    let directory = area.path().join(first.directory());
     let kept = directory.join("produced.pdf");
     let before = std::fs::read(&kept).expect("a kept document");
     let (identity, fonts) = Record::identity(area.path()).expect("a synthetic record's identity");
@@ -863,6 +874,9 @@ fn a_kept_document_its_entry_no_longer_describes_is_not_kept() {
         x_pt: 72.0,
         y_pt: 100.0,
         size_pt: 10.0,
+        colour: [0, 0, 0],
+        width_pt: 0.0,
+        order: 0,
     }];
     std::fs::write(
         directory.join("document.json"),

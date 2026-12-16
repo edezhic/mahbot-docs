@@ -35,10 +35,19 @@
             "text": "2 6 3",
             "x_pt": 236.041,
             "y_pt": 80.532,
-            "size_pt": 10.006
+            "size_pt": 10.006,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 99.957,
+            "order": 0
           }
         ],
-        "pictures": []
+        "pictures": [],
+        "fills": [],
+        "paths": []
       }
     ]
   },

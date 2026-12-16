@@ -34,7 +34,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 /// The shape version of the record, so a change to it is deliberate rather than silent.
-pub const SCHEMA: u32 = 10;
+pub const SCHEMA: u32 = 11;
 
 /// Everything the record states once for the whole corpus.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -341,6 +341,10 @@ pub struct PageRecord {
     pub lines: Vec<LineRecord>,
     /// Every picture drawn on it, sorted from the top of the page down and from the left across.
     pub pictures: Vec<PictureRecord>,
+    /// Every filled area painted on it, in paint order.
+    pub fills: Vec<FillRecord>,
+    /// Every stroked path painted on it, in paint order.
+    pub paths: Vec<PathRecord>,
 }
 
 /// One line of text a page shows.
@@ -355,6 +359,12 @@ pub struct LineRecord {
     pub y_pt: f64,
     /// The line's size, in points.
     pub size_pt: f64,
+    /// The fill colour of the line's widest run, as eight-bit RGB.
+    pub colour: [u8; 3],
+    /// Its width, from the first run's start to the last run's end, in points.
+    pub width_pt: f64,
+    /// Its paint order among the page's painted operations.
+    pub order: u32,
 }
 
 /// One picture a page draws.
@@ -368,6 +378,76 @@ pub struct PictureRecord {
     pub width_pt: f64,
     /// Its height, in points.
     pub height_pt: f64,
+    /// Its paint order among the page's painted operations.
+    pub order: u32,
+}
+
+/// One filled area a page paints.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FillRecord {
+    /// The distance from the page's left edge to its left side, in points.
+    pub x_pt: f64,
+    /// The distance from the page's top edge to its top side, in points.
+    pub y_pt: f64,
+    /// Its width, in points.
+    pub width_pt: f64,
+    /// Its height, in points.
+    pub height_pt: f64,
+    /// Its fill colour, as eight-bit RGB.
+    pub colour: [u8; 3],
+    /// Its alpha, as eight bits.
+    pub alpha: u8,
+    /// Its paint order among the page's painted operations.
+    pub order: u32,
+}
+
+/// One stroked path a page paints.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PathRecord {
+    /// Its geometry, in absolute page coordinates with the origin at the top left.
+    pub segments: Vec<PathSegmentRecord>,
+    /// Its stroke width, in points.
+    pub width_pt: f64,
+    /// Its stroke colour, as eight-bit RGB.
+    pub colour: [u8; 3],
+    /// Its alpha, as eight bits.
+    pub alpha: u8,
+    /// Its paint order among the page's painted operations.
+    pub order: u32,
+}
+
+/// One segment of a stroked path, in absolute page coordinates with the origin at the top left.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum PathSegmentRecord {
+    /// Move the current point.
+    Move {
+        /// Its x coordinate, in points.
+        x_pt: f64,
+        /// Its y coordinate, in points.
+        y_pt: f64,
+    },
+    /// Draw a straight line to the point.
+    Line {
+        /// Its x coordinate, in points.
+        x_pt: f64,
+        /// Its y coordinate, in points.
+        y_pt: f64,
+    },
+    /// Draw a cubic curve to the end point through the two control points.
+    Curve {
+        /// The first control point's x coordinate, in points.
+        x1_pt: f64,
+        /// The first control point's y coordinate, in points.
+        y1_pt: f64,
+        /// The second control point's x coordinate, in points.
+        x2_pt: f64,
+        /// The second control point's y coordinate, in points.
+        y2_pt: f64,
+        /// The end point's x coordinate, in points.
+        x_pt: f64,
+        /// The end point's y coordinate, in points.
+        y_pt: f64,
+    },
 }
 
 /// The faces a document names, and the faces its pages drew a glyph in.
@@ -454,6 +534,12 @@ impl DocumentRecord {
     #[must_use]
     pub fn directory(&self) -> PathBuf {
         PathBuf::from("documents").join(&self.id)
+    }
+
+    /// The path of the produced PDF kept beside the document's entry, under `root`.
+    #[must_use]
+    pub fn produced_path(&self, root: &Path) -> PathBuf {
+        root.join(self.directory()).join("produced.pdf")
     }
 
     /// Every difference between this record and a run of the same corpus document, as sentences.
@@ -569,6 +655,12 @@ fn page_differences(
     }
     if recorded.pictures != observed.pictures {
         out.push(format!("page {}'s pictures have changed", observed.page));
+    }
+    if recorded.fills != observed.fills {
+        out.push(format!("page {}'s fills have changed", observed.page));
+    }
+    if recorded.paths != observed.paths {
+        out.push(format!("page {}'s paths have changed", observed.page));
     }
     out
 }

@@ -112,6 +112,10 @@ use crate::reading::Picture;
 use crate::vocabulary::{Family, vocabulary};
 use crate::writing::package::PackageError;
 
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use page::Colour;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use page::PathSegment;
 pub(crate) use page::{Image, Item, Page, Rule, Text};
 
 /// The faces a page may draw with.
@@ -286,23 +290,56 @@ fn render_inner(
     faces: &Faces,
     formula: &crate::FormulaInput,
 ) -> Rendered {
+    match laid_office_document(path, file_name, faces, formula) {
+        Ok((family, laid, drawn_with)) => finish::finish(family, laid, |pages, pictures_for| {
+            draw_laid(pages, pictures_for, &drawn_with)
+        }),
+        Err(rendered) => rendered,
+    }
+}
+
+/// Lay out an Office document or render any other kind, handing back the pages and the set they
+/// were drawn with when it is an Office package.
+fn laid_office_document(
+    path: &Path,
+    file_name: &str,
+    faces: &Faces,
+    formula: &crate::FormulaInput,
+) -> Result<(Family, Laid, Faces), Rendered> {
     let Ok(kind) = crate::reading::detect(path, file_name) else {
-        return refused_mark("render_unreadable");
+        return Err(refused_mark("render_unreadable"));
     };
-    match kind {
-        crate::reading::Kind::Pdf => pdf::render(path, faces),
-        crate::reading::Kind::Docx => office(path, Family::Docx, docx::render, faces, formula),
-        crate::reading::Kind::Xlsx => office(path, Family::Xlsx, xlsx::render, faces, formula),
-        crate::reading::Kind::Pptx => office(path, Family::Pptx, pptx::render, faces, formula),
+    let (family, arm) = match kind {
+        crate::reading::Kind::Docx => (Family::Docx, docx::render as Arm),
+        crate::reading::Kind::Xlsx => (Family::Xlsx, xlsx::render as Arm),
+        crate::reading::Kind::Pptx => (Family::Pptx, pptx::render as Arm),
+        crate::reading::Kind::Pdf => return Err(pdf::render(path, faces)),
         crate::reading::Kind::LegacyDoc
         | crate::reading::Kind::LegacyXls
-        | crate::reading::Kind::LegacyPpt => refused_mark("render_legacy"),
-        crate::reading::Kind::Encrypted => refused_mark("render_password_protected"),
+        | crate::reading::Kind::LegacyPpt => return Err(refused_mark("render_legacy")),
+        crate::reading::Kind::Encrypted => return Err(refused_mark("render_password_protected")),
         crate::reading::Kind::PlainText | crate::reading::Kind::Unsupported => {
-            refused_mark("render_unsupported")
+            return Err(refused_mark("render_unsupported"));
         }
-        crate::reading::Kind::Unreadable => refused_mark("render_unreadable"),
-    }
+        crate::reading::Kind::Unreadable => return Err(refused_mark("render_unreadable")),
+    };
+    let (laid, drawn_with) = office_laid(path, arm, faces, formula)?;
+    Ok((family, laid, drawn_with))
+}
+
+/// Draw the pages the picture budget affords with the face set the arm drew them with.
+fn draw_laid(
+    pages: &mut [Page],
+    pictures_for: usize,
+    drawn_with: &Faces,
+) -> Result<finish::Drawn, Failure> {
+    draw::draw_pages(
+        pages,
+        pictures_for,
+        vocabulary().reading.raster_long_side_px,
+        vocabulary().reading.raster_max_scale,
+        drawn_with,
+    )
 }
 
 /// Refuse with one vocabulary mark as the reason.
@@ -401,16 +438,15 @@ pub(crate) struct Laid {
 /// no formula ignores it.
 type Arm = fn(&[(String, Vec<u8>)], &Faces, &crate::FormulaInput) -> Result<Laid, Failure>;
 
-/// Render an OOXML package with the arm that lays its family out.
-fn office(
+/// Lay out an OOXML package and return the set the pages were drawn with, or the refusal to state.
+fn office_laid(
     path: &Path,
-    family: Family,
     arm: Arm,
     faces: &Faces,
     formula: &crate::FormulaInput,
-) -> Rendered {
+) -> Result<(Laid, Faces), Rendered> {
     let Ok(bytes) = crate::reading::read_whole(path) else {
-        return refused_mark("render_unreadable");
+        return Err(refused_mark("render_unreadable"));
     };
     let limits = &vocabulary().limits;
     let bound = vocabulary().render.package_bytes_max;
@@ -424,23 +460,25 @@ fn office(
         // bound that was reached and the part that reached it, so a caller can tell a file to fix
         // from a document too big.
         Err(PackageError::Unreadable) => {
-            return refused_mark("render_unreadable");
+            return Err(refused_mark("render_unreadable"));
         }
         Err(PackageError::Part { name, max }) => {
-            return Rendered::Refused(Failure::usage(vocabulary().marks.format(
-                "render_part_too_large",
-                &[
-                    ("name", &crate::support::sentence_value(name)),
-                    ("max", &max.to_string()),
-                ],
+            return Err(Rendered::Refused(Failure::usage(
+                vocabulary().marks.format(
+                    "render_part_too_large",
+                    &[
+                        ("name", &crate::support::sentence_value(name)),
+                        ("max", &max.to_string()),
+                    ],
+                ),
             )));
         }
         Err(PackageError::Whole { max }) => {
-            return Rendered::Refused(Failure::usage(
+            return Err(Rendered::Refused(Failure::usage(
                 vocabulary()
                     .marks
                     .format("render_package_too_large", &[("max", &max.to_string())]),
-            ));
+            )));
         }
     };
     match arm(&parts, faces, formula) {
@@ -480,21 +518,47 @@ fn office(
                     &[("max", &vocabulary().render.faces_scanned_max.to_string())],
                 ));
             }
-            finish::finish(family, laid, |pages, pictures_for| {
-                draw::draw_pages(
-                    pages,
-                    pictures_for,
-                    vocabulary().reading.raster_long_side_px,
-                    vocabulary().reading.raster_max_scale,
-                    &drawn_with,
-                )
-            })
+            Ok((laid, drawn_with))
         }
-        Err(failure) => Rendered::Refused(failure),
+        Err(failure) => Err(Rendered::Refused(failure)),
     }
 }
 
-/// The lines a page's text items make, grouped into visual lines and sorted for reading.
+/// Render an Office document and return its laid-out pages beside the answer, for the test-support
+/// surface that lets the comparison read what the neutral page holds beyond its lines and pictures.
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn office_marks(
+    path: &Path,
+    file_name: &str,
+    faces: &Faces,
+    formula: &crate::FormulaInput,
+) -> (Rendered, Vec<Page>, Vec<bool>) {
+    match laid_office_document(path, file_name, faces, formula) {
+        Ok((family, laid, drawn_with)) => {
+            finish::finish_with_pages(family, laid, |pages, pictures_for| {
+                draw_laid(pages, pictures_for, &drawn_with)
+            })
+        }
+        Err(rendered) => (rendered, Vec::new(), Vec::new()),
+    }
+}
+
+/// One non-empty text item, with the width its line is measured by.
+struct Run<'a> {
+    width: f64,
+    text: &'a Text,
+    order: u32,
+}
+
+/// The text of a non-empty text item.
+fn text_of(item: &Item) -> Option<&Text> {
+    match item {
+        Item::Text(text) if !text.text.is_empty() => Some(text),
+        _ => None,
+    }
+}
+
+/// Group a page's text items into visual lines and hand each band and its placed line to `finish`.
 ///
 /// A line is a band of runs whose baselines are within [`line_band_pt`] of each other, the same band
 /// the record's extractor groups by, so the two sides agree on what a line is. A footnote marker
@@ -514,29 +578,35 @@ fn office(
 ///
 /// [`line_band_pt`]: crate::vocabulary::RenderBounds::line_band_pt
 /// [`line_gap_pt`]: crate::vocabulary::RenderBounds::line_gap_pt
-pub(crate) fn lines_of(items: &[Item]) -> Vec<PlacedLine> {
-    let mut runs: Vec<(f64, &Text)> = items
+fn banded<T>(
+    items: &[Item],
+    mut finish: impl FnMut(&[Run<'_>], &Run<'_>, PlacedLine) -> T,
+) -> Vec<T> {
+    let mut runs: Vec<Run<'_>> = items
         .iter()
-        .filter_map(|item| match item {
-            Item::Text(text) if !text.text.is_empty() => {
-                Some((text.width_pt.unwrap_or_default(), text))
-            }
-            _ => None,
+        .enumerate()
+        .filter_map(|(index, item)| {
+            text_of(item).map(|text| Run {
+                width: text.width_pt.unwrap_or_default(),
+                text,
+                order: u32::try_from(index).unwrap_or(u32::MAX),
+            })
         })
         .collect();
     runs.sort_by(|one, other| {
-        one.1
+        one.text
             .baseline_pt
-            .total_cmp(&other.1.baseline_pt)
-            .then(one.1.x_pt.total_cmp(&other.1.x_pt))
+            .total_cmp(&other.text.baseline_pt)
+            .then(one.text.x_pt.total_cmp(&other.text.x_pt))
+            .then(one.order.cmp(&other.order))
     });
     let band = vocabulary().render.line_band_pt;
-    let mut bands: Vec<Vec<(f64, &Text)>> = Vec::new();
+    let mut bands: Vec<Vec<Run<'_>>> = Vec::new();
     for run in runs {
         let joins = bands
             .last()
             .and_then(|band| band.first())
-            .is_some_and(|first| (first.1.baseline_pt - run.1.baseline_pt).abs() <= band);
+            .is_some_and(|first| (first.text.baseline_pt - run.text.baseline_pt).abs() <= band);
         if joins {
             bands.last_mut().expect("a band was just found").push(run);
         } else {
@@ -545,72 +615,113 @@ pub(crate) fn lines_of(items: &[Item]) -> Vec<PlacedLine> {
     }
     let mut lines = Vec::with_capacity(bands.len());
     for mut band in bands {
-        band.sort_by(|one, other| one.1.x_pt.total_cmp(&other.1.x_pt));
+        band.sort_by(|one, other| one.text.x_pt.total_cmp(&other.text.x_pt));
         let anchor = band
             .iter()
-            .max_by(|one, other| one.0.total_cmp(&other.0))
+            .max_by(|one, other| one.width.total_cmp(&other.width))
             .expect("a band holds at least one run");
         let mut line = PlacedLine {
             text: String::new(),
-            x_pt: band[0].1.x_pt,
-            y_pt: anchor.1.baseline_pt,
+            x_pt: band[0].text.x_pt,
+            y_pt: anchor.text.baseline_pt,
             size_pt: 0.0,
         };
-        let right_to_left = band[0].1.direction == crate::font::order::Direction::Rtl;
+        let right_to_left = band[0].text.direction == crate::font::order::Direction::Rtl;
         let gap = vocabulary().render.line_gap_pt;
         // The first run in reading order: the leftmost of a left-to-right line and the rightmost of a
         // right-to-left one.
         let mut end = if right_to_left {
-            let (width, last) = band[band.len() - 1];
-            last.x_pt + width
+            let last = &band[band.len() - 1];
+            last.text.x_pt + last.width
         } else {
-            band[0].1.x_pt
+            band[0].text.x_pt
         };
-        let ordered: Vec<(f64, &Text)> = if right_to_left {
-            band.into_iter().rev().collect()
+        let ordered: Vec<&Run<'_>> = if right_to_left {
+            band.iter().rev().collect()
         } else {
-            band
+            band.iter().collect()
         };
-        for (run_width, run) in ordered {
+        for run in ordered {
             if !line.text.is_empty() {
                 let space = if right_to_left {
-                    end - (run.x_pt + run_width)
+                    end - (run.text.x_pt + run.width)
                 } else {
-                    run.x_pt - end
+                    run.text.x_pt - end
                 };
-                if run.spaced || space > gap {
+                if run.text.spaced || space > gap {
                     line.text.push(' ');
                 }
             }
-            line.text.push_str(&run.text);
-            line.size_pt = line.size_pt.max(run.size_pt);
+            line.text.push_str(&run.text.text);
+            line.size_pt = line.size_pt.max(run.text.size_pt);
             end = if right_to_left {
-                run.x_pt
+                run.text.x_pt
             } else {
-                run.x_pt + run_width
+                run.text.x_pt + run.width
             };
         }
-        lines.push(line);
+        lines.push(finish(&band, anchor, line));
     }
     lines
 }
 
+/// The lines a page's text items make, grouped into visual lines and sorted for reading.
+pub(crate) fn lines_of(items: &[Item]) -> Vec<PlacedLine> {
+    banded(items, |_, _, line| line)
+}
+
+/// One placed line with the questions the comparison asks that [`PlacedLine`] does not state: its
+/// width, the colour of its anchor run and the place it was drawn in the page's paint order.
+#[cfg(any(test, feature = "test-support"))]
+#[derive(Clone, Debug)]
+pub(crate) struct DetailLine {
+    pub(crate) line: PlacedLine,
+    pub(crate) width_pt: f64,
+    pub(crate) colour: Colour,
+    pub(crate) order: u32,
+}
+
+/// The lines a page's text items make, with the detail the test-support surface reads.
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn detail_lines(items: &[Item]) -> Vec<DetailLine> {
+    banded(items, |band, anchor, line| {
+        let min_x = band
+            .iter()
+            .map(|run| run.text.x_pt)
+            .fold(f64::INFINITY, f64::min);
+        let max_x = band
+            .iter()
+            .map(|run| run.text.x_pt + run.width)
+            .fold(f64::NEG_INFINITY, f64::max);
+        DetailLine {
+            line,
+            width_pt: (max_x - min_x).max(0.0),
+            colour: anchor.text.colour,
+            order: band.iter().map(|run| run.order).min().unwrap_or(0),
+        }
+    })
+}
+
+/// The image item a page shows as a picture, once the picture floor is applied.
+pub(crate) fn shown_image(item: &Item) -> Option<&Image> {
+    let min = vocabulary().render.min_picture_pt;
+    match item {
+        Item::Image(image) if image.width_pt >= min && image.height_pt >= min => Some(image),
+        _ => None,
+    }
+}
+
 /// The pictures a page's image items drew.
 pub(crate) fn pictures_of(items: &[Item]) -> Vec<PlacedImage> {
-    let min = vocabulary().render.min_picture_pt;
     items
         .iter()
-        .filter_map(|item| match item {
-            Item::Image(image) if image.width_pt >= min && image.height_pt >= min => {
-                Some(PlacedImage {
-                    x_pt: image.x_pt,
-                    y_pt: image.y_pt,
-                    width_pt: image.width_pt,
-                    height_pt: image.height_pt,
-                    rotation_deg: image.rotation_deg,
-                })
-            }
-            _ => None,
+        .filter_map(shown_image)
+        .map(|image| PlacedImage {
+            x_pt: image.x_pt,
+            y_pt: image.y_pt,
+            width_pt: image.width_pt,
+            height_pt: image.height_pt,
+            rotation_deg: image.rotation_deg,
         })
         .collect()
 }

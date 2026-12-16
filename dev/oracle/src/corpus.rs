@@ -277,6 +277,8 @@ pub fn documents() -> &'static [Document] {
         VEDIC,
         DECK,
         LAYOUT_DECK,
+        FILLS_OUTLINES,
+        CROPPED_PICTURE,
         WORKBOOK,
         FORMULAS,
         FORMULAS_DATES,
@@ -984,6 +986,39 @@ pub const LAYOUT_DECK: Document = Document {
         "hidden slides: the export draws no slide the deck marks hidden, and the deck marks none",
         "slide transitions and animations: a PDF shows a slide's final state only",
     ],
+    engine_computed: &[],
+};
+
+/// A deck with one plain rectangle shape carrying a solid fill and a solid outline: the page that
+/// exercises the record's painted areas and its stroked paths. Built directly because the writer's
+/// `create` states neither a shape's fill nor its outline, and its one slide carries no text so no
+/// face substitution decides the page.
+pub const FILLS_OUTLINES: Document = Document {
+    id: "pptx/fills-outlines",
+    format: Format::Pptx,
+    source: Source::Direct(document_engine::test_support::build::pptx_shape_fills_outlines),
+    formula: NO_INPUT,
+    volatile_cells: &[],
+    steps: &[],
+    layout: Layout::PagesClaimed,
+    blank: &[],
+    not_shown: &[],
+    engine_computed: &[],
+};
+
+/// A deck with one picture cropped on its left side: the placement and the pixels are recorded and
+/// compared, and the crop itself is stated rather than recorded. Built directly because the writer
+/// never crops a picture.
+pub const CROPPED_PICTURE: Document = Document {
+    id: "pptx/cropped-picture",
+    format: Format::Pptx,
+    source: Source::Direct(document_engine::test_support::build::pptx_cropped_picture),
+    formula: NO_INPUT,
+    volatile_cells: &[],
+    steps: &[],
+    layout: Layout::PagesClaimed,
+    blank: &[],
+    not_shown: &[],
     engine_computed: &[],
 };
 

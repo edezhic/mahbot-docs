@@ -3,11 +3,13 @@
 //!
 //! The record ([`record`], [`run`], [`workbook`]) captures what LibreOffice lays out for every
 //! Office document the corpus declares, and the per-cell values it computes for a workbook. The
-//! comparison ([`compare`]) judges the engine's own pages against that record, on content, and a
-//! PDF against PDFium, on pixels. They are a second opinion, never the truth: LibreOffice's line
-//! heights can differ from the engine's, and PDFium and the engine round a page's edges differently.
+//! comparison ([`compare`]) judges the engine's own pages against that record, on structure and
+//! pixels, and a PDF against PDFium, on pixels. They are a second opinion, never the truth:
+//! LibreOffice's line heights can differ from the engine's, and PDFium and the engine round a
+//! page's edges differently.
 //!
-//! This is a report, not a gate: a disagreement is reviewed by a person rather than by an exit code.
+//! This is a gate for what a page shows: a structural divergence no decision or statement covers,
+//! a pixel regression, a stale decision or statement, or a failed control fails it.
 //! `dev/oracle/README.md` states the invocations, and `compare/README.md` the comparison's contract.
 
 pub mod canonical;
@@ -37,19 +39,23 @@ pub const LOCALE: &str = "en-US";
 
 /// The tool that reads a produced PDF's page text and positions, as a record states it. The reading
 /// is this target's own walk of the page's content streams ([`positions`]), not an outside crate, so
-/// the record names the walk and the digest of the two sources that decide every recorded
-/// coordinate: the walk, then the page it walks ([`pages`]), which rounds a page's box, selects its
-/// content streams, dereferences its objects and finds its forms. A change to either moves the
-/// identity and makes the record stale until it is re-recorded.
+/// the record names the walk and the digest of the sources that decide every recorded coordinate:
+/// the walk, then the page it walks ([`pages`]), which rounds a page's box, selects its content
+/// streams, dereferences its objects and finds its forms, and [`ink`], which reads the faces a page
+/// draws in and whether it carries ink. A change to any of them moves the identity and makes the
+/// record stale until it is re-recorded.
 #[must_use]
 pub fn page_text_extractor() -> String {
     use sha2::{Digest as _, Sha256};
     let mut digest = Sha256::new();
-    // The stated order: the walk that reads a coordinate, then the page it reads it from.
+    // The stated order: the walk that reads a coordinate, then the page it reads it from, then ink.
     digest.update(include_str!("positions.rs").as_bytes());
     digest.update(include_str!("pages.rs").as_bytes());
+    digest.update(include_str!("ink.rs").as_bytes());
+    // The form depth decides how deep the walk reads, so a change to it moves the identity too.
+    digest.update(FORM_DEPTH.to_le_bytes());
     let digest = digest.finalize();
-    format!("page-oracle positions 1 ({})", &format!("{digest:x}")[..16])
+    format!("page-oracle positions 2 ({})", &format!("{digest:x}")[..16])
 }
 
 /// How deep a form `XObject` may be nested. A form that reaches itself, directly or through another

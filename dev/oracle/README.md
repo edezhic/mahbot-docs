@@ -5,8 +5,10 @@ produces, and for the few the corpus builds directly because no operation can:
 
 - the **record**: what LibreOffice lays out for every Office document the corpus declares, and the
   per-cell values it computes for a workbook;
-- the **comparison**: the engine's own Office pages against that record, on content, and its PDF
-  pages against PDFium, an independent rasteriser, on pixels.
+- the **comparison**: the engine's own Office pages against that record on structure — page count,
+  page size, every line's text, position, size and colour, every picture's box, every painted area,
+  every stroked path and the draw order — and on pixels, and its PDF pages against PDFium, an
+  independent rasteriser, on pixels.
 
 The gate judges **files**. It cannot say what a page of a document this system produces looks like.
 The record captures that shape from the **outside reference** — LibreOffice, driven headless — and
@@ -14,11 +16,11 @@ the comparison judges the engine's own renderer against it, family by family. Al
 compared on a machine whose faces match the record's: Word, PowerPoint and Excel pages page by page
 against the committed record, and a PDF against PDFium. A workbook the corpus builds is judged on its
 cells rather than its pages: it states no geometry, so each side lays it out on its own defaults and
-the record says so (`compare/README.md`). Only the PDF half needs outside software at
-compare time; the Office half reads the record and the engine's renderer, and runs on a machine whose
-faces match the record's, saying so when they do not. `compare/README.md` states the comparison's
-whole contract: what is compared, what is not, the rasteriser, the tolerances and thresholds, the
-controls, the report and its decisions.
+the record says so (`compare/README.md`). Only the PDF half needs outside software at compare time;
+the Office half reads the record, rasterises the record's own produced PDF with the engine's own
+rasteriser, and runs on a machine whose faces match the record's, saying so when they do not.
+`compare/README.md` states the comparison's whole contract: what is compared, what is not, the
+rasteriser, the tolerances and thresholds, the controls, the report and its decisions.
 
 The engine's writer draws a character its own face cannot in a face this machine installs, so the
 Office half runs on a machine whose faces match the record's, and says so when they do not: a
@@ -28,16 +30,16 @@ picture is only comparable under the set it was drawn with.
 The reference is the **outside programs**: LibreOffice for the record, PDFium for the PDF half of
 the comparison. They are a **second opinion, not the truth**. LibreOffice's line heights can be a
 fraction of a point taller than the engine's, so its page boundaries can differ; PDFium and the
-engine round a page's edges differently; a face's shape and a glyph's outline are not compared, so
-the Office pages are compared on where their content sits rather than on how it looks. What is recorded and
-what is compared is what they show. Both are used for development only: the oracle is a test target,
-its dependencies are dev-dependencies, and nothing here is part of what the crate ships.
+engine round a page's edges differently; a face's shape and a glyph's outline are not compared
+structurally, and the Office pixel metric rasterises the record's produced PDF with the engine's own
+rasteriser so both sides share one latter stage. What is recorded and what is compared is what they
+show. Both are used for development only: the oracle is a test target, its dependencies are
+dev-dependencies, and nothing here is part of what the crate ships.
 
-This is a **report, not a gate**. It disagrees visibly, and a disagreement is reviewed by a person,
-not by an exit code. It is the only external opinion the tree has: the record of what LibreOffice
-lays out for the Office documents the corpus declares, and the comparison of the engine's own pages
-against it — plus, for a PDF, the engine's drawing against PDFium. The baseline is what "unchanged"
-means; the record is the outside opinion.
+It is a **gate for what a page shows**: a structural divergence no recorded decision or statement
+covers fails the run, and a page whose pixel fraction is higher than the recorded one fails it too.
+A decision or a statement is the reviewed allowance, and one that no longer attaches fails the run.
+The baseline is what "unchanged" means; the record is the outside opinion.
 
 The oracle is a development-only target of the crate: `dev/oracle_target.rs` is its test target, its
 committed data sits beside its sources, and its modes are hidden modes of that one test binary.
@@ -57,12 +59,15 @@ cargo test --test oracle -- --ignored --exact verify -- --root <dir>
 cargo test --test oracle -- --ignored --exact compare
                                           # compare the engine's Office pages against the record and
                                           # its PDF pages against PDFium
+cargo test --test oracle -- --ignored --exact compare -- --generate-decisions
+                                          # generate the reviewed allowance from this run's output
 cargo test --test oracle -- --ignored --exact measure
                                           # print the numbers a re-calibration is written from
 cargo test --test oracle -- --ignored --exact canonical_pdf -- \
     <produced.pdf> [<other.pdf>]          # review a changed page digest
 cargo test --test oracle
-                                          # the oracle's own tests: no LibreOffice, no PDFium
+                                          # the oracle's own tests: no LibreOffice, no PDFium; the
+                                          # Office comparison and its controls run here
 ```
 
 `verify` needs LibreOffice and `measure` needs PDFium; where a machine has none, they print one
@@ -87,14 +92,18 @@ launcher survives: a launcher that is found and cannot run is a refusal, not an 
 <file>` names a copy elsewhere. `compare/fetch-pdfium.sh` fetches and verifies the recorded archive
 and library digests. It never runs as part of a build or a test, and a machine without it reports the
 PDF half as not run rather than passing it silently — the Office half still compares when the faces
-match. The comparison is a report, not a gate: a divergence does not fail it, and only a failed
-mechanism does.
+match. The comparison is a gate: an undecided structural divergence, a stale decision or statement,
+a pixel regression, or a failed control fails the run; a page above its class's pixel target is
+printed as a known gap and does not fail. The Office half of the comparison also runs in the
+ordinary test suite (`cargo test --test oracle`), so every change exercises it.
 `compare/README.md` states the exit contract, the fixed set, the tolerances, the coverage and the
 evidence.
 
 `--record` surveys the corpus **twice**, in one temporary area with a directory per survey and a
 profile of its own for each, and refuses to write anything unless the second run reproduces the
-first's pages under the record's canonical equality. A deliberate re-record is then a reviewable diff:
+first's pages under the record's canonical equality. It then records the Office pages' pixel
+fractions in `pixel-fractions.json`, the ratchet the comparison reads, beside the entry that states
+the record itself. A deliberate re-record is then a reviewable diff:
 `record/documents/*/*/document.json` is the canonical description of every page, so a changed line
 break, page size, face or text shows up as text. A document the reference cannot lay out is a
 verdict in either survey — nothing is recorded — and the record written is read back and compared
@@ -179,6 +188,8 @@ empty chain for a direct document, so its provenance is never mistaken for the w
 | `docx/vedic` | the same shape in the Vedic extensions: the witness for the Vedic widths |
 | `pptx/deck` | a widescreen deck with title and body frames, a table, a placed picture, speaker notes and three slides |
 | `pptx/layout-deck` | a slide added to a deck that carries a real template: the deck states five layouts and a master whose own title and body styles state another size, and the slide is built on a named layout, so the page shows the layout's frame and the layout's size rather than the engine's |
+| `pptx/fills-outlines` | a direct deck with one plain rectangle shape: a solid fill and a solid outline, so the record holds a painted area and stroked edges the writer's `create` cannot produce |
+| `pptx/cropped-picture` | a direct deck with one picture cropped on its left side: the box and the page's pixels are recorded and compared, and the crop itself is stated rather than recorded |
 | `xlsx/workbook` | three sheets, values of several kinds, a merged range, and number formats set by a second operation — the chain a created workbook needs, because a created workbook states one plain cell style |
 | `xlsx/formulas` | the formula reading's whole surface in one direct workbook: arithmetic, a shared formula, a spill, a cross-sheet reference, a converging circular reference, a lookup, two defined names, a stale cached value and the errors a formula can compute |
 | `xlsx/formulas-dates` | the 1904 date system: a date's serial, the year, month and day read back from it, and the system's own first day |

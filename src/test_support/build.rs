@@ -5418,6 +5418,50 @@ fn pptx_deck(
     package(&entries)
 }
 
+/// A deck whose one slide holds a plain rectangle with a solid fill and a solid outline: the
+/// shape the record's painted areas and strokes are exercised with.
+#[must_use]
+pub fn pptx_shape_fills_outlines() -> Vec<u8> {
+    let shape = concat!(
+        r#"<p:sp><p:nvSpPr><p:cNvPr id="3" name="Rectangle 3"/>"#,
+        r#"<p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>"#,
+        r#"<a:xfrm><a:off x="1270000" y="1905000"/><a:ext cx="3810000" cy="2857500"/></a:xfrm>"#,
+        r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>"#,
+        r#"<a:solidFill><a:srgbClr val="2E74B5"/></a:solidFill>"#,
+        r#"<a:ln w="19050"><a:solidFill><a:srgbClr val="C00000"/></a:solidFill></a:ln>"#,
+        r#"</p:spPr></p:sp>"#,
+    );
+    let slide = pptx_slide(shape);
+    pptx_deck(&[PptxSlide::new(slide)], "", "", &[])
+}
+
+/// A deck whose one slide holds a picture cropped on its left side: its box is the same as any
+/// picture's, and what it shows is what the reference crops to.
+#[must_use]
+pub fn pptx_cropped_picture() -> Vec<u8> {
+    let picture = concat!(
+        r#"<p:pic><p:nvPicPr><p:cNvPr id="3" name="Picture"/>"#,
+        r#"<p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr>"#,
+        r#"<p:blipFill><a:blip r:embed="rId4"/>"#,
+        r#"<a:srcRect l="25000" t="0" r="0" b="0"/>"#,
+        r#"<a:stretch><a:fillRect/></a:stretch></p:blipFill>"#,
+        r#"<p:spPr><a:xfrm><a:off x="822960" y="1143000"/>"#,
+        r#"<a:ext cx="7315200" cy="4572000"/></a:xfrm>"#,
+        r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>"#,
+    );
+    let slide = PptxSlide::new(pptx_slide(picture)).with_rels(pptx_rel(
+        "rId4",
+        "image",
+        "../media/image1.png",
+    ));
+    pptx_deck(
+        &[slide],
+        "",
+        r#"<Override PartName="/ppt/media/image1.png" ContentType="image/png"/>"#,
+        &[("ppt/media/image1.png", &png())],
+    )
+}
+
 /// The `a:tbl` a slide draws: two rows of two cells, each cell's text a paragraph.
 fn pptx_table(id: u32, name: &str, rows: [[&str; 2]; 2]) -> String {
     let mut cells = String::new();

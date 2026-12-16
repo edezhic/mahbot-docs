@@ -1,0 +1,485 @@
+{
+  "schema": 1,
+  "pages": [
+    {
+      "document": "docx/arabic",
+      "page": 2,
+      "class": "text",
+      "changed_pixels": 239359,
+      "total_pixels": 1809600,
+      "fraction": "0.132272"
+    },
+    {
+      "document": "docx/armenian",
+      "page": 1,
+      "class": "text",
+      "changed_pixels": 478316,
+      "total_pixels": 1809600,
+      "fraction": "0.264321"
+    },
+    {
+      "document": "docx/armenian",
+      "page": 2,
+      "class": "text",
+      "changed_pixels": 44479,
+      "total_pixels": 1809600,
+      "fraction": "0.024579"
+    },
+    {
+      "document": "docx/blank-page",
+      "page": 1,
+      "class": "text",
+      "changed_pixels": 250,
+      "total_pixels": 1809600,
+      "fraction": "0.000138"
+    },
+    {
+      "document": "docx/blank-page",
+      "page": 2,
+      "class": "text",
+      "changed_pixels": 0,
+      "total_pixels": 1809600,
+      "fraction": "0.000000"
+    },
+    {
+      "document": "docx/blank-page",
+      "page": 3,
+      "class": "text",
+      "changed_pixels": 234,
+      "total_pixels": 1809600,
+      "fraction": "0.000129"
+    },
+    {
+      "document": "docx/canadian-aboriginal",
+      "page": 1,
+      "class": "text",
+      "changed_pixels": 472928,
+      "total_pixels": 1809600,
+      "fraction": "0.261344"
+    },
+    {
+      "document": "docx/canadian-aboriginal",
+      "page": 2,
+      "class": "text",
+      "changed_pixels": 48368,
+      "total_pixels": 1809600,
+      "fraction": "0.026729"
+    },
+    {
+      "document": "docx/cjk",
+      "page": 1,
+      "class": "text",
+      "changed_pixels": 352700,
+      "total_pixels": 1809600,
+      "fraction": "0.194905"
+    },
+    {
+      "document": "docx/cjk",
+      "page": 2,
+      "class": "text",
+      "changed_pixels": 302265,
+      "total_pixels": 1809600,
+      "fraction": "0.167034"
+    },
+    {
+      "document": "docx/common-indic",
+      "page": 1,
+      "class": "text",
+      "changed_pixels": 456030,
+      "total_pixels": 1809600,
+      "fraction": "0.252006"
+    },
+    {
+      "document": "docx/common-indic",
+      "page": 2,
+      "class": "text",
+      "changed_pixels": 26846,
+      "total_pixels": 1809600,
+      "fraction": "0.014835"
+    },
+    {
+      "document": "docx/cyrillic",
+      "page": 1,
+      "class": "text",
+      "changed_pixels": 425730,
+      "total_pixels": 1809600,
+      "fraction": "0.235262"
+    },
+    {
+      "document": "docx/cyrillic",
+      "page": 2,
+      "class": "text",
+      "changed_pixels": 42996,
+      "total_pixels": 1809600,
+      "fraction": "0.023760"
+    },
+    {
+      "document": "docx/devanagari",
+      "page": 1,
+      "class": "text",
+      "changed_pixels": 395973,
+      "total_pixels": 1809600,
+      "fraction": "0.218818"
+    },
+    {
+      "document": "docx/devanagari",
+      "page": 2,
+      "class": "text",
+      "changed_pixels": 61323,
+      "total_pixels": 1809600,
+      "fraction": "0.033888"
+    },
+    {
+      "document": "docx/ethiopic",
+      "page": 1,
+      "class": "text",
+      "changed_pixels": 391709,
+      "total_pixels": 1809600,
+      "fraction": "0.216462"
+    },
+    {
+      "document": "docx/ethiopic",
+      "page": 2,
+      "class": "text",
+      "changed_pixels": 129650,
+      "total_pixels": 1809600,
+      "fraction": "0.071646"
+    },
+    {
+      "document": "docx/filled-report",
+      "page": 1,
+      "class": "text",
+      "changed_pixels": 3140,
+      "total_pixels": 1809600,
+      "fraction": "0.001735"
+    },
+    {
+      "document": "docx/georgian",
+      "page": 1,
+      "class": "text",
+      "changed_pixels": 477900,
+      "total_pixels": 1809600,
+      "fraction": "0.264092"
+    },
+    {
+      "document": "docx/georgian",
+      "page": 2,
+      "class": "text",
+      "changed_pixels": 48928,
+      "total_pixels": 1809600,
+      "fraction": "0.027038"
+    },
+    {
+      "document": "docx/greek",
+      "page": 1,
+      "class": "text",
+      "changed_pixels": 349207,
+      "total_pixels": 1809600,
+      "fraction": "0.192975"
+    },
+    {
+      "document": "docx/greek",
+      "page": 2,
+      "class": "text",
+      "changed_pixels": 39112,
+      "total_pixels": 1809600,
+      "fraction": "0.021614"
+    },
+    {
+      "document": "docx/header-only-page",
+      "page": 1,
+      "class": "text",
+      "changed_pixels": 1614,
+      "total_pixels": 1809600,
+      "fraction": "0.000892"
+    },
+    {
+      "document": "docx/header-only-page",
+      "page": 2,
+      "class": "text",
+      "changed_pixels": 511,
+      "total_pixels": 1809600,
+      "fraction": "0.000282"
+    },
+    {
+      "document": "docx/header-only-page",
+      "page": 3,
+      "class": "text",
+      "changed_pixels": 667,
+      "total_pixels": 1809600,
+      "fraction": "0.000369"
+    },
+    {
+      "document": "docx/hebrew",
+      "page": 2,
+      "class": "text",
+      "changed_pixels": 48884,
+      "total_pixels": 1809600,
+      "fraction": "0.027014"
+    },
+    {
+      "document": "docx/kayah-li",
+      "page": 1,
+      "class": "text",
+      "changed_pixels": 311377,
+      "total_pixels": 1809600,
+      "fraction": "0.172070"
+    },
+    {
+      "document": "docx/kayah-li",
+      "page": 2,
+      "class": "text",
+      "changed_pixels": 16029,
+      "total_pixels": 1809600,
+      "fraction": "0.008858"
+    },
+    {
+      "document": "docx/lao",
+      "page": 1,
+      "class": "text",
+      "changed_pixels": 399523,
+      "total_pixels": 1809600,
+      "fraction": "0.220780"
+    },
+    {
+      "document": "docx/lao",
+      "page": 2,
+      "class": "text",
+      "changed_pixels": 44782,
+      "total_pixels": 1809600,
+      "fraction": "0.024747"
+    },
+    {
+      "document": "docx/latin",
+      "page": 2,
+      "class": "text",
+      "changed_pixels": 67620,
+      "total_pixels": 1809600,
+      "fraction": "0.037367"
+    },
+    {
+      "document": "docx/lisu",
+      "page": 1,
+      "class": "text",
+      "changed_pixels": 397809,
+      "total_pixels": 1809600,
+      "fraction": "0.219833"
+    },
+    {
+      "document": "docx/lisu",
+      "page": 2,
+      "class": "text",
+      "changed_pixels": 37635,
+      "total_pixels": 1809600,
+      "fraction": "0.020797"
+    },
+    {
+      "document": "docx/named-calibri",
+      "page": 1,
+      "class": "text",
+      "changed_pixels": 20000,
+      "total_pixels": 1809600,
+      "fraction": "0.011052"
+    },
+    {
+      "document": "docx/named-cambria",
+      "page": 1,
+      "class": "text",
+      "changed_pixels": 13559,
+      "total_pixels": 1809600,
+      "fraction": "0.007493"
+    },
+    {
+      "document": "docx/named-courier",
+      "page": 1,
+      "class": "text",
+      "changed_pixels": 25365,
+      "total_pixels": 1809600,
+      "fraction": "0.014017"
+    },
+    {
+      "document": "docx/nko",
+      "page": 1,
+      "class": "text",
+      "changed_pixels": 445459,
+      "total_pixels": 1809600,
+      "fraction": "0.246164"
+    },
+    {
+      "document": "docx/nko",
+      "page": 2,
+      "class": "text",
+      "changed_pixels": 38377,
+      "total_pixels": 1809600,
+      "fraction": "0.021207"
+    },
+    {
+      "document": "docx/ogham",
+      "page": 1,
+      "class": "text",
+      "changed_pixels": 399573,
+      "total_pixels": 1809600,
+      "fraction": "0.220807"
+    },
+    {
+      "document": "docx/ogham",
+      "page": 2,
+      "class": "text",
+      "changed_pixels": 24710,
+      "total_pixels": 1809600,
+      "fraction": "0.013655"
+    },
+    {
+      "document": "docx/old-italic",
+      "page": 1,
+      "class": "text",
+      "changed_pixels": 461729,
+      "total_pixels": 1809600,
+      "fraction": "0.255155"
+    },
+    {
+      "document": "docx/old-italic",
+      "page": 2,
+      "class": "text",
+      "changed_pixels": 28789,
+      "total_pixels": 1809600,
+      "fraction": "0.015909"
+    },
+    {
+      "document": "docx/picture",
+      "page": 1,
+      "class": "text",
+      "changed_pixels": 1190,
+      "total_pixels": 1809600,
+      "fraction": "0.000658"
+    },
+    {
+      "document": "docx/report",
+      "page": 1,
+      "class": "shapes",
+      "changed_pixels": 39677,
+      "total_pixels": 1809600,
+      "fraction": "0.021926"
+    },
+    {
+      "document": "docx/report",
+      "page": 2,
+      "class": "shapes",
+      "changed_pixels": 10554,
+      "total_pixels": 1809600,
+      "fraction": "0.005832"
+    },
+    {
+      "document": "docx/symbols",
+      "page": 2,
+      "class": "shapes",
+      "changed_pixels": 122638,
+      "total_pixels": 1809600,
+      "fraction": "0.067771"
+    },
+    {
+      "document": "docx/thai",
+      "page": 1,
+      "class": "text",
+      "changed_pixels": 427939,
+      "total_pixels": 1809600,
+      "fraction": "0.236483"
+    },
+    {
+      "document": "docx/thai",
+      "page": 2,
+      "class": "text",
+      "changed_pixels": 53208,
+      "total_pixels": 1809600,
+      "fraction": "0.029403"
+    },
+    {
+      "document": "docx/tifinagh",
+      "page": 1,
+      "class": "text",
+      "changed_pixels": 473428,
+      "total_pixels": 1809600,
+      "fraction": "0.261620"
+    },
+    {
+      "document": "docx/tifinagh",
+      "page": 2,
+      "class": "text",
+      "changed_pixels": 43827,
+      "total_pixels": 1809600,
+      "fraction": "0.024219"
+    },
+    {
+      "document": "docx/vedic",
+      "page": 1,
+      "class": "text",
+      "changed_pixels": 470575,
+      "total_pixels": 1809600,
+      "fraction": "0.260044"
+    },
+    {
+      "document": "docx/vedic",
+      "page": 2,
+      "class": "text",
+      "changed_pixels": 27217,
+      "total_pixels": 1809600,
+      "fraction": "0.015040"
+    },
+    {
+      "document": "pptx/cropped-picture",
+      "page": 1,
+      "class": "picture",
+      "changed_pixels": 453600,
+      "total_pixels": 1440000,
+      "fraction": "0.315000"
+    },
+    {
+      "document": "pptx/deck",
+      "page": 1,
+      "class": "text",
+      "changed_pixels": 10752,
+      "total_pixels": 1440000,
+      "fraction": "0.007467"
+    },
+    {
+      "document": "pptx/deck",
+      "page": 2,
+      "class": "text",
+      "changed_pixels": 9992,
+      "total_pixels": 1440000,
+      "fraction": "0.006939"
+    },
+    {
+      "document": "pptx/deck",
+      "page": 3,
+      "class": "text",
+      "changed_pixels": 10199,
+      "total_pixels": 1440000,
+      "fraction": "0.007083"
+    },
+    {
+      "document": "pptx/fills-outlines",
+      "page": 1,
+      "class": "shapes",
+      "changed_pixels": 11950,
+      "total_pixels": 1440000,
+      "fraction": "0.008299"
+    },
+    {
+      "document": "pptx/layout-deck",
+      "page": 1,
+      "class": "text",
+      "changed_pixels": 9960,
+      "total_pixels": 1440000,
+      "fraction": "0.006917"
+    },
+    {
+      "document": "pptx/layout-deck",
+      "page": 2,
+      "class": "text",
+      "changed_pixels": 30507,
+      "total_pixels": 1440000,
+      "fraction": "0.021185"
+    }
+  ]
+}

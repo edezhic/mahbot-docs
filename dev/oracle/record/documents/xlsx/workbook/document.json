@@ -162,46 +162,97 @@
             "text": "Kind",
             "x_pt": 54.822,
             "y_pt": 80.816,
-            "size_pt": 10.998
+            "size_pt": 10.998,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 19.774,
+            "order": 0
           },
           {
             "text": "text hello an inline string",
             "x_pt": 54.822,
             "y_pt": 94.592,
-            "size_pt": 10.998
+            "size_pt": 10.998,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 160.239,
+            "order": 1
           },
           {
             "text": "number 42 a whole number",
             "x_pt": 54.822,
             "y_pt": 108.369,
-            "size_pt": 10.998
+            "size_pt": 10.998,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 167.432,
+            "order": 4
           },
           {
             "text": "boolean TRUE a boolean",
             "x_pt": 54.822,
             "y_pt": 122.145,
-            "size_pt": 10.998
+            "size_pt": 10.998,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 138.54,
+            "order": 7
           },
           {
             "text": "amount 1,234.50 the edit step gives it a money format",
             "x_pt": 54.822,
             "y_pt": 135.921,
-            "size_pt": 10.998
+            "size_pt": 10.998,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 258.704,
+            "order": 10
           },
           {
             "text": "share 18.5% the edit step gives it a percentage format",
             "x_pt": 54.822,
             "y_pt": 149.698,
-            "size_pt": 10.998
+            "size_pt": 10.998,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 278.446,
+            "order": 13
           },
           {
             "text": "date 02/01/26 the edit step gives it a date format",
             "x_pt": 54.822,
             "y_pt": 163.474,
-            "size_pt": 10.998
+            "size_pt": 10.998,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 248.102,
+            "order": 16
           }
         ],
-        "pictures": []
+        "pictures": [],
+        "fills": [],
+        "paths": []
       },
       {
         "page": 2,
@@ -215,40 +266,84 @@
             "text": "Region Revenue",
             "x_pt": 54.822,
             "y_pt": 80.816,
-            "size_pt": 10.998
+            "size_pt": 10.998,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 86.064,
+            "order": 0
           },
           {
             "text": "North 1200",
             "x_pt": 54.822,
             "y_pt": 94.592,
-            "size_pt": 10.998
+            "size_pt": 10.998,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 92.332,
+            "order": 2
           },
           {
             "text": "South 980",
             "x_pt": 54.822,
             "y_pt": 108.369,
-            "size_pt": 10.998
+            "size_pt": 10.998,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 92.352,
+            "order": 4
           },
           {
             "text": "East 1540",
             "x_pt": 54.822,
             "y_pt": 122.145,
-            "size_pt": 10.998
+            "size_pt": 10.998,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 92.332,
+            "order": 6
           },
           {
             "text": "3,720.00",
             "x_pt": 108.227,
             "y_pt": 135.921,
-            "size_pt": 10.998
+            "size_pt": 10.998,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 38.9,
+            "order": 8
           },
           {
             "text": "North, South, East",
             "x_pt": 102.019,
             "y_pt": 149.698,
-            "size_pt": 10.998
+            "size_pt": 10.998,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 81.286,
+            "order": 9
           }
         ],
-        "pictures": []
+        "pictures": [],
+        "fills": [],
+        "paths": []
       },
       {
         "page": 3,
@@ -262,10 +357,19 @@
             "text": "A third sheet, so the workbook's pages are decided by more than one sheet's content.",
             "x_pt": 54.822,
             "y_pt": 80.816,
-            "size_pt": 10.998
+            "size_pt": 10.998,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 383.753,
+            "order": 0
           }
         ],
-        "pictures": []
+        "pictures": [],
+        "fills": [],
+        "paths": []
       }
     ]
   },

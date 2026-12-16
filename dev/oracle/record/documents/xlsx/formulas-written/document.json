@@ -50,22 +50,45 @@
             "text": "1 2 12 6 2x Touched 1 6 3 #NAME?",
             "x_pt": 94.45,
             "y_pt": 80.532,
-            "size_pt": 10.006
+            "size_pt": 10.006,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 430.317,
+            "order": 0
           },
           {
             "text": "2 4 2 5 #NAME?",
             "x_pt": 94.45,
             "y_pt": 93.317,
-            "size_pt": 10.006
+            "size_pt": 10.006,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 430.317,
+            "order": 10
           },
           {
             "text": "3 6 77 #NAME?",
             "x_pt": 94.45,
             "y_pt": 106.101,
-            "size_pt": 10.006
+            "size_pt": 10.006,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 430.317,
+            "order": 15
           }
         ],
-        "pictures": []
+        "pictures": [],
+        "fills": [],
+        "paths": []
       },
       {
         "page": 2,
@@ -79,22 +102,45 @@
             "text": "6 6 1x #DIV/0! 7 #N/A 1 2 #NAME? 1",
             "x_pt": 94.45,
             "y_pt": 80.532,
-            "size_pt": 10.006
+            "size_pt": 10.006,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 430.335,
+            "order": 0
           },
           {
             "text": "6 6 1x #DIV/0! 8 3 4 #NAME? 2",
             "x_pt": 94.45,
             "y_pt": 93.317,
-            "size_pt": 10.006
+            "size_pt": 10.006,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 430.335,
+            "order": 10
           },
           {
             "text": "#N/A",
             "x_pt": 266.57,
             "y_pt": 106.101,
-            "size_pt": 10.006
+            "size_pt": 10.006,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 22.223,
+            "order": 19
           }
         ],
-        "pictures": []
+        "pictures": [],
+        "fills": [],
+        "paths": []
       }
     ]
   },

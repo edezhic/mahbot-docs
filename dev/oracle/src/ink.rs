@@ -63,7 +63,7 @@ use crate::oracle::pages::{dereference, dictionary, is_form, name, stream};
 
 /// How much of a page a fill must cover to be the reference's background rather than the document's
 /// ink: 99 per cent of its area.
-const BACKGROUND_FRACTION: f64 = 0.99;
+pub(crate) const BACKGROUND_FRACTION: f64 = 0.99;
 
 /// A form resolver: the content stream a `/XObject` name stands for, or `Ok(None)` for an image,
 /// which counts as ink.

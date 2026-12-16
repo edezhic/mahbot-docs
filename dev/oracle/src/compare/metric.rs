@@ -17,10 +17,11 @@ use document_engine::vocabulary::Family;
 
 use crate::oracle::compare::Rendered;
 use crate::oracle::compare::cases::Class;
+use crate::oracle::compare::paint::OfficePixelClass;
 use crate::oracle::compare::render::{
     Dimensions, Drawn, Picture, SideDocument, SidePage, SideState,
 };
-use crate::oracle::compare::words::{named, named_all, named_readable};
+use crate::oracle::compare::words::{named, named_all, named_readable_from_word};
 use crate::oracle::pdfium;
 
 /// The committed calibration: the metric's numbers, the per-class thresholds, and the measurement
@@ -61,11 +62,47 @@ pub struct OfficeTolerances {
     pub picture_position_tolerance_pt: f64,
     /// How far a picture's width or height may differ from the recorded box.
     pub picture_size_tolerance_pt: f64,
+    /// How far a painted area's top-left corner may sit from the recorded one.
+    pub fill_position_tolerance_pt: f64,
+    /// How far a painted area's width or height may differ from the recorded extent.
+    pub fill_extent_tolerance_pt: f64,
+    /// How far a stroked path's width may differ from the recorded one.
+    pub stroke_width_tolerance_pt: f64,
+    /// How far a path's geometry may sit from the recorded geometry, in points.
+    pub path_geometry_tolerance_pt: f64,
     /// Faces that draw a symbol rather than a document's text — a bullet, a check box. They are
     /// not counted when a page's faces are compared: the engine draws the symbol in the text face
     /// it carries, and a substitution is not a difference.
     #[serde(default)]
     pub symbol_faces: Vec<String>,
+    /// The Office pixel comparison: its channel threshold and per-class target fractions.
+    pub pixel: OfficePixel,
+}
+
+/// The Office pixel comparison's numbers: the channel difference that counts as changed, and the
+/// target fraction of changed pixels per page class. The targets classify a page as a known gap;
+/// the recorded fraction decides acceptance.
+#[derive(Clone, Debug, Deserialize)]
+pub struct OfficePixel {
+    /// A pixel differs when any colour channel differs by more than this, of 255.
+    pub channel_threshold: u8,
+    /// One target fraction per [`OfficePixelClass`] key (`text`, `shapes`, `picture`).
+    pub classes: BTreeMap<String, f64>,
+}
+
+impl OfficePixel {
+    /// The target fraction for one class.
+    ///
+    /// # Panics
+    ///
+    /// The calibration was not validated, or states no target for `class`.
+    #[must_use]
+    pub fn threshold(&self, class: OfficePixelClass) -> f64 {
+        *self
+            .classes
+            .get(class.as_str())
+            .expect("a validated calibration states a target for every office class")
+    }
 }
 
 impl OfficeTolerances {
@@ -88,11 +125,43 @@ impl OfficeTolerances {
                 self.picture_position_tolerance_pt,
             ),
             ("picture_size_tolerance_pt", self.picture_size_tolerance_pt),
+            (
+                "fill_position_tolerance_pt",
+                self.fill_position_tolerance_pt,
+            ),
+            ("fill_extent_tolerance_pt", self.fill_extent_tolerance_pt),
+            ("stroke_width_tolerance_pt", self.stroke_width_tolerance_pt),
+            (
+                "path_geometry_tolerance_pt",
+                self.path_geometry_tolerance_pt,
+            ),
         ];
         for (name, value) in named {
             if !value.is_finite() || value <= 0.0 {
                 return Err(format!(
                     "the calibration's office tolerance {name} is {value}, not a usable distance"
+                ));
+            }
+        }
+        if self.pixel.channel_threshold == 0 {
+            return Err("the calibration's office pixel channel threshold is zero".to_string());
+        }
+        for class in [
+            OfficePixelClass::Text,
+            OfficePixelClass::Shapes,
+            OfficePixelClass::Picture,
+        ] {
+            let Some(fraction) = self.pixel.classes.get(class.as_str()) else {
+                return Err(format!(
+                    "the calibration states no office pixel target for the {} class",
+                    class.as_str()
+                ));
+            };
+            if !(fraction.is_finite() && *fraction > 0.0 && *fraction < 1.0) {
+                return Err(format!(
+                    "the calibration's office pixel target for {} is {fraction}, not a fraction \
+                     between zero and one",
+                    class.as_str()
                 ));
             }
         }
@@ -319,8 +388,34 @@ pub struct PageOutcome {
     /// The pixel signal, when it was computed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pixels: Option<PixelOutcome>,
+    /// The Office pixel metric's numbers, when the page was rasterised on both sides.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub office_pixels: Option<OfficePixelOutcome>,
     /// What the page's comparison decided.
     pub outcome: PageState,
+}
+
+/// The Office pixel metric's numbers for one page.
+#[derive(Clone, Debug, Serialize)]
+pub struct OfficePixelOutcome {
+    /// The class derived from what the record holds.
+    pub class: OfficePixelClass,
+    /// Pixels whose colour differs beyond the channel threshold.
+    pub changed_pixels: u64,
+    /// Pixels in the compared canvases.
+    pub total_pixels: u64,
+    /// `changed_pixels / total_pixels`, to six decimal places.
+    pub fraction: String,
+    /// The class's target fraction, to six decimal places.
+    pub threshold: String,
+    /// The fraction recorded for the page, to six decimal places.
+    pub recorded_fraction: String,
+    /// Whether the fraction is above the class's target: printed as a known gap, never a failure.
+    pub known_gap: bool,
+    /// Whether the fraction is higher than the recorded one: a regression, and a failure.
+    pub regression: bool,
+    /// Whether the fraction is lower than the recorded one: printed, and taken only by record mode.
+    pub improvement: bool,
 }
 
 /// The pixel signal's numbers.
@@ -409,6 +504,15 @@ impl Divergence {
     }
 }
 
+/// The document a key names: `<family>/<document>/…`.
+pub(crate) fn document_of(key: &str) -> String {
+    let mut segments = key.splitn(3, '/');
+    let (Some(family), Some(document)) = (segments.next(), segments.next()) else {
+        return String::new();
+    };
+    format!("{family}/{document}")
+}
+
 /// The stable key a decision attaches to: family, the document's own name, page, kind and, when
 /// there is one, the sub-quantity within the kind. The family is stated rather than inferred from
 /// the id; the name is the id with its `family/` prefix removed, so a document keeps its whole name
@@ -462,10 +566,17 @@ named_all! {
         /// against the set the record names, and a run whose set differs reports the Office cases as
         /// not compared.
         Faces => "faces",
+        /// A painted filled area — a rule, a border or a fill — differs from the record's: one is
+        /// missing, one is extra, one moved, changed extent, changed colour or changed alpha.
+        Fill => "fill",
+        /// A stroked path's geometry, width, colour or alpha differs from the record's.
+        Path => "path",
+        /// Two overlapping elements are painted in another order than the record paints them.
+        Order => "order",
     }
 }
 
-named_readable! {
+named_readable_from_word! {
     /// What the comparison itself can show a divergence to be.
     ///
     /// A recorded decision states the cause it accepts, and a run refuses it unless every
@@ -523,6 +634,8 @@ named! {
         OptionUnmatched => "option-unmatched",
         /// The reference's line height differs from the engine's.
         LineHeight => "line-height",
+        /// The page's pixels were not compared, with the reason; its structure was compared.
+        PixelSuppressed => "pixel-suppressed",
     }
 }
 
@@ -588,6 +701,18 @@ pub struct DocumentOutcome {
 }
 
 impl DocumentOutcome {
+    /// Whether this document's pages were compared rather than reported not compared as a whole.
+    #[must_use]
+    pub fn compared(&self) -> bool {
+        !self.not_compared.iter().any(|entry| entry.page.is_none())
+    }
+
+    /// Whether at least one of this document's pages was structurally compared.
+    #[must_use]
+    pub fn any_page_compared(&self) -> bool {
+        self.pages.iter().any(|page| page.outcome.is_compared())
+    }
+
     /// Add this document's divergence keys to `out`, each with how many divergences it has, for the
     /// decisions check.
     pub fn counts(&self, out: &mut BTreeMap<String, Occurrences>) {
@@ -887,6 +1012,7 @@ fn unanswered(
             outside_points: outside.and_then(|page| page.points),
             engine_points: None,
             pixels: None,
+            office_pixels: None,
             outcome: PageState::NotCompared,
         },
         NotCompared {
@@ -922,6 +1048,7 @@ fn compare_page(
             outside_points: outside_page.points,
             engine_points: None,
             pixels: None,
+            office_pixels: None,
             outcome: PageState::Pass,
         },
         divergence: None,

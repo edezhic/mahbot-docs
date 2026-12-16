@@ -63,238 +63,513 @@
             "text": "東アジアの見出し",
             "x_pt": 72.1,
             "y_pt": 94.951,
-            "size_pt": 16.0
+            "size_pt": 16.0,
+            "colour": [
+              46,
+              116,
+              181
+            ],
+            "width_pt": 128.0,
+            "order": 4
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 114.751,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 5
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 132.501,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 9
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 150.251,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 13
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 168.001,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 17
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 185.751,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 21
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 203.501,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 25
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 221.251,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 29
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 239.001,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 33
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 256.751,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 37
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 274.501,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 41
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 292.251,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 45
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 310.001,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 49
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 327.751,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 53
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 345.501,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 57
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 363.251,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 61
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 381.001,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 65
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 398.751,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 69
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 416.501,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 73
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 434.251,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 77
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 452.001,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 81
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 469.751,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 85
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 487.501,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 89
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 505.251,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 93
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 523.001,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 97
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 540.751,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 101
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 558.501,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 105
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 576.251,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 109
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 594.001,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 113
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 611.751,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 117
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 629.501,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 121
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 647.251,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 125
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 665.001,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 129
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 682.751,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 133
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 700.501,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 137
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 718.251,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 141
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 736.001,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 145
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 753.751,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 149
           },
           {
             "text": "Page 1 of 3",
             "x_pt": 72.1,
             "y_pt": 803.851,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 45.2,
+            "order": 0
           }
         ],
-        "pictures": []
+        "pictures": [],
+        "fills": [],
+        "paths": []
       },
       {
         "page": 2,
@@ -309,244 +584,526 @@
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 86.351,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 4
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 104.101,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 8
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 121.851,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 12
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 139.601,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 16
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 157.351,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 20
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 175.101,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 24
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 192.851,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 28
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 210.601,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 32
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 228.351,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 36
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 246.101,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 40
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 263.851,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 44
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 281.601,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 48
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 299.351,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 52
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 317.101,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 56
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 334.851,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 60
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 352.601,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 64
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 370.351,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 68
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 388.101,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 72
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 405.851,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 76
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 423.601,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 80
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 441.351,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 84
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 459.101,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 88
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 476.851,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 92
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 494.601,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 96
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 512.351,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 100
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 530.101,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 104
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 547.851,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 108
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 565.601,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 112
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 583.351,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 116
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 601.101,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 120
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 618.851,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 124
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 636.601,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 128
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 654.351,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 132
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 672.101,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 136
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 689.851,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 140
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 707.601,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 144
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 725.351,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 148
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 743.101,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 152
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 760.851,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 156
           },
           {
             "text": "Page 2 of 3",
             "x_pt": 72.1,
             "y_pt": 803.851,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 45.2,
+            "order": 0
           }
         ],
-        "pictures": []
+        "pictures": [],
+        "fills": [],
+        "paths": []
       },
       {
         "page": 3,
@@ -561,172 +1118,370 @@
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 86.351,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 4
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 104.101,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 8
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 121.851,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 12
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 139.601,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 16
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 157.351,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 20
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 175.101,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 24
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 192.851,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 28
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 210.601,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 32
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 228.351,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 36
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 246.101,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 40
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 263.851,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 44
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 281.601,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 48
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 299.351,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 52
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 317.101,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 56
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 334.851,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 60
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 352.601,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 64
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 370.351,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 68
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 388.101,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 72
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 405.851,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 76
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 423.601,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 80
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 441.351,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 84
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 459.101,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 88
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 476.851,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 92
           },
           {
             "text": "The line the word 東ア stands on is as tall as the East Asian fallback makes it, and the prose beside it is Latin.",
             "x_pt": 72.1,
             "y_pt": 494.601,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.65,
+            "order": 96
           },
           {
             "text": "The second heading",
             "x_pt": 72.1,
             "y_pt": 512.251,
-            "size_pt": 16.0
+            "size_pt": 16.0,
+            "colour": [
+              46,
+              116,
+              181
+            ],
+            "width_pt": 127.856,
+            "order": 100
           },
           {
             "text": "東アジアの見出し............................................................................................................................................1",
             "x_pt": 72.1,
             "y_pt": 533.601,
-            "size_pt": 12.0
+            "size_pt": 12.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 451.3,
+            "order": 101
           },
           {
             "text": "The second heading.................................................................................................................................................. 3",
             "x_pt": 72.1,
             "y_pt": 546.601,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 451.3,
+            "order": 104
           },
           {
             "text": "Page 3 of 3",
             "x_pt": 72.1,
             "y_pt": 803.851,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 45.2,
+            "order": 0
           }
         ],
-        "pictures": []
+        "pictures": [],
+        "fills": [],
+        "paths": []
       }
     ]
   },

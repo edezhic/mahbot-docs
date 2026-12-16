@@ -3,8 +3,9 @@
 //!
 //! [`named!`] defines a report-only enum: it is written, never read. [`named_all!`] adds the
 //! `ALL` list a set that must be complete iterates — only [`Class`](crate::oracle::compare::cases::Class)
-//! needs one today. [`named_readable!`] adds the deserialiser a committed file needs, which is
-//! `Category` alone — the decisions are the one enum a run parses rather than prints.
+//! needs one today. [`named_readable!`] adds the deserialiser a committed file needs: the decision
+//! category, the Office pixel class and the cell-decision selectors. [`named_readable_from_word!`]
+//! also parses a stored word back to its variant.
 
 /// Define a write-only enum whose report word is stated once.
 macro_rules! named {
@@ -68,6 +69,18 @@ macro_rules! named {
             }
         }
     };
+    (@from_word $name:ident { $($variant:ident => $word:literal),+ $(,)? }) => {
+        impl $name {
+            /// The variant whose word is `word`, or `None` for a word no variant states.
+            #[must_use]
+            pub fn from_word(word: &str) -> Option<Self> {
+                match word {
+                    $($word => Some(Self::$variant),)+
+                    _ => None,
+                }
+            }
+        }
+    };
 }
 
 /// Define an enum that is both written and read, such as the decisions' category.
@@ -84,6 +97,27 @@ macro_rules! named_readable {
         $crate::oracle::compare::words::named!(@enum $(#[$meta])* $name { $($(#[$variant_meta])* $variant => $word),+ });
         $crate::oracle::compare::words::named!(@serialize $name { $($variant => $word),+ });
         $crate::oracle::compare::words::named!(@deserialize $name { $($variant => $word),+ });
+    };
+}
+
+/// A readable enum that also parses its own word back to a variant.
+macro_rules! named_readable_from_word {
+    (
+        $(#[$meta:meta])*
+        $name:ident {
+            $(
+                $(#[$variant_meta:meta])*
+                $variant:ident => $word:literal
+            ),+ $(,)?
+        }
+    ) => {
+        $crate::oracle::compare::words::named_readable! {
+            $(#[$meta])*
+            $name {
+                $($(#[$variant_meta])* $variant => $word),+
+            }
+        }
+        $crate::oracle::compare::words::named!(@from_word $name { $($variant => $word),+ });
     };
 }
 
@@ -104,4 +138,4 @@ macro_rules! named_all {
     };
 }
 
-pub(crate) use {named, named_all, named_readable};
+pub(crate) use {named, named_all, named_readable, named_readable_from_word};

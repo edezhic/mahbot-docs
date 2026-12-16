@@ -74,364 +74,786 @@
             "text": "Symbols in ordinary prose",
             "x_pt": 72.1,
             "y_pt": 86.251,
-            "size_pt": 16.0
+            "size_pt": 16.0,
+            "colour": [
+              46,
+              116,
+              181
+            ],
+            "width_pt": 169.152,
+            "order": 4
           },
           {
             "text": "The word ⌂ stands in a line of Latin prose, which breaks at its spaces. The word ⌐⌠ stands⌀⌁⌃⌅⌇⌈⌌⌑⌒⌗⌘⌜⌢",
             "x_pt": 72.1,
             "y_pt": 99.301,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 450.8,
+            "order": 5
           },
           {
             "text": "in a line of Latin prose, which breaks at its spaces. The word  stands in a line of Latin prose,⌤⌦⌨⌬⌲⌶⌷⌸",
             "x_pt": 72.1,
             "y_pt": 110.851,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 436.55,
+            "order": 8
           },
           {
             "text": "which breaks at its spaces. The word  stands in a line of Latin prose, which breaks at its spaces.⌽⌾⌿⍅⍋⍏⍘⍚",
             "x_pt": 72.1,
             "y_pt": 122.401,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.45,
+            "order": 11
           },
           {
             "text": "The word  stands in a line of Latin prose, which breaks at its spaces. The word  stands⍝⍢⍣⍤⍦⍧⍪⍳⍴⍵⍶⍷⍼⍽⎔⎛",
             "x_pt": 72.1,
             "y_pt": 133.951,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 446.45,
+            "order": 14
           },
           {
             "text": "in a line of Latin prose, which breaks at its spaces. The word  stands in a line of Latin prose,⎡⎧⎰⎲⎴⎶⎷⏎",
             "x_pt": 72.1,
             "y_pt": 145.501,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 436.65,
+            "order": 17
           },
           {
             "text": "which breaks at its spaces. The word  stands in a line of Latin prose, which breaks at its spaces.⏏⏐⏢⏤⏥⏨␣①",
             "x_pt": 72.1,
             "y_pt": 157.051,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 449.3,
+            "order": 20
           },
           {
             "text": "The word ─■▪▲ stands in a line of Latin prose, which breaks at its spaces. The word ◊◌◘┆▁▯▰▴▷◯◻◽",
             "x_pt": 72.1,
             "y_pt": 168.601,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 438.2,
+            "order": 23
           },
           {
             "text": "stands in a line of Latin prose, which breaks at its spaces. The word  stands in a line of Latin★☇☈☉☊☌☍☎",
             "x_pt": 72.1,
             "y_pt": 180.151,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 432.95,
+            "order": 26
           },
           {
             "text": "prose, which breaks at its spaces. The word  stands in a line of Latin prose, which breaks at its☏☓☝☡☤☥☦☧",
             "x_pt": 72.1,
             "y_pt": 191.701,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 433.65,
+            "order": 29
           },
           {
             "text": "spaces. The word ☻☼♀ stands in a line of Latin prose, which breaks at its spaces. The word☨☬☹☽☿",
             "x_pt": 72.1,
             "y_pt": 203.251,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 410.95,
+            "order": 32
           },
           {
             "text": "♁♡♩♭♮♰♱⚀⚕⚡♂♣♦♪♫ stands in a line of Latin prose, which breaks at its spaces. The word ♯ stands in a line of",
             "x_pt": 72.1,
             "y_pt": 214.801,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 446.1,
+            "order": 35
           },
           {
             "text": "Latin prose, which breaks at its spaces. The word  stands in a line of Latin prose, which breaks⚢⚣⚤⚪⚬⚰⚶✓",
             "x_pt": 72.1,
             "y_pt": 226.351,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 447.95,
+            "order": 38
           },
           {
             "text": "at its spaces. The word  stands in a line of Latin prose, which breaks at its spaces. The word✠✪✶✽❛❝❲➛",
             "x_pt": 72.1,
             "y_pt": 237.901,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 420.8,
+            "order": 41
           },
           {
             "text": "⟀⟁⟅⟇⟈⟋⟌⟑⟒⟕⟗⟘⟚⟜⟟⟊ stands in a line of Latin prose, which breaks at its spaces. The word  stands in a",
             "x_pt": 72.1,
             "y_pt": 249.451,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 450.0,
+            "order": 44
           },
           {
             "text": "line of Latin prose, which breaks at its spaces. The word  stands in a line of Latin prose, which⟡⟢⟦⟨⟪⟬⟮⟰",
             "x_pt": 72.1,
             "y_pt": 261.001,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 428.2,
+            "order": 48
           },
           {
             "text": "breaks at its spaces. The word  stands in a line of Latin prose, which breaks at its⟲⟴⟵⟷⟿⤀⤁⤂",
             "x_pt": 72.1,
             "y_pt": 272.551,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 424.5,
+            "order": 51
           },
           {
             "text": "spaces. The word  stands in a line of Latin prose, which breaks at its spaces. The word⤄⤊⤌⤎⤐⤔⤖⤝",
             "x_pt": 72.1,
             "y_pt": 284.101,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 428.2,
+            "order": 54
           },
           {
             "text": "⤡⤣⤧⤨⤳⤴⤶⤸⤺⤾⥀⥈⥉⥌⥏⥑ stands in a line of Latin prose, which breaks at its spaces. The word  stands in a",
             "x_pt": 72.1,
             "y_pt": 295.651,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 451.45,
+            "order": 57
           },
           {
             "text": "line of Latin prose, which breaks at its spaces. The word  stands in a line of Latin prose, which⥣⥷⥹⥼⦀⦁⦂⦃",
             "x_pt": 72.1,
             "y_pt": 307.201,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 435.5,
+            "order": 60
           },
           {
             "text": "breaks at its spaces. The word  stands in a line of Latin prose, which breaks at its spaces. The word⦇⦉⦋⦑⦓⦕⦗⦙",
             "x_pt": 72.1,
             "y_pt": 318.751,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 437.25,
+            "order": 63
           },
           {
             "text": "⦚⦡⦦⦬⦵⦶⧂⧃⧉⧍⧎⧏⧑⧖⧘⧚ stands in a line of Latin prose, which breaks at its spaces. The word  stands in",
             "x_pt": 72.1,
             "y_pt": 330.301,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 452.85,
+            "order": 66
           },
           {
             "text": "a line of Latin prose, which breaks at its spaces. The word  stands in a line of Latin prose,⧜⧢⧣⧦⧧⧨⧪⧬",
             "x_pt": 72.1,
             "y_pt": 341.851,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 427.4,
+            "order": 69
           },
           {
             "text": "which breaks at its spaces. The word  stands in a line of Latin prose, which breaks at its spaces.⧮⧰⧲⧴⧸⧺⧻⧼",
             "x_pt": 72.1,
             "y_pt": 353.401,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 441.2,
+            "order": 72
           },
           {
             "text": "The word  stands in a line of Latin prose, which breaks at its spaces. The word⧾⨀⨃⨇⨊⨌⨝⨞",
             "x_pt": 72.1,
             "y_pt": 364.951,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 406.75,
+            "order": 75
           },
           {
             "text": "⨟⨠⨡⨭⨯⨰⨳⨾⨿⩅⩤⩨⩴⩶⩹⪤ stands in a line of Latin prose, which breaks at its spaces. The word  stands in a",
             "x_pt": 72.1,
             "y_pt": 376.501,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 446.05,
+            "order": 78
           },
           {
             "text": "line of Latin prose, which breaks at its spaces. The word  stands in a line of Latin prose, which⪥⪦⪪⪻⪿⫍⫝̸⫝",
             "x_pt": 72.1,
             "y_pt": 388.051,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 447.15,
+            "order": 81
           },
           {
             "text": "breaks at its spaces. The word  stands in a line of Latin prose, which breaks at its spaces. The word⫞⫡⫮⫴⫵⫶⫻⫽",
             "x_pt": 72.1,
             "y_pt": 399.601,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 452.05,
+            "order": 84
           },
           {
             "text": "⫾⬒⬝⬣⬦⬧⬩⬪⬮⬷⬸⬿⭅⭑⸎⬄ stands in a line of Latin prose, which breaks at its spaces. The word  stands in a",
             "x_pt": 72.1,
             "y_pt": 411.151,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 446.4,
+            "order": 87
           },
           {
             "text": "line of Latin prose, which breaks at its spaces. The word ⸗ stands in a line of Latin prose, which breaks⸒⸓⸘⸢⸨⸪⸬",
             "x_pt": 72.1,
             "y_pt": 422.701,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 451.7,
+            "order": 92
           },
           {
             "text": "at its spaces. The word  stands in a line of Latin prose, which breaks at its spaces. The word⸭ⸯ⸱⸶⸷⸸⸹⸺",
             "x_pt": 72.1,
             "y_pt": 434.251,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 423.45,
+            "order": 95
           },
           {
             "text": "⸻⸼⸽⸾⸿⹀⹂⹅⹊⹐� stands in a line of Latin prose, which breaks at its spaces. The word  stands in a line𝐀𝐂𝐅𝐆𝐇",
             "x_pt": 72.1,
             "y_pt": 445.801,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 450.35,
+            "order": 98
           },
           {
             "text": "of Latin prose, which breaks at its spaces. The word  stands in a line of Latin prose, which breaks𝐉𝐊𝐋𝐍𝐏𝐑𝐕𝐖",
             "x_pt": 72.1,
             "y_pt": 457.351,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 450.15,
+            "order": 102
           },
           {
             "text": "at its spaces. The word  stands in a line of Latin prose, which breaks at its spaces. The word𝐛𝐜𝐞𝐟𝐡𝐢𝐨𝐬",
             "x_pt": 72.1,
             "y_pt": 468.901,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 407.75,
+            "order": 105
           },
           {
             "text": "𝐭𝐯𝐰𝐱𝐳𝐶𝐹𝐺𝐻𝐿𝑁𝑂𝑃𝑆𝑇𝑈 stands in a line of Latin prose, which breaks at its spaces. The word  stands in a line of",
             "x_pt": 72.1,
             "y_pt": 480.451,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 450.4,
+            "order": 108
           },
           {
             "text": "Latin prose, which breaks at its spaces. The word  stands in a line of Latin prose, which breaks at its𝑉𝑎𝑐𝑒𝑓𝑖𝑗𝑚",
             "x_pt": 72.1,
             "y_pt": 492.001,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 444.1,
+            "order": 111
           },
           {
             "text": "spaces. The word  stands in a line of Latin prose, which breaks at its spaces. The word 𝑜𝑝𝑠𝑡𝑣𝑤𝑥𝑧𝑨𝑪𝑬𝑭𝑰𝑲𝑶𝑹",
             "x_pt": 72.1,
             "y_pt": 503.551,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 443.11,
+            "order": 114
           },
           {
             "text": "stands in a line of Latin prose, which breaks at its spaces. The word  stands in a line of Latin prose,𝑼𝑾𝑿𝒀𝒂𝒃𝒆𝒊",
             "x_pt": 72.1,
             "y_pt": 515.101,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 449.35,
+            "order": 117
           },
           {
             "text": "which breaks at its spaces. The word  stands in a line of Latin prose, which breaks at its spaces. The𝒋𝒎𝒑𝒓𝒔𝒚𝒜𝒥",
             "x_pt": 72.1,
             "y_pt": 526.651,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 451.1,
+            "order": 120
           },
           {
             "text": "word  stands in a line of Latin prose, which breaks at its spaces. The word  stands in a𝒦𝒩𝒫𝒬𝒮𝒯𝒰𝒱𝒲𝒶𝒷𝒻𝒽𝒿𝓁𝓈",
             "x_pt": 72.1,
             "y_pt": 538.201,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 452.1,
+            "order": 123
           },
           {
             "text": "line of Latin prose, which breaks at its spaces. The word  stands in a line of Latin prose, which𝓋𝓌𝓍𝓐𝓑𝓓𝓔𝓕",
             "x_pt": 72.1,
             "y_pt": 549.751,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 440.0,
+            "order": 126
           },
           {
             "text": "breaks at its spaces. The word  stands in a line of Latin prose, which breaks at its spaces. The𝓗𝓚𝓛𝓠𝓢𝓣𝓥𝓦",
             "x_pt": 72.1,
             "y_pt": 561.301,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 439.4,
+            "order": 129
           },
           {
             "text": "word  stands in a line of Latin prose, which breaks at its spaces. The word  stands in𝓨𝓫𝓬𝓮𝓯𝓶𝓸𝓼𝔀𝔃𝔇𝔉𝔊𝔎𝔐𝔒",
             "x_pt": 72.1,
             "y_pt": 572.851,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 452.75,
+            "order": 132
           },
           {
             "text": "a line of Latin prose, which breaks at its spaces. The word  stands in a line of Latin prose, which𝔔𝔙𝔛𝔜𝔢𝔣𝔤𝔧",
             "x_pt": 72.1,
             "y_pt": 584.401,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 431.5,
+            "order": 135
           },
           {
             "text": "breaks at its spaces. The word  stands in a line of Latin prose, which breaks at its spaces. The word𝔩𝔪𝔫𝔬𝔮𝔱𝔲𝔶",
             "x_pt": 72.1,
             "y_pt": 595.951,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.1,
+            "order": 138
           },
           {
             "text": "𝔷𝔽𝕀𝕁𝕂𝕃𝕆𝕋𝕌𝕎𝕙𝕛𝕞𝕟𝕤𝕥 stands in a line of Latin prose, which breaks at its spaces. The word  stands in a line of",
             "x_pt": 72.1,
             "y_pt": 607.501,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 443.75,
+            "order": 141
           },
           {
             "text": "Latin prose, which breaks at its spaces. The word  stands in a line of Latin prose, which breaks𝕬𝕭𝕮𝕯𝕳𝕸𝕹𝕼",
             "x_pt": 72.1,
             "y_pt": 619.051,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 444.6,
+            "order": 144
           },
           {
             "text": "at its spaces. The word  stands in a line of Latin prose, which breaks at its spaces. The word𝖂𝖄𝖇𝖌𝖎𝖐𝖑𝖓",
             "x_pt": 72.1,
             "y_pt": 630.601,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 418.4,
+            "order": 147
           },
           {
             "text": "𝖖𝖝𝖤𝖧𝖩𝖮𝖱𝖴𝖻𝗁𝗄𝗋𝗌𝚨𝚫𝚬 stands in a line of Latin prose, which breaks at its spaces. The word  stands in a line of",
             "x_pt": 72.1,
             "y_pt": 642.151,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 442.4,
+            "order": 150
           },
           {
             "text": "Latin prose, which breaks at its spaces. The word  stands in a line of Latin prose, which breaks at its𝚭𝚰𝚱𝚿𝛆𝛇𝛈𝛊",
             "x_pt": 72.1,
             "y_pt": 653.701,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 445.05,
+            "order": 153
           },
           {
             "text": "spaces. The word  stands in a line of Latin prose, which breaks at its spaces. The word 𝛋𝛓𝛚𝛷𝛹𝛺𝜀𝜃𝜄𝜅𝜇𝜈𝜉𝜒𝜓𝜔",
             "x_pt": 72.1,
             "y_pt": 665.251,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 440.0,
+            "order": 156
           },
           {
             "text": "stands in a line of Latin prose, which breaks at its spaces. The word  stands in a line of Latin prose,𝜕𝜚𝜛𝜠𝜥𝜨𝜰𝜲",
             "x_pt": 72.1,
             "y_pt": 676.801,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 451.15,
+            "order": 159
           },
           {
             "text": "which breaks at its spaces. The word  stands in a line of Latin prose, which breaks at its spaces. The𝜳𝜻𝜽𝜿𝝀𝝅𝝍𝝐",
             "x_pt": 72.1,
             "y_pt": 688.351,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 448.4,
+            "order": 162
           },
           {
             "text": "word  stands in a line of Latin prose, which breaks at its spaces. The word 𝝑𝝒𝟋𝟘🀰🁢🂠🂽🐭🐮🐵😂😴",
             "x_pt": 72.1,
             "y_pt": 699.901,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 448.65,
+            "order": 165
           },
           {
             "text": "stands in a line of Latin prose, which breaks at its spaces. The word 🞞 stands in a line of Latin prose, which",
             "x_pt": 72.1,
             "y_pt": 711.451,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 433.2,
+            "order": 169
           },
           {
             "text": "breaks at its spaces. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin",
             "x_pt": 72.1,
             "y_pt": 723.001,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 427.35,
+            "order": 171
           },
           {
             "text": "alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its",
             "x_pt": 72.1,
             "y_pt": 734.551,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 450.95,
+            "order": 173
           },
           {
             "text": "words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks",
             "x_pt": 72.1,
             "y_pt": 746.101,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 450.15,
+            "order": 175
           },
           {
             "text": "at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is",
             "x_pt": 72.1,
             "y_pt": 757.651,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 452.65,
+            "order": 177
           },
           {
             "text": "Page 1 of 2",
             "x_pt": 72.1,
             "y_pt": 803.851,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 45.2,
+            "order": 0
           }
         ],
-        "pictures": []
+        "pictures": [],
+        "fills": [],
+        "paths": []
       },
       {
         "page": 2,
@@ -445,118 +867,350 @@
             "text": "Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces",
             "x_pt": 72.1,
             "y_pt": 80.901,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 426.8,
+            "order": 4
           },
           {
             "text": "between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone,",
             "x_pt": 72.1,
             "y_pt": 92.451,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 449.85,
+            "order": 6
           },
           {
             "text": "so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words.",
             "x_pt": 72.1,
             "y_pt": 104.001,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 453.75,
+            "order": 8
           },
           {
             "text": "This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the",
             "x_pt": 72.1,
             "y_pt": 115.551,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 445.15,
+            "order": 10
           },
           {
             "text": "spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin",
             "x_pt": 72.1,
             "y_pt": 127.101,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 451.8,
+            "order": 12
           },
           {
             "text": "alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its",
             "x_pt": 72.1,
             "y_pt": 138.651,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 450.95,
+            "order": 14
           },
           {
             "text": "words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks",
             "x_pt": 72.1,
             "y_pt": 150.201,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 450.15,
+            "order": 16
           },
           {
             "text": "at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is",
             "x_pt": 72.1,
             "y_pt": 161.751,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 452.65,
+            "order": 18
           },
           {
             "text": "Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces",
             "x_pt": 72.1,
             "y_pt": 173.301,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 426.8,
+            "order": 20
           },
           {
             "text": "between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone,",
             "x_pt": 72.1,
             "y_pt": 184.851,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 449.85,
+            "order": 22
           },
           {
             "text": "so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the spaces between its words.",
             "x_pt": 72.1,
             "y_pt": 196.401,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 453.75,
+            "order": 24
           },
           {
             "text": "This line is Latin alone, so it breaks at the spaces between its words. This line is Latin alone, so it breaks at the",
             "x_pt": 72.1,
             "y_pt": 207.951,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 445.15,
+            "order": 26
           },
           {
             "text": "spaces between its words. This line is Latin alone, so it breaks at the spaces between its words. This line is Latin",
             "x_pt": 72.1,
             "y_pt": 219.501,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 451.8,
+            "order": 28
           },
           {
             "text": "alone, so it breaks at the spaces between its words.",
             "x_pt": 72.1,
             "y_pt": 231.051,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 204.9,
+            "order": 30
           },
           {
             "text": "☁",
             "x_pt": 77.75,
             "y_pt": 243.101,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 10.0,
+            "order": 32
           },
           {
             "text": "The second heading",
             "x_pt": 72.1,
             "y_pt": 260.501,
-            "size_pt": 16.0
+            "size_pt": 16.0,
+            "colour": [
+              46,
+              116,
+              181
+            ],
+            "width_pt": 127.856,
+            "order": 37
           },
           {
             "text": "Symbols in ordinary prose........................................................................................................................................1",
             "x_pt": 72.1,
             "y_pt": 273.551,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 451.3,
+            "order": 38
           },
           {
             "text": "The second heading.................................................................................................................................................. 2",
             "x_pt": 72.1,
             "y_pt": 285.101,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 451.3,
+            "order": 41
           },
           {
             "text": "Page 2 of 2",
             "x_pt": 72.1,
             "y_pt": 803.851,
-            "size_pt": 10.0
+            "size_pt": 10.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 45.2,
+            "order": 0
           }
         ],
-        "pictures": []
+        "pictures": [],
+        "fills": [],
+        "paths": [
+          {
+            "segments": [
+              {
+                "Move": {
+                  "x_pt": 72.05,
+                  "y_pt": 233.951
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 523.85,
+                  "y_pt": 233.951
+                }
+              }
+            ],
+            "width_pt": 0.5,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "alpha": 255,
+            "order": 33
+          },
+          {
+            "segments": [
+              {
+                "Move": {
+                  "x_pt": 72.05,
+                  "y_pt": 246.051
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 523.85,
+                  "y_pt": 246.051
+                }
+              }
+            ],
+            "width_pt": 0.5,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "alpha": 255,
+            "order": 34
+          },
+          {
+            "segments": [
+              {
+                "Move": {
+                  "x_pt": 72.3,
+                  "y_pt": 233.701
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 72.3,
+                  "y_pt": 246.301
+                }
+              }
+            ],
+            "width_pt": 0.5,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "alpha": 255,
+            "order": 35
+          },
+          {
+            "segments": [
+              {
+                "Move": {
+                  "x_pt": 523.6,
+                  "y_pt": 233.701
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 523.6,
+                  "y_pt": 246.301
+                }
+              }
+            ],
+            "width_pt": 0.5,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "alpha": 255,
+            "order": 36
+          }
+        ]
       }
     ]
   },

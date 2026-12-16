@@ -21,6 +21,7 @@ use crate::oracle::compare::metric::{
 };
 use crate::oracle::compare::render::{Drawn, SideDocument, SideState, render_engine};
 use crate::oracle::compare::report::Identity;
+use crate::oracle::compare::statements::Statements;
 use crate::oracle::compare::{Error, Options, Prepared, Ran, Rendered, compare, run};
 use crate::oracle::pdfium::Rasteriser;
 
@@ -38,12 +39,18 @@ fn rasteriser() -> Rasteriser {
 fn prepared(decisions: Decisions) -> Prepared {
     let calibration = calibration();
     let record = rasteriser();
+    let statements = crate::oracle::compare::statements::Statements::read_with_digest(
+        &crate::oracle::compare::Options::new().root,
+    )
+    .expect("the committed statements")
+    .0;
     let identity = Identity::new(
         record.clone(),
         &calibration,
         crate::oracle::canonical::digest(include_bytes!("../compare/calibration.json")),
         crate::oracle::canonical::digest(include_bytes!("../compare/decisions.json")),
         crate::oracle::canonical::digest(include_bytes!("../compare/cell-decisions.json")),
+        crate::oracle::canonical::digest(include_bytes!("../compare/statements.json")),
     );
     Prepared {
         record,
@@ -57,9 +64,18 @@ fn prepared(decisions: Decisions) -> Prepared {
         )
         .expect("the committed cell decisions")
         .0,
+        statements,
         identity,
         pdf_absence: None,
     }
+}
+
+/// The committed decisions, so a test that compares a corpus document judges only what the reviewed
+/// allowance accepts.
+fn committed_decisions() -> Decisions {
+    Decisions::read_with_digest(&Options::new().root)
+        .expect("the committed decisions")
+        .0
 }
 
 #[test]
@@ -92,11 +108,13 @@ fn the_committed_records_are_consistent() {
         let key = decision.key.as_str();
         let mut parts = key.split('/');
         let family = parts.next().unwrap_or_default();
-        // A key ends in a page, a kind and, for a text or picture divergence, what within it: the
-        // sub-kinds a committed decision may accept, a line drawn at another size not among them —
-        // a placement decision never accepts one, and `resized` is not a kind either.
+        // A key ends in a page, a kind and, for a divergence with a sub-quantity, what within it:
+        // the sub-kinds a committed decision may accept.
         let mut tail = parts.next_back().unwrap_or_default();
-        let sub = if matches!(tail, "missing" | "moved" | "extra") {
+        let sub = if matches!(
+            tail,
+            "missing" | "moved" | "extra" | "resized" | "colour" | "alpha" | "geometry" | "width"
+        ) {
             let sub = tail;
             tail = parts.next_back().unwrap_or_default();
             Some(sub)
@@ -104,8 +122,8 @@ fn the_committed_records_are_consistent() {
             None
         };
         assert!(
-            sub.is_none() || matches!(tail, "text" | "picture"),
-            "{key}: only a text or picture divergence states what within it"
+            sub.is_none() || matches!(tail, "text" | "picture" | "fill" | "path"),
+            "{key}: only a divergence of a kind that states what within it carries a sub-quantity"
         );
         let kind = tail;
         let page = parts.next_back().unwrap_or_default();
@@ -123,6 +141,10 @@ fn the_committed_records_are_consistent() {
         assert!(!name.is_empty() && name != "document", "{key}");
         assert!(page == "document" || page.parse::<u32>().is_ok(), "{key}");
     }
+    let (_statements, _) = Statements::read_with_digest(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("dev/oracle/compare"),
+    )
+    .unwrap();
 }
 
 #[test]
@@ -401,6 +423,19 @@ fn a_calibration_with_an_unusable_number_is_refused() {
         error.contains("no usable rasteriser digest"),
         "an uppercase digest must name itself, not read as another release: {error}"
     );
+
+    let mut unusable = calibration();
+    unusable.office.pixel.channel_threshold = 0;
+    assert!(unusable.validate().is_err());
+
+    let mut unusable = calibration();
+    unusable.office.pixel.classes.remove("shapes");
+    let error = unusable.validate().unwrap_err();
+    assert!(error.contains("shapes"), "{error}");
+
+    let mut unusable = calibration();
+    unusable.office.fill_extent_tolerance_pt = 0.0;
+    assert!(unusable.validate().is_err());
 }
 
 #[test]
@@ -485,20 +520,16 @@ fn narrowed() -> Options {
 /// evidence images; `Abort` makes one document not compared, with a reason carrying a machine path.
 fn run_comparison(area: &TempArea, outside: Outside) -> (String, Vec<(String, Vec<u8>)>) {
     let calibration = calibration();
-    let decisions = Decisions {
-        schema: 1,
-        decisions: if outside == Outside::Diverge {
-            vec![Decision {
-                key: format!("{}/1/dimension", CASES[0].id),
-                count: 1,
-                cause: Cause::Unexplained,
-                category: Category::EngineDefect,
-                reason: "a decision this test records".to_string(),
-            }]
-        } else {
-            Vec::new()
-        },
-    };
+    let mut decisions = committed_decisions();
+    if outside == Outside::Diverge {
+        decisions.decisions.push(Decision {
+            key: format!("{}/1/dimension", CASES[0].id),
+            count: 1,
+            cause: Cause::Unexplained,
+            category: Category::EngineDefect,
+            reason: "a decision this test records".to_string(),
+        });
+    }
     let prepared = prepared(decisions);
     let mut options = narrowed();
     options.evidence = area.path().join("evidence");
@@ -664,6 +695,13 @@ fn a_measurement_does_not_require_the_calibration_to_agree_with_the_record() {
             )
             .unwrap(),
         ),
+        (
+            "statements.json",
+            std::fs::read(
+                Path::new(env!("CARGO_MANIFEST_DIR")).join("dev/oracle/compare/statements.json"),
+            )
+            .unwrap(),
+        ),
     ] {
         std::fs::write(root.join(name), bytes).unwrap();
     }
@@ -705,7 +743,13 @@ fn a_second_run_gives_the_same_report_and_evidence() {
         )
         .unwrap();
         if outside == Outside::Diverge {
-            assert_eq!(report["decisions"]["used"].as_array().unwrap().len(), 1);
+            let used = report["decisions"]["used"].as_array().unwrap();
+            assert!(
+                used.iter().any(|decision| decision["key"]
+                    .as_str()
+                    .is_some_and(|key| key.ends_with("/dimension"))),
+                "{used:?}"
+            );
             assert!(report["decisions"]["stale"].as_array().unwrap().is_empty());
             assert!(!report["evidence"].as_array().unwrap().is_empty());
         }
@@ -754,12 +798,17 @@ fn entry(id: &str) -> crate::oracle::record::DocumentRecord {
 }
 
 /// Build and render one corpus document with the engine's own writer and renderer.
-fn rendered(id: &str) -> document_engine::render::Rendered {
+fn rendered(
+    id: &str,
+) -> (
+    document_engine::render::Rendered,
+    Vec<document_engine::test_support::drawn::PageMarks>,
+) {
     let area = TempArea::new("compare-office").unwrap();
     let assets = Assets::write(&area.path().join("assets"), crate::oracle::corpus::ASSETS).unwrap();
     let document = corpus_document(id);
     let built = crate::oracle::engine::build(document, area.path(), &assets).unwrap();
-    document_engine::render::render(
+    document_engine::test_support::drawn::render_with_marks(
         &built.path,
         document.name(),
         document_engine::render::Faces::system(),
@@ -771,10 +820,12 @@ fn compare_with(
     id: &str,
     entry: Option<&crate::oracle::record::DocumentRecord>,
 ) -> crate::oracle::compare::metric::DocumentOutcome {
-    crate::oracle::compare::office::compare_entry(
+    let (rendered, marks) = rendered(id);
+    crate::oracle::compare::office::compare_entry_with_marks(
         corpus_document(id),
         entry,
-        &rendered(id),
+        &rendered,
+        &marks,
         &tolerances(),
     )
 }
@@ -795,38 +846,107 @@ fn kinds(
 /// state the same thing, so a test of the comparison's mechanism does not depend on the engine
 /// matching the outside suite's face metrics.
 fn own_entry(id: &str) -> crate::oracle::record::DocumentRecord {
-    use crate::oracle::record::{LineRecord, PageRecord, PictureRecord};
+    use crate::oracle::record::{
+        FillRecord, LineRecord, PageRecord, PathRecord, PathSegmentRecord, PictureRecord,
+    };
     let mut entry = entry(id);
-    let document_engine::render::Rendered::Pages { pages, .. } = rendered(id) else {
+    let (rendered, marks) = rendered(id);
+    let document_engine::render::Rendered::Pages { pages, .. } = rendered else {
         panic!("{id} renders");
     };
     entry.pages.pages = pages
         .into_iter()
-        .map(|page| PageRecord {
-            page: u32::try_from(page.number).expect("a page number"),
-            width_pt: page.width_pt,
-            height_pt: page.height_pt,
-            faces: page.faces,
-            lines: page
-                .lines
-                .into_iter()
-                .map(|line| LineRecord {
-                    text: line.text,
-                    x_pt: line.x_pt,
-                    y_pt: line.y_pt,
-                    size_pt: line.size_pt,
-                })
-                .collect(),
-            pictures: page
-                .pictures
-                .into_iter()
-                .map(|picture| PictureRecord {
-                    x_pt: picture.x_pt,
-                    y_pt: picture.y_pt,
-                    width_pt: picture.width_pt,
-                    height_pt: picture.height_pt,
-                })
-                .collect(),
+        .map(|page| {
+            let page_marks = marks
+                .iter()
+                .find(|page_marks| page_marks.number == page.number)
+                .expect("each page has its marks");
+            PageRecord {
+                page: u32::try_from(page.number).expect("a page number"),
+                width_pt: page.width_pt,
+                height_pt: page.height_pt,
+                faces: page.faces,
+                lines: page_marks
+                    .lines
+                    .iter()
+                    .map(|line| LineRecord {
+                        text: line.text.clone(),
+                        x_pt: line.x_pt,
+                        y_pt: line.y_pt,
+                        size_pt: line.size_pt,
+                        colour: crate::oracle::compare::paint::quantise(line.colour),
+                        width_pt: line.width_pt,
+                        order: line.order,
+                    })
+                    .collect(),
+                pictures: page_marks
+                    .pictures
+                    .iter()
+                    .map(|picture| PictureRecord {
+                        x_pt: picture.x_pt,
+                        y_pt: picture.y_pt,
+                        width_pt: picture.width_pt,
+                        height_pt: picture.height_pt,
+                        order: picture.order,
+                    })
+                    .collect(),
+                fills: page_marks
+                    .fills
+                    .iter()
+                    .map(|fill| FillRecord {
+                        x_pt: fill.x_pt,
+                        y_pt: fill.y_pt,
+                        width_pt: fill.width_pt,
+                        height_pt: fill.height_pt,
+                        colour: crate::oracle::compare::paint::quantise(fill.colour),
+                        alpha: 255,
+                        order: fill.order,
+                    })
+                    .collect(),
+                paths: page_marks
+                    .paths
+                    .iter()
+                    .map(|path| PathRecord {
+                        segments: path
+                            .segments
+                            .iter()
+                            .map(|segment| match segment {
+                                document_engine::test_support::drawn::MarkedSegment::Move(x, y) => {
+                                    PathSegmentRecord::Move {
+                                        x_pt: path.x_pt + x,
+                                        y_pt: path.y_pt + y,
+                                    }
+                                }
+                                document_engine::test_support::drawn::MarkedSegment::Line(x, y) => {
+                                    PathSegmentRecord::Line {
+                                        x_pt: path.x_pt + x,
+                                        y_pt: path.y_pt + y,
+                                    }
+                                }
+                                document_engine::test_support::drawn::MarkedSegment::Curve(
+                                    x1,
+                                    y1,
+                                    x2,
+                                    y2,
+                                    x,
+                                    y,
+                                ) => PathSegmentRecord::Curve {
+                                    x1_pt: path.x_pt + x1,
+                                    y1_pt: path.y_pt + y1,
+                                    x2_pt: path.x_pt + x2,
+                                    y2_pt: path.y_pt + y2,
+                                    x_pt: path.x_pt + x,
+                                    y_pt: path.y_pt + y,
+                                },
+                            })
+                            .collect(),
+                        width_pt: path.width_pt,
+                        colour: crate::oracle::compare::paint::quantise(path.colour),
+                        alpha: 255,
+                        order: path.order,
+                    })
+                    .collect(),
+            }
         })
         .collect();
     entry
@@ -948,10 +1068,11 @@ fn an_engine_that_refuses_a_recorded_document_fails_the_mechanism() {
         class: "internal".to_string(),
         reason: "the engine says no".to_string(),
     });
-    let outcome = crate::oracle::compare::office::compare_entry(
+    let outcome = crate::oracle::compare::office::compare_entry_with_marks(
         corpus_document("docx/picture"),
         Some(&entry),
         &refused,
+        &[],
         &tolerances(),
     );
     assert_eq!(outcome.mechanism_failures.len(), 1);
@@ -1033,15 +1154,17 @@ fn the_report_names_the_office_quantities_and_no_longer_denies_a_renderer() {
     let text = String::from_utf8(out).unwrap();
     assert!(
         text.contains(
-            "office compared: page count, page size, line text, position and size, pictures \
-             drawn, faces used"
+            "office compared: page count, page size, line text, position, size and colour, \
+             pictures drawn, painted areas, stroked paths, draw order, faces used, the drawn page, \
+             cell values"
         ),
         "{text}"
     );
     assert!(
-        text.contains("office not compared: face identity, glyph shapes, pixel appearance"),
+        text.contains("office not compared: face identity, glyph shapes, picture crop"),
         "{text}"
     );
+    assert!(!text.contains("pixel appearance"), "{text}");
     assert!(text.contains("coverage:"), "{text}");
     assert!(text.contains("Word headings: docx/report"), "{text}");
     assert!(!text.contains("no page renderer"), "{text}");
@@ -1078,10 +1201,7 @@ fn a_family_the_record_covers_with_no_outcome_says_so_about_the_record() {
 #[test]
 fn the_office_half_runs_without_the_rasteriser_and_the_pdf_half_says_why() {
     let area = TempArea::new("compare-no-rasteriser").unwrap();
-    let mut prepared = prepared(Decisions {
-        schema: 1,
-        decisions: Vec::new(),
-    });
+    let mut prepared = prepared(committed_decisions());
     prepared.pdf_absence = Some("there is no PDFium on this machine".to_string());
     let mut options = narrowed();
     options.evidence = area.path().join("evidence");
@@ -1102,7 +1222,10 @@ fn the_office_half_runs_without_the_rasteriser_and_the_pdf_half_says_why() {
     assert!(text.contains("office compared: page count"), "{text}");
     assert!(summary.compared > 0, "{summary:?}");
     assert!(!summary.failed, "{summary:?}");
-    assert_eq!(summary.pixel_pages, 0);
+    assert!(
+        summary.pixel_pages > 0,
+        "the Office pages are rasterised: {summary:?}"
+    );
 }
 
 #[test]
@@ -1167,6 +1290,56 @@ fn a_record_drawn_under_another_face_set_is_not_compared() {
 }
 
 #[test]
+fn a_record_that_cannot_be_read_is_not_masked_by_a_missing_fractions_file() {
+    let area = TempArea::new("compare-no-record").unwrap();
+    let root = area.path().join("record");
+    std::fs::create_dir_all(&root).unwrap();
+    let judged = crate::oracle::compare::office::run(
+        &tolerances(),
+        &root,
+        &["pptx/fills-outlines".to_string()],
+    )
+    .unwrap_or_else(|error| {
+        panic!("a missing record is reported, not refused with another error: {error:?}")
+    });
+    assert_eq!(judged.outcomes.len(), 1);
+    let reason = &judged.outcomes[0].not_compared[0].reason;
+    assert!(reason.contains("the record cannot be read"), "{reason}");
+    assert!(reason.contains("there is no record"), "{reason}");
+    assert!(!reason.contains("pixel-fractions"), "{reason}");
+    assert!(
+        judged.controls.is_empty(),
+        "an unreadable record must not run the Office pixel controls: {:?}",
+        judged.controls
+    );
+}
+
+#[test]
+fn a_cells_only_workbook_does_not_run_the_office_pixel_controls() {
+    let judged = crate::oracle::compare::office::run(
+        &tolerances(),
+        &crate::oracle::run::record_root(),
+        &["xlsx/formulas".to_string()],
+    )
+    .expect("the Office half runs on the committed record");
+    if judged.not_compared.is_some() {
+        return;
+    }
+    assert!(
+        judged
+            .outcomes
+            .iter()
+            .all(|outcome| !outcome.any_page_compared()),
+        "a cells-only workbook compares no page"
+    );
+    assert!(
+        judged.controls.is_empty(),
+        "a cells-only workbook must not run the Office pixel controls: {:?}",
+        judged.controls
+    );
+}
+
+#[test]
 fn a_recorded_page_the_engine_does_not_hold_is_a_page_count_divergence() {
     let mut entry = entry("docx/picture");
     let mut extra = entry.pages.pages[0].clone();
@@ -1193,5 +1366,176 @@ fn a_recorded_page_the_engine_does_not_hold_is_a_page_count_divergence() {
             .contains("the engine holds no such page"),
         "{}",
         outcome.not_compared[0].reason
+    );
+}
+
+#[test]
+fn the_office_comparison_gates_the_committed_corpus() {
+    let calibrated = calibration();
+    let judged = crate::oracle::compare::office::run(
+        &calibrated.office,
+        &crate::oracle::run::record_root(),
+        &[],
+    )
+    .expect("the Office half runs on the committed record");
+    if judged.not_compared.is_some() {
+        // Not compared is neither a pass nor a failure: a machine whose faces differ does not
+        // judge a picture it did not draw.
+        return;
+    }
+    assert!(!judged.outcomes.is_empty());
+    let controls: BTreeSet<&str> = judged
+        .controls
+        .iter()
+        .map(|control| control.name.as_str())
+        .collect();
+    assert!(controls.contains("office-pixels-self"), "{controls:?}");
+    assert!(controls.contains("office-pixels-perturbed"), "{controls:?}");
+    assert!(judged.controls.iter().all(|control| control.fired));
+    let (decisions, _) =
+        Decisions::read_with_digest(&Options::new().root).expect("the committed decisions");
+    let (statements, _) =
+        Statements::read_with_digest(&Options::new().root).expect("the committed statements");
+    let compared: BTreeSet<&str> = judged
+        .outcomes
+        .iter()
+        .filter(|outcome| outcome.compared())
+        .map(|outcome| outcome.document.as_str())
+        .collect();
+    let mut counts = BTreeMap::new();
+    for outcome in &judged.outcomes {
+        outcome.counts(&mut counts);
+    }
+    let (used, stale) = decisions.check(&counts, &compared);
+    assert!(stale.is_empty(), "stale decisions: {stale:?}");
+    assert!(!used.is_empty());
+    let statement_counts = crate::oracle::compare::statements::counts(&judged.outcomes, &compared);
+    let (statements_used, statements_stale) = statements.check(&statement_counts, &compared);
+    assert!(
+        statements_stale.is_empty(),
+        "stale statements: {statements_stale:?}"
+    );
+    let report = crate::oracle::compare::report::Report::new(
+        prepared(decisions).identity,
+        crate::oracle::compare::report::Scope::new(&[], &[], ""),
+        judged.controls,
+        judged.outcomes,
+        used,
+        stale,
+    )
+    .with_statements(statements_used, statements_stale);
+    let summary = report.summary();
+    assert_eq!(summary.undecided_divergences, 0, "{summary:?}");
+    assert_eq!(summary.pixel_regressions, 0, "{summary:?}");
+    assert_eq!(summary.controls_failed, 0, "{summary:?}");
+    assert!(summary.pixel_pages > 0, "{summary:?}");
+    assert!(!summary.failed, "{summary:?}");
+}
+
+#[test]
+fn a_fill_the_record_does_not_hold_fails_the_structure_comparison() {
+    let mut entry = own_entry("pptx/fills-outlines");
+    entry.pages.pages[0].fills.pop();
+    let outcome = compare_with("pptx/fills-outlines", Some(&entry));
+    let fills = kinds(&outcome, DivergenceKind::Fill);
+    assert!(
+        fills.iter().any(|divergence| divergence.sub == "extra"),
+        "{:?}",
+        outcome.divergences
+    );
+    let report = crate::oracle::compare::report::Report::new(
+        prepared(Decisions {
+            schema: 1,
+            decisions: Vec::new(),
+        })
+        .identity,
+        crate::oracle::compare::report::Scope::new(&[], &[], ""),
+        Vec::new(),
+        vec![outcome],
+        Vec::new(),
+        Vec::new(),
+    );
+    assert!(report.summary().undecided_divergences > 0);
+    assert!(report.summary().failed);
+}
+
+#[test]
+fn a_text_line_drawn_in_another_colour_is_a_colour_divergence() {
+    let mut entry = own_entry("docx/report");
+    let line = entry.pages.pages[0]
+        .lines
+        .first_mut()
+        .expect("the record holds a line");
+    line.colour = [1, 2, 3];
+    let outcome = compare_with("docx/report", Some(&entry));
+    let texts = kinds(&outcome, DivergenceKind::Text);
+    assert!(
+        texts.iter().any(|divergence| divergence.sub == "colour"),
+        "{:?}",
+        outcome.divergences
+    );
+}
+
+#[test]
+fn non_overlapping_elements_may_be_painted_in_any_order() {
+    let mut entry = own_entry("pptx/fills-outlines");
+    let page = &mut entry.pages.pages[0];
+    let (one, other) = {
+        let mut pair = None;
+        for (index, one) in page.fills.iter().enumerate() {
+            for (other_index, other) in page.fills.iter().enumerate().skip(index + 1) {
+                let overlaps = one.x_pt < other.x_pt + other.width_pt
+                    && other.x_pt < one.x_pt + one.width_pt
+                    && one.y_pt < other.y_pt + other.height_pt
+                    && other.y_pt < one.y_pt + one.height_pt;
+                if !overlaps && one.order != other.order {
+                    pair = Some((index, other_index));
+                    break;
+                }
+            }
+            if pair.is_some() {
+                break;
+            }
+        }
+        pair.expect("the shape's outline has non-overlapping sides")
+    };
+    let order = page.fills[one].order;
+    page.fills[one].order = page.fills[other].order;
+    page.fills[other].order = order;
+    let outcome = compare_with("pptx/fills-outlines", Some(&entry));
+    assert!(outcome.divergences.is_empty(), "{:?}", outcome.divergences);
+}
+
+#[test]
+fn overlapping_elements_painted_in_another_order_are_an_order_divergence() {
+    let mut entry = own_entry("pptx/fills-outlines");
+    let page = &mut entry.pages.pages[0];
+    let (one, other) = {
+        let mut pair = None;
+        for (index, one) in page.fills.iter().enumerate() {
+            for (other_index, other) in page.fills.iter().enumerate().skip(index + 1) {
+                let overlaps = one.x_pt < other.x_pt + other.width_pt
+                    && other.x_pt < one.x_pt + one.width_pt
+                    && one.y_pt < other.y_pt + other.height_pt
+                    && other.y_pt < one.y_pt + one.height_pt;
+                if overlaps && one.order != other.order {
+                    pair = Some((index, other_index));
+                    break;
+                }
+            }
+            if pair.is_some() {
+                break;
+            }
+        }
+        pair.expect("the shape's fill overlaps its outline rules")
+    };
+    let order = page.fills[one].order;
+    page.fills[one].order = page.fills[other].order;
+    page.fills[other].order = order;
+    let outcome = compare_with("pptx/fills-outlines", Some(&entry));
+    assert!(
+        !kinds(&outcome, DivergenceKind::Order).is_empty(),
+        "{:?}",
+        outcome.divergences
     );
 }

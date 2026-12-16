@@ -73,46 +73,97 @@
             "text": "Name Role City",
             "x_pt": 62.2,
             "y_pt": 66.501,
-            "size_pt": 11.0
+            "size_pt": 11.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 330.498,
+            "order": 0
           },
           {
             "text": "Ada Engineer Minsk",
             "x_pt": 62.2,
             "y_pt": 79.151,
-            "size_pt": 11.0
+            "size_pt": 11.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 339.683,
+            "order": 3
           },
           {
             "text": "Bo Designer Grodno",
             "x_pt": 62.2,
             "y_pt": 91.801,
-            "size_pt": 11.0
+            "size_pt": 11.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 345.183,
+            "order": 6
           },
           {
             "text": "Cy Writer Vitebsk",
             "x_pt": 62.2,
             "y_pt": 104.451,
-            "size_pt": 11.0
+            "size_pt": 11.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 345.777,
+            "order": 9
           },
           {
             "text": "Di Analyst Gomel",
             "x_pt": 62.2,
             "y_pt": 117.101,
-            "size_pt": 11.0
+            "size_pt": 11.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 341.487,
+            "order": 12
           },
           {
             "text": "Ed Editor Brest",
             "x_pt": 62.2,
             "y_pt": 129.751,
-            "size_pt": 11.0
+            "size_pt": 11.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 334.777,
+            "order": 15
           },
           {
             "text": "Total 5 —",
             "x_pt": 62.2,
             "y_pt": 142.401,
-            "size_pt": 11.0
+            "size_pt": 11.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 322.6,
+            "order": 18
           }
         ],
-        "pictures": []
+        "pictures": [],
+        "fills": [],
+        "paths": []
       }
     ]
   },

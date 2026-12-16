@@ -69,13 +69,15 @@ the crate's own suite (including its vocabulary restatement scan) and this harne
 the `gate` target. The development oracle is the crate's other development-only target,
 `dev/oracle_target.rs`: it records what
 LibreOffice lays out for the documents the corpus declares, and it compares the engine's own output
-against two outside opinions — the Office pages against that committed record, on content, each
-workbook's cells against the record's cell values, and the PDF pages against PDFium, on pixels
+against two outside opinions — the Office pages against that committed record, on structure (lines,
+pictures, painted areas, stroked paths, draw order, text colour) and on pixels, each workbook's
+cells against the record's cell values, and the PDF pages against PDFium, on pixels
 (`dev/oracle/compare/README.md`). The Office half needs no outside program at compare time, so an
 ordinary run compares all four families on a machine whose faces match the record's; only the PDF
 half is skipped, with a stated reason, on a machine without PDFium, and only the Office half is
-reported as not compared, with a stated reason, on a machine whose faces differ. It is a report, not
-a gate. The third target, `dev/measure.rs`, is the instrument the Word layout data is measured with:
+reported as not compared, with a stated reason, on a machine whose faces differ. It is a gate:
+undecided divergences, stale decisions or statements, pixel regressions and failed controls fail it.
+The third target, `dev/measure.rs`, is the instrument the Word layout data is measured with:
 its hidden `write` mode rewrites the tables and their record from the font programs, and its
 ordinary test recomputes the tables it can measure and compares them with what is committed, naming
 the two it skipped without the fetched program.

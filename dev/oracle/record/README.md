@@ -9,12 +9,14 @@ judged on, and the tree commits none: every corpus input is synthesised in code.
 an output an outside producer was judged on, kept so the pages can be rasterised and reviewed later.
 Nothing in the engine's build or tests reads it; the oracle's own tests read it to prove it is whole.
 The comparison reads this record twice: the Office half judges the engine's own rendered pages
-against the pages recorded here — page count, page size, every line's text, position and size, every
-picture's box and whether a page drew text — and, for a workbook, its own computed cell values
-against the ones recorded here; the PDF half judges the engine's own PDF
-output against PDFium (`../compare/README.md`). A workbook the corpus builds is the exception the
-entry itself states: it holds no geometry, so its pages are recorded but not compared, and what the
-record is for there is the `cells` table.
+against the pages recorded here — page count, page size, every line's text, position, size and
+colour, every picture's box, every painted area with its extent, colour and alpha, every stroked path
+with its geometry, width, colour and alpha, the draw order of overlapping elements, whether a page drew text,
+and each claimed page's pixel fraction ratcheted against `pixel-fractions.json` — and, for a
+workbook, its own computed cell values against the ones recorded here; the PDF half judges the
+engine's own PDF output against PDFium (`../compare/README.md`). A workbook the corpus builds is the
+exception the entry itself states: it holds no geometry, so its pages are recorded but not compared,
+and what the record is for there is the `cells` table.
 
 Reading an entry needs nothing but this directory: no LibreOffice, no network, no build. Reading it
 also checks it: the kept PDF must be the one its entry describes — the same object graph, and the
@@ -41,17 +43,19 @@ identity states. `../README.md` shows the tree.
   and `produced.digest` the digest of the kept file's object graph with the reference's own stamps
   and its font encoding left out (see `../src/canonical.rs` for exactly what, and why).
 - `pages.pages` is every page the reference laid the document out into, each with its size in
-  points, its lines and its pictures, and the faces it drew a glyph in. Every line states its text,
-  its `x_pt` and `y_pt` and its `size_pt`: `x_pt` is the distance from the page's left edge to the
-  line's start, `y_pt` the distance from its top edge to the line's baseline, and `size_pt` the size
-  the line is drawn at. Every picture states its box the same way: `x_pt` from the left edge to its
-  left side, `y_pt` from the top edge to its top side, and `width_pt` and `height_pt` its sides.
-  Lines and pictures are in visual order — from the top of the page down, and from the left across —
-  so a running header comes first and a footer last, whatever order the content streams draw them
-  in. A run on another baseline is another line, which is why a superscript marker stands beside the
-  line it marks. `pages.blank` names every page that carries no ink, with the reason it is empty. A
-  page that draws nothing lists no face and no line, and a page whose only ink is a running header
-  or footer is not blank.
+  points, its lines, its pictures, its filled areas and its stroked paths, and the faces it drew a
+  glyph in. Every line states its text, its `x_pt` and `y_pt`, its `size_pt`, its eight-bit
+  `colour`, its `width_pt` and its paint `order`: `x_pt` is the distance from the page's left edge
+  to the line's start, `y_pt` the distance from its top edge to the line's baseline, and `size_pt`
+  the size the line is drawn at. Every picture states its box the same way and its paint `order`.
+  Every filled area states its extent, its eight-bit `colour` and `alpha`, and its `order`; every
+  stroked path states its segments in page coordinates, its width, colour, alpha and `order`. Lines
+  and pictures are in visual order — from the top of the page down, and from the left across — so a
+  running header comes first and a footer last, whatever order the content streams draw them in; the
+  `order` field carries the paint order the pages show. A run on another baseline is another line,
+  which is why a superscript marker stands beside the line it marks. `pages.blank` names every page
+  that carries no ink, with the reason it is empty. A page that draws nothing lists no face and no
+  line, and a page whose only ink is a running header or footer is not blank.
 - `faces.named` is what the document itself asks for, and where it says so. `faces.default` is the
   family the pages were actually drawn in when the document names nothing at all — a created Word
   document names nothing, so this is what the reference laid it out in: its own default when the
@@ -116,11 +120,17 @@ so a machine that installs another version of one answers another set digest and
 even though the names agree; a verification compares the per-face digests too, so a record whose drawn
 faces moved is refused rather than read as this machine's.
 
-`identity.json` also names the reading that grouped the recorded lines and the band it grouped them
-by — the reading's own source digest and `line_band_pt`. The digest covers both sources that decide a
-recorded coordinate: `../src/positions.rs`, the walk, then `../src/pages.rs`, the page box and content
-streams it walks. A change to either changes what the recorded lines mean, so verification refuses
-the record until it is re-recorded.
+`identity.json` also names the reading that grouped the recorded lines, pictures, painted areas and
+strokes and the band it grouped them by — the reading's own source digest and `line_band_pt`. The
+digest covers every module the extraction uses: `../src/positions.rs`, the walk, `../src/pages.rs`,
+the page box and content streams it walks, and `../src/ink.rs`, its ink rule and drawn faces. A
+change to any of them changes what the recorded pages mean, so verification refuses the record
+until it is re-recorded.
+
+`pixel-fractions.json` is the ratchet beside the entry: each compared Office page's pixel class and
+pixel counts, with the fraction they state, recorded for the comparison to compare against. It is
+written only by the `record` mode and read by the comparison; an ordinary run never rewrites it. It
+is separate from `document.json` so that file stays derived from the produced PDF alone.
 
 ## `declared-moves.json`
 

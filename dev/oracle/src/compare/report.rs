@@ -7,7 +7,7 @@
 //! replaced on every run rather than accumulating, is ignored by version control, and is bounded:
 //! each side is scaled to a small long side and the total is checked against a stated ceiling.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::Path;
 
@@ -25,9 +25,9 @@ use crate::oracle::compare::render::{Drawn, SideDocument};
 use crate::oracle::compare::{Error, Rendered, metric};
 use crate::oracle::pdfium::{Rasteriser, bare};
 
-/// The report's shape version. Four states the workbook cell comparison beside every divergence: a
-/// per-document table of the values the engine computed and the reference recorded.
-pub const SCHEMA: u32 = 4;
+/// The report's shape version. Five states the Office pixel metric, its statements and undecided
+/// divergences beside the divergence rows.
+pub const SCHEMA: u32 = 5;
 
 /// The longest side an evidence image keeps. The comparison itself is at the calibration's own long
 /// side (`calibration.json`'s `metric.long_side_px`); evidence is for a human to see what diverged,
@@ -53,6 +53,8 @@ pub struct Identity {
     pub decisions_sha256: String,
     /// The cell decisions' digest, bare hexadecimal.
     pub cell_decisions_sha256: String,
+    /// The statements' digest, bare hexadecimal.
+    pub statements_sha256: String,
     /// The tool that wrote the report.
     pub tool: String,
     /// The long side both sides were asked for.
@@ -80,6 +82,7 @@ impl Identity {
         calibration_sha256: String,
         decisions_sha256: String,
         cell_decisions_sha256: String,
+        statements_sha256: String,
     ) -> Self {
         Self {
             engine_build: crate::crate_identity::crate_identity().build.clone(),
@@ -88,6 +91,7 @@ impl Identity {
             calibration_sha256: bare(&calibration_sha256).to_string(),
             decisions_sha256: bare(&decisions_sha256).to_string(),
             cell_decisions_sha256: bare(&cell_decisions_sha256).to_string(),
+            statements_sha256: bare(&statements_sha256).to_string(),
             tool: crate::oracle::RECORDED_BY.to_string(),
             long_side_px: calibration.metric.long_side_px,
             max_scale: f64::from(calibration.metric.max_scale),
@@ -219,7 +223,7 @@ pub struct Summary {
     pub pages: usize,
     /// How many pages both sides answered for.
     pub compared: usize,
-    /// How many pages had their pixels compared. Only the PDF half compares pixels.
+    /// How many pages had their pixels compared, by either half.
     pub pixel_pages: usize,
     /// How many pages the outside side holds: the rasteriser's for a PDF, the record's for an
     /// Office document.
@@ -244,12 +248,33 @@ pub struct Summary {
     pub cells_unreviewed: usize,
     /// How many recorded decisions no longer attach.
     pub stale_decisions: usize,
+    /// How many recorded statements this run used.
+    pub statements_used: usize,
+    /// How many recorded statements no longer attach.
+    pub statements_stale: usize,
     /// How many recorded cell decisions no longer cover a disagreement.
     pub stale_cell_decisions: usize,
+    /// Divergences no decision or statement covers: the run fails on any.
+    pub undecided_divergences: usize,
+    /// Office pages whose pixel fraction is higher than the recorded one.
+    pub pixel_regressions: usize,
+    /// Office pages above their class's target: printed as known gaps, never a failure.
+    pub pixel_known_gaps: usize,
+    /// Office pages whose pixel fraction is lower than the recorded one.
+    pub pixel_improvements: usize,
     /// How many controls did not fire.
     pub controls_failed: usize,
-    /// Whether the run failed. A divergence never makes this true by itself.
+    /// Whether the run failed.
     pub failed: bool,
+}
+
+/// The statements this run used and the ones that went stale.
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct StatementsReport {
+    /// The statements that attached.
+    pub used: Vec<crate::oracle::compare::statements::Statement>,
+    /// The statements that no longer attach.
+    pub stale: Vec<String>,
 }
 
 /// The whole report.
@@ -265,10 +290,13 @@ pub struct Report {
     pub coverage: Vec<Feature>,
     /// Every family, in the engine's fixed order.
     pub families: Vec<FamilyReport>,
-    /// The controls, which ran on every invocation that had a rasteriser.
+    /// The controls: the PDF controls when the rasteriser ran, and the Office pixel controls when
+    /// an Office page was compared.
     pub controls: Vec<Control>,
     /// The decisions this run used and the ones that went stale.
     pub decisions: DecisionsReport,
+    /// The statements this run used and the ones that went stale.
+    pub statements: StatementsReport,
     /// Every workbook's cell comparison, in corpus order.
     pub cells: Vec<CellOutcome>,
     /// The cell decisions this run used and the ones that went stale.
@@ -277,6 +305,9 @@ pub struct Report {
     pub evidence: Vec<Evidence>,
     /// The counts.
     pub summary: Summary,
+    /// The families this run explicitly reported as not compared, with their reasons.
+    #[serde(skip)]
+    explicitly_not_compared: BTreeSet<Family>,
 }
 
 impl Report {
@@ -341,6 +372,7 @@ impl Report {
             families,
             controls,
             decisions: DecisionsReport { used, stale },
+            statements: StatementsReport::default(),
             cells: Vec::new(),
             cell_decisions: CellDecisionsReport {
                 used: Vec::new(),
@@ -348,6 +380,7 @@ impl Report {
             },
             evidence: Vec::new(),
             summary: Summary::default(),
+            explicitly_not_compared: BTreeSet::new(),
         };
         report.summary = report.count();
         report
@@ -367,6 +400,18 @@ impl Report {
         self
     }
 
+    /// Add the document-level statements and recount.
+    #[must_use]
+    pub fn with_statements(
+        mut self,
+        used: Vec<crate::oracle::compare::statements::Statement>,
+        stale: Vec<String>,
+    ) -> Self {
+        self.statements = StatementsReport { used, stale };
+        self.summary = self.count();
+        self
+    }
+
     /// State that a family was not compared, with the reason this run has for it.
     ///
     /// It is what a run without the outside rasteriser says about the PDF half: the reason is the
@@ -380,6 +425,7 @@ impl Report {
             report.compared = false;
             report.reason = reason.to_string();
         }
+        self.explicitly_not_compared.insert(family);
         self.summary = self.count();
     }
 
@@ -398,6 +444,8 @@ impl Report {
                 .map(|family| family.documents.len())
                 .sum(),
             stale_decisions: self.decisions.stale.len(),
+            statements_used: self.statements.used.len(),
+            statements_stale: self.statements.stale.len(),
             stale_cell_decisions: self.cell_decisions.stale.len(),
             controls_failed: self
                 .controls
@@ -406,6 +454,18 @@ impl Report {
                 .count(),
             ..Summary::default()
         };
+        let used_decisions: std::collections::BTreeSet<&str> = self
+            .decisions
+            .used
+            .iter()
+            .map(|decision| decision.key.as_str())
+            .collect();
+        let used_statements: std::collections::BTreeSet<&str> = self
+            .statements
+            .used
+            .iter()
+            .map(|statement| statement.key.as_str())
+            .collect();
         for outcome in &self.cells {
             summary.cells_compared += outcome.compared;
             summary.cells_agreed += outcome.agreed;
@@ -416,13 +476,39 @@ impl Report {
         for family in &self.families {
             for document in &family.documents {
                 summary.outside_pages += document.outside_pages.unwrap_or(0) as usize;
+                let statement_key = crate::oracle::compare::statements::key(
+                    family.family.as_str(),
+                    &document.document,
+                );
                 for page in &document.pages {
                     summary.pages += 1;
                     if page.outcome.is_compared() {
                         summary.compared += 1;
                     }
-                    if page.pixels.is_some() {
+                    if page.pixels.is_some() || page.office_pixels.is_some() {
                         summary.pixel_pages += 1;
+                    }
+                    if let Some(pixels) = &page.office_pixels {
+                        if pixels.regression {
+                            summary.pixel_regressions += 1;
+                        }
+                        if pixels.known_gap {
+                            summary.pixel_known_gaps += 1;
+                        }
+                        if pixels.improvement {
+                            summary.pixel_improvements += 1;
+                        }
+                    }
+                }
+                for divergence in &document.divergences {
+                    if family.family == Family::Pdf {
+                        continue;
+                    }
+                    let decided = used_decisions.contains(divergence.key.as_str())
+                        || (crate::oracle::compare::statements::line_height(divergence)
+                            && used_statements.contains(statement_key.as_str()));
+                    if !decided {
+                        summary.undecided_divergences += 1;
                     }
                 }
                 summary.divergences += document.divergences.len();
@@ -432,12 +518,19 @@ impl Report {
             }
         }
         summary.failed = summary.stale_decisions > 0
+            || summary.statements_stale > 0
             || summary.stale_cell_decisions > 0
+            || summary.undecided_divergences > 0
+            || summary.pixel_regressions > 0
             || summary.controls_failed > 0
             || summary.mechanism_failures > 0
             // Nothing compared at all: neither a page nor a cell. A run whose pages were not
-            // compared but whose workbook cells were has still judged something.
-            || (summary.compared == 0 && summary.cells_compared == 0);
+            // compared but whose workbook cells were has still judged something. When every family
+            // was explicitly reported as not compared, the stated outcome is neither pass nor
+            // failure rather than a missing comparison.
+            || (summary.compared == 0
+                && summary.cells_compared == 0
+                && self.explicitly_not_compared.len() < Family::ALL.len());
         summary
     }
 }
@@ -518,7 +611,18 @@ fn office_compared(report: &Report) -> bool {
 /// Print the report, deterministically.
 pub fn print(report: &Report, out: &mut dyn Write) {
     if report.controls.is_empty() {
-        let _ = writeln!(out, "controls: none ran — the PDF half did not run");
+        let pdf_compared = report
+            .families
+            .iter()
+            .any(|family| family.family == Family::Pdf && family.compared);
+        let reason = if pdf_compared {
+            "no compared page produced a picture to compare"
+        } else if office_compared(report) {
+            "the PDF half did not run and no compared Office page produced a picture"
+        } else {
+            "neither half compared a page"
+        };
+        let _ = writeln!(out, "controls: none ran — {reason}");
     } else {
         let _ = writeln!(
             out,
@@ -598,7 +702,12 @@ pub fn print(report: &Report, out: &mut dyn Write) {
                 );
             }
             for page in &document.pages {
-                if page.outcome == PageState::Pass {
+                if page.outcome == PageState::Pass
+                    && !page
+                        .office_pixels
+                        .as_ref()
+                        .is_some_and(|pixels| pixels.regression)
+                {
                     let _ = writeln!(
                         out,
                         "  page {}: pass{}",
@@ -609,6 +718,33 @@ pub fn print(report: &Report, out: &mut dyn Write) {
                                 " — {} of {} blocks ({})",
                                 pixels.changed_blocks, pixels.total_blocks, pixels.fraction
                             ))
+                    );
+                }
+                if let Some(pixels) = &page.office_pixels {
+                    let mut suffix = String::new();
+                    if pixels.regression {
+                        suffix
+                            .push_str(&format!(" — REGRESSION from {}", pixels.recorded_fraction));
+                    } else if pixels.improvement {
+                        suffix
+                            .push_str(&format!(" — improvement from {}", pixels.recorded_fraction));
+                    }
+                    if pixels.known_gap {
+                        suffix.push_str(&format!(
+                            " — known gap of the {} class",
+                            pixels.class.as_str()
+                        ));
+                    }
+                    let _ = writeln!(
+                        out,
+                        "  page {}: pixels {} ({} of {}), class {}, target {}{}",
+                        page.page,
+                        pixels.fraction,
+                        pixels.changed_pixels,
+                        pixels.total_pixels,
+                        pixels.class.as_str(),
+                        pixels.threshold,
+                        suffix
                     );
                 }
             }
@@ -698,6 +834,15 @@ pub fn print(report: &Report, out: &mut dyn Write) {
     for key in &report.decisions.stale {
         let _ = writeln!(out, "  stale decision: {key}");
     }
+    let _ = writeln!(
+        out,
+        "statements: {} used, {} stale",
+        report.statements.used.len(),
+        report.statements.stale.len()
+    );
+    for key in &report.statements.stale {
+        let _ = writeln!(out, "  stale statement: {key}");
+    }
     if !report.cells.is_empty() {
         let _ = writeln!(
             out,
@@ -755,17 +900,22 @@ pub fn print_summary(report: &Report, out: &mut dyn Write) {
     let summary = &report.summary;
     let _ = writeln!(
         out,
-        "summary: {} documents, {} pages, {} compared, {} pixel pages, {} outside pages, {} divergences, {} stated, {} not compared, {} mechanism failures, {} stale decisions, {} controls failed",
+        "summary: {} documents, {} pages, {} compared, {} pixel pages, {} outside pages, {} divergences, {} undecided, {} stated, {} not compared, {} mechanism failures, {} stale decisions, {} stale statements, {} pixel regressions, {} known gaps, {} improvements, {} controls failed",
         summary.documents,
         summary.pages,
         summary.compared,
         summary.pixel_pages,
         summary.outside_pages,
         summary.divergences,
+        summary.undecided_divergences,
         summary.stated,
         summary.not_compared,
         summary.mechanism_failures,
         summary.stale_decisions,
+        summary.statements_stale,
+        summary.pixel_regressions,
+        summary.pixel_known_gaps,
+        summary.pixel_improvements,
         summary.controls_failed
     );
     let _ = writeln!(
@@ -778,11 +928,14 @@ pub fn print_summary(report: &Report, out: &mut dyn Write) {
         summary.cells_unreviewed,
         summary.stale_cell_decisions
     );
-    let _ = writeln!(
-        out,
-        "verdict: {}",
-        if summary.failed { "FAIL" } else { "PASS" }
-    );
+    let verdict = if summary.failed {
+        "FAIL"
+    } else if summary.compared == 0 && summary.cells_compared == 0 {
+        "NOT COMPARED"
+    } else {
+        "PASS"
+    };
+    let _ = writeln!(out, "verdict: {verdict}");
 }
 
 /// Write the report and its evidence.
@@ -1052,8 +1205,9 @@ mod tests {
     use crate::oracle::compare::cases::Class;
     use crate::oracle::compare::metric::{
         Attribution, Calibration, Cause, Divergence, DivergenceKind, MechanismFailure,
-        MechanismKind, PageOutcome, PixelOutcome,
+        MechanismKind, OfficePixelOutcome, PageOutcome, PixelOutcome,
     };
+    use crate::oracle::compare::paint::OfficePixelClass;
     use crate::oracle::compare::render::{Dimensions, Drawn, SidePage, SideState};
     use document_engine::vocabulary::Family;
 
@@ -1068,6 +1222,7 @@ mod tests {
             calibration_sha256: "00".repeat(32),
             decisions_sha256: "00".repeat(32),
             cell_decisions_sha256: "00".repeat(32),
+            statements_sha256: "00".repeat(32),
             tool: "page-oracle 0.1.0".to_string(),
             long_side_px: calibration.metric.long_side_px,
             max_scale: f64::from(calibration.metric.max_scale),
@@ -1155,6 +1310,7 @@ mod tests {
                     fraction: "0.100000".to_string(),
                     threshold: "0.010000".to_string(),
                 }),
+                office_pixels: None,
                 outcome: PageState::Divergence,
             }],
             divergences: vec![Divergence {
@@ -1187,7 +1343,27 @@ mod tests {
     }
 
     #[test]
-    fn a_divergence_alone_does_not_fail_the_run() {
+    fn an_undecided_office_divergence_fails_the_run() {
+        let mut document = outcome();
+        document.document = "docx/report".to_string();
+        document.family = Family::Docx;
+        document.divergences[0].key = "docx/report/1/fill/extra".to_string();
+        let report = Report::new(
+            identity(),
+            Scope::new(&[], &[], ""),
+            vec![control()],
+            vec![document],
+            Vec::new(),
+            Vec::new(),
+        );
+        let summary = report.summary();
+        assert_eq!(summary.divergences, 1);
+        assert_eq!(summary.undecided_divergences, 1);
+        assert!(summary.failed);
+    }
+
+    #[test]
+    fn an_undecided_pdf_divergence_is_still_only_reported() {
         let report = Report::new(
             identity(),
             Scope::new(&[], &[], ""),
@@ -1198,6 +1374,125 @@ mod tests {
         );
         let summary = report.summary();
         assert_eq!(summary.divergences, 1);
+        assert_eq!(summary.undecided_divergences, 0);
+        assert!(!summary.failed);
+    }
+
+    /// An Office page carrying the stated pixel numbers and no structural divergence.
+    fn office_pixel_page(regression: bool, known_gap: bool, improvement: bool) -> DocumentOutcome {
+        let mut document = outcome();
+        document.document = "docx/report".to_string();
+        document.family = Family::Docx;
+        document.divergences.clear();
+        document.pages[0].pixels = None;
+        document.pages[0].outcome = PageState::Pass;
+        document.pages[0].office_pixels = Some(OfficePixelOutcome {
+            class: OfficePixelClass::Text,
+            changed_pixels: 10,
+            total_pixels: 100,
+            fraction: "0.100000".to_string(),
+            threshold: "0.010000".to_string(),
+            recorded_fraction: "0.050000".to_string(),
+            known_gap,
+            regression,
+            improvement,
+        });
+        document
+    }
+
+    #[test]
+    fn an_office_pixel_regression_fails_the_run() {
+        let report = Report::new(
+            identity(),
+            Scope::new(&[], &[], ""),
+            vec![control()],
+            vec![office_pixel_page(true, true, false)],
+            Vec::new(),
+            Vec::new(),
+        );
+        let summary = report.summary();
+        assert_eq!(summary.pixel_regressions, 1);
+        assert_eq!(summary.pixel_known_gaps, 1);
+        assert!(summary.failed);
+        let mut out = Vec::new();
+        print(&report, &mut out);
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.contains("REGRESSION from 0.050000"), "{text}");
+        assert!(text.contains("known gap of the text class"), "{text}");
+        assert!(!text.contains("page 1: pass"), "{text}");
+    }
+
+    #[test]
+    fn a_known_gap_or_an_improvement_does_not_fail_the_run() {
+        let report = Report::new(
+            identity(),
+            Scope::new(&[], &[], ""),
+            vec![control()],
+            vec![office_pixel_page(false, true, false)],
+            Vec::new(),
+            Vec::new(),
+        );
+        assert!(!report.summary().failed, "{:?}", report.summary());
+
+        let report = Report::new(
+            identity(),
+            Scope::new(&[], &[], ""),
+            vec![control()],
+            vec![office_pixel_page(false, false, true)],
+            Vec::new(),
+            Vec::new(),
+        );
+        let summary = report.summary();
+        assert_eq!(summary.pixel_improvements, 1);
+        assert!(!summary.failed);
+        let mut out = Vec::new();
+        print(&report, &mut out);
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.contains("improvement from 0.050000"), "{text}");
+    }
+
+    #[test]
+    fn an_empty_control_list_names_both_halves_honestly() {
+        let report = Report::new(
+            identity(),
+            Scope::new(&[], &[], ""),
+            Vec::new(),
+            vec![office_pixel_page(false, false, false)],
+            Vec::new(),
+            Vec::new(),
+        );
+        let mut out = Vec::new();
+        print(&report, &mut out);
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.contains("controls: none ran"), "{text}");
+        assert!(!text.contains("the PDF half did not run\n"), "{text}");
+        assert!(text.contains("Office"), "{text}");
+    }
+
+    #[test]
+    fn a_decided_divergence_does_not_fail_the_run() {
+        let mut document = outcome();
+        document.document = "docx/report".to_string();
+        document.family = Family::Docx;
+        document.divergences[0].key = "docx/report/1/fill/extra".to_string();
+        let decision = crate::oracle::compare::decisions::Decision {
+            key: "docx/report/1/fill/extra".to_string(),
+            count: 1,
+            cause: Cause::Unexplained,
+            category: crate::oracle::compare::decisions::Category::EngineDefect,
+            reason: "a decision this test records".to_string(),
+        };
+        let report = Report::new(
+            identity(),
+            Scope::new(&[], &[], ""),
+            vec![control()],
+            vec![document],
+            vec![decision],
+            Vec::new(),
+        );
+        let summary = report.summary();
+        assert_eq!(summary.divergences, 1);
+        assert_eq!(summary.undecided_divergences, 0);
         assert!(!summary.failed);
     }
 
@@ -1334,6 +1629,26 @@ mod tests {
             Vec::new(),
         );
         assert!(report.summary().failed);
+    }
+
+    #[test]
+    fn a_run_whose_families_are_all_explicitly_not_compared_does_not_fail() {
+        let mut report = Report::new(
+            identity(),
+            Scope::new(&[], &[], ""),
+            vec![control()],
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+        );
+        for family in Family::ALL {
+            report.not_compared(family, "the face set differs from the record's");
+        }
+        assert!(!report.summary().failed, "{:?}", report.summary());
+        let mut printed = Vec::new();
+        print_summary(&report, &mut printed);
+        let printed = String::from_utf8(printed).expect("the summary is UTF-8");
+        assert!(printed.contains("verdict: NOT COMPARED"), "{printed}");
     }
 
     #[test]

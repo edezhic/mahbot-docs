@@ -89,6 +89,8 @@ fn page(document: &Document, number: u32, id: ObjectId) -> Result<(PageRecord, b
             faces: drawn.faces,
             lines: positions.lines,
             pictures: positions.pictures,
+            fills: positions.fills,
+            paths: positions.paths,
         },
         drawn.ink,
     ))
@@ -382,6 +384,9 @@ mod tests {
                 x_pt: 10.0,
                 y_pt: 831.89,
                 size_pt: 12.0,
+                colour: [0, 0, 0],
+                width_pt: 12.0,
+                order: 0,
             }]
         );
         assert!(pages[0].pictures.is_empty());
