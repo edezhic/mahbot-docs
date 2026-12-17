@@ -235,11 +235,7 @@ pub const COVERAGE: &[(&str, Option<&str>, Option<&str>)] = &[
             "the writer states no alignment but a deck title's own left one, so no recorded page shows a centred, right-aligned or justified line",
         ),
     ),
-    (
-        "Word section columns",
-        None,
-        Some("the writer states no columns, so no recorded Word page is laid out in more than one"),
-    ),
+    ("Word section columns", Some("docx/columns-paginated"), None),
     (
         "stated column widths and row heights",
         None,

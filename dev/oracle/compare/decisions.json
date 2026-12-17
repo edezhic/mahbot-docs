@@ -2,25 +2,43 @@
   "schema": 1,
   "decisions": [
     {
-      "key": "docx/core-symbols/2/fill/extra",
-      "count": 2,
-      "cause": "unexplained",
-      "category": "engine-defect",
-      "reason": "the comparison shows: the engine paints an area at (71.750, 187.240) pt, 0.500 by 11.831 pt, #000000, which the record does not hold. Recorded as a known gap until the drawing work closes it."
+      "key": "docx/clipped-word/1/text/extra",
+      "count": 1,
+      "cause": "declared-departure",
+      "observed_cause": "unexplained",
+      "category": "out-of-scope",
+      "reason": "a word wider than its column is a deliberate departure: the engine clips it at the column's edge and keeps it whole on one line, where the reference splits it into character chunks across lines"
+    },
+    {
+      "key": "docx/clipped-word/1/text/missing",
+      "count": 5,
+      "cause": "declared-departure",
+      "observed_cause": "unexplained",
+      "category": "out-of-scope",
+      "reason": "a word wider than its column is a deliberate departure: the engine clips it at the column's edge and keeps it whole on one line, where the reference splits it into character chunks across lines"
     },
     {
       "key": "docx/core-symbols/2/fill/missing",
-      "count": 2,
+      "count": 4,
       "cause": "unexplained",
       "category": "engine-defect",
       "reason": "the comparison shows: the recorded painted area at (72.050, 164.401) pt, 0.500 by 12.600 pt, #000000 is missing from the engine's page. Recorded as a known gap until the drawing work closes it."
     },
     {
-      "key": "docx/core-symbols/2/fill/moved",
-      "count": 2,
-      "cause": "unexplained",
-      "category": "engine-defect",
-      "reason": "the comparison shows: the recorded painted area at (72.050, 164.401) pt is painted by the engine at (72.000, 186.740) pt. Recorded as a known gap until the drawing work closes it."
+      "key": "docx/numbering-fallback/1/text/extra",
+      "count": 1,
+      "cause": "declared-departure",
+      "observed_cause": "unexplained",
+      "category": "out-of-scope",
+      "reason": "a list level format that needs a language rule is a deliberate departure: the engine writes the counter in decimal and names the fallback, where the reference spells the cardinal text"
+    },
+    {
+      "key": "docx/numbering-fallback/1/text/missing",
+      "count": 1,
+      "cause": "declared-departure",
+      "observed_cause": "unexplained",
+      "category": "out-of-scope",
+      "reason": "a list level format that needs a language rule is a deliberate departure: the engine writes the counter in decimal and names the fallback, where the reference spells the cardinal text"
     },
     {
       "key": "docx/report/1/fill/extra",
@@ -28,13 +46,6 @@
       "cause": "unexplained",
       "category": "engine-defect",
       "reason": "the comparison shows: the engine paints an area at (222.200, 257.384) pt, 0.500 by 11.499 pt, #000000, which the record does not hold. Recorded as a known gap until the drawing work closes it."
-    },
-    {
-      "key": "docx/report/1/fill/missing",
-      "count": 1,
-      "cause": "unexplained",
-      "category": "engine-defect",
-      "reason": "the comparison shows: the recorded painted area at (72.100, 446.401) pt, 131.900 by 0.500 pt, #0563C1 is missing from the engine's page. Recorded as a known gap until the drawing work closes it."
     },
     {
       "key": "docx/report/1/fill/resized",
@@ -72,25 +83,27 @@
       "reason": "The engine fills a contents entry's dot leader with its own count of dots to the tab stop, and the reference's count differs by one, so the entry's characters differ from the record's. The title and the page number agree; the dots and the space before the number do not. The footnote's mark is one line more: the engine separates the mark from the word it belongs to, so the line reads \"footnote. 1\" where the record glues the two, and the same words stand on both."
     },
     {
-      "key": "docx/symbols/2/fill/extra",
-      "count": 2,
-      "cause": "unexplained",
-      "category": "engine-defect",
-      "reason": "the comparison shows: the engine paints an area at (71.750, 279.232) pt, 0.500 by 13.398 pt, #000000, which the record does not hold. Recorded as a known gap until the drawing work closes it."
-    },
-    {
       "key": "docx/symbols/2/fill/missing",
-      "count": 2,
+      "count": 4,
       "cause": "unexplained",
       "category": "engine-defect",
       "reason": "the comparison shows: the recorded painted area at (72.050, 233.701) pt, 0.500 by 12.600 pt, #000000 is missing from the engine's page. Recorded as a known gap until the drawing work closes it."
     },
     {
-      "key": "docx/symbols/2/fill/moved",
-      "count": 2,
-      "cause": "unexplained",
-      "category": "engine-defect",
-      "reason": "the comparison shows: the recorded painted area at (72.050, 233.701) pt is painted by the engine at (72.000, 278.732) pt. Recorded as a known gap until the drawing work closes it."
+      "key": "pptx/autofit-without-scale/1/text/extra",
+      "count": 8,
+      "cause": "declared-departure",
+      "observed_cause": "words-agree",
+      "category": "out-of-scope",
+      "reason": "the engine honours only a stored font scale and draws a frame asking to shrink without one at its stated size, naming the missing scale; the reference shrinks the text to fit"
+    },
+    {
+      "key": "pptx/autofit-without-scale/1/text/missing",
+      "count": 4,
+      "cause": "declared-departure",
+      "observed_cause": "words-agree",
+      "category": "out-of-scope",
+      "reason": "the engine honours only a stored font scale and draws a frame asking to shrink without one at its stated size, naming the missing scale; the reference shrinks the text to fit"
     },
     {
       "key": "pptx/gradient-fill/1/fill/geometry",
@@ -147,6 +160,27 @@
       "cause": "words-agree",
       "category": "out-of-scope",
       "reason": "The workbook states no column widths, no row heights and no margins, so each side lays its cells out on its own defaults: the record's text starts at 54.822 pt on a 13.776 pt row pitch, the outside suite's defaults for a workbook that states none, and the engine's starts at 79.2 pt on a 15 pt pitch, the vocabulary's stated defaults. The words and their order agree; only where they sit differs."
+    },
+    {
+      "key": "docx/columns-paginated/2/fill/resized",
+      "count": 1,
+      "cause": "unexplained",
+      "category": "engine-defect",
+      "reason": "The engine shortens the column separator on the section's last page to its own balanced text height, as the reference does; the balanced bottom differs by about a point because the engine's line pitch comes from its own face metrics, and the columns and their text agree."
+    },
+    {
+      "key": "docx/columns-paginated/1/fill/missing",
+      "count": 4,
+      "cause": "unexplained",
+      "category": "outside-quirk",
+      "reason": "the reference strokes its filled column separator as well as filling it, so its paint model holds the stroke's four edge areas while the engine draws the one filled 0.1 pt rule the document states"
+    },
+    {
+      "key": "docx/columns-paginated/2/fill/missing",
+      "count": 4,
+      "cause": "unexplained",
+      "category": "outside-quirk",
+      "reason": "the reference strokes its filled column separator as well as filling it, so its paint model holds the stroke's four edge areas while the engine draws the one filled 0.1 pt rule the document states"
     }
   ]
 }

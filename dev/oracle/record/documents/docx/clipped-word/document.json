@@ -1,0 +1,155 @@
+{
+  "id": "docx/clipped-word",
+  "format": "docx",
+  "direct": true,
+  "chain": [],
+  "source": {
+    "digest": "sha256-79595613e12e41d3fb829be2d9b1572f89a13d6028c9f8778f52fcbf78ed83b4",
+    "metadata_excluded": [
+      "the two dcterms dates in docProps/core.xml, which the writer stamps with the time it wrote the file"
+    ]
+  },
+  "produced": {
+    "filter": "writer_pdf_Export",
+    "metadata_excluded": [
+      "the document dates and the trailer's identifier, which the reference stamps with the time it ran",
+      "the document checksum the reference writes into the trailer, which covers those stamps",
+      "the whole XMP packet, which carries the reference's own dates and document identifiers and is replaced by a placeholder rather than read",
+      "the six-letter tag the reference puts in front of every font subset's name",
+      "the reference's own encoding of a face — the subset it splits the face into, the program, the widths and the character map of that subset — which the reference chooses differently from one run to the next; what a page drew in is recorded by the face's name and the face file's digest instead"
+    ],
+    "digest": "sha256-71d254b4f81013b0b29b9f7e4817abfd8f4f293a179399df445091bc7ee0b23d"
+  },
+  "pages": {
+    "blank": [],
+    "pages": [
+      {
+        "page": 1,
+        "width_pt": 595.304,
+        "height_pt": 841.89,
+        "faces": [
+          "Carlito"
+        ],
+        "lines": [
+          {
+            "text": "Header text",
+            "x_pt": 71.0,
+            "y_pt": 43.701,
+            "size_pt": 11.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 52.657,
+            "order": 0
+          },
+          {
+            "text": "pneumon",
+            "x_pt": 271.0,
+            "y_pt": 79.151,
+            "size_pt": 11.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 43.087,
+            "order": 2
+          },
+          {
+            "text": "oultramicr",
+            "x_pt": 271.0,
+            "y_pt": 92.601,
+            "size_pt": 11.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 46.629,
+            "order": 3
+          },
+          {
+            "text": "oscopicsili",
+            "x_pt": 271.0,
+            "y_pt": 106.051,
+            "size_pt": 11.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 45.331,
+            "order": 4
+          },
+          {
+            "text": "covolcano",
+            "x_pt": 271.0,
+            "y_pt": 119.501,
+            "size_pt": 11.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 45.166,
+            "order": 5
+          },
+          {
+            "text": "coniosis",
+            "x_pt": 271.0,
+            "y_pt": 132.951,
+            "size_pt": 11.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 35.629,
+            "order": 6
+          },
+          {
+            "text": "Footer text",
+            "x_pt": 71.0,
+            "y_pt": 801.251,
+            "size_pt": 11.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 49.654,
+            "order": 1
+          }
+        ],
+        "pictures": [],
+        "fills": [],
+        "paths": []
+      }
+    ]
+  },
+  "faces": {
+    "named": [
+      {
+        "face": "Calibri",
+        "source": "the document's styles",
+        "metric_substitute": "Carlito"
+      }
+    ],
+    "default": null,
+    "used": [
+      "Carlito"
+    ],
+    "metric_compatible": [
+      {
+        "face": "Carlito",
+        "substitutes": "Calibri"
+      }
+    ],
+    "not_metric_compatible": [],
+    "without_metric_substitute": []
+  },
+  "engine_computed": [],
+  "not_shown": []
+}

@@ -41,6 +41,10 @@ pub struct Decision {
     /// What the comparison showed the divergence to be. A divergence the run now shows to be
     /// something else is a different finding, so the decision no longer applies.
     pub cause: Cause,
+    /// For a declared departure, the mechanical cause the comparison found and the departure
+    /// overrides; the run refuses the decision if the divergence now shows another cause.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observed_cause: Option<Cause>,
     /// What the divergence was decided to be.
     pub category: Category,
     /// Why.
@@ -112,6 +116,29 @@ impl Decisions {
         Ok((decisions, digest))
     }
 
+    /// Mark every divergence at a key this record declares as a departure with that cause, keeping
+    /// the mechanical cause the comparison found so the decision's check stays non-vacuous. A
+    /// divergence whose mechanical cause is not the one the decision recorded is left untouched and
+    /// so fails the run instead of being absorbed.
+    pub fn mark_declared_departures(
+        &self,
+        outcomes: &mut [crate::oracle::compare::metric::DocumentOutcome],
+    ) {
+        for outcome in outcomes {
+            for divergence in &mut outcome.divergences {
+                let Some(decision) = self.decisions.iter().find(|decision| {
+                    decision.key == divergence.key && decision.cause == Cause::DeclaredDeparture
+                }) else {
+                    continue;
+                };
+                if decision.observed_cause == Some(divergence.cause) {
+                    divergence.observed_cause = Some(divergence.cause);
+                    divergence.cause = Cause::DeclaredDeparture;
+                }
+            }
+        }
+    }
+
     /// The decisions that attach to this run's divergences, and the ones that no longer do.
     ///
     /// A decision applies when its key occurs exactly as many times as it states and every
@@ -153,7 +180,29 @@ impl Decisions {
                 ));
                 continue;
             }
-            if occurrences
+            if decision.cause == Cause::DeclaredDeparture {
+                let expected = decision.observed_cause.map(Cause::as_str);
+                if !occurrences
+                    .causes
+                    .contains(Cause::DeclaredDeparture.as_str())
+                    || expected.is_none()
+                    || occurrences.observed.len() != 1
+                    || occurrences.observed.iter().next().copied() != expected
+                {
+                    stale.push(format!(
+                        "{} (the run shows the mechanical cause to be {} and the departure states {})",
+                        decision.key,
+                        occurrences
+                            .observed
+                            .iter()
+                            .copied()
+                            .collect::<Vec<_>>()
+                            .join(", "),
+                        expected.unwrap_or("none")
+                    ));
+                    continue;
+                }
+            } else if occurrences
                 .causes
                 .iter()
                 .any(|cause| *cause != decision.cause.as_str())

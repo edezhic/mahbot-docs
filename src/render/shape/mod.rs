@@ -372,6 +372,74 @@ impl Placement {
         }
     }
 
+    /// The affine map of a shape transform about its own centre.
+    pub(crate) fn of_transform(transform: Transform) -> Self {
+        let [a, b, c, d] =
+            super::page::matrix(transform.rotation_deg, transform.flip_h, transform.flip_v);
+        Self {
+            a,
+            b,
+            c,
+            d,
+            e: transform.centre_x - (a * transform.centre_x + b * transform.centre_y)
+                + transform.offset_x_pt,
+            f: transform.centre_y - (c * transform.centre_x + d * transform.centre_y)
+                + transform.offset_y_pt,
+        }
+    }
+
+    /// This placement as a rotation, flip and translation, or `None` when it moves nothing.
+    pub(crate) fn as_transform(self) -> Option<Transform> {
+        const IDENTITY: f64 = 1e-12;
+        if (self.a - 1.0).abs() <= IDENTITY
+            && self.b.abs() <= IDENTITY
+            && self.c.abs() <= IDENTITY
+            && (self.d - 1.0).abs() <= IDENTITY
+            && self.e.abs() <= IDENTITY
+            && self.f.abs() <= IDENTITY
+        {
+            return None;
+        }
+        let orientation = Orientation::from_linear([self.a, self.b, self.c, self.d]);
+        let reflection = orientation.flip_v;
+        let det = (1.0 - self.a) * (1.0 - self.d) - self.b * self.c;
+        let (centre_x, centre_y, shift_x, shift_y) = if reflection {
+            // A reflection fixes every point of its mirror line, so `I - M` is rank one: the
+            // least-squares centre picks the point on that line, and its residual translation is the
+            // glide along the line, kept as the offset so the transform states the whole map.
+            let norm =
+                (1.0 - self.a).powi(2) + self.b.powi(2) + self.c.powi(2) + (1.0 - self.d).powi(2);
+            let centre_x = ((1.0 - self.a) * self.e - self.b * self.f) / norm;
+            let centre_y = (-self.c * self.e + (1.0 - self.d) * self.f) / norm;
+            (
+                centre_x,
+                centre_y,
+                self.e - ((1.0 - self.a) * centre_x - self.b * centre_y),
+                self.f - (-self.c * centre_x + (1.0 - self.d) * centre_y),
+            )
+        } else if det.abs() > 1e-9 {
+            (
+                (self.e * (1.0 - self.d) + self.b * self.f) / det,
+                ((1.0 - self.a) * self.f + self.c * self.e) / det,
+                0.0,
+                0.0,
+            )
+        } else {
+            // A pure translation, or a rotation too small for `I - M` to state a centre: keeping
+            // the linear part at the origin and the whole translation in the offset is exact.
+            (0.0, 0.0, self.e, self.f)
+        };
+        Some(Transform {
+            rotation_deg: orientation.rotation_deg,
+            flip_h: orientation.flip_h,
+            flip_v: orientation.flip_v,
+            centre_x,
+            centre_y,
+            offset_x_pt: shift_x,
+            offset_y_pt: shift_y,
+        })
+    }
+
     /// This placement with `orientation` applied after it, around `pivot` in parent coordinates.
     pub(crate) fn oriented(self, orientation: Orientation, pivot: (f64, f64)) -> Option<Self> {
         if orientation.is_identity() {
@@ -484,6 +552,8 @@ pub(crate) fn apply_placement(paint: &mut ShapePaint, placement: Placement) {
             flip_v: combined.flip_v,
             centre_x: inner.centre_x,
             centre_y: inner.centre_y,
+            offset_x_pt: inner.offset_x_pt,
+            offset_y_pt: inner.offset_y_pt,
         };
     }
     for effect in &mut paint.effects {
@@ -556,6 +626,8 @@ mod tests {
                 flip_v: false,
                 centre_x: 0.0,
                 centre_y: 0.0,
+                offset_x_pt: 0.0,
+                offset_y_pt: 0.0,
             },
         };
         let placement = Placement::scale_translate(1.0, 1.0, 0.0, 0.0)
@@ -637,6 +709,8 @@ mod tests {
                 flip_v: false,
                 centre_x: 0.0,
                 centre_y: 0.0,
+                offset_x_pt: 0.0,
+                offset_y_pt: 0.0,
             },
         };
         let placement = Placement::scale_translate(1e10, 1e10, 0.0, 0.0);
@@ -650,5 +724,102 @@ mod tests {
             panic!("the shadow remains");
         };
         assert!(offset_x_pt.is_finite() && offset_y_pt.is_finite());
+    }
+    #[test]
+    fn an_identity_placement_is_not_a_transform() {
+        assert!(Placement::identity().as_transform().is_none());
+    }
+
+    #[test]
+    fn a_translation_round_trips_through_a_transform() {
+        let placement = Placement::scale_translate(1.0, 1.0, 12.0, -4.0);
+        let transform = placement
+            .as_transform()
+            .expect("a translation is a transform");
+        for (x, y) in [(0.0, 0.0), (10.0, 20.0)] {
+            let (want_x, want_y) = placement.map_point(x, y);
+            let (got_x, got_y) = transform.apply(x, y);
+            assert!((got_x - want_x).abs() < 1e-9 && (got_y - want_y).abs() < 1e-9);
+        }
+    }
+
+    #[test]
+    fn a_tiny_rotation_round_trips_through_a_transform() {
+        let placement = Placement::scale_translate(1.0, 1.0, 0.0, 0.0)
+            .oriented(
+                Orientation {
+                    rotation_deg: 0.001,
+                    flip_h: false,
+                    flip_v: false,
+                },
+                (50.0, 50.0),
+            )
+            .expect("a finite placement");
+        let transform = placement
+            .as_transform()
+            .expect("a tiny rotation is a transform");
+        for (x, y) in [(0.0, 0.0), (120.0, 40.0), (50.0, 50.0)] {
+            let (want_x, want_y) = placement.map_point(x, y);
+            let (got_x, got_y) = transform.apply(x, y);
+            assert!((got_x - want_x).abs() < 1e-6 && (got_y - want_y).abs() < 1e-6);
+        }
+    }
+
+    #[test]
+    fn a_reflection_round_trips_through_a_transform() {
+        let flip = Transform {
+            rotation_deg: 0.0,
+            flip_h: true,
+            flip_v: false,
+            centre_x: 100.0,
+            centre_y: 50.0,
+            offset_x_pt: 0.0,
+            offset_y_pt: 0.0,
+        };
+        let placement = Placement::of_transform(flip);
+        let back = placement.as_transform().expect("a reflection has a centre");
+        for (x, y) in [(0.0, 0.0), (120.0, 40.0), (100.0, 50.0)] {
+            let (want_x, want_y) = flip.apply(x, y);
+            let (got_x, got_y) = back.apply(x, y);
+            assert!((got_x - want_x).abs() < 1e-9 && (got_y - want_y).abs() < 1e-9);
+        }
+        let turned = Transform {
+            rotation_deg: 90.0,
+            ..flip
+        };
+        assert!(
+            Placement::of_transform(turned)
+                .then(Placement::of_transform(flip))
+                .and_then(Placement::as_transform)
+                .is_some(),
+            "a composed flipped placement keeps a transform"
+        );
+    }
+
+    #[test]
+    fn a_composed_flip_and_glide_round_trips_through_a_transform() {
+        let flipped = Placement::of_transform(Transform {
+            rotation_deg: 23.0,
+            flip_h: true,
+            flip_v: false,
+            centre_x: 100.0,
+            centre_y: 50.0,
+            offset_x_pt: 0.0,
+            offset_y_pt: 0.0,
+        });
+        let placement = flipped
+            .then(Placement::scale_translate(1.0, 1.0, 12.0, -7.0))
+            .expect("a finite composition");
+        let transform = placement
+            .as_transform()
+            .expect("a composed flip is a transform");
+        for (x, y) in [(0.0, 0.0), (120.0, 40.0), (100.0, 50.0)] {
+            let (want_x, want_y) = placement.map_point(x, y);
+            let (got_x, got_y) = transform.apply(x, y);
+            assert!(
+                (got_x - want_x).abs() < 1e-9 && (got_y - want_y).abs() < 1e-9,
+                "({x}, {y}): ({got_x}, {got_y}) against ({want_x}, {want_y})"
+            );
+        }
     }
 }

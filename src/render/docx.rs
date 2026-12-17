@@ -16,33 +16,28 @@
 //!
 //! # What it lays out
 //!
-//! The page geometry of the last body-level `w:sectPr` (a paragraph's own `w:sectPr` ends a section
-//! and starts a page), the body's paragraphs and tables in order, each paragraph's own properties
-//! and its style chain's, the numbering a list level states, the tables' grids, margins and borders,
-//! the header and the footer each page draws — the body's, or the first page's or even pages' the
-//! section states — with their `PAGE` and `NUMPAGES` fields filled in, the footnotes at the bottom of
-//! the page their reference starts on, and pictures at their stated size, inline or anchored where
-//! the document places them, the content of an inline content control, a text box's own blocks drawn
-//! in the box its shape states, an equation's own construct — its fractions, scripts, radicals,
-//! limits, matrices and delimiters, laid out as its markup states them — and the branch an
-//! `mc:AlternateContent` selects — one branch, never both, so the text a producer wrote twice is
-//! drawn once. A page whose kind the document states draws
-//! the part the section references for that kind rather than the body's, so a stated first page with
-//! no first-page header draws none. A frame it cannot draw is named on its page, and a part
-//! of the package no page draws in the document's report; [`crate::render`] states which loss belongs
-//! to which level.
+//! Each section the body states — its page, margins, columns, start type, page numbering and header
+//! and footer — the body's paragraphs and tables in order, each paragraph's own properties and its
+//! style chain's, the numbering a list level states, the tables' grids, margins and borders, the
+//! header and the footer each page draws with its `PAGE`, `NUMPAGES` and `SECTIONPAGES` fields
+//! filled in, the footnotes at the bottom of the page their reference starts on, and pictures at
+//! their stated size, inline or anchored where the document places them, the content of an inline
+//! content control, a text box's own blocks drawn in the box its shape states, an equation's own
+//! construct — its fractions, scripts, radicals, limits, matrices and delimiters, laid out as its
+//! markup states them — and the branch an `mc:AlternateContent` selects — one branch, never both,
+//! so the text a producer wrote twice is drawn once. A page whose kind the document states draws the
+//! part the section references for that kind rather than the body's, so a stated first page with no
+//! first-page header draws none. A frame it cannot draw is named on its page, and a part of the
+//! package no page draws in the document's report; [`crate::render`] states which loss belongs to
+//! which level.
 //!
 //! # Where it deliberately differs
 //!
 //! * A footnote's mark — the superscript number at its reference and the number before the note's
-//!   own text — is drawn in a smaller size and raised by [`SUPERSCRIPT_RISE`] of the run's size. It
+//!   own text — is drawn in a smaller size and raised by [`text::SUPERSCRIPT_RISE`] of the run's size. It
 //!   belongs to its line while that rise is inside the band [`lines_of`](super::lines_of) groups by,
 //!   which it is for a run up to about thirteen points — every size a created document states. A
 //!   larger run's mark is grouped as its own line, by the same rule the record's extractor applies.
-//! * A section stating more than one column is drawn as one column, and the answer's notes say how
-//!   many it stated: the flow does not balance text across columns.
-//! * A document stating more than one section is drawn on the last one — the section the body ends
-//!   with — and the notes say how many sections it stated.
 //! * A run is drawn in the face the document embeds for it, else the face it names for the run's
 //!   slot — or its metric-compatible counterpart — else a face of that family's class that can draw
 //!   it, else a face the set holds that can. `src/font/set.rs` states the order, what each step
@@ -51,9 +46,21 @@
 //!   face's metrics.
 //! * A word that does not fit on the line it stands on is broken at the last opportunity the break
 //!   rule finds that fits ([`crate::font::break`]) — so a sentence with no spaces in it is laid out
-//!   rather than left running off the page. A word of a
-//!   script whose boundaries need a dictionary this engine has not is drawn as it stands and the
-//!   page says so once.
+//!   rather than left running off the page. A non-breaking space never breaks, a soft hyphen is a
+//!   break opportunity whose hyphen is drawn from the run's own face, and a word too wide for its
+//!   column is clipped at the column's edge while the line keeps its whole text. A word of a script
+//!   whose boundaries need a dictionary this engine has not is drawn as it stands and the page says
+//!   so once.
+//! * A justified line stretches its inter-word spaces to the column's right edge — every line but
+//!   the last, which a distributed paragraph stretches too. Line spacing, space before and after,
+//!   indentation precedence, keep-with-next, keep-lines, widow and orphan control follow the
+//!   document's own statements, and a run's superscript, subscript, underline, strikethrough,
+//!   highlight, capitals, small capitals and letter spacing are drawn.
+//! * A section's columns are laid out with their gaps, unequal widths and separators; a column break
+//!   starts the next column; a continuous section break keeps the page unless the page geometry
+//!   changes; and a multi-column section balances its last page. A section's page numbers restart
+//!   and format as it states, and a header or footer it does not reference is linked to the previous
+//!   section's.
 //! * A paragraph the document states right-to-left, or one whose first strong character is, is
 //!   drawn right to left: its runs are placed from the column's right edge and each run's own
 //!   characters are ordered by the face that shaped them. A paragraph it states left-to-right with
@@ -71,9 +78,6 @@
 //! * A `PAGEREF` and a `TOC` field are drawn from the cached result the document carries, not
 //!   worked out again: the writer filled them from its own layout pass rather than this arm's, and a
 //!   document that states no result shows nothing where the field stands.
-//! * Justified text is drawn left-aligned and the notes say so: a justified line's spaces are inside
-//!   the runs the document states, and stretching them would be a second layout of text the document
-//!   already laid out.
 //! * A run stating a size taller than its page is drawn at the page's height, and the notes say so;
 //!   the tabs past the tabs a paragraph may hold are not drawn, and the page names them.
 //!
@@ -81,7 +85,8 @@
 //! document may state, the things one page may hold ([`Page::push`]), and the tabs one paragraph may
 //! state.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::rc::Rc;
 
 use crate::font::order::{self, Direction};
 use crate::font::set::{Embedded, Faces, Metrics, Named, Run};
@@ -94,15 +99,19 @@ use crate::writing::docx::layout::text::{Font, tab_stop};
 
 use super::frame::{Holds, Media, Stated};
 use super::package::Package;
-use super::page::{self, ROTATION_UNITS};
+use super::page::{self, Count, ROTATION_UNITS};
 use super::shape::{
     Arrow, ArrowSize, ArrowType, Effect, Fill, Gradient, GradientKind, Ink, Issue, LineCap,
     LineJoin, Orientation, Placement as GroupPlacement, ShapePaint, Stroke, Transform,
     apply_placement, fill_child, geometry, paint, truthy, unique_issues,
 };
+use super::text::{self, Case, Rendered};
 use super::theme::{self, Theme};
 use super::xml::Node;
 use super::{Item, Laid, Page, Rule, Text, parsed};
+
+mod numbering;
+mod sections;
 
 /// Lay a docx document out as its pages.
 ///
@@ -153,8 +162,6 @@ pub(crate) fn render(
     // that the `v:imagedata` or `a:blip` inside it is its preview, in any of the three elements this
     // arm classifies frames by (`w:drawing`, `w:pict` and `w:object` alike).
     let previews = super::package::object_previews(&package, ROOT, &OBJECTS);
-    let last = last_section(body);
-    let section = Section::of(last);
     let body_rels = package.targets("word/document.xml");
     let context = Context {
         rels: &body_rels,
@@ -170,69 +177,49 @@ pub(crate) fn render(
         None,
         &context,
     );
-    let (header, header_first, header_even) = section_parts(&body_rels, last, "w:headerReference");
-    let (footer, footer_first, footer_even) = section_parts(&body_rels, last, "w:footerReference");
-    let furniture = Furniture {
-        body: (
-            read_part(&package, &styles, faces, header),
-            read_part(&package, &styles, faces, footer),
-        ),
-        first: (
-            read_part(&package, &styles, faces, header_first),
-            read_part(&package, &styles, faces, footer_first),
-        ),
-        even: (
-            read_part(&package, &styles, faces, header_even),
-            read_part(&package, &styles, faces, footer_even),
-        ),
-        title_pg: title_pg(last),
-        even_and_odd: settings.even_and_odd,
-    };
+    let (chunks, section_nodes) = section_chunks(blocks, body);
+    let specs: Vec<Section> = section_nodes
+        .iter()
+        .map(|node| Section::of(node.as_ref()))
+        .collect();
+    let furniture = furnitures(
+        &package,
+        &styles,
+        faces,
+        &body_rels,
+        &specs,
+        &section_nodes,
+        settings.even_and_odd,
+    );
     let footnotes = read_footnotes(&package, &styles, faces);
 
-    let mut layout = Layout::new(&styles, &package, section, faces, ideographs);
+    let mut layout = Layout::new(&styles, &package, specs[0].clone(), faces, ideographs);
     layout.open();
-    layout.blocks(&blocks, section.column());
+    for (index, chunk) in chunks.iter().enumerate() {
+        if index > 0 {
+            layout.start_section(index, specs[index].clone());
+        }
+        layout.set_balance(chunk, &specs[index]);
+        layout.blocks(chunk, specs[index].column());
+    }
     layout.close();
     layout.settle();
-    layout.furnish(&furniture, &footnotes);
+    layout.furnish(&specs, &furniture, &footnotes);
 
     let mut unshown = Vec::new();
     let mut notes = Vec::new();
     if layout.truncated {
         unshown.push(super::finish::truncated_mark());
     }
-    // A page size the section states and this arm cannot draw is stated in a note, not silently
+    // A page size a section states and this arm cannot draw is stated in a note, not silently
     // replaced by the default page.
-    if page_size_ignored(last) {
+    if section_nodes
+        .iter()
+        .any(|node| page_size_ignored(node.as_ref()))
+    {
         let ignored = vocabulary().marks.get("render_page_size_ignored");
         notes.push(ignored.to_string());
     }
-    // A document may state more than one section, each with its own geometry, columns and header.
-    // The pages are drawn on the last one — the section the body ends with — so a document stating
-    // another page size or another column count says so in a note rather than being drawn as if it
-    // did not.
-    let stated: Vec<Section> = sections(body)
-        .into_iter()
-        .map(|section| Section::of(Some(section)))
-        .collect();
-    if stated.len() > 1 {
-        notes.push(
-            vocabulary()
-                .marks
-                .format("render_sections", &[("count", &stated.len().to_string())]),
-        );
-    }
-    for other in &stated {
-        if other.columns > 1 {
-            notes.push(
-                vocabulary()
-                    .marks
-                    .format("render_columns", &[("count", &other.columns.to_string())]),
-            );
-        }
-    }
-    notes.extend(layout.justified_note());
     // An auxiliary part — a header, a style table, a footnote list — refused for reaching one of its
     // bounds is named rather than passed off as absent, each one the reading half names too.
     unshown.extend(package.refused_lines());
@@ -350,35 +337,6 @@ const OBJECTS: super::package::Objects<'_> = super::package::Objects {
     preview: &[("v", "imagedata", "r:id"), ("a", "blip", "r:embed")],
 };
 
-/// The parts a section's header or footer references name, by the page they belong to: the one a
-/// page of the body draws, the first page's, and an even page's. A type the section references none
-/// for answers `None`, and the page that kind names draws no part rather than the body's.
-fn section_parts(
-    rels: &BTreeMap<String, String>,
-    section: Option<&Node>,
-    name: &str,
-) -> (Option<String>, Option<String>, Option<String>) {
-    let mut parts: (Option<String>, Option<String>, Option<String>) = (None, None, None);
-    let references = section
-        .map(|section| section.children_named(name))
-        .into_iter()
-        .flatten();
-    for reference in references {
-        let slot = match reference.attribute("w:type") {
-            Some("first") => &mut parts.1,
-            Some("even") => &mut parts.2,
-            _ => &mut parts.0,
-        };
-        if slot.is_none() {
-            *slot = reference
-                .attribute("r:id")
-                .and_then(|id| rels.get(id))
-                .cloned();
-        }
-    }
-    parts
-}
-
 /// Whether the section states a page size this arm cannot draw: one whose stated length is no finite
 /// number of points, so the default page stands in its place.
 fn page_size_ignored(section: Option<&Node>) -> bool {
@@ -395,11 +353,11 @@ fn page_size_ignored(section: Option<&Node>) -> bool {
 /// a different first page or draws its even pages differently.
 struct Furniture {
     /// What a page of the body draws.
-    body: (Vec<Block>, Vec<Block>),
+    body: (Rc<Vec<Block>>, Rc<Vec<Block>>),
     /// What the section's first page draws, when it states a different one.
-    first: (Vec<Block>, Vec<Block>),
+    first: (Rc<Vec<Block>>, Rc<Vec<Block>>),
     /// What its even pages draw, when the document states those.
-    even: (Vec<Block>, Vec<Block>),
+    even: (Rc<Vec<Block>>, Rc<Vec<Block>>),
     /// Whether the section states a first page of its own.
     title_pg: bool,
     /// Whether the document draws its even pages differently.
@@ -407,29 +365,22 @@ struct Furniture {
 }
 
 impl Furniture {
-    /// The header and footer page `number` draws: the section's first page's when it states a
+    /// The header and footer page `printed` draws: the section's first page's when it states a
     /// different one, an even page's when the document states those, and the body's otherwise.
     ///
     /// A section that states a kind of page draws that kind's own parts even when it references
     /// none for it: a first page stated through `w:titlePg` with no first-page header draws no
     /// header there rather than the body's, because the document states which pages differ, not
     /// that a differing page repeats the body's.
-    fn of(&self, number: usize) -> (&[Block], &[Block]) {
-        if number == 1 && self.title_pg {
-            (&self.first.0, &self.first.1)
-        } else if self.even_and_odd && number.is_multiple_of(2) {
-            (&self.even.0, &self.even.1)
+    fn of(&self, first: bool, printed: u64) -> (&[Block], &[Block]) {
+        if first && self.title_pg {
+            (self.first.0.as_slice(), self.first.1.as_slice())
+        } else if self.even_and_odd && printed.is_multiple_of(2) {
+            (self.even.0.as_slice(), self.even.1.as_slice())
         } else {
-            (&self.body.0, &self.body.1)
+            (self.body.0.as_slice(), self.body.1.as_slice())
         }
     }
-}
-
-/// Whether the section states a different first page: `w:titlePg`, unless it states `w:val="false"`.
-fn title_pg(section: Option<&Node>) -> bool {
-    section
-        .and_then(|section| section.child("w:titlePg"))
-        .is_some_and(|title| on(title.attribute("w:val")).unwrap_or(true))
 }
 
 /// The blocks of one part — a header or a footer — or none when the package does not hold it.
@@ -503,21 +454,79 @@ fn read_footnotes(
     notes
 }
 
-/// The section a body ends with: the last `w:sectPr` that stands in the body itself rather than in a
-/// paragraph's own properties, which is the section the document's pages are drawn on.
-fn last_section(body: &Node) -> Option<&Node> {
-    body.children_named("w:sectPr").last()
+/// The blocks each section ends with, and the section properties that end each chunk: the `w:sectPr`
+/// of the paragraph ending it, or the body's own direct one for the final chunk.
+fn section_chunks(blocks: Vec<Block>, body: &Node) -> (Vec<Vec<Block>>, Vec<Option<Node>>) {
+    let mut chunks = Vec::new();
+    let mut nodes = Vec::new();
+    let mut current = Vec::new();
+    for block in blocks {
+        let ends = match &block {
+            Block::Paragraph(paragraph) => paragraph.section.clone(),
+            Block::Table(_) => None,
+        };
+        current.push(block);
+        if let Some(node) = ends {
+            chunks.push(std::mem::take(&mut current));
+            nodes.push(Some(node));
+        }
+    }
+    if chunks.is_empty() || !current.is_empty() {
+        chunks.push(current);
+        nodes.push(body.children_named("w:sectPr").last().cloned());
+    }
+    (chunks, nodes)
 }
 
-/// Every section a body states: each paragraph's own `w:sectPr`, which ends a section, then the
-/// body-level one that ends the document. Only the last is drawn on, so the notes name the others.
-fn sections(body: &Node) -> Vec<&Node> {
-    let mut found: Vec<&Node> = body
-        .children_named("w:p")
-        .filter_map(|paragraph| paragraph.child("w:pPr")?.child("w:sectPr"))
-        .collect();
-    found.extend(body.children_named("w:sectPr"));
-    found
+/// The header and footer furniture each section's pages draw, carrying an unstated kind from the
+/// section before it.
+fn furnitures(
+    package: &Package<'_>,
+    styles: &Styles,
+    faces: &Faces,
+    body_rels: &BTreeMap<String, String>,
+    specs: &[Section],
+    section_nodes: &[Option<Node>],
+    even_and_odd: bool,
+) -> Vec<Furniture> {
+    let mut furniture: Vec<Furniture> = Vec::with_capacity(specs.len());
+    let mut parts_cache: BTreeMap<String, Rc<Vec<Block>>> = BTreeMap::new();
+    let empty = Rc::new(Vec::new());
+    let mut read = |name: Option<String>| -> Rc<Vec<Block>> {
+        let Some(name) = name else {
+            return Rc::clone(&empty);
+        };
+        if let Some(blocks) = parts_cache.get(&name) {
+            return Rc::clone(blocks);
+        }
+        let blocks = Rc::new(read_part(package, styles, faces, Some(name.clone())));
+        parts_cache.insert(name, Rc::clone(&blocks));
+        blocks
+    };
+    let mut previous: ([Option<String>; 3], [Option<String>; 3]) =
+        ([None, None, None], [None, None, None]);
+    for (index, spec) in specs.iter().enumerate() {
+        let node = section_nodes.get(index).and_then(Option::as_ref);
+        let mut headers = sections::parts(body_rels, node, "w:headerReference");
+        let mut footers = sections::parts(body_rels, node, "w:footerReference");
+        for slot in 0..3 {
+            if headers[slot].is_none() {
+                headers[slot].clone_from(&previous.0[slot]);
+            }
+            if footers[slot].is_none() {
+                footers[slot].clone_from(&previous.1[slot]);
+            }
+        }
+        previous = (headers.clone(), footers.clone());
+        furniture.push(Furniture {
+            body: (read(headers[0].clone()), read(footers[0].clone())),
+            first: (read(headers[1].clone()), read(footers[1].clone())),
+            even: (read(headers[2].clone()), read(footers[2].clone())),
+            title_pg: spec.title_pg,
+            even_and_odd,
+        });
+    }
+    furniture
 }
 
 /// The relationships one part's drawings and references are resolved through, and the package they
@@ -582,13 +591,15 @@ const VML_VECTORS: &[&str] = &[
 
 // ── the page ────────────────────────────────────────────────────────────────────────────────────
 
-/// One Word section's page: its own size, its margins, where its header and footer stand, and how
-/// many columns it states. A document's last body-level section is the page its pages are drawn on;
-/// a section stating another geometry is named in the report rather than drawn on its own.
-#[derive(Clone, Copy)]
+/// One Word section's page: its own size, its margins, where its header and footer stand, the
+/// columns it states, the page numbers it prints and how it starts.
+#[derive(Clone)]
 struct Section {
     page: read::Page,
-    columns: usize,
+    columns: sections::Columns,
+    numbering: sections::Numbering,
+    title_pg: bool,
+    start: sections::Start,
 }
 
 impl Section {
@@ -608,8 +619,15 @@ impl Section {
             header: canvas.header,
             footer: canvas.footer,
         };
-        let (page, columns) = read::page_of(stated, default);
-        Self { page, columns }
+        let page = sections::page_of(stated, default);
+        let width = (page.width - page.left - page.right).max(0.0);
+        Self {
+            page,
+            columns: sections::columns(stated, page.left, width),
+            numbering: sections::numbering(stated),
+            title_pg: sections::title_page(stated),
+            start: sections::start(stated),
+        }
     }
 
     /// The width of the text column the margins leave.
@@ -620,6 +638,11 @@ impl Section {
     /// The lowest a body line may reach before the flow moves to the next page.
     fn body_bottom(&self) -> f64 {
         self.page.height - self.page.bottom
+    }
+
+    /// Whether `other` states another page size from this one.
+    fn geometry_changed(&self, other: &Self) -> bool {
+        sections::geometry_differs(self.page, other.page)
     }
 }
 
@@ -639,6 +662,40 @@ struct RunStyle {
     kerning: Option<Kern>,
     /// Whether it states its ligatures on: `w:ligatures`, which states `none` to turn them off.
     ligatures: Option<bool>,
+    /// The vertical position a run states, where it states one.
+    vertical: Option<Vertical>,
+    /// The underline a run states, with the note when the stated style cannot be drawn.
+    underline: Option<UnderlineSpec>,
+    /// Whether a run states a single or double strikethrough, or states none.
+    strike: Option<page::StrikeStyle>,
+    /// The fill behind a run, when it states one; `Some(None)` clears an inherited fill.
+    #[expect(
+        clippy::option_option,
+        reason = "a stated fill can clear an inherited one, which `None` does not state"
+    )]
+    highlight: Option<Option<page::Colour>>,
+    caps: Option<bool>,
+    small_caps: Option<bool>,
+    /// Letter spacing in points, as `w:spacing` states it in twips.
+    character_spacing: Option<f64>,
+}
+
+/// How a run states its vertical position.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Vertical {
+    #[default]
+    Baseline,
+    Superscript,
+    Subscript,
+}
+
+/// An underline a run states: its drawn style, its colour when stated, and the stated style when
+/// this renderer cannot draw it and draws a single underline instead.
+#[derive(Clone)]
+struct UnderlineSpec {
+    style: page::UnderlineStyle,
+    colour: Option<page::Colour>,
+    fallback: Option<String>,
 }
 
 /// A paragraph style's own properties, before they are resolved against the styles it is based on.
@@ -653,6 +710,13 @@ struct ParagraphStyle {
     space_after: Option<f64>,
     line_spacing: Option<LineSpacing>,
     page_break_before: Option<bool>,
+    keep_next: Option<bool>,
+    keep_lines: Option<bool>,
+    widow_control: Option<bool>,
+    num_id: Option<String>,
+    num_level: Option<usize>,
+    alignment: Option<Alignment>,
+    bidi: Option<bool>,
     tabs: Vec<TabStop>,
     run: RunStyle,
 }
@@ -750,7 +814,7 @@ impl Styles {
                 }
             }
         }
-        table.numbering = Numbering::read(package);
+        table.numbering = Numbering::read(package, &table.theme);
         table
     }
 
@@ -776,16 +840,15 @@ impl Styles {
         chain
     }
 
-    /// A paragraph's resolved format: the document's defaults, its style chain's properties, and its
-    /// own, in that order; a numbered paragraph then takes the level's own indent.
+    /// A paragraph's resolved format: the document's defaults, its style chain's properties, its
+    /// numbering level's own indent, and its own, in that order.
     fn format(
         &self,
         chain: &[&ParagraphStyle],
         properties: Option<&Node>,
         level: Option<&Level>,
     ) -> ParagraphFormat {
-        let mut format = ParagraphFormat::default();
-        let mut apply = |read: &ParagraphStyle| {
+        fn apply(format: &mut ParagraphFormat, read: &ParagraphStyle) {
             if let Some(value) = read.indent_left {
                 format.indent_left = value;
             }
@@ -810,28 +873,90 @@ impl Styles {
             if read.page_break_before.is_some() {
                 format.page_break_before = read.page_break_before.unwrap_or(false);
             }
+            if let Some(value) = read.keep_next {
+                format.keep_next = value;
+            }
+            if let Some(value) = read.keep_lines {
+                format.keep_lines = value;
+            }
+            if let Some(value) = read.widow_control {
+                format.widow_control = value;
+            }
+            if let Some(value) = read.alignment {
+                format.alignment = value;
+            }
+            if let Some(value) = read.bidi {
+                format.bidi = Some(value);
+            }
             if !read.tabs.is_empty() {
                 format.tabs.clone_from(&read.tabs);
+            }
+        }
+        let mut format = ParagraphFormat::default();
+        apply(&mut format, &self.default_paragraph);
+        for read in chain {
+            apply(&mut format, read);
+        }
+        if let Some(level) = level {
+            if let Some(value) = level.indent_left {
+                format.indent_left = value;
+            }
+            if let Some(value) = level.indent_right {
+                format.indent_right = value;
+            }
+            if let Some(value) = level.first_line {
+                format.first_line = value;
+            }
+            if let Some(value) = level.hanging {
+                format.first_line = -value;
+            }
+            if let Some(value) = level.bidi {
+                format.bidi = Some(value);
+            }
+        }
+        if let Some(properties) = properties {
+            apply(&mut format, &read_paragraph_style(properties));
+        }
+        format
+    }
+
+    /// The numbering a paragraph belongs to, from its own `w:numPr` over its style chain and the
+    /// document's defaults. A `w:numId` of zero cancels inherited numbering.
+    fn numbering_of(
+        &self,
+        chain: &[&ParagraphStyle],
+        properties: Option<&Node>,
+    ) -> Option<(String, usize)> {
+        let mut num_id: Option<String> = None;
+        let mut level = 0_usize;
+        let mut apply = |read: &ParagraphStyle| {
+            if let Some(id) = &read.num_id {
+                num_id = (id != "0").then(|| id.clone());
+            }
+            if let Some(at) = read.num_level {
+                level = at;
             }
         };
         apply(&self.default_paragraph);
         for read in chain {
             apply(read);
         }
-        if let Some(properties) = properties {
-            apply(&read_paragraph_style(properties));
-            format.alignment = alignment(properties);
-            format.bidi = properties
-                .child("w:bidi")
-                .map(|bidi| on(bidi.attribute("w:val")).unwrap_or(true));
-        }
-        if let Some(level) = level {
-            format.indent_left = level.indent_left;
-            if format.first_line == 0.0 {
-                format.first_line = -level.hanging;
+        if let Some(num_pr) = properties.and_then(|properties| properties.child("w:numPr")) {
+            if let Some(id) = num_pr
+                .child("w:numId")
+                .and_then(|num| num.attribute("w:val"))
+            {
+                num_id = (id != "0").then(|| id.to_string());
+            }
+            if let Some(at) = num_pr
+                .child("w:ilvl")
+                .and_then(|level| level.attribute("w:val"))
+                .and_then(|value| value.trim().parse::<usize>().ok())
+            {
+                level = at;
             }
         }
-        format
+        num_id.map(|id| (id, level))
     }
 
     /// The look a paragraph's text is drawn in before its runs' own properties: the document's
@@ -884,7 +1009,7 @@ impl Kern {
 
 /// The style and fill colour a run is drawn in: its size, weight and slant, the faces it names by
 /// slot, its kerning and ligatures, and its colour.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 struct Look {
     font: Font,
     /// The faces the document states for this run, by slot: the theme's own names where it states a
@@ -901,6 +1026,22 @@ struct Look {
     colour: page::Colour,
     /// How far above the line's baseline it stands, in points: a footnote's mark is raised.
     rise_pt: f64,
+    /// The run's vertical position.
+    vertical: Vertical,
+    /// The underline a run draws.
+    underline: page::UnderlineStyle,
+    /// The colour the underline draws in, when it differs from the run's colour.
+    underline_colour: Option<page::Colour>,
+    /// The stated underline style when it is drawn as single and named on the page.
+    underline_fallback: Option<String>,
+    /// The strikethrough a run draws.
+    strike: page::StrikeStyle,
+    /// The fill rectangle drawn behind a run.
+    highlight: Option<page::Colour>,
+    /// Whether the run draws its text in capitals.
+    caps: bool,
+    /// Whether the run draws its lowercase letters as capitals at a smaller size.
+    small_caps: bool,
 }
 
 impl Default for Look {
@@ -912,11 +1053,91 @@ impl Default for Look {
             ligatures: false,
             colour: [0.0, 0.0, 0.0],
             rise_pt: 0.0,
+            vertical: Vertical::Baseline,
+            underline: page::UnderlineStyle::None,
+            underline_colour: None,
+            underline_fallback: None,
+            strike: page::StrikeStyle::None,
+            highlight: None,
+            caps: false,
+            small_caps: false,
         }
     }
 }
 
+/// The character a native no-break hyphen is held as until it is drawn: U+2011 suppresses a break
+/// beside it, and the face draws it as the ordinary hyphen-minus the reading reports.
+const NO_BREAK_HYPHEN: char = '\u{2011}';
+
+/// `text` with no-break hyphens drawn as ordinary hyphens.
+fn drawn_text(text: &str) -> std::borrow::Cow<'_, str> {
+    if text.contains(NO_BREAK_HYPHEN) {
+        std::borrow::Cow::Owned(text.replace(NO_BREAK_HYPHEN, "-"))
+    } else {
+        std::borrow::Cow::Borrowed(text)
+    }
+}
+
+/// Whether two colours are equal within the page's tolerance.
+fn same_colour(one: page::Colour, other: page::Colour) -> bool {
+    one.iter()
+        .zip(other)
+        .all(|(first, second)| (first - second).abs() <= page::FIT)
+}
+
 impl Look {
+    /// The size a run of this look is drawn at: the stated size, scaled down when it is superscript
+    /// or subscript.
+    fn size(&self) -> f64 {
+        match self.vertical {
+            Vertical::Baseline => self.font.size(),
+            Vertical::Superscript | Vertical::Subscript => {
+                self.font.size() * text::SUPERSCRIPT_SCALE
+            }
+        }
+    }
+
+    /// How far above the line's baseline the run stands, in points.
+    fn rise(&self) -> f64 {
+        self.rise_pt
+            + match self.vertical {
+                Vertical::Baseline => 0.0,
+                Vertical::Superscript => self.font.size() * text::SUPERSCRIPT_RISE,
+                Vertical::Subscript => -self.font.size() * text::SUBSCRIPT_DROP,
+            }
+    }
+
+    /// A copy of this look for a piece drawn at `scale` of its size, with no case mapping of its own.
+    fn plain(&self, scale: f64) -> Self {
+        Self {
+            font: Font {
+                size: Some(self.font.size() * scale),
+                ..self.font.clone()
+            },
+            caps: false,
+            small_caps: false,
+            ..self.clone()
+        }
+    }
+
+    /// The pieces `text` is drawn as, each with the source it reports and the scale its size is
+    /// drawn at.
+    fn drawn<'a>(&self, text: &'a str) -> Rendered<'a> {
+        let case = if self.caps {
+            Case::All
+        } else if self.small_caps {
+            Case::Small
+        } else {
+            Case::None
+        };
+        case.render(text)
+    }
+
+    /// Whether this look maps the characters it draws.
+    fn maps_case(&self) -> bool {
+        self.caps || self.small_caps
+    }
+
     /// What a run of `text` in this look asks the set for, in a paragraph running `direction`.
     fn run<'a>(&'a self, text: &'a str, direction: Direction) -> Run<'a> {
         Run {
@@ -925,8 +1146,9 @@ impl Look {
             bold: self.font.bold,
             italic: self.font.italic,
             direction,
-            kerning: self.kerns(self.font.size()),
+            kerning: self.kerns(self.size()),
             ligatures: self.ligatures,
+            letter_spacing_pt: self.font.character_spacing,
         }
     }
 
@@ -938,7 +1160,18 @@ impl Look {
 
     /// The width `text` is drawn at in this look, in points.
     fn measure(&self, page: &Page, faces: &Faces, text: &str, direction: Direction) -> f64 {
-        page.measure(faces, &self.run(text, direction), self.font.size())
+        let displayed = drawn_text(text);
+        let text = displayed.as_ref();
+        if !self.maps_case() {
+            return page.measure(faces, &self.run(text, direction), self.size());
+        }
+        self.drawn(text)
+            .views()
+            .map(|piece| {
+                let look = self.plain(piece.scale);
+                page.measure(faces, &look.run(piece.text, direction), look.size())
+            })
+            .sum()
     }
 
     /// The advance of each prefix of `text` in this look, in points.
@@ -949,7 +1182,34 @@ impl Look {
         text: &str,
         direction: Direction,
     ) -> Vec<f64> {
-        page.measure_prefixes(faces, &self.run(text, direction), self.font.size())
+        let displayed = drawn_text(text);
+        let text = displayed.as_ref();
+        if !self.maps_case() {
+            return page.measure_prefixes(faces, &self.run(text, direction), self.size());
+        }
+        let pieces = self.drawn(text).into_pieces();
+        let count = text.chars().count();
+        let mut widths = vec![0.0; count + 1];
+        let mut offset = 0.0;
+        let mut consumed = 0usize;
+        for piece in &pieces {
+            let look = self.plain(piece.scale);
+            let measured =
+                page.measure_prefixes(faces, &look.run(&piece.text, direction), look.size());
+            let local = piece.boundaries.len() - 1;
+            for (k, boundary) in piece.boundaries.iter().enumerate() {
+                if consumed + k <= count {
+                    widths[consumed + k] = offset
+                        + measured
+                            .get(*boundary)
+                            .copied()
+                            .unwrap_or_else(|| measured.last().copied().unwrap_or(0.0));
+                }
+            }
+            offset += measured.last().copied().unwrap_or(0.0);
+            consumed += local;
+        }
+        widths
     }
 }
 
@@ -982,6 +1242,29 @@ fn apply_run(look: &mut Look, read: &RunStyle) {
     if let Some(colour) = read.colour {
         look.colour = colour;
     }
+    if let Some(vertical) = read.vertical {
+        look.vertical = vertical;
+    }
+    if let Some(underline) = &read.underline {
+        look.underline = underline.style;
+        look.underline_colour = underline.colour;
+        look.underline_fallback.clone_from(&underline.fallback);
+    }
+    if let Some(strike) = read.strike {
+        look.strike = strike;
+    }
+    if let Some(highlight) = read.highlight {
+        look.highlight = highlight;
+    }
+    if let Some(caps) = read.caps {
+        look.caps = caps;
+    }
+    if let Some(small_caps) = read.small_caps {
+        look.small_caps = small_caps;
+    }
+    if let Some(spacing) = read.character_spacing {
+        look.font.character_spacing = spacing;
+    }
 }
 
 /// A run style's properties, from its `w:rPr`, with each face reference resolved through `theme`.
@@ -995,6 +1278,58 @@ fn read_run_style(properties: &Node, theme: &Theme) -> RunStyle {
             complex: face(fonts, "w:cs", "w:cstheme", theme),
             ..Named::default()
         },
+        vertical: properties
+            .child("w:vertAlign")
+            .and_then(|vertical| vertical.attribute("w:val"))
+            .map(|value| match value {
+                "superscript" => Vertical::Superscript,
+                "subscript" => Vertical::Subscript,
+                _ => Vertical::Baseline,
+            }),
+        underline: properties.child("w:u").map(|underline| {
+            let stated = underline.attribute("w:val").unwrap_or("single");
+            let (style, fallback) = match stated {
+                "none" | "nil" => (page::UnderlineStyle::None, None),
+                "single" => (page::UnderlineStyle::Single, None),
+                "double" => (page::UnderlineStyle::Double, None),
+                "thick" => (page::UnderlineStyle::Thick, None),
+                "dotted" => (page::UnderlineStyle::Dotted, None),
+                "dashed" | "dash" => (page::UnderlineStyle::Dashed, None),
+                _ => (page::UnderlineStyle::Single, Some(stated.to_string())),
+            };
+            UnderlineSpec {
+                style,
+                colour: page::colour(underline.attribute("w:color")),
+                fallback,
+            }
+        }),
+        strike: if let Some(strike) = properties.child("w:dstrike") {
+            Some(if on(strike.attribute("w:val")).unwrap_or(true) {
+                page::StrikeStyle::Double
+            } else {
+                page::StrikeStyle::None
+            })
+        } else {
+            properties.child("w:strike").map(|strike| {
+                if on(strike.attribute("w:val")).unwrap_or(true) {
+                    page::StrikeStyle::Single
+                } else {
+                    page::StrikeStyle::None
+                }
+            })
+        },
+        highlight: highlight_fill(properties),
+        caps: properties
+            .child("w:caps")
+            .map(|caps| on(caps.attribute("w:val")).unwrap_or(true)),
+        small_caps: properties
+            .child("w:smallCaps")
+            .map(|small| on(small.attribute("w:val")).unwrap_or(true)),
+        character_spacing: properties
+            .child("w:spacing")
+            .and_then(|spacing| spacing.attribute("w:val"))
+            .and_then(parsed)
+            .map(|twips| twips / 20.0),
         kerning: properties
             .child("w:kern")
             .and_then(|kern| kern.attribute("w:val"))
@@ -1032,6 +1367,49 @@ fn read_run_style(properties: &Node, theme: &Theme) -> RunStyle {
                 .and_then(|colour| colour.attribute("w:val")),
         ),
     }
+}
+
+/// The colour a run's `w:highlight` or `w:shd` states, where it states a fill.
+#[expect(
+    clippy::option_option,
+    reason = "a stated fill can clear an inherited one, which `None` does not state"
+)]
+fn highlight_fill(properties: &Node) -> Option<Option<page::Colour>> {
+    if let Some(highlight) = properties.child("w:highlight") {
+        let colour = highlight.attribute("w:val").and_then(highlight_named);
+        return Some(colour);
+    }
+    let fill = properties
+        .child("w:shd")
+        .and_then(|shading| shading.attribute("w:fill"))?;
+    if fill.eq_ignore_ascii_case("auto") || fill.eq_ignore_ascii_case("none") {
+        return Some(None);
+    }
+    Some(page::colour(Some(fill)))
+}
+
+/// The colour a Word highlight preset names.
+fn highlight_named(value: &str) -> Option<page::Colour> {
+    let hex = match value.to_ascii_lowercase().as_str() {
+        "black" => "000000",
+        "blue" => "0000FF",
+        "cyan" => "00FFFF",
+        "green" => "00FF00",
+        "magenta" => "FF00FF",
+        "red" => "FF0000",
+        "yellow" => "FFFF00",
+        "white" => "FFFFFF",
+        "darkblue" => "000080",
+        "darkcyan" => "008080",
+        "darkgreen" => "008000",
+        "darkmagenta" => "800080",
+        "darkred" => "800000",
+        "darkyellow" => "808000",
+        "darkgray" => "808080",
+        "lightgray" => "C0C0C0",
+        _ => return None,
+    };
+    page::colour(Some(hex))
 }
 
 /// The face a run's `w:rFonts` states for one slot: the name it spells, or the theme's own typeface
@@ -1109,7 +1487,34 @@ fn read_paragraph_style(properties: &Node) -> ParagraphStyle {
     }
     read.page_break_before = properties
         .child("w:pageBreakBefore")
-        .and_then(|page| on(page.attribute("w:val")));
+        .map(|page| on(page.attribute("w:val")).unwrap_or(true));
+    read.keep_next = properties
+        .child("w:keepNext")
+        .map(|keep| on(keep.attribute("w:val")).unwrap_or(true));
+    read.keep_lines = properties
+        .child("w:keepLines")
+        .map(|keep| on(keep.attribute("w:val")).unwrap_or(true));
+    read.widow_control = properties
+        .child("w:widowControl")
+        .map(|widow| on(widow.attribute("w:val")).unwrap_or(true));
+    read.alignment = alignment(properties);
+    read.bidi = properties
+        .child("w:bidi")
+        .map(|bidi| on(bidi.attribute("w:val")).unwrap_or(true));
+    if let Some(numbering) = properties.child("w:numPr") {
+        read.num_id = numbering
+            .child("w:numId")
+            .and_then(|number| number.attribute("w:val"))
+            .map(str::to_string);
+        read.num_level = numbering
+            .child("w:ilvl")
+            .and_then(|level| level.attribute("w:val"))
+            .and_then(|value| value.trim().parse::<usize>().ok())
+            .map(|at| {
+                let max = usize::try_from(*crate::vocabulary::paragraph_level_max()).unwrap_or(at);
+                at.min(max)
+            });
+    }
     if let Some(tabs) = properties.child("w:tabs") {
         // A paragraph states a handful of stops. A right-aligned tab measures what follows it
         // against them, so an unbounded list is work a few kilobytes of input can ask for.
@@ -1149,17 +1554,17 @@ fn line_spacing(spacing: &Node) -> Option<LineSpacing> {
     }
 }
 
-/// The alignment a paragraph's `w:jc` states.
-fn alignment(properties: &Node) -> Alignment {
-    match properties
+/// The alignment a paragraph's `w:jc` states, or `None` when it states none.
+fn alignment(properties: &Node) -> Option<Alignment> {
+    properties
         .child("w:jc")
-        .and_then(|justify| justify.attribute("w:val"))
-    {
-        Some("center") => Alignment::Center,
-        Some("right" | "end") => Alignment::Right,
-        Some("both" | "distribute") => Alignment::Justified,
-        _ => Alignment::Left,
-    }
+        .map(|justify| match justify.attribute("w:val") {
+            Some("center") => Alignment::Center,
+            Some("right" | "end") => Alignment::Right,
+            Some("both") => Alignment::Justified,
+            Some("distribute") => Alignment::Distributed,
+            _ => Alignment::Left,
+        })
 }
 
 /// The room a `w:tblCellMar` element's sides state, each `None` where the element states none.
@@ -1181,15 +1586,30 @@ fn cell_margins(node: Option<&Node>) -> CellMargins {
 /// The list levels a numbering part states.
 #[derive(Default)]
 struct Numbering {
-    /// Each `num` instance's abstract definition, by the `numId` a paragraph refers to it by.
-    instances: HashMap<String, String>,
-    /// Each level, by its definition and its own number.
+    /// Each `num` instance's abstract definition and its level overrides, by the `numId` a paragraph
+    /// refers to it by.
+    instances: HashMap<String, Instance>,
+    /// Each abstract level, by its abstract definition and its own number.
     levels: HashMap<(String, usize), Level>,
+}
+
+/// One `num` instance: its abstract definition and the levels it overrides.
+#[derive(Default, Clone)]
+struct Instance {
+    abstract_id: String,
+    overrides: HashMap<usize, LevelOverride>,
+}
+
+/// One `w:lvlOverride`: a replacement level and the start it restarts at.
+#[derive(Default, Clone)]
+struct LevelOverride {
+    start: Option<f64>,
+    level: Option<Level>,
 }
 
 impl Numbering {
     /// Read the numbering a package states.
-    fn read(package: &Package<'_>) -> Self {
+    fn read(package: &Package<'_>, theme: &Theme) -> Self {
         let Some(root) = package.tree("word/numbering.xml") else {
             return Self::default();
         };
@@ -1203,32 +1623,9 @@ impl Numbering {
                     .attribute("w:ilvl")
                     .and_then(|value| value.parse::<usize>().ok())
                     .unwrap_or(0);
-                let indent = level
-                    .child("w:pPr")
-                    .and_then(|properties| properties.child("w:ind"));
-                let read = Level {
-                    definition: id.to_string(),
-                    indent_left: indent
-                        .and_then(|indent| twips(attribute_any(indent, &crate::names::EDGE_START)))
-                        .unwrap_or(0.0),
-                    hanging: indent
-                        .and_then(|indent| twips(indent.attribute("w:hanging")))
-                        .unwrap_or(0.0),
-                    text: level
-                        .child("w:lvlText")
-                        .and_then(|text| text.attribute("w:val"))
-                        .map(str::to_string),
-                    format: level
-                        .child("w:numFmt")
-                        .and_then(|format| format.attribute("w:val"))
-                        .map(str::to_string),
-                    start: level
-                        .child("w:start")
-                        .and_then(|start| start.attribute("w:val"))
-                        .and_then(parsed)
-                        .unwrap_or(1.0),
-                };
-                numbering.levels.insert((id.to_string(), at), read);
+                numbering
+                    .levels
+                    .insert((id.to_string(), at), read_level(level, theme));
             }
         }
         for number in root.children_named("w:num") {
@@ -1241,68 +1638,219 @@ impl Numbering {
             else {
                 continue;
             };
-            numbering
-                .instances
-                .insert(id.to_string(), abstract_id.to_string());
+            let mut instance = Instance {
+                abstract_id: abstract_id.to_string(),
+                ..Instance::default()
+            };
+            for override_level in number.children_named("w:lvlOverride") {
+                let at = override_level
+                    .attribute("w:ilvl")
+                    .and_then(|value| value.parse::<usize>().ok())
+                    .unwrap_or(0);
+                let read = LevelOverride {
+                    start: override_level
+                        .child("w:startOverride")
+                        .and_then(|start| start.attribute("w:val"))
+                        .and_then(parsed),
+                    level: override_level
+                        .child("w:lvl")
+                        .map(|level| read_level(level, theme)),
+                };
+                instance.overrides.insert(at, read);
+            }
+            numbering.instances.insert(id.to_string(), instance);
         }
         numbering
+    }
+
+    /// The exact level a `numPr` names, with its instance's override and start applied.
+    fn exact_level(&self, num_id: &str, at: usize) -> Option<Level> {
+        let instance = self.instances.get(num_id)?;
+        let over = instance.overrides.get(&at);
+        let mut level = over.and_then(|over| over.level.clone()).or_else(|| {
+            self.levels
+                .get(&(instance.abstract_id.clone(), at))
+                .cloned()
+        })?;
+        if let Some(start) = over.and_then(|over| over.start) {
+            level.start = start;
+        }
+        Some(level)
     }
 
     /// The level a `numPr` names, falling back to the definition's first level when the paragraph
     /// names one the part does not state.
     fn level(&self, num_id: &str, at: usize) -> Option<Level> {
-        let definition = self.instances.get(num_id)?;
-        self.levels
-            .get(&(definition.clone(), at))
-            .or_else(|| self.levels.get(&(definition.clone(), 0)))
-            .cloned()
+        self.exact_level(num_id, at)
+            .or_else(|| self.exact_level(num_id, 0))
+    }
+
+    /// The marker a list level draws: the level's own text with each placeholder replaced by its
+    /// level's counter, and the list moved on once per item. Any format the engine cannot write from
+    /// its counter is drawn as decimal and named.
+    fn marker(&self, num_id: &str, at: usize, counters: &mut Counters) -> (String, Vec<String>) {
+        let max_level = usize::try_from(*crate::vocabulary::paragraph_level_max()).unwrap_or(at);
+        let at = at.min(max_level);
+        let Some(level) = self.level(num_id, at) else {
+            return (String::new(), Vec::new());
+        };
+        let key = (num_id.to_string(), at);
+        let current = counters.get(&key).map_or(level.start, |value| value + 1.0);
+        counters.insert(key, current);
+        for deeper in (at + 1)..=max_level {
+            counters.remove(&(num_id.to_string(), deeper));
+        }
+        let text = level.text.as_deref().unwrap_or_default();
+        if level.format.as_deref() == Some("bullet") {
+            let marker = if text.is_empty() {
+                "•".to_string()
+            } else {
+                text.to_string()
+            };
+            return (marker, Vec::new());
+        }
+        if level.format.as_deref() == Some("none") {
+            return (String::new(), Vec::new());
+        }
+        if !text.contains('%') {
+            return (text.to_string(), Vec::new());
+        }
+        let characters: Vec<char> = text.chars().collect();
+        let mut out = String::new();
+        let mut fallbacks: Vec<String> = Vec::new();
+        let mut index = 0;
+        while index < characters.len() {
+            if characters[index] == '%'
+                && index + 1 < characters.len()
+                && let Some(digit) = characters[index + 1].to_digit(10)
+                && (1..=9).contains(&digit)
+            {
+                let slot = (digit - 1) as usize;
+                let slot_level = self.exact_level(num_id, slot);
+                let format = slot_level
+                    .as_ref()
+                    .and_then(|level| level.format.as_deref())
+                    .unwrap_or("decimal");
+                let value = if slot == at {
+                    current
+                } else {
+                    counters
+                        .get(&(num_id.to_string(), slot))
+                        .copied()
+                        .or_else(|| slot_level.as_ref().map(|level| level.start))
+                        .unwrap_or(1.0)
+                };
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    reason = "a list counts in whole numbers"
+                )]
+                let (written, fallback) = numbering::format_counter(value as i64, format);
+                out.push_str(&written);
+                if let Some(format) = fallback
+                    && !fallbacks.contains(&format)
+                {
+                    fallbacks.push(format);
+                }
+                index += 2;
+                continue;
+            }
+            out.push(characters[index]);
+            index += 1;
+        }
+        (out, fallbacks)
     }
 }
 
 /// The level of a list a paragraph belongs to.
 #[derive(Clone, Default)]
 struct Level {
-    /// The numbering definition the level belongs to: lists made from one definition count on from
-    /// one another, as Word counts them.
-    definition: String,
-    indent_left: f64,
-    hanging: f64,
-    /// The level's text, with `%1` where the number goes.
+    indent_left: Option<f64>,
+    indent_right: Option<f64>,
+    first_line: Option<f64>,
+    hanging: Option<f64>,
+    /// The level's text, with `%1`..`%9` where the numbers go.
     text: Option<String>,
     format: Option<String>,
     start: f64,
+    suffix: Suffix,
+    jc: MarkerJustification,
+    bidi: Option<bool>,
+    /// The run properties the marker is drawn in, over the paragraph mark.
+    run: RunStyle,
 }
 
-/// The number each list has counted to, by definition, for the document being read.
-type Counters = HashMap<String, f64>;
-
-/// The marker a list level draws: the level's own text with `%1` replaced by the number the list has
-/// counted to, and the list moved on once per item. A number in a format this arm does not write is
-/// replaced by nothing.
-fn marker_text(level: &Level, counters: &mut Counters) -> String {
-    let number = counters
-        .entry(level.definition.clone())
-        .or_insert(level.start - 1.0);
-    *number += 1.0;
-    let text = level.text.as_deref().unwrap_or_default();
-    if !text.contains('%') {
-        if text.is_empty() && level.format.as_deref() == Some("bullet") {
-            return "•".to_string();
-        }
-        return text.to_string();
+/// Read one `w:lvl` definition.
+fn read_level(level: &Node, theme: &Theme) -> Level {
+    let indent = level
+        .child("w:pPr")
+        .and_then(|properties| properties.child("w:ind"));
+    Level {
+        indent_left: indent
+            .and_then(|indent| twips(attribute_any(indent, &crate::names::EDGE_START))),
+        indent_right: indent
+            .and_then(|indent| twips(attribute_any(indent, &crate::names::EDGE_END))),
+        first_line: indent.and_then(|indent| twips(indent.attribute("w:firstLine"))),
+        hanging: indent.and_then(|indent| twips(indent.attribute("w:hanging"))),
+        text: level
+            .child("w:lvlText")
+            .and_then(|text| text.attribute("w:val"))
+            .map(str::to_string),
+        format: level
+            .child("w:numFmt")
+            .and_then(|format| format.attribute("w:val"))
+            .map(str::to_string),
+        start: level
+            .child("w:start")
+            .and_then(|start| start.attribute("w:val"))
+            .and_then(parsed)
+            .unwrap_or(1.0),
+        suffix: match level
+            .child("w:suff")
+            .and_then(|suffix| suffix.attribute("w:val"))
+        {
+            Some("space") => Suffix::Space,
+            Some("nothing") => Suffix::Nothing,
+            _ => Suffix::Tab,
+        },
+        jc: match level
+            .child("w:lvlJc")
+            .and_then(|justify| justify.attribute("w:val"))
+        {
+            Some("center") => MarkerJustification::Center,
+            Some("right" | "end") => MarkerJustification::Right,
+            _ => MarkerJustification::Left,
+        },
+        bidi: level
+            .child("w:pPr")
+            .and_then(|properties| properties.child("w:bidi"))
+            .map(|bidi| on(bidi.attribute("w:val")).unwrap_or(true)),
+        run: level
+            .child("w:rPr")
+            .map_or_default(|run| read_run_style(run, theme)),
     }
-    #[expect(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        reason = "a list counts in whole numbers"
-    )]
-    let counted = *number as u64;
-    let written = match level.format.as_deref() {
-        Some("decimal") | None => counted.to_string(),
-        _ => String::new(),
-    };
-    text.replace("%1", &written)
 }
+
+/// How a numbering level's marker is aligned within the paragraph's hanging indent.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum MarkerJustification {
+    #[default]
+    Left,
+    Center,
+    Right,
+}
+
+/// What follows a numbering marker: a tab, a space, or nothing.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Suffix {
+    #[default]
+    Tab,
+    Space,
+    Nothing,
+}
+
+/// The number each list has counted to, by its `numId` instance and level, for the document being
+/// read.
+type Counters = HashMap<(String, usize), f64>;
 
 // ── the document ───────────────────────────────────────────────────────────────────────────────
 
@@ -1316,8 +1864,8 @@ enum Block {
 struct Paragraph {
     items: Vec<Piece>,
     format: ParagraphFormat,
-    /// Whether the paragraph's own properties end a section, which starts a page.
-    section: bool,
+    /// The `w:sectPr` the paragraph's own properties state, which ends its section.
+    section: Option<Node>,
     /// The font of the paragraph's mark: the style chain's run properties with the paragraph's own
     /// `w:pPr/w:rPr` over them, which is what an empty paragraph is measured with.
     mark: Look,
@@ -1327,10 +1875,18 @@ struct Paragraph {
 enum Piece {
     Text(String, Look),
     Tab(Look),
+    /// A numbering marker, aligned within the paragraph's hanging indent, with the formats it
+    /// could not draw as stated.
+    Marker(String, Look, MarkerJustification, Vec<String>),
+    /// The tab after a numbering marker, which lands on the paragraph's text indent or after the
+    /// marker when it is wider than the hanging indent.
+    MarkerTab(Look),
     /// A line break within the paragraph, which starts a new line without starting a new page.
     LineBreak,
     /// A page break: the rest of the paragraph is laid out on the page after this one.
     PageBreak,
+    /// A column break: the rest of the paragraph is laid out in the next column.
+    ColumnBreak,
     /// An inline picture at its own size, or the size of a picture whose part could not be embedded.
     Picture(Drawing),
     /// A text box: its blocks, laid out in a box of its own on the page it stands on.
@@ -1357,11 +1913,14 @@ enum Piece {
 }
 
 /// A field the renderer knows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Field {
     /// The page the field stands on.
     Page,
     /// The document's own page count.
     PageCount,
+    /// The section's own page count.
+    SectionPageCount,
 }
 
 /// An inline picture: its own size in points, and the part it was embedded from.
@@ -1393,6 +1952,10 @@ struct Placement {
 
 /// A paragraph's own format, in points.
 #[derive(Clone)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each states one independent paragraph property no other field carries"
+)]
 struct ParagraphFormat {
     indent_left: f64,
     indent_right: f64,
@@ -1401,6 +1964,9 @@ struct ParagraphFormat {
     space_after: Option<f64>,
     line_spacing: Option<LineSpacing>,
     page_break_before: bool,
+    keep_next: bool,
+    keep_lines: bool,
+    widow_control: bool,
     tabs: Vec<TabStop>,
     alignment: Alignment,
     /// What the document states about the paragraph's direction: `w:bidi` is `Some(true)` for a
@@ -1421,6 +1987,9 @@ impl Default for ParagraphFormat {
             space_after: None,
             line_spacing: None,
             page_break_before: false,
+            keep_next: false,
+            keep_lines: false,
+            widow_control: true,
             tabs: Vec::new(),
             alignment: Alignment::Left,
             bidi: None,
@@ -1431,7 +2000,7 @@ impl Default for ParagraphFormat {
 /// How a paragraph spaces its lines.
 #[derive(Clone, Copy)]
 enum LineSpacing {
-    /// A multiple of the line's own height, in twentieths of a line.
+    /// A multiple of the line's own height.
     Multiple(f64),
     Exact(f64),
     AtLeast(f64),
@@ -1443,10 +2012,10 @@ enum Alignment {
     Left,
     Center,
     Right,
-    /// Stretched to the column's right edge. This renderer draws it left-aligned and says so: a
-    /// justified line's spaces are inside the runs the document states, and a page picture that
-    /// stretched them would be a second layout of text the document already laid out.
+    /// Stretched to the column's right edge, on every line except the paragraph's last.
     Justified,
+    /// Stretched to the column's right edge, on every line including the last.
+    Distributed,
 }
 
 /// The justification a display equation states, centred when it states none.
@@ -1636,7 +2205,7 @@ fn stray_paragraph(
     let mut paragraph = Paragraph {
         items: Vec::new(),
         format: styles.format(&chain, None, None),
-        section: false,
+        section: None,
         mark,
     };
     read_inline(node, styles, &look, &mut paragraph, fields, context);
@@ -1653,25 +2222,19 @@ fn read_paragraph(
     context: &Context<'_>,
 ) -> Paragraph {
     let properties = node.child("w:pPr");
-    let level = properties
-        .and_then(|properties| properties.child("w:numPr"))
-        .and_then(|numbering| {
-            let id = numbering
-                .child("w:numId")
-                .and_then(|number| number.attribute("w:val"))?;
-            let at = numbering
-                .child("w:ilvl")
-                .and_then(|level| level.attribute("w:val"))
-                .and_then(|value| value.trim().parse::<usize>().ok())
-                .unwrap_or(0);
-            styles.numbering.level(id, at)
-        });
     let style = properties
         .and_then(|properties| properties.child("w:pStyle"))
         .and_then(|style| style.attribute("w:val"))
         .or(default_style)
         .or(styles.default_style.as_deref());
     let chain = styles.chain(style);
+    let numbering = styles.numbering_of(&chain, properties);
+    let level = numbering.as_ref().and_then(|(id, at)| {
+        styles
+            .numbering
+            .level(id, *at)
+            .map(|level| (id.clone(), *at, level))
+    });
     let look = styles.paragraph_look(&chain);
     let mark = styles.run_look(
         &look,
@@ -1679,14 +2242,31 @@ fn read_paragraph(
     );
     let mut paragraph = Paragraph {
         items: Vec::new(),
-        format: styles.format(&chain, properties, level.as_ref()),
-        section: properties.is_some_and(|properties| properties.child("w:sectPr").is_some()),
+        format: styles.format(
+            &chain,
+            properties,
+            level.as_ref().map(|(_, _, level)| level),
+        ),
+        section: properties.and_then(|properties| properties.child("w:sectPr").cloned()),
         mark: mark.clone(),
     };
-    if let Some(level) = &level {
-        let marker = marker_text(level, counters);
-        paragraph.items.push(Piece::Text(marker, mark.clone()));
-        paragraph.items.push(Piece::Tab(mark));
+    if let Some((id, at, level)) = &level {
+        let (marker, fallbacks) = styles.numbering.marker(id, *at, counters);
+        let mut marker_look = mark.clone();
+        apply_run(&mut marker_look, &level.run);
+        paragraph.items.push(Piece::Marker(
+            marker,
+            marker_look.clone(),
+            level.jc,
+            fallbacks,
+        ));
+        match level.suffix {
+            Suffix::Tab => paragraph.items.push(Piece::MarkerTab(marker_look)),
+            Suffix::Space => paragraph
+                .items
+                .push(Piece::Text(" ".to_string(), marker_look)),
+            Suffix::Nothing => {}
+        }
     }
     for child in &node.children {
         read_inline(child, styles, &look, &mut paragraph, fields, context);
@@ -1812,6 +2392,20 @@ fn read_run(
     }
 }
 
+/// Append text to the last piece when it draws in the same look, so a word split across run children
+/// stays one word.
+fn push_text(paragraph: &mut Paragraph, text: &str, look: &Look) {
+    if let Some(Piece::Text(existing, last)) = paragraph.items.last_mut()
+        && last == look
+    {
+        existing.push_str(text);
+        return;
+    }
+    paragraph
+        .items
+        .push(Piece::Text(text.to_string(), look.clone()));
+}
+
 /// Read one child of a run: its text, its breaks, its fields and its drawings.
 fn read_run_child(
     child: &Node,
@@ -1863,13 +2457,15 @@ fn read_run_child(
     match child.name.as_str() {
         // A run's own text. A malformed part may nest another element inside it; the reading stops
         // that element's text at the nested tag, so the page draws what the reading reads.
-        "w:t" => paragraph
-            .items
-            .push(Piece::Text(child.text.clone(), look.clone())),
+        "w:t" => push_text(paragraph, &child.text, look),
+        // A hyphen that draws but never breaks, and a soft hyphen that is a break opportunity.
+        "w:noBreakHyphen" => push_text(paragraph, "\u{2011}", look),
+        "w:softHyphen" => push_text(paragraph, "\u{AD}", look),
         "w:tab" => paragraph.items.push(Piece::Tab(look.clone())),
         // A break that wraps text starts a line; a page's or a column's starts a page.
         "w:br" => match child.attribute("w:type") {
             None | Some("textWrapping") => paragraph.items.push(Piece::LineBreak),
+            Some("column") => paragraph.items.push(Piece::ColumnBreak),
             Some(_) => paragraph.items.push(Piece::PageBreak),
         },
         "w:footnoteRef" => {
@@ -1912,25 +2508,17 @@ fn read_run_child(
     }
 }
 
-/// The fraction of a run's size a footnote's mark is drawn at.
-const SUPERSCRIPT: f64 = 0.65;
-
-/// How far above the line's baseline the mark stands, as a fraction of the run's own size: the
-/// typographic rise of a superscript. The rise stays inside the band [`lines_of`](super::lines_of)
-/// groups a line by for a run up to 13.3 points — every size a created document states — and a
-/// larger run's mark is grouped as its own line, exactly as the record's extractor groups it.
-const SUPERSCRIPT_RISE: f64 = 0.3;
-
 /// The look a footnote's mark is drawn in: the run's own, at a fraction of its size, raised above
 /// the baseline.
 fn small(look: &Look) -> Look {
     Look {
         font: Font {
-            size: Some(look.font.size() * SUPERSCRIPT),
+            size: Some(look.font.size() * text::SUPERSCRIPT_SCALE),
             ..look.font.clone()
         },
         colour: look.colour,
-        rise_pt: look.font.size() * SUPERSCRIPT_RISE,
+        rise_pt: look.font.size() * text::SUPERSCRIPT_RISE,
+        vertical: Vertical::Baseline,
         ..look.clone()
     }
 }
@@ -2361,6 +2949,8 @@ fn scale_blocks(blocks: &mut [Block], scale: f64) {
                     match piece {
                         Piece::Text(_, look)
                         | Piece::Tab(look)
+                        | Piece::Marker(_, look, _, _)
+                        | Piece::MarkerTab(look)
                         | Piece::Footnote(_, look)
                         | Piece::Mark(_, look)
                         | Piece::Field(_, look) => scale_look(look),
@@ -3192,6 +3782,8 @@ fn vml_shape_paint(
         flip_v: style.flip_v,
         centre_x: centre.0,
         centre_y: centre.1,
+        offset_x_pt: 0.0,
+        offset_y_pt: 0.0,
     };
     ShapePaint {
         geometry,
@@ -3525,12 +4117,11 @@ fn vml_style(style: &str, issues: &mut Vec<Issue>) -> VmlStyle {
 /// spell. Every other field — a table of contents, a page reference — is drawn from its cached
 /// result.
 fn worked_out(instruction: &str) -> Option<Field> {
-    let mut words = instruction.split_whitespace();
-    let name = words.next()?;
-    let rest = words.next();
+    let name = instruction.split_whitespace().next()?;
     match name.to_ascii_uppercase().as_str() {
-        "PAGE" if rest.is_none() => Some(Field::Page),
-        "NUMPAGES" if rest.is_none() => Some(Field::PageCount),
+        "PAGE" => Some(Field::Page),
+        "NUMPAGES" => Some(Field::PageCount),
+        "SECTIONPAGES" => Some(Field::SectionPageCount),
         _ => None,
     }
 }
@@ -3690,12 +4281,15 @@ enum Atom<'a> {
     Word(String, &'a Look),
     Space(&'a Look),
     Tab(&'a Look),
+    Marker(&'a str, &'a Look, MarkerJustification, &'a [String]),
+    MarkerTab,
     Picture(&'a Drawing),
     Box(&'a TextBox),
     Shape(&'a ShapePiece),
     Unshown(UnshownKind),
     LineBreak,
     PageBreak,
+    ColumnBreak,
     Footnote(usize, &'a Look),
     Mark(usize, &'a Look),
     Field(&'a Field, &'a Look),
@@ -3709,6 +4303,16 @@ enum Atom<'a> {
     UndrawnEquation,
 }
 
+/// Whether a character splits a word into atoms and separates two words: only a breaking space
+/// does, never a no-break space or the invisible characters beside it.
+fn breaking_space(character: char) -> bool {
+    character.is_whitespace()
+        && !matches!(
+            character,
+            '\u{00A0}' | '\u{202F}' | '\u{2007}' | '\u{2060}' | '\u{FEFF}'
+        )
+}
+
 /// The pieces of a paragraph as the atoms a line is filled from.
 fn atoms_of(items: &[Piece]) -> Vec<Atom<'_>> {
     let mut atoms = Vec::new();
@@ -3717,7 +4321,7 @@ fn atoms_of(items: &[Piece]) -> Vec<Atom<'_>> {
             Piece::Text(text, look) => {
                 let mut word = String::new();
                 for character in text.chars() {
-                    if character.is_whitespace() {
+                    if breaking_space(character) {
                         if !word.is_empty() {
                             atoms.push(Atom::Word(std::mem::take(&mut word), look));
                         }
@@ -3731,8 +4335,13 @@ fn atoms_of(items: &[Piece]) -> Vec<Atom<'_>> {
                 }
             }
             Piece::Tab(look) => atoms.push(Atom::Tab(look)),
+            Piece::Marker(text, look, justification, fallbacks) => {
+                atoms.push(Atom::Marker(text, look, *justification, fallbacks));
+            }
+            Piece::MarkerTab(_) => atoms.push(Atom::MarkerTab),
             Piece::LineBreak => atoms.push(Atom::LineBreak),
             Piece::PageBreak => atoms.push(Atom::PageBreak),
+            Piece::ColumnBreak => atoms.push(Atom::ColumnBreak),
             Piece::Picture(drawing) => atoms.push(Atom::Picture(drawing)),
             Piece::Box(text_box) => atoms.push(Atom::Box(text_box)),
             Piece::Shape(shape) => atoms.push(Atom::Shape(shape)),
@@ -3761,6 +4370,30 @@ struct Measure {
     next_tab: Vec<usize>,
 }
 
+/// One run of text on a line being filled.
+#[derive(Clone)]
+struct Segment {
+    x: f64,
+    text: String,
+    look: Look,
+    /// Whether a space precedes the run.
+    spaced: bool,
+    /// How many spaces precede the run, which justification stretches.
+    spaces_before: usize,
+    /// How many inter-word spaces stand before the run on its line, the leading spaces excluded:
+    /// its share of the line's slack.
+    spaces: usize,
+    /// The x range the run's ink is clipped to, when it is wider than its column.
+    clip: Option<(f64, f64)>,
+    /// Whether the run is a list marker hanging outside the column's left edge.
+    marker: bool,
+    /// The page count this segment stands for, when it is a `NUMPAGES` or `SECTIONPAGES` field.
+    count: Option<Count>,
+    /// The segment's logical place on its line, which a restatement compares to move what follows
+    /// it and widen the decoration rules that span it.
+    order: u32,
+}
+
 /// One line being filled: what stands on it, where, and how tall it is.
 struct Line<'a> {
     /// The top of the line, from the page's top edge.
@@ -3768,19 +4401,25 @@ struct Line<'a> {
     /// The left edge a wrapped line starts at.
     start: f64,
     /// The text on it, each word at its own place.
-    segments: Vec<(f64, String, Look, bool)>,
-    /// The page counts standing on it, which are placed empty and filled in once the document's
-    /// pages are settled: where each one stands, the look it is drawn in, and whether a space
-    /// precedes it.
-    counts: Vec<(f64, Look, bool)>,
-    /// The pictures on it.
-    pictures: Vec<(f64, &'a Drawing)>,
-    /// The shapes on it.
-    shapes: Vec<(f64, &'a ShapePiece)>,
+    segments: Vec<Segment>,
+    /// The numbering formats on the line that fell back to decimal.
+    marker_fallbacks: Vec<String>,
+    /// The next logical order a segment or page count takes on the line.
+    next_order: u32,
+    /// The pictures on it, each at its own left edge, logical order and the spaces before it.
+    pictures: Vec<(f64, &'a Drawing, u32, usize)>,
+    /// The shapes on it, each at its own left edge, logical order and the spaces before it.
+    shapes: Vec<(f64, &'a ShapePiece, u32, usize)>,
     /// The tallest picture on it, in points.
     tallest: f64,
-    /// The equations standing on it, each at its own left edge.
-    maths: Vec<(f64, &'a super::math::MathBox)>,
+    /// The equations standing on it, each at its own left edge, logical order and the spaces
+    /// before it.
+    maths: Vec<(f64, &'a super::math::MathBox, u32, usize)>,
+    /// The narrowest space drawn on it, in points.
+    min_space: f64,
+    /// How many inter-word spaces the line has seen so far, its segments' and its inline items'
+    /// alike: the line's total when it is drawn, and each item's share of the slack.
+    seen_spaces: usize,
     /// The tallest equation's reach above the baseline, and below it, in points.
     math_ascent: f64,
     math_descent: f64,
@@ -3800,6 +4439,9 @@ struct Line<'a> {
     faces: &'a Faces,
     /// The direction the paragraph runs in, which every run on the line is drawn in.
     direction: Direction,
+    /// The visual line id this line will carry, allocated when the line starts so a text box met on
+    /// it is ordered after it.
+    visual: u64,
 }
 
 impl<'a> Line<'a> {
@@ -3810,27 +4452,31 @@ impl<'a> Line<'a> {
             "",
             mark.font.bold,
             mark.font.italic,
-            mark.font.size(),
+            mark.size(),
         );
         Self {
             top,
             start,
             segments: Vec::new(),
-            counts: Vec::new(),
+            marker_fallbacks: Vec::new(),
+            next_order: 0,
             pictures: Vec::new(),
             shapes: Vec::new(),
             tallest: 0.0,
             maths: Vec::new(),
+            min_space: f64::INFINITY,
+            seen_spaces: 0,
             math_ascent: 0.0,
             math_descent: 0.0,
             mark: metrics,
             ascent: metrics.ascent_pt,
             descent: metrics.descent_pt,
             gap: metrics.line_gap_pt,
-            size: mark.font.size(),
+            size: mark.size(),
             end: start,
             faces,
             direction,
+            visual: 0,
         }
     }
 
@@ -3858,56 +4504,129 @@ impl<'a> Line<'a> {
             && self.maths.is_empty()
     }
 
+    /// Note the width of one space drawn on the line.
+    fn note_space(&mut self, width: f64) {
+        self.min_space = self.min_space.min(width);
+    }
+
+    /// Count the inter-word spaces before the next item on the line; the spaces before the line's
+    /// first item are not stretched.
+    fn note_spaces(&mut self, spaces: usize) {
+        if !self.empty() {
+            self.seen_spaces += spaces;
+        }
+    }
+
     /// Place one run of text at `x`.
-    fn text(&mut self, page: &Page, x: f64, text: &str, look: &Look, spaced: bool) {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one placed segment: its pen, text, look, spaces and clip"
+    )]
+    fn text(
+        &mut self,
+        page: &Page,
+        x: f64,
+        text: &str,
+        look: &Look,
+        spaced: bool,
+        spaces_before: usize,
+        clip: Option<(f64, f64)>,
+    ) {
         if !text.is_empty() {
             let width = self.measure(page, look, text);
-            self.text_measured(x, text, look, spaced, width);
+            self.text_measured(x, text, look, spaced, spaces_before, clip, width);
         }
     }
 
     /// Place one run of text at `x` that is `width` points wide: a line breaker measured it to decide
     /// where the line breaks, and measures it no second time to place it.
-    fn text_measured(&mut self, x: f64, text: &str, look: &Look, spaced: bool, width: f64) {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one measured segment: its pen, text, look, spaces, clip and width"
+    )]
+    fn text_measured(
+        &mut self,
+        x: f64,
+        text: &str,
+        look: &Look,
+        spaced: bool,
+        spaces_before: usize,
+        clip: Option<(f64, f64)>,
+        width: f64,
+    ) {
         self.grow(look, text);
+        self.start = self.start.min(x);
         self.end = self.end.max(x + width);
-        self.segments
-            .push((x, text.to_string(), look.clone(), spaced));
+        self.next_order += 1;
+        self.note_spaces(spaces_before);
+        self.segments.push(Segment {
+            x,
+            text: text.to_string(),
+            look: look.clone(),
+            spaced,
+            spaces_before,
+            spaces: self.seen_spaces,
+            clip,
+            marker: false,
+            count: None,
+            order: self.next_order,
+        });
     }
 
     /// Place a page count at `x`: the run stands on the line empty, and the document fills it in once
     /// its own page count is settled.
     ///
-    /// It is part of the line rather than a run of its own, so it is placed on the line's baseline and
-    /// moves with the line, and the runs after it are the ones [`Page::restate`] moves when the count
-    /// arrives.
-    fn counted(&mut self, x: f64, look: &Look, spaced: bool) {
+    /// It is part of the line's segments in logical order, so the runs before and after it keep their
+    /// places, spacing and decorations when the count's width arrives.
+    fn counted(&mut self, x: f64, look: &Look, spaced: bool, spaces_before: usize, count: Count) {
         self.grow(look, "");
+        self.start = self.start.min(x);
         self.end = self.end.max(x);
-        self.counts.push((x, look.clone(), spaced));
+        self.next_order += 1;
+        self.note_spaces(spaces_before);
+        self.segments.push(Segment {
+            x,
+            text: String::new(),
+            look: look.clone(),
+            spaced,
+            spaces_before,
+            spaces: self.seen_spaces,
+            clip: None,
+            marker: false,
+            count: Some(count),
+            order: self.next_order,
+        });
     }
 
-    /// Place one equation at `x`: it stands on the line's baseline, and its own reach sets the
-    /// line's height where it is taller than the text beside it.
-    fn math(&mut self, x: f64, math: &'a super::math::MathBox) {
+    /// Place one equation at `x`, with the inter-word spaces before it.
+    fn math(&mut self, x: f64, math: &'a super::math::MathBox, spaces: usize) {
         self.math_ascent = self.math_ascent.max(math.ascent);
         self.math_descent = self.math_descent.max(math.descent);
         self.end = self.end.max(x + math.width);
-        self.maths.push((x, math));
+        self.next_order += 1;
+        self.note_spaces(spaces);
+        self.maths
+            .push((x, math, self.next_order, self.seen_spaces));
     }
 
-    /// Place one picture at `x`.
-    fn picture(&mut self, x: f64, drawing: &'a Drawing) {
+    /// Place one picture at `x`, with the inter-word spaces before it.
+    fn picture(&mut self, x: f64, drawing: &'a Drawing, spaces: usize) {
         self.tallest = self.tallest.max(drawing.height);
         self.end = self.end.max(x + drawing.width);
-        self.pictures.push((x, drawing));
+        self.next_order += 1;
+        self.note_spaces(spaces);
+        self.pictures
+            .push((x, drawing, self.next_order, self.seen_spaces));
     }
 
-    /// Place one inline shape at `x`.
-    fn shape(&mut self, x: f64, shape: &'a ShapePiece) {
+    /// Place one inline shape at `x`, with the inter-word spaces before it.
+    fn shape(&mut self, x: f64, shape: &'a ShapePiece, spaces: usize) {
         self.tallest = self.tallest.max(shape.height);
         self.end = self.end.max(x + shape.width);
-        self.shapes.push((x, shape));
+        self.next_order += 1;
+        self.note_spaces(spaces);
+        self.shapes
+            .push((x, shape, self.next_order, self.seen_spaces));
     }
 
     /// Note a run's size and face, so the line is as tall as the tallest of the faces its runs are
@@ -3920,17 +4639,318 @@ impl<'a> Line<'a> {
             text,
             look.font.bold,
             look.font.italic,
-            look.font.size(),
+            look.size(),
         );
         if metrics.ascent_pt > self.ascent {
             self.ascent = metrics.ascent_pt;
             // The gap is the tallest face's own, at the size it is drawn at: a smaller run's gap is
             // a smaller face's statement and does not grow the line.
             self.gap = metrics.line_gap_pt;
+        } else if metrics.ascent_pt >= self.ascent && metrics.line_gap_pt > self.gap {
+            self.gap = metrics.line_gap_pt;
         }
         self.descent = self.descent.max(metrics.descent_pt);
-        self.size = self.size.max(look.font.size());
+        self.size = self.size.max(look.size());
     }
+}
+
+/// How far a line's alignment moves its runs inside its column, given the column's `right` edge,
+/// the line's own `end` and the direction the paragraph runs in.
+fn alignment_shift(alignment: Alignment, direction: Direction, right: f64, end: f64) -> f64 {
+    match alignment {
+        Alignment::Left | Alignment::Justified | Alignment::Distributed => 0.0,
+        Alignment::Right => {
+            if direction == Direction::Rtl {
+                end - right
+            } else {
+                right - end
+            }
+        }
+        Alignment::Center => {
+            if direction == Direction::Rtl {
+                (end - right) / 2.0
+            } else {
+                (right - end) / 2.0
+            }
+        }
+    }
+}
+
+/// Where a run stands on a line: its column base, the inter-word slack before it, the line's
+/// alignment and the direction the paragraph runs in.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one run's place on its line: its column, direction, alignment, slack and width"
+)]
+fn run_x(
+    left: f64,
+    right: f64,
+    right_to_left: bool,
+    alignment: f64,
+    base_x: f64,
+    seen_spaces: usize,
+    slack: f64,
+    total_spaces: usize,
+    width: f64,
+) -> f64 {
+    let shift = if seen_spaces > 0 && slack > 0.0 && total_spaces > 0 {
+        let part = f64::from(u32::try_from(seen_spaces).unwrap_or(u32::MAX));
+        let whole = f64::from(u32::try_from(total_spaces).unwrap_or(u32::MAX));
+        slack * part / whole
+    } else {
+        0.0
+    };
+    let logical = base_x + shift;
+    if right_to_left {
+        left + right - (logical + width) + alignment
+    } else {
+        logical + alignment
+    }
+}
+
+/// One shaped run of a line, with the decorations its look draws under and over it.
+struct RunPaint {
+    item: Text,
+    /// The run's left edge before justification and alignment, in the line's column.
+    base_x: f64,
+    /// How many inter-word spaces precede the run's segment, which justification stretches.
+    seen_spaces: usize,
+    /// The run's logical place on the line, which a restatement compares.
+    order: u32,
+    rise: f64,
+    underline: page::UnderlineStyle,
+    underline_colour: Option<page::Colour>,
+    underline_fallback: Option<String>,
+    strike: page::StrikeStyle,
+    highlight: Option<page::Colour>,
+}
+
+impl RunPaint {
+    fn band(&self, start: f64, end: f64, colour: page::Colour) -> Band {
+        Band {
+            start,
+            end,
+            baseline: self.item.baseline_pt,
+            size: self.item.size_pt,
+            colour,
+            clip: self.item.clip_x,
+            seen_spaces: self.seen_spaces,
+            start_spaces: self.seen_spaces,
+            end_spaces: self.seen_spaces,
+            start_order: self.order,
+            end_order: self.order,
+            count: self.item.count.is_some(),
+        }
+    }
+}
+
+/// One decoration's horizontal reach, which joins the spaces between the runs it spans.
+#[derive(Clone, Copy)]
+struct Band {
+    start: f64,
+    end: f64,
+    baseline: f64,
+    size: f64,
+    colour: page::Colour,
+    clip: Option<(f64, f64)>,
+    seen_spaces: usize,
+    start_spaces: usize,
+    end_spaces: usize,
+    start_order: u32,
+    end_order: u32,
+    count: bool,
+}
+
+impl Band {
+    fn joins(&self, other: &Band) -> bool {
+        (self.baseline - other.baseline).abs() <= page::FIT
+            && (self.size - other.size).abs() <= page::FIT
+            && same_colour(self.colour, other.colour)
+            && self.clip == other.clip
+            && (other.start <= self.end + page::FIT || other.seen_spaces != self.seen_spaces)
+    }
+
+    fn merge(&mut self, other: &Band) {
+        self.end = self.end.max(other.end);
+        self.start = self.start.min(other.start);
+        self.seen_spaces = other.seen_spaces;
+        self.count |= other.count;
+        if other.start_order < self.start_order {
+            self.start_order = other.start_order;
+            self.start_spaces = other.start_spaces;
+        }
+        if other.end_order > self.end_order {
+            self.end_order = other.end_order;
+            self.end_spaces = other.end_spaces;
+        }
+    }
+
+    /// Add this band to `bands`, joining the last when it continues the same decoration.
+    fn push(self, bands: &mut Vec<Band>) {
+        if let Some(last) = bands.last_mut()
+            && last.joins(&self)
+        {
+            last.merge(&self);
+        } else {
+            bands.push(self);
+        }
+    }
+}
+
+/// How one decoration rule of `band` is restated when a page count on the line grows: the band's
+/// own span, share and clip, and for a dotted or dashed rule the share interpolated at the rule's
+/// place across the band, its place classification dropped, and a zero-width placeholder marked
+/// to be laid out as dashes once the field's width is known. A clipped solid rule keeps the
+/// band's own edges and is never taken for a dash.
+fn rule_restate(
+    band: &Band,
+    rule: &page::Rule,
+    line_id: u64,
+    rtl: bool,
+    dash: Option<(f64, f64)>,
+) -> page::RuleRestate {
+    let mut restate = page::RuleRestate {
+        id: line_id,
+        start_order: band.start_order,
+        end_order: band.end_order,
+        start_spaces: u32::try_from(band.start_spaces).unwrap_or(u32::MAX),
+        end_spaces: u32::try_from(band.end_spaces).unwrap_or(u32::MAX),
+        clip: band.clip,
+        dash: None,
+    };
+    let Some(dash) = dash else {
+        return restate;
+    };
+    if rule.width_pt <= page::FIT {
+        restate.dash = Some(dash);
+        return restate;
+    }
+    let span = band.end - band.start;
+    if span > page::FIT && rule.width_pt < span - page::FIT {
+        let share = page::share_across(
+            restate.start_spaces,
+            restate.end_spaces,
+            band.start,
+            span,
+            rule.x_pt,
+            rule.width_pt,
+            rtl,
+        );
+        restate.start_spaces = share;
+        restate.end_spaces = share;
+    }
+    // A dash is placed by where it stands against the field, not by the band it was tiled in: a
+    // single dash covering a narrow band beside a count must not widen over the count's placeholder.
+    restate.start_order = 0;
+    restate.end_order = 0;
+    restate
+}
+
+/// An underline band and its style.
+struct UnderlineBand {
+    band: Band,
+    style: page::UnderlineStyle,
+    /// The page-count runs the band spans, each standing at zero width: a dotted or dashed rule
+    /// covers the count's grown width with a placeholder of its own.
+    counts: Vec<Band>,
+}
+
+impl UnderlineBand {
+    fn push(self, bands: &mut Vec<Self>) {
+        if let Some(last) = bands.last_mut()
+            && last.style == self.style
+            && last.band.joins(&self.band)
+        {
+            last.band.merge(&self.band);
+            last.counts.extend(self.counts);
+        } else {
+            bands.push(self);
+        }
+    }
+}
+
+/// A strikethrough band and its style.
+struct StrikeBand {
+    band: Band,
+    style: page::StrikeStyle,
+}
+
+impl StrikeBand {
+    fn push(self, bands: &mut Vec<Self>) {
+        if let Some(last) = bands.last_mut()
+            && last.style == self.style
+            && last.band.joins(&self.band)
+        {
+            last.band.merge(&self.band);
+        } else {
+            bands.push(self);
+        }
+    }
+}
+
+/// How a section's columns balance on the last page they fill.
+#[derive(Clone, Copy, Debug)]
+struct Balance {
+    /// The document page the section's balanced last page stands on, counted from one.
+    last_page: usize,
+    /// The bottom of each column on the last page.
+    last_bottom: f64,
+    /// How much of a line's height may overhang the balanced bottom.
+    slack: f64,
+}
+
+/// One finished page's place in the document and in its section.
+#[derive(Clone, Debug)]
+struct PageMeta {
+    section: usize,
+    page_in_section: usize,
+    printed: u64,
+    label: String,
+}
+
+/// The lines a dry-run paragraph measured: each line's height and the line indices explicit breaks
+/// start at.
+struct Planned {
+    heights: Vec<f64>,
+    explicit: BTreeSet<usize>,
+}
+
+/// What a shape's own text draws, with the equation ranges it recorded relative to those items.
+#[derive(Default)]
+struct ShapeItems {
+    items: Vec<Item>,
+    inlines: Vec<page::Inline>,
+}
+
+impl ShapeItems {
+    fn append(&mut self, other: ShapeItems) {
+        let offset = self.items.len();
+        self.items.extend(other.items);
+        for inline in other.inlines {
+            self.inlines.push(page::Inline {
+                range: inline.range.start.saturating_add(offset)
+                    ..inline.range.end.saturating_add(offset),
+                ..inline
+            });
+        }
+    }
+}
+
+/// One laid-out table row: its cells, borders and height, waiting to be placed.
+struct TableRow<'a, 'b> {
+    index: usize,
+    placed: Vec<(f64, &'b Cell)>,
+    cells: Vec<Layout<'a>>,
+    height: f64,
+    above: Edge,
+    below: Edge,
+    /// The left edge of the column the row was laid out in.
+    left: f64,
+    /// The width of the column the row was laid out in.
+    width: f64,
+    /// The page's face-choice bound the row spent, taken once: given back when the row is laid
+    /// again, or charged to the page the row is placed on.
+    face_choice: Option<page::FaceChoiceSpent>,
 }
 
 /// The flow that lays a document's blocks out as its pages.
@@ -3945,6 +4965,30 @@ struct Layout<'a> {
     section: Section,
     /// The left edge of the column the flow is in.
     column_left: f64,
+    /// The top of each column of the section on the current page.
+    column_top: f64,
+    /// The width of the column the flow is in.
+    column_width: f64,
+    /// The column the flow is in.
+    column_index: usize,
+    /// How the section's columns balance on its last page, when they do.
+    balance: Option<Balance>,
+    /// The share of a line's height that may overhang a balanced column bottom.
+    balance_slack: f64,
+    /// The bottom each column on the current page reached when it was left.
+    column_ends: Vec<f64>,
+    /// The column separators drawn on the current page for the current section: their item index,
+    /// left edge and top.
+    separators: Vec<(usize, f64, f64)>,
+    /// The section the flow is drawing and the section the current page belongs to.
+    flow_section: usize,
+    page_section: usize,
+    page_in_section: usize,
+    page_printed: u64,
+    page_label: String,
+    last_printed: u64,
+    page_meta: Vec<PageMeta>,
+    section_pages: usize,
     /// The page being built: its things, its report and its faces. A flow over a box — a table cell,
     /// a header, a footer, a footnote — builds one of these too, and hands it to the page that
     /// carries it, so a bound and a de-duplication are the page's own rather than the flow's.
@@ -3957,6 +5001,23 @@ struct Layout<'a> {
     bottom: f64,
     /// Whether the flow is at the top of a page, so a paragraph's space before is dropped.
     at_top: bool,
+    /// Whether the top of the next page keeps a paragraph's space before: the document's start and
+    /// the page a section break starts.
+    keep_space_before: bool,
+    /// Whether the flow measures its lines without drawing them, to plan a paragraph's pages.
+    dry_run: bool,
+    /// Whether the line being flushed is the paragraph's final line.
+    closing_line: bool,
+    /// The heights the dry run has measured.
+    planned: Vec<f64>,
+    /// The line indices a dry run's explicit breaks start at.
+    plan_explicit: BTreeSet<usize>,
+    /// The line heights of the paragraph being laid out.
+    plan_lines: Vec<f64>,
+    /// The line of the paragraph being laid out.
+    line_index: usize,
+    /// The lines of the paragraph being laid out that start a new page.
+    breaks: BTreeSet<usize>,
     /// Whether the flow starts a page of its own when it runs out of room.
     paginates: bool,
     /// Whether a page is open.
@@ -3965,8 +5026,6 @@ struct Layout<'a> {
     pages: Vec<Page>,
     /// The footnotes each closed page carries.
     carried: Vec<Vec<usize>>,
-    /// The page-count fields placed in the body, by the page and the item they stand at.
-    counted: Vec<(usize, usize)>,
     /// Whether the flow stopped because the pages bound was reached.
     stopped: bool,
     /// Whether a page past the bound would have been drawn.
@@ -3980,19 +5039,30 @@ struct Layout<'a> {
     /// Whether the document breaks between Chinese and Japanese characters.
     ideographs: bool,
     /// Anchored shapes behind the current page's flow content, by order and encounter.
-    behind: Vec<(i64, usize, Vec<Item>)>,
+    behind: Vec<(i64, usize, ShapeItems)>,
     /// Anchored shapes in front of the current page's flow content, by order and encounter.
-    front: Vec<(i64, usize, Vec<Item>)>,
+    front: Vec<(i64, usize, ShapeItems)>,
     /// How many anchored shapes the current page has met, so ties keep encounter order.
     shapes_seen: usize,
 }
 
 impl<'a> Layout<'a> {
-    /// A flow over the body: it starts a page when it runs out of room.
-    fn new(
+    /// The fields every flow starts with: no page open, no balance, and the page's own counters.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one flow's initial state: what it reads, where it stands, its page and its bounds"
+    )]
+    fn base(
         styles: &'a Styles,
         package: &'a Package<'a>,
         section: Section,
+        page: Page,
+        column_left: f64,
+        column_top: f64,
+        column_width: f64,
+        bottom: f64,
+        paginates: bool,
+        keep_space_before: bool,
         faces: &'a Faces,
         ideographs: bool,
     ) -> Self {
@@ -4000,17 +5070,39 @@ impl<'a> Layout<'a> {
             styles,
             package,
             section,
-            column_left: section.page.left,
-            page: Page::new(section.page.width, section.page.height),
+            column_left,
+            column_top,
+            column_width,
+            column_index: 0,
+            balance: None,
+            balance_slack: 0.0,
+            column_ends: Vec::new(),
+            separators: Vec::new(),
+            flow_section: 0,
+            page_section: 0,
+            page_in_section: 0,
+            page_printed: 0,
+            page_label: String::new(),
+            last_printed: 0,
+            page_meta: Vec::new(),
+            section_pages: 0,
+            page,
             footnotes: Vec::new(),
-            y: section.page.top,
-            bottom: section.body_bottom(),
+            y: column_top,
+            bottom,
             at_top: true,
-            paginates: true,
+            keep_space_before,
+            dry_run: false,
+            closing_line: false,
+            planned: Vec::new(),
+            plan_explicit: BTreeSet::new(),
+            plan_lines: Vec::new(),
+            line_index: 0,
+            breaks: BTreeSet::new(),
+            paginates,
             open: false,
             pages: Vec::new(),
             carried: Vec::new(),
-            counted: Vec::new(),
             stopped: false,
             truncated: false,
             number: 1,
@@ -4021,6 +5113,43 @@ impl<'a> Layout<'a> {
             front: Vec::new(),
             shapes_seen: 0,
         }
+    }
+
+    /// A flow over the body: it starts a page when it runs out of room.
+    fn new(
+        styles: &'a Styles,
+        package: &'a Package<'a>,
+        section: Section,
+        faces: &'a Faces,
+        ideographs: bool,
+    ) -> Self {
+        let column_left = section
+            .columns
+            .columns
+            .first()
+            .map_or(section.page.left, |column| column.left);
+        let column_width = section
+            .columns
+            .columns
+            .first()
+            .map_or_else(|| section.column(), |column| column.width);
+        let page = Page::new(section.page.width, section.page.height);
+        let top = section.page.top;
+        let bottom = section.body_bottom();
+        Self::base(
+            styles,
+            package,
+            section,
+            page,
+            column_left,
+            top,
+            column_width,
+            bottom,
+            true,
+            true,
+            faces,
+            ideographs,
+        )
     }
 
     /// A flow over one box of stated height — a table cell, a header, a footer, a footnote — which
@@ -4033,46 +5162,192 @@ impl<'a> Layout<'a> {
     fn boxed(
         styles: &'a Styles,
         package: &'a Package<'a>,
-        section: Section,
+        section: &Section,
         left: f64,
         top: f64,
         faces: &'a Faces,
         ideographs: bool,
         onto: &Page,
     ) -> Self {
-        Self {
+        let page = Page::within(onto, section.page.width, section.page.height);
+        Self::base(
             styles,
             package,
-            section,
-            column_left: left,
-            page: Page::within(onto, section.page.width, section.page.height),
-            footnotes: Vec::new(),
-            y: top,
-            bottom: f64::INFINITY,
-            at_top: true,
-            paginates: false,
-            open: false,
-            pages: Vec::new(),
-            carried: Vec::new(),
-            counted: Vec::new(),
-            stopped: false,
-            truncated: false,
-            number: 1,
-            total: 0,
+            section.clone(),
+            page,
+            left,
+            top,
+            0.0,
+            f64::INFINITY,
+            false,
+            false,
             faces,
             ideographs,
-            behind: Vec::new(),
-            front: Vec::new(),
-            shapes_seen: 0,
-        }
+        )
     }
 
     /// Open the first page.
     fn open(&mut self) {
+        self.flow_section = 0;
+        let (printed, label, fallback) = self.printed_for(&self.section, true);
+        self.begin_page(0, 0, printed, label, true);
+        self.note_number_fallback(fallback);
+    }
+
+    /// The printed number and label a page states, and the format that fell back to decimal.
+    fn printed_for(
+        &self,
+        section: &Section,
+        first_in_section: bool,
+    ) -> (u64, String, Option<String>) {
+        let printed = if first_in_section {
+            section
+                .numbering
+                .start
+                .unwrap_or_else(|| self.last_printed.saturating_add(1))
+        } else {
+            self.last_printed.saturating_add(1)
+        };
+        let (label, fallback) = numbering::page_label(printed, section.numbering.format.as_deref());
+        (printed, label, fallback)
+    }
+
+    /// Note on the page that its section's page-number format fell back to decimal.
+    fn note_number_fallback(&mut self, fallback: Option<String>) {
+        if let Some(format) = fallback {
+            let format = crate::support::sentence_value(format);
+            self.page.note(
+                vocabulary()
+                    .marks
+                    .format("render_page_number_fallback", &[("format", &format)]),
+            );
+        }
+    }
+
+    /// Open a fresh page of the current section, with its place and printed label.
+    fn begin_page(
+        &mut self,
+        section_index: usize,
+        page_in_section: usize,
+        printed: u64,
+        label: String,
+        keep_space_before: bool,
+    ) {
+        self.page = self
+            .page
+            .continuing_line_ids(self.section.page.width, self.section.page.height);
         self.open = true;
-        self.y = self.section.page.top;
+        self.column_top = self.section.page.top;
+        self.y = self.column_top;
         self.at_top = true;
-        self.number = 1;
+        self.keep_space_before = keep_space_before;
+        self.number = self.pages.len() + 1;
+        self.select_column(0);
+        self.column_ends.clear();
+        self.page_section = section_index;
+        self.page_in_section = page_in_section;
+        self.page_printed = printed;
+        self.page_label = label;
+        self.last_printed = printed;
+        self.bottom = self.column_bottom(self.number);
+        self.balance_slack = self.balance_slack_for(self.number);
+        self.separators.clear();
+        let bottom = self.column_bottom(self.number);
+        self.draw_column_separators(self.section.page.top, bottom);
+    }
+
+    /// The bottom a column of the section on document page `page` may reach.
+    fn column_bottom(&self, page: usize) -> f64 {
+        match self.balance {
+            Some(balance) if page == balance.last_page => balance.last_bottom,
+            _ => self.section.body_bottom(),
+        }
+    }
+
+    /// How much a line may overhang the balanced bottom on document page `page`.
+    fn balance_slack_for(&self, page: usize) -> f64 {
+        match self.balance {
+            Some(balance) if page == balance.last_page => balance.slack,
+            _ => 0.0,
+        }
+    }
+
+    /// Make `index` the column the flow is in, taking its place from the section's columns.
+    fn select_column(&mut self, index: usize) {
+        self.column_index = index;
+        if let Some(column) = self.section.columns.columns.get(index) {
+            self.column_left = column.left;
+            self.column_width = column.width;
+        }
+    }
+
+    /// Draw the vertical rules between a section's columns from `top` to `bottom`: each is one thin
+    /// filled closed path, remembered so a balanced last page can shorten it to its text height.
+    fn draw_column_separators(&mut self, top: f64, bottom: f64) {
+        for separator in self.section.columns.separators.clone() {
+            let left = separator - SEPARATOR_WIDTH / 2.0;
+            let at = self.page.items.len();
+            if self
+                .page
+                .push(Item::Shape(Self::separator(left, top, bottom)))
+            {
+                self.separators.push((at, left, top));
+            }
+        }
+    }
+
+    /// One column separator: a filled vertical rule `SEPARATOR_WIDTH` wide from `top` to `bottom`.
+    fn separator(left: f64, top: f64, bottom: f64) -> page::Shape {
+        const WIDTH: f64 = SEPARATOR_WIDTH;
+        let height = (bottom - top).max(0.0);
+        let frame = page::Frame {
+            x: left,
+            y: top,
+            width: WIDTH,
+            height,
+        };
+        let transform = page::Transform {
+            rotation_deg: 0.0,
+            flip_h: false,
+            flip_v: false,
+            centre_x: left + WIDTH / 2.0,
+            centre_y: top + height / 2.0,
+            offset_x_pt: 0.0,
+            offset_y_pt: 0.0,
+        };
+        let ink = Ink::opaque([0.0, 0.0, 0.0]);
+        page::Shape {
+            paths: vec![page::ShapePath {
+                segments: vec![
+                    page::PathSegment::Move(left, top),
+                    page::PathSegment::Line(left, top + height),
+                    page::PathSegment::Line(left + WIDTH, top + height),
+                    page::PathSegment::Line(left + WIDTH, top),
+                    page::PathSegment::Line(left, top),
+                ],
+                fill: page::Fill::Solid(ink),
+                stroke: None,
+                space: page::FillSpace { frame, transform },
+            }],
+            effects: Vec::new(),
+        }
+    }
+
+    /// Shorten the current page's column separators to its balanced bottom, when it is the balanced
+    /// last page of its section.
+    fn shorten_separators(&mut self) {
+        if self
+            .balance
+            .is_none_or(|balance| balance.last_page != self.number)
+        {
+            return;
+        }
+        let bottom = self.column_bottom(self.number);
+        for &(index, left, top) in &self.separators {
+            if let Some(Item::Shape(shape)) = self.page.items.get_mut(index) {
+                *shape = Self::separator(left, top, bottom);
+            }
+        }
     }
 
     /// Close the page being built and open the next one, or stop when the pages bound is reached.
@@ -4086,10 +5361,126 @@ impl<'a> Layout<'a> {
             self.stopped = true;
             return;
         }
-        self.open = true;
-        self.y = self.section.page.top;
-        self.at_top = true;
-        self.number = self.pages.len() + 1;
+        let same_section = self.page_section == self.flow_section;
+        let (page_in_section, first) = if same_section {
+            (self.page_in_section + 1, false)
+        } else {
+            (0, true)
+        };
+        let (printed, label, fallback) = self.printed_for(&self.section, first);
+        self.begin_page(self.flow_section, page_in_section, printed, label, false);
+        self.note_number_fallback(fallback);
+    }
+
+    /// Move to the next column of the section, or to the next page when the last column is full.
+    fn next_column(&mut self) {
+        if self.paginates && self.column_index + 1 < self.section.columns.columns.len() {
+            self.column_ends.push(self.y);
+            self.select_column(self.column_index + 1);
+            self.y = self.column_top;
+            self.at_top = true;
+            self.keep_space_before = false;
+            self.bottom = self.column_bottom(self.number);
+            self.balance_slack = self.balance_slack_for(self.number);
+            return;
+        }
+        self.turn();
+    }
+
+    /// The lowest point the current page's columns reach.
+    fn flow_end(&self) -> f64 {
+        self.column_ends.iter().copied().fold(self.y, f64::max)
+    }
+
+    /// Adopt a section as the flow's own, resetting its balance and column limit.
+    fn adopt_section(&mut self, index: usize, section: Section) {
+        self.section = section;
+        self.flow_section = index;
+        self.balance = None;
+        self.balance_slack = 0.0;
+        self.bottom = self.section.body_bottom();
+        self.separators.clear();
+    }
+
+    /// Begin a new section: continuous keeps the page when the geometry stays, nextColumn keeps the
+    /// page and advances one column while columns remain, and every other kind starts a page.
+    fn start_section(&mut self, index: usize, section: Section) {
+        let same_geometry = !self.section.geometry_changed(&section);
+        let shared = index > 0
+            && section.start == sections::Start::Continuous
+            && same_geometry
+            && self.open
+            && !self.stopped;
+        if shared {
+            let end = self.flow_end();
+            self.adopt_section(index, section);
+            self.select_column(0);
+            self.column_ends.clear();
+            self.column_top = end.max(self.section.page.top);
+            self.y = self.column_top;
+            self.at_top = (self.y - self.section.page.top).abs() <= page::FIT;
+            self.keep_space_before = true;
+            self.draw_column_separators(self.column_top, self.section.body_bottom());
+            return;
+        }
+        let next_column = index > 0
+            && section.start == sections::Start::NextColumn
+            && same_geometry
+            && self.open
+            && !self.stopped
+            && self.column_index + 1 < self.section.columns.columns.len()
+            && self.column_index + 1 < section.columns.columns.len();
+        if next_column {
+            let next = self.column_index + 1;
+            self.column_ends.clear();
+            self.adopt_section(index, section);
+            self.select_column(next);
+            self.y = self.column_top;
+            self.at_top = true;
+            self.keep_space_before = false;
+            self.draw_column_separators(self.column_top, self.section.body_bottom());
+            return;
+        }
+        if self.open {
+            self.close();
+        }
+        if !self.paginates || self.stopped {
+            return;
+        }
+        if self.pages.len() >= vocabulary().render.pages_max {
+            self.truncated = true;
+            self.stopped = true;
+            return;
+        }
+        let (first_printed, first_label, first_fallback) = self.printed_for(&section, true);
+        let wrong_parity = match section.start {
+            sections::Start::EvenPage => !first_printed.is_multiple_of(2),
+            sections::Start::OddPage => first_printed.is_multiple_of(2),
+            _ => false,
+        };
+        let (printed, label, fallback) = if wrong_parity {
+            let (fill_printed, fill_label, fill_fallback) = self.printed_for(&self.section, false);
+            self.begin_page(
+                self.flow_section,
+                self.page_in_section + 1,
+                fill_printed,
+                fill_label,
+                true,
+            );
+            self.note_number_fallback(fill_fallback);
+            self.close();
+            if self.pages.len() >= vocabulary().render.pages_max {
+                self.truncated = true;
+                self.stopped = true;
+                return;
+            }
+            self.printed_for(&section, true)
+        } else {
+            (first_printed, first_label, first_fallback)
+        };
+        self.adopt_section(index, section);
+        self.begin_page(index, 0, printed, label, true);
+        self.note_number_fallback(fallback);
     }
 
     /// Close the page being built into the pages the answer carries.
@@ -4098,10 +5489,16 @@ impl<'a> Layout<'a> {
             return;
         }
         self.flush_anchored();
-        let page = std::mem::replace(
-            &mut self.page,
-            Page::new(self.section.page.width, self.section.page.height),
-        );
+        let next = self
+            .page
+            .continuing_line_ids(self.section.page.width, self.section.page.height);
+        let page = std::mem::replace(&mut self.page, next);
+        self.page_meta.push(PageMeta {
+            section: self.page_section,
+            page_in_section: self.page_in_section,
+            printed: self.page_printed,
+            label: self.page_label.clone(),
+        });
         self.carried.push(std::mem::take(&mut self.footnotes));
         self.pages.push(page);
         self.open = false;
@@ -4113,29 +5510,41 @@ impl<'a> Layout<'a> {
         if self.behind.is_empty() && self.front.is_empty() {
             return;
         }
-        let sorted = |mut entries: Vec<(i64, usize, Vec<Item>)>| {
+        let sorted = |mut entries: Vec<(i64, usize, ShapeItems)>| {
             entries.sort_by_key(|(order, sequence, _)| (*order, *sequence));
-            entries
-                .into_iter()
-                .flat_map(|(_, _, items)| items)
-                .collect::<Vec<_>>()
+            let mut out = ShapeItems::default();
+            for (_, _, items) in entries {
+                out.append(items);
+            }
+            out
         };
-        let mut items = sorted(std::mem::take(&mut self.behind));
+        let mut behind_items = sorted(std::mem::take(&mut self.behind));
+        let mut front_items = sorted(std::mem::take(&mut self.front));
+        let behind = behind_items.items.len();
+        let mut items = std::mem::take(&mut behind_items.items);
         items.append(&mut self.page.items);
-        items.extend(sorted(std::mem::take(&mut self.front)));
+        let front_offset = items.len();
+        items.extend(std::mem::take(&mut front_items.items));
         let max = vocabulary().render.items_max_per_page;
         if items.len() > max {
             self.page.dropped = self.page.dropped.saturating_add(items.len() - max);
             items.truncate(max);
         }
         self.page.items = items;
+        for (index, _, _) in &mut self.separators {
+            *index += behind;
+        }
+        self.page.shift_inlines(behind);
+        self.page.add_inlines(behind_items.inlines, 0);
+        self.page.add_inlines(front_items.inlines, front_offset);
+        self.page.clamp_inlines();
     }
 
     /// The items a shape draws at `(x, y)`: each part's shape before its text, with the shape's
     /// issues counted on the page.
-    fn shape_items(&mut self, piece: &ShapePiece, x: f64, y: f64) -> Vec<Item> {
+    fn shape_items(&mut self, piece: &ShapePiece, x: f64, y: f64) -> ShapeItems {
         super::shape::note_issues(&mut self.page, piece.issues.iter().copied());
-        let mut items = Vec::new();
+        let mut out = ShapeItems::default();
         for part in &piece.parts {
             let frame = page::Frame {
                 x: x + part.frame.x,
@@ -4147,14 +5556,14 @@ impl<'a> Layout<'a> {
             if let Item::Shape(shape) = item
                 && !shape.paths.is_empty()
             {
-                items.push(Item::Shape(shape));
+                out.items.push(Item::Shape(shape));
             }
             if let Some(blocks) = &part.text {
                 let rect = text_rect.unwrap_or(frame);
-                items.extend(self.shape_text(blocks, rect, transform));
+                out.append(self.shape_text(blocks, rect, transform));
             }
         }
-        items
+        out
     }
 
     /// Lay a shape's own blocks in `rect`, applying the shape's transform to every run it draws.
@@ -4163,35 +5572,31 @@ impl<'a> Layout<'a> {
         blocks: &[Block],
         rect: page::Frame,
         transform: Option<Transform>,
-    ) -> Vec<Item> {
-        let mut section = self.section;
+    ) -> ShapeItems {
+        let mut section = self.section.clone();
         section.page.left = rect.x;
         section.page.right = (section.page.width - rect.x - rect.width.max(0.0)).max(0.0);
         let mut flow = Self::lay_boxed(
             self.styles,
             self.package,
-            section,
+            &section,
             blocks,
             rect.y,
             self.number,
             self.total,
+            &self.page_label,
+            self.section_pages,
             self.faces,
             self.ideographs,
             &self.page,
         );
         flow.flush_anchored();
         self.footnotes.append(&mut flow.footnotes);
-        let mut items = Vec::new();
-        for mut item in std::mem::take(&mut flow.page.items) {
-            if let Item::Text(text) = &mut item
-                && transform.is_some()
-            {
-                text.transform = transform;
-            }
-            items.push(item);
-        }
+        let mut items = std::mem::take(&mut flow.page.items);
+        page::transform_items(&mut items, transform);
+        let inlines = flow.page.take_inlines();
         self.page.absorb(self.faces, flow.page);
-        items
+        ShapeItems { items, inlines }
     }
 
     /// Draw an anchored shape behind or in front of the page's flow according to its stated order;
@@ -4242,17 +5647,19 @@ impl<'a> Layout<'a> {
             );
         }
         let (x, y) = anchored.unwrap_or((self.column_left, line.top + Self::line_height(line)));
-        let mut section = self.section;
+        let mut section = self.section.clone();
         section.page.left = x;
         section.page.right = (section.page.width - x - width).max(0.0);
         let mut flow = Self::lay_boxed(
             self.styles,
             self.package,
-            section,
+            &section,
             &text_box.blocks,
             y,
             self.number,
             self.total,
+            &self.page_label,
+            self.section_pages,
             self.faces,
             self.ideographs,
             &self.page,
@@ -4260,19 +5667,10 @@ impl<'a> Layout<'a> {
         let bottom = flow.y;
         // A footnote a box's text references belongs to the page that carries the box.
         self.footnotes.append(&mut flow.footnotes);
-        Self::carry(&mut self.page, self.faces, flow, 0.0);
+        Self::carry(&mut self.page, self.faces, flow, 0.0, page::FLOW_BODY);
         if anchored.is_none() {
             self.y = self.y.max(bottom);
         }
-    }
-
-    /// The note a document whose text is justified states, once: a justified paragraph is drawn
-    /// flush left on every page, which is a fact about the whole document.
-    fn justified_note(&self) -> Option<String> {
-        self.pages
-            .iter()
-            .any(|page| page.justified)
-            .then(|| vocabulary().marks.get("render_justified").to_string())
     }
 
     /// The height of the line being built, so a box that states no anchor starts below it.
@@ -4379,24 +5777,326 @@ impl<'a> Layout<'a> {
         true
     }
 
-    /// Lay every block out, in order. A paragraph that ends a section starts the next page, unless
-    /// it is the body's last block: the section the document ends with is the one its pages are
-    /// drawn on, not one more page of its own.
+    /// The left and right edges of a line in this flow's current column, mirrored for a paragraph
+    /// that runs right to left: its start indent comes off the right edge and its end indent off the
+    /// left.
+    fn bounds(&self, format: &ParagraphFormat, direction: Direction) -> (f64, f64) {
+        let (left, right) = if direction == Direction::Rtl {
+            (format.indent_right, format.indent_left)
+        } else {
+            (format.indent_left, format.indent_right)
+        };
+        (
+            self.column_left + left,
+            self.column_left + self.column_width - right,
+        )
+    }
+
+    /// How many pages the section's blocks fill when its columns are laid out at their own widths,
+    /// with `balance` fixing a candidate bottom on the last page.
+    fn measure_section(
+        &self,
+        blocks: &[Block],
+        section: &Section,
+        balance: Option<Balance>,
+        start_top: f64,
+        start_column: usize,
+    ) -> (usize, bool) {
+        let mut scratch = Self::base(
+            self.styles,
+            self.package,
+            section.clone(),
+            Page::measurement(section.page.width, section.page.height),
+            section.page.left,
+            section.page.top,
+            section.column(),
+            section.body_bottom(),
+            true,
+            self.keep_space_before,
+            self.faces,
+            self.ideographs,
+        );
+        scratch.balance = balance;
+        scratch.total = self.total;
+        scratch.section_pages = self.section_pages;
+        scratch.begin_page(
+            0,
+            self.page_in_section,
+            self.page_printed,
+            self.page_label.clone(),
+            self.keep_space_before,
+        );
+        scratch.select_column(start_column);
+        scratch.column_top = start_top;
+        scratch.y = start_top;
+        scratch.at_top = (start_top - section.page.top).abs() <= page::FIT;
+        scratch.bottom = scratch.column_bottom(scratch.number);
+        scratch.blocks(blocks, section.column());
+        scratch.close();
+        (scratch.pages.len(), scratch.truncated)
+    }
+
+    /// Balance a multi-column section's last page: lay the section out at its own column widths and
+    /// find the lowest bottom that still fits it in the same number of pages.
+    fn set_balance(&mut self, blocks: &[Block], section: &Section) {
+        self.balance = None;
+        self.balance_slack = 0.0;
+        self.bottom = section.body_bottom();
+        if section.columns.len() <= 1 || !self.paginates || self.stopped {
+            return;
+        }
+        let (pages, truncated) =
+            self.measure_section(blocks, section, None, self.column_top, self.column_index);
+        if truncated {
+            return;
+        }
+        let page_top = section.page.top;
+        let body_bottom = section.body_bottom();
+        let candidate = |bottom: f64| Balance {
+            last_page: pages,
+            last_bottom: bottom,
+            slack: 0.0,
+        };
+        let mut low = page_top;
+        let mut high = body_bottom;
+        while high - low > BALANCE_SLACK {
+            let middle = f64::midpoint(low, high);
+            let (measured, truncated) = self.measure_section(
+                blocks,
+                section,
+                Some(candidate(middle)),
+                self.column_top,
+                self.column_index,
+            );
+            if !truncated && measured <= pages {
+                high = middle;
+            } else {
+                low = middle;
+            }
+        }
+        self.balance = Some(Balance {
+            last_page: self.number.saturating_add(pages).saturating_sub(1),
+            last_bottom: high,
+            slack: BALANCE_SLACK,
+        });
+        self.bottom = self.column_bottom(self.number);
+        self.balance_slack = self.balance_slack_for(self.number);
+        self.shorten_separators();
+    }
+
+    /// Lay every block out, in order, within the section the flow currently holds.
     fn blocks(&mut self, blocks: &[Block], width: f64) {
+        if !self.paginates {
+            self.column_width = width;
+        }
+        let mut pending: Option<(f64, Planned)> = None;
         for (index, block) in blocks.iter().enumerate() {
             if self.stopped {
                 return;
             }
+            let width = if self.paginates {
+                self.column_width
+            } else {
+                width
+            };
             match block {
                 Block::Paragraph(paragraph) => {
-                    self.paragraph(paragraph, width);
-                    if paragraph.section && index + 1 < blocks.len() {
-                        self.turn();
-                    }
+                    let planned = pending
+                        .take()
+                        .filter(|(planned_width, _)| {
+                            (planned_width - self.column_width).abs() <= page::FIT
+                        })
+                        .map(|(_, planned)| planned);
+                    let mut next_plan = None;
+                    let keep_with = if self.paginates && paragraph.format.keep_next {
+                        match blocks.get(index + 1) {
+                            Some(Block::Paragraph(next)) => {
+                                let planned = self.plan_paragraph(next, width);
+                                let first = planned.heights.first().copied().unwrap_or(0.0)
+                                    + next.format.space_before.unwrap_or(0.0);
+                                next_plan = Some((width, planned));
+                                first
+                            }
+                            Some(Block::Table(next)) => self.table_first_row_height(next, width),
+                            _ => 0.0,
+                        }
+                    } else {
+                        0.0
+                    };
+                    self.paragraph(paragraph, keep_with, planned);
+                    pending = next_plan;
                 }
-                Block::Table(table) => self.table(table, width),
+                Block::Table(table) => {
+                    pending = None;
+                    self.table(table, width);
+                }
             }
         }
+    }
+
+    /// Measure a paragraph's lines without drawing them, answering each line's height and the lines
+    /// its explicit breaks start at.
+    fn plan_paragraph(&self, paragraph: &Paragraph, width: f64) -> Planned {
+        let mut flow = Self::base(
+            self.styles,
+            self.package,
+            self.section.clone(),
+            Page::measurement(self.section.page.width, self.section.page.height),
+            self.column_left,
+            self.column_top,
+            width,
+            self.bottom,
+            false,
+            self.keep_space_before,
+            self.faces,
+            self.ideographs,
+        );
+        flow.column_index = self.column_index;
+        flow.at_top = self.at_top;
+        flow.dry_run = true;
+        flow.y = self.y;
+        flow.page_label.clone_from(&self.page_label);
+        flow.total = self.total;
+        flow.section_pages = self.section_pages;
+        flow.paragraph(paragraph, 0.0, None);
+        Planned {
+            heights: flow.planned,
+            explicit: flow.plan_explicit,
+        }
+    }
+
+    /// The lines of a planned paragraph that start a new page under its keep, widow and orphan
+    /// rules. A kept group that cannot fit one page is laid out anyway rather than turned forever.
+    /// Each stretch an explicit break separates starts at the page's top.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one paragraph's lines through keep, widow and explicit-break rules"
+    )]
+    fn plan_breaks(
+        &self,
+        planned: &Planned,
+        start_y: f64,
+        format: &ParagraphFormat,
+        keep_with: f64,
+    ) -> BTreeSet<usize> {
+        let mut breaks = BTreeSet::new();
+        let heights = &planned.heights;
+        if !self.paginates || heights.is_empty() {
+            return breaks;
+        }
+        let page_top = self.section.page.top;
+        let body_height = (self.bottom - page_top).max(0.0);
+        let tail = if keep_with > 0.0 {
+            keep_with + format.space_after.unwrap_or(0.0)
+        } else {
+            0.0
+        };
+        let mut segment_start = 0;
+        let mut first = true;
+        while segment_start < heights.len() {
+            let segment_end = planned
+                .explicit
+                .range((segment_start + 1)..)
+                .next()
+                .copied()
+                .unwrap_or(heights.len())
+                .min(heights.len());
+            let lines = &heights[segment_start..segment_end];
+            let explicit_start = first && planned.explicit.contains(&0);
+            let mut y = if first && !explicit_start {
+                start_y
+            } else {
+                page_top
+            };
+            let mut at_page_top = if first && !explicit_start {
+                self.at_top
+            } else {
+                true
+            };
+            let segment_tail = if segment_end == heights.len() {
+                tail
+            } else {
+                0.0
+            };
+            if first && format.keep_lines && !at_page_top {
+                let whole: f64 = lines.iter().sum();
+                if whole <= body_height + page::FIT && start_y + whole > self.bottom + page::FIT {
+                    breaks.insert(0);
+                    y = page_top;
+                    at_page_top = true;
+                }
+            }
+            let mut index = 0;
+            while index < lines.len() {
+                let room = self.bottom - y;
+                let mut fit = 0;
+                let mut used = 0.0;
+                while index + fit < lines.len()
+                    && used + lines[index + fit]
+                        <= room + page::FIT + self.balance_slack * lines[index + fit]
+                {
+                    used += lines[index + fit];
+                    fit += 1;
+                }
+                let remaining = lines.len() - index;
+                if fit == remaining {
+                    if segment_tail > 0.0 && y + used + segment_tail > self.bottom + page::FIT {
+                        let moved = if remaining >= 2 { 2 } else { 1 };
+                        if remaining <= moved {
+                            if !at_page_top {
+                                breaks.insert(segment_start + index);
+                                y = page_top;
+                                at_page_top = true;
+                                continue;
+                            }
+                            break;
+                        }
+                        if at_page_top {
+                            break;
+                        }
+                        fit -= moved;
+                    } else {
+                        break;
+                    }
+                }
+                if fit == 0 {
+                    if !at_page_top {
+                        breaks.insert(segment_start + index);
+                        y = page_top;
+                        at_page_top = true;
+                        continue;
+                    }
+                    fit = 1;
+                }
+                if fit < remaining && format.widow_control && remaining >= 2 {
+                    if fit == 1 && !at_page_top {
+                        breaks.insert(segment_start + index);
+                        y = page_top;
+                        at_page_top = true;
+                        continue;
+                    }
+                    if remaining - fit == 1 && fit >= 2 {
+                        fit -= 1;
+                    }
+                    if fit == 1 && remaining > 1 && !at_page_top {
+                        breaks.insert(segment_start + index);
+                        y = page_top;
+                        at_page_top = true;
+                        continue;
+                    }
+                }
+                if fit >= remaining {
+                    break;
+                }
+                breaks.insert(segment_start + index + fit);
+                index += fit;
+                y = page_top;
+                at_page_top = true;
+            }
+            first = false;
+            segment_start = segment_end;
+        }
+        breaks
     }
 
     /// Lay one paragraph out, breaking its text into lines at the column's own width.
@@ -4404,27 +6104,65 @@ impl<'a> Layout<'a> {
         clippy::too_many_lines,
         reason = "one paragraph's pieces, each placed where the one before it ends"
     )]
-    fn paragraph(&mut self, paragraph: &Paragraph, width: f64) {
+    fn paragraph(&mut self, paragraph: &Paragraph, keep_with: f64, cached: Option<Planned>) {
         let format = &paragraph.format;
-        if format.page_break_before && !self.at_top {
-            self.turn();
+        if format.page_break_before && !(self.at_top && self.column_index == 0) {
+            if self.dry_run {
+                self.plan_explicit.insert(self.planned.len());
+                self.y = self.column_top;
+                self.at_top = true;
+            } else {
+                self.turn();
+            }
         }
-        if !self.at_top {
-            self.y += format.space_before.unwrap_or(0.0);
-        }
-        let left = self.column_left + format.indent_left;
-        let right = self.column_left + width - format.indent_right;
-        let paragraph_top = self.y;
+        let leading = if !self.at_top || self.keep_space_before {
+            format.space_before.unwrap_or(0.0)
+        } else {
+            0.0
+        };
+        self.y += leading;
+        self.keep_space_before = false;
         let direction = Self::direction(paragraph);
+        let (mut left, mut right) = self.bounds(format, direction);
+        let atoms = atoms_of(&paragraph.items);
+        let measure = self.measure(&atoms, direction);
+        let one_line = !atoms.iter().any(|atom| {
+            matches!(
+                atom,
+                Atom::PageBreak
+                    | Atom::ColumnBreak
+                    | Atom::LineBreak
+                    | Atom::Tab(_)
+                    | Atom::MarkerTab
+                    | Atom::MathPara(_, _, _, _)
+            )
+        }) && measure.advances.iter().sum::<f64>()
+            <= (right - (left + format.first_line)).max(0.0) + page::FIT;
+        let needs_plan = (!one_line || format.keep_next)
+            && self.paginates
+            && (format.widow_control || format.keep_lines || format.keep_next);
+        if !self.dry_run && (needs_plan || cached.is_some()) {
+            let planned =
+                cached.unwrap_or_else(|| self.plan_paragraph(paragraph, self.column_width));
+            self.breaks = self.plan_breaks(&planned, self.y, format, keep_with);
+            self.plan_lines = planned.heights;
+            self.line_index = 0;
+        } else {
+            self.plan_lines.clear();
+            self.breaks.clear();
+            self.line_index = 0;
+        }
+        let paragraph_top = self.y;
+        self.closing_line = false;
         let mut x = left + format.first_line;
         let mut line = Line::new(self.y, left, &paragraph.mark, self.faces, direction);
-        let mut pending: Option<f64> = None;
+        line.start = x;
+        line.visual = self.page.next_line_id();
+        let mut pending: Option<(f64, usize)> = None;
         // Whether the paragraph's last atom has already drawn what it stands for, so its end draws
         // no line of its own: a display equation draws lines of its own, and a page break with
         // nothing after it puts nothing on the page it breaks to.
         let mut closed = false;
-        let atoms = atoms_of(&paragraph.items);
-        let measure = self.measure(&atoms, direction);
         let mut tabs = 0_usize;
         for (index, atom) in atoms.iter().enumerate() {
             if self.stopped {
@@ -4432,22 +6170,56 @@ impl<'a> Layout<'a> {
             }
             match atom {
                 Atom::Space(look) => {
-                    pending = Some(line.measure(&self.page, look, " "));
+                    let width = line.measure(&self.page, look, " ");
+                    line.note_space(width);
+                    pending = Some(match pending {
+                        Some((total, count)) => (total + width, count + 1),
+                        None => (width, 1),
+                    });
                 }
                 Atom::Word(text, look) => {
                     closed = false;
-                    let space = pending.take().unwrap_or(0.0);
+                    let (space, spaces) = pending.take().unwrap_or((0.0, 0));
                     x = self.place_word(
                         &mut line,
                         x,
                         text,
                         look,
                         space,
+                        spaces,
+                        measure.advances[index],
                         format,
                         &paragraph.mark,
-                        left,
-                        right,
                     );
+                    (left, right) = self.bounds(format, line.direction);
+                }
+                Atom::Marker(text, look, justification, fallbacks) => {
+                    closed = false;
+                    pending = None;
+                    let width = line.measure(&self.page, look, text);
+                    let hanging = left + format.first_line;
+                    let marker_x = match justification {
+                        MarkerJustification::Left => hanging,
+                        MarkerJustification::Center => f64::midpoint(hanging, left) - width / 2.0,
+                        MarkerJustification::Right => left - width,
+                    };
+                    line.marker_fallbacks.extend(fallbacks.iter().cloned());
+                    if !text.is_empty() {
+                        line.text_measured(marker_x, text, look, false, 0, None, width);
+                        if let Some(segment) = line.segments.last_mut() {
+                            segment.marker = true;
+                        }
+                    }
+                    x = marker_x + width;
+                }
+                Atom::MarkerTab => {
+                    closed = false;
+                    pending = None;
+                    x = if x < left {
+                        left
+                    } else {
+                        (self.column_left + self.stop(&format.tabs, x).position).max(x)
+                    };
                 }
                 Atom::Tab(look) => {
                     closed = false;
@@ -4504,14 +6276,17 @@ impl<'a> Layout<'a> {
                                 .to_string(),
                         );
                     }
-                    let space = pending.take().unwrap_or(0.0);
-                    if !line.empty() && x + space + drawing.width > right + page::FIT {
+                    let (space, spaces) = pending.take().unwrap_or((0.0, 0));
+                    let spaces = if !line.empty() && x + space + drawing.width > right + page::FIT {
                         self.flush(&mut line, format, &paragraph.mark, left, right);
+                        (left, right) = self.bounds(format, line.direction);
                         x = left;
+                        0
                     } else {
                         x += space;
-                    }
-                    line.picture(x, drawing);
+                        spaces
+                    };
+                    line.picture(x, drawing, spaces);
                     x += drawing.width;
                 }
                 Atom::Math(math, anchor) => {
@@ -4526,14 +6301,17 @@ impl<'a> Layout<'a> {
                     {
                         continue;
                     }
-                    let space = pending.take().unwrap_or(0.0);
-                    if !line.empty() && x + space + math.width > right + page::FIT {
+                    let (space, spaces) = pending.take().unwrap_or((0.0, 0));
+                    let spaces = if !line.empty() && x + space + math.width > right + page::FIT {
                         self.flush(&mut line, format, &paragraph.mark, left, right);
+                        (left, right) = self.bounds(format, line.direction);
                         x = left;
+                        0
                     } else {
                         x += space;
-                    }
-                    line.math(x, math);
+                        spaces
+                    };
+                    line.math(x, math, spaces);
                     x += math.width;
                 }
                 Atom::MathPara(boxes, undrawn, align, anchor) => {
@@ -4549,6 +6327,7 @@ impl<'a> Layout<'a> {
                     }
                     if !line.empty() {
                         self.flush(&mut line, format, &paragraph.mark, left, right);
+                        (left, right) = self.bounds(format, line.direction);
                     }
                     // The flush has placed the text the equation follows, so the body's top is now
                     // behind it: an equation standing after text keeps the gap above itself, exactly
@@ -4569,8 +6348,9 @@ impl<'a> Layout<'a> {
                             Alignment::Center => left + (right - left - math.width).max(0.0) / 2.0,
                             _ => left,
                         };
-                        line.math(x, math);
+                        line.math(x, math, 0);
                         self.flush(&mut line, &display, &paragraph.mark, left, right);
+                        (left, right) = self.bounds(format, line.direction);
                     }
                     // Every equation has drawn its own line: the paragraph's end draws none.
                     closed = true;
@@ -4586,28 +6366,32 @@ impl<'a> Layout<'a> {
                     if self.anchored_shape(shape, &line, paragraph_top) {
                         continue;
                     }
-                    let space = pending.take().unwrap_or(0.0);
-                    if !line.empty() && x + space + shape.width > right + page::FIT {
+                    let (space, spaces) = pending.take().unwrap_or((0.0, 0));
+                    let spaces = if !line.empty() && x + space + shape.width > right + page::FIT {
                         self.flush(&mut line, format, &paragraph.mark, left, right);
+                        (left, right) = self.bounds(format, line.direction);
                         x = left;
+                        0
                     } else {
                         x += space;
-                    }
-                    line.shape(x, shape);
+                        spaces
+                    };
+                    line.shape(x, shape, spaces);
                     x += shape.width;
                 }
                 Atom::Mark(id, look) => {
                     closed = false;
-                    let space = pending.take().unwrap_or(0.0);
+                    let (space, spaces) = pending.take().unwrap_or((0.0, 0));
                     let text = id.to_string();
                     let advance = space + line.measure(&self.page, look, &text);
                     if !line.empty() && x + advance > right + page::FIT {
                         self.flush(&mut line, format, &paragraph.mark, left, right);
+                        (left, right) = self.bounds(format, line.direction);
                         x = left;
-                        line.text(&self.page, x, &text, look, false);
+                        line.text(&self.page, x, &text, look, false, 0, None);
                     } else {
                         x += space;
-                        line.text(&self.page, x, &text, look, space > 0.0);
+                        line.text(&self.page, x, &text, look, space > 0.0, spaces, None);
                     }
                     x += advance - space;
                 }
@@ -4622,18 +6406,19 @@ impl<'a> Layout<'a> {
                 Atom::UndrawnEquation => self.page.add_unshown(UnshownKind::Equation, 1),
                 Atom::Footnote(id, look) => {
                     closed = false;
-                    let space = pending.take().unwrap_or(0.0);
+                    let (space, spaces) = pending.take().unwrap_or((0.0, 0));
                     let text = id.to_string();
                     let advance = space + line.measure(&self.page, look, &text);
                     // A mark belongs to its word but is not part of it: the line the report states
                     // separates it by a space, as it separates any two runs that do not touch.
                     if !line.empty() && x + advance > right + page::FIT {
                         self.flush(&mut line, format, &paragraph.mark, left, right);
+                        (left, right) = self.bounds(format, line.direction);
                         x = left;
-                        line.text(&self.page, x, &text, look, true);
+                        line.text(&self.page, x, &text, look, true, 1, None);
                     } else {
                         x += space;
-                        line.text(&self.page, x, &text, look, true);
+                        line.text(&self.page, x, &text, look, true, spaces, None);
                     }
                     x += advance - space;
                     if !self.footnotes.contains(id) {
@@ -4642,25 +6427,35 @@ impl<'a> Layout<'a> {
                 }
                 Atom::Field(field, look) => {
                     closed = false;
-                    let space = pending.take().unwrap_or(0.0);
-                    let text = self.field_text(field);
+                    let (space, between) = pending.take().unwrap_or((0.0, 0));
+                    let text = self.field_text(**field);
                     let advance = space + line.measure(&self.page, look, &text);
                     let mut spaced = space > 0.0;
+                    let mut spaces_before = between;
                     if !line.empty() && x + advance > right + page::FIT {
                         self.flush(&mut line, format, &paragraph.mark, left, right);
+                        (left, right) = self.bounds(format, line.direction);
                         x = left;
                         spaced = false;
+                        spaces_before = 0;
                     } else {
                         x += space;
                     }
-                    if text.is_empty() && matches!(field, Field::PageCount) {
+                    if text.is_empty()
+                        && matches!(field, Field::PageCount | Field::SectionPageCount)
+                    {
                         // A page count the body's own pass cannot know yet stands where the field
                         // is, and is filled in once the document's pages are settled. It joins the
                         // line it stands on, so it is placed with the line's own baseline and the
                         // runs after it can be moved when its own width arrives.
-                        line.counted(x, look, spaced);
+                        let count = if matches!(**field, Field::PageCount) {
+                            Count::Pages
+                        } else {
+                            Count::SectionPages
+                        };
+                        line.counted(x, look, spaced, spaces_before, count);
                     } else {
-                        line.text(&self.page, x, &text, look, spaced);
+                        line.text(&self.page, x, &text, look, spaced, spaces_before, None);
                     }
                     x += advance - space;
                 }
@@ -4668,6 +6463,7 @@ impl<'a> Layout<'a> {
                     closed = false;
                     pending = None;
                     self.flush(&mut line, format, &paragraph.mark, left, right);
+                    (left, right) = self.bounds(format, line.direction);
                     x = left;
                 }
                 Atom::PageBreak => {
@@ -4678,7 +6474,32 @@ impl<'a> Layout<'a> {
                     if !line.empty() {
                         self.flush(&mut line, format, &paragraph.mark, left, right);
                     }
-                    self.turn();
+                    if self.dry_run {
+                        self.plan_explicit.insert(self.planned.len());
+                        self.y = self.column_top;
+                        self.at_top = true;
+                    } else {
+                        self.turn();
+                    }
+                    (left, right) = self.bounds(format, line.direction);
+                    x = left;
+                    line.top = self.y;
+                    line.start = left;
+                }
+                Atom::ColumnBreak => {
+                    pending = None;
+                    closed = false;
+                    if !line.empty() {
+                        self.flush(&mut line, format, &paragraph.mark, left, right);
+                    }
+                    if self.dry_run {
+                        self.plan_explicit.insert(self.planned.len());
+                        self.y = self.column_top;
+                        self.at_top = true;
+                    } else {
+                        self.next_column();
+                    }
+                    (left, right) = self.bounds(format, line.direction);
                     x = left;
                     line.top = self.y;
                     line.start = left;
@@ -4686,20 +6507,23 @@ impl<'a> Layout<'a> {
             }
         }
         if !line.empty() || !closed {
+            self.closing_line = true;
             self.flush(&mut line, format, &paragraph.mark, left, right);
         }
         if !self.at_top {
-            self.y += format.space_after.unwrap_or(0.0);
+            let trailing = format.space_after.unwrap_or(0.0);
+            self.y += trailing;
         }
     }
 
     /// The text a field draws: the page it stands on, the document's page count when it is known, or
     /// the result the document caches.
-    fn field_text(&self, field: &Field) -> String {
+    fn field_text(&self, field: Field) -> String {
         match field {
-            Field::Page => self.number.to_string(),
+            Field::Page => self.page_label.clone(),
             Field::PageCount if self.total > 0 => self.total.to_string(),
-            Field::PageCount => String::new(),
+            Field::SectionPageCount if self.section_pages > 0 => self.section_pages.to_string(),
+            Field::PageCount | Field::SectionPageCount => String::new(),
         }
     }
 
@@ -4736,6 +6560,7 @@ impl<'a> Layout<'a> {
         match atom {
             Atom::Word(text, look) => look.measure(page, self.faces, text, direction),
             Atom::Space(look) => look.measure(page, self.faces, " ", direction),
+            Atom::Marker(text, look, _, _) => look.measure(page, self.faces, text, direction),
             Atom::Picture(drawing) => drawing.width,
             Atom::Shape(shape) => shape.width,
             Atom::Math(math, _) => math.width,
@@ -4743,20 +6568,22 @@ impl<'a> Layout<'a> {
                 look.measure(page, self.faces, &id.to_string(), direction)
             }
             Atom::Field(field, look) => {
-                look.measure(page, self.faces, &self.field_text(field), direction)
+                look.measure(page, self.faces, &self.field_text(**field), direction)
             }
             Atom::MathPara(_, _, _, _)
             | Atom::Tab(_)
+            | Atom::MarkerTab
             | Atom::LineBreak
             | Atom::PageBreak
+            | Atom::ColumnBreak
             | Atom::Unshown(_)
             | Atom::UndrawnEquation
             | Atom::Box(_) => 0.0,
         }
     }
 
-    /// The direction a paragraph runs in: what its own properties state with `w:bidi` — including
-    /// the explicit `w:val="0"`, which is a paragraph stated left-to-right and not one that states
+    /// The direction a paragraph runs in: what its format states with `w:bidi` — including the
+    /// explicit `w:val="0"`, which is a paragraph stated left-to-right and not one that states
     /// nothing — else the direction of its first strong character.
     fn direction(paragraph: &Paragraph) -> Direction {
         if let Some(stated) = paragraph.format.bidi {
@@ -4799,49 +6626,83 @@ impl<'a> Layout<'a> {
         text: &str,
         look: &Look,
         space: f64,
+        spaces: usize,
+        advance_hint: f64,
         format: &ParagraphFormat,
         mark: &Look,
-        left: f64,
-        right: f64,
     ) -> f64 {
         let mut rest = text;
         let mut space = space;
+        let mut spaces = spaces;
+        let mut hint = Some(advance_hint);
+        let (mut left, mut right) = self.bounds(format, line.direction);
         loop {
-            let widths = line.measure_prefixes(&self.page, look, rest);
-            let width = widths[widths.len() - 1];
+            let has_soft = rest.contains('\u{AD}');
+            let rendered: String = if has_soft {
+                rest.chars()
+                    .filter(|character| *character != '\u{AD}')
+                    .map(|character| {
+                        if character == NO_BREAK_HYPHEN {
+                            '-'
+                        } else {
+                            character
+                        }
+                    })
+                    .collect()
+            } else {
+                drawn_text(rest).into_owned()
+            };
+            let hinted = hint.take();
+            let (width, widths) = if !has_soft
+                && !rest.contains(NO_BREAK_HYPHEN)
+                && let Some(width) = hinted
+            {
+                (width, None)
+            } else {
+                let widths = line.measure_prefixes(&self.page, look, &rendered);
+                (widths[widths.len() - 1], Some(widths))
+            };
             let advance = space + width;
             if x + advance <= right + page::FIT {
                 x += space;
-                line.text_measured(x, rest, look, space > 0.0, width);
+                line.text_measured(x, &rendered, look, space > 0.0, spaces, None, width);
                 return x + advance - space;
             }
-            let characters: Vec<char> = rest.chars().collect();
-            let opportunities = crate::font::r#break::opportunities(&characters, self.ideographs);
-            let measure = |at: usize| {
-                let prefix: String = characters[..at].iter().collect();
-                let width = line.measure(&self.page, look, &prefix);
-                (width, x + space + width <= right + page::FIT)
+            let widths =
+                widths.unwrap_or_else(|| line.measure_prefixes(&self.page, look, &rendered));
+            let breaks = page::WordBreaks::new(rest, self.ideographs);
+            let hyphen = if has_soft {
+                line.measure(&self.page, look, "-")
+            } else {
+                0.0
             };
             let room = right + page::FIT - x - space;
-            if let Some((at, width)) = page::last_break(&opportunities, &widths, room, measure) {
-                let prefix: String = characters[..at].iter().collect();
+            if let Some((at, width)) = breaks.fit(&widths, 0, hyphen, room, |width| {
+                x + space + width <= right + page::FIT
+            }) {
+                let prefix = drawn_text(&breaks.prefix(at)).into_owned();
                 x += space;
-                line.text_measured(x, &prefix, look, space > 0.0, width);
+                line.text_measured(x, &prefix, look, space > 0.0, spaces, None, width);
                 self.flush(line, format, mark, left, right);
-                rest = &rest[prefix.len()..];
+                (left, right) = self.bounds(format, line.direction);
+                let bytes = breaks.bytes(at);
+                rest = &rest[bytes..];
                 space = 0.0;
+                spaces = 0;
                 x = left;
                 continue;
             }
             if !line.empty() {
                 self.flush(line, format, mark, left, right);
+                (left, right) = self.bounds(format, line.direction);
                 x = left;
                 space = 0.0;
+                spaces = 0;
                 continue;
             }
-            // The word stands alone on its line and is still too wide: it is drawn as it stands, and
-            // a script whose words this engine cannot find the boundaries of is named.
-            if let Some(script) = crate::font::r#break::unsegmented(&characters) {
+            // The word stands alone on its line and is still too wide: it is clipped at the column's
+            // edge, and a script whose words this engine cannot find the boundaries of is named.
+            if let Some(script) = crate::font::r#break::unsegmented(&breaks.characters) {
                 self.page.state(
                     vocabulary()
                         .marks
@@ -4849,7 +6710,15 @@ impl<'a> Layout<'a> {
                 );
             }
             x += space;
-            line.text_measured(x, rest, look, space > 0.0, width);
+            line.text_measured(
+                x,
+                &rendered,
+                look,
+                space > 0.0,
+                spaces,
+                Some((left, right)),
+                width,
+            );
             return x + advance - space;
         }
     }
@@ -4902,7 +6771,7 @@ impl<'a> Layout<'a> {
                 dots.push('.');
                 at += dot;
             }
-            line.text(&self.page, x, &dots, look, false);
+            line.text(&self.page, x, &dots, look, false, 0, None);
         }
         reach
     }
@@ -4929,43 +6798,129 @@ impl<'a> Layout<'a> {
         }
     }
 
-    /// Place the page counts the line carries, before its runs: each stands empty on the line's own
-    /// baseline and is filled in once the document's pages are settled.
-    fn place_counts(
-        &mut self,
-        line: &mut Line<'_>,
-        baseline: f64,
-        shift: f64,
+    /// Re-break a line's segments into the current column when the flow moves to a narrower column.
+    /// Each group is answered with where its last segment ends.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one line's reflow: its segments, old and new columns, indent, tabs and direction"
+    )]
+    fn wrap_segments(
+        &self,
+        segments: &[Segment],
+        old_left: f64,
         left: f64,
         right: f64,
+        indent: f64,
+        tabs: &[TabStop],
+        direction: Direction,
+    ) -> Vec<(Vec<Segment>, f64)> {
+        let mut groups: Vec<(Vec<Segment>, f64)> = Vec::new();
+        let mut current: Vec<Segment> = Vec::new();
+        let mut end = left + indent;
+        let mut x = left + indent;
+        let mut previous: Option<(f64, f64)> = None;
+        let mut after_marker: Option<f64> = None;
+        for segment in segments {
+            let width = segment
+                .look
+                .measure(&self.page, self.faces, &segment.text, direction);
+            if segment.marker {
+                let start = if current.is_empty() {
+                    left + (segment.x - old_left)
+                } else {
+                    x
+                };
+                let mut copy = segment.clone();
+                copy.x = start;
+                copy.spaces = current
+                    .last()
+                    .map_or(0, |last| last.spaces + copy.spaces_before);
+                if copy.clip.is_some() || width > right - left + page::FIT {
+                    copy.clip = Some((left, right));
+                }
+                x = left;
+                end = end.max(start + width);
+                current.push(copy);
+                previous = None;
+                after_marker = Some(start + width);
+                continue;
+            }
+            let gap = previous.map_or(0.0, |(start, width)| {
+                if segment.x >= start + width {
+                    (segment.x - (start + width)).max(0.0)
+                } else if start >= segment.x + width {
+                    (start - (segment.x + width)).max(0.0)
+                } else {
+                    0.0
+                }
+            });
+            let start = if let Some(marker_end) = after_marker.take() {
+                if marker_end < left {
+                    left
+                } else {
+                    (self.column_left + self.stop(tabs, marker_end).position).max(marker_end)
+                }
+            } else if current.is_empty() {
+                if groups.is_empty() {
+                    left + indent
+                } else {
+                    left
+                }
+            } else {
+                x + gap
+            };
+            if !current.is_empty() && start + width > right + page::FIT {
+                groups.push((std::mem::take(&mut current), end));
+                let mut copy = segment.clone();
+                copy.x = left;
+                copy.spaced = false;
+                copy.spaces_before = 0;
+                copy.spaces = 0;
+                if copy.clip.is_some() || width > right - left + page::FIT {
+                    copy.clip = Some((left, right));
+                }
+                x = left + width;
+                end = x;
+                current.push(copy);
+            } else {
+                let mut copy = segment.clone();
+                copy.x = start;
+                if current.is_empty() && !groups.is_empty() {
+                    copy.spaced = false;
+                    copy.spaces_before = 0;
+                }
+                copy.spaces = current
+                    .last()
+                    .map_or(0, |last| last.spaces + copy.spaces_before);
+                if copy.clip.is_some() || width > right - left + page::FIT {
+                    copy.clip = Some((left, right));
+                }
+                x = start + width;
+                end = end.max(x);
+                current.push(copy);
+            }
+            previous = Some((segment.x, width));
+        }
+        if !current.is_empty() {
+            groups.push((current, end));
+        }
+        groups
+    }
+
+    /// Tag the decoration rules just pushed after `before` with the band's span, so a page count on
+    /// the line moves and widens them with the runs they decorate.
+    fn tag_rules(
+        &mut self,
+        before: usize,
+        band: &Band,
+        line_id: u64,
+        rtl: bool,
+        dash: Option<(f64, f64)>,
     ) {
-        let right_to_left = line.direction == Direction::Rtl;
-        for (x, look, spaced) in std::mem::take(&mut line.counts) {
-            let x = if right_to_left { left + right - x } else { x };
-            let size = look.font.size().min(self.page.height_pt);
-            self.page.push_text(
-                self.faces,
-                Text {
-                    text: String::new(),
-                    x_pt: x + shift,
-                    baseline_pt: baseline - look.rise_pt,
-                    size_pt: size,
-                    bold: look.font.bold,
-                    italic: look.font.italic,
-                    colour: look.colour,
-                    width_pt: None,
-                    spaced,
-                    named: look.named.clone(),
-                    direction: line.direction,
-                    kerning: look.kerns(size),
-                    ligatures: look.ligatures,
-                    drawn: None,
-                    ascent_pt: 0.0,
-                    descent_pt: 0.0,
-                    transform: None,
-                },
-            );
-            self.counted.push((self.number, self.page.items.len() - 1));
+        for item in &mut self.page.items[before..] {
+            if let Item::Rule(rule) = item {
+                rule.restate = Some(rule_restate(band, rule, line_id, rtl, dash));
+            }
         }
     }
 
@@ -4982,61 +6937,48 @@ impl<'a> Layout<'a> {
         left: f64,
         right: f64,
     ) {
+        if self.dry_run {
+            let height = line_height(line.natural(), line, format);
+            self.planned.push(height);
+            self.y += height;
+            self.at_top = false;
+            let (faces, direction) = (line.faces, line.direction);
+            *line = Line::new(self.y, left, mark, faces, direction);
+            line.visual = self.page.next_line_id();
+            return;
+        }
         let right_to_left = line.direction == Direction::Rtl;
-        let alignment = match format.alignment {
-            Alignment::Left | Alignment::Justified => 0.0,
-            Alignment::Right => right - line.end,
-            Alignment::Center => (left + right - line.start - line.end) / 2.0,
+        let closing = self.closing_line;
+        let last_line = closing
+            || (!self.plan_lines.is_empty() && self.line_index + 1 >= self.plan_lines.len());
+        self.closing_line = false;
+        let justify = match format.alignment {
+            Alignment::Distributed => true,
+            Alignment::Justified => !last_line,
+            _ => false,
         };
+        let mut alignment = alignment_shift(format.alignment, line.direction, right, line.end);
+        let mut left = left;
+        let mut right = right;
+        let mut slack = if justify { right - line.end } else { 0.0 };
+        let total_spaces = line.seen_spaces;
+        let segments = std::mem::take(&mut line.segments);
+        let saved_segments = if self.paginates {
+            segments.clone()
+        } else {
+            Vec::new()
+        };
+        let mut marker_fallbacks = std::mem::take(&mut line.marker_fallbacks);
         // The line's runs are shaped before its height and break are decided: the line is as tall
         // as the faces its runs are actually drawn in, and the break must know that height.
-        let mut runs: Vec<(Text, f64)> = Vec::new();
+        let mut runs: Vec<RunPaint> = Vec::new();
         let mut clamped: Vec<String> = Vec::new();
-        for (x, text, look, spaced) in std::mem::take(&mut line.segments) {
-            let x = if right_to_left {
-                left + right - (x + line.measure(&self.page, &look, &text))
-            } else {
-                x
-            };
-            // A run taller than the page it stands on is drawn at the page's height: the text stays
-            // on the page, and the size the document states is named rather than drawn off it.
-            let size = look.font.size().min(self.page.height_pt);
-            if size < look.font.size() {
-                clamped.push(
-                    vocabulary()
-                        .marks
-                        .format("render_size_clamped", &[("pt", &super::mark_value(size))]),
-                );
-            }
-            let mut item = Text {
-                text,
-                x_pt: x + alignment,
-                baseline_pt: 0.0,
-                size_pt: size,
-                bold: look.font.bold,
-                italic: look.font.italic,
-                colour: look.colour,
-                width_pt: None,
-                spaced,
-                named: look.named.clone(),
-                direction: line.direction,
-                kerning: look.kerns(size),
-                ligatures: look.ligatures,
-                drawn: None,
-                ascent_pt: 0.0,
-                descent_pt: 0.0,
-                transform: None,
-            };
-            self.page.shape_text(self.faces, &mut item);
-            runs.push((item, look.rise_pt));
-        }
-        // The page counts stand on the line empty and are restated once the document's pages are
-        // settled: the faces their looks draw in are part of the line's height as any run's is.
-        let counts: Vec<(Metrics, Option<String>)> = line
-            .counts
+        let counts: Vec<(Metrics, Option<String>)> = segments
             .iter()
-            .map(|(_, look, _)| {
-                let size = look.font.size().min(self.page.height_pt);
+            .filter(|segment| segment.count.is_some())
+            .map(|segment| {
+                let look = &segment.look;
+                let size = look.size().min(self.page.height_pt);
                 let (metrics, family) = self.faces.metrics_face(
                     &look.named,
                     "",
@@ -5047,6 +6989,162 @@ impl<'a> Layout<'a> {
                 (metrics, family.map(str::to_owned))
             })
             .collect();
+        for segment in segments {
+            let seen_spaces = segment.spaces;
+            if let Some(field) = segment.count {
+                let look = segment.look;
+                let x = run_x(
+                    left,
+                    right,
+                    right_to_left,
+                    alignment,
+                    segment.x,
+                    seen_spaces,
+                    slack,
+                    total_spaces,
+                    0.0,
+                );
+                let size = look.size().min(self.page.height_pt);
+                if size < look.size() {
+                    clamped.push(
+                        vocabulary()
+                            .marks
+                            .format("render_size_clamped", &[("pt", &super::mark_value(size))]),
+                    );
+                }
+                let mut item = Text {
+                    text: String::new(),
+                    x_pt: x,
+                    baseline_pt: 0.0,
+                    size_pt: size,
+                    bold: look.font.bold,
+                    italic: look.font.italic,
+                    colour: look.colour,
+                    width_pt: None,
+                    spaced: segment.spaced,
+                    named: look.named.clone(),
+                    direction: line.direction,
+                    kerning: look.kerns(size),
+                    ligatures: look.ligatures,
+                    letter_spacing_pt: look.font.character_spacing,
+                    line_id: 0,
+                    restate_id: 0,
+                    restate_spaces: u32::try_from(seen_spaces).unwrap_or(u32::MAX),
+                    restate_order: segment.order,
+                    flow_rank: page::FLOW_BODY,
+                    count: Some(field),
+                    reported: None,
+                    clip_x: None,
+                    drawn: None,
+                    ascent_pt: 0.0,
+                    descent_pt: 0.0,
+                    transform: None,
+                };
+                self.page.shape_text(self.faces, &mut item);
+                runs.push(RunPaint {
+                    item,
+                    base_x: segment.x,
+                    seen_spaces,
+                    order: segment.order,
+                    rise: look.rise(),
+                    underline: look.underline,
+                    underline_colour: look.underline_colour,
+                    underline_fallback: look.underline_fallback.clone(),
+                    strike: look.strike,
+                    highlight: look.highlight,
+                });
+                continue;
+            }
+            let whole_width = if segment.look.maps_case() || right_to_left {
+                line.measure(&self.page, &segment.look, &segment.text)
+            } else {
+                0.0
+            };
+            let rendered = segment.look.drawn(&segment.text);
+            let mut offset = 0.0;
+            let mut first = true;
+            for piece in rendered.views() {
+                let look = if segment.look.maps_case() {
+                    segment.look.plain(piece.scale)
+                } else {
+                    segment.look.clone()
+                };
+                let width = if segment.look.maps_case() {
+                    line.measure(&self.page, &look, piece.text)
+                } else {
+                    whole_width
+                };
+                let base_x = segment.x + offset;
+                let x = run_x(
+                    left,
+                    right,
+                    right_to_left,
+                    alignment,
+                    base_x,
+                    seen_spaces,
+                    slack,
+                    total_spaces,
+                    width,
+                );
+                offset += width;
+                // A run taller than the page it stands on is drawn at the page's height: the text
+                // stays on the page, and the size the document states is named rather than drawn
+                // off it.
+                let size = look.size().min(self.page.height_pt);
+                if size < look.size() {
+                    clamped.push(
+                        vocabulary()
+                            .marks
+                            .format("render_size_clamped", &[("pt", &super::mark_value(size))]),
+                    );
+                }
+                let mut item = Text {
+                    text: piece.text.to_owned(),
+                    x_pt: x,
+                    baseline_pt: 0.0,
+                    size_pt: size,
+                    bold: look.font.bold,
+                    italic: look.font.italic,
+                    colour: look.colour,
+                    width_pt: None,
+                    spaced: segment.spaced && first,
+                    named: look.named.clone(),
+                    direction: line.direction,
+                    kerning: look.kerns(size),
+                    ligatures: look.ligatures,
+                    letter_spacing_pt: look.font.character_spacing,
+                    line_id: 0,
+                    restate_id: 0,
+                    restate_spaces: u32::try_from(seen_spaces).unwrap_or(u32::MAX),
+                    restate_order: segment.order,
+                    flow_rank: page::FLOW_BODY,
+                    count: None,
+                    reported: segment
+                        .look
+                        .maps_case()
+                        .then(|| piece.reported.unwrap_or(piece.text).to_owned()),
+                    clip_x: segment.clip,
+                    drawn: None,
+                    ascent_pt: 0.0,
+                    descent_pt: 0.0,
+                    transform: None,
+                };
+                self.page.shape_text(self.faces, &mut item);
+                runs.push(RunPaint {
+                    item,
+                    base_x,
+                    seen_spaces,
+                    order: segment.order,
+                    rise: look.rise(),
+                    underline: look.underline,
+                    underline_colour: look.underline_colour,
+                    underline_fallback: look.underline_fallback.clone(),
+                    strike: look.strike,
+                    highlight: look.highlight,
+                });
+                first = false;
+            }
+        }
         // The line's height is the union of the faces drawn on it — the paragraph mark's face, the
         // page counts' faces and every face the runs were drawn in — and the break must know that
         // height. The face that raised it, when it is one the run that drew it does not name, is the
@@ -5054,18 +7152,189 @@ impl<'a> Layout<'a> {
         let mark_metrics = line.mark;
         let (ascent, descent, standing) =
             line_reach(self.faces, &runs, &counts, mark_metrics, line, format);
-        if self.paginates && !self.at_top && self.y + ascent + descent > self.bottom {
-            self.turn();
-            line.top = self.y;
-        }
         let height = ascent + descent;
-        let baseline = line.top + ascent;
-        // A justified paragraph is drawn flush left, which is a fact about the whole document: its
-        // note is the document's, stated once, rather than on every page that draws a justified
-        // line.
-        if format.alignment == Alignment::Justified {
-            self.page.justified = true;
+        let mut limit = self.bottom + self.balance_slack * height;
+        let forced_break = self.breaks.contains(&self.line_index);
+        if self.paginates && !self.at_top && (forced_break || self.y + height > limit + page::FIT) {
+            loop {
+                let old_left = left;
+                let old_right = right;
+                self.next_column();
+                if self.stopped {
+                    return;
+                }
+                let (new_left, new_right) = self.bounds(format, line.direction);
+                if new_right - new_left < old_right - old_left - page::FIT
+                    && line.end - line.start > new_right - new_left + page::FIT
+                    && !saved_segments.iter().any(|segment| segment.count.is_some())
+                    && line.pictures.is_empty()
+                    && line.maths.is_empty()
+                    && line.shapes.is_empty()
+                    && !saved_segments.is_empty()
+                {
+                    let indent = if self.line_index == 0 {
+                        format.first_line
+                    } else {
+                        0.0
+                    };
+                    let groups = self.wrap_segments(
+                        &saved_segments,
+                        old_left,
+                        new_left,
+                        new_right,
+                        indent,
+                        &format.tabs,
+                        line.direction,
+                    );
+                    let index_before = self.line_index;
+                    let planned = !self.plan_lines.is_empty();
+                    let plan_lines = std::mem::take(&mut self.plan_lines);
+                    let breaks = std::mem::take(&mut self.breaks);
+                    let mut fresh = None;
+                    let count = groups.len();
+                    for (index, (group, end)) in groups.into_iter().enumerate() {
+                        let start = group
+                            .iter()
+                            .find(|segment| !segment.marker)
+                            .map_or(new_left, |segment| segment.x);
+                        let mut next =
+                            Line::new(self.y, new_left, mark, line.faces, line.direction);
+                        next.visual = if index == 0 {
+                            line.visual
+                        } else {
+                            self.page.next_line_id()
+                        };
+                        next.start = start;
+                        next.seen_spaces = group.last().map_or(0, |segment| segment.spaces);
+                        next.min_space = line.min_space;
+                        next.segments = group;
+                        next.end = end;
+                        if index == 0 {
+                            next.marker_fallbacks = std::mem::take(&mut marker_fallbacks);
+                        }
+                        self.closing_line = index + 1 == count && closing;
+                        self.flush(&mut next, format, mark, new_left, new_right);
+                        fresh = Some(next);
+                        if self.stopped {
+                            break;
+                        }
+                    }
+                    if let Some(next) = fresh {
+                        *line = next;
+                    }
+                    if planned {
+                        let added = self.line_index.saturating_sub(index_before + 1);
+                        let mut adjusted = Vec::with_capacity(plan_lines.len() + added);
+                        adjusted
+                            .extend_from_slice(&plan_lines[..index_before.min(plan_lines.len())]);
+                        adjusted.resize(index_before + 1 + added, 0.0);
+                        if index_before + 1 < plan_lines.len() {
+                            adjusted.extend_from_slice(&plan_lines[index_before + 1..]);
+                        }
+                        self.plan_lines = adjusted;
+                        let mut adjusted_breaks = BTreeSet::new();
+                        for at in breaks {
+                            if at > index_before {
+                                adjusted_breaks.insert(at + added);
+                            }
+                        }
+                        self.breaks = adjusted_breaks;
+                    } else {
+                        self.plan_lines.clear();
+                        self.breaks.clear();
+                    }
+                    return;
+                }
+                let delta = new_left - old_left;
+                if delta.abs() > page::FIT || (new_right - right).abs() > page::FIT {
+                    let new_start = line.start + delta;
+                    let new_end = line.end + delta;
+                    let new_alignment =
+                        alignment_shift(format.alignment, line.direction, new_right, new_end);
+                    let new_slack = if justify { new_right - new_end } else { 0.0 };
+                    slack = new_slack;
+                    for run in &mut runs {
+                        let base_x = run.base_x + delta;
+                        run.item.x_pt = run_x(
+                            new_left,
+                            new_right,
+                            right_to_left,
+                            new_alignment,
+                            base_x,
+                            run.seen_spaces,
+                            new_slack,
+                            total_spaces,
+                            run.item.width_pt.unwrap_or_default(),
+                        );
+                        run.base_x = base_x;
+                        if run.item.clip_x.is_some() {
+                            run.item.clip_x = Some((new_left, new_right));
+                        }
+                    }
+                    for (x, _, _, _) in &mut line.maths {
+                        *x += delta;
+                    }
+                    for (x, _, _, _) in &mut line.pictures {
+                        *x += delta;
+                    }
+                    for (x, _, _, _) in &mut line.shapes {
+                        *x += delta;
+                    }
+                    line.start = new_start;
+                    line.end = new_end;
+                    alignment = new_alignment;
+                    left = new_left;
+                    right = new_right;
+                }
+                line.top = self.y;
+                limit = self.bottom + self.balance_slack * height;
+                if forced_break
+                    || self.y + height <= limit + page::FIT
+                    || (self.at_top && self.column_index == 0)
+                {
+                    break;
+                }
+            }
         }
+        let line_id = if line.visual != 0 {
+            line.visual
+        } else {
+            self.page.next_line_id()
+        };
+        for run in &mut runs {
+            run.item.line_id = line_id;
+            run.item.restate_id = line_id;
+        }
+        let restate_align = match format.alignment {
+            Alignment::Justified | Alignment::Distributed if justify => {
+                page::RestateAlign::Justified
+            }
+            Alignment::Right => page::RestateAlign::Right,
+            Alignment::Center => page::RestateAlign::Center,
+            _ => page::RestateAlign::Left,
+        };
+        if !counts.is_empty() {
+            // The room the line's spaces have to shrink into before any of them closes up: each
+            // space shrinks by the same share of the line's slack, so the narrowest space bounds it.
+            let space_room = if line.min_space.is_finite() {
+                line.min_space * f64::from(u32::try_from(total_spaces).unwrap_or(u32::MAX))
+            } else {
+                0.0
+            };
+            self.page.restate_line(
+                line_id,
+                page::RestateLayout::new(
+                    restate_align,
+                    line.direction,
+                    left,
+                    right,
+                    slack,
+                    total_spaces,
+                )
+                .with_space_room(space_room),
+            );
+        }
+        let baseline = line.top + ascent;
         // A line whose height comes from a face the run does not name says so: the page is taller
         // than the document's own face would make it, and the face that set it is named rather than
         // left as an unexplained gap.
@@ -5075,26 +7344,220 @@ impl<'a> Layout<'a> {
                 &[("face", &crate::support::sentence_value(face.to_owned()))],
             ));
         }
+        for format in &marker_fallbacks {
+            let format = crate::support::sentence_value(format.clone());
+            self.page.note(
+                vocabulary()
+                    .marks
+                    .format("render_numbering_fallback", &[("format", &format)]),
+            );
+        }
+        let mut fallback_styles: Vec<String> = Vec::new();
+        for run in &runs {
+            if let Some(style) = &run.underline_fallback
+                && !fallback_styles.contains(style)
+            {
+                fallback_styles.push(style.clone());
+            }
+        }
+        for style in fallback_styles {
+            let style = crate::support::sentence_value(style);
+            self.page.note(
+                vocabulary()
+                    .marks
+                    .format("render_underline_style", &[("style", &style)]),
+            );
+        }
         for note in clamped {
             self.page.note(note);
         }
         // A right-to-left paragraph reads from the column's right edge: every run's place is
         // mirrored across the column, and each run's own characters are ordered by the face that
         // shaped them.
-        self.place_counts(line, baseline, alignment, left, right);
-        for (mut item, rise) in runs {
-            item.baseline_pt = baseline - rise;
-            self.page.push_text(self.faces, item);
+        for run in &mut runs {
+            run.item.baseline_pt = baseline - run.rise;
         }
-        for (x, math) in std::mem::take(&mut line.maths) {
-            let x = if right_to_left {
-                left + right - (x + math.width)
-            } else {
-                x
-            };
-            math.place(&mut self.page, self.faces, x + alignment, baseline, 1.0);
+        let mut order: Vec<usize> = (0..runs.len()).collect();
+        order.sort_by(|one, other| runs[*one].item.x_pt.total_cmp(&runs[*other].item.x_pt));
+        let mut highlights: Vec<Band> = Vec::new();
+        let mut underlines: Vec<UnderlineBand> = Vec::new();
+        let mut strikes: Vec<StrikeBand> = Vec::new();
+        for &index in &order {
+            let run = &runs[index];
+            let x = run.item.x_pt;
+            let end = x + run.item.width_pt.unwrap_or_default();
+            if let Some(colour) = run.highlight {
+                run.band(x, end, colour).push(&mut highlights);
+            }
+            if run.underline != page::UnderlineStyle::None {
+                let colour = run.underline_colour.unwrap_or(run.item.colour);
+                let band = run.band(x, end, colour);
+                let counts = if run.item.count.is_some() {
+                    vec![band]
+                } else {
+                    Vec::new()
+                };
+                UnderlineBand {
+                    band,
+                    style: run.underline,
+                    counts,
+                }
+                .push(&mut underlines);
+            }
+            if run.strike != page::StrikeStyle::None {
+                StrikeBand {
+                    band: run.band(x, end, run.item.colour),
+                    style: run.strike,
+                }
+                .push(&mut strikes);
+            }
         }
-        for (x, drawing) in std::mem::take(&mut line.pictures) {
+        for band in highlights {
+            let before = self.page.items.len();
+            let zero = band.count && band.end - band.start <= page::FIT;
+            page::highlight(
+                &mut self.page,
+                band.start,
+                band.end - band.start,
+                band.baseline,
+                band.size,
+                band.colour,
+                band.clip,
+                zero,
+            );
+            self.tag_rules(before, &band, line_id, right_to_left, None);
+        }
+        // The place each page count on the line stands, zero-width until it is restated: a dotted
+        // or dashed decoration band with one strictly inside it is cut there. A line without such a
+        // decoration needs none.
+        let count_places: Vec<f64> = if runs
+            .iter()
+            .any(|run| page::dash_pattern(run.underline, run.item.size_pt).is_some())
+        {
+            runs.iter()
+                .filter(|run| run.item.count.is_some())
+                .map(|run| run.item.x_pt)
+                .collect()
+        } else {
+            Vec::new()
+        };
+        for run in runs {
+            self.page.push_text(self.faces, run.item);
+        }
+        for mark in underlines {
+            let band = mark.band;
+            let zero = band.count && band.end - band.start <= page::FIT;
+            let dash = page::dash_pattern(mark.style, band.size);
+            // A dotted or dashed band with a page count strictly inside it is cut at the count:
+            // each side tiles its own dashes, so no dash straddles the field and widens over the
+            // count's placeholder. A count at the band's edge is placed per dash.
+            let mut cuts: Vec<f64> = Vec::new();
+            if dash.is_some() {
+                cuts.extend(
+                    count_places
+                        .iter()
+                        .copied()
+                        .filter(|&at| at > band.start + page::FIT && at < band.end - page::FIT),
+                );
+                cuts.sort_by(f64::total_cmp);
+            }
+            cuts.push(band.end);
+            let mut from = band.start;
+            for to in cuts {
+                let before = self.page.items.len();
+                page::underline(
+                    &mut self.page,
+                    from,
+                    to - from,
+                    band.baseline,
+                    band.size,
+                    band.colour,
+                    mark.style,
+                    band.clip,
+                    zero,
+                );
+                self.tag_rules(before, &band, line_id, right_to_left, dash);
+                from = to;
+            }
+            // A dotted or dashed rule leaves the width a count grows into bare: the count's own
+            // zero-width placeholder fills it with the same dashes. A band that is only the count
+            // has already placed that placeholder.
+            if let Some(dash) = dash
+                && !zero
+            {
+                for count in mark.counts {
+                    let before = self.page.items.len();
+                    page::underline(
+                        &mut self.page,
+                        count.start,
+                        0.0,
+                        count.baseline,
+                        count.size,
+                        count.colour,
+                        mark.style,
+                        count.clip,
+                        true,
+                    );
+                    self.tag_rules(before, &count, line_id, right_to_left, Some(dash));
+                }
+            }
+        }
+        for mark in strikes {
+            let band = mark.band;
+            let before = self.page.items.len();
+            let zero = band.count && band.end - band.start <= page::FIT;
+            page::strikethrough(
+                &mut self.page,
+                band.start,
+                band.end - band.start,
+                band.baseline,
+                band.size,
+                band.colour,
+                mark.style,
+                band.clip,
+                zero,
+            );
+            self.tag_rules(before, &band, line_id, right_to_left, None);
+        }
+        for (x, math, order, spaces) in std::mem::take(&mut line.maths) {
+            let x = run_x(
+                left,
+                right,
+                right_to_left,
+                alignment,
+                x,
+                spaces,
+                slack,
+                total_spaces,
+                math.width,
+            );
+            let first = self.page.items.len();
+            let at = math.place(&mut self.page, self.faces, x, baseline, 1.0);
+            for item in &mut self.page.items[first..] {
+                if let Item::Text(text) = item {
+                    if text.line_id == 0 {
+                        text.line_id = line_id;
+                        text.restate_id = line_id;
+                    }
+                    text.restate_order = order;
+                }
+            }
+            let spaces = u32::try_from(spaces).unwrap_or(u32::MAX);
+            self.page.inline_line(at, line_id, order, spaces);
+        }
+        for (x, drawing, order, spaces) in std::mem::take(&mut line.pictures) {
+            let x = run_x(
+                left,
+                right,
+                right_to_left,
+                alignment,
+                x,
+                spaces,
+                slack,
+                total_spaces,
+                drawing.width,
+            );
+            let first = self.page.items.len();
             match drawing
                 .part
                 .as_deref()
@@ -5102,7 +7565,7 @@ impl<'a> Layout<'a> {
             {
                 Some(picture) => {
                     self.page.push(Item::Image(super::page::Image {
-                        x_pt: x + alignment,
+                        x_pt: x,
                         y_pt: line.top,
                         width_pt: drawing.width,
                         height_pt: drawing.height,
@@ -5114,133 +7577,343 @@ impl<'a> Layout<'a> {
                 }
                 None => self.page.add_unshown(UnshownKind::Picture, 1),
             }
+            if self.page.items.len() > first {
+                let at = self.page.inline(first, baseline);
+                let spaces = u32::try_from(spaces).unwrap_or(u32::MAX);
+                self.page.inline_line(at, line_id, order, spaces);
+            }
         }
-        for (x, shape) in std::mem::take(&mut line.shapes) {
-            let items = self.shape_items(shape, x + alignment, line.top);
-            for item in items {
+        for (x, shape, order, spaces) in std::mem::take(&mut line.shapes) {
+            let x = run_x(
+                left,
+                right,
+                right_to_left,
+                alignment,
+                x,
+                spaces,
+                slack,
+                total_spaces,
+                shape.width,
+            );
+            let items = self.shape_items(shape, x, line.top);
+            let offset = self.page.items.len();
+            for item in items.items {
                 self.page.push(item);
             }
+            if self.page.items.len() > offset {
+                let at = self.page.inline(offset, baseline);
+                let spaces = u32::try_from(spaces).unwrap_or(u32::MAX);
+                self.page.inline_line(at, line_id, order, spaces);
+            }
+            self.page.add_inlines(items.inlines, offset);
         }
         // A box drawn while the line was being built may already have moved the flow past itself.
         self.y = self.y.max(line.top + height);
         self.at_top = false;
+        self.line_index += 1;
         let (faces, direction) = (line.faces, line.direction);
         *line = Line::new(self.y, left, mark, faces, direction);
+        line.visual = self.page.next_line_id();
     }
 
-    /// Lay one table out: its rows' cells, then the borders each row draws.
-    fn table(&mut self, table: &Table, width: f64) {
-        let styles = self.styles;
-        let columns = table.columns(width);
-        let left = self.column_left + table.indent;
+    /// Lay one row's cells out at `left` onto `onto`, answering them and the tallest content.
+    fn row_cells(
+        &self,
+        placed: &[(f64, &Cell)],
+        left: f64,
+        margin_left: f64,
+        margin_right: f64,
+        onto: &Page,
+    ) -> (Vec<Layout<'a>>, f64) {
+        let mut cells = Vec::new();
+        let mut content = 0.0_f64;
+        let mut x = left;
+        for (column, cell) in placed {
+            let column = *column;
+            let room = (column - margin_left - margin_right).max(page::FIT);
+            let mut inside = Layout::boxed(
+                self.styles,
+                self.package,
+                &self.section,
+                x + margin_left,
+                0.0,
+                self.faces,
+                self.ideographs,
+                onto,
+            );
+            inside.blocks(&cell.blocks, room);
+            content = content.max(inside.y);
+            cells.push(inside);
+            x += column;
+        }
+        (cells, content)
+    }
+
+    /// The height of one table's first row, as it is laid out in `width`.
+    fn table_first_row_height(&self, table: &Table, width: f64) -> f64 {
+        if table.rows.is_empty() {
+            return 0.0;
+        }
+        let measure = Page::measurement(self.section.page.width, self.section.page.height);
+        self.lay_row(table, 0, width, &measure).height
+    }
+
+    /// Lay one row of `table` out in the flow's current column at `width`, onto `onto`: its cells,
+    /// borders and height.
+    fn lay_row<'b>(
+        &self,
+        table: &'b Table,
+        index: usize,
+        width: f64,
+        onto: &Page,
+    ) -> TableRow<'a, 'b> {
         let margin_left = table.margins.left.unwrap_or(0.0);
         let margin_right = table.margins.right.unwrap_or(0.0);
         let margin_top = table.margins.top.unwrap_or(0.0);
         let margin_bottom = table.margins.bottom.unwrap_or(0.0);
+        let columns = table.columns(width);
+        let left = self.column_left + table.indent;
+        let above = if index == 0 {
+            table.borders.top
+        } else {
+            table.borders.inside_horizontal
+        };
+        let below = if index + 1 == table.rows.len() {
+            table.borders.bottom
+        } else {
+            table.borders.inside_horizontal
+        };
+        let mark = onto.face_choice_mark();
+        let placed = placed_cells(&table.rows[index], &columns);
+        let (cells, content) = self.row_cells(&placed, left, margin_left, margin_right, onto);
+        let face_choice = Some(onto.face_choice_spent(mark));
+        let height = content + margin_top + margin_bottom + above.width / 2.0 + below.width / 2.0;
+        TableRow {
+            index,
+            placed,
+            cells,
+            height,
+            above,
+            below,
+            left,
+            width,
+            face_choice,
+        }
+    }
+
+    /// Lay one table out: its rows' cells, then the borders each row draws. In a section of several
+    /// columns a table that fits within one column is kept whole in one column rather than cut
+    /// between its rows; a taller one flows row by row.
+    fn table(&mut self, table: &Table, width: f64) {
         let rows = table.rows.len();
-        for (index, row) in table.rows.iter().enumerate() {
+        let room = self.section.body_bottom() - self.section.page.top;
+        let mut buffering = self.paginates && self.section.columns.len() > 1;
+        let mut buffered: Vec<TableRow<'a, '_>> = Vec::new();
+        let mut total = 0.0_f64;
+        for index in 0..rows {
             if self.stopped {
                 return;
             }
-            let above = if index == 0 {
-                table.borders.top
-            } else {
-                table.borders.inside_horizontal
-            };
-            let below = if index + 1 == rows {
-                table.borders.bottom
-            } else {
-                table.borders.inside_horizontal
-            };
-            // Each cell covers as many of the grid's columns as its span states, so a merged cell
-            // is as wide as the columns it covers and the next one starts past them.
-            let mut placed: Vec<(f64, &Cell)> = Vec::new();
-            let mut at = 0_usize;
-            for cell in &row.cells {
-                // A cell covers as many of the grid's columns as its span states, and never more
-                // than the columns the row has left.
-                let span = cell.span.min(columns.len().saturating_sub(at)).max(1);
-                let column: f64 = columns.iter().skip(at).take(span).sum();
-                at += span;
-                placed.push((column, cell));
+            let laid = self.lay_row(table, index, width, &self.page);
+            if self.dry_run {
+                self.y += laid.height;
+                self.at_top = false;
+                continue;
             }
-            let mut cells: Vec<Layout<'_>> = Vec::new();
-            let mut content = 0.0_f64;
-            let mut x = left;
-            // The cells are laid out before the row's height is known, so a row that starts a new page
-            // has already spent its choosing on the page it leaves. Only a page at its bound can tell.
-            for (column, cell) in &placed {
-                let column = *column;
-                let room = (column - margin_left - margin_right).max(page::FIT);
-                let mut inside = Layout::boxed(
-                    styles,
-                    self.package,
-                    self.section,
-                    x + margin_left,
-                    0.0,
-                    self.faces,
-                    self.ideographs,
-                    &self.page,
-                );
-                inside.blocks(&cell.blocks, room);
-                content = content.max(inside.y);
-                cells.push(inside);
-                x += column;
+            if buffering && total + laid.height <= room + page::FIT {
+                total += laid.height;
+                buffered.push(laid);
+                continue;
             }
-            let height =
-                content + margin_top + margin_bottom + above.width / 2.0 + below.width / 2.0;
-            if self.paginates && !self.at_top && self.y + height > self.bottom {
-                self.turn();
-            }
-            let top = self.y;
-            let shift = top + above.width / 2.0 + margin_top;
-            for mut inside in cells {
-                // A cell is a value of its own: the report separates its first run from the cell
-                // beside it by a space however narrow the gap between them, as a spreadsheet's
-                // adjacent cells are separated.
-                let mut first = true;
-                inside.flush_anchored();
-                for item in std::mem::take(&mut inside.page.items) {
-                    let mut item = moved(item, shift);
-                    if first && let Item::Text(text) = &mut item {
-                        text.spaced = true;
-                        first = false;
-                    }
-                    self.page.push(item);
+            if buffering {
+                // The table is taller than one column: lay it out row by row as it flows.
+                buffering = false;
+                for row in buffered.drain(..) {
+                    self.place_row(table, row, true);
                 }
-                self.page.absorb(self.faces, inside.page);
             }
-            // Each cell draws its own four sides, taking the table's where it states none: the top
-            // line above it, the bottom line under the table's last row, and the vertical at its
-            // left edge, with the table's right edge closing the last column.
-            let reach = height - above.width / 2.0 - below.width / 2.0;
-            let mut x = left;
-            for (at, (column, cell)) in placed.iter().enumerate() {
-                let column = *column;
-                self.horizontal(x, top, cell.top.unwrap_or(above), column);
-                if index + 1 == rows {
-                    self.horizontal(
-                        x,
-                        top + height - below.width,
-                        cell.bottom.unwrap_or(below),
-                        column,
-                    );
-                }
-                let left_border = cell.left.unwrap_or(if at == 0 {
-                    table.borders.left
-                } else {
-                    table.borders.inside_vertical
-                });
-                self.vertical(x, top + above.width / 2.0, left_border, reach);
-                if at + 1 == placed.len() {
-                    let right = cell.right.unwrap_or(table.borders.right);
-                    self.vertical(x + column, top + above.width / 2.0, right, reach);
-                }
-                x += column;
-            }
-            self.y = top + height;
-            self.at_top = false;
+            self.place_row(table, laid, true);
         }
+        if !buffered.is_empty() {
+            loop {
+                let limit = self.bottom + self.balance_slack * total;
+                if self.y + total <= limit + page::FIT || self.stopped {
+                    break;
+                }
+                let column_width = self.column_width;
+                self.next_column();
+                if self.stopped {
+                    return;
+                }
+                if (self.column_width - column_width).abs() > page::FIT {
+                    // The rows were laid out for the column the flow left: lay them again for the
+                    // one it reached, each giving back what its discarded layout spent.
+                    for row in &mut buffered {
+                        if let Some(spent) = row.face_choice.take() {
+                            spent.restore();
+                        }
+                    }
+                    total = 0.0;
+                    for row in &mut buffered {
+                        let index = row.index;
+                        *row = self.lay_row(table, index, self.column_width, &self.page);
+                        total += row.height;
+                    }
+                    if total > room + page::FIT {
+                        // The rows no longer fit one column of the narrower width: the table flows
+                        // row by row from here rather than looking for a wider column.
+                        for row in buffered.drain(..) {
+                            self.place_row(table, row, true);
+                        }
+                        return;
+                    }
+                }
+            }
+            for row in buffered {
+                self.place_row(table, row, false);
+            }
+        }
+    }
+
+    /// Place one laid-out table row at the flow's current position, moving to the next column when
+    /// `split` is set and the row does not fit.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one row's cells, borders and line ids, placed together"
+    )]
+    fn place_row<'b>(&mut self, table: &'b Table, mut row: TableRow<'a, 'b>, split: bool) {
+        if split {
+            let limit = self.bottom + self.balance_slack * row.height;
+            if self.paginates && !self.at_top && self.y + row.height > limit + page::FIT {
+                self.next_column();
+                if self.stopped {
+                    return;
+                }
+                if (self.column_width - row.width).abs() > page::FIT {
+                    // The row was laid out for the column the flow left: lay it again for the one
+                    // it reached, giving back what the discarded layout spent.
+                    let index = row.index;
+                    if let Some(spent) = row.face_choice.take() {
+                        spent.restore();
+                    }
+                    row = self.lay_row(table, index, self.column_width, &self.page);
+                }
+            }
+        }
+        // The row is drawn here: a layout the flow carried to another page pays for it there.
+        if let Some(spent) = row.face_choice.take() {
+            spent.charge(&self.page);
+        }
+        let TableRow {
+            index,
+            placed,
+            cells,
+            height,
+            above,
+            below,
+            left,
+            ..
+        } = row;
+        let rows = table.rows.len();
+        let margin_top = table.margins.top.unwrap_or(0.0);
+        let top = self.y;
+        let new_left = self.column_left + table.indent;
+        let across = new_left - left;
+        let shift = top + above.width / 2.0 + margin_top;
+        let mut row_items = Vec::new();
+        let mut row_flows = Vec::new();
+        for mut inside in cells {
+            // A cell is a value of its own: the report separates its first run from the cell
+            // beside it by a space however narrow the gap between them, as a spreadsheet's
+            // adjacent cells are separated.
+            let mut first = true;
+            inside.flush_anchored();
+            let offset = row_items.len();
+            for mut item in std::mem::take(&mut inside.page.items) {
+                if across.abs() > page::FIT {
+                    page::translate(&mut item, across, 0.0);
+                }
+                page::translate(&mut item, 0.0, shift);
+                if first && let Item::Text(text) = &mut item {
+                    text.spaced = true;
+                    first = false;
+                }
+                row_items.push(item);
+            }
+            row_flows.push((inside.page, offset));
+        }
+        // One row's cells on one baseline are one reported line, as the reference reads the
+        // row; they share a line id allocated in baseline order so reading order stays the
+        // table's own.
+        let band = vocabulary().render.line_band_pt;
+        let mut baselines: Vec<f64> = row_items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Text(text) if text.line_id != 0 => Some(text.baseline_pt),
+                _ => None,
+            })
+            .collect();
+        baselines.sort_by(f64::total_cmp);
+        let mut groups: Vec<f64> = Vec::new();
+        for baseline in baselines {
+            if groups
+                .last()
+                .is_none_or(|last| (baseline - last).abs() > band)
+            {
+                groups.push(baseline);
+            }
+        }
+        let ids: Vec<u64> = groups.iter().map(|_| self.page.next_line_id()).collect();
+        for item in &mut row_items {
+            if let Item::Text(text) = item
+                && text.line_id != 0
+                && let Some(at) = groups
+                    .iter()
+                    .position(|baseline| (text.baseline_pt - baseline).abs() <= band)
+            {
+                if text.restate_id == 0 {
+                    text.restate_id = text.line_id;
+                }
+                text.line_id = ids[at];
+            }
+        }
+        let page_offset = self.page.items.len();
+        for item in row_items {
+            self.page.push(item);
+        }
+        for (flow, offset) in row_flows {
+            self.page.absorb_at(self.faces, flow, page_offset + offset);
+        }
+        // Each cell draws its own four sides, taking the table's where it states none: the top
+        // line above it, the bottom line under the table's last row, and the vertical at its
+        // left edge, with the table's right edge closing the last column.
+        let reach = height - above.width / 2.0 - below.width / 2.0;
+        let mut x = new_left;
+        for (at, (column, cell)) in placed.iter().enumerate() {
+            let column = *column;
+            self.horizontal(x, top, cell.top.unwrap_or(above), column);
+            if index + 1 == rows {
+                self.horizontal(
+                    x,
+                    top + height - below.width,
+                    cell.bottom.unwrap_or(below),
+                    column,
+                );
+            }
+            let left_border = cell.left.unwrap_or(if at == 0 {
+                table.borders.left
+            } else {
+                table.borders.inside_vertical
+            });
+            self.vertical(x, top + above.width / 2.0, left_border, reach);
+            if at + 1 == placed.len() {
+                let right = cell.right.unwrap_or(table.borders.right);
+                self.vertical(x + column, top + above.width / 2.0, right, reach);
+            }
+            x += column;
+        }
+        self.y = top + height;
+        self.at_top = false;
     }
 
     /// Draw one horizontal border, of the edge's line width and colour, centred on `y`.
@@ -5254,6 +7927,8 @@ impl<'a> Layout<'a> {
             width_pt: width,
             height_pt: edge.width,
             colour: edge.colour,
+            transform: None,
+            restate: None,
         }));
     }
 
@@ -5268,17 +7943,52 @@ impl<'a> Layout<'a> {
             width_pt: edge.width,
             height_pt: length,
             colour: edge.colour,
+            transform: None,
+            restate: None,
         }));
+    }
+
+    /// The number of pages each section has, by section index; a section with no page has none.
+    fn section_page_counts(&self, sections: usize) -> Vec<usize> {
+        let mut counts = vec![0_usize; sections.max(1)];
+        for meta in &self.page_meta {
+            if let Some(count) = counts.get_mut(meta.section) {
+                *count += 1;
+            }
+        }
+        counts
     }
 
     /// Fill in the page counts the body placed, now that the document's own page count is known.
     fn settle(&mut self) {
-        let total = self.pages.len().to_string();
-        for (page, at) in std::mem::take(&mut self.counted) {
-            if let Some(page) = self.pages.get_mut(page.saturating_sub(1)) {
+        let total = self.pages.len();
+        let section_counts = self.section_page_counts(self.flow_section.saturating_add(1));
+        for index in 0..self.pages.len() {
+            let Some(meta) = self.page_meta.get(index) else {
+                continue;
+            };
+            let section_pages = section_counts.get(meta.section).copied().unwrap_or(0);
+            // A restated count is found again after each restatement: settling a dotted or dashed
+            // decoration replaces its placeholder with several rules and moves the runs after it.
+            let mut from = 0;
+            while let Some(offset) = self.pages[index].items[from..]
+                .iter()
+                .position(|item| matches!(item, Item::Text(text) if text.count.is_some()))
+            {
+                let position = from + offset;
+                let Some(Item::Text(text)) = self.pages[index].items.get(position) else {
+                    break;
+                };
+                let characters = match text.count {
+                    Some(Count::SectionPages) => section_pages.to_string(),
+                    Some(Count::Pages) => total.to_string(),
+                    None => break,
+                };
                 // The run is shaped again in the faces it is drawn in: the field's cached result was
                 // the width it was placed with, and the count is a different number of digits.
-                page.restate(self.faces, at, total.clone());
+                self.pages[index].restate(self.faces, position, characters);
+                // Restating a count clears it, so the scan resumes where it stood.
+                from = position;
             }
         }
     }
@@ -5292,104 +8002,165 @@ impl<'a> Layout<'a> {
     fn lay_boxed(
         styles: &'a Styles,
         package: &'a Package<'a>,
-        section: Section,
+        section: &Section,
         blocks: &[Block],
         top: f64,
         number: usize,
         total: usize,
+        page_label: &str,
+        section_pages: usize,
         faces: &'a Faces,
         ideographs: bool,
         onto: &Page,
     ) -> Self {
-        let mut flow = Self::boxed(
-            styles,
-            package,
-            section,
-            section.page.left,
-            top,
-            faces,
-            ideographs,
-            onto,
-        );
+        let left = section.page.left;
+        let width = section.column();
+        let mut flow = Self::boxed(styles, package, section, left, top, faces, ideographs, onto);
         flow.number = number;
         flow.total = total;
-        flow.blocks(blocks, section.column());
+        flow.page_label = page_label.to_string();
+        flow.section_pages = section_pages;
+        flow.blocks(blocks, width);
         flow
     }
 
-    /// Move a box's own items onto `page`, shifted by `shift`, and fold its report into the page's.
-    fn carry(page: &mut Page, faces: &Faces, mut flow: Layout<'_>, shift: f64) {
+    /// Move a box's own items onto `page`, shifted by `shift` and ordered in its flow `rank`, and
+    /// fold its report into the page's.
+    fn carry(page: &mut Page, faces: &Faces, mut flow: Layout<'_>, shift: f64, rank: u8) {
         flow.flush_anchored();
-        for item in std::mem::take(&mut flow.page.items) {
-            page.push(moved(item, shift));
+        let offset = page.items.len();
+        for mut item in std::mem::take(&mut flow.page.items) {
+            if let Item::Text(text) = &mut item {
+                text.flow_rank = rank;
+            }
+            page::translate(&mut item, 0.0, shift);
+            page.push(item);
         }
-        page.absorb(faces, flow.page);
+        page.absorb_at(faces, flow.page, offset);
     }
 
     /// Draw the header and the footer each page belongs to, and its footnotes below its body.
-    fn furnish(&mut self, furniture: &Furniture, notes: &[(usize, Vec<Block>)]) {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one page's header, footer and footnotes, each laid in its box on the page"
+    )]
+    fn furnish(
+        &mut self,
+        sections: &[Section],
+        furniture: &[Furniture],
+        notes: &[(usize, Vec<Block>)],
+    ) {
         let styles = self.styles;
         let package = self.package;
-        let section = self.section;
         let total = self.pages.len();
-        let column = section.column();
         let faces = self.faces;
         let ideographs = self.ideographs;
+        let section_counts = self.section_page_counts(sections.len());
         for (index, page) in self.pages.iter_mut().enumerate() {
             let number = index + 1;
-            let (header, footer) = furniture.of(number);
+            let meta = self.page_meta.get(index).cloned().unwrap_or(PageMeta {
+                section: 0,
+                page_in_section: 0,
+                printed: number as u64,
+                label: number.to_string(),
+            });
+            let section = sections
+                .get(meta.section)
+                .cloned()
+                .unwrap_or_else(|| self.section.clone());
+            let section_pages = section_counts.get(meta.section).copied().unwrap_or(0);
+            let furniture = furniture.get(meta.section);
+            let first = meta.page_in_section == 0;
+            let (header, footer) = furniture.map_or((&[][..], &[][..]), |furniture| {
+                furniture.of(first, meta.printed)
+            });
             if !header.is_empty() {
                 let flow = Self::lay_boxed(
                     styles,
                     package,
-                    section,
+                    &section,
                     header,
                     section.page.header,
                     number,
                     total,
+                    &meta.label,
+                    section_pages,
                     faces,
                     ideographs,
                     page,
                 );
-                Self::carry(page, faces, flow, 0.0);
-            }
-            if !footer.is_empty() {
-                let flow = Self::lay_boxed(
-                    styles, package, section, footer, 0.0, number, total, faces, ideographs, page,
-                );
-                let shift = (section.page.height - section.page.footer) - flow.y;
-                Self::carry(page, faces, flow, shift);
+                Self::carry(page, faces, flow, 0.0, page::FLOW_HEADER);
             }
             let carried = self.carried.get(index).cloned().unwrap_or_default();
-            if carried.is_empty() {
-                continue;
-            }
             let mut items = Vec::new();
+            let mut note_flows = Vec::new();
             let mut top = 0.0;
             for id in carried {
                 let Some((_, blocks)) = notes.iter().find(|(note, _)| *note == id) else {
                     continue;
                 };
                 let mut flow = Self::lay_boxed(
-                    styles, package, section, blocks, top, number, total, faces, ideographs, page,
+                    styles,
+                    package,
+                    &section,
+                    blocks,
+                    top,
+                    number,
+                    total,
+                    &meta.label,
+                    section_pages,
+                    faces,
+                    ideographs,
+                    page,
                 );
                 top = flow.y;
                 flow.flush_anchored();
+                let offset = items.len();
                 items.extend(std::mem::take(&mut flow.page.items));
-                page.absorb(faces, flow.page);
+                note_flows.push((flow.page, offset));
             }
-            let shift = (section.page.height - section.page.bottom) - top;
-            let rule = shift - NOTE_GAP;
-            for item in items {
-                page.push(moved(item, shift));
+            let page_offset = page.items.len();
+            if !items.is_empty() {
+                let shift = (section.page.height - section.page.bottom) - top;
+                let rule = shift - NOTE_GAP;
+                for mut item in items {
+                    if let Item::Text(text) = &mut item {
+                        text.flow_rank = page::FLOW_NOTES;
+                    }
+                    page::translate(&mut item, 0.0, shift);
+                    page.push(item);
+                }
+                page.push(Item::Rule(Rule {
+                    x_pt: section.page.left,
+                    y_pt: rule,
+                    width_pt: section.column() * 0.25,
+                    height_pt: NOTE_RULE,
+                    colour: [0.0, 0.0, 0.0],
+                    transform: None,
+                    restate: None,
+                }));
             }
-            page.push(Item::Rule(Rule {
-                x_pt: section.page.left,
-                y_pt: rule,
-                width_pt: column * 0.25,
-                height_pt: NOTE_RULE,
-                colour: [0.0, 0.0, 0.0],
-            }));
+            for (flow, offset) in note_flows {
+                page.absorb_at(faces, flow, page_offset + offset);
+            }
+            if !footer.is_empty() {
+                let flow = Self::lay_boxed(
+                    styles,
+                    package,
+                    &section,
+                    footer,
+                    0.0,
+                    number,
+                    total,
+                    &meta.label,
+                    section_pages,
+                    faces,
+                    ideographs,
+                    page,
+                );
+                let shift = (section.page.height - section.page.footer) - flow.y;
+                Self::carry(page, faces, flow, shift, page::FLOW_FOOTER);
+            }
         }
     }
 }
@@ -5480,12 +8251,13 @@ impl Union {
 /// it.
 fn union_faces(
     faces: &Faces,
-    runs: &[(Text, f64)],
+    runs: &[RunPaint],
     counts: &[(Metrics, Option<String>)],
     mark: Metrics,
 ) -> (f64, f64, f64, Option<String>) {
     let mut union = Union::new(mark);
-    for (item, _) in runs {
+    for run in runs {
+        let item = &run.item;
         for segment in item.drawn.iter().flat_map(|drawn| &drawn.segments) {
             union.raise(
                 segment.ascent_pt,
@@ -5523,41 +8295,39 @@ fn line_height(natural: f64, line: &Line<'_>, format: &ParagraphFormat) -> f64 {
 /// stands on, and the family that raised the union when a run does not name it.
 fn line_reach(
     faces: &Faces,
-    runs: &[(Text, f64)],
+    runs: &[RunPaint],
     counts: &[(Metrics, Option<String>)],
     mark: Metrics,
     line: &Line<'_>,
     format: &ParagraphFormat,
 ) -> (f64, f64, Option<String>) {
     let (ascent, descent, gap, standing) = union_faces(faces, runs, counts, mark);
-    let (ascent, descent) = super::math::reach(
-        line_height(ascent + descent + gap, line, format),
+    let height = line_height(ascent + descent + gap, line, format);
+    let (mut ascent, mut descent) = super::math::reach(
+        height,
         (ascent, descent),
         (line.math_ascent, line.math_descent),
     );
+    if matches!(format.line_spacing, Some(LineSpacing::Exact(_)))
+        && ascent + descent > height + page::FIT
+    {
+        ascent = ascent.min(height);
+        descent = (height - ascent).max(0.0);
+    }
     (ascent, descent, standing)
 }
 
-/// One thing drawn, moved down the page by `shift`.
-fn moved(mut item: Item, shift: f64) -> Item {
-    shifted(&mut item, shift);
-    item
-}
-
-/// Move one placed thing down the page by `drop`.
-fn shifted(item: &mut Item, drop: f64) {
-    match item {
-        Item::Text(text) => {
-            text.baseline_pt += drop;
-            if let Some(transform) = &mut text.transform {
-                transform.centre_y += drop;
-            }
-        }
-        Item::Rule(rule) => rule.y_pt += drop,
-        Item::Path(path) => path.y_pt += drop,
-        Item::Image(image) => image.y_pt += drop,
-        Item::Shape(shape) => shape.move_by(0.0, drop),
+/// The cells of one row with the width each covers in `columns`.
+fn placed_cells<'a>(row: &'a Row, columns: &[f64]) -> Vec<(f64, &'a Cell)> {
+    let mut placed = Vec::new();
+    let mut at = 0_usize;
+    for cell in &row.cells {
+        let span = cell.span.min(columns.len().saturating_sub(at)).max(1);
+        let column: f64 = columns.iter().skip(at).take(span).sum();
+        at += span;
+        placed.push((column, cell));
     }
+    placed
 }
 
 impl Table {
@@ -5587,6 +8357,12 @@ impl Table {
         vec![each; columns]
     }
 }
+
+/// The share of a line's height that may overhang a balanced column bottom.
+const BALANCE_SLACK: f64 = 0.5;
+
+/// The width of a column separator's filled rule, in points.
+const SEPARATOR_WIDTH: f64 = 0.1;
 
 #[cfg(test)]
 mod tests {
@@ -5664,6 +8440,22 @@ mod tests {
     }
 
     /// A body part holding `blocks`, on the section above, and the rest of the section a test states.
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "a test line key rounds a baseline in half-points"
+    )]
+    fn line_key(baseline: f64) -> i64 {
+        (baseline * 2.0).round() as i64
+    }
+
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "a test line key is a half-point baseline"
+    )]
+    fn key_baseline(key: i64) -> f64 {
+        key as f64 / 2.0
+    }
+
     fn body(blocks: &str, section: &str) -> String {
         format!(
             "<w:document{}><w:body>{blocks}{section}</w:body></w:document>",
@@ -5751,6 +8543,114 @@ mod tests {
         assert!(
             laid.pages[0].face_choice_left() < vocabulary().render.items_max_per_page,
             "the cell's text spends the page's own face-choice bound"
+        );
+    }
+
+    #[test]
+    fn a_table_row_carried_to_another_page_pays_that_page_s_face_choice_bound() {
+        // A row laid on one page and drawn on the next keeps its layout; the bound it spent is
+        // charged to the page that draws it, not to the page it left.
+        let filler: String = (0..4).map(|at| one_line(&format!("filler{at}"))).collect();
+        let text = "Alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi \
+                    omicron pi rho sigma tau upsilon phi chi psi omega";
+        let table = format!(
+            concat!(
+                r#"<w:tbl><w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid>"#,
+                r#"<w:tr><w:tc><w:p><w:r><w:t>{text}</w:t></w:r></w:p></w:tc></w:tr>"#,
+                r#"</w:tbl>"#
+            ),
+            text = text
+        );
+        let blocks = format!("{filler}{table}");
+        let laid = laid_out(
+            &package(&[(
+                "word/document.xml",
+                body(&blocks, &section_of_lines(5)).as_bytes(),
+            )]),
+            Faces::carried(),
+        )
+        .expect("it renders");
+        assert_eq!(laid.pages.len(), 2);
+        assert!(
+            lines_of(&laid.pages[1].items)
+                .iter()
+                .any(|line| line.text.contains("Alpha")),
+            "the row is drawn on the second page"
+        );
+        assert!(
+            laid.pages[1].face_choice_left() < vocabulary().render.items_max_per_page,
+            "the page that draws the row pays its face-choice bound"
+        );
+    }
+
+    #[test]
+    fn a_buffered_table_too_tall_for_the_narrower_column_flows_row_by_row() {
+        // The table fits the wide first column but not the narrow second one: moved to the narrow
+        // column it no longer fits a column at all, so it flows row by row from there rather than
+        // looking for another column.
+        let faces = Faces::carried();
+        let section = unequal_two_column_section(faces, 12);
+        let filler = line_paragraph("", &["a"; 10]);
+        let text = "alpha ".repeat(70);
+        let table = format!(
+            concat!(
+                r#"<w:tbl><w:tblGrid><w:gridCol w:w="5000"/></w:tblGrid>"#,
+                r#"<w:tr><w:tc><w:p><w:r><w:t>{text}</w:t></w:r></w:p></w:tc></w:tr>"#,
+                r#"</w:tbl>"#
+            ),
+            text = text
+        );
+        let blocks = format!("{filler}{table}");
+        let parts = package(&[("word/document.xml", body(&blocks, &section).as_bytes())]);
+        let laid = laid_out(&parts, faces).expect("it renders");
+        let page = &laid.pages[0];
+        let lines = lines_of(&page.items);
+        let row = lines
+            .iter()
+            .find(|line| line.text.contains("alpha"))
+            .expect("the table's row stands on the page the table started on");
+        assert!(
+            row.x_pt > 300.0,
+            "the row stands in the narrow second column: {}",
+            row.x_pt
+        );
+    }
+
+    #[test]
+    fn a_row_gives_back_the_face_choice_bound_of_the_page_it_was_laid_on() {
+        // A row laid again for another column gives back exactly what its discarded layout spent,
+        // on the page it was laid on: a later layout on that page keeps its own spending, and the
+        // page the flow moved to keeps its own.
+        let faces = Faces::carried();
+        let styles = Styles::default();
+        let parts: Vec<(String, Vec<u8>)> = Vec::new();
+        let package = Package::new(&parts);
+        let mut layout = Layout::new(&styles, &package, Section::of(None), faces, false);
+        layout.open();
+        let mark = layout.page.face_choice_mark();
+        layout.page.spend(5);
+        let spent = layout.page.face_choice_spent(mark);
+        layout.page.spend(7);
+        layout.turn();
+        layout.page.spend(2);
+        spent.restore();
+        assert_eq!(
+            layout.pages[0].face_choice_left(),
+            vocabulary().render.items_max_per_page - 7,
+            "the page the row left gets back what its discarded layout spent, and no more"
+        );
+        assert_eq!(
+            layout.page.face_choice_left(),
+            vocabulary().render.items_max_per_page - 2,
+            "the page the row moved to keeps its own spending"
+        );
+        let mark = layout.page.face_choice_mark();
+        layout.page.spend(3);
+        layout.page.face_choice_spent(mark).restore();
+        assert_eq!(
+            layout.page.face_choice_left(),
+            vocabulary().render.items_max_per_page - 2,
+            "a row laid again on the same page gives the bound back to it"
         );
     }
 
@@ -5886,7 +8786,7 @@ mod tests {
         let parts: Vec<(String, Vec<u8>)> = Vec::new();
         let package = Package::new(&parts);
         let section = Section::of(None);
-        let mut layout = Layout::new(&styles, &package, section, &faces, false);
+        let mut layout = Layout::new(&styles, &package, section.clone(), &faces, false);
         layout.open();
         for _ in 0..vocabulary().render.items_max_per_page {
             layout.page.push(Item::Rule(Rule {
@@ -5895,6 +8795,8 @@ mod tests {
                 width_pt: 1.0,
                 height_pt: 1.0,
                 colour: [0.0, 0.0, 0.0],
+                transform: None,
+                restate: None,
             }));
         }
         layout.at_top = false;
@@ -5920,7 +8822,18 @@ mod tests {
         let left = section.page.left;
         let right = section.page.width - section.page.right;
         let mut line = Line::new(layout.y, left, &mark, &faces, Direction::Ltr);
-        line.segments.push((left, "x".to_owned(), run, false));
+        line.segments.push(Segment {
+            x: left,
+            text: "x".to_owned(),
+            look: run,
+            spaced: false,
+            spaces_before: 0,
+            spaces: 0,
+            clip: None,
+            marker: false,
+            count: None,
+            order: 1,
+        });
         layout.flush(&mut line, &ParagraphFormat::default(), &mark, left, right);
         assert_eq!(layout.pages.len(), 1, "the page that was full is closed");
         let Some(Item::Text(text)) = layout.page.items.first() else {
@@ -6090,6 +9003,22 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    /// The horizontal span of a shape's paths, as left and right.
+    fn shape_span(shape: &page::Shape) -> (f64, f64) {
+        shape
+            .paths
+            .iter()
+            .flat_map(|path| &path.segments)
+            .map(|segment| match *segment {
+                page::PathSegment::Move(x, _)
+                | page::PathSegment::Line(x, _)
+                | page::PathSegment::Curve(_, _, _, _, x, _) => x,
+            })
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(left, right), x| {
+                (left.min(x), right.max(x))
+            })
     }
 
     #[test]
@@ -6554,6 +9483,1342 @@ mod tests {
     }
 
     #[test]
+    fn a_right_aligned_page_count_line_keeps_its_right_edge() {
+        let blocks = concat!(
+            r#"<w:p><w:pPr><w:jc w:val="right"/></w:pPr>"#,
+            r#"<w:r><w:t xml:space="preserve">Page </w:t></w:r>"#,
+            r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
+            r"<w:r><w:instrText>NUMPAGES</w:instrText></w:r>",
+            r#"<w:r><w:fldChar w:fldCharType="separate"/></w:r>"#,
+            r#"<w:r><w:fldChar w:fldCharType="end"/></w:r>"#,
+            r#"<w:r><w:t xml:space="preserve"> of all</w:t></w:r></w:p>"#,
+        );
+        let laid = laid_out(&alone(blocks), Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        let right = column_right(page);
+        let end = text_items(page)
+            .into_iter()
+            .map(|item| item.x_pt + item.width_pt.unwrap_or_default())
+            .fold(f64::NEG_INFINITY, f64::max);
+        assert!(
+            (end - right).abs() < 0.5,
+            "the right-aligned line ends at the column's edge: {end} against {right}"
+        );
+    }
+
+    #[test]
+    fn a_justified_page_count_line_keeps_its_right_edge() {
+        for (alignment, tail) in [
+            ("distribute", ""),
+            ("both", "<w:r><w:br/><w:t>Next</w:t></w:r>"),
+        ] {
+            let blocks = format!(
+                concat!(
+                    r#"<w:p><w:pPr><w:jc w:val="{alignment}"/></w:pPr>"#,
+                    r#"<w:r><w:t xml:space="preserve">Page </w:t></w:r>"#,
+                    r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
+                    r"<w:r><w:instrText>NUMPAGES</w:instrText></w:r>",
+                    r#"<w:r><w:fldChar w:fldCharType="separate"/></w:r>"#,
+                    r#"<w:r><w:fldChar w:fldCharType="end"/></w:r>"#,
+                    r#"<w:r><w:t xml:space="preserve"> of all</w:t></w:r>{tail}</w:p>"#
+                ),
+                alignment = alignment,
+                tail = tail
+            );
+            let laid = laid_out(&alone(&blocks), Faces::carried()).expect("it renders");
+            let page = &laid.pages[0];
+            let items = text_items(page);
+            let top = items
+                .iter()
+                .map(|item| item.baseline_pt)
+                .fold(f64::INFINITY, f64::min);
+            let end = items
+                .iter()
+                .filter(|item| (item.baseline_pt - top).abs() < 0.5)
+                .map(|item| item.x_pt + item.width_pt.unwrap_or_default())
+                .fold(f64::NEG_INFINITY, f64::max);
+            let right = column_right(page);
+            assert!(
+                (end - right).abs() < 0.5,
+                "{alignment}: the line ends at the column's edge: {end} against {right}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_page_count_stands_between_its_runs_for_every_alignment() {
+        for alignment in ["left", "right", "center", "both", "distribute"] {
+            let tail = if alignment == "both" {
+                r"<w:r><w:br/><w:t>Next</w:t></w:r>"
+            } else {
+                ""
+            };
+            let blocks = format!(
+                concat!(
+                    r#"<w:p><w:pPr><w:jc w:val="{alignment}"/></w:pPr>"#,
+                    r#"<w:r><w:t xml:space="preserve">Page </w:t></w:r>"#,
+                    r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
+                    r"<w:r><w:instrText>NUMPAGES</w:instrText></w:r>",
+                    r#"<w:r><w:fldChar w:fldCharType="separate"/></w:r>"#,
+                    r#"<w:r><w:fldChar w:fldCharType="end"/></w:r>"#,
+                    r#"<w:r><w:t xml:space="preserve"> of all</w:t></w:r>{tail}</w:p>"#
+                ),
+                alignment = alignment,
+                tail = tail
+            );
+            let laid = laid_out(&alone(&blocks), Faces::carried()).expect("it renders");
+            let page = &laid.pages[0];
+            let left = 72.0;
+            let right = column_right(page);
+            let items = text_items(page);
+            let first_line: Vec<&&Text> = items
+                .iter()
+                .filter(|item| item.baseline_pt < 120.0)
+                .collect();
+            let before = first_line
+                .iter()
+                .find(|item| item.text.contains("Page"))
+                .expect("the word before the count");
+            let count = first_line
+                .iter()
+                .find(|item| item.text == "1")
+                .expect("the count");
+            let after = first_line
+                .iter()
+                .find(|item| item.text.contains("of"))
+                .expect("the words after the count");
+            assert!(
+                before.x_pt + before.width_pt.unwrap_or_default() <= count.x_pt + 0.01,
+                "{alignment}: the count does not overlap the word before it: {before:?} {count:?}"
+            );
+            assert!(
+                count.x_pt + count.width_pt.unwrap_or_default() <= after.x_pt + 0.01,
+                "{alignment}: the words after the count start past it: {count:?} {after:?}"
+            );
+            let min_x = first_line
+                .iter()
+                .map(|item| item.x_pt)
+                .fold(f64::INFINITY, f64::min);
+            let max_x = first_line
+                .iter()
+                .map(|item| item.x_pt + item.width_pt.unwrap_or_default())
+                .fold(f64::NEG_INFINITY, f64::max);
+            match alignment {
+                "left" => assert!((min_x - left).abs() < 0.5, "{alignment}: {min_x}"),
+                "right" => assert!((max_x - right).abs() < 0.5, "{alignment}: {max_x}"),
+                "center" => {
+                    let middle = f64::midpoint(min_x, max_x);
+                    assert!(
+                        (middle - f64::midpoint(left, right)).abs() < 0.5,
+                        "{alignment}: {middle}"
+                    );
+                }
+                _ => {
+                    assert!((min_x - left).abs() < 0.5, "{alignment}: {min_x}");
+                    assert!((max_x - right).abs() < 0.5, "{alignment}: {max_x}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_right_to_left_page_count_line_keeps_its_centre_or_end_edge() {
+        for alignment in ["center", "right"] {
+            let blocks = format!(
+                concat!(
+                    r#"<w:p><w:pPr><w:bidi/><w:jc w:val="{alignment}"/></w:pPr>"#,
+                    r#"<w:r><w:t xml:space="preserve">Page </w:t></w:r>"#,
+                    r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
+                    r"<w:r><w:instrText>NUMPAGES</w:instrText></w:r>",
+                    r#"<w:r><w:fldChar w:fldCharType="separate"/></w:r>"#,
+                    r#"<w:r><w:fldChar w:fldCharType="end"/></w:r>"#,
+                    r#"<w:r><w:t xml:space="preserve"> of all</w:t></w:r></w:p>"#
+                ),
+                alignment = alignment
+            );
+            let laid = laid_out(&alone(&blocks), Faces::carried()).expect("it renders");
+            let page = &laid.pages[0];
+            let items = text_items(page);
+            let min_x = items
+                .iter()
+                .map(|item| item.x_pt)
+                .fold(f64::INFINITY, f64::min);
+            let max_x = items
+                .iter()
+                .map(|item| item.x_pt + item.width_pt.unwrap_or_default())
+                .fold(f64::NEG_INFINITY, f64::max);
+            let left = 72.0;
+            let right = column_right(page);
+            if alignment == "center" {
+                let middle = f64::midpoint(min_x, max_x);
+                assert!(
+                    (middle - f64::midpoint(left, right)).abs() < 0.5,
+                    "the RTL centred line keeps the column centre: {middle} against {}",
+                    f64::midpoint(left, right)
+                );
+            } else {
+                assert!(
+                    (min_x - left).abs() < 0.5,
+                    "the RTL right line keeps the column's end edge: {min_x} against {left}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_right_to_left_paragraph_follows_its_alignment_and_indent() {
+        let right = laid_out(
+            &alone(concat!(
+                r#"<w:p><w:pPr><w:bidi/><w:jc w:val="right"/></w:pPr>"#,
+                r"<w:r><w:t>abc</w:t></w:r></w:p>"
+            )),
+            Faces::carried(),
+        )
+        .expect("it renders");
+        let items = text_items(&right.pages[0]);
+        let min_x = items
+            .iter()
+            .map(|item| item.x_pt)
+            .fold(f64::INFINITY, f64::min);
+        assert!(
+            (min_x - 72.0).abs() < 0.5,
+            "a right-to-left right-aligned line stands at the column's end: {min_x}"
+        );
+
+        let indented = laid_out(
+            &alone(concat!(
+                r#"<w:p><w:pPr><w:bidi/><w:ind w:firstLine="720"/></w:pPr>"#,
+                r"<w:r><w:t>abc</w:t></w:r></w:p>"
+            )),
+            Faces::carried(),
+        )
+        .expect("it renders");
+        let page = &indented.pages[0];
+        let max_x = text_items(page)
+            .iter()
+            .map(|item| item.x_pt + item.width_pt.unwrap_or_default())
+            .fold(f64::NEG_INFINITY, f64::max);
+        let right_edge = column_right(page);
+        assert!(
+            (max_x - (right_edge - 36.0)).abs() < 0.5,
+            "a right-to-left first-line indent moves in from the right edge: {max_x} against {}",
+            right_edge - 36.0
+        );
+
+        let text = vec!["abc"; 200].join(" ");
+        let hanging = laid_out(
+            &alone(&format!(
+                r#"<w:p><w:pPr><w:bidi/><w:ind w:left="720" w:hanging="360"/></w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>"#
+            )),
+            Faces::carried(),
+        )
+        .expect("it renders");
+        let page = &hanging.pages[0];
+        let mut edges: std::collections::BTreeMap<i64, f64> = std::collections::BTreeMap::new();
+        for item in text_items(page) {
+            let entry = edges
+                .entry(line_key(item.baseline_pt))
+                .or_insert(f64::NEG_INFINITY);
+            *entry = entry.max(item.x_pt + item.width_pt.unwrap_or_default());
+        }
+        let edges: Vec<f64> = edges.into_values().collect();
+        assert!(edges.len() >= 2, "the hanging paragraph wraps: {edges:?}");
+        let right_edge = column_right(page);
+        assert!(
+            (edges[0] - (right_edge - 18.0)).abs() < 0.5,
+            "the hanging first line starts 18 points in from the right: {} against {}",
+            edges[0],
+            right_edge - 18.0
+        );
+        assert!(
+            (edges[1] - (right_edge - 36.0)).abs() < 0.5,
+            "the next line starts at the 36-point indent: {} against {}",
+            edges[1],
+            right_edge - 36.0
+        );
+    }
+
+    #[test]
+    fn a_numbering_level_stating_bidi_makes_its_paragraph_run_right_to_left() {
+        let numbering = concat!(
+            r#"<w:numbering><w:abstractNum w:abstractNumId="0">"#,
+            r#"<w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="bullet"/><w:lvlText w:val="•"/>"#,
+            r#"<w:pPr><w:bidi/><w:ind w:left="720" w:hanging="360"/></w:pPr></w:lvl></w:abstractNum>"#,
+            r#"<w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>"#,
+        );
+        let blocks = r#"<w:p><w:pPr><w:jc w:val="right"/><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>abc</w:t></w:r></w:p>"#;
+        let laid = laid_out(&numbered(blocks, numbering), Faces::carried()).expect("it renders");
+        let items = text_items(&laid.pages[0]);
+        let min_x = items
+            .iter()
+            .map(|item| item.x_pt)
+            .fold(f64::INFINITY, f64::min);
+        assert!(
+            (min_x - 72.0).abs() < 0.5,
+            "a right-aligned level-stated right-to-left paragraph stands at the column's end: {min_x}"
+        );
+    }
+
+    #[test]
+    fn a_centred_paragraph_with_a_first_line_indent_centres_on_the_indented_extent() {
+        for bidi in ["", "<w:bidi/>"] {
+            let blocks = format!(
+                r#"<w:p><w:pPr>{bidi}<w:jc w:val="center"/><w:ind w:firstLine="720"/></w:pPr><w:r><w:t>abc</w:t></w:r></w:p>"#
+            );
+            let laid = laid_out(&alone(&blocks), Faces::carried()).expect("it renders");
+            let page = &laid.pages[0];
+            let items = text_items(page);
+            let min_x = items
+                .iter()
+                .map(|item| item.x_pt)
+                .fold(f64::INFINITY, f64::min);
+            let max_x = items
+                .iter()
+                .map(|item| item.x_pt + item.width_pt.unwrap_or_default())
+                .fold(f64::NEG_INFINITY, f64::max);
+            let right = column_right(page);
+            let expected = if bidi.is_empty() {
+                f64::midpoint(72.0 + 36.0, right)
+            } else {
+                f64::midpoint(72.0, right - 36.0)
+            };
+            assert!(
+                (f64::midpoint(min_x, max_x) - expected).abs() < 0.5,
+                "{bidi:?}: the line centres on its indented extent: {} against {expected}",
+                f64::midpoint(min_x, max_x)
+            );
+        }
+    }
+
+    #[test]
+    fn a_style_stating_bidi_makes_its_paragraph_run_right_to_left() {
+        let styles = concat!(
+            r#"<w:styles><w:style w:type="paragraph" w:styleId="Rtl">"#,
+            r#"<w:pPr><w:bidi/><w:jc w:val="right"/></w:pPr></w:style></w:styles>"#,
+        );
+        let parts = package(&[
+            (
+                "word/document.xml",
+                body(
+                    r#"<w:p><w:pPr><w:pStyle w:val="Rtl"/></w:pPr><w:r><w:t>abc</w:t></w:r></w:p>"#,
+                    SECTION,
+                )
+                .as_bytes(),
+            ),
+            ("word/styles.xml", styles.as_bytes()),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let items = text_items(&laid.pages[0]);
+        let min_x = items
+            .iter()
+            .map(|item| item.x_pt)
+            .fold(f64::INFINITY, f64::min);
+        assert!(
+            (min_x - 72.0).abs() < 0.5,
+            "a right-aligned right-to-left style places its line at the column's end: {min_x}"
+        );
+    }
+
+    #[test]
+    fn an_inline_picture_in_a_right_to_left_paragraph_is_mirrored() {
+        let picture = crate::test_support::build::png();
+        let blocks = format!(
+            r"<w:p><w:pPr><w:bidi/></w:pPr><w:r>{}</w:r></w:p>",
+            drawing("914400", "457200", "rIdMedia0")
+        );
+        let parts = package(&[
+            ("word/document.xml", body(&blocks, SECTION).as_bytes()),
+            (
+                "word/_rels/document.xml.rels",
+                relationships(&[("rIdMedia0", "media/picture.png")]).as_bytes(),
+            ),
+            ("word/media/picture.png", &picture),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let pictures = pictures_of(&laid.pages[0].items);
+        assert_eq!(pictures.len(), 1);
+        assert!(
+            pictures[0].x_pt > 300.0,
+            "the picture stands at the right-to-left line's start edge: {}",
+            pictures[0].x_pt
+        );
+    }
+
+    #[test]
+    fn an_inline_shape_in_a_right_to_left_paragraph_is_mirrored() {
+        let blocks = concat!(
+            r#"<w:p><w:pPr><w:bidi/></w:pPr><w:r><w:pict>"#,
+            r#"<v:shape style="width:120pt;height:40pt" path="m 0,0 l 120,0 l 120,40 x e"/>"#,
+            r"</w:pict></w:r></w:p>",
+        );
+        let laid = laid_out(&alone(blocks), Faces::carried()).expect("it renders");
+        let shapes = shapes_of(&laid.pages[0].items);
+        assert_eq!(shapes.len(), 1);
+        let (left, _) = shape_span(shapes[0]);
+        assert!(
+            left > 300.0,
+            "the shape stands at the right-to-left line's start edge: {left}"
+        );
+    }
+
+    #[test]
+    fn a_clipped_solid_underline_keeps_the_band_s_own_restatement_share() {
+        let band = Band {
+            start: 10.0,
+            end: 110.0,
+            baseline: 100.0,
+            size: 10.0,
+            colour: [0.0, 0.0, 0.0],
+            clip: Some((10.0, 60.0)),
+            seen_spaces: 3,
+            start_spaces: 1,
+            end_spaces: 4,
+            start_order: 2,
+            end_order: 5,
+            count: true,
+        };
+        let mut rule = page::Rule {
+            x_pt: 10.0,
+            y_pt: 101.0,
+            width_pt: 50.0,
+            height_pt: 0.5,
+            colour: [0.0, 0.0, 0.0],
+            transform: None,
+            restate: None,
+        };
+        let solid = rule_restate(&band, &rule, 7, false, None);
+        assert_eq!((solid.start_spaces, solid.end_spaces), (1, 4));
+        assert_eq!((solid.start_order, solid.end_order), (2, 5));
+        assert_eq!(solid.clip, Some((10.0, 60.0)));
+        assert!(solid.dash.is_none());
+
+        let dashed = rule_restate(&band, &rule, 7, false, Some((2.0, 2.0)));
+        assert_eq!((dashed.start_order, dashed.end_order), (0, 0));
+        assert_eq!(dashed.start_spaces, dashed.end_spaces);
+        assert!((1..4).contains(&dashed.start_spaces));
+        assert!(dashed.dash.is_none());
+
+        rule.width_pt = 0.0;
+        let zero = rule_restate(&band, &rule, 7, false, Some((2.0, 2.0)));
+        assert_eq!(zero.dash, Some((2.0, 2.0)));
+    }
+
+    #[test]
+    fn a_page_count_field_draws_its_own_decoration() {
+        for decoration in [
+            r#"<w:u w:val="single"/>"#,
+            r#"<w:highlight w:val="yellow"/>"#,
+            "<w:strike/>",
+        ] {
+            let blocks = format!(
+                concat!(
+                    r#"<w:p><w:r><w:t xml:space="preserve">Page </w:t></w:r>"#,
+                    r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
+                    r"<w:r><w:instrText>NUMPAGES</w:instrText></w:r>",
+                    r#"<w:r><w:rPr>{decoration}</w:rPr><w:fldChar w:fldCharType="separate"/></w:r>"#,
+                    r#"<w:r><w:fldChar w:fldCharType="end"/></w:r>"#,
+                    r#"<w:r><w:t xml:space="preserve"> of all</w:t></w:r></w:p>"#
+                ),
+                decoration = decoration
+            );
+            let laid = laid_out(&alone(&blocks), Faces::carried()).expect("it renders");
+            let page = &laid.pages[0];
+            let count = text_items(page)
+                .into_iter()
+                .find(|text| text.text == "1")
+                .expect("the count is drawn");
+            let width = count.width_pt.unwrap_or_default();
+            let rules = rule_items(page);
+            assert!(
+                rules.iter().any(|rule| {
+                    rule.x_pt <= count.x_pt + 0.5
+                        && rule.x_pt + rule.width_pt >= count.x_pt + width - 0.5
+                        && rule.width_pt > 1.0
+                }),
+                "{decoration}: the count's own decoration is drawn: {rules:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_dotted_underline_over_a_page_count_keeps_its_dashes() {
+        let blocks = concat!(
+            r#"<w:p><w:pPr><w:jc w:val="distribute"/></w:pPr>"#,
+            r#"<w:r><w:rPr><w:u w:val="dotted"/></w:rPr><w:t xml:space="preserve">Page </w:t></w:r>"#,
+            r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
+            r"<w:r><w:instrText>NUMPAGES</w:instrText></w:r>",
+            r#"<w:r><w:rPr><w:u w:val="dotted"/></w:rPr><w:fldChar w:fldCharType="separate"/></w:r>"#,
+            r#"<w:r><w:fldChar w:fldCharType="end"/></w:r>"#,
+            r#"<w:r><w:rPr><w:u w:val="dotted"/></w:rPr><w:t xml:space="preserve"> of all</w:t></w:r></w:p>"#,
+        );
+        let laid = laid_out(&alone(blocks), Faces::carried()).expect("it renders");
+        let rules = rule_items(&laid.pages[0]);
+        assert!(rules.len() > 4, "the dotted line is drawn: {rules:?}");
+        let widest = rules
+            .iter()
+            .map(|rule| rule.width_pt)
+            .fold(0.0_f64, f64::max);
+        assert!(
+            widest < 20.0,
+            "the dots stay dots instead of collapsing into a full line: {widest}"
+        );
+        let narrow = rules.iter().filter(|rule| rule.width_pt <= 1.0).count();
+        assert!(
+            narrow + 2 >= rules.len(),
+            "almost every dot keeps its own width: {narrow} of {}",
+            rules.len()
+        );
+    }
+
+    #[test]
+    fn a_page_count_field_keeps_its_decoration_when_its_band_merges_on_one_side() {
+        for decoration in [
+            r#"<w:u w:val="single"/>"#,
+            r#"<w:highlight w:val="yellow"/>"#,
+        ] {
+            for before in [true, false] {
+                let rpr = format!("<w:rPr>{decoration}</w:rPr>");
+                let (lead, trail) = if before {
+                    (rpr.as_str(), "")
+                } else {
+                    ("", rpr.as_str())
+                };
+                let blocks = format!(
+                    concat!(
+                        r#"<w:p><w:r>{lead}<w:t xml:space="preserve">Page </w:t></w:r>"#,
+                        r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
+                        r"<w:r><w:instrText>NUMPAGES</w:instrText></w:r>",
+                        r#"<w:r>{rpr}<w:fldChar w:fldCharType="separate"/></w:r>"#,
+                        r#"<w:r><w:fldChar w:fldCharType="end"/></w:r>"#,
+                        r#"<w:r>{trail}<w:t xml:space="preserve"> of all</w:t></w:r></w:p>"#,
+                    ),
+                    lead = lead,
+                    trail = trail,
+                    rpr = rpr
+                );
+                let laid = laid_out(&alone(&blocks), Faces::carried()).expect("it renders");
+                let page = &laid.pages[0];
+                let count = text_items(page)
+                    .into_iter()
+                    .find(|text| text.text == "1")
+                    .expect("the count is drawn");
+                let width = count.width_pt.unwrap_or_default();
+                assert!(
+                    rule_items(page).iter().any(|rule| {
+                        rule.x_pt <= count.x_pt + 0.5
+                            && rule.x_pt + rule.width_pt >= count.x_pt + width - 0.5
+                    }),
+                    "{decoration} (before={before}): the merged decoration widens over the \
+                     count: {:?}",
+                    rule_items(page)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_shared_decoration_stays_continuous_across_a_page_count() {
+        let blocks = |rpr: &str| {
+            format!(
+                concat!(
+                    r#"<w:p><w:r>{rpr}<w:t xml:space="preserve">Page </w:t></w:r>"#,
+                    r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
+                    r"<w:r><w:instrText>NUMPAGES</w:instrText></w:r>",
+                    r#"<w:r>{rpr}<w:fldChar w:fldCharType="separate"/></w:r>"#,
+                    r#"<w:r><w:fldChar w:fldCharType="end"/></w:r>"#,
+                    r#"<w:r>{rpr}<w:t xml:space="preserve"> of all</w:t></w:r></w:p>"#,
+                ),
+                rpr = rpr
+            )
+        };
+        for (decoration, underline) in [
+            (r#"<w:u w:val="single"/>"#, page::UnderlineStyle::Single),
+            (
+                r#"<w:highlight w:val="yellow"/>"#,
+                page::UnderlineStyle::None,
+            ),
+            (r#"<w:u w:val="dotted"/>"#, page::UnderlineStyle::Dotted),
+        ] {
+            let rpr = format!("<w:rPr>{decoration}</w:rPr>");
+            let laid = laid_out(&alone(&blocks(&rpr)), Faces::carried()).expect("it renders");
+            let page = &laid.pages[0];
+            let items = text_items(page);
+            let left = items
+                .iter()
+                .map(|text| text.x_pt)
+                .fold(f64::INFINITY, f64::min);
+            let right = items
+                .iter()
+                .map(|text| text.x_pt + text.width_pt.unwrap_or_default())
+                .fold(f64::NEG_INFINITY, f64::max);
+            let gap =
+                page::dash_pattern(underline, items[0].size_pt).map_or(0.5, |(_, gap)| gap + 0.5);
+            assert_covers(&rule_spans(page), left, right, gap, decoration);
+        }
+    }
+
+    #[test]
+    fn a_dotted_underline_merged_with_a_same_style_run_covers_the_count() {
+        // A dotted or dashed underline merged with a same-style run before the count, after it,
+        // or on both sides tiles its dashes across the count's grown width: no dash widens over
+        // the placeholder, no two dashes paint over one another, and the dashes cover the run.
+        for (style, kind) in [
+            ("dotted", page::UnderlineStyle::Dotted),
+            ("dashed", page::UnderlineStyle::Dashed),
+        ] {
+            for sides in ["lead", "trail", "both"] {
+                let rpr = format!(r#"<w:rPr><w:u w:val="{style}"/></w:rPr>"#);
+                let (lead, trail) = match sides {
+                    "lead" => (rpr.as_str(), ""),
+                    "trail" => ("", rpr.as_str()),
+                    _ => (rpr.as_str(), rpr.as_str()),
+                };
+                let blocks = format!(
+                    concat!(
+                        r#"<w:p><w:r>{lead}<w:t xml:space="preserve">Page </w:t></w:r>"#,
+                        r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
+                        r"<w:r><w:instrText>NUMPAGES</w:instrText></w:r>",
+                        r#"<w:r>{rpr}<w:fldChar w:fldCharType="separate"/></w:r>"#,
+                        r#"<w:r><w:fldChar w:fldCharType="end"/></w:r>"#,
+                        r#"<w:r>{trail}<w:t xml:space="preserve"> of all</w:t></w:r></w:p>"#,
+                    ),
+                    lead = lead,
+                    trail = trail,
+                    rpr = rpr
+                );
+                let laid = laid_out(&alone(&blocks), Faces::carried()).expect("it renders");
+                let page = &laid.pages[0];
+                let items = text_items(page);
+                let count = items
+                    .iter()
+                    .find(|text| text.text == "1")
+                    .expect("the count is drawn");
+                let width = count.width_pt.unwrap_or_default();
+                let (dash, gap) = page::dash_pattern(kind, count.size_pt).expect("a dash pattern");
+                let rules = rule_items(page);
+                assert!(
+                    rules.iter().any(|rule| {
+                        let middle = rule.x_pt + rule.width_pt / 2.0;
+                        middle >= count.x_pt - 0.5 && middle <= count.x_pt + width + 0.5
+                    }),
+                    "{style} ({sides}): a dash stands over the count: {rules:?}"
+                );
+                assert!(
+                    rules.iter().all(|rule| rule.width_pt <= dash + 0.5),
+                    "{style} ({sides}): no dash widens over the count: {rules:?}"
+                );
+                let spans = rule_spans(page);
+                assert_disjoint(&spans, &format!("{style} ({sides})"));
+                let left = if sides == "trail" {
+                    count.x_pt
+                } else {
+                    items
+                        .iter()
+                        .map(|text| text.x_pt)
+                        .fold(f64::INFINITY, f64::min)
+                };
+                let right = if sides == "lead" {
+                    count.x_pt + width
+                } else {
+                    items
+                        .iter()
+                        .map(|text| text.x_pt + text.width_pt.unwrap_or_default())
+                        .fold(f64::NEG_INFINITY, f64::max)
+                };
+                assert_covers(
+                    &spans,
+                    left,
+                    right,
+                    gap + 0.5,
+                    &format!("{style} ({sides})"),
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_dotted_underline_spanning_a_plain_count_breaks_at_it() {
+        // A dotted underline on the runs either side of a count that is not itself underlined
+        // merges into one band across it: the band is cut at the count, so the dash that would
+        // straddle the field does not widen over it and the count stays bare.
+        let blocks = concat!(
+            r#"<w:p><w:r><w:rPr><w:u w:val="dotted"/></w:rPr><w:t>Page</w:t></w:r>"#,
+            r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
+            r"<w:r><w:instrText>NUMPAGES</w:instrText></w:r>",
+            r#"<w:r><w:fldChar w:fldCharType="separate"/></w:r>"#,
+            r#"<w:r><w:fldChar w:fldCharType="end"/></w:r>"#,
+            r#"<w:r><w:rPr><w:u w:val="dotted"/></w:rPr><w:t xml:space="preserve"> of all</w:t></w:r></w:p>"#,
+        );
+        let laid = laid_out(&alone(blocks), Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        let items = text_items(page);
+        let count = items
+            .iter()
+            .find(|text| text.text == "1")
+            .expect("the count is drawn");
+        let width = count.width_pt.unwrap_or_default();
+        let (dash, gap) = page::dash_pattern(page::UnderlineStyle::Dotted, count.size_pt)
+            .expect("a dash pattern");
+        let rules = rule_items(page);
+        assert!(
+            rules.iter().all(|rule| rule.width_pt <= dash + 0.5),
+            "no dash widens over the count: {rules:?}"
+        );
+        assert!(
+            rules.iter().all(|rule| {
+                let middle = rule.x_pt + rule.width_pt / 2.0;
+                middle <= count.x_pt + 0.5 || middle >= count.x_pt + width - 0.5
+            }),
+            "the count is not underlined: {rules:?}"
+        );
+        let spans = rule_spans(page);
+        assert_disjoint(&spans, "the dotted underline");
+        let left = items
+            .iter()
+            .map(|text| text.x_pt)
+            .fold(f64::INFINITY, f64::min);
+        let right = items
+            .iter()
+            .map(|text| text.x_pt + text.width_pt.unwrap_or_default())
+            .fold(f64::NEG_INFINITY, f64::max);
+        let lead: Vec<(f64, f64)> = spans
+            .iter()
+            .copied()
+            .filter(|&(start, _)| start < count.x_pt)
+            .collect();
+        assert_covers(&lead, left, count.x_pt, gap + 0.5, "the lead dashes");
+        let trail: Vec<(f64, f64)> = spans
+            .iter()
+            .copied()
+            .filter(|&(start, _)| start > count.x_pt)
+            .collect();
+        assert_covers(
+            &trail,
+            count.x_pt + width,
+            right,
+            gap + 0.5,
+            "the trail dashes",
+        );
+    }
+
+    #[test]
+    fn a_narrow_trail_dash_beside_a_count_does_not_widen_over_it() {
+        // A dotted underline whose trail is narrower than one dash, with the count at the band's
+        // start: the single dash stays with the trail and moves past the grown count instead of
+        // widening over the count's placeholder.
+        let blocks = concat!(
+            r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
+            r"<w:r><w:instrText>NUMPAGES</w:instrText></w:r>",
+            r#"<w:r><w:rPr><w:sz w:val="2"/><w:u w:val="dotted"/></w:rPr><w:fldChar w:fldCharType="separate"/></w:r>"#,
+            r#"<w:r><w:fldChar w:fldCharType="end"/></w:r>"#,
+            r#"<w:r><w:rPr><w:sz w:val="2"/><w:u w:val="dotted"/></w:rPr><w:t>.</w:t></w:r></w:p>"#,
+        );
+        let laid = laid_out(&alone(blocks), Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        let items = text_items(page);
+        let count = items
+            .iter()
+            .find(|text| text.text == "1")
+            .expect("the count is drawn");
+        let width = count.width_pt.unwrap_or_default();
+        let (dash, _) = page::dash_pattern(page::UnderlineStyle::Dotted, count.size_pt)
+            .expect("a dash pattern");
+        let rules = rule_items(page);
+        assert!(
+            rules.iter().any(|rule| {
+                let middle = rule.x_pt + rule.width_pt / 2.0;
+                middle >= count.x_pt - 0.5 && middle <= count.x_pt + width + 0.5
+            }),
+            "the count's placeholder covers the count: {rules:?}"
+        );
+        assert!(
+            rules.iter().all(|rule| rule.width_pt <= dash + 0.5),
+            "no dash widens over the count: {rules:?}"
+        );
+        assert_disjoint(&rule_spans(page), "the dotted underline");
+    }
+
+    #[test]
+    fn a_second_page_count_after_a_dotted_one_is_still_filled_in() {
+        let blocks = concat!(
+            r#"<w:p><w:r><w:t xml:space="preserve">Page </w:t></w:r>"#,
+            r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
+            r"<w:r><w:instrText>NUMPAGES</w:instrText></w:r>",
+            r#"<w:r><w:rPr><w:u w:val="dotted"/></w:rPr><w:fldChar w:fldCharType="separate"/></w:r>"#,
+            r#"<w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>"#,
+            r#"<w:p><w:r><w:t xml:space="preserve">Sheet </w:t></w:r>"#,
+            r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
+            r"<w:r><w:instrText>SECTIONPAGES</w:instrText></w:r>",
+            r#"<w:r><w:fldChar w:fldCharType="separate"/></w:r>"#,
+            r#"<w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>"#,
+        );
+        let laid = laid_out(&alone(blocks), Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        let lines = lines_of(&page.items);
+        assert!(
+            lines.iter().any(|line| line.text == "Sheet 1"),
+            "the second count is filled in after the dotted one expands: {lines:?}"
+        );
+    }
+
+    #[test]
+    fn a_dotted_or_dashed_underline_on_a_page_count_alone_is_laid_out_as_dashes() {
+        for style in ["dotted", "dashed"] {
+            let blocks = format!(
+                concat!(
+                    r#"<w:p><w:r><w:t xml:space="preserve">Page </w:t></w:r>"#,
+                    r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
+                    r"<w:r><w:instrText>NUMPAGES</w:instrText></w:r>",
+                    r#"<w:r><w:rPr><w:u w:val="{style}"/></w:rPr><w:fldChar w:fldCharType="separate"/></w:r>"#,
+                    r#"<w:r><w:fldChar w:fldCharType="end"/></w:r>"#,
+                    r#"<w:r><w:t xml:space="preserve"> of all</w:t></w:r></w:p>"#,
+                ),
+                style = style
+            );
+            let laid = laid_out(&alone(&blocks), Faces::carried()).expect("it renders");
+            let page = &laid.pages[0];
+            let count = text_items(page)
+                .into_iter()
+                .find(|text| text.text == "1")
+                .expect("the count is drawn");
+            let width = count.width_pt.unwrap_or_default();
+            let rules = rule_items(page);
+            assert!(
+                rules.len() > 1,
+                "{style}: the field's underline is drawn as dashes: {rules:?}"
+            );
+            let left = rules
+                .iter()
+                .map(|rule| rule.x_pt)
+                .fold(f64::INFINITY, f64::min);
+            let right = rules
+                .iter()
+                .map(|rule| rule.x_pt + rule.width_pt)
+                .fold(f64::NEG_INFINITY, f64::max);
+            assert!(
+                left <= count.x_pt + 0.5 && right >= count.x_pt + width - 0.5,
+                "{style}: the dashes span the count: {left}..{right} against {}..{}",
+                count.x_pt,
+                count.x_pt + width
+            );
+            assert!(
+                rules.iter().all(|rule| rule.width_pt < width),
+                "{style}: no dash spans the whole count: {rules:?}"
+            );
+            let mut spans: Vec<(f64, f64)> = rules
+                .iter()
+                .map(|rule| (rule.x_pt, rule.x_pt + rule.width_pt))
+                .collect();
+            spans.sort_by(|one, other| one.0.total_cmp(&other.0));
+            for pair in spans.windows(2) {
+                assert!(
+                    pair[1].0 >= pair[0].1 - 0.5,
+                    "{style}: the dashes do not paint over one another: {:?} over {:?}",
+                    pair[0],
+                    pair[1]
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_justified_line_whose_count_grows_past_its_slack_stays_inside_the_column() {
+        // The line is filled to its last word, so the count's growth at twice the body's size
+        // outgrows the little slack the line has left: the line keeps its right edge rather than
+        // overflowing the column.
+        let words = "a ".repeat(400);
+        let blocks = format!(
+            concat!(
+                r#"<w:p><w:pPr><w:jc w:val="both"/></w:pPr>"#,
+                r#"<w:r><w:t xml:space="preserve">Page </w:t></w:r>"#,
+                r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
+                r"<w:r><w:instrText>NUMPAGES</w:instrText></w:r>",
+                r#"<w:r><w:rPr><w:sz w:val="40"/></w:rPr><w:fldChar w:fldCharType="separate"/></w:r>"#,
+                r#"<w:r><w:fldChar w:fldCharType="end"/></w:r>"#,
+                r#"<w:r><w:t xml:space="preserve"> {words}</w:t></w:r></w:p>"#,
+            ),
+            words = words
+        );
+        let faces = crate::test_support::font::uniform("Page 1a of");
+        let laid = laid_out(&alone(&blocks), &faces).expect("it renders");
+        let page = &laid.pages[0];
+        let right = column_right(page);
+        let items = text_items(page);
+        let max_x = items
+            .iter()
+            .map(|item| item.x_pt + item.width_pt.unwrap_or_default())
+            .fold(f64::NEG_INFINITY, f64::max);
+        assert!(
+            max_x <= right + 0.5,
+            "the justified line stays inside its column: {max_x} against {right}"
+        );
+        let count = items
+            .iter()
+            .find(|item| !item.text.is_empty() && item.text.chars().all(|c| c.is_ascii_digit()))
+            .expect("the count is drawn");
+        assert!(
+            count.x_pt + count.width_pt.unwrap_or_default() <= right + 0.5,
+            "the grown count stands inside the column"
+        );
+    }
+
+    #[test]
+    fn a_justified_line_s_spaces_close_no_further_than_their_own_width() {
+        // The line stands close to its column's edge, so the count's growth outgrows the slack the
+        // line has left and its spaces close: each shrinks by its share of the growth and none past
+        // its own width, the count's own gap included.
+        let word = "b".repeat(21);
+        let words = [word.as_str(); 4].join(" ");
+        let blocks = format!(
+            concat!(
+                r#"<w:p><w:pPr><w:jc w:val="both"/></w:pPr>"#,
+                r#"<w:r><w:t xml:space="preserve">Page </w:t></w:r>"#,
+                r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
+                r"<w:r><w:instrText>NUMPAGES</w:instrText></w:r>",
+                r#"<w:r><w:rPr><w:sz w:val="340"/></w:rPr><w:fldChar w:fldCharType="separate"/></w:r>"#,
+                r#"<w:r><w:fldChar w:fldCharType="end"/></w:r>"#,
+                r#"<w:r><w:t xml:space="preserve"> of all {words} tail</w:t></w:r></w:p>"#,
+            ),
+            words = words
+        );
+        let faces = crate::test_support::font::uniform(&format!("Page of all {word} tail1"));
+        let laid = laid_out(&alone(&blocks), &faces).expect("it renders");
+        let page = &laid.pages[0];
+        let right = column_right(page);
+        let items = text_items(page);
+        let count = *items
+            .iter()
+            .find(|item| !item.text.is_empty() && item.text.chars().all(|c| c.is_ascii_digit()))
+            .expect("the count is drawn");
+        let mut on_line: Vec<&Text> = items
+            .iter()
+            .copied()
+            .filter(|item| (item.baseline_pt - count.baseline_pt).abs() < 0.5)
+            .collect();
+        on_line.sort_by(|one, other| one.x_pt.total_cmp(&other.x_pt));
+        let mut closed = false;
+        for pair in on_line.windows(2) {
+            let (one, other) = (pair[0], pair[1]);
+            let gap = other.x_pt - (one.x_pt + one.width_pt.unwrap_or_default());
+            assert!(
+                gap >= -0.5,
+                "the line's spaces close no further than their own width: {:?} against {:?}",
+                one.text,
+                other.text
+            );
+            closed |= gap < 2.0;
+        }
+        assert!(closed, "the line's spaces close: {on_line:?}");
+        let end = on_line
+            .iter()
+            .map(|item| item.x_pt + item.width_pt.unwrap_or_default())
+            .fold(f64::NEG_INFINITY, f64::max);
+        assert!(
+            end <= right + 0.5,
+            "the justified line stays inside its column: {end} against {right}"
+        );
+    }
+
+    #[test]
+    fn a_justified_line_s_inline_picture_does_not_let_its_spaces_close_past_zero() {
+        // The one space the line's runs count lies after the picture: the room the spaces have to
+        // shrink into is the space's own width, not the picture's advance, so the word after the
+        // picture never closes onto it.
+        let picture = crate::test_support::build::png();
+        let word = format!("{} {}", "b".repeat(60), "c".repeat(60));
+        let blocks = format!(
+            concat!(
+                r#"<w:p><w:pPr><w:jc w:val="both"/></w:pPr>"#,
+                r#"<w:r><w:t>Page</w:t></w:r>"#,
+                r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
+                r"<w:r><w:instrText>NUMPAGES</w:instrText></w:r>",
+                r#"<w:r><w:rPr><w:sz w:val="308"/></w:rPr><w:fldChar w:fldCharType="separate"/></w:r>"#,
+                r#"<w:r><w:fldChar w:fldCharType="end"/></w:r>"#,
+                r#"<w:r><w:t xml:space="preserve"> </w:t></w:r>"#,
+                r"<w:r>{drawing}</w:r>",
+                r#"<w:r><w:t xml:space="preserve"> {word} tail</w:t></w:r></w:p>"#,
+            ),
+            drawing = drawing("914400", "457200", "rIdMedia0"),
+            word = word
+        );
+        let faces = crate::test_support::font::uniform("Page1 b c tail");
+        let parts = package(&[
+            ("word/document.xml", body(&blocks, SECTION).as_bytes()),
+            (
+                "word/_rels/document.xml.rels",
+                relationships(&[("rIdMedia0", "media/picture.png")]).as_bytes(),
+            ),
+            ("word/media/picture.png", &picture),
+        ]);
+        let laid = laid_out(&parts, &faces).expect("it renders");
+        let page = &laid.pages[0];
+        let picture = pictures_of(&page.items)
+            .into_iter()
+            .next()
+            .expect("the picture is drawn");
+        let word = text_items(page)
+            .into_iter()
+            .find(|text| text.text.starts_with('b'))
+            .expect("the word is drawn");
+        let gap = word.x_pt - (picture.x_pt + picture.width_pt);
+        assert!(
+            gap >= -0.5,
+            "the space after the picture does not close past zero: {gap}"
+        );
+    }
+
+    #[test]
+    fn an_inline_picture_on_a_justified_line_takes_its_share_of_the_slack() {
+        // The picture stands between two words of a justified line: the spaces before and after it
+        // stretch with the line's other spaces, the space the picture's own run carries included.
+        let picture = crate::test_support::build::png();
+        let blocks = concat!(
+            r#"<w:p><w:pPr><w:jc w:val="both"/></w:pPr>"#,
+            r#"<w:r><w:t xml:space="preserve">alpha beta </w:t></w:r>"#,
+            r"<w:r>{drawing}</w:r>",
+            r#"<w:r><w:t xml:space="preserve"> gamma</w:t></w:r>"#,
+            r#"<w:r><w:br/><w:t>delta</w:t></w:r></w:p>"#,
+        );
+        let blocks = blocks.replace("{drawing}", &drawing("914400", "457200", "rIdMedia0"));
+        let parts = package(&[
+            ("word/document.xml", body(&blocks, SECTION).as_bytes()),
+            (
+                "word/_rels/document.xml.rels",
+                relationships(&[("rIdMedia0", "media/picture.png")]).as_bytes(),
+            ),
+            ("word/media/picture.png", &picture),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        let picture = pictures_of(&page.items)
+            .into_iter()
+            .next()
+            .expect("the picture is drawn");
+        let beta = text_items(page)
+            .into_iter()
+            .find(|text| text.text == "beta")
+            .expect("the word before the picture is drawn");
+        let gamma = text_items(page)
+            .into_iter()
+            .find(|text| text.text == "gamma")
+            .expect("the word after the picture is drawn");
+        let before = picture.x_pt - (beta.x_pt + beta.width_pt.unwrap_or_default());
+        let after = gamma.x_pt - (picture.x_pt + picture.width_pt);
+        assert!(
+            (before - after).abs() < 0.5,
+            "the spaces either side of the picture stretch alike: {before} against {after}"
+        );
+        assert!(
+            before > 5.0,
+            "the space before the picture stretches with the line: {before}"
+        );
+    }
+
+    #[test]
+    fn an_inline_shape_on_a_justified_line_takes_its_share_of_the_slack() {
+        let blocks = concat!(
+            r#"<w:p><w:pPr><w:jc w:val="both"/></w:pPr>"#,
+            r#"<w:r><w:t xml:space="preserve">alpha beta </w:t></w:r>"#,
+            r"<w:r><w:pict>",
+            r#"<v:shape style="width:120pt;height:40pt" path="m 0,0 l 120,0 l 120,40 x e"/>"#,
+            r"</w:pict></w:r>",
+            r#"<w:r><w:t xml:space="preserve"> gamma</w:t></w:r>"#,
+            r#"<w:r><w:br/><w:t>delta</w:t></w:r></w:p>"#,
+        );
+        let laid = laid_out(&alone(blocks), Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        let shape = shapes_of(&page.items).into_iter().next().expect("drawn");
+        let (left, right) = shape_span(shape);
+        let beta = text_items(page)
+            .into_iter()
+            .find(|text| text.text == "beta")
+            .expect("the word before the shape is drawn");
+        let gamma = text_items(page)
+            .into_iter()
+            .find(|text| text.text == "gamma")
+            .expect("the word after the shape is drawn");
+        let before = left - (beta.x_pt + beta.width_pt.unwrap_or_default());
+        let after = gamma.x_pt - right;
+        assert!(
+            (before - after).abs() < 0.5,
+            "the spaces either side of the shape stretch alike: {before} against {after}"
+        );
+        assert!(
+            before > 5.0,
+            "the space before the shape stretches with the line: {before}"
+        );
+    }
+
+    #[test]
+    fn a_picture_and_a_shape_after_a_grown_page_count_move_with_it() {
+        let picture = crate::test_support::build::png();
+        let picture_blocks = concat!(
+            r#"<w:p><w:r><w:t xml:space="preserve">Page </w:t></w:r>"#,
+            r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
+            r"<w:r><w:instrText>NUMPAGES</w:instrText></w:r>",
+            r#"<w:r><w:fldChar w:fldCharType="separate"/></w:r>"#,
+            r#"<w:r><w:fldChar w:fldCharType="end"/></w:r>"#,
+            r#"<w:r><w:t xml:space="preserve"> </w:t></w:r>"#,
+            r"<w:r>{drawing}</w:r></w:p>",
+        )
+        .replace("{drawing}", &drawing("914400", "457200", "rIdMedia0"));
+        let parts = package(&[
+            (
+                "word/document.xml",
+                body(&picture_blocks, SECTION).as_bytes(),
+            ),
+            (
+                "word/_rels/document.xml.rels",
+                relationships(&[("rIdMedia0", "media/picture.png")]).as_bytes(),
+            ),
+            ("word/media/picture.png", &picture),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        let count = text_items(page)
+            .into_iter()
+            .find(|text| text.text == "1")
+            .expect("the count is drawn");
+        let picture = pictures_of(&page.items)
+            .into_iter()
+            .next()
+            .expect("the picture is drawn");
+        assert!(
+            picture.x_pt >= count.x_pt + count.width_pt.unwrap_or_default() - 0.5,
+            "the picture moves past the grown count: {} against {}",
+            picture.x_pt,
+            count.x_pt + count.width_pt.unwrap_or_default()
+        );
+        let shape_blocks = concat!(
+            r#"<w:p><w:r><w:t xml:space="preserve">Page </w:t></w:r>"#,
+            r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
+            r"<w:r><w:instrText>NUMPAGES</w:instrText></w:r>",
+            r#"<w:r><w:fldChar w:fldCharType="separate"/></w:r>"#,
+            r#"<w:r><w:fldChar w:fldCharType="end"/></w:r>"#,
+            r#"<w:r><w:t xml:space="preserve"> </w:t></w:r>"#,
+            r"<w:r><w:pict>",
+            r#"<v:shape style="width:120pt;height:40pt" path="m 0,0 l 120,0 l 120,40 x e"/>"#,
+            r"</w:pict></w:r></w:p>",
+        );
+        let laid = laid_out(&alone(shape_blocks), Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        let count = text_items(page)
+            .into_iter()
+            .find(|text| text.text == "1")
+            .expect("the count is drawn");
+        let shape = shapes_of(&page.items).into_iter().next().expect("drawn");
+        let (left, _) = shape_span(shape);
+        assert!(
+            left >= count.x_pt + count.width_pt.unwrap_or_default() - 0.5,
+            "the shape moves past the grown count: {left} against {}",
+            count.x_pt + count.width_pt.unwrap_or_default()
+        );
+    }
+
+    #[test]
+    fn a_justified_line_starting_with_its_count_keeps_the_count_inside_the_column() {
+        // The count stands first on the line and grows past what the line's spaces can absorb: the
+        // line cannot shrink further, so the count keeps its place at the column's left edge rather
+        // than moving past it, and the excess stands past the right edge.
+        let word = format!("{} {}", "c".repeat(60), "d".repeat(80));
+        let blocks = format!(
+            concat!(
+                r#"<w:p><w:pPr><w:jc w:val="both"/></w:pPr>"#,
+                r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
+                r"<w:r><w:instrText>NUMPAGES</w:instrText></w:r>",
+                r#"<w:r><w:rPr><w:sz w:val="800"/></w:rPr><w:fldChar w:fldCharType="separate"/></w:r>"#,
+                r#"<w:r><w:fldChar w:fldCharType="end"/></w:r>"#,
+                r#"<w:r><w:t xml:space="preserve"> {word} tail</w:t></w:r></w:p>"#,
+            ),
+            word = word
+        );
+        let faces = crate::test_support::font::uniform("1c d tail");
+        let laid = laid_out(&alone(&blocks), &faces).expect("it renders");
+        let page = &laid.pages[0];
+        let count = text_items(page)
+            .into_iter()
+            .find(|item| !item.text.is_empty() && item.text.chars().all(|c| c.is_ascii_digit()))
+            .expect("the count is drawn");
+        assert!(
+            count.x_pt >= 72.0 - 0.5,
+            "the count keeps the column's left edge: {}",
+            count.x_pt
+        );
+    }
+
+    #[test]
+    fn a_justified_line_s_equation_keeps_its_place_among_the_stretched_spaces() {
+        // The equation stands after the count on a justified line: the space before it stretches
+        // and compresses with the line's other spaces, down to nothing when the count's growth
+        // outgrows the slack, so the count's growth neither draws the equation over the word
+        // before it nor pushes it past the column's edge.
+        for (sz, closed) in [(80, false), (160, true)] {
+            let word = "b".repeat(70);
+            let blocks = format!(
+                concat!(
+                    r#"<w:p><w:pPr><w:jc w:val="both"/></w:pPr>"#,
+                    r#"<w:r><w:t xml:space="preserve">Page </w:t></w:r>"#,
+                    r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
+                    r"<w:r><w:instrText>NUMPAGES</w:instrText></w:r>",
+                    r#"<w:r><w:rPr><w:sz w:val="{sz}"/></w:rPr><w:fldChar w:fldCharType="separate"/></w:r>"#,
+                    r#"<w:r><w:fldChar w:fldCharType="end"/></w:r>"#,
+                    r#"<w:r><w:t xml:space="preserve"> of all {word} </w:t></w:r>"#,
+                    r"<m:oMath><m:r><m:t>x</m:t></m:r></m:oMath>",
+                    r#"<w:r><w:t xml:space="preserve"> tail</w:t></w:r>"#,
+                    r#"<w:r><w:t xml:space="preserve"> {tail}</w:t></w:r></w:p>"#,
+                ),
+                sz = sz,
+                word = word,
+                tail = "c".repeat(60)
+            );
+            let faces = crate::test_support::font::uniform("Page of all bx tailc1");
+            let laid = laid_out(&alone(&blocks), &faces).expect("it renders");
+            let page = &laid.pages[0];
+            let right = column_right(page);
+            let items = text_items(page);
+            let equation = items
+                .iter()
+                .find(|text| text.text == "x")
+                .expect("the equation is drawn");
+            let before = items
+                .iter()
+                .find(|text| text.text.starts_with('b'))
+                .expect("the word before the equation is drawn");
+            let gap = equation.x_pt - (before.x_pt + before.width_pt.unwrap_or_default());
+            assert!(
+                gap >= -0.5,
+                "the equation does not draw over the word before it: {gap}"
+            );
+            if closed {
+                assert!(
+                    gap <= 0.5,
+                    "the space before the equation closes to nothing: {gap}"
+                );
+            }
+            let end = equation.x_pt + equation.width_pt.unwrap_or_default();
+            assert!(
+                end <= right + 0.5,
+                "the equation stays inside the column: {end} against {right}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_justified_line_without_spaces_keeps_its_count_inside_the_column() {
+        // The line is one word that fills its column with no space to justify: the count's growth
+        // outgrows the little slack left and the line still keeps its right edge.
+        let word = "a".repeat(90);
+        let blocks = format!(
+            concat!(
+                r#"<w:p><w:pPr><w:jc w:val="both"/></w:pPr><w:r><w:t>{word}</w:t></w:r>"#,
+                r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
+                r"<w:r><w:instrText>NUMPAGES</w:instrText></w:r>",
+                r#"<w:r><w:rPr><w:sz w:val="40"/></w:rPr><w:fldChar w:fldCharType="separate"/></w:r>"#,
+                r#"<w:r><w:fldChar w:fldCharType="end"/></w:r>"#,
+                r#"<w:r><w:t xml:space="preserve"> zzz</w:t></w:r></w:p>"#,
+            ),
+            word = word
+        );
+        let faces = crate::test_support::font::uniform(&format!("{word}1z"));
+        let laid = laid_out(&alone(&blocks), &faces).expect("it renders");
+        let page = &laid.pages[0];
+        let right = column_right(page);
+        let items = text_items(page);
+        let max_x = items
+            .iter()
+            .map(|item| item.x_pt + item.width_pt.unwrap_or_default())
+            .fold(f64::NEG_INFINITY, f64::max);
+        assert!(
+            max_x <= right + 0.5,
+            "the justified line stays inside its column: {max_x} against {right}"
+        );
+        let count = items
+            .iter()
+            .find(|item| !item.text.is_empty() && item.text.chars().all(|c| c.is_ascii_digit()))
+            .expect("the count is drawn");
+        assert!(
+            count.x_pt + count.width_pt.unwrap_or_default() <= right + 0.5,
+            "the grown count stands inside the column"
+        );
+    }
+
+    #[test]
+    fn two_page_count_fields_on_a_distributed_line_keep_the_right_edge() {
+        let blocks = concat!(
+            r#"<w:p><w:pPr><w:jc w:val="distribute"/></w:pPr>"#,
+            r#"<w:r><w:t xml:space="preserve">Page </w:t></w:r>"#,
+            r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
+            r"<w:r><w:instrText>NUMPAGES</w:instrText></w:r>",
+            r#"<w:r><w:fldChar w:fldCharType="separate"/></w:r>"#,
+            r#"<w:r><w:fldChar w:fldCharType="end"/></w:r>"#,
+            r#"<w:r><w:t xml:space="preserve"> of </w:t></w:r>"#,
+            r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
+            r"<w:r><w:instrText>SECTIONPAGES</w:instrText></w:r>",
+            r#"<w:r><w:fldChar w:fldCharType="separate"/></w:r>"#,
+            r#"<w:r><w:fldChar w:fldCharType="end"/></w:r>"#,
+            r#"<w:r><w:t xml:space="preserve"> all</w:t></w:r></w:p>"#,
+        );
+        let laid = laid_out(&alone(blocks), Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        let items = text_items(page);
+        let min_x = items
+            .iter()
+            .map(|item| item.x_pt)
+            .fold(f64::INFINITY, f64::min);
+        let max_x = items
+            .iter()
+            .map(|item| item.x_pt + item.width_pt.unwrap_or_default())
+            .fold(f64::NEG_INFINITY, f64::max);
+        let right = column_right(page);
+        assert!(
+            (min_x - 72.0).abs() < 0.5,
+            "the distributed line starts at the left edge: {min_x}"
+        );
+        assert!(
+            (max_x - right).abs() < 0.5,
+            "the distributed line keeps its right edge after both fields grow: {max_x} against {right}"
+        );
+    }
+
+    #[test]
+    fn a_page_count_line_draws_the_decoration_of_its_runs_and_widens_it() {
+        let blocks = concat!(
+            r#"<w:p><w:pPr><w:jc w:val="both"/></w:pPr>"#,
+            r#"<w:r><w:rPr><w:u w:val="single"/></w:rPr><w:t xml:space="preserve">Page </w:t></w:r>"#,
+            r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
+            r"<w:r><w:instrText>NUMPAGES</w:instrText></w:r>",
+            r#"<w:r><w:rPr><w:u w:val="single"/></w:rPr><w:fldChar w:fldCharType="separate"/></w:r>"#,
+            r#"<w:r><w:fldChar w:fldCharType="end"/></w:r>"#,
+            r#"<w:r><w:rPr><w:u w:val="single"/></w:rPr><w:t xml:space="preserve"> of all</w:t></w:r></w:p>"#,
+        );
+        let laid = laid_out(&alone(blocks), Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        let rules = rule_items(page);
+        assert!(!rules.is_empty(), "the underline is drawn");
+        let items = text_items(page);
+        let min_x = items
+            .iter()
+            .map(|item| item.x_pt)
+            .fold(f64::INFINITY, f64::min);
+        let max_x = items
+            .iter()
+            .map(|item| item.x_pt + item.width_pt.unwrap_or_default())
+            .fold(f64::NEG_INFINITY, f64::max);
+        let left = rules
+            .iter()
+            .map(|rule| rule.x_pt)
+            .fold(f64::INFINITY, f64::min);
+        let right = rules
+            .iter()
+            .map(|rule| rule.x_pt + rule.width_pt)
+            .fold(f64::NEG_INFINITY, f64::max);
+        assert!(
+            left <= min_x + 0.5 && right >= max_x - 0.5,
+            "the underline spans the line and its count: {left}..{right} against {min_x}..{max_x}"
+        );
+    }
+
+    #[test]
     fn a_page_break_in_a_paragraph_starts_the_next_page() {
         let laid = laid_out(
             &alone(concat!(
@@ -6588,10 +10853,19 @@ mod tests {
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         let page = &laid.pages[0];
         let lines = lines_of(&page.items);
-        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert_eq!(lines.len(), 1, "the row's cells are one line: {lines:?}");
         assert_eq!(lines[0].text, "Left Right");
         // The cells start at the table's own left edge plus the default style's 108-twip margin.
         assert!((lines[0].x_pt - 77.4).abs() < 0.01, "{}", lines[0].x_pt);
+        let right = page
+            .items
+            .iter()
+            .find_map(|item| match item {
+                Item::Text(text) if text.text == "Right" => Some(text.x_pt),
+                _ => None,
+            })
+            .expect("the second cell's word is drawn");
+        assert!(right > lines[0].x_pt);
         let rules: Vec<&Rule> = page
             .items
             .iter()
@@ -6630,7 +10904,9 @@ mod tests {
         ]);
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         let page = &laid.pages[0];
-        assert_eq!(lines_of(&page.items).len(), 1);
+        let lines = lines_of(&page.items);
+        assert_eq!(lines.len(), 1, "the row's cells are one line: {lines:?}");
+        assert_eq!(lines[0].text, "Wide Third");
         let third = page
             .items
             .iter()
@@ -6892,49 +11168,536 @@ mod tests {
     }
 
     #[test]
-    fn a_section_stating_two_columns_is_drawn_as_one_and_reported() {
-        let section = SECTION.replace("</w:sectPr>", r#"<w:cols w:num="2"/></w:sectPr>"#);
-        let parts = package(&[(
-            "word/document.xml",
-            body(r"<w:p><w:r><w:t>Column text</w:t></w:r></w:p>", &section).as_bytes(),
-        )]);
-        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
-        assert_eq!(lines_of(&laid.pages[0].items)[0].text, "Column text");
-        assert!(
-            laid.notes.iter().any(|line| line.contains("2 columns")),
-            "{:?}",
-            laid.notes
+    fn a_multi_column_section_flows_text_across_columns_and_draws_the_separator() {
+        let section = SECTION.replace(
+            "</w:sectPr>",
+            r#"<w:cols w:num="2" w:space="720" w:sep="1"/></w:sectPr>"#,
         );
-        assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
+        let text = "word ".repeat(60);
+        let blocks = format!(r"<w:p><w:r><w:t>{text}</w:t></w:r></w:p>");
+        let parts = package(&[("word/document.xml", body(&blocks, &section).as_bytes())]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert_eq!(laid.pages.len(), 1, "the text fits one page of two columns");
+        let page = &laid.pages[0];
+        let column_two = 72.0 + (595.3 - 144.0 - 36.0) / 2.0 + 36.0;
+        let mut left_lines = std::collections::BTreeSet::new();
+        let mut right_lines = std::collections::BTreeSet::new();
+        for item in &page.items {
+            if let Item::Text(run) = item
+                && !run.text.trim().is_empty()
+            {
+                let key = line_key(run.baseline_pt);
+                if run.x_pt > column_two - 1.0 {
+                    right_lines.insert(key);
+                } else {
+                    left_lines.insert(key);
+                }
+            }
+        }
+        assert!(!left_lines.is_empty(), "the first column draws text");
+        assert!(!right_lines.is_empty(), "the second column draws text");
+        assert!(
+            left_lines.len().abs_diff(right_lines.len()) <= 1,
+            "the columns balance: {} against {} lines",
+            left_lines.len(),
+            right_lines.len()
+        );
+        let separator = 72.0 + (595.3 - 144.0 - 36.0) / 2.0 + 18.0;
+        let (top, bottom) = separator_span(page, separator).expect("the column separator is drawn");
+        let last = left_lines
+            .iter()
+            .chain(right_lines.iter())
+            .map(|&at| key_baseline(at))
+            .fold(f64::NEG_INFINITY, f64::max);
+        assert!(
+            (top - 72.0).abs() < 0.5,
+            "the separator starts at the body top: {top}"
+        );
+        assert!(
+            (bottom - last).abs() < 20.0,
+            "the separator ends at the balanced text height: {bottom} against {last}"
+        );
+        assert!(laid.notes.is_empty(), "{:?}", laid.notes);
     }
 
     #[test]
-    fn a_second_section_is_drawn_on_the_last_one_and_named() {
-        // The body ends with a landscape section of its own; the paragraph before it ends a
-        // section of its own. The pages are drawn on the last section, and the document says so
-        // rather than pretending it states one.
-        let landscape = SECTION.replace(r#"w:w="11906" w:h="16838""#, r#"w:w="16838" w:h="11906""#);
+    fn lines_in_two_columns_on_one_baseline_stay_separate() {
+        let section = SECTION.replace(
+            "</w:sectPr>",
+            r#"<w:cols w:num="2" w:space="720"/></w:sectPr>"#,
+        );
         let blocks = concat!(
-            r#"<w:p><w:pPr><w:sectPr><w:pgSz w:w="11906" w:h="16838"/></w:sectPr></w:pPr>"#,
-            r"<w:r><w:t>Portrait page</w:t></w:r></w:p>",
-            r"<w:p><w:r><w:t>Landscape page</w:t></w:r></w:p>"
+            r"<w:p><w:r><w:t>One</w:t></w:r></w:p>",
+            r"<w:p><w:r><w:t>Five</w:t></w:r></w:p>",
         );
-        let parts = package(&[("word/document.xml", body(blocks, &landscape).as_bytes())]);
+        let parts = package(&[("word/document.xml", body(blocks, &section).as_bytes())]);
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
-        assert_eq!(laid.pages.len(), 2, "the section break starts a page");
-        // Both pages are drawn on the last section's page: the document's own first section states
-        // a portrait page, and the report says the document states two rather than drawing it.
+        let lines = lines_of(&laid.pages[0].items);
+        let one = lines
+            .iter()
+            .find(|line| line.text == "One")
+            .expect("the first column's line");
+        let five = lines
+            .iter()
+            .find(|line| line.text == "Five")
+            .expect("the second column's line");
         assert!(
-            (laid.pages[0].width_pt - 841.9).abs() < 0.01,
-            "{}",
-            laid.pages[0].width_pt
+            five.x_pt > one.x_pt + 100.0,
+            "the second column keeps its x"
+        );
+        assert!((one.y_pt - five.y_pt).abs() <= page::FIT);
+    }
+
+    #[test]
+    fn a_column_break_starts_the_next_column() {
+        let section = SECTION.replace(
+            "</w:sectPr>",
+            r#"<w:cols w:num="2" w:space="720"/></w:sectPr>"#,
+        );
+        let blocks = concat!(
+            r"<w:p><w:r><w:t>Left</w:t></w:r>",
+            r#"<w:r><w:br w:type="column"/></w:r>"#,
+            r"<w:r><w:t>Right</w:t></w:r></w:p>",
+        );
+        let parts = package(&[("word/document.xml", body(blocks, &section).as_bytes())]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        let left = page
+            .items
+            .iter()
+            .find_map(|item| match item {
+                Item::Text(run) if run.text == "Left" => Some(run.x_pt),
+                _ => None,
+            })
+            .expect("the text before the break");
+        let right = page
+            .items
+            .iter()
+            .find_map(|item| match item {
+                Item::Text(run) if run.text == "Right" => Some(run.x_pt),
+                _ => None,
+            })
+            .expect("the text after the break");
+        assert!(
+            left < 100.0,
+            "the first text stands in the first column: {left}"
         );
         assert!(
-            laid.notes.iter().any(|line| line.contains("2 sections")),
-            "{:?}",
-            laid.notes
+            right > 300.0,
+            "the column break starts the second column: {right}"
         );
-        assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
+        assert_eq!(laid.pages.len(), 1);
+    }
+
+    #[test]
+    fn a_continuous_section_break_keeps_the_page_when_the_geometry_stays() {
+        let first = SECTION;
+        let second = SECTION.replace("<w:sectPr>", r#"<w:sectPr><w:type w:val="continuous"/>"#);
+        let blocks = format!(
+            r"<w:p><w:pPr>{first}</w:pPr><w:r><w:t>First</w:t></w:r></w:p><w:p><w:r><w:t>Second</w:t></w:r></w:p>"
+        );
+        let parts = package(&[("word/document.xml", body(&blocks, &second).as_bytes())]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert_eq!(
+            laid.pages.len(),
+            1,
+            "the continuous break stays on the page"
+        );
+        let page = &laid.pages[0];
+        let first_y = page
+            .items
+            .iter()
+            .find_map(|item| match item {
+                Item::Text(run) if run.text == "First" => Some(run.baseline_pt),
+                _ => None,
+            })
+            .expect("the first paragraph");
+        let second_y = page
+            .items
+            .iter()
+            .find_map(|item| match item {
+                Item::Text(run) if run.text == "Second" => Some(run.baseline_pt),
+                _ => None,
+            })
+            .expect("the second paragraph");
+        assert!(second_y > first_y, "the second section follows the first");
+
+        let next = SECTION.replace("<w:sectPr>", r#"<w:sectPr><w:type w:val="nextPage"/>"#);
+        let parts = package(&[("word/document.xml", body(&blocks, &next).as_bytes())]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert_eq!(laid.pages.len(), 2, "a next-page break starts a page");
+    }
+
+    #[test]
+    fn a_continuous_section_break_with_another_page_size_starts_a_page() {
+        let first = SECTION;
+        let landscape = SECTION
+            .replace(r#"w:w="11906" w:h="16838""#, r#"w:w="16838" w:h="11906""#)
+            .replace("<w:sectPr>", r#"<w:sectPr><w:type w:val="continuous"/>"#);
+        let blocks = format!(
+            r"<w:p><w:pPr>{first}</w:pPr><w:r><w:t>Portrait</w:t></w:r></w:p><w:p><w:r><w:t>Landscape</w:t></w:r></w:p>"
+        );
+        let parts = package(&[("word/document.xml", body(&blocks, &landscape).as_bytes())]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert_eq!(laid.pages.len(), 2);
+        assert!((laid.pages[0].width_pt - 595.3).abs() < 0.1);
+        assert!((laid.pages[1].width_pt - 841.9).abs() < 0.1);
+    }
+
+    #[test]
+    fn sections_print_their_own_number_and_inherit_a_linked_header() {
+        let header = r"<w:hdr><w:p><w:r><w:t>Head</w:t></w:r></w:p></w:hdr>";
+        let footer1 = r"<w:ftr><w:p><w:r><w:t>F1</w:t></w:r></w:p></w:ftr>";
+        let footer2 = concat!(
+            r"<w:ftr><w:p><w:r><w:t>Page </w:t></w:r>",
+            r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
+            r"<w:r><w:instrText>PAGE</w:instrText></w:r>",
+            r#"<w:r><w:fldChar w:fldCharType="separate"/></w:r>"#,
+            r#"<w:r><w:fldChar w:fldCharType="end"/></w:r>"#,
+            r#"<w:r><w:t xml:space="preserve"> of </w:t></w:r>"#,
+            r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
+            r"<w:r><w:instrText>NUMPAGES</w:instrText></w:r>",
+            r#"<w:r><w:fldChar w:fldCharType="separate"/></w:r>"#,
+            r#"<w:r><w:fldChar w:fldCharType="end"/></w:r>"#,
+            r#"<w:r><w:t xml:space="preserve"> (</w:t></w:r>"#,
+            r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
+            r"<w:r><w:instrText>SECTIONPAGES</w:instrText></w:r>",
+            r#"<w:r><w:fldChar w:fldCharType="separate"/></w:r>"#,
+            r#"<w:r><w:fldChar w:fldCharType="end"/></w:r>"#,
+            r"<w:r><w:t>)</w:t></w:r></w:p></w:ftr>",
+        );
+        let first = SECTION.replace(
+            "<w:sectPr>",
+            concat!(
+                r#"<w:sectPr><w:headerReference w:type="default" r:id="rIdHeader"/>"#,
+                r#"<w:footerReference w:type="default" r:id="rIdFooter1"/>"#,
+            ),
+        );
+        let second = SECTION.replace(
+            "<w:sectPr>",
+            concat!(
+                r#"<w:sectPr><w:pgNumType w:start="3" w:fmt="upperRoman"/>"#,
+                r#"<w:footerReference w:type="default" r:id="rIdFooter2"/>"#,
+            ),
+        );
+        let blocks = format!(
+            concat!(
+                r"<w:p><w:r><w:t>One</w:t></w:r></w:p>",
+                r#"<w:p><w:r><w:br w:type="page"/></w:r><w:r><w:t>Two</w:t></w:r></w:p>"#,
+                r#"<w:p><w:pPr>{first}</w:pPr><w:r><w:t>Three</w:t></w:r></w:p>"#,
+                r"<w:p><w:r><w:t>Four</w:t></w:r></w:p>",
+            ),
+            first = first,
+        );
+        let parts = package(&[
+            ("word/document.xml", body(&blocks, &second).as_bytes()),
+            (
+                "word/_rels/document.xml.rels",
+                relationships(&[
+                    ("rIdHeader", "header1.xml"),
+                    ("rIdFooter1", "footer1.xml"),
+                    ("rIdFooter2", "footer2.xml"),
+                ])
+                .as_bytes(),
+            ),
+            ("word/header1.xml", header.as_bytes()),
+            ("word/footer1.xml", footer1.as_bytes()),
+            ("word/footer2.xml", footer2.as_bytes()),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert_eq!(
+            laid.pages.len(),
+            3,
+            "section one has two pages and section two one"
+        );
+        for page in &laid.pages {
+            let lines = lines_of(&page.items);
+            assert!(
+                lines.iter().any(|line| line.text.contains("Head")),
+                "the linked header stands on every page: {lines:?}"
+            );
+        }
+        assert!(
+            lines_of(&laid.pages[0].items)
+                .iter()
+                .any(|line| line.text.contains("F1"))
+        );
+        let last = lines_of(&laid.pages[2].items);
+        assert!(
+            last.iter()
+                .any(|line| line.text.contains("Page III of 3 (1)")),
+            "the section's printed label, the document's count and its own count: {last:?}"
+        );
+    }
+
+    #[test]
+    fn a_continuous_section_break_balances_the_columns_it_ends() {
+        let two_columns = SECTION.replace(
+            "<w:sectPr>",
+            r#"<w:sectPr><w:cols w:num="2" w:space="720"/>"#,
+        );
+        let after = SECTION.replace("<w:sectPr>", r#"<w:sectPr><w:type w:val="continuous"/>"#);
+        let text = "word ".repeat(40);
+        let blocks = format!(
+            r"<w:p><w:pPr>{two_columns}</w:pPr><w:r><w:t>{text}</w:t></w:r></w:p><w:p><w:r><w:t>After</w:t></w:r></w:p>"
+        );
+        let parts = package(&[("word/document.xml", body(&blocks, &after).as_bytes())]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert_eq!(
+            laid.pages.len(),
+            1,
+            "the continuous break stays on the page"
+        );
+        let page = &laid.pages[0];
+        let column_two = 72.0 + (595.3 - 144.0 - 36.0) / 2.0 + 36.0;
+        let mut left_lines = std::collections::BTreeSet::new();
+        let mut right_lines = std::collections::BTreeSet::new();
+        for item in &page.items {
+            if let Item::Text(run) = item
+                && !run.text.trim().is_empty()
+                && run.text != "After"
+            {
+                let key = line_key(run.baseline_pt);
+                if run.x_pt > column_two - 1.0 {
+                    right_lines.insert(key);
+                } else {
+                    left_lines.insert(key);
+                }
+            }
+        }
+        assert!(!left_lines.is_empty() && !right_lines.is_empty());
+        assert!(left_lines.len().abs_diff(right_lines.len()) <= 1);
+        let after = page
+            .items
+            .iter()
+            .find_map(|item| match item {
+                Item::Text(run) if run.text == "After" => Some(run),
+                _ => None,
+            })
+            .expect("the section after the break is drawn");
+        let columns_bottom = left_lines
+            .iter()
+            .chain(right_lines.iter())
+            .max()
+            .copied()
+            .expect("column lines");
+        assert!(
+            after.baseline_pt * 2.0 > key_baseline(columns_bottom) - 1.0,
+            "the next section starts below the balanced columns"
+        );
+    }
+
+    #[test]
+    fn a_table_fitting_one_column_is_not_split_by_balancing() {
+        let section = section_of_lines(6).replace(
+            "<w:sectPr>",
+            r#"<w:sectPr><w:cols w:num="2" w:space="720"/>"#,
+        );
+        let filler = line_paragraph("", &["first", "second"]);
+        let table = concat!(
+            r#"<w:tbl><w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid>"#,
+            r"<w:tr><w:tc><w:p><w:r><w:t>r1</w:t></w:r></w:p></w:tc></w:tr>",
+            r"<w:tr><w:tc><w:p><w:r><w:t>r2</w:t></w:r></w:p></w:tc></w:tr>",
+            r"<w:tr><w:tc><w:p><w:r><w:t>r3</w:t></w:r></w:p></w:tc></w:tr></w:tbl>",
+        );
+        let blocks = format!("{filler}{table}");
+        let parts = package(&[("word/document.xml", body(&blocks, &section).as_bytes())]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert_eq!(laid.pages.len(), 1, "the table stays on one page");
+        let page = &laid.pages[0];
+        let column_two = 72.0 + (595.3 - 144.0 - 36.0) / 2.0 + 36.0;
+        let rows: Vec<f64> = ["r1", "r2", "r3"]
+            .iter()
+            .map(|label| {
+                text_items(page)
+                    .into_iter()
+                    .find(|text| text.text == *label)
+                    .unwrap_or_else(|| panic!("the row {label} is drawn"))
+                    .x_pt
+            })
+            .collect();
+        let left = rows.iter().all(|x| *x < column_two - 1.0);
+        let right = rows.iter().all(|x| *x > column_two - 1.0);
+        assert!(
+            left || right,
+            "the table's rows stay in one column: {rows:?} against {column_two}"
+        );
+    }
+
+    #[test]
+    fn a_table_moved_to_a_narrower_column_is_laid_out_at_that_column_s_width() {
+        let faces = crate::test_support::font::uniform("alpha beta gamma delta epsilon zeta eta b");
+        let section = unequal_two_column_section(&faces, 8);
+        let filler = line_paragraph("", &["a"; 6]);
+        let table = concat!(
+            r"<w:tbl>",
+            r"<w:tr><w:tc><w:p><w:r><w:t>alpha beta gamma delta epsilon zeta eta</w:t></w:r></w:p></w:tc></w:tr>",
+            r"<w:tr><w:tc><w:p><w:r><w:t>row two</w:t></w:r></w:p></w:tc></w:tr>",
+            r"<w:tr><w:tc><w:p><w:r><w:t>row three</w:t></w:r></w:p></w:tc></w:tr>",
+            r"</w:tbl>",
+        );
+        // A page follows, so the table stands on a page the section does not balance.
+        let trailing = line_paragraph("", &["b"; 12]);
+        let blocks = format!("{filler}{table}{trailing}");
+        let parts = package(&[("word/document.xml", body(&blocks, &section).as_bytes())]);
+        let laid = laid_out(&parts, &faces).expect("it renders");
+        assert_eq!(laid.pages.len(), 2, "the trailing text fills a second page");
+        let page = &laid.pages[0];
+        let second = 72.0 + 265.0 + 36.0;
+        let rows: Vec<&Text> = text_items(page)
+            .into_iter()
+            .filter(|text| text.text != "a")
+            .collect();
+        assert!(!rows.is_empty(), "the table's text is drawn");
+        assert!(
+            rows.iter().all(|text| text.x_pt >= second - 0.5),
+            "the table stands in the second column: {rows:?}"
+        );
+        assert!(
+            rows.iter().all(|text| {
+                text.x_pt + text.width_pt.unwrap_or_default() <= second + 150.0 + 0.5
+            }),
+            "the table's cells stay inside the narrower column"
+        );
+    }
+
+    #[test]
+    fn a_buffered_table_reaches_a_fresh_column_whole_in_a_continuous_section() {
+        // The continuous section starts mid-page, where the table no longer fits the room left on
+        // the page: it is kept whole and moved to a fresh column rather than cut between its rows.
+        let faces = crate::test_support::font::uniform(
+            "alpha beta gamma delta epsilon zeta eta theta a row-",
+        );
+        let section = unequal_two_column_section(&faces, 12);
+        let first = section.replace(
+            r#"<w:cols w:num="2" w:space="720" w:equalWidth="0"><w:col w:w="5300"/><w:col w:w="3000"/></w:cols>"#,
+            "",
+        );
+        let after = section.replace("<w:sectPr>", r#"<w:sectPr><w:type w:val="continuous"/>"#);
+        let filler = line_paragraph(&first, &["a"; 6]);
+        let mut rows = String::new();
+        for index in 0..8 {
+            write!(
+                rows,
+                r"<w:tr><w:tc><w:p><w:r><w:t>row-{index}</w:t></w:r></w:p></w:tc></w:tr>"
+            )
+            .expect("a string is always writable");
+        }
+        let table = format!(r"<w:tbl>{rows}</w:tbl>");
+        let blocks = format!("{filler}{table}");
+        let parts = package(&[("word/document.xml", body(&blocks, &after).as_bytes())]);
+        let laid = laid_out(&parts, &faces).expect("it renders");
+        let second = 72.0 + 265.0 + 36.0;
+        let mut placed: Vec<(usize, f64)> = Vec::new();
+        for (index, page) in laid.pages.iter().enumerate() {
+            for text in text_items(page) {
+                if text.text.starts_with("row-") {
+                    placed.push((index, text.x_pt));
+                }
+            }
+        }
+        assert_eq!(
+            placed.len(),
+            8,
+            "every row of the table is drawn: {placed:?}"
+        );
+        assert!(
+            placed.iter().all(|&(page, _)| page == placed[0].0),
+            "the table stays on one page: {placed:?}"
+        );
+        assert!(
+            placed
+                .iter()
+                .all(|&(_, x)| (x >= second - 0.5) == (placed[0].1 >= second - 0.5)),
+            "the table stays in one column: {placed:?}"
+        );
+    }
+
+    #[test]
+    fn a_table_row_moved_to_a_narrower_column_is_laid_out_at_that_column_s_width() {
+        let faces = crate::test_support::font::uniform(
+            "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda",
+        );
+        let section = unequal_two_column_section(&faces, 3);
+        let row = |text: &str| {
+            format!("<w:tr><w:tc><w:p><w:r><w:t>{text}</w:t></w:r></w:p></w:tc></w:tr>")
+        };
+        let table = format!(
+            r"<w:tbl>{}{}{}{}{}</w:tbl>",
+            row("a"),
+            row("a"),
+            row("a"),
+            row("alpha beta gamma delta epsilon zeta eta theta iota kappa lambda"),
+            row("b"),
+        );
+        let parts = package(&[("word/document.xml", body(&table, &section).as_bytes())]);
+        let laid = laid_out(&parts, &faces).expect("it renders");
+        let page = &laid.pages[0];
+        let second = 72.0 + 265.0 + 36.0;
+        let moved: Vec<&Text> = text_items(page)
+            .into_iter()
+            .filter(|text| text.text != "a" && text.text != "b")
+            .collect();
+        assert!(!moved.is_empty(), "the tall row is drawn");
+        assert!(
+            moved.iter().all(|text| text.x_pt >= second - 0.5),
+            "the row moved to the second column: {moved:?}"
+        );
+        assert!(
+            moved.iter().all(|text| {
+                text.x_pt + text.width_pt.unwrap_or_default() <= second + 150.0 + 0.5
+            }),
+            "the moved row is laid out at the narrower column's width: {moved:?}"
+        );
+    }
+
+    #[test]
+    fn a_section_page_number_format_without_a_language_rule_falls_back_and_is_named() {
+        let section = SECTION.replace(
+            "<w:sectPr>",
+            concat!(
+                r#"<w:sectPr><w:pgNumType w:start="7" w:fmt="chineseCounting"/>"#,
+                r#"<w:footerReference w:type="default" r:id="rIdFooter"/>"#,
+            ),
+        );
+        let footer = concat!(
+            r"<w:ftr><w:p><w:r><w:t>Page </w:t></w:r>",
+            r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
+            r"<w:r><w:instrText>PAGE</w:instrText></w:r>",
+            r#"<w:r><w:fldChar w:fldCharType="separate"/></w:r>"#,
+            r#"<w:r><w:fldChar w:fldCharType="end"/></w:r></w:p></w:ftr>"#,
+        );
+        let parts = package(&[
+            (
+                "word/document.xml",
+                body(r"<w:p><w:r><w:t>Body</w:t></w:r></w:p>", &section).as_bytes(),
+            ),
+            (
+                "word/_rels/document.xml.rels",
+                relationships(&[("rIdFooter", "footer1.xml")]).as_bytes(),
+            ),
+            ("word/footer1.xml", footer.as_bytes()),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert!(
+            page.notes.iter().any(|note| {
+                *note
+                    == vocabulary().marks.format(
+                        "render_page_number_fallback",
+                        &[("format", "chineseCounting")],
+                    )
+            }),
+            "the page names the format it could not write: {:?}",
+            page.notes
+        );
+        assert!(
+            lines_of(&page.items)
+                .iter()
+                .any(|line| line.text.contains("Page 7")),
+            "the page prints the number in decimal: {:?}",
+            lines_of(&page.items)
+        );
     }
 
     #[test]
@@ -7063,6 +11826,38 @@ mod tests {
             transform.rotation_deg
         );
         assert!(transform.flip_h && !transform.flip_v);
+    }
+
+    #[test]
+    fn a_rotated_shape_turns_its_text_s_picture_with_it() {
+        let picture = crate::test_support::build::png();
+        let shape = format!(
+            concat!(
+                r#"<wps:wsp><wps:spPr><a:xfrm rot="5400000"/>"#,
+                r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></wps:spPr>"#,
+                r"<wps:txbx><w:txbxContent><w:p><w:r>{}</w:r></w:p></w:txbxContent></wps:txbx>",
+                r"</wps:wsp>",
+            ),
+            drawing("914400", "457200", "rIdMedia0")
+        );
+        let drawing = anchored_wps("", "914400", "457200", "914400", "914400", &shape);
+        let blocks = format!(r"<w:p><w:r>{drawing}</w:r></w:p>");
+        let parts = package(&[
+            ("word/document.xml", body(&blocks, SECTION).as_bytes()),
+            (
+                "word/_rels/document.xml.rels",
+                relationships(&[("rIdMedia0", "media/picture.png")]).as_bytes(),
+            ),
+            ("word/media/picture.png", &picture),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let pictures = pictures_of(&laid.pages[0].items);
+        assert_eq!(pictures.len(), 1, "the shape's text draws its picture");
+        assert!(
+            (pictures[0].rotation_deg - 90.0).abs() < 0.01,
+            "the picture turns with the shape's text: {}",
+            pictures[0].rotation_deg
+        );
     }
 
     #[test]
@@ -8961,5 +13756,2122 @@ mod tests {
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         assert_eq!(laid.pages[0].unshown.count(UnshownKind::Link), 1);
         assert_eq!(pictures_of(&laid.pages[0].items).len(), 1);
+    }
+
+    /// Every text run the page holds, in paint order.
+    fn text_items(page: &Page) -> Vec<&Text> {
+        page.items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Text(text) => Some(text),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Every rule the page holds, in paint order.
+    fn rule_items(page: &Page) -> Vec<&Rule> {
+        page.items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Rule(rule) => Some(rule),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The horizontal spans the page's rules cover, left to right.
+    fn rule_spans(page: &Page) -> Vec<(f64, f64)> {
+        let mut spans: Vec<(f64, f64)> = rule_items(page)
+            .iter()
+            .map(|rule| (rule.x_pt, rule.x_pt + rule.width_pt))
+            .collect();
+        spans.sort_by(|one, other| one.0.total_cmp(&other.0));
+        spans
+    }
+
+    /// Assert no two of `spans` paint over one another.
+    fn assert_disjoint(spans: &[(f64, f64)], what: &str) {
+        for pair in spans.windows(2) {
+            assert!(
+                pair[1].0 >= pair[0].1 - 0.01,
+                "{what}: the dashes do not paint over one another: {:?} over {:?}",
+                pair[0],
+                pair[1]
+            );
+        }
+    }
+
+    /// Assert that `spans` cover `[left, right]` with no gap wider than `gap`.
+    fn assert_covers(spans: &[(f64, f64)], left: f64, right: f64, gap: f64, what: &str) {
+        let mut reach = left;
+        for &(start, end) in spans {
+            assert!(
+                start <= reach + gap,
+                "{what}: the decoration leaves no gap: {start} after {reach}"
+            );
+            reach = reach.max(end);
+        }
+        assert!(
+            reach >= right - 0.5,
+            "{what}: the decoration reaches the end: {reach} against {right}"
+        );
+    }
+
+    /// The vertical span of the column separator drawn at `x`, when the page draws one.
+    fn separator_span(page: &Page, x: f64) -> Option<(f64, f64)> {
+        page.items.iter().find_map(|item| match item {
+            Item::Shape(shape) => shape.paths.iter().find_map(|path| {
+                let mut left = f64::INFINITY;
+                let mut right = f64::NEG_INFINITY;
+                let mut top = f64::INFINITY;
+                let mut bottom = f64::NEG_INFINITY;
+                for segment in &path.segments {
+                    let (px, py) = match *segment {
+                        page::PathSegment::Move(px, py)
+                        | page::PathSegment::Line(px, py)
+                        | page::PathSegment::Curve(_, _, _, _, px, py) => (px, py),
+                    };
+                    left = left.min(px);
+                    right = right.max(px);
+                    top = top.min(py);
+                    bottom = bottom.max(py);
+                }
+                ((f64::midpoint(left, right) - x).abs() < 0.5).then_some((top, bottom))
+            }),
+            _ => None,
+        })
+    }
+
+    /// One single-line paragraph holding `text`.
+    fn one_line(text: &str) -> String {
+        format!("<w:p><w:r><w:t>{text}</w:t></w:r></w:p>")
+    }
+
+    /// One paragraph with `properties` in its `w:pPr` and text split by line breaks.
+    fn line_paragraph(properties: &str, lines: &[&str]) -> String {
+        let mut out = format!("<w:p><w:pPr>{properties}</w:pPr><w:r>");
+        for (at, text) in lines.iter().enumerate() {
+            if at > 0 {
+                out.push_str("<w:br/>");
+            }
+            write!(out, "<w:t>{text}</w:t>").expect("a string is always writable");
+        }
+        out.push_str("</w:r></w:p>");
+        out
+    }
+
+    /// The height of one default Word line, in points.
+    fn default_line_height() -> f64 {
+        let metrics = Faces::carried().metrics(&Named::default(), "Alpha", false, false, 10.0);
+        word_line_height(metrics)
+    }
+
+    /// A section whose body holds `lines` default lines and a little to spare.
+    fn section_of_lines(lines: usize) -> String {
+        let body = f64::from(u32::try_from(lines).expect("a page holds a handful of lines"))
+            * default_line_height()
+            + 0.5;
+        let height = format!("{:.0}", (body + 144.0) * 20.0);
+        format!(
+            r#"<w:sectPr><w:pgSz w:w="11906" w:h="{height}"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="708" w:footer="708"/></w:sectPr>"#
+        )
+    }
+
+    /// A two-column section with unequal columns whose body holds `lines` lines of `faces` and a
+    /// little to spare.
+    fn unequal_two_column_section(faces: &Faces, lines: usize) -> String {
+        let metrics = faces.metrics(&Named::default(), "a", false, false, 10.0);
+        let body = f64::from(u32::try_from(lines).expect("a page holds a handful of lines"))
+            * word_line_height(metrics)
+            + 0.5;
+        let height = format!("{:.0}", (body + 144.0) * 20.0);
+        format!(
+            r#"<w:sectPr><w:pgSz w:w="11906" w:h="{height}"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="708" w:footer="708"/><w:cols w:num="2" w:space="720" w:equalWidth="0"><w:col w:w="5300"/><w:col w:w="3000"/></w:cols></w:sectPr>"#
+        )
+    }
+
+    /// The right edge of the text column on the standard section.
+    fn column_right(page: &Page) -> f64 {
+        page.width_pt - 72.0
+    }
+
+    #[test]
+    fn justified_lines_stretch_to_the_column_except_the_last_while_distributed_stretches_it() {
+        let text = "aa bb cc";
+        let faces = crate::test_support::font::uniform(text);
+        let justified = laid_out(
+            &alone(&format!(
+                r#"<w:p><w:pPr><w:jc w:val="both"/></w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>"#
+            )),
+            &faces,
+        )
+        .expect("it renders");
+        let lines = lines_of(&justified.pages[0].items);
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert_eq!(lines[0].text, text);
+        let runs = text_items(&justified.pages[0]);
+        let last = runs.last().expect("the line holds its last word");
+        assert!(
+            last.x_pt + last.width_pt.unwrap() < column_right(&justified.pages[0]) - 10.0,
+            "the last line of a justified paragraph stays at its natural width"
+        );
+        assert!(
+            !justified
+                .notes
+                .iter()
+                .any(|note| note.contains("justifies")),
+            "justified text is drawn justified, not noted as left-aligned: {:?}",
+            justified.notes
+        );
+
+        let distributed = laid_out(
+            &alone(&format!(
+                r#"<w:p><w:pPr><w:jc w:val="distribute"/></w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>"#
+            )),
+            &faces,
+        )
+        .expect("it renders");
+        let runs = text_items(&distributed.pages[0]);
+        let last = runs.last().expect("the line holds its last word");
+        assert!(
+            (last.x_pt + last.width_pt.unwrap() - column_right(&distributed.pages[0])).abs() < 0.02,
+            "a distributed last line reaches the column's right edge: {}",
+            last.x_pt + last.width_pt.unwrap()
+        );
+    }
+
+    #[test]
+    fn a_justified_paragraph_stretches_every_line_but_the_last() {
+        let text = vec!["aaaaaaaaaa"; 40].join(" ");
+        let faces = crate::test_support::font::uniform(&text);
+        let laid = laid_out(
+            &alone(&format!(
+                r#"<w:p><w:pPr><w:jc w:val="both"/></w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>"#
+            )),
+            &faces,
+        )
+        .expect("it renders");
+        let page = &laid.pages[0];
+        let right = column_right(page);
+        let mut baselines: Vec<f64> = Vec::new();
+        for item in text_items(page) {
+            if !baselines
+                .iter()
+                .any(|b| (b - item.baseline_pt).abs() < 0.01)
+            {
+                baselines.push(item.baseline_pt);
+            }
+        }
+        baselines.sort_by(f64::total_cmp);
+        assert!(baselines.len() >= 3, "the paragraph wraps: {baselines:?}");
+        let ends: Vec<f64> = baselines
+            .iter()
+            .map(|baseline| {
+                text_items(page)
+                    .into_iter()
+                    .filter(|item| (item.baseline_pt - baseline).abs() < 0.01)
+                    .map(|item| item.x_pt + item.width_pt.unwrap())
+                    .fold(f64::MIN, f64::max)
+            })
+            .collect();
+        for end in &ends[..ends.len() - 1] {
+            assert!(
+                (end - right).abs() < 0.02,
+                "a justified line reaches the right edge: {end} is not {right}"
+            );
+        }
+        assert!(
+            *ends.last().unwrap() < right - 1.0,
+            "the last line is not stretched: {}",
+            ends.last().unwrap()
+        );
+    }
+
+    #[test]
+    fn right_and_centred_paragraphs_keep_their_alignment() {
+        let text = "aa bb";
+        let faces = crate::test_support::font::uniform(text);
+        let right = laid_out(
+            &alone(&format!(
+                r#"<w:p><w:pPr><w:jc w:val="right"/></w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>"#
+            )),
+            &faces,
+        )
+        .expect("it renders");
+        let items = text_items(&right.pages[0]);
+        let end = items
+            .iter()
+            .map(|item| item.x_pt + item.width_pt.unwrap())
+            .fold(f64::MIN, f64::max);
+        assert!(
+            (end - column_right(&right.pages[0])).abs() < 0.02,
+            "a right-aligned line ends at the right edge: {end}"
+        );
+        let centred = laid_out(
+            &alone(&format!(
+                r#"<w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>"#
+            )),
+            &faces,
+        )
+        .expect("it renders");
+        let items = text_items(&centred.pages[0]);
+        let left = items.iter().map(|item| item.x_pt).fold(f64::MAX, f64::min);
+        let right_edge = items
+            .iter()
+            .map(|item| item.x_pt + item.width_pt.unwrap())
+            .fold(f64::MIN, f64::max);
+        let page = &centred.pages[0];
+        let middle = left + right_edge;
+        let expected = 72.0 + column_right(page);
+        assert!(
+            (middle - expected).abs() < 0.02,
+            "a centred line is centred in the column: {middle} is not {expected}"
+        );
+    }
+
+    #[test]
+    fn space_before_is_kept_at_the_document_start_and_after_a_section_break_but_dropped_at_a_page_break()
+     {
+        let first = laid_out(
+            &alone(r#"<w:p><w:pPr><w:spacing w:before="200"/></w:pPr><w:r><w:t>Alpha</w:t></w:r></w:p>"#),
+            Faces::carried(),
+        )
+        .expect("it renders");
+        let baseline = lines_of(&first.pages[0].items)[0].y_pt;
+        assert!(
+            (baseline - (first_baseline() + 10.0)).abs() < 0.01,
+            "the document's first paragraph keeps its space before: {baseline}"
+        );
+
+        let broken = laid_out(
+            &alone(concat!(
+                r"<w:p><w:r><w:t>One</w:t></w:r></w:p>",
+                r#"<w:p><w:pPr><w:pageBreakBefore/><w:spacing w:before="200"/></w:pPr>"#,
+                r"<w:r><w:t>Two</w:t></w:r></w:p>",
+            )),
+            Faces::carried(),
+        )
+        .expect("it renders");
+        assert_eq!(broken.pages.len(), 2);
+        let baseline = lines_of(&broken.pages[1].items)[0].y_pt;
+        assert!(
+            (baseline - first_baseline()).abs() < 0.01,
+            "a page break drops the next paragraph's space before: {baseline}"
+        );
+
+        let section = concat!(
+            r#"<w:p><w:pPr><w:sectPr><w:pgSz w:w="11906" w:h="16838"/>"#,
+            r#"<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/>"#,
+            r"</w:sectPr></w:pPr><w:r><w:t>One</w:t></w:r></w:p>",
+            r#"<w:p><w:pPr><w:spacing w:before="200"/></w:pPr><w:r><w:t>Two</w:t></w:r></w:p>"#,
+        );
+        let sectioned = laid_out(&alone(section), Faces::carried()).expect("it renders");
+        assert_eq!(sectioned.pages.len(), 2);
+        let baseline = lines_of(&sectioned.pages[1].items)[0].y_pt;
+        assert!(
+            (baseline - (first_baseline() + 10.0)).abs() < 0.01,
+            "a section break keeps the next paragraph's space before: {baseline}"
+        );
+    }
+
+    #[test]
+    fn space_after_and_line_spacing_rules_move_the_lines_they_state() {
+        let natural = default_line_height();
+        let after = laid_out(
+            &alone(concat!(
+                r#"<w:p><w:pPr><w:spacing w:after="200"/></w:pPr><w:r><w:t>One</w:t></w:r></w:p>"#,
+                r"<w:p><w:r><w:t>Two</w:t></w:r></w:p>",
+            )),
+            Faces::carried(),
+        )
+        .expect("it renders");
+        let lines = lines_of(&after.pages[0].items);
+        assert_eq!(lines.len(), 2);
+        assert!(
+            (lines[1].y_pt - (lines[0].y_pt + natural + 10.0)).abs() < 0.02,
+            "space after separates the paragraphs: {}",
+            lines[1].y_pt - lines[0].y_pt
+        );
+
+        for (rule, expected) in [
+            (r#"w:line="400" w:lineRule="exact""#, 20.0),
+            (r#"w:line="200" w:lineRule="exact""#, 10.0),
+            (r#"w:line="600" w:lineRule="atLeast""#, 30.0),
+            (r#"w:line="480""#, 2.0 * natural),
+        ] {
+            let laid = laid_out(
+                &alone(&line_paragraph(
+                    &format!(r"<w:spacing {rule}/>"),
+                    &["one", "two"],
+                )),
+                Faces::carried(),
+            )
+            .expect("it renders");
+            let lines = lines_of(&laid.pages[0].items);
+            assert_eq!(lines.len(), 2, "{lines:?}");
+            assert!(
+                (lines[1].y_pt - lines[0].y_pt - expected).abs() < 0.02,
+                "{rule} gives a baseline step of {} not {expected}",
+                lines[1].y_pt - lines[0].y_pt
+            );
+        }
+    }
+
+    #[test]
+    fn keep_lines_moves_a_paragraph_that_fits_a_page_whole_and_falls_back_when_it_cannot() {
+        let filler: String = (0..3)
+            .map(|at| one_line(&format!("filler{at}")))
+            .collect::<String>();
+        let target = line_paragraph("<w:keepLines/>", &["one", "two", "three"]);
+        let blocks = format!("{filler}{target}");
+        let laid = laid_out(
+            &package(&[(
+                "word/document.xml",
+                body(&blocks, &section_of_lines(5)).as_bytes(),
+            )]),
+            Faces::carried(),
+        )
+        .expect("it renders");
+        assert_eq!(
+            laid.pages.len(),
+            2,
+            "the kept paragraph moves whole to page two"
+        );
+        let page_one = lines_of(&laid.pages[0].items);
+        let page_two = lines_of(&laid.pages[1].items);
+        assert_eq!(page_one.len(), 3, "{page_one:?}");
+        assert_eq!(page_two.len(), 3, "{page_two:?}");
+        assert_eq!(page_two[0].text, "one");
+        assert_eq!(page_two[2].text, "three");
+
+        let impossible = format!(
+            "{}{}",
+            one_line("filler"),
+            line_paragraph("<w:keepLines/>", &["one", "two", "three", "four"])
+        );
+        let laid = laid_out(
+            &package(&[(
+                "word/document.xml",
+                body(&impossible, &section_of_lines(2)).as_bytes(),
+            )]),
+            Faces::carried(),
+        )
+        .expect("it renders");
+        assert_eq!(
+            laid.pages.len(),
+            3,
+            "a kept group taller than a page still breaks"
+        );
+        let all: Vec<String> = laid
+            .pages
+            .iter()
+            .flat_map(|page| lines_of(&page.items))
+            .map(|line| line.text)
+            .collect();
+        assert_eq!(all, ["filler", "one", "two", "three", "four"]);
+    }
+
+    #[test]
+    fn widow_and_orphan_control_keeps_two_lines_together_and_can_be_turned_off() {
+        let filler: String = (0..4)
+            .map(|at| one_line(&format!("filler{at}")))
+            .collect::<String>();
+        let target = line_paragraph("", &["one", "two"]);
+        let blocks = format!("{filler}{target}");
+        let laid = laid_out(
+            &package(&[(
+                "word/document.xml",
+                body(&blocks, &section_of_lines(5)).as_bytes(),
+            )]),
+            Faces::carried(),
+        )
+        .expect("it renders");
+        assert_eq!(laid.pages.len(), 2);
+        assert_eq!(lines_of(&laid.pages[0].items).len(), 4);
+        let page_two = lines_of(&laid.pages[1].items);
+        assert_eq!(
+            page_two.len(),
+            2,
+            "the two lines stay together: {page_two:?}"
+        );
+        assert_eq!(page_two[0].text, "one");
+
+        let filler: String = (0..4)
+            .map(|at| one_line(&format!("filler{at}")))
+            .collect::<String>();
+        let target = line_paragraph(r#"<w:widowControl w:val="0"/>"#, &["one", "two"]);
+        let blocks = format!("{filler}{target}");
+        let laid = laid_out(
+            &package(&[(
+                "word/document.xml",
+                body(&blocks, &section_of_lines(5)).as_bytes(),
+            )]),
+            Faces::carried(),
+        )
+        .expect("it renders");
+        assert_eq!(laid.pages.len(), 2);
+        assert_eq!(lines_of(&laid.pages[0].items).len(), 5);
+        assert_eq!(lines_of(&laid.pages[1].items).len(), 1);
+    }
+
+    #[test]
+    fn a_keep_next_heading_stays_with_the_first_line_of_the_paragraph_after_it() {
+        let filler: String = (0..4)
+            .map(|at| one_line(&format!("filler{at}")))
+            .collect::<String>();
+        let blocks = format!(
+            r"{filler}<w:p><w:pPr><w:keepNext/></w:pPr><w:r><w:t>Heading</w:t></w:r></w:p>"
+        ) + &one_line("Body");
+        let laid = laid_out(
+            &package(&[(
+                "word/document.xml",
+                body(&blocks, &section_of_lines(5)).as_bytes(),
+            )]),
+            Faces::carried(),
+        )
+        .expect("it renders");
+        assert_eq!(laid.pages.len(), 2);
+        let page_one = lines_of(&laid.pages[0].items);
+        assert_eq!(
+            page_one.len(),
+            4,
+            "the heading leaves the full first page: {page_one:?}"
+        );
+        let page_two = lines_of(&laid.pages[1].items);
+        assert_eq!(page_two.len(), 2, "{page_two:?}");
+        assert_eq!(page_two[0].text, "Heading");
+        assert_eq!(page_two[1].text, "Body");
+    }
+
+    #[test]
+    fn superscript_and_subscript_draw_smaller_raised_and_lowered_in_source_characters() {
+        let laid = laid_out(
+            &alone(concat!(
+                r"<w:p><w:r><w:t>x</w:t></w:r>",
+                r#"<w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:t>2</w:t></w:r></w:p>"#,
+                r"<w:p><w:r><w:t>x</w:t></w:r>",
+                r#"<w:r><w:rPr><w:vertAlign w:val="subscript"/></w:rPr><w:t>3</w:t></w:r></w:p>"#,
+            )),
+            Faces::carried(),
+        )
+        .expect("it renders");
+        let lines = lines_of(&laid.pages[0].items);
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0].text, "x2");
+        assert_eq!(lines[1].text, "x3");
+        let items = text_items(&laid.pages[0]);
+        let at = |text: &str, skip: usize| {
+            *items
+                .iter()
+                .filter(|item| item.text == text)
+                .nth(skip)
+                .expect("a run")
+        };
+        let sup_base = at("x", 0);
+        let sup = at("2", 0);
+        let sub_origin = at("x", 1);
+        let sub = at("3", 0);
+        assert!((sup.size_pt - 6.5).abs() < 0.01, "{}", sup.size_pt);
+        assert!((sub.size_pt - 6.5).abs() < 0.01, "{}", sub.size_pt);
+        assert!(
+            (sup.baseline_pt - (sup_base.baseline_pt - 3.0)).abs() < 0.01,
+            "superscript rises 0.3 of the size: {}",
+            sup_base.baseline_pt - sup.baseline_pt
+        );
+        assert!(
+            (sub.baseline_pt - (sub_origin.baseline_pt + 1.5)).abs() < 0.01,
+            "subscript lowers 0.15 of the size: {}",
+            sub.baseline_pt - sub_origin.baseline_pt
+        );
+    }
+
+    #[test]
+    fn underline_strikethrough_and_highlight_draw_their_stated_appearance() {
+        let laid = laid_out(
+            &alone(concat!(
+                r#"<w:p><w:r><w:rPr><w:highlight w:val="yellow"/>"#,
+                r#"<w:u w:val="double" w:color="FF0000"/><w:strike/></w:rPr>"#,
+                r"<w:t>Alpha</w:t></w:r></w:p>",
+            )),
+            Faces::carried(),
+        )
+        .expect("it renders");
+        let page = &laid.pages[0];
+        let items = &page.items;
+        let text_at = items
+            .iter()
+            .position(|item| matches!(item, Item::Text(text) if text.text == "Alpha"))
+            .expect("the run is drawn");
+        assert!(
+            matches!(&items[text_at - 1], Item::Rule(rule) if (rule.colour[0] - 1.0).abs() < 0.01 && (rule.colour[1] - 1.0).abs() < 0.01 && rule.colour[2] < 0.01),
+            "the highlight stands behind the run"
+        );
+        let rules = rule_items(page);
+        let red = rules
+            .iter()
+            .filter(|rule| rule.colour[0] > 0.99 && rule.colour[1] < 0.01 && rule.colour[2] < 0.01)
+            .count();
+        assert_eq!(
+            red, 2,
+            "a double underline is two rules in the stated colour"
+        );
+        assert_eq!(
+            rules.len(),
+            4,
+            "two underline strokes, one strike and one highlight"
+        );
+    }
+
+    #[test]
+    fn a_soft_hyphen_breaks_a_word_with_a_hyphen_and_is_stripped_when_unbroken() {
+        let faces = crate::test_support::font::uniform("abcdef-");
+        let narrow = r#"<w:ind w:left="4000" w:right="4520"/>"#;
+        let laid = laid_out(
+            &alone(&format!(
+                r"<w:p><w:pPr>{narrow}</w:pPr><w:r><w:t>abc&#173;def</w:t></w:r></w:p>"
+            )),
+            &faces,
+        )
+        .expect("it renders");
+        let lines = lines_of(&laid.pages[0].items);
+        let texts: Vec<String> = lines.iter().map(|line| line.text.clone()).collect();
+        assert_eq!(
+            texts,
+            ["abc-", "def"],
+            "the word breaks at the soft hyphen with a hyphen"
+        );
+        assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
+
+        let wide = laid_out(
+            &alone("<w:p><w:r><w:t>abc&#173;def</w:t></w:r></w:p>"),
+            &faces,
+        )
+        .expect("it renders");
+        let lines = lines_of(&wide.pages[0].items);
+        assert_eq!(lines.len(), 1);
+        assert_eq!(
+            lines[0].text, "abcdef",
+            "an unbroken soft hyphen is not reported"
+        );
+        assert!(
+            !text_items(&wide.pages[0])
+                .iter()
+                .any(|item| item.text.contains('\u{AD}')),
+            "an unbroken soft hyphen is not drawn"
+        );
+        assert!(wide.unshown.is_empty(), "{:?}", wide.unshown);
+    }
+
+    #[test]
+    fn no_break_spaces_stay_in_one_word_and_a_too_wide_word_is_clipped_at_the_column() {
+        let text = "aa\u{00A0}bb\u{202F}cc\u{2007}dd\u{2060}ee\u{FEFF}ff";
+        let faces = crate::test_support::font::uniform(text);
+        let narrow = r#"<w:ind w:left="4000" w:right="4520"/>"#;
+        let laid = laid_out(
+            &alone(&format!(
+                r#"<w:p><w:pPr>{narrow}</w:pPr><w:r><w:rPr><w:u w:val="single"/></w:rPr><w:t>{text}</w:t></w:r></w:p>"#
+            )),
+            &faces,
+        )
+        .expect("it renders");
+        let page = &laid.pages[0];
+        let lines = lines_of(&page.items);
+        assert_eq!(
+            lines.len(),
+            1,
+            "no no-break space splits the word: {lines:?}"
+        );
+        assert_eq!(lines[0].text, text);
+        let run = text_items(page)
+            .into_iter()
+            .find(|item| !item.text.is_empty())
+            .expect("the word");
+        assert!(run.clip_x.is_some(), "a too-wide word is clipped");
+        let (clip_left, clip_right) = run.clip_x.unwrap();
+        assert!(clip_right > clip_left);
+        assert!(
+            run.width_pt.unwrap() > clip_right - clip_left,
+            "the word keeps its full width"
+        );
+        assert!(
+            rule_items(page)
+                .iter()
+                .all(|rule| rule.x_pt >= clip_left - 0.01
+                    && rule.x_pt + rule.width_pt <= clip_right + 0.01),
+            "the underline is clipped too"
+        );
+        assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
+    }
+
+    #[test]
+    fn caps_and_small_caps_draw_capitals_and_report_the_source_text() {
+        let caps = laid_out(
+            &alone(r"<w:p><w:r><w:rPr><w:caps/></w:rPr><w:t>hello</w:t></w:r></w:p>"),
+            Faces::carried(),
+        )
+        .expect("it renders");
+        let line = &lines_of(&caps.pages[0].items)[0];
+        assert_eq!(line.text, "hello");
+        let run = text_items(&caps.pages[0])[0];
+        assert_eq!(run.text, "HELLO");
+        assert_eq!(run.reported.as_deref(), Some("hello"));
+
+        let small = laid_out(
+            &alone(r"<w:p><w:r><w:rPr><w:smallCaps/></w:rPr><w:t>aBc</w:t></w:r></w:p>"),
+            Faces::carried(),
+        )
+        .expect("it renders");
+        assert_eq!(lines_of(&small.pages[0].items)[0].text, "aBc");
+        let runs = text_items(&small.pages[0]);
+        let drawn: Vec<(&str, Option<&str>, f64)> = runs
+            .iter()
+            .map(|item| (item.text.as_str(), item.reported.as_deref(), item.size_pt))
+            .collect();
+        assert_eq!(
+            drawn,
+            [
+                ("A", Some("a"), 8.0),
+                ("B", Some("B"), 10.0),
+                ("C", Some("c"), 8.0)
+            ]
+        );
+    }
+
+    #[test]
+    fn an_undrawable_underline_style_draws_single_and_is_noted() {
+        let laid = laid_out(
+            &alone(r#"<w:p><w:r><w:rPr><w:u w:val="wave"/></w:rPr><w:t>Alpha</w:t></w:r></w:p>"#),
+            Faces::carried(),
+        )
+        .expect("it renders");
+        assert_eq!(rule_items(&laid.pages[0]).len(), 1);
+        assert!(
+            laid.pages[0].notes.contains(
+                &vocabulary()
+                    .marks
+                    .format("render_underline_style", &[("style", "wave")])
+            ),
+            "{:?}",
+            laid.pages[0].notes
+        );
+    }
+
+    #[test]
+    fn a_shading_fill_is_drawn_behind_a_run() {
+        let laid = laid_out(
+            &alone(
+                r#"<w:p><w:r><w:rPr><w:shd w:val="clear" w:fill="00FF00"/></w:rPr><w:t>Alpha</w:t></w:r></w:p>"#,
+            ),
+            Faces::carried(),
+        )
+        .expect("it renders");
+        let page = &laid.pages[0];
+        let text_at = page
+            .items
+            .iter()
+            .position(|item| matches!(item, Item::Text(text) if text.text == "Alpha"))
+            .expect("the run is drawn");
+        assert!(
+            matches!(&page.items[text_at - 1], Item::Rule(rule) if rule.colour[0] < 0.01 && (rule.colour[1] - 1.0).abs() < 0.01 && rule.colour[2] < 0.01),
+            "the shading fill stands behind the run"
+        );
+    }
+
+    #[test]
+    fn small_caps_wrap_without_losing_the_source_text() {
+        let text = vec!["ab"; 120].join(" ");
+        let faces = crate::test_support::font::uniform(&format!("ab{}", text.to_uppercase()));
+        let laid = laid_out(
+            &alone(&format!(
+                r"<w:p><w:r><w:rPr><w:smallCaps/></w:rPr><w:t>{text}</w:t></w:r></w:p>"
+            )),
+            &faces,
+        )
+        .expect("it renders");
+        let lines = lines_of(&laid.pages[0].items);
+        assert!(lines.len() > 1, "the text wraps");
+        let reported: String = lines
+            .iter()
+            .map(|line| line.text.replace(' ', ""))
+            .collect();
+        assert_eq!(reported, text.replace(' ', ""));
+    }
+
+    #[test]
+    fn a_run_states_letter_spacing_in_twips() {
+        let plain = laid_out(
+            &alone(r"<w:p><w:r><w:t>ab</w:t></w:r></w:p>"),
+            Faces::carried(),
+        )
+        .expect("it renders");
+        let spaced = laid_out(
+            &alone(r#"<w:p><w:r><w:rPr><w:spacing w:val="200"/></w:rPr><w:t>ab</w:t></w:r></w:p>"#),
+            Faces::carried(),
+        )
+        .expect("it renders");
+        let plain_width = text_items(&plain.pages[0])[0].width_pt.unwrap();
+        let spaced_item = text_items(&spaced.pages[0])[0];
+        assert!((spaced_item.letter_spacing_pt - 10.0).abs() < 0.01);
+        assert!(
+            (spaced_item.width_pt.unwrap() - plain_width - 20.0).abs() < 0.01,
+            "letter spacing adds to every character's advance"
+        );
+    }
+
+    // ── numbering ─────────────────────────────────────────────────────────────────────────────
+
+    fn numbered(blocks: &str, numbering: &str) -> Vec<(String, Vec<u8>)> {
+        package(&[
+            ("word/document.xml", body(blocks, SECTION).as_bytes()),
+            ("word/numbering.xml", numbering.as_bytes()),
+        ])
+    }
+
+    fn numbered_paragraph(level: usize, num_id: &str, text: &str) -> String {
+        format!(
+            r#"<w:p><w:pPr><w:numPr><w:ilvl w:val="{level}"/><w:numId w:val="{num_id}"/></w:numPr></w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>"#
+        )
+    }
+
+    #[test]
+    fn numbering_formats_each_placeholder_in_its_level_format() {
+        let formats = [
+            ("decimal", "%1."),
+            ("decimalZero", "%2."),
+            ("upperRoman", "%3."),
+            ("lowerRoman", "%4."),
+            ("upperLetter", "%5."),
+            ("lowerLetter", "%6."),
+            ("ordinal", "%7."),
+            ("hex", "%8."),
+            ("bullet", "•"),
+        ];
+        let mut levels = String::new();
+        for (at, (format, text)) in formats.iter().enumerate() {
+            write!(
+                levels,
+                r#"<w:lvl w:ilvl="{at}"><w:start w:val="1"/><w:numFmt w:val="{format}"/><w:lvlText w:val="{text}"/><w:lvlJc w:val="left"/><w:pPr><w:ind w:left="720" w:hanging="360"/></w:pPr></w:lvl>"#
+            )
+            .expect("a string is always writable");
+        }
+        let numbering = format!(
+            r#"<w:numbering><w:abstractNum w:abstractNumId="0">{levels}</w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>"#
+        );
+        let blocks: String = (0..formats.len())
+            .map(|at| numbered_paragraph(at, "1", "item"))
+            .collect();
+        let laid = laid_out(&numbered(&blocks, &numbering), Faces::carried()).expect("it renders");
+        let markers: Vec<String> = text_items(&laid.pages[0])
+            .into_iter()
+            .map(|item| item.text.clone())
+            .filter(|text| text != "item")
+            .collect();
+        assert_eq!(
+            markers,
+            ["1.", "01.", "I.", "i.", "A.", "a.", "1st.", "1.", "•"]
+        );
+    }
+
+    #[test]
+    fn numbering_counts_per_instance_resets_deeper_levels_and_applies_start_overrides() {
+        let levels = concat!(
+            r#"<w:lvl w:ilvl="0"><w:start w:val="5"/><w:numFmt w:val="decimal"/>"#,
+            r#"<w:lvlText w:val="%1."/></w:lvl>"#,
+            r#"<w:lvl w:ilvl="1"><w:start w:val="1"/><w:numFmt w:val="decimal"/>"#,
+            r#"<w:lvlText w:val="%1.%2"/></w:lvl>"#,
+        );
+        let numbering = format!(
+            r#"<w:numbering><w:abstractNum w:abstractNumId="0">{levels}</w:abstractNum>"#,
+        ) + concat!(
+            r#"<w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>"#,
+            r#"<w:num w:numId="2"><w:abstractNumId w:val="0"/></w:num>"#,
+            r#"<w:num w:numId="3"><w:abstractNumId w:val="0"/>"#,
+            r#"<w:lvlOverride w:ilvl="0"><w:startOverride w:val="10"/></w:lvlOverride></w:num>"#,
+            r#"<w:num w:numId="4"><w:abstractNumId w:val="0"/>"#,
+            r#"<w:lvlOverride w:ilvl="0"><w:startOverride w:val="3"/>"#,
+            r#"<w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="upperLetter"/>"#,
+            r#"<w:lvlText w:val="%1)"/></w:lvl></w:lvlOverride></w:num></w:numbering>"#,
+        );
+        let blocks = [
+            numbered_paragraph(0, "1", "item"),
+            numbered_paragraph(1, "1", "item"),
+            numbered_paragraph(1, "1", "item"),
+            numbered_paragraph(0, "1", "item"),
+            numbered_paragraph(1, "1", "item"),
+            numbered_paragraph(0, "2", "item"),
+            numbered_paragraph(0, "3", "item"),
+            numbered_paragraph(0, "4", "item"),
+        ]
+        .concat();
+        let laid = laid_out(&numbered(&blocks, &numbering), Faces::carried()).expect("it renders");
+        let markers: Vec<String> = text_items(&laid.pages[0])
+            .into_iter()
+            .map(|item| item.text.clone())
+            .filter(|text| text != "item")
+            .collect();
+        assert_eq!(
+            markers,
+            ["5.", "5.1", "5.2", "6.", "6.1", "5.", "10.", "C)"]
+        );
+    }
+
+    #[test]
+    fn a_paragraph_style_carries_numbering_and_level_indent_and_look_apply_under_direct_indent() {
+        let numbering = concat!(
+            r#"<w:numbering><w:abstractNum w:abstractNumId="0">"#,
+            r#"<w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/>"#,
+            r#"<w:lvlText w:val="%1."/><w:lvlJc w:val="left"/>"#,
+            r#"<w:pPr><w:ind w:left="720" w:hanging="360"/></w:pPr>"#,
+            r#"<w:rPr><w:b/><w:color w:val="FF0000"/><w:sz w:val="28"/></w:rPr>"#,
+            r#"</w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>"#,
+        );
+        let styles = concat!(
+            r#"<w:styles><w:docDefaults><w:rPrDefault/><w:pPrDefault/></w:docDefaults>"#,
+            r#"<w:style w:type="paragraph" w:styleId="Listy">"#,
+            r#"<w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>"#,
+            r#"<w:ind w:left="1000" w:hanging="200"/></w:pPr></w:style></w:styles>"#,
+        );
+        let blocks = concat!(
+            r#"<w:p><w:pPr><w:pStyle w:val="Listy"/></w:pPr><w:r><w:t>Body</w:t></w:r></w:p>"#,
+            r#"<w:p><w:pPr><w:pStyle w:val="Listy"/><w:ind w:left="1200"/></w:pPr>"#,
+            r"<w:r><w:t>Body</w:t></w:r></w:p>",
+        );
+        let parts = package(&[
+            ("word/document.xml", body(blocks, SECTION).as_bytes()),
+            ("word/numbering.xml", numbering.as_bytes()),
+            ("word/styles.xml", styles.as_bytes()),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let items = text_items(&laid.pages[0]);
+        let markers: Vec<&&Text> = items
+            .iter()
+            .filter(|item| item.text == "1." || item.text == "2.")
+            .collect();
+        assert_eq!(markers.len(), 2);
+        let marker = markers[0];
+        assert!(marker.bold, "the level's bold applies to the marker");
+        assert!((marker.size_pt - 14.0).abs() < 0.01, "{}", marker.size_pt);
+        assert!(marker.colour[0] > 0.99 && marker.colour[1] < 0.01);
+        let bodies: Vec<&&Text> = items.iter().filter(|item| item.text == "Body").collect();
+        assert_eq!(bodies.len(), 2);
+        assert!(
+            (bodies[0].x_pt - (72.0 + 36.0)).abs() < 0.01,
+            "the level's left indent outranks the style chain: {}",
+            bodies[0].x_pt
+        );
+        assert!(
+            (bodies[1].x_pt - (72.0 + 60.0)).abs() < 0.01,
+            "the paragraph's own indent outranks the level: {}",
+            bodies[1].x_pt
+        );
+    }
+
+    #[test]
+    fn an_out_of_range_list_level_does_not_overflow_the_renderer() {
+        let numbering = concat!(
+            r#"<w:numbering><w:abstractNum w:abstractNumId="0">"#,
+            r#"<w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/>"#,
+            r#"<w:lvlText w:val="%1."/></w:lvl>"#,
+            r#"</w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>"#,
+        );
+        let blocks = r#"<w:p><w:pPr><w:numPr><w:ilvl w:val="18446744073709551615"/><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>Body</w:t></w:r></w:p>"#;
+        let laid = laid_out(&numbered(blocks, numbering), Faces::carried()).expect("it renders");
+        assert!(
+            text_items(&laid.pages[0])
+                .iter()
+                .any(|item| item.text == "Body")
+        );
+    }
+
+    #[test]
+    fn numbering_level_justification_suffix_and_wide_markers_place_the_text_clear_of_the_label() {
+        let numbering = concat!(
+            r#"<w:numbering><w:abstractNum w:abstractNumId="0">"#,
+            r#"<w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/>"#,
+            r#"<w:lvlText w:val="LONGLABEL %1"/><w:lvlJc w:val="left"/>"#,
+            r#"<w:pPr><w:ind w:left="720" w:hanging="360"/></w:pPr></w:lvl>"#,
+            r#"<w:lvl w:ilvl="1"><w:start w:val="1"/><w:numFmt w:val="decimal"/>"#,
+            r#"<w:lvlText w:val="B"/><w:suff w:val="space"/><w:lvlJc w:val="left"/>"#,
+            r#"<w:pPr><w:ind w:left="720" w:hanging="360"/></w:pPr></w:lvl>"#,
+            r#"<w:lvl w:ilvl="2"><w:start w:val="1"/><w:numFmt w:val="decimal"/>"#,
+            r#"<w:lvlText w:val="C"/><w:suff w:val="nothing"/><w:lvlJc w:val="left"/>"#,
+            r#"<w:pPr><w:ind w:left="720" w:hanging="360"/></w:pPr></w:lvl>"#,
+            r#"<w:lvl w:ilvl="3"><w:start w:val="1"/><w:numFmt w:val="decimal"/>"#,
+            r#"<w:lvlText w:val="D"/><w:lvlJc w:val="right"/>"#,
+            r#"<w:pPr><w:ind w:left="720" w:hanging="360"/></w:pPr></w:lvl>"#,
+            r#"</w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>"#,
+        );
+        let blocks = [
+            numbered_paragraph(0, "1", "Body"),
+            numbered_paragraph(1, "1", "Body"),
+            numbered_paragraph(2, "1", "Body"),
+            numbered_paragraph(3, "1", "Body"),
+        ]
+        .concat();
+        let laid = laid_out(&numbered(&blocks, numbering), Faces::carried()).expect("it renders");
+        let items = text_items(&laid.pages[0]);
+        let left = 72.0 + 36.0;
+        let marker = |text: &str| {
+            *items
+                .iter()
+                .find(|item| item.text == text)
+                .expect("a marker")
+        };
+        let bodies: Vec<&&Text> = items.iter().filter(|item| item.text == "Body").collect();
+        assert_eq!(bodies.len(), 4);
+        let long = marker("LONGLABEL 1");
+        assert!(
+            bodies[0].x_pt >= long.x_pt + long.width_pt.unwrap() - 0.01,
+            "a marker wider than the hanging indent pushes the text after it"
+        );
+        let b = marker("B");
+        assert!(
+            bodies[1].x_pt > b.x_pt + b.width_pt.unwrap() && bodies[1].x_pt < left,
+            "a space suffix puts the text after the label"
+        );
+        let c = marker("C");
+        assert!(
+            (bodies[2].x_pt - (c.x_pt + c.width_pt.unwrap())).abs() < 0.01,
+            "no suffix puts the text immediately after the label"
+        );
+        let d = marker("D");
+        assert!(
+            (d.x_pt + d.width_pt.unwrap() - left).abs() < 0.01,
+            "a right-justified marker ends at the text margin: {}",
+            d.x_pt + d.width_pt.unwrap()
+        );
+    }
+
+    #[test]
+    fn a_language_format_falls_back_to_decimal_and_is_noted_once_per_page() {
+        let numbering = concat!(
+            r#"<w:numbering><w:abstractNum w:abstractNumId="0">"#,
+            r#"<w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="cardinalText"/>"#,
+            r#"<w:lvlText w:val="%1."/></w:lvl></w:abstractNum>"#,
+            r#"<w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>"#,
+        );
+        let blocks = concat!(
+            r#"<w:p><w:pPr><w:numPr><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>one</w:t></w:r></w:p>"#,
+            r#"<w:p><w:pPr><w:numPr><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>two</w:t></w:r></w:p>"#,
+            r#"<w:p><w:pPr><w:pageBreakBefore/><w:numPr><w:numId w:val="1"/></w:numPr></w:pPr>"#,
+            r"<w:r><w:t>three</w:t></w:r></w:p>",
+            r#"<w:p><w:pPr><w:numPr><w:numId w:val="1"/></w:numPr></w:pPr>"#,
+            r"<w:r><w:t>four</w:t></w:r></w:p>",
+        );
+        let laid = laid_out(&numbered(blocks, numbering), Faces::carried()).expect("it renders");
+        assert_eq!(laid.pages.len(), 2);
+        let note = vocabulary()
+            .marks
+            .format("render_numbering_fallback", &[("format", "cardinalText")]);
+        for page in &laid.pages {
+            assert_eq!(
+                page.notes.iter().filter(|line| **line == note).count(),
+                1,
+                "one fallback note per format per page: {:?}",
+                page.notes
+            );
+        }
+    }
+
+    #[test]
+    fn section_properties_inside_a_content_control_keep_their_own_section() {
+        let first = SECTION
+            .replace(r#"w:w="11906" w:h="16838""#, r#"w:w="16838" w:h="11906""#)
+            .replace(
+                "<w:sectPr>",
+                r#"<w:sectPr><w:footerReference w:type="default" r:id="rIdFirst"/>"#,
+            );
+        let second = SECTION.replace(
+            "<w:sectPr>",
+            r#"<w:sectPr><w:footerReference w:type="default" r:id="rIdSecond"/>"#,
+        );
+        let blocks = format!(
+            concat!(
+                r"<w:sdt><w:sdtContent>",
+                r"<w:p><w:pPr>{first}</w:pPr><w:r><w:t>First</w:t></w:r></w:p>",
+                r"</w:sdtContent></w:sdt>",
+                r"<w:p><w:r><w:t>Second</w:t></w:r></w:p>",
+            ),
+            first = first
+        );
+        let parts = package(&[
+            ("word/document.xml", body(&blocks, &second).as_bytes()),
+            (
+                "word/_rels/document.xml.rels",
+                relationships(&[("rIdFirst", "footer1.xml"), ("rIdSecond", "footer2.xml")])
+                    .as_bytes(),
+            ),
+            (
+                "word/footer1.xml",
+                br"<w:ftr><w:p><w:r><w:t>One</w:t></w:r></w:p></w:ftr>",
+            ),
+            (
+                "word/footer2.xml",
+                br"<w:ftr><w:p><w:r><w:t>Two</w:t></w:r></w:p></w:ftr>",
+            ),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert_eq!(laid.pages.len(), 2);
+        assert!(
+            (laid.pages[0].width_pt - 841.9).abs() < 0.1,
+            "the first section keeps its landscape page"
+        );
+        assert!(
+            lines_of(&laid.pages[0].items)
+                .iter()
+                .any(|line| line.text.contains("One")),
+            "the first section keeps its own footer"
+        );
+        assert!(
+            (laid.pages[1].width_pt - 595.3).abs() < 0.1,
+            "the second section keeps its portrait page"
+        );
+        assert!(
+            lines_of(&laid.pages[1].items)
+                .iter()
+                .any(|line| line.text.contains("Two")),
+            "the second section keeps its own footer"
+        );
+    }
+
+    #[test]
+    fn a_parity_section_start_puts_its_content_page_after_the_blank_page() {
+        let body_header = r"<w:hdr><w:p><w:r><w:t>BodyHead</w:t></w:r></w:p></w:hdr>";
+        let first_header = r"<w:hdr><w:p><w:r><w:t>FirstHead</w:t></w:r></w:p></w:hdr>";
+        let first = SECTION;
+        let second = SECTION.replace(
+            "<w:sectPr>",
+            concat!(
+                r#"<w:sectPr><w:type w:val="oddPage"/><w:pgNumType w:start="2"/>"#,
+                r"<w:titlePg/>",
+                r#"<w:headerReference w:type="default" r:id="rIdBody"/>"#,
+                r#"<w:headerReference w:type="first" r:id="rIdFirst"/>"#,
+            ),
+        );
+        let blocks = format!(
+            r"<w:p><w:pPr>{first}</w:pPr><w:r><w:t>First</w:t></w:r></w:p>	<w:p><w:r><w:t>Content</w:t></w:r></w:p>"
+        );
+        let parts = package(&[
+            ("word/document.xml", body(&blocks, &second).as_bytes()),
+            (
+                "word/_rels/document.xml.rels",
+                relationships(&[("rIdBody", "header1.xml"), ("rIdFirst", "header2.xml")])
+                    .as_bytes(),
+            ),
+            ("word/header1.xml", body_header.as_bytes()),
+            ("word/header2.xml", first_header.as_bytes()),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert_eq!(laid.pages.len(), 3, "the blank parity page stands between");
+        let content = &laid.pages[2];
+        let text: Vec<String> = lines_of(&content.items)
+            .into_iter()
+            .map(|line| line.text)
+            .collect();
+        assert!(text.iter().any(|line| line.contains("Content")), "{text:?}");
+        assert!(
+            text.iter().any(|line| line.contains("FirstHead")),
+            "the content page is the section's first page: {text:?}"
+        );
+        assert!(
+            !text.iter().any(|line| line.contains("BodyHead")),
+            "the default header is not the content page's: {text:?}"
+        );
+        let blank: Vec<String> = lines_of(&laid.pages[1].items)
+            .into_iter()
+            .map(|line| line.text)
+            .collect();
+        assert!(
+            !blank.iter().any(|line| line.contains("FirstHead")),
+            "the blank parity page is not the section's first page: {blank:?}"
+        );
+        assert!(
+            !blank.iter().any(|line| line.contains("BodyHead")),
+            "the blank parity page belongs to the previous section: {blank:?}"
+        );
+    }
+
+    #[test]
+    fn a_section_restarting_after_a_parity_page_keeps_its_stated_start() {
+        let footer = concat!(
+            r"<w:ftr><w:p><w:r><w:t>Page </w:t></w:r>",
+            r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
+            r"<w:r><w:instrText>PAGE</w:instrText></w:r>",
+            r#"<w:r><w:fldChar w:fldCharType="separate"/></w:r>"#,
+            r#"<w:r><w:fldChar w:fldCharType="end"/></w:r></w:p></w:ftr>"#,
+        );
+        let first = SECTION;
+        let second = SECTION.replace(
+            "<w:sectPr>",
+            concat!(
+                r#"<w:sectPr><w:type w:val="oddPage"/><w:pgNumType w:start="10"/>"#,
+                r#"<w:footerReference w:type="default" r:id="rIdFooter"/>"#,
+            ),
+        );
+        let blocks = format!(
+            r"<w:p><w:pPr>{first}</w:pPr><w:r><w:t>First</w:t></w:r></w:p><w:p><w:r><w:t>Content</w:t></w:r></w:p>"
+        );
+        let parts = package(&[
+            ("word/document.xml", body(&blocks, &second).as_bytes()),
+            (
+                "word/_rels/document.xml.rels",
+                relationships(&[("rIdFooter", "footer1.xml")]).as_bytes(),
+            ),
+            ("word/footer1.xml", footer.as_bytes()),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert_eq!(laid.pages.len(), 3, "the blank parity page stands between");
+        let content: Vec<String> = lines_of(&laid.pages[2].items)
+            .into_iter()
+            .map(|line| line.text)
+            .collect();
+        assert!(
+            content.iter().any(|line| line.contains("Page 10")),
+            "the section's stated start is honoured: {content:?}"
+        );
+    }
+
+    #[test]
+    fn a_continuous_multi_column_section_starting_mid_page_draws_separators_and_balances() {
+        let first = SECTION;
+        let after = SECTION.replace(
+            "<w:sectPr>",
+            r#"<w:sectPr><w:type w:val="continuous"/><w:cols w:num="2" w:space="720" w:sep="1"/>"#,
+        );
+        let text = "word ".repeat(60);
+        let blocks = format!(
+            r"<w:p><w:pPr>{first}</w:pPr><w:r><w:t>Intro</w:t></w:r></w:p><w:p><w:r><w:t>{text}</w:t></w:r></w:p>"
+        );
+        let parts = package(&[("word/document.xml", body(&blocks, &after).as_bytes())]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert_eq!(laid.pages.len(), 1);
+        let page = &laid.pages[0];
+        let intro = page
+            .items
+            .iter()
+            .find_map(|item| match item {
+                Item::Text(run) if run.text == "Intro" => Some(run.baseline_pt),
+                _ => None,
+            })
+            .expect("the section before the break");
+        let column_two = 72.0 + (595.3 - 144.0 - 36.0) / 2.0 + 36.0;
+        let mut left_lines = std::collections::BTreeSet::new();
+        let mut right_lines = std::collections::BTreeSet::new();
+        for item in &page.items {
+            if let Item::Text(run) = item
+                && !run.text.trim().is_empty()
+                && run.text != "Intro"
+            {
+                let key = line_key(run.baseline_pt);
+                if run.x_pt > column_two - 1.0 {
+                    right_lines.insert(key);
+                } else {
+                    left_lines.insert(key);
+                }
+            }
+        }
+        assert!(!left_lines.is_empty(), "lines stand in the first column");
+        assert!(!right_lines.is_empty(), "lines stand in the second column");
+        assert!(
+            left_lines.len().abs_diff(right_lines.len()) <= 1,
+            "the mid-page columns balance"
+        );
+        assert!(
+            left_lines
+                .iter()
+                .chain(right_lines.iter())
+                .all(|&at| key_baseline(at) > intro - 1.0),
+            "the columns start below the preceding section"
+        );
+        let separator = column_two - 18.0;
+        let (top, bottom) =
+            separator_span(page, separator).expect("the continuous section draws its separator");
+        assert!(
+            top > intro - 1.0,
+            "the separator starts below the preceding section: {top}"
+        );
+        assert!(
+            (bottom
+                - key_baseline(
+                    *left_lines
+                        .iter()
+                        .chain(right_lines.iter())
+                        .max()
+                        .expect("lines stand")
+                ))
+            .abs()
+                < 20.0,
+            "the separator ends at the balanced text height: {bottom}"
+        );
+    }
+
+    #[test]
+    fn a_one_line_continuous_multi_column_section_stays_in_the_first_column() {
+        let first = SECTION;
+        let after = SECTION.replace(
+            "<w:sectPr>",
+            r#"<w:sectPr><w:type w:val="continuous"/><w:cols w:num="2" w:space="720"/>"#,
+        );
+        let blocks = format!(
+            r"<w:p><w:pPr>{first}</w:pPr><w:r><w:t>Intro</w:t></w:r></w:p><w:p><w:r><w:t>One line</w:t></w:r></w:p>"
+        );
+        let parts = package(&[("word/document.xml", body(&blocks, &after).as_bytes())]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert_eq!(laid.pages.len(), 1);
+        let column_two = 72.0 + (595.3 - 144.0 - 36.0) / 2.0 + 36.0;
+        let lines = lines_of(&laid.pages[0].items);
+        let line = lines
+            .iter()
+            .find(|line| line.text.contains("One"))
+            .unwrap_or_else(|| panic!("the one line is drawn: {lines:?}"));
+        assert!(
+            line.x_pt < column_two - 1.0,
+            "the line stays in the first column: {} against {column_two}",
+            line.x_pt
+        );
+    }
+
+    #[test]
+    fn a_next_column_section_starts_the_next_column_or_the_next_page() {
+        let two = SECTION.replace(
+            "<w:sectPr>",
+            r#"<w:sectPr><w:cols w:num="2" w:space="720" w:sep="1"/>"#,
+        );
+        let after_columns = SECTION.replace(
+            "<w:sectPr>",
+            r#"<w:sectPr><w:type w:val="nextColumn"/><w:cols w:num="2" w:space="720" w:sep="1"/>"#,
+        );
+        let blocks = format!(
+            r"<w:p><w:pPr>{two}</w:pPr><w:r><w:t>Left</w:t></w:r></w:p><w:p><w:r><w:t>Right</w:t></w:r></w:p>"
+        );
+        let parts = package(&[(
+            "word/document.xml",
+            body(&blocks, &after_columns).as_bytes(),
+        )]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert_eq!(laid.pages.len(), 1, "the next column stays on the page");
+        let page = &laid.pages[0];
+        let x = |word: &str| {
+            page.items
+                .iter()
+                .find_map(|item| match item {
+                    Item::Text(run) if run.text == word => Some(run.x_pt),
+                    _ => None,
+                })
+                .expect("the word is drawn")
+        };
+        assert!(
+            x("Left") < 100.0,
+            "the first section stands in the first column"
+        );
+        assert!(
+            x("Right") > 300.0,
+            "the next section starts in the second column"
+        );
+        let separator = 72.0 + (595.3 - 144.0 - 36.0) / 2.0 + 18.0;
+        assert!(
+            separator_span(page, separator).is_some(),
+            "the next-column section draws its column separator"
+        );
+
+        let after_page = SECTION.replace("<w:sectPr>", r#"<w:sectPr><w:type w:val="nextColumn"/>"#);
+        let blocks = format!(
+            r"<w:p><w:pPr>{SECTION}</w:pPr><w:r><w:t>Above</w:t></w:r></w:p><w:p><w:r><w:t>Below</w:t></w:r></w:p>"
+        );
+        let parts = package(&[("word/document.xml", body(&blocks, &after_page).as_bytes())]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert_eq!(laid.pages.len(), 2, "a last column starts the next page");
+    }
+
+    #[test]
+    fn an_explicit_page_break_in_a_planned_paragraph_adds_no_spurious_page() {
+        let section = section_of_lines(4);
+        let blocks = concat!(
+            r#"<w:p><w:pPr><w:jc w:val="both"/><w:widowControl w:val="0"/></w:pPr><w:r>"#,
+            r"<w:t>one</w:t><w:br/><w:t>two</w:t><w:br/><w:t>three</w:t>",
+            r#"<w:br w:type="page"/><w:t>four</w:t><w:br/><w:t>five</w:t>"#,
+            r"</w:r></w:p>",
+        );
+        let parts = package(&[("word/document.xml", body(blocks, &section).as_bytes())]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert_eq!(
+            laid.pages.len(),
+            2,
+            "only the explicit break turns the page"
+        );
+        let first: Vec<String> = lines_of(&laid.pages[0].items)
+            .into_iter()
+            .map(|line| line.text)
+            .collect();
+        assert_eq!(first, ["one", "two", "three"]);
+        let second: Vec<String> = lines_of(&laid.pages[1].items)
+            .into_iter()
+            .map(|line| line.text)
+            .collect();
+        assert_eq!(second, ["four", "five"]);
+    }
+
+    #[test]
+    fn a_keep_next_heading_stays_with_the_first_row_of_a_table() {
+        let section = section_of_lines(3);
+        let blocks = concat!(
+            r"<w:p><w:r><w:t>f1</w:t><w:br/><w:t>f2</w:t></w:r></w:p>",
+            r"<w:p><w:pPr><w:keepNext/></w:pPr><w:r><w:t>Head</w:t></w:r></w:p>",
+            r#"<w:tbl><w:tblGrid><w:gridCol w:w="9026"/></w:tblGrid>"#,
+            r"<w:tr><w:tc><w:p><w:r><w:t>Cell</w:t></w:r></w:p></w:tc></w:tr></w:tbl>",
+        );
+        let parts = package(&[("word/document.xml", body(blocks, &section).as_bytes())]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert_eq!(laid.pages.len(), 2);
+        let first: Vec<String> = lines_of(&laid.pages[0].items)
+            .into_iter()
+            .map(|line| line.text)
+            .collect();
+        assert_eq!(first, ["f1", "f2"], "the heading moves off the full page");
+        let second: Vec<String> = lines_of(&laid.pages[1].items)
+            .into_iter()
+            .map(|line| line.text)
+            .collect();
+        assert!(
+            second.iter().any(|line| line.contains("Head")),
+            "the heading stays with the table: {second:?}"
+        );
+        assert!(
+            second.iter().any(|line| line.contains("Cell")),
+            "the table follows the heading: {second:?}"
+        );
+    }
+
+    #[test]
+    fn caps_and_small_caps_prefixes_match_the_measured_prefixes() {
+        let faces = Faces::carried();
+        let page = Page::new(595.3, 841.9);
+        let text = "aßbBc";
+        for (caps, small_caps) in [(true, false), (false, true)] {
+            let look = Look {
+                font: Font {
+                    size: Some(10.0),
+                    ..Font::default()
+                },
+                caps,
+                small_caps,
+                ..Look::default()
+            };
+            let prefixes = look.measure_prefixes(&page, faces, text, Direction::Ltr);
+            assert_eq!(prefixes.len(), text.chars().count() + 1);
+            assert!(prefixes[0].abs() <= page::FIT);
+            let mut end = 0;
+            for (at, character) in text.chars().enumerate() {
+                end += character.len_utf8();
+                let measured = look.measure(&page, faces, &text[..end], Direction::Ltr);
+                assert!(
+                    (prefixes[at + 1] - measured).abs() <= page::FIT,
+                    "caps={caps} small_caps={small_caps} at {at}: {} against {measured}",
+                    prefixes[at + 1]
+                );
+            }
+            assert!(prefixes[text.chars().count()] > 0.0);
+        }
+    }
+
+    #[test]
+    fn a_paragraph_style_alignment_applies_through_the_style_chain_and_direct_overrides_it() {
+        let styles = concat!(
+            r#"<w:styles><w:docDefaults><w:pPrDefault><w:pPr><w:jc w:val="center"/></w:pPr></w:pPrDefault></w:docDefaults>"#,
+            r#"<w:style w:type="paragraph" w:styleId="Right"><w:pPr><w:jc w:val="right"/></w:pPr></w:style>"#,
+            r"</w:styles>",
+        );
+        let blocks = concat!(
+            r"<w:p><w:r><w:t>Centred</w:t></w:r></w:p>",
+            r#"<w:p><w:pPr><w:pStyle w:val="Right"/></w:pPr><w:r><w:t>Right</w:t></w:r></w:p>"#,
+            r#"<w:p><w:pPr><w:pStyle w:val="Right"/><w:jc w:val="left"/></w:pPr><w:r><w:t>Left</w:t></w:r></w:p>"#,
+        );
+        let parts = package(&[
+            ("word/document.xml", body(blocks, SECTION).as_bytes()),
+            ("word/styles.xml", styles.as_bytes()),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        let position = |word: &str| {
+            text_items(page)
+                .into_iter()
+                .find(|item| item.text == word)
+                .map(|item| (item.x_pt, item.width_pt.unwrap_or_default()))
+                .expect("the word is drawn")
+        };
+        let left = 72.0;
+        let right = 72.0 + (595.3 - 144.0);
+        let (centred_x, centred_w) = position("Centred");
+        assert!(
+            (centred_x - (left + (right - left - centred_w) / 2.0)).abs() < 0.5,
+            "the default style centres: {centred_x}"
+        );
+        let (right_x, right_w) = position("Right");
+        assert!(
+            (right_x + right_w - right).abs() < 0.5,
+            "the style chain right-aligns: {right_x}"
+        );
+        let (left_x, _) = position("Left");
+        assert!(
+            (left_x - left).abs() < 0.5,
+            "a direct alignment overrides the style: {left_x}"
+        );
+    }
+
+    #[test]
+    fn native_no_break_hyphen_draws_a_hyphen_and_never_breaks() {
+        let faces = crate::test_support::font::uniform("alpha-beta");
+        let narrow = r#"<w:ind w:left="4000" w:right="4326"/>"#;
+        let laid = laid_out(
+            &alone(&format!(
+                r"<w:p><w:pPr>{narrow}</w:pPr><w:r><w:t>alpha</w:t><w:noBreakHyphen/><w:t>beta</w:t></w:r></w:p>"
+            )),
+            &faces,
+        )
+        .expect("it renders");
+        let lines = lines_of(&laid.pages[0].items);
+        assert_eq!(
+            lines.len(),
+            1,
+            "the no-break hyphen offers no line break: {lines:?}"
+        );
+        assert_eq!(lines[0].text, "alpha-beta");
+        assert!(
+            !text_items(&laid.pages[0])
+                .iter()
+                .any(|item| item.text.contains(NO_BREAK_HYPHEN)),
+            "the drawn text uses the ordinary hyphen"
+        );
+        let run = text_items(&laid.pages[0])
+            .into_iter()
+            .find(|item| !item.text.is_empty())
+            .expect("the word is drawn");
+        assert_eq!(run.text, "alpha-beta");
+        assert!(run.clip_x.is_some(), "the too-wide word is clipped");
+    }
+
+    #[test]
+    fn native_soft_hyphen_breaks_a_word_with_a_hyphen_and_is_stripped_when_unbroken() {
+        let faces = crate::test_support::font::uniform("hyphenation-");
+        let narrow = r#"<w:ind w:left="4000" w:right="4106"/>"#;
+        let blocks = format!(
+            r"<w:p><w:pPr>{narrow}</w:pPr><w:r><w:t>hy</w:t><w:softHyphen/><w:t>phenation</w:t></w:r></w:p>"
+        );
+        let laid = laid_out(&alone(&blocks), &faces).expect("it renders");
+        let lines = lines_of(&laid.pages[0].items);
+        let texts: Vec<String> = lines.iter().map(|line| line.text.clone()).collect();
+        assert_eq!(texts, ["hy-", "phenation"]);
+        let wide = laid_out(
+            &alone(r"<w:p><w:r><w:t>hy</w:t><w:softHyphen/><w:t>phenation</w:t></w:r></w:p>"),
+            &faces,
+        )
+        .expect("it renders");
+        let lines = lines_of(&wide.pages[0].items);
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].text, "hyphenation");
+        assert!(
+            !text_items(&wide.pages[0])
+                .iter()
+                .any(|item| item.text.contains('\u{AD}')),
+            "an unbroken native soft hyphen is not drawn"
+        );
+    }
+
+    #[test]
+    fn a_clipped_word_that_moves_to_another_column_moves_its_clip() {
+        let two = SECTION.replace(
+            "</w:sectPr>",
+            r#"<w:cols w:num="2" w:space="720" w:equalWidth="0"><w:col w:w="3000"/><w:col w:w="5300"/></w:cols></w:sectPr>"#,
+        );
+        let word = "abcdefghij".repeat(4);
+        let blocks = format!(
+            r"<w:p><w:r><w:t>fill</w:t></w:r></w:p><w:p><w:r><w:t>{word}</w:t></w:r></w:p>"
+        );
+        let faces = crate::test_support::font::uniform(&format!("fill{word}"));
+        let parts = package(&[("word/document.xml", body(&blocks, &two).as_bytes())]);
+        let laid = laid_out(&parts, &faces).expect("it renders");
+        let page = &laid.pages[0];
+        let run = text_items(page)
+            .into_iter()
+            .find(|item| item.text == word)
+            .expect("the word is drawn");
+        let (left, right) = run.clip_x.expect("the word is clipped");
+        assert!(
+            (left - 258.0).abs() < 0.5 && (right - 523.0).abs() < 0.5,
+            "the clip follows the second column: {left}..{right}"
+        );
+    }
+
+    #[test]
+    fn justified_text_recomputes_slack_when_moved_to_an_unequal_column() {
+        let two = SECTION.replace(
+            "</w:sectPr>",
+            r#"<w:cols w:num="2" w:space="720" w:equalWidth="0"><w:col w:w="3000"/><w:col w:w="5300"/></w:cols></w:sectPr>"#,
+        );
+        let text = ["aaaaa"; 20].join(" ");
+        let blocks = format!(
+            r#"<w:p><w:pPr><w:jc w:val="both"/></w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>"#
+        );
+        let faces = crate::test_support::font::uniform("aaaaa");
+        let parts = package(&[("word/document.xml", body(&blocks, &two).as_bytes())]);
+        let laid = laid_out(&parts, &faces).expect("it renders");
+        let page = &laid.pages[0];
+        let right_column: Vec<&Text> = text_items(page)
+            .into_iter()
+            .filter(|item| item.x_pt >= 250.0)
+            .collect();
+        assert!(!right_column.is_empty(), "lines moved to the second column");
+        let top = right_column
+            .iter()
+            .map(|item| item.baseline_pt)
+            .fold(f64::INFINITY, f64::min);
+        let first_line: Vec<&&Text> = right_column
+            .iter()
+            .filter(|item| (item.baseline_pt - top).abs() < 0.1)
+            .collect();
+        let left = first_line
+            .iter()
+            .map(|item| item.x_pt)
+            .fold(f64::INFINITY, f64::min);
+        let right = first_line
+            .iter()
+            .map(|item| item.x_pt + item.width_pt.unwrap_or_default())
+            .fold(f64::NEG_INFINITY, f64::max);
+        assert!(
+            (left - 258.0).abs() < 0.5,
+            "the line starts at the second column: {left}"
+        );
+        assert!(
+            (right - 523.0).abs() < 0.5,
+            "the widened slack reaches the second column's right edge: {right}"
+        );
+    }
+
+    #[test]
+    fn a_right_aligned_line_rewrapped_into_a_narrower_column_keeps_its_right_edge() {
+        let two = SECTION.replace(
+            "</w:sectPr>",
+            r#"<w:cols w:num="2" w:space="720" w:equalWidth="0"><w:col w:w="5300"/><w:col w:w="3000"/></w:cols></w:sectPr>"#,
+        );
+        let text = ["aaaaa"; 200].join(" ");
+        let blocks = format!(
+            r#"<w:p><w:pPr><w:jc w:val="right"/></w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>"#
+        );
+        let faces = crate::test_support::font::uniform("aaaaa");
+        let parts = package(&[("word/document.xml", body(&blocks, &two).as_bytes())]);
+        let laid = laid_out(&parts, &faces).expect("it renders");
+        let page = &laid.pages[0];
+        let second: Vec<&Text> = text_items(page)
+            .into_iter()
+            .filter(|item| item.x_pt >= 373.0)
+            .collect();
+        assert!(!second.is_empty(), "lines moved to the second column");
+        let right = second
+            .iter()
+            .map(|item| item.x_pt + item.width_pt.unwrap_or_default())
+            .fold(f64::NEG_INFINITY, f64::max);
+        assert!(
+            (right - 523.0).abs() < 0.5,
+            "the right-aligned line ends at the second column's edge: {right}"
+        );
+    }
+
+    #[test]
+    fn a_centered_indented_line_rewrapped_into_a_narrower_column_keeps_its_center() {
+        let faces = crate::test_support::font::uniform("az");
+        let section = unequal_two_column_section(&faces, 8);
+        let filler = line_paragraph("", &["a"; 8]);
+        let text = ["aaaaa"; 20].join(" ");
+        let trailing = ["zzzzz"; 200].join(" ");
+        let blocks = format!(
+            r#"{filler}<w:p><w:pPr><w:jc w:val="center"/><w:ind w:firstLine="720"/></w:pPr><w:r><w:t>{text}</w:t></w:r></w:p><w:p><w:r><w:t>{trailing}</w:t></w:r></w:p>"#
+        );
+        let parts = package(&[("word/document.xml", body(&blocks, &section).as_bytes())]);
+        let laid = laid_out(&parts, &faces).expect("it renders");
+        let page = &laid.pages[0];
+        let mut lines: std::collections::BTreeMap<i64, (f64, f64)> =
+            std::collections::BTreeMap::new();
+        for item in text_items(page) {
+            if item.x_pt >= 373.0 && item.text == "aaaaa" {
+                let entry = lines
+                    .entry(line_key(item.baseline_pt))
+                    .or_insert((f64::INFINITY, f64::NEG_INFINITY));
+                entry.0 = entry.0.min(item.x_pt);
+                entry.1 = entry.1.max(item.x_pt + item.width_pt.unwrap_or_default());
+            }
+        }
+        assert!(!lines.is_empty(), "lines moved to the second column");
+        let first = lines.keys().copied().min().expect("a line");
+        for (key, (left, right)) in lines {
+            let middle = f64::midpoint(left, right);
+            let expected = if key == first {
+                f64::midpoint(373.0 + 36.0, 523.0)
+            } else {
+                448.0
+            };
+            assert!(
+                (middle - expected).abs() < 0.5,
+                "the centered line at baseline {} keeps its box's center: {middle}",
+                key_baseline(key)
+            );
+        }
+    }
+
+    #[test]
+    fn a_centered_first_line_with_an_indent_centers_its_own_extent() {
+        let blocks = r#"<w:p><w:pPr><w:jc w:val="center"/><w:ind w:firstLine="720"/></w:pPr><w:r><w:t>aaa</w:t></w:r></w:p>"#;
+        let laid = laid_out(&alone(blocks), Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        let items = text_items(page);
+        let left = items
+            .iter()
+            .map(|item| item.x_pt)
+            .fold(f64::INFINITY, f64::min);
+        let right = items
+            .iter()
+            .map(|item| item.x_pt + item.width_pt.unwrap_or_default())
+            .fold(f64::NEG_INFINITY, f64::max);
+        let middle = f64::midpoint(left, right);
+        let column = f64::midpoint(72.0 + 36.0, column_right(page));
+        assert!(
+            (middle - column).abs() < 0.5,
+            "the indented first line is centered in its own box: {middle} against {column}"
+        );
+    }
+
+    #[test]
+    fn a_justified_last_line_rewrapped_into_a_narrower_column_is_not_stretched() {
+        let faces = crate::test_support::font::uniform("az");
+        let section = unequal_two_column_section(&faces, 8);
+        let filler = line_paragraph("", &["a"; 8]);
+        let text = ["aaaaa"; 8].join(" ");
+        let trailing = ["zzzzz"; 200].join(" ");
+        let blocks = format!(
+            r#"{filler}<w:p><w:pPr><w:jc w:val="both"/></w:pPr><w:r><w:t>{text}</w:t></w:r></w:p><w:p><w:r><w:t>{trailing}</w:t></w:r></w:p>"#
+        );
+        let parts = package(&[("word/document.xml", body(&blocks, &section).as_bytes())]);
+        let laid = laid_out(&parts, &faces).expect("it renders");
+        let page = &laid.pages[0];
+        let mut lines: std::collections::BTreeMap<i64, (f64, f64)> =
+            std::collections::BTreeMap::new();
+        for item in text_items(page) {
+            if item.x_pt >= 373.0 && item.text == "aaaaa" {
+                let entry = lines
+                    .entry(line_key(item.baseline_pt))
+                    .or_insert((f64::INFINITY, f64::NEG_INFINITY));
+                entry.0 = entry.0.min(item.x_pt);
+                entry.1 = entry.1.max(item.x_pt + item.width_pt.unwrap_or_default());
+            }
+        }
+        assert!(lines.len() >= 2, "the moved line rewrapped: {lines:?}");
+        let ends: Vec<f64> = lines.values().map(|(_, right)| *right).collect();
+        assert!(
+            (ends[0] - 523.0).abs() < 0.5,
+            "the earlier line is justified to the column's edge: {}",
+            ends[0]
+        );
+        assert!(
+            ends[ends.len() - 1] < 523.0 - 5.0,
+            "the paragraph's last line is left alone: {}",
+            ends[ends.len() - 1]
+        );
+    }
+
+    #[test]
+    fn a_justified_paragraph_keeps_its_remaining_lines_justified_after_a_rewrap() {
+        let faces = crate::test_support::font::uniform("az");
+        let section = unequal_two_column_section(&faces, 8);
+        let filler = line_paragraph("", &["a"; 8]);
+        let text = ["aaaaa"; 80].join(" ");
+        let blocks = format!(
+            r#"{filler}<w:p><w:pPr><w:jc w:val="both"/></w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>"#
+        );
+        let parts = package(&[("word/document.xml", body(&blocks, &section).as_bytes())]);
+        let laid = laid_out(&parts, &faces).expect("it renders");
+        let mut lines: std::collections::BTreeMap<i64, f64> = std::collections::BTreeMap::new();
+        for item in text_items(&laid.pages[0]) {
+            if item.x_pt >= 373.0 && item.text == "aaaaa" {
+                let right = item.x_pt + item.width_pt.unwrap_or_default();
+                let entry = lines.entry(line_key(item.baseline_pt)).or_insert(right);
+                *entry = entry.max(right);
+            }
+        }
+        assert!(
+            lines.len() >= 3,
+            "the paragraph wraps after the rewrap: {lines:?}"
+        );
+        let ends: Vec<f64> = lines.values().copied().collect();
+        for (index, end) in ends.iter().enumerate() {
+            if index + 1 == ends.len() && laid.pages.len() == 1 {
+                assert!(
+                    *end < 523.0 - 5.0,
+                    "the paragraph's last line stays at its natural width: {end}"
+                );
+            } else {
+                assert!(
+                    (end - 523.0).abs() < 0.5,
+                    "line {index} keeps the second column's right edge: {end}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_strongly_justified_underlined_line_merges_into_one_band() {
+        let text = "aa bb";
+        let faces = crate::test_support::font::uniform(text);
+        let laid = laid_out(
+            &alone(&format!(
+                r#"<w:p><w:pPr><w:jc w:val="distribute"/></w:pPr><w:r><w:rPr><w:u w:val="single"/></w:rPr><w:t>{text}</w:t></w:r></w:p>"#
+            )),
+            &faces,
+        )
+        .expect("it renders");
+        let rules = rule_items(&laid.pages[0]);
+        assert_eq!(rules.len(), 1, "one underline spans both words: {rules:?}");
+        assert!(
+            rules[0].width_pt > 200.0,
+            "the band crosses the stretched space: {}",
+            rules[0].width_pt
+        );
+    }
+
+    #[test]
+    fn a_list_item_after_a_deeper_first_item_uses_its_own_start() {
+        let levels = concat!(
+            r#"<w:lvl w:ilvl="0"><w:start w:val="5"/><w:numFmt w:val="decimal"/>"#,
+            r#"<w:lvlText w:val="%1."/></w:lvl>"#,
+            r#"<w:lvl w:ilvl="1"><w:start w:val="1"/><w:numFmt w:val="decimal"/>"#,
+            r#"<w:lvlText w:val="%1.%2"/></w:lvl>"#,
+        );
+        let numbering = format!(
+            r#"<w:numbering><w:abstractNum w:abstractNumId="0">{levels}</w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>"#
+        );
+        let blocks = [
+            numbered_paragraph(1, "1", "item"),
+            numbered_paragraph(0, "1", "item"),
+        ]
+        .concat();
+        let laid = laid_out(&numbered(&blocks, &numbering), Faces::carried()).expect("it renders");
+        let markers: Vec<String> = text_items(&laid.pages[0])
+            .into_iter()
+            .map(|item| item.text.clone())
+            .filter(|text| text != "item")
+            .collect();
+        assert_eq!(markers, ["5.1", "5."]);
+    }
+
+    #[test]
+    fn document_stated_formats_are_escaped_in_notes() {
+        let section = SECTION.replace(
+            "<w:sectPr>",
+            r#"<w:sectPr><w:pgNumType w:start="1" w:fmt="bad&#10;fmt"/>"#,
+        );
+        let numbering = concat!(
+            r#"<w:numbering><w:abstractNum w:abstractNumId="0">"#,
+            r#"<w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="bad&#10;fmt"/>"#,
+            r#"<w:lvlText w:val="%1."/></w:lvl></w:abstractNum>"#,
+            r#"<w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>"#,
+        );
+        let blocks = numbered_paragraph(0, "1", "item");
+        let parts = package(&[
+            ("word/document.xml", body(&blocks, &section).as_bytes()),
+            ("word/numbering.xml", numbering.as_bytes()),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert!(
+            page.notes
+                .iter()
+                .all(|note| !note.chars().any(char::is_control)),
+            "no note carries a control character: {:?}",
+            page.notes
+        );
+        let escaped = "bad\\nfmt";
+        for key in ["render_page_number_fallback", "render_numbering_fallback"] {
+            let expected = vocabulary().marks.format(key, &[("format", escaped)]);
+            assert!(
+                page.notes.contains(&expected),
+                "the {key} note escapes its format: {:?}",
+                page.notes
+            );
+        }
+    }
+
+    #[test]
+    fn a_clipped_word_past_the_page_edge_is_named_as_a_gap() {
+        let blocks = concat!(
+            r#"<w:p><w:pPr><w:ind w:left="12000" w:right="2000"/></w:pPr>"#,
+            r"<w:r><w:t>word</w:t></w:r></w:p>",
+        );
+        let laid = laid_out(&alone(blocks), Faces::carried()).expect("it renders");
+        let rendered =
+            crate::render::finish::finish(crate::vocabulary::Family::Docx, laid, |pages, fit| {
+                crate::render::draw::draw_pages(
+                    pages,
+                    fit,
+                    vocabulary().reading.raster_long_side_px,
+                    vocabulary().reading.raster_max_scale,
+                    Faces::carried(),
+                )
+            });
+        let crate::render::Rendered::Pages { pages, .. } = rendered else {
+            panic!("the document renders");
+        };
+        assert!(
+            pages[0]
+                .unshown
+                .iter()
+                .any(|line| line.contains("past the page's edge")),
+            "the clipped word past the page is named: {:?}",
+            pages[0].unshown
+        );
+    }
+
+    #[test]
+    fn a_huge_page_number_start_saturates_without_overflow() {
+        let section = SECTION.replace(
+            "<w:sectPr>",
+            concat!(
+                r#"<w:sectPr><w:pgNumType w:start="18446744073709551615"/>"#,
+                r#"<w:footerReference w:type="default" r:id="rIdFooter"/>"#,
+            ),
+        );
+        let footer = concat!(
+            r"<w:ftr><w:p><w:r>",
+            r#"<w:fldChar w:fldCharType="begin"/></w:r>"#,
+            r"<w:r><w:instrText>PAGE</w:instrText></w:r>",
+            r#"<w:r><w:fldChar w:fldCharType="separate"/></w:r>"#,
+            r#"<w:r><w:fldChar w:fldCharType="end"/></w:r></w:p></w:ftr>"#,
+        );
+        let blocks = r#"<w:p><w:r><w:t>One</w:t><w:br w:type="page"/><w:t>Two</w:t></w:r></w:p>"#;
+        let parts = package(&[
+            ("word/document.xml", body(blocks, &section).as_bytes()),
+            (
+                "word/_rels/document.xml.rels",
+                relationships(&[("rIdFooter", "footer1.xml")]).as_bytes(),
+            ),
+            ("word/footer1.xml", footer.as_bytes()),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert_eq!(laid.pages.len(), 2);
+        let label = "9223372036854775807";
+        for page in &laid.pages {
+            assert!(
+                lines_of(&page.items)
+                    .iter()
+                    .any(|line| line.text.contains(label)),
+                "the saturated page number is printed: {:?}",
+                lines_of(&page.items)
+            );
+        }
+    }
+
+    #[test]
+    fn a_multi_column_section_paginates_without_a_spill_page() {
+        let two = section_of_lines(10).replace(
+            "<w:sectPr>",
+            r#"<w:sectPr><w:cols w:num="2" w:space="720"/>"#,
+        );
+        let text = "alpha beta gamma delta ".repeat(100);
+        let blocks = format!("<w:p><w:r><w:t>{text}</w:t></w:r></w:p>");
+        let parts = package(&[("word/document.xml", body(&blocks, &two).as_bytes())]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let counts: Vec<usize> = laid
+            .pages
+            .iter()
+            .map(|page| lines_of(&page.items).len())
+            .collect();
+        assert_eq!(laid.pages.len(), 3, "{counts:?}");
+        assert_eq!(counts, [20, 20, 10]);
+        let xs: Vec<f64> = lines_of(&laid.pages[0].items)
+            .into_iter()
+            .map(|line| line.x_pt)
+            .collect();
+        assert!(
+            xs.windows(2).all(|pair| pair[0] <= pair[1] + 0.01),
+            "the first column is read before the second: {xs:?}"
+        );
+        let first = "alpha beta gamma delta ".repeat(50);
+        let second = "one two three four ".repeat(50);
+        let blocks = format!(
+            r#"<w:p><w:r><w:t>{first}</w:t><w:br w:type="page"/><w:t>{second}</w:t></w:r></w:p>"#
+        );
+        let parts = package(&[("word/document.xml", body(&blocks, &two).as_bytes())]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let counts: Vec<usize> = laid
+            .pages
+            .iter()
+            .map(|page| lines_of(&page.items).len())
+            .collect();
+        assert_eq!(laid.pages.len(), 3, "{counts:?}");
+        assert_eq!(counts[0], 20, "the page before the explicit break is full");
+        assert_eq!(counts[1], 5);
+        assert_eq!(counts[2], 19);
+    }
+
+    #[test]
+    fn a_multi_column_flow_past_the_page_bound_stops_and_names_the_truncation() {
+        let two = section_of_lines(1).replace(
+            "<w:sectPr>",
+            r#"<w:sectPr><w:cols w:num="2" w:space="720"/>"#,
+        );
+        let lines = vec!["a"; 2002];
+        let blocks = line_paragraph("", &lines);
+        let parts = package(&[("word/document.xml", body(&blocks, &two).as_bytes())]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert_eq!(laid.pages.len(), vocabulary().render.pages_max);
+        assert!(
+            laid.unshown
+                .contains(&crate::render::finish::truncated_mark()),
+            "the pages past the bound are named: {:?}",
+            laid.unshown
+        );
+    }
+
+    #[test]
+    fn a_multi_column_section_with_a_line_taller_than_its_body_still_finishes() {
+        let two = concat!(
+            r#"<w:sectPr><w:pgSz w:w="11906" w:h="400"/>"#,
+            r#"<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/>"#,
+            r#"<w:cols w:num="2" w:space="720"/></w:sectPr>"#,
+        );
+        let blocks = r#"<w:p><w:pPr><w:rPr><w:sz w:val="400"/></w:rPr></w:pPr><w:r><w:rPr><w:sz w:val="400"/></w:rPr><w:t>Tall</w:t></w:r></w:p>"#;
+        let parts = package(&[("word/document.xml", body(blocks, two).as_bytes())]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert!(!laid.pages.is_empty());
+        assert!(laid.pages.len() <= vocabulary().render.pages_max);
+    }
+
+    #[test]
+    fn a_page_break_before_starts_a_page_at_the_top_of_a_column() {
+        let two = SECTION.replace(
+            "<w:sectPr>",
+            r#"<w:sectPr><w:cols w:num="2" w:space="720"/>"#,
+        );
+        let blocks = concat!(
+            r#"<w:p><w:r><w:t>Left</w:t><w:br w:type="column"/></w:r></w:p>"#,
+            r#"<w:p><w:pPr><w:pageBreakBefore/></w:pPr><w:r><w:t>Next</w:t></w:r></w:p>"#,
+        );
+        let parts = package(&[("word/document.xml", body(blocks, &two).as_bytes())]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert_eq!(laid.pages.len(), 2, "a column top is not a page top");
+        assert!(
+            lines_of(&laid.pages[1].items)
+                .iter()
+                .any(|line| line.text.contains("Next"))
+        );
+    }
+
+    #[test]
+    fn a_keep_next_paragraph_keeps_its_own_planned_lines() {
+        let filler: String = (0..55).map(|at| one_line(&format!("filler{at}"))).collect();
+        let target = line_paragraph(
+            r#"<w:keepNext/><w:widowControl w:val="0"/>"#,
+            &["one", "two", "three"],
+        );
+        let next = one_line("next");
+        let blocks = format!("{filler}{target}{next}");
+        let parts = package(&[(
+            "word/document.xml",
+            body(&blocks, &section_of_lines(57)).as_bytes(),
+        )]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert_eq!(
+            lines_of(&laid.pages[0].items).len(),
+            57,
+            "the keep-next paragraph's first lines stay on the page it starts on"
+        );
+    }
+    #[test]
+    fn a_multi_column_page_after_an_explicit_page_break_balances_its_lines() {
+        let two = section_of_lines(10).replace(
+            "<w:sectPr>",
+            r#"<w:sectPr><w:cols w:num="2" w:space="720"/>"#,
+        );
+        let target = line_paragraph(
+            "<w:pageBreakBefore/>",
+            &["one", "two", "three", "four", "five"],
+        );
+        let blocks = format!("{}{target}", one_line("Before"));
+        let parts = package(&[("word/document.xml", body(&blocks, &two).as_bytes())]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert_eq!(laid.pages.len(), 2);
+        let page = &laid.pages[1];
+        let middle = 72.0 + (page.width_pt - 144.0 - 36.0) / 2.0 + 18.0;
+        let lines = lines_of(&page.items);
+        let left = lines.iter().filter(|line| line.x_pt < middle).count();
+        let right = lines.len() - left;
+        assert_eq!(lines.len(), 5, "{lines:?}");
+        assert!(left.abs_diff(right) <= 1, "{left} against {right}");
+    }
+    #[test]
+    fn a_reflowed_list_item_keeps_its_marker_and_text_apart() {
+        let faces = crate::test_support::font::uniform("alpha beta gamma delta 10.");
+        let section = unequal_two_column_section(&faces, 8);
+        let numbering = concat!(
+            r#"<w:numbering><w:abstractNum w:abstractNumId="0">"#,
+            r#"<w:lvl w:ilvl="0"><w:start w:val="10"/><w:numFmt w:val="decimal"/>"#,
+            r#"<w:lvlText w:val="%1."/><w:lvlJc w:val="right"/>"#,
+            r#"<w:pPr><w:ind w:left="720" w:hanging="180"/></w:pPr></w:lvl>"#,
+            r#"</w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>"#,
+        );
+        let filler = line_paragraph("", &["a"; 8]);
+        let target = r#"<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>alpha beta gamma delta</w:t></w:r></w:p>"#;
+        let blocks = format!("{filler}{target}");
+        let parts = package(&[
+            ("word/document.xml", body(&blocks, &section).as_bytes()),
+            ("word/numbering.xml", numbering.as_bytes()),
+        ]);
+        let laid = laid_out(&parts, &faces).expect("it renders");
+        let items = text_items(&laid.pages[0]);
+        let marker = items
+            .iter()
+            .find(|item| item.text == "10.")
+            .expect("the marker");
+        let alpha = items
+            .iter()
+            .find(|item| item.text == "alpha")
+            .expect("the word after the marker");
+        assert!(
+            alpha.x_pt >= marker.x_pt + marker.width_pt.unwrap_or_default() - 0.01,
+            "the text starts after the marker: {} against {}",
+            alpha.x_pt,
+            marker.x_pt + marker.width_pt.unwrap_or_default()
+        );
+        let line = lines_of(&laid.pages[0].items)
+            .into_iter()
+            .find(|line| line.text.contains("alpha"))
+            .expect("the reflowed line");
+        assert!(
+            line.text.starts_with("10. alpha"),
+            "the marker and text stay separate in the line: {:?}",
+            line.text
+        );
+    }
+
+    #[test]
+    fn unequal_columns_paginate_by_each_columns_width() {
+        let two = SECTION.replace(
+            "</w:sectPr>",
+            r#"<w:cols w:num="2" w:space="720" w:equalWidth="0"><w:col w:w="5300"/><w:col w:w="3000"/></w:cols></w:sectPr>"#,
+        );
+        let text = vec!["alpha"; 120].join(" ");
+        let blocks = format!(r"<w:p><w:r><w:t>{text}</w:t></w:r></w:p>");
+        let parts = package(&[("word/document.xml", body(&blocks, &two).as_bytes())]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert_eq!(laid.pages.len(), 1, "the two columns fit one page");
+        let lines = lines_of(&laid.pages[0].items);
+        let middle = 72.0 + 265.0 + 18.0;
+        let left = lines.iter().filter(|line| line.x_pt < middle).count();
+        let right = lines.len() - left;
+        assert!(left > 0 && right > 0, "{left} against {right}");
+        assert!(
+            text_items(&laid.pages[0]).iter().all(|item| {
+                item.x_pt + item.width_pt.unwrap_or_default() <= laid.pages[0].width_pt + 0.5
+            }),
+            "no run runs past the page"
+        );
     }
 }

@@ -83,7 +83,7 @@ const DIGITS: &[u8] = b"0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRST
 
 /// A run's font, as the layout and the renderer read it: the face, its size, its weight and slant,
 /// and the two settings that change how wide its characters are drawn.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Font {
     /// The face's name. An absent name is the default face.
     pub(crate) name: Option<String>,

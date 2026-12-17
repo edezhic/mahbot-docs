@@ -626,6 +626,9 @@ where
     let office_absence = office.not_compared.clone();
     controls.extend(office.controls);
     outcomes.extend(office.outcomes);
+    // A recorded decision may declare a difference the reference itself does not share; only the
+    // exact divergence key it names is marked as that departure.
+    prepared.decisions.mark_declared_departures(&mut outcomes);
     // A document the run reported as not compared — the record holds no entry for it, or holds no
     // such page — was judged by nothing, so its decisions are neither used nor stale.
     let compared: BTreeSet<&str> = outcomes

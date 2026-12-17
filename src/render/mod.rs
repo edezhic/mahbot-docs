@@ -103,6 +103,7 @@ mod page;
 mod pdf;
 mod pptx;
 pub(crate) mod shape;
+mod text;
 mod theme;
 mod xlsx;
 mod xml;
@@ -200,9 +201,8 @@ pub struct RenderedPage {
     /// could not be embedded in this page, a box standing where no face drew the character, a line
     /// standing on another face's height, a run drawn at a smaller size, an anchor the page could
     /// not measure, an equation it could not lay out. What is true of the whole document — the
-    /// family a named face was drawn in, a face that could not be read, a justified document drawn
-    /// left-aligned — is in [`Rendered::Pages::notes`] instead, stated once rather than on every
-    /// page that met it.
+    /// family a named face was drawn in, a face that could not be read — is in
+    /// [`Rendered::Pages::notes`] instead, stated once rather than on every page that met it.
     pub notes: Vec<String>,
     /// What was found on it and not drawn — one line per kind, and one per fault no kind covers, such
     /// as a run that lands outside the page. The one kind that also names a fault where the page drew
@@ -243,10 +243,10 @@ pub enum Rendered {
         unsupported: Vec<String>,
         /// What the document stated differently from the way it was drawn, one line each, and only the
         /// facts that are true of the whole document: the family a named one was drawn in instead, a
-        /// face that could not be read, a justified document drawn left-aligned, a slide size one
+        /// face that could not be read, a slide size one
         /// axis of which it left out, a paper code this renderer does not know, a placeholder drawn
-        /// where its kind puts it, a section or a column count the pages are not drawn in, and what a
-        /// formula pass came to. What one page found is that page's own
+        /// where its kind puts it, and what a formula pass came to.
+        /// What one page found is that page's own
         /// [`notes`](RenderedPage::notes). Not losses — the report of what was not drawn holds
         /// those — so a reader learns what was done and neither list contradicts the other.
         notes: Vec<String>,
@@ -562,13 +562,57 @@ fn text_of(item: &Item) -> Option<&Text> {
     }
 }
 
+/// Where a run is reported on the page: its baseline start, mapped through the shape transform it is
+/// drawn under when it has one.
+fn reported_place(text: &Text) -> (f64, f64) {
+    match &text.transform {
+        Some(transform) => transform.apply(text.x_pt, text.baseline_pt),
+        None => (text.x_pt, text.baseline_pt),
+    }
+}
+
+fn by_position(one: &Run<'_>, other: &Run<'_>) -> std::cmp::Ordering {
+    one.text
+        .baseline_pt
+        .total_cmp(&other.text.baseline_pt)
+        .then(one.text.x_pt.total_cmp(&other.text.x_pt))
+        .then(one.order.cmp(&other.order))
+}
+
+fn by_x(one: &Run<'_>, other: &Run<'_>) -> std::cmp::Ordering {
+    one.text
+        .x_pt
+        .total_cmp(&other.text.x_pt)
+        .then(one.order.cmp(&other.order))
+}
+
+/// Split runs already sorted by position into bands whose baselines lie within `band` of the first.
+fn baseline_bands(mut runs: Vec<Run<'_>>, band: f64) -> Vec<Vec<Run<'_>>> {
+    runs.sort_by(by_position);
+    let mut bands: Vec<Vec<Run<'_>>> = Vec::new();
+    for run in runs {
+        let joins = bands
+            .last()
+            .and_then(|part| part.first())
+            .is_some_and(|first| (first.text.baseline_pt - run.text.baseline_pt).abs() <= band);
+        if joins && let Some(last) = bands.last_mut() {
+            last.push(run);
+        } else {
+            bands.push(vec![run]);
+        }
+    }
+    bands
+}
+
 /// Group a page's text items into visual lines and hand each band and its placed line to `finish`.
 ///
-/// A line is a band of runs whose baselines are within [`line_band_pt`] of each other, the same band
-/// the record's extractor groups by, so the two sides agree on what a line is. A footnote marker
-/// stands a fraction of its size above the text it belongs to and is part of that line while that
-/// fraction is inside the band; the line's position is its widest run's baseline — the text, not the
-/// marker — and its size is the largest on it.
+/// Runs carrying a visual line id are grouped and ordered by their flow and line id, so a page's
+/// header, body, notes and footer keep that order, and a column's lines and a table row's cells keep
+/// the flow's reading order; runs without one are grouped by baselines within [`line_band_pt`], the
+/// same band the record's extractor uses. A footnote marker stands a fraction of its size above the
+/// text it belongs to and is part of that line while that fraction is inside the band. A line's
+/// position is its first run in reading order when transformed, otherwise its widest run's baseline
+/// — the text, not the marker — and its size is the largest on it.
 ///
 /// Two runs are joined by a space when the document states one between them, or when the gap between
 /// them is wider than [`line_gap_pt`]. The first rule is what a run the document states separately
@@ -582,11 +626,15 @@ fn text_of(item: &Item) -> Option<&Text> {
 ///
 /// [`line_band_pt`]: crate::vocabulary::RenderBounds::line_band_pt
 /// [`line_gap_pt`]: crate::vocabulary::RenderBounds::line_gap_pt
+#[expect(
+    clippy::too_many_lines,
+    reason = "one page's runs grouped into visual lines in reading order, with their text"
+)]
 fn banded<T>(
     items: &[Item],
     mut finish: impl FnMut(&[Run<'_>], &Run<'_>, PlacedLine) -> T,
 ) -> Vec<T> {
-    let mut runs: Vec<Run<'_>> = items
+    let runs: Vec<Run<'_>> = items
         .iter()
         .enumerate()
         .filter_map(|(index, item)| {
@@ -597,40 +645,80 @@ fn banded<T>(
             })
         })
         .collect();
-    runs.sort_by(|one, other| {
-        one.text
-            .baseline_pt
-            .total_cmp(&other.text.baseline_pt)
-            .then(one.text.x_pt.total_cmp(&other.text.x_pt))
-            .then(one.order.cmp(&other.order))
-    });
     let band = vocabulary().render.line_band_pt;
+    let lines_stated = runs.iter().any(|run| run.text.line_id != 0);
     let mut bands: Vec<Vec<Run<'_>>> = Vec::new();
-    for run in runs {
-        let joins = bands
-            .last()
-            .and_then(|band| band.first())
-            .is_some_and(|first| (first.text.baseline_pt - run.text.baseline_pt).abs() <= band);
-        if joins {
-            bands.last_mut().expect("a band was just found").push(run);
-        } else {
-            bands.push(vec![run]);
+    if lines_stated {
+        let mut by_line: std::collections::BTreeMap<(u8, u64), Vec<Run<'_>>> =
+            std::collections::BTreeMap::new();
+        let mut unstated: std::collections::BTreeMap<u8, Vec<Run<'_>>> =
+            std::collections::BTreeMap::new();
+        for run in runs {
+            if run.text.line_id == 0 {
+                unstated.entry(run.text.flow_rank).or_default().push(run);
+            } else {
+                by_line
+                    .entry((run.text.flow_rank, run.text.line_id))
+                    .or_default()
+                    .push(run);
+            }
         }
+        for (_, group) in by_line {
+            for mut part in baseline_bands(group, band) {
+                part.sort_by(by_x);
+                bands.push(part);
+            }
+        }
+        for (rank, group) in unstated {
+            for mut part in baseline_bands(group, band) {
+                let baseline = part[0].text.baseline_pt;
+                if let Some(existing) = bands.iter_mut().find(|existing| {
+                    existing[0].text.flow_rank == rank
+                        && (existing[0].text.baseline_pt - baseline).abs() <= band
+                }) {
+                    existing.append(&mut part);
+                    existing.sort_by(by_x);
+                } else {
+                    part.sort_by(by_x);
+                    let at = bands
+                        .iter()
+                        .rposition(|existing| existing[0].text.flow_rank <= rank)
+                        .map_or(0, |index| index + 1);
+                    bands.insert(at, part);
+                }
+            }
+        }
+    } else {
+        bands = baseline_bands(runs, band);
     }
     let mut lines = Vec::with_capacity(bands.len());
     for mut band in bands {
-        band.sort_by(|one, other| one.text.x_pt.total_cmp(&other.text.x_pt));
-        let anchor = band
+        band.sort_by(by_x);
+        let Some(anchor) = band
             .iter()
             .max_by(|one, other| one.width.total_cmp(&other.width))
-            .expect("a band holds at least one run");
-        let mut line = PlacedLine {
-            text: String::new(),
-            x_pt: band[0].text.x_pt,
-            y_pt: anchor.text.baseline_pt,
-            size_pt: 0.0,
+        else {
+            continue;
         };
         let right_to_left = band[0].text.direction == crate::font::order::Direction::Rtl;
+        let Some(first) = (if right_to_left {
+            band.last()
+        } else {
+            band.first()
+        }) else {
+            continue;
+        };
+        let (line_x, line_y) = if band.iter().any(|run| run.text.transform.is_some()) {
+            reported_place(first.text)
+        } else {
+            (band[0].text.x_pt, anchor.text.baseline_pt)
+        };
+        let mut line = PlacedLine {
+            text: String::new(),
+            x_pt: line_x,
+            y_pt: line_y,
+            size_pt: 0.0,
+        };
         let gap = vocabulary().render.line_gap_pt;
         // The first run in reading order: the leftmost of a left-to-right line and the rightmost of a
         // right-to-left one.
@@ -656,7 +744,8 @@ fn banded<T>(
                     line.text.push(' ');
                 }
             }
-            line.text.push_str(&run.text.text);
+            line.text
+                .push_str(run.text.reported.as_deref().unwrap_or(&run.text.text));
             line.size_pt = line.size_pt.max(run.text.size_pt);
             end = if right_to_left {
                 run.text.x_pt

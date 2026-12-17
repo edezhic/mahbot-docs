@@ -199,8 +199,8 @@ fn a_document_the_engine_wrote_renders_as_it_reads() {
         .map(|line| line.text.as_str())
         .collect();
     assert!(first.contains(&"Quarterly report"));
-    assert!(first.iter().any(|line| line.contains("Region Revenue")));
-    assert!(first.iter().any(|line| line.contains("North 1 200")));
+    assert!(first.contains(&"Region Revenue"), "{first:?}");
+    assert!(first.contains(&"North 1 200"), "{first:?}");
     assert!(first.contains(&"Page 1 of 2"));
     let second: Vec<&str> = pages[1]
         .lines
@@ -1275,15 +1275,15 @@ fn render_parts(
 /// The marks a render states about the document rather than about one thing it did not draw: what the
 /// document stated differently from the way it was drawn — a run at a smaller size, a page's own
 /// margins, a placeholder drawn where its kind puts it, an anchor resolved to the text's own place, a
-/// justified document drawn left-aligned — and what the formula pass as a whole came to. They are
+/// slide size stated partially — and what the formula pass as a whole came to. They are
 /// notes, never losses (`document_engine::render`'s module doc states the rule). The list is kept by
 /// hand, so the test below also checks the other direction — every line a corpus render puts in its
 /// notes is one of these — and a new mark of this kind therefore cannot slip in unlisted.
-const NOTES: [&str; 26] = [
+const NOTES: [&str; 28] = [
     "formula_not_computed",
     "formula_seed_derived",
     "render_anchor_unresolved",
-    "render_columns",
+    "render_autofit_unscaled",
     "render_face_absent",
     "render_face_boxes",
     "render_face_no_outline",
@@ -1295,17 +1295,19 @@ const NOTES: [&str; 26] = [
     "render_face_untrusted",
     "render_faces_cut_short",
     "render_formula_cached",
-    "render_justified",
     "render_line_face",
     "render_math_unlaid",
     "render_margins_refused",
+    "render_numbering_fallback",
+    "render_page_number_fallback",
     "render_page_size_ignored",
     "render_paper_unknown",
     "render_placeholder_default",
-    "render_sections",
     "render_size_clamped",
     "render_slide_size_ignored",
     "render_slide_size_partial",
+    "render_underline_style",
+    "render_vertical_stacked",
 ];
 
 #[test]

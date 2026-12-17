@@ -241,6 +241,66 @@ pub const NAMED_CAMBRIA: Document = Document {
     engine_computed: &[],
 };
 
+/// A Word document whose word is wider than its column: the engine clips it at the column's edge,
+/// a deliberate departure from the reference.
+pub const CLIPPED_WORD: Document = Document {
+    id: "docx/clipped-word",
+    format: Format::Docx,
+    source: Source::Direct(document_engine::test_support::build::docx_clipped_word),
+    formula: NO_INPUT,
+    volatile_cells: &[],
+    steps: &[],
+    layout: Layout::PagesClaimed,
+    blank: &[],
+    not_shown: &[],
+    engine_computed: &[],
+};
+
+/// A Word document whose list format needs a language rule: the engine draws decimal and names it,
+/// a deliberate departure from the reference.
+pub const NUMBERING_FALLBACK: Document = Document {
+    id: "docx/numbering-fallback",
+    format: Format::Docx,
+    source: Source::Direct(document_engine::test_support::build::docx_numbering_fallback),
+    formula: NO_INPUT,
+    volatile_cells: &[],
+    steps: &[],
+    layout: Layout::PagesClaimed,
+    blank: &[],
+    not_shown: &[],
+    engine_computed: &[],
+};
+
+/// A Word document whose two-column section spans more than one page: the last page balances its
+/// columns and no single line spills onto a page of its own.
+pub const COLUMNS_PAGINATED: Document = Document {
+    id: "docx/columns-paginated",
+    format: Format::Docx,
+    source: Source::Direct(document_engine::test_support::build::docx_columns_paginated),
+    formula: NO_INPUT,
+    volatile_cells: &[],
+    steps: &[],
+    layout: Layout::PagesClaimed,
+    blank: &[],
+    not_shown: &[],
+    engine_computed: &[],
+};
+
+/// A deck whose text asks to shrink without a stored scale: the engine draws the stated size and
+/// names it, a deliberate departure from the reference.
+pub const AUTOFIT_WITHOUT_SCALE: Document = Document {
+    id: "pptx/autofit-without-scale",
+    format: Format::Pptx,
+    source: Source::Direct(document_engine::test_support::build::pptx_autofit_without_scale),
+    formula: NO_INPUT,
+    volatile_cells: &[],
+    steps: &[],
+    layout: Layout::PagesClaimed,
+    blank: &[],
+    not_shown: &[],
+    engine_computed: &[],
+};
+
 /// Every document the record covers, in the order the record states them.
 pub fn documents() -> &'static [Document] {
     &[
@@ -248,6 +308,10 @@ pub fn documents() -> &'static [Document] {
         NAMED_CALIBRI,
         NAMED_COURIER,
         NAMED_CAMBRIA,
+        CLIPPED_WORD,
+        NUMBERING_FALLBACK,
+        COLUMNS_PAGINATED,
+        AUTOFIT_WITHOUT_SCALE,
         PICTURE,
         BLANK_PAGE,
         HEADER_ONLY_PAGE,

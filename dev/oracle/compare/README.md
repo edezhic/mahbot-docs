@@ -409,7 +409,10 @@ placement, a size or a break), `dots-differ` (the same, once a run of dots and t
 set aside), `picture-moved` (a recorded picture stands at the recorded box elsewhere on the page),
 `default-paper` (the engine printed the page on the vocabulary's stated default paper),
 `formula-value` (the page holds every word the record does, and the one it lacks is a formula value
-the workbook does not state), and `unexplained`.
+the workbook does not state), `declared-departure` (the page differs from the reference as a
+recorded departure states), and `unexplained`. A `declared-departure` decision also records the
+mechanical cause it overrides as `observed_cause`; the run refuses it if the divergence now shows a
+different mechanical cause, so the departure cannot absorb a later regression at the same key.
 
 A decision whose key no longer occurs, whose key now occurs a different number of times, or whose
 key now shows another cause, is **stale and fails the run**: the page it was reviewed on is not the

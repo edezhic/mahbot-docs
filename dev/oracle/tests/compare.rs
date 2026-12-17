@@ -262,6 +262,7 @@ fn a_stale_decision_is_reported_and_a_live_one_is_used() {
             key: "pdf/text/1/pixels".to_string(),
             count: 1,
             cause: Cause::Unexplained,
+            observed_cause: None,
             category: Category::OutsideQuirk,
             reason: "a decision for this test".to_string(),
         }],
@@ -311,6 +312,7 @@ fn a_stale_decision_is_reported_and_a_live_one_is_used() {
             key: "pdf/picture/1/pixels".to_string(),
             count: 1,
             cause: Cause::Unexplained,
+            observed_cause: None,
             category: Category::OutsideQuirk,
             reason: "a decision for this test".to_string(),
         }],
@@ -324,6 +326,7 @@ fn a_stale_decision_is_reported_and_a_live_one_is_used() {
             key: "pdf/no-such-document/1/pixels".to_string(),
             count: 1,
             cause: Cause::Unexplained,
+            observed_cause: None,
             category: Category::OutsideQuirk,
             reason: "a decision for this test".to_string(),
         }],
@@ -338,7 +341,11 @@ fn a_stale_decision_is_reported_and_a_live_one_is_used() {
 fn occurrences(count: u32, cause: Cause) -> Occurrences {
     let mut causes = std::collections::BTreeSet::new();
     causes.insert(cause.as_str());
-    Occurrences { count, causes }
+    Occurrences {
+        count,
+        causes,
+        observed: std::collections::BTreeSet::new(),
+    }
 }
 
 #[test]
@@ -526,6 +533,7 @@ fn run_comparison(area: &TempArea, outside: Outside) -> (String, Vec<(String, Ve
             key: format!("{}/1/dimension", CASES[0].id),
             count: 1,
             cause: Cause::Unexplained,
+            observed_cause: None,
             category: Category::EngineDefect,
             reason: "a decision this test records".to_string(),
         });
@@ -1452,7 +1460,7 @@ fn a_recorded_page_the_engine_does_not_hold_is_a_page_count_divergence() {
 #[test]
 fn the_office_comparison_gates_the_committed_corpus() {
     let calibrated = calibration();
-    let judged = crate::oracle::compare::office::run(
+    let mut judged = crate::oracle::compare::office::run(
         &calibrated.office,
         &crate::oracle::run::record_root(),
         &[],
@@ -1476,6 +1484,7 @@ fn the_office_comparison_gates_the_committed_corpus() {
         Decisions::read_with_digest(&Options::new().root).expect("the committed decisions");
     let (statements, _) =
         Statements::read_with_digest(&Options::new().root).expect("the committed statements");
+    decisions.mark_declared_departures(&mut judged.outcomes);
     let compared: BTreeSet<&str> = judged
         .outcomes
         .iter()

@@ -3218,6 +3218,8 @@ impl Band<'_> {
                 width_pt: right * scale,
                 height_pt: GRIDLINE_PT * scale,
                 colour: GRIDLINE_COLOUR,
+                transform: None,
+                restate: None,
             }));
         }
         for column in self.first_column..=self.last_column {
@@ -3231,6 +3233,8 @@ impl Band<'_> {
                 width_pt: GRIDLINE_PT * scale,
                 height_pt: bottom * scale,
                 colour: GRIDLINE_COLOUR,
+                transform: None,
+                restate: None,
             }));
         }
     }
@@ -3286,6 +3290,7 @@ impl Band<'_> {
                 direction,
                 kerning: false,
                 ligatures: false,
+                letter_spacing_pt: 0.0,
             },
             face.size_pt,
         );
@@ -3320,6 +3325,15 @@ impl Band<'_> {
                 direction,
                 kerning: false,
                 ligatures: false,
+                letter_spacing_pt: 0.0,
+                line_id: 0,
+                restate_id: 0,
+                restate_spaces: 0,
+                restate_order: 0,
+                flow_rank: page::FLOW_BODY,
+                count: None,
+                reported: None,
+                clip_x: None,
                 drawn: None,
                 ascent_pt: 0.0,
                 descent_pt: 0.0,
@@ -3362,6 +3376,8 @@ impl Band<'_> {
                 width_pt: box_width * scale,
                 height_pt: box_height * scale,
                 colour,
+                transform: None,
+                restate: None,
             }));
         }
     }
@@ -3777,6 +3793,7 @@ mod tests {
                 direction: Direction::Ltr,
                 kerning: false,
                 ligatures: false,
+                letter_spacing_pt: 0.0,
             },
             CELL_SIZE_PT,
         )

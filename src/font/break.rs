@@ -13,6 +13,8 @@
 //!    the character after it may not start a line, where the character before it may not end one,
 //!    and wherever the character after it is a mark or a default ignorable: a mark belongs to the
 //!    character before it and an ignorable is not drawn at all, so no line can begin with either.
+//!    A soft hyphen is the one ignorable that states a break of its own: a line may start after it,
+//!    and the caller draws the hyphen from the run's own face when the line breaks there.
 //! 3. A script whose words need a dictionary this engine has not is broken only where 1 and 2
 //!    allow, which inside a run of its own letters is nowhere: Thai, Lao, Khmer, Myanmar and the Tai
 //!    scripts state their word boundaries through a dictionary rather than through spaces, and this
@@ -61,6 +63,11 @@ fn prohibits(ranges: &[[u32; 2]], character: char) -> bool {
 #[must_use]
 pub(crate) fn opportunities(characters: &[char], ideographs: bool) -> BTreeSet<usize> {
     let mut found = crate::writing::docx::layout::breaks::breaks(characters, ideographs);
+    for index in 1..characters.len() {
+        if characters[index - 1] == '\u{00AD}' {
+            found.insert(index);
+        }
+    }
     found.retain(|&index| {
         let before = characters[index - 1];
         let after = characters[index];
@@ -156,5 +163,12 @@ mod tests {
         );
         // One character is not a word whose boundaries were missed.
         assert_eq!(unsegmented(&"ก".chars().collect::<Vec<_>>()), None);
+    }
+
+    #[test]
+    fn a_soft_hyphen_is_a_break_opportunity() {
+        let characters: Vec<char> = "hy\u{00AD}phen".chars().collect();
+        assert!(opportunities(&characters, true).contains(&3));
+        assert!(!opportunities(&"ab".chars().collect::<Vec<_>>(), true).contains(&1));
     }
 }

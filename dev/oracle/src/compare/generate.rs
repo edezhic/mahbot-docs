@@ -112,6 +112,7 @@ pub fn allowance(
             key: key.clone(),
             count: occurrences.count,
             cause,
+            observed_cause: None,
             category: Category::EngineDefect,
             reason: format!(
                 "the comparison shows: {detail}. Recorded as a known gap until the drawing work \
@@ -278,6 +279,7 @@ mod tests {
             sub: String::new(),
             attribution: Attribution::Undetermined,
             cause: Cause::Unexplained,
+            observed_cause: None,
             detail: "a difference".to_string(),
         }
     }
@@ -292,6 +294,7 @@ mod tests {
             Occurrences {
                 count: 1,
                 causes: BTreeSet::from([Cause::Unexplained.as_str()]),
+                observed: std::collections::BTreeSet::new(),
             },
         );
         let (decisions, statements) = allowance(
@@ -324,6 +327,7 @@ mod tests {
             Occurrences {
                 count: 1,
                 causes: BTreeSet::from([Cause::Unexplained.as_str()]),
+                observed: std::collections::BTreeSet::new(),
             },
         );
         let existing = Decisions {
@@ -332,6 +336,7 @@ mod tests {
                 key: "pdf/text/1/pixels".to_string(),
                 count: 1,
                 cause: Cause::WordsAgree,
+                observed_cause: None,
                 category: Category::EngineDefect,
                 reason: "a reviewed PDF decision".to_string(),
             }],
@@ -372,6 +377,7 @@ mod tests {
             Occurrences {
                 count: 1,
                 causes: BTreeSet::from([Cause::Unexplained.as_str(), Cause::WordsAgree.as_str()]),
+                observed: std::collections::BTreeSet::new(),
             },
         );
         let existing = Decisions {
@@ -380,6 +386,7 @@ mod tests {
                 key: "docx/report/1/fill/extra".to_string(),
                 count: 1,
                 cause: Cause::Unexplained,
+                observed_cause: None,
                 category: Category::EngineDefect,
                 reason: "a decision this test records".to_string(),
             }],

@@ -439,6 +439,8 @@ pub struct Occurrences {
     pub count: u32,
     /// The distinct causes the comparison found among them.
     pub causes: BTreeSet<&'static str>,
+    /// The mechanical causes before a declared-departure decision relabelled them.
+    pub observed: BTreeSet<&'static str>,
 }
 
 /// A divergence: a difference in a compared quantity, with the quantity named.
@@ -459,6 +461,9 @@ pub struct Divergence {
     pub attribution: Attribution,
     /// What the comparison itself can show this divergence to be, which a decision must accept.
     pub cause: Cause,
+    /// The mechanical cause before a declared-departure decision relabelled `cause`.
+    #[serde(skip)]
+    pub observed_cause: Option<Cause>,
     /// What the two sides showed.
     pub detail: String,
 }
@@ -479,6 +484,7 @@ impl Divergence {
             sub: String::new(),
             attribution,
             cause: Cause::Unexplained,
+            observed_cause: None,
             detail,
         }
     }
@@ -598,6 +604,9 @@ named_readable_from_word! {
         /// The page holds every word the record does in the record's order, and the word it does
         /// not hold is one the engine names as a formula the workbook states no value for.
         FormulaValue => "formula-value",
+        /// A departure a recorded decision declares: the page differs from the reference as stated,
+        /// not by an accident of the engine.
+        DeclaredDeparture => "declared-departure",
         /// The comparison can show nothing about it, so a decision must say a person looked.
         Unexplained => "unexplained",
     }
@@ -720,6 +729,12 @@ impl DocumentOutcome {
             let entry = out.entry(divergence.key.clone()).or_default();
             entry.count += 1;
             entry.causes.insert(divergence.cause.as_str());
+            entry.observed.insert(
+                divergence
+                    .observed_cause
+                    .unwrap_or(divergence.cause)
+                    .as_str(),
+            );
         }
     }
 

@@ -226,6 +226,7 @@ mod tests {
             sub: sub.to_string(),
             attribution: crate::oracle::compare::metric::Attribution::Undetermined,
             cause,
+            observed_cause: None,
             detail: String::new(),
         }
     }

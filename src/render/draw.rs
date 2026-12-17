@@ -287,6 +287,28 @@ fn draw_text(
             draw::number(f)
         );
     }
+    let clipped = if let Some((left, right)) = text.clip_x {
+        let top = text.baseline_pt - text.ascent_pt.max(text.size_pt);
+        let bottom = text.baseline_pt + text.descent_pt.max(text.size_pt * 0.3);
+        let width = (right - left).max(0.0);
+        if width <= 0.0 {
+            if text.transform.is_some() {
+                let _ = writeln!(content, "Q");
+            }
+            return 0;
+        }
+        let _ = write!(
+            content,
+            "q {} {} {} {} re W n ",
+            draw::number(left),
+            draw::number(page.height_pt - bottom),
+            draw::number(width),
+            draw::number((bottom - top).max(0.0))
+        );
+        true
+    } else {
+        false
+    };
     let characters: Vec<char> = text.text.chars().collect();
     for segment in &drawn.segments {
         let Some(font) = fonts.get(&segment.face) else {
@@ -295,6 +317,9 @@ fn draw_text(
         draw_segment(content, font, page, text, &characters, segment);
     }
     let boxes = draw_page_ink(content, fonts, page, text, &characters);
+    if clipped {
+        let _ = writeln!(content, "Q");
+    }
     if text.transform.is_some() {
         let _ = writeln!(content, "Q");
     }
@@ -319,8 +344,8 @@ fn text_matrix(
     let b = -fh * sin;
     let c = fv * sin;
     let d = fv * cos;
-    let e = cx - a * cx - c * cy;
-    let f = cy - b * cx - d * cy;
+    let e = cx - a * cx - c * cy + transform.offset_x_pt;
+    let f = cy - b * cx - d * cy - transform.offset_y_pt;
     (a, b, c, d, e, f)
 }
 
@@ -370,7 +395,7 @@ fn draw_segment(
     let units = f64::from(font.face.units_per_em());
     let right_to_left = !segment.level.is_multiple_of(2);
     let mut expected: Option<(f64, f64)> = None;
-    let mut placed: Option<(f64, f64)> = None;
+    let mut placed = (0.0, 0.0);
     let mut run: Vec<u16> = Vec::new();
     for glyph in &segment.glyphs {
         // A character no face holds is drawn by the page where it names a shape, and as nothing
@@ -395,7 +420,7 @@ fn draw_segment(
                 write_run(content, &run, placed, shear);
                 run.clear();
             }
-            placed = Some((x, y));
+            placed = (x, y);
         }
         run.push(
             font.subset
@@ -431,8 +456,8 @@ fn continues(right_to_left: bool, expected: Option<(f64, f64)>, x: f64, y: f64) 
 
 /// One `Tm` and one `Tj`: the glyphs that continue each other, drawn from where the first of them
 /// stands.
-fn write_run(content: &mut String, codes: &[u16], placed: Option<(f64, f64)>, shear: f64) {
-    let (x, y) = placed.expect("a run of glyphs stands where its first one was placed");
+fn write_run(content: &mut String, codes: &[u16], placed: (f64, f64), shear: f64) {
+    let (x, y) = placed;
     let _ = writeln!(
         content,
         "1 0 {} 1 {} {} Tm <{}> Tj",
@@ -655,9 +680,25 @@ fn draw_path(content: &mut String, page: &Page, path: &Path) {
 /// Draw one filled rectangle.
 fn draw_rule(content: &mut String, page: &Page, rule: &Rule) {
     let [red, green, blue] = rule.colour;
+    let transform = rule
+        .transform
+        .as_ref()
+        .map_or_else(String::new, |transform| {
+            let (xx, xy, yx, yy, tx, ty) = text_matrix(transform, page.height_pt);
+            format!(
+                " {} {} {} {} {} {} cm",
+                draw::number(xx),
+                draw::number(xy),
+                draw::number(yx),
+                draw::number(yy),
+                draw::number(tx),
+                draw::number(ty)
+            )
+        });
     let _ = writeln!(
         content,
-        "q {} {} {} rg {} {} {} {} re f Q",
+        "q{} {} {} {} rg {} {} {} {} re f Q",
+        transform,
         draw::number(red),
         draw::number(green),
         draw::number(blue),
@@ -1232,11 +1273,13 @@ fn fill_space_matrix(space: FillSpace, page_height: f64) -> (f64, f64, f64, f64,
     let [xx, xy, yx, yy] = matrix(transform.rotation_deg, transform.flip_h, transform.flip_v);
     let e = transform.centre_x
         + xx * (frame.x - transform.centre_x)
-        + xy * (frame.y + frame.height - transform.centre_y);
+        + xy * (frame.y + frame.height - transform.centre_y)
+        + transform.offset_x_pt;
     let f = page_height
         - transform.centre_y
         - yx * (frame.x - transform.centre_x)
-        - yy * (frame.y + frame.height - transform.centre_y);
+        - yy * (frame.y + frame.height - transform.centre_y)
+        - transform.offset_y_pt;
     (xx, -yx, -xy, yy, e, f)
 }
 
@@ -1892,6 +1935,15 @@ mod tests {
             direction: crate::font::order::Direction::Ltr,
             kerning: false,
             ligatures: false,
+            letter_spacing_pt: 0.0,
+            line_id: 0,
+            restate_id: 0,
+            restate_spaces: 0,
+            restate_order: 0,
+            flow_rank: crate::render::page::FLOW_BODY,
+            count: None,
+            reported: None,
+            clip_x: None,
             drawn: None,
             ascent_pt: 0.0,
             descent_pt: 0.0,
@@ -1919,6 +1971,15 @@ mod tests {
                 direction: crate::font::order::Direction::Ltr,
                 kerning: false,
                 ligatures: false,
+                letter_spacing_pt: 0.0,
+                line_id: 0,
+                restate_id: 0,
+                restate_spaces: 0,
+                restate_order: 0,
+                flow_rank: crate::render::page::FLOW_BODY,
+                count: None,
+                reported: None,
+                clip_x: None,
                 drawn: None,
                 ascent_pt: 0.0,
                 descent_pt: 0.0,
@@ -1931,6 +1992,8 @@ mod tests {
             width_pt: 180.0,
             height_pt: 2.0,
             colour: [0.5, 0.5, 0.5],
+            transform: None,
+            restate: None,
         }));
         let drawn = draw_pages(&mut [page], 1, 400, 3.0, faces).expect("a page renders");
         assert!(
@@ -2024,6 +2087,8 @@ mod tests {
             flip_v: false,
             centre_x: 100.0,
             centre_y: 50.0,
+            offset_x_pt: 0.0,
+            offset_y_pt: 0.0,
         };
         let corners = [(50.0, 25.0), (150.0, 25.0), (150.0, 75.0), (50.0, 75.0)];
         let points: Vec<(f64, f64)> = corners

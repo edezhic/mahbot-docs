@@ -879,6 +879,7 @@ mod tests {
             direction: crate::font::order::Direction::Ltr,
             kerning: false,
             ligatures: false,
+            letter_spacing_pt: 0.0,
         };
         let drawn = faces.draw(&run, 12.0);
         let mut document = page::fresh();

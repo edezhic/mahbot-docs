@@ -172,6 +172,8 @@ pub(crate) fn read(
         flip_v: orientation.flip_v,
         centre_x: centre.0,
         centre_y: centre.1,
+        offset_x_pt: 0.0,
+        offset_y_pt: 0.0,
     };
     let geometry = read_geometry(properties, frame, &mut issues);
     // Three dimensions are drawn flat as the shape's geometry and the property is named.

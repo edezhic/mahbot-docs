@@ -96,7 +96,7 @@ pub struct Positions {
 /// The page's content cannot be read or decoded, its size or resources cannot be read, a form
 /// `XObject`'s content cannot be read, or the forms are nested deeper than [`FORM_DEPTH`].
 pub fn positions(document: &Document, page: ObjectId) -> Result<Positions, String> {
-    let (_, height) = size(document, page)?;
+    let (width, height) = size(document, page)?;
     let content = document
         .get_page_content(page)
         .map_err(|error| format!("the page's content cannot be read: {error}"))?;
@@ -104,6 +104,7 @@ pub fn positions(document: &Document, page: ObjectId) -> Result<Positions, Strin
     let scope = Scope::new(document, resources)?;
     let mut walker = Walker {
         document,
+        width,
         height,
         shown: Vec::new(),
         pictures: Vec::new(),
@@ -262,6 +263,8 @@ impl Matrix {
 struct Walker<'a> {
     /// The document the page belongs to.
     document: &'a Document,
+    /// The page's width, in points.
+    width: f64,
     /// The page's height, in points.
     height: f64,
     /// Every shown operation, before grouping.
@@ -887,7 +890,8 @@ impl Walker<'_> {
 
     /// The lines and pictures, in visual order.
     fn finish(mut self) -> Positions {
-        let lines = group(std::mem::take(&mut self.shown), self.height);
+        let separators = column_separators(&self.fills, &self.paths, self.width, self.height);
+        let lines = group(std::mem::take(&mut self.shown), self.height, &separators);
         self.pictures.sort_by(|left, right| {
             left.y_pt
                 .total_cmp(&right.y_pt)
@@ -931,11 +935,207 @@ fn origin(state: &State) -> (f64, f64) {
     state.ctm.point(x, y)
 }
 
+/// A vertical rule a page draws between columns, and the vertical extent it covers.
+#[derive(Clone, Copy, Debug)]
+struct ColumnSeparator {
+    x: f64,
+    top: f64,
+    bottom: f64,
+}
+
+/// The bounding box of a stroked path, as left, top, right and bottom.
+fn path_bounds(path: &PathRecord) -> Option<(f64, f64, f64, f64)> {
+    let mut min_x = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+    for segment in &path.segments {
+        let (x, y) = match segment {
+            PathSegmentRecord::Move { x_pt, y_pt } | PathSegmentRecord::Line { x_pt, y_pt } => {
+                (*x_pt, *y_pt)
+            }
+            PathSegmentRecord::Curve {
+                x1_pt,
+                y1_pt,
+                x2_pt,
+                y2_pt,
+                x_pt,
+                y_pt,
+            } => (x1_pt.min(*x2_pt).min(*x_pt), y1_pt.min(*y2_pt).min(*y_pt)),
+        };
+        min_x = min_x.min(x);
+        max_x = max_x.max(x);
+        min_y = min_y.min(y);
+        max_y = max_y.max(y);
+    }
+    (min_x <= max_x).then_some((min_x, min_y, max_x, max_y))
+}
+
+/// Whether a stroked path closes on itself: its last point returns to where its first move began.
+fn closes(path: &PathRecord) -> bool {
+    let (
+        Some(PathSegmentRecord::Move { x_pt: sx, y_pt: sy }),
+        Some(PathSegmentRecord::Line { x_pt, y_pt }),
+    ) = (path.segments.first(), path.segments.last())
+    else {
+        return false;
+    };
+    (x_pt - sx).abs() <= 0.5 && (y_pt - sy).abs() <= 0.5
+}
+
+/// Whether a horizontal rule in `horizontals` meets `(x, y)`, as a table grid's border does at the
+/// ends of its vertical lines.
+fn meets_horizontal(horizontals: &[(f64, f64, f64, f64)], x: f64, y: f64) -> bool {
+    const TOLERANCE: f64 = 1.0;
+    horizontals.iter().any(|&(left, top, right, bottom)| {
+        x >= left - TOLERANCE
+            && x <= right + TOLERANCE
+            && y >= top - TOLERANCE
+            && y <= bottom + TOLERANCE
+    })
+}
+
+/// The thin vertical rules that separate a page's columns, with the vertical span they cover: a
+/// filled rule or a closed thin rectangle stroked across at least three quarters of the page's
+/// height (the reference strokes its separator as well as filling it). A table's grid line meets
+/// a horizontal border, and a border stroke is not closed; a box's outline is wider than a rule.
+fn column_separators(
+    fills: &[FillRecord],
+    paths: &[PathRecord],
+    width: f64,
+    height: f64,
+) -> Vec<ColumnSeparator> {
+    let bounds: Vec<Option<(f64, f64, f64, f64)>> = paths.iter().map(path_bounds).collect();
+    let mut horizontals = Vec::new();
+    for fill in fills {
+        if fill.width_pt > 2.0 && fill.height_pt <= 2.0 {
+            horizontals.push((
+                fill.x_pt,
+                fill.y_pt,
+                fill.x_pt + fill.width_pt,
+                fill.y_pt + fill.height_pt,
+            ));
+        }
+    }
+    for bound in &bounds {
+        if let Some((left, top, right, bottom)) = bound
+            && right - left > 2.0
+            && bottom - top <= 2.0
+        {
+            horizontals.push((*left, *top, *right, *bottom));
+        }
+    }
+    let mut candidates = Vec::new();
+    for fill in fills {
+        if fill.width_pt <= 0.0 || fill.width_pt > 2.0 || fill.height_pt < height * 0.75 {
+            continue;
+        }
+        let top = fill.y_pt;
+        let bottom = top + fill.height_pt;
+        let x = fill.x_pt + fill.width_pt / 2.0;
+        if x > 0.0
+            && x < width
+            && top > 0.0
+            && bottom < height
+            && !meets_horizontal(&horizontals, x, top)
+            && !meets_horizontal(&horizontals, x, bottom)
+        {
+            candidates.push((x, top, bottom));
+        }
+    }
+    // A separator the reference strokes rather than fills is a closed thin rectangle running most
+    // of the page's height; a table's border stroke is not closed, and a box's outline is wider.
+    for (path, bound) in paths.iter().zip(&bounds) {
+        let Some((left, top, right, bottom)) = *bound else {
+            continue;
+        };
+        if right - left > 2.0 || bottom - top < height * 0.75 || !closes(path) {
+            continue;
+        }
+        let x = f64::midpoint(left, right);
+        if x > 0.0
+            && x < width
+            && top > 0.0
+            && bottom < height
+            && !meets_horizontal(&horizontals, x, top)
+            && !meets_horizontal(&horizontals, x, bottom)
+        {
+            candidates.push((x, top, bottom));
+        }
+    }
+    candidates.sort_by(|one, other| one.0.total_cmp(&other.0));
+    let mut separators: Vec<ColumnSeparator> = Vec::new();
+    for (x, top, bottom) in candidates {
+        if let Some(last) = separators.last_mut()
+            && (last.x - x).abs() <= 1.0
+        {
+            last.top = last.top.min(top);
+            last.bottom = last.bottom.max(bottom);
+        } else {
+            separators.push(ColumnSeparator { x, top, bottom });
+        }
+    }
+    separators
+}
+
+/// One line from runs that already share a baseline, ordered by x.
+fn line_of(mut runs: Vec<&Shown>, height: f64) -> Option<LineRecord> {
+    runs.sort_by(|left, right| left.x.total_cmp(&right.x));
+    let first = *runs.first()?;
+    // The line's baseline is the widest run's: a superscript marker or a bullet stands above the
+    // text it belongs to, and the text is what the line is placed by.
+    let anchor = runs
+        .iter()
+        .max_by(|left, right| (left.end_x - left.x).total_cmp(&(right.end_x - right.x)))
+        .copied()
+        .unwrap_or(first);
+    let size = runs.iter().map(|run| run.size).fold(0.0_f64, f64::max);
+    let mut text = String::new();
+    let mut previous_end: Option<f64> = None;
+    for run in &runs {
+        if let Some(end_x) = previous_end {
+            let gap = run.x - end_x;
+            let spaced = text.chars().last().is_some_and(char::is_whitespace)
+                || run.text.chars().next().is_some_and(char::is_whitespace);
+            if gap > space_gap() && !spaced {
+                text.push(' ');
+            }
+        }
+        text.push_str(&run.text);
+        previous_end = Some(run.end_x);
+    }
+    let text = text.trim_end().to_string();
+    if text.is_empty() {
+        return None;
+    }
+    let min_x = runs.iter().map(|run| run.x).fold(f64::INFINITY, f64::min);
+    let max_end = runs
+        .iter()
+        .map(|run| run.end_x)
+        .fold(f64::NEG_INFINITY, f64::max);
+    let width = (max_end - min_x).max(0.0);
+    let order = runs
+        .iter()
+        .map(|run| run.order)
+        .min()
+        .unwrap_or(first.order);
+    Some(LineRecord {
+        text,
+        x_pt: round_pt(first.x),
+        y_pt: round_pt(height - anchor.y),
+        size_pt: round_pt(size),
+        colour: anchor.colour,
+        width_pt: round_pt(width),
+        order,
+    })
+}
+
 /// Group shown operations into lines: the same baseline within the engine's stated band is one
-/// line, ordered by x, with a space put back between runs that are visibly apart.
-fn group(mut shown: Vec<Shown>, height: f64) -> Vec<LineRecord> {
+/// line, split at a page's column separators and ordered by x, with a space put back between runs
+/// that are visibly apart.
+fn group(mut shown: Vec<Shown>, height: f64, separators: &[ColumnSeparator]) -> Vec<LineRecord> {
     shown.sort_by(|left, right| left.y.total_cmp(&right.y).then(left.x.total_cmp(&right.x)));
-    let mut lines = Vec::new();
+    let mut placed: Vec<(LineRecord, usize)> = Vec::new();
     let mut index = 0;
     while index < shown.len() {
         let baseline = shown[index].y;
@@ -944,62 +1144,64 @@ fn group(mut shown: Vec<Shown>, height: f64) -> Vec<LineRecord> {
         while end < shown.len() && (shown[end].y - baseline).abs() <= band {
             end += 1;
         }
-        let mut runs: Vec<&Shown> = shown[index..end].iter().collect();
-        runs.sort_by(|left, right| left.x.total_cmp(&right.x));
-        let first = runs[0];
-        // The line's baseline is the widest run's: a superscript marker or a bullet stands above
-        // the text it belongs to, and the text is what the line is placed by.
-        let anchor = runs
+        let baseline_top = height - baseline;
+        let active: Vec<ColumnSeparator> = separators
             .iter()
-            .max_by(|left, right| (left.end_x - left.x).total_cmp(&(right.end_x - right.x)))
             .copied()
-            .unwrap_or(first);
-        let size = runs.iter().map(|run| run.size).fold(0.0_f64, f64::max);
-        let mut text = String::new();
-        let mut previous_end: Option<f64> = None;
-        for run in &runs {
-            if let Some(end_x) = previous_end {
-                let gap = run.x - end_x;
-                let spaced = text.chars().last().is_some_and(char::is_whitespace)
-                    || run.text.chars().next().is_some_and(char::is_whitespace);
-                if gap > space_gap() && !spaced {
-                    text.push(' ');
-                }
-            }
-            text.push_str(&run.text);
-            previous_end = Some(run.end_x);
+            .filter(|sep| baseline_top >= sep.top - band && baseline_top <= sep.bottom + band)
+            .collect();
+        let mut columns: Vec<Vec<&Shown>> = vec![Vec::new(); active.len() + 1];
+        for run in &shown[index..end] {
+            let column = active.iter().filter(|sep| run.x >= sep.x).count();
+            columns[column].push(run);
         }
-        let text = text.trim_end().to_string();
-        if !text.is_empty() {
-            let min_x = runs.iter().map(|run| run.x).fold(f64::INFINITY, f64::min);
-            let max_end = runs
-                .iter()
-                .map(|run| run.end_x)
-                .fold(f64::NEG_INFINITY, f64::max);
-            let width = (max_end - min_x).max(0.0);
-            let order = runs
-                .iter()
-                .map(|run| run.order)
-                .min()
-                .unwrap_or(first.order);
-            lines.push(LineRecord {
-                text,
-                x_pt: round_pt(first.x),
-                y_pt: round_pt(height - anchor.y),
-                size_pt: round_pt(size),
-                colour: anchor.colour,
-                width_pt: round_pt(width),
-                order,
-            });
+        for runs in columns {
+            if let Some(line) = line_of(runs, height) {
+                let column = active
+                    .iter()
+                    .filter(|sep| line.x_pt >= round_pt(sep.x))
+                    .count();
+                placed.push((line, column));
+            }
         }
         index = end;
     }
-    lines.sort_by(|left, right| {
-        left.y_pt
-            .total_cmp(&right.y_pt)
+    if separators.is_empty() {
+        let mut lines: Vec<LineRecord> = placed.into_iter().map(|(line, _)| line).collect();
+        lines.sort_by(|left, right| {
+            left.y_pt
+                .total_cmp(&right.y_pt)
+                .then(left.x_pt.total_cmp(&right.x_pt))
+        });
+        return lines;
+    }
+    let top = separators
+        .iter()
+        .map(|separator| separator.top)
+        .fold(f64::INFINITY, f64::min);
+    let bottom = separators
+        .iter()
+        .map(|separator| separator.bottom)
+        .fold(f64::NEG_INFINITY, f64::max);
+    let band = baseline_tolerance();
+    let rank = |line: &LineRecord, column: usize| -> i32 {
+        if line.y_pt < top - band {
+            0
+        } else if line.y_pt > bottom + band {
+            i32::try_from(separators.len())
+                .unwrap_or(i32::MAX)
+                .saturating_add(1)
+        } else {
+            i32::try_from(column).unwrap_or(i32::MAX).saturating_add(1)
+        }
+    };
+    placed.sort_by(|(left, left_column), (right, right_column)| {
+        rank(left, *left_column)
+            .cmp(&rank(right, *right_column))
+            .then(left.y_pt.total_cmp(&right.y_pt))
             .then(left.x_pt.total_cmp(&right.x_pt))
     });
-    lines
+    placed.into_iter().map(|(line, _)| line).collect()
 }
 
 // ── resources and fonts ─────────────────────────────────────────────────────────────────────────
@@ -1948,6 +2150,209 @@ mod tests {
         assert_eq!(map.get(&1).map(String::as_str), Some("A"));
         assert_eq!(map.get(&2).map(String::as_str), Some("B"));
         assert_eq!(map.get(&3).map(String::as_str), Some("C"));
+    }
+
+    #[test]
+    fn a_tall_vertical_fill_between_columns_is_a_separator() {
+        let fills = [crate::oracle::record::FillRecord {
+            x_pt: 50.0,
+            y_pt: 5.0,
+            width_pt: 0.1,
+            height_pt: 90.0,
+            colour: [0, 0, 0],
+            alpha: 255,
+            segments: Vec::new(),
+            order: 0,
+        }];
+        let separators = column_separators(&fills, &[], 100.0, 100.0);
+        assert_eq!(separators.len(), 1);
+        assert!((separators[0].x - 50.05).abs() < 1e-9);
+        assert!((separators[0].top - 5.0).abs() < 1e-9);
+        assert!((separators[0].bottom - 95.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_short_vertical_fill_is_not_a_separator() {
+        // A table border drawn as a fill stands only as tall as its table, not as a column rule.
+        let fills = [crate::oracle::record::FillRecord {
+            x_pt: 50.0,
+            y_pt: 20.0,
+            width_pt: 0.1,
+            height_pt: 30.0,
+            colour: [0, 0, 0],
+            alpha: 255,
+            segments: Vec::new(),
+            order: 0,
+        }];
+        assert!(column_separators(&fills, &[], 100.0, 100.0).is_empty());
+    }
+
+    #[test]
+    fn a_page_spanning_rule_is_not_a_separator() {
+        let fills = [crate::oracle::record::FillRecord {
+            x_pt: 50.0,
+            y_pt: 0.0,
+            width_pt: 0.1,
+            height_pt: 100.0,
+            colour: [0, 0, 0],
+            alpha: 255,
+            segments: Vec::new(),
+            order: 0,
+        }];
+        assert!(column_separators(&fills, &[], 100.0, 100.0).is_empty());
+    }
+
+    /// A stroked path through the stated points.
+    fn stroke(points: &[(f64, f64)]) -> crate::oracle::record::PathRecord {
+        let mut segments = Vec::new();
+        for (at, &(x, y)) in points.iter().enumerate() {
+            segments.push(if at == 0 {
+                crate::oracle::record::PathSegmentRecord::Move { x_pt: x, y_pt: y }
+            } else {
+                crate::oracle::record::PathSegmentRecord::Line { x_pt: x, y_pt: y }
+            });
+        }
+        crate::oracle::record::PathRecord {
+            segments,
+            width_pt: 0.5,
+            colour: [0, 0, 0],
+            alpha: 255,
+            order: 0,
+        }
+    }
+
+    #[test]
+    fn a_table_s_vertical_border_stroke_is_not_a_separator() {
+        let paths = [
+            stroke(&[(30.0, 5.0), (30.0, 95.0)]),
+            stroke(&[(70.0, 5.0), (70.0, 95.0)]),
+        ];
+        assert!(column_separators(&[], &paths, 100.0, 100.0).is_empty());
+    }
+
+    #[test]
+    fn a_box_outline_is_not_a_separator() {
+        let outline = stroke(&[
+            (40.0, 5.0),
+            (60.0, 5.0),
+            (60.0, 95.0),
+            (40.0, 95.0),
+            (40.0, 5.0),
+        ]);
+        assert!(column_separators(&[], &[outline], 100.0, 100.0).is_empty());
+    }
+
+    #[test]
+    fn a_tall_closed_rule_between_columns_is_a_separator() {
+        let rule = stroke(&[
+            (50.0, 5.0),
+            (50.0, 95.0),
+            (50.1, 95.0),
+            (50.1, 5.0),
+            (50.0, 5.0),
+        ]);
+        let separators = column_separators(&[], &[rule], 100.0, 100.0);
+        assert_eq!(separators.len(), 1);
+        assert!((separators[0].x - 50.05).abs() < 1e-9);
+        assert!((separators[0].top - 5.0).abs() < 1e-9);
+        assert!((separators[0].bottom - 95.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_filled_grid_border_is_not_a_separator() {
+        let fill = |x_pt, y_pt, width_pt, height_pt| crate::oracle::record::FillRecord {
+            x_pt,
+            y_pt,
+            width_pt,
+            height_pt,
+            colour: [0, 0, 0],
+            alpha: 255,
+            segments: Vec::new(),
+            order: 0,
+        };
+        let fills = [
+            fill(50.0, 20.0, 0.1, 60.0),
+            fill(40.0, 20.0, 20.0, 0.5),
+            fill(40.0, 79.5, 20.0, 0.5),
+        ];
+        assert!(column_separators(&fills, &[], 100.0, 100.0).is_empty());
+    }
+
+    #[test]
+    fn a_closed_rule_meeting_horizontal_borders_is_not_a_separator() {
+        let paths = [
+            stroke(&[
+                (50.0, 5.0),
+                (50.0, 95.0),
+                (50.1, 95.0),
+                (50.1, 5.0),
+                (50.0, 5.0),
+            ]),
+            stroke(&[(40.0, 5.0), (60.0, 5.0)]),
+            stroke(&[(40.0, 95.0), (60.0, 95.0)]),
+        ];
+        assert!(column_separators(&[], &paths, 100.0, 100.0).is_empty());
+    }
+
+    #[test]
+    fn a_separator_splits_only_baselines_inside_its_vertical_span() {
+        let separators = [ColumnSeparator {
+            x: 50.0,
+            top: 30.0,
+            bottom: 60.0,
+        }];
+        let shown = vec![
+            Shown {
+                x: 10.0,
+                y: 60.0,
+                size: 10.0,
+                text: "left".to_string(),
+                end_x: 30.0,
+                colour: [0, 0, 0],
+                order: 0,
+            },
+            Shown {
+                x: 70.0,
+                y: 60.0,
+                size: 10.0,
+                text: "right".to_string(),
+                end_x: 100.0,
+                colour: [0, 0, 0],
+                order: 1,
+            },
+            Shown {
+                x: 10.0,
+                y: 30.0,
+                size: 10.0,
+                text: "below".to_string(),
+                end_x: 40.0,
+                colour: [0, 0, 0],
+                order: 2,
+            },
+            Shown {
+                x: 70.0,
+                y: 30.0,
+                size: 10.0,
+                text: "belowRight".to_string(),
+                end_x: 110.0,
+                colour: [0, 0, 0],
+                order: 3,
+            },
+        ];
+        let lines = group(shown, 100.0, &separators);
+        let texts: Vec<&str> = lines.iter().map(|line| line.text.as_str()).collect();
+        assert!(texts.contains(&"left"), "{texts:?}");
+        assert!(texts.contains(&"right"), "{texts:?}");
+        assert!(
+            texts
+                .iter()
+                .any(|text| text.contains("below") && text.contains("belowRight")),
+            "a baseline outside the separator's span stays one line: {texts:?}"
+        );
+        assert!(
+            !texts.contains(&"belowRight"),
+            "the line outside the span is not split: {texts:?}"
+        );
     }
 
     #[test]

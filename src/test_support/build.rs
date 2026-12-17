@@ -13866,12 +13866,84 @@ pub fn docx_numbering_root_unclosed() -> Vec<u8> {
     )
 }
 
-/// A Word document whose paragraph is justified: this renderer draws it left-aligned and says so.
+/// A Word document whose only word is wider than the narrow column its indents leave: the renderer
+/// clips it at the column's edge while the line keeps the word, and reports no loss.
+#[must_use]
+pub fn docx_clipped_word() -> Vec<u8> {
+    docx_package(
+        r#"<w:p><w:pPr><w:ind w:left="4000" w:right="4106"/></w:pPr><w:r><w:t>pneumonoultramicroscopicsilicovolcanoconiosis</w:t></w:r></w:p>"#,
+        None,
+    )
+}
+
+/// A Word document whose list level states a cardinal-text format, which needs a language rule this
+/// engine lacks: its marker is drawn as decimal and named.
+#[must_use]
+pub fn docx_numbering_fallback() -> Vec<u8> {
+    let body = concat!(
+        r#"<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>Cardinal item</w:t></w:r></w:p>"#,
+        r#"<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1418" w:right="1418" w:bottom="1418" w:left="1418" w:header="709" w:footer="709" w:gutter="0"/></w:sectPr>"#,
+    );
+    let numbering = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">"#,
+        r#"<w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:start w:val="1"/>"#,
+        r#"<w:numFmt w:val="cardinalText"/><w:lvlText w:val="%1."/><w:lvlJc w:val="left"/></w:lvl></w:abstractNum>"#,
+        r#"<w:num w:numId="1"><w:abstractNumId w:val="1"/></w:num></w:numbering>"#,
+    );
+    let rels = docx_rels(&[("rId1", "numbering", "numbering.xml")]);
+    let content_types = docx_content_types(&[], &[("/word/numbering.xml", DOCX_NUMBERING_TYPE)]);
+    docx_package_around(
+        body,
+        DOCX_NAMESPACES,
+        &rels,
+        &content_types,
+        &[("word/numbering.xml", numbering.as_bytes())],
+    )
+}
+
+/// A deck whose text body asks to shrink on overflow (`a:normAutofit` with no stored scale): the
+/// renderer draws the stated size and names that it could not compute a scale.
+#[must_use]
+pub fn pptx_autofit_without_scale() -> Vec<u8> {
+    let shapes = concat!(
+        r#"<p:sp><p:nvSpPr><p:cNvPr id="2" name="Fit"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>"#,
+        r#"<p:spPr><a:xfrm><a:off x="838200" y="838200"/><a:ext cx="1828800" cy="914400"/></a:xfrm></p:spPr>"#,
+        r#"<p:txBody><a:bodyPr wrap="square"><a:normAutofit/></a:bodyPr><a:lstStyle/>"#,
+        r#"<a:p><a:r><a:rPr lang="en-US" sz="3200"/><a:t>This text is far too long to fit the small frame on the slide in one or two lines.</a:t></a:r></a:p>"#,
+        r#"</p:txBody></p:sp>"#,
+    );
+    pptx_package(&[pptx_slide(shapes)], None)
+}
+
+/// A Word document whose paragraph is justified over several lines: every line but the last is
+/// stretched to both edges.
 #[must_use]
 pub fn docx_justified() -> Vec<u8> {
-    docx_fill_body(
-        r#"<w:p><w:pPr><w:jc w:val="both"/></w:pPr><w:r><w:t>Justified text</w:t></w:r></w:p>"#,
-    )
+    let text = "Justified text stretches every line but its last one to both edges of the column, so this paragraph fills several lines and the spaces between its words are widened to reach each edge. ".repeat(3);
+    docx_fill_body(&format!(
+        r#"<w:p><w:pPr><w:jc w:val="both"/></w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>"#
+    ))
+}
+
+/// A Word document whose two-column section runs over more than one page, so the last page balances
+/// its columns and no line spills onto a page of its own.
+#[must_use]
+pub fn docx_columns_paginated() -> Vec<u8> {
+    let text = "alpha beta gamma delta ".repeat(357);
+    docx_fill_body(&format!(
+        concat!(
+            r#"<w:p><w:pPr><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/>"#,
+            r#"<w:sz w:val="22"/></w:rPr></w:pPr><w:r><w:rPr>"#,
+            r#"<w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/><w:sz w:val="22"/>"#,
+            r#"</w:rPr><w:t>{text}</w:t></w:r></w:p>"#,
+            r#"<w:sectPr><w:pgSz w:w="11906" w:h="16838"/>"#,
+            r#"<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440""#,
+            r#" w:header="708" w:footer="708"/>"#,
+            r#"<w:cols w:num="2" w:space="720" w:sep="1"/></w:sectPr>"#,
+        ),
+        text = text,
+    ))
 }
 
 /// A Word document stating a run taller than any page: the size is drawn at the page's height and

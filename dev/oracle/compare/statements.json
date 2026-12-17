@@ -3,7 +3,7 @@
   "statements": [
     {
       "key": "docx/arabic/document/line-height",
-      "count": 127,
+      "count": 130,
       "reason": "the record's line height is a fraction of a point taller than the engine's own for the same face and size (11.55 points against 11.499 at ten); every recorded page is within the tolerance, the difference accumulates down a long page, and its cause is not established. A line of script text is drawn in a face the reference substituted on this machine (Amiri, Arial, Arial Unicode MS, DejaVu Sans, Noto Kufi Arabic, STIX Two Math), whose height and advances differ, so such a line can sit much further and break elsewhere. Nearly every divergence above is that difference; one that is not a line's placement, a line's break or a page's count is not explained by it"
     },
     {
@@ -28,7 +28,7 @@
     },
     {
       "key": "docx/core-symbols/document/line-height",
-      "count": 95,
+      "count": 98,
       "reason": "the record's line height is a fraction of a point taller than the engine's own for the same face and size (11.55 points against 11.499 at ten); every recorded page is within the tolerance, the difference accumulates down a long page, and its cause is not established. A line of script text is drawn in a face the reference substituted on this machine (DejaVu Math TeX Gyre, DejaVu Sans, Hiragino Maru Gothic ProN W4, Linux Libertine G, Noto Sans, STIX Two Math), whose height and advances differ, so such a line can sit much further and break elsewhere. Nearly every divergence above is that difference; one that is not a line's placement, a line's break or a page's count is not explained by it"
     },
     {
@@ -58,7 +58,7 @@
     },
     {
       "key": "docx/hebrew/document/line-height",
-      "count": 76,
+      "count": 80,
       "reason": "the record's line height is a fraction of a point taller than the engine's own for the same face and size (11.55 points against 11.499 at ten); every recorded page is within the tolerance, the difference accumulates down a long page, and its cause is not established. A line of script text is drawn in a face the reference substituted on this machine (Arial Unicode MS, Linux Libertine G, Noto Sans Hebrew), whose height and advances differ, so such a line can sit much further and break elsewhere. Nearly every divergence above is that difference; one that is not a line's placement, a line's break or a page's count is not explained by it"
     },
     {
@@ -88,7 +88,7 @@
     },
     {
       "key": "docx/ogham/document/line-height",
-      "count": 69,
+      "count": 72,
       "reason": "the record's line height is a fraction of a point taller than the engine's own for the same face and size (11.55 points against 11.499 at ten); every recorded page is within the tolerance, the difference accumulates down a long page, and its cause is not established. A line of script text is drawn in a face the reference substituted on this machine (DejaVu Sans), whose height and advances differ, so such a line can sit much further and break elsewhere. Nearly every divergence above is that difference; one that is not a line's placement, a line's break or a page's count is not explained by it"
     },
     {
@@ -98,7 +98,7 @@
     },
     {
       "key": "docx/symbols/document/line-height",
-      "count": 135,
+      "count": 136,
       "reason": "the record's line height is a fraction of a point taller than the engine's own for the same face and size (11.55 points against 11.499 at ten); every recorded page is within the tolerance, the difference accumulates down a long page, and its cause is not established. A line of script text is drawn in a face the reference substituted on this machine (Apple Symbols, DejaVu Math TeX Gyre, DejaVu Sans, DejaVu Serif, Noto Sans, STIX Two Math), whose height and advances differ, so such a line can sit much further and break elsewhere. Nearly every divergence above is that difference; one that is not a line's placement, a line's break or a page's count is not explained by it"
     },
     {

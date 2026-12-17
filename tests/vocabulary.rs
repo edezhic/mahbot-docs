@@ -333,6 +333,14 @@ const FORMAT_NAMES: &[(&str, &[(&str, &str)])] = &[
         ],
     ),
     (
+        "src/render/docx/numbering.rs",
+        &[(
+            "none",
+            "the numbering and page-number format value for no marker, format knowledge rather \
+             than a printed word",
+        )],
+    ),
+    (
         "src/render/docx.rs",
         &[
             (
@@ -360,10 +368,17 @@ const FORMAT_NAMES: &[(&str, &[(&str, &str)])] = &[
     ),
     (
         "src/render/pptx.rs",
-        &[(
-            "title",
-            "a `p:ph` placeholder type, format knowledge rather than a printed word",
-        )],
+        &[
+            (
+                "title",
+                "a `p:ph` placeholder type, format knowledge rather than a printed word",
+            ),
+            (
+                "none",
+                "the `u` and `strike` values a run states for no decoration, format knowledge \
+                 rather than a printed word",
+            ),
+        ],
     ),
     (
         "src/writing/docx/layout/read.rs",
@@ -764,9 +779,9 @@ struct Exemption {
     /// are read from states a quantity for each; an exemption whose reason already tells it from the
     /// bound it coincides with states none.
     quantity: &'static str,
-    /// A source token the literal stands beside when one file states the value for several
-    /// purposes, one entry per purpose; empty when the entry is the only one for that file and
-    /// value.
+    /// A source token the literal stands beside: an entry with a site accounts only for the
+    /// occurrences on lines containing it, so one file can state the value for several purposes
+    /// with one entry each; empty when the entry accounts for every occurrence in its file.
     site: &'static str,
     /// Why the exemption is legitimate: format knowledge or a loop bound the vocabulary does not
     /// state.
@@ -2203,10 +2218,10 @@ const EXEMPTIONS: &[Exemption] = &[
         file: "src/render/docx.rs",
         value: 4.0,
         count: 1,
-        quantity: "the members a font entry states",
+        quantity: "",
         site: "",
-        reason: "a `w:font` states four members — regular, bold, italic and bold-italic — which is the \
-         format's own shape, not a bound this engine enforces",
+        reason: "a `w:font` states four members — regular, bold, italic and bold-italic — format \
+         knowledge rather than a bound this engine enforces",
     },
     Exemption {
         file: "src/render/pptx.rs",
@@ -2246,9 +2261,18 @@ const EXEMPTIONS: &[Exemption] = &[
         file: "src/render/pptx.rs",
         value: 3.0,
         count: 1,
-        quantity: "the sector of the colour wheel a hue passes as it turns from green into blue",
-        site: "",
-        reason: "the same colour model, not a bound this engine enforces",
+        quantity: "",
+        site: "sector <",
+        reason: "the colour model's sector, format knowledge rather than a bound",
+    },
+    Exemption {
+        file: "src/render/pptx.rs",
+        value: 3.0,
+        count: 1,
+        quantity: "",
+        site: "layout.height - scaled",
+        reason: "the index of the third inset in a vertical frame's four measurements, format \
+         knowledge rather than a bound",
     },
     Exemption {
         file: "src/render/package.rs",
@@ -2358,18 +2382,51 @@ const EXEMPTIONS: &[Exemption] = &[
     Exemption {
         file: "src/render/docx.rs",
         value: 3.0,
+        count: 2,
+        quantity: "",
+        site: "let mut previous",
+        reason: "the three header and footer slots, format knowledge rather than a bound",
+    },
+    Exemption {
+        file: "src/render/docx.rs",
+        value: 3.0,
         count: 1,
-        quantity: "the digits of a VML shorthand hexadecimal colour",
-        site: "",
-        reason: "VML's three-digit colour spelling, format knowledge rather than a bound",
+        quantity: "",
+        site: "for slot in",
+        reason: "the three header and footer slots a section's furniture carries, format \
+         knowledge rather than a bound",
+    },
+    Exemption {
+        file: "src/render/docx.rs",
+        value: 3.0,
+        count: 1,
+        quantity: "",
+        site: "hex.len() ==",
+        reason: "a three-digit colour expansion, format knowledge rather than a bound",
     },
     Exemption {
         file: "src/render/docx.rs",
         value: 0.5,
         count: 1,
-        quantity: "the note rule width",
+        quantity: "the footnote separator rule's half-point thickness",
+        site: "const NOTE_RULE",
+        reason: "the footnote separator rule's thickness, not a bound",
+    },
+    Exemption {
+        file: "src/render/docx.rs",
+        value: 0.5,
+        count: 1,
+        quantity: "the share of a line's height allowed past a balanced column bottom",
+        site: "const BALANCE_SLACK",
+        reason: "the balance overhang allowance, not a bound",
+    },
+    Exemption {
+        file: "src/render/page.rs",
+        value: 0.5,
+        count: 1,
+        quantity: "the half-width shift of a centered line when a page count grows",
         site: "",
-        reason: "a layout rule's half-point width, not a bound",
+        reason: "the centered-line restatement shift, not a bound",
     },
     Exemption {
         file: "src/render/draw.rs",
@@ -2810,6 +2867,169 @@ const EXEMPTIONS: &[Exemption] = &[
         quantity: "the long dash length",
         site: "const LONG",
         reason: "the format's dash patterns, not a bound",
+    },
+    Exemption {
+        file: "src/render/docx/numbering.rs",
+        value: 16.0,
+        count: 1,
+        quantity: "the Hebrew numeral spelling's special sixteen",
+        site: "const SIXTEEN",
+        reason: "the format's own Hebrew numeral spelling, format knowledge rather than a bound",
+    },
+    Exemption {
+        file: "src/render/docx/numbering.rs",
+        value: 10.0,
+        count: 1,
+        quantity: "the decimal radix a placeholder digit is read in",
+        site: "to_digit",
+        reason: "format knowledge rather than a bound",
+    },
+    Exemption {
+        file: "src/render/docx/numbering.rs",
+        value: 10.0,
+        count: 1,
+        quantity: "the value the Roman numeral X states",
+        site: "\"X\"",
+        reason: "format knowledge rather than a bound",
+    },
+    Exemption {
+        file: "src/render/docx/numbering.rs",
+        value: 10.0,
+        count: 1,
+        quantity: "the ordinal units modulus",
+        site: "_ =>",
+        reason: "format knowledge rather than a bound",
+    },
+    Exemption {
+        file: "src/render/docx/numbering.rs",
+        value: 4.0,
+        count: 1,
+        quantity: "the four Chicago footnote marks",
+        site: "const MARKS",
+        reason: "format knowledge rather than a bound",
+    },
+    Exemption {
+        file: "src/render/docx/numbering.rs",
+        value: 4.0,
+        count: 1,
+        quantity: "the Chicago marks' cycle modulus",
+        site: "index =",
+        reason: "format knowledge rather than a bound",
+    },
+    Exemption {
+        file: "src/render/docx/numbering.rs",
+        value: 4.0,
+        count: 1,
+        quantity: "the Chicago marks' cycle of four",
+        site: "repeats(value",
+        reason: "format knowledge rather than a bound",
+    },
+    Exemption {
+        file: "src/render/docx/numbering.rs",
+        value: 4.0,
+        count: 1,
+        quantity: "the value the Roman numeral IV states",
+        site: "\"IV\"",
+        reason: "format knowledge rather than a bound",
+    },
+    Exemption {
+        file: "src/render/docx/numbering.rs",
+        value: 1000.0,
+        count: 1,
+        quantity: "the Roman numeral M's value",
+        site: "",
+        reason: "the Roman numeral M, format knowledge rather than a bound",
+    },
+    Exemption {
+        file: "src/render/docx/numbering.rs",
+        value: 100.0,
+        count: 1,
+        quantity: "the value the Roman numeral C states",
+        site: "\"C\"",
+        reason: "format knowledge rather than a bound",
+    },
+    Exemption {
+        file: "src/render/docx/numbering.rs",
+        value: 100.0,
+        count: 1,
+        quantity: "the ordinal teen modulus",
+        site: "let suffix = match",
+        reason: "format knowledge rather than a bound",
+    },
+    Exemption {
+        file: "src/render/docx/numbering.rs",
+        value: 90.0,
+        count: 1,
+        quantity: "the Roman numeral XC's value",
+        site: "",
+        reason: "the Roman numeral XC, format knowledge rather than a bound",
+    },
+    Exemption {
+        file: "src/render/docx/numbering.rs",
+        value: 50.0,
+        count: 1,
+        quantity: "the Roman numeral L's value",
+        site: "",
+        reason: "the Roman numeral L, format knowledge rather than a bound",
+    },
+    Exemption {
+        file: "src/render/docx/numbering.rs",
+        value: 9.0,
+        count: 1,
+        quantity: "the Roman numeral IX's value",
+        site: "",
+        reason: "the Roman numeral IX, format knowledge rather than a bound",
+    },
+    Exemption {
+        file: "src/render/docx/numbering.rs",
+        value: 3.0,
+        count: 1,
+        quantity: "the ordinal suffix rd",
+        site: "",
+        reason: "the ordinal suffix rd, format knowledge rather than a bound",
+    },
+    Exemption {
+        file: "src/render/docx/sections.rs",
+        value: 3.0,
+        count: 1,
+        quantity: "the three header and footer slots",
+        site: ") -> [Option<String>;",
+        reason: "the three header/footer kinds — default, first and even — format knowledge rather \
+         than a bound",
+    },
+    Exemption {
+        file: "src/render/docx/sections.rs",
+        value: 3.0,
+        count: 1,
+        quantity: "the three header and footer slots",
+        site: "let mut parts",
+        reason: "the three header/footer kinds — default, first and even — format knowledge rather \
+         than a bound",
+    },
+    Exemption {
+        file: "src/render/pptx.rs",
+        value: 90.0,
+        count: 1,
+        quantity: "",
+        site: "",
+        reason: "the quarter turn of a vertical writing mode, format knowledge rather than a bound",
+    },
+    Exemption {
+        file: "src/render/docx.rs",
+        value: 10.0,
+        count: 1,
+        quantity: "",
+        site: "",
+        reason: "the decimal radix a list placeholder digit is read in, format knowledge rather \
+         than a bound",
+    },
+    Exemption {
+        file: "src/render/docx.rs",
+        value: 9.0,
+        count: 1,
+        quantity: "",
+        site: "",
+        reason: "the highest list placeholder digit, format knowledge rather than a bound",
     },
 ];
 
@@ -3494,12 +3714,8 @@ fn every_value_stated_for_several_purposes_names_each_site() {
     }
     for ((file, value), entries) in groups {
         let value = f64::from_bits(value);
-        if let [entry] = entries.as_slice() {
-            assert!(
-                entry.site.is_empty(),
-                "`{file}` must not name a site for its only {value} entry: {}",
-                entry.quantity
-            );
+        if entries.len() == 1 {
+            // A lone entry needs no site to tell its occurrences from another entry's.
             continue;
         }
         let mut sites = BTreeSet::new();

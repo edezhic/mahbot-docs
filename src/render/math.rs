@@ -219,7 +219,14 @@ impl MathBox {
 
     /// Place this box's pieces on `page` at `x` on `baseline`, and note the constructs the layout
     /// could not reach. `scale` is the deck's body scale, 1.0 where the box is drawn as laid out.
-    pub(crate) fn place(&self, page: &mut Page, faces: &Faces, x: f64, baseline: f64, scale: f64) {
+    pub(crate) fn place(
+        &self,
+        page: &mut Page,
+        faces: &Faces,
+        x: f64,
+        baseline: f64,
+        scale: f64,
+    ) -> usize {
         // An equation is shaped where the paragraph is read, before a page exists, so the page it is
         // placed on pays for choosing its faces. The math family is the engine's own and named, so a
         // character of the text is one candidate a page's face choice would have asked.
@@ -241,10 +248,11 @@ impl MathBox {
                 }
             }
         }
-        page.equation(first, baseline);
+        let at = page.inline(first, baseline);
         if self.unlaid {
             page.note(vocabulary().marks.get("render_math_unlaid").to_string());
         }
+        at
     }
 }
 
@@ -633,6 +641,7 @@ fn text_of(faces: &Faces, text: &str, size: f64, style: Style) -> MathBox {
         direction: Direction::Ltr,
         kerning: false,
         ligatures: false,
+        letter_spacing_pt: 0.0,
     };
     let drawn = faces.draw(&run, size);
     let width = drawn.width;
@@ -664,6 +673,15 @@ fn text_of(faces: &Faces, text: &str, size: f64, style: Style) -> MathBox {
             direction: Direction::Ltr,
             kerning: false,
             ligatures: false,
+            letter_spacing_pt: 0.0,
+            line_id: 0,
+            restate_id: 0,
+            restate_spaces: 0,
+            restate_order: 0,
+            flow_rank: super::page::FLOW_BODY,
+            count: None,
+            reported: None,
+            clip_x: None,
             drawn: Some(drawn),
             ascent_pt: ascent,
             descent_pt: descent,
@@ -861,6 +879,8 @@ fn fraction(
             width_pt: width,
             height_pt: thickness,
             colour: style.colour,
+            transform: None,
+            restate: None,
         }));
     }
     MathBox::of(width, ascent, descent, pieces)
@@ -973,6 +993,8 @@ fn radical(radicand: MathBox, degree: Option<MathBox>, style: Style, faces: &Fac
             width_pt: radicand.width + padding,
             height_pt: stroke,
             colour: style.colour,
+            transform: None,
+            restate: None,
         }),
     ];
     let descent = radicand.descent;
@@ -1181,6 +1203,8 @@ fn bar(base: MathBox, over: bool, style: Style, faces: &Faces) -> MathBox {
         width_pt: width,
         height_pt: thickness,
         colour: style.colour,
+        transform: None,
+        restate: None,
     });
     let mut pieces = base.centred(width).pieces;
     pieces.push(rule);
@@ -1335,6 +1359,8 @@ fn border(base: MathBox, style: Style) -> MathBox {
             width_pt: w,
             height_pt: h,
             colour: style.colour,
+            transform: None,
+            restate: None,
         }));
     }
     MathBox::of(width, ascent, descent, pieces)

@@ -3311,11 +3311,6 @@ pub const RENDER_WITNESSES: &[Witness] = &[
         witness: "the document's pages past the first 1000 were not drawn",
     },
     Witness {
-        mark: "render_sections",
-        document: "edit.docx",
-        witness: "the document states 2 sections; they are drawn on the last section's page",
-    },
-    Witness {
         mark: "render_slide_missing",
         document: "broken-deck.pptx",
         witness: "slide 1 is not drawn: the package holds no readable part for it",
@@ -3334,11 +3329,6 @@ pub const RENDER_WITNESSES: &[Witness] = &[
         mark: "render_sheet_source",
         document: "basic.xlsx",
         witness: "sheet \"First\", page 1",
-    },
-    Witness {
-        mark: "render_justified",
-        document: "justified.docx",
-        witness: "the document justifies its text; its pages draw it left-aligned",
     },
     Witness {
         mark: "render_line_face",
@@ -3500,6 +3490,16 @@ pub const RENDER_WITNESSES: &[Witness] = &[
         document: "partial-size.pptx",
         witness: "the deck states a slide width of 720 points but no height",
     },
+    Witness {
+        mark: "render_numbering_fallback",
+        document: "numbering-fallback.docx",
+        witness: "cardinalText",
+    },
+    Witness {
+        mark: "render_autofit_unscaled",
+        document: "autofit-without-scale.pptx",
+        witness: "asks to shrink on overflow without a stored scale",
+    },
 ];
 
 /// The rendering marks no corpus document raises, and why.
@@ -3553,8 +3553,12 @@ pub const UNRENDERED: &[Unproducible] = &[
         marks: &["render_print_titles"],
     },
     Unproducible {
-        reason: "the Word arm's own test states a section of two columns; no reading document does",
-        marks: &["render_columns"],
+        reason: "the Word arm's own tests state an underline style it cannot draw and a page-number format it cannot write; no corpus document states them",
+        marks: &["render_underline_style", "render_page_number_fallback"],
+    },
+    Unproducible {
+        reason: "the deck arm's own test states a stacked vertical writing mode; no corpus document states one",
+        marks: &["render_vertical_stacked"],
     },
     Unproducible {
         reason: "the Word arm's own test states an anchor this flow cannot measure; no reading document does",

@@ -1337,14 +1337,15 @@ struct Piece {
     glyphs: Vec<shape::Glyph>,
 }
 
-/// The advance of the glyphs `pieces` place: a glyph the placer skips draws nothing and moves
-/// nothing, so counting its advance would measure a run wider than it is.
-fn advance(characters: &[char], pieces: &[Piece]) -> f64 {
+/// The advance of the glyphs `pieces` place, with `spacing` added after each placed glyph: a glyph
+/// the placer skips draws nothing and moves nothing, so counting its advance would measure a run
+/// wider than it is.
+fn advance(characters: &[char], pieces: &[Piece], spacing: f64) -> f64 {
     pieces
         .iter()
         .flat_map(|piece| piece.glyphs.iter())
         .filter(|glyph| placed_glyph(characters, glyph))
-        .map(|glyph| glyph.advance)
+        .map(|glyph| glyph.advance + spacing)
         .sum()
 }
 
@@ -1352,7 +1353,7 @@ fn advance(characters: &[char], pieces: &[Piece]) -> f64 {
 /// on: a unit — a grapheme cluster, a joining run, an Indic syllable — ends where the next one
 /// begins, and the last unit of a stretch where the stretch ends. A sign drawn ahead of its consonant
 /// therefore books with it rather than at a boundary of its own.
-fn accumulate(characters: &[char], pieces: &[Piece], widths: &mut [f64]) {
+fn accumulate(characters: &[char], pieces: &[Piece], spacing: f64, widths: &mut [f64]) {
     // The glyphs are drawn a unit after another, so walking them backwards carries each unit's end
     // into the one before it; a stretch's last unit ends where the stretch does, which is not where
     // the next stretch begins when a character between them is drawn by no face.
@@ -1369,7 +1370,7 @@ fn accumulate(characters: &[char], pieces: &[Piece], widths: &mut [f64]) {
                 _ => {}
             }
             if placed_glyph(characters, glyph) {
-                widths[boundary] += glyph.advance;
+                widths[boundary] += glyph.advance + spacing;
             }
         }
     }
@@ -1412,6 +1413,8 @@ pub(crate) struct Run<'a> {
     pub kerning: bool,
     /// Whether the document states its ligatures on.
     pub ligatures: bool,
+    /// Letter spacing, in points, added after each character's own advance.
+    pub letter_spacing_pt: f64,
 }
 
 /// The name a run states for `slot`: its own, else the run's Latin name, which is what a run that
@@ -2107,7 +2110,7 @@ impl Faces {
             let mut pen = 0.0;
             for line in order::visual(&shaped.characters, run.direction) {
                 let pieces = self.pieces(kept, run, &shaped, &line, size_pt, &mut events);
-                let total = advance(&shaped.characters, &pieces);
+                let total = advance(&shaped.characters, &pieces, run.letter_spacing_pt);
                 segments
                     .extend(self.placed(kept, run, &shaped, &pieces, &line, pen, total, size_pt));
                 pen += total;
@@ -2274,6 +2277,7 @@ impl Faces {
             };
             let (ascent_pt, descent_pt, line_gap_pt) = vertical(&parsed, size_pt);
             let start = cursor;
+            let spacing = run.letter_spacing_pt;
             let mut placed = Vec::with_capacity(piece.glyphs.len());
             for glyph in &piece.glyphs {
                 if !placed_glyph(characters, glyph) {
@@ -2287,14 +2291,14 @@ impl Faces {
                         x_pt: cursor + glyph.dx,
                         y_pt: glyph.dy,
                     });
-                    cursor += glyph.advance;
+                    cursor += glyph.advance + spacing;
                 } else {
-                    cursor -= glyph.advance;
+                    cursor -= glyph.advance + spacing;
                     placed.push(Placed {
                         id: glyph.id,
                         cluster: glyph.cluster,
                         unit: glyph.unit,
-                        x_pt: cursor + glyph.dx,
+                        x_pt: cursor + spacing + glyph.dx,
                         y_pt: glyph.dy,
                     });
                 }
@@ -2372,9 +2376,9 @@ impl Faces {
             let mut pen = 0.0;
             for line in order::visual(&shaped.characters, run.direction) {
                 let pieces = self.pieces(kept, run, &shaped, &line, size_pt, &mut events);
-                pen += advance(&shaped.characters, &pieces);
+                pen += advance(&shaped.characters, &pieces, run.letter_spacing_pt);
                 if let Some(widths) = &mut widths {
-                    accumulate(&shaped.characters, &pieces, widths);
+                    accumulate(&shaped.characters, &pieces, run.letter_spacing_pt, widths);
                 }
             }
             if let Some(widths) = widths {
@@ -2784,6 +2788,7 @@ mod tests {
             direction: Direction::Ltr,
             kerning: false,
             ligatures: false,
+            letter_spacing_pt: 0.0,
         }
     }
 
@@ -3250,6 +3255,25 @@ mod tests {
         assert_eq!(first.width, second.width);
         // The ranking's family key decides it, not the order the files were given in.
         assert_eq!(one.name(first.segments[0].face), "Alpha");
+    }
+
+    #[test]
+    fn letter_spacing_moves_each_placed_glyph() {
+        let faces = Faces::of(vec![face("Latin Test", "abc").build()]);
+        let plain = faces.draw(&run("ab", &Named::default()), 10.0);
+        let spaced = faces.draw(
+            &Run {
+                letter_spacing_pt: 2.0,
+                ..run("ab", &Named::default())
+            },
+            10.0,
+        );
+        let plain_glyphs = &plain.segments[0].glyphs;
+        let spaced_glyphs = &spaced.segments[0].glyphs;
+        let plain_step = plain_glyphs[1].x_pt - plain_glyphs[0].x_pt;
+        let spaced_step = spaced_glyphs[1].x_pt - spaced_glyphs[0].x_pt;
+        assert!((spaced_step - plain_step - 2.0).abs() < 0.001);
+        assert!((spaced.width - plain.width - 4.0).abs() < 0.001);
     }
 
     #[test]

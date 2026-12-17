@@ -2082,10 +2082,30 @@ pub fn document(name: &str) -> Option<Document> {
         .find(|document| document.name == name)
 }
 
-/// A Word document whose paragraph is justified: the renderer draws it left-aligned and says so.
+/// A Word document whose paragraph is justified: the renderer stretches its spaces to both edges.
 pub const DOCX_JUSTIFIED: Document = Document {
     name: "justified.docx",
     build: build::docx_justified,
+};
+/// A Word document whose word is wider than its column: the renderer clips it at the edge.
+pub const DOCX_CLIPPED_WORD: Document = Document {
+    name: "clipped-word.docx",
+    build: build::docx_clipped_word,
+};
+/// A Word document whose list format needs a language rule: the renderer names the decimal fallback.
+pub const DOCX_NUMBERING_FALLBACK: Document = Document {
+    name: "numbering-fallback.docx",
+    build: build::docx_numbering_fallback,
+};
+/// A Word document whose two-column section runs over more than one page.
+pub const DOCX_COLUMNS_PAGINATED: Document = Document {
+    name: "columns-paginated.docx",
+    build: build::docx_columns_paginated,
+};
+/// A deck whose text body asks to shrink on overflow without a stored scale.
+pub const PPTX_AUTOFIT_WITHOUT_SCALE: Document = Document {
+    name: "autofit-without-scale.pptx",
+    build: build::pptx_autofit_without_scale,
 };
 
 /// A Word document stating a run taller than any page.
@@ -2517,6 +2537,10 @@ pub const DOCX_SCRIPT_FACE: Document = Document {
 pub fn render_documents() -> Vec<Document> {
     vec![
         DOCX_JUSTIFIED,
+        DOCX_CLIPPED_WORD,
+        DOCX_NUMBERING_FALLBACK,
+        DOCX_COLUMNS_PAGINATED,
+        PPTX_AUTOFIT_WITHOUT_SCALE,
         DOCX_GIANT_FONT,
         DOCX_MANY_TABS,
         DOCX_ARABIC,

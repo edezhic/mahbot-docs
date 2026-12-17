@@ -447,6 +447,10 @@ pub struct EngineBounds {
     /// with the engine's own sentence, which loses no behaviour to match: nothing is produced from
     /// that input either way.
     pub stated_columns_max: usize,
+    /// The longest run of a repeated counter mark (Chicago footnote marks, repeated letters): 64,
+    /// small enough that a stated counter cannot demand a huge string and long enough for any real
+    /// page.
+    pub repeated_mark_max: u64,
     /// The most columns a PowerPoint table's grid is read over: the part states the grid itself, so
     /// a crafted one must not decide how wide the model is. The engine states it because nothing
     /// else bounds a slide table's grid. A cell stated past it is dropped, and the reading names the

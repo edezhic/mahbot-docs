@@ -63,8 +63,6 @@
 //!   is no loss.
 //! * A picture's `a:srcRect` crop is not applied: the picture is drawn whole into the box the slide
 //!   states, and the report names the crop.
-//! * A justified paragraph is drawn flush left: the word spacing a justification adds is not
-//!   modelled.
 //! * A paragraph the deck states right-to-left with `a:pPr@rtl`, or one whose first strong character
 //!   is, is drawn from the shape's right edge: each run's place is mirrored across the column and the
 //!   run's own characters are ordered by the face that shaped them. A paragraph the deck states
@@ -101,8 +99,9 @@ use crate::writing::docx::layout::read::on;
 
 use super::frame::{Holds, Media, Stated};
 use super::package::Package;
-use super::page::{self, Canvas, Colour, Frame, Image, Size};
+use super::page::{self, Canvas, Colour, Frame, Image, Size, Transform};
 use super::shape::{Fill, Orientation, Placement, apply_placement, paint};
+use super::text::{self, Case, Rendered};
 use super::theme::{self, Palette, Set, Theme};
 use super::xml::Node;
 use super::{Item, Laid, Page, Rule, Text, parsed};
@@ -139,6 +138,10 @@ const CLR_MAP_SLOTS: [&str; 12] = [
 
 /// The multiple of a run's size a line of its text takes, as the format's default leading.
 const LINE_HEIGHT: f64 = 1.2;
+
+/// The unit a stored autofit scale, a line spacing reduction and a baseline shift state their values
+/// in: thousandths of a percent, so 100 000 is the whole.
+const THOUSANDTH_PERCENT: f64 = 1e-5;
 
 /// Lay a pptx document out as its pages.
 ///
@@ -865,6 +868,8 @@ fn background(page: &mut Page, slide: &Node) {
                 width_pt: page.width_pt,
                 height_pt: page.height_pt,
                 colour,
+                transform: None,
+                restate: None,
             }));
         }
         return;
@@ -1098,6 +1103,95 @@ impl Colours {
 
 // ── text: what a run states, and how a paragraph wraps ──────────────────────────────────────────
 
+/// How a run's `a:rPr@cap` states its letters' case.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Caps {
+    /// Drawn as written.
+    #[default]
+    None,
+    /// Drawn in capitals.
+    All,
+    /// Lowercase letters drawn as smaller capitals.
+    Small,
+}
+
+/// How a run's `a:rPr@u` states its underline.
+#[derive(Clone, Default, PartialEq, Eq)]
+enum Underline {
+    /// No underline.
+    #[default]
+    None,
+    /// One stroke.
+    Single,
+    /// Two strokes.
+    Double,
+    /// A heavier stroke.
+    Thick,
+    /// A dotted stroke.
+    Dotted,
+    /// A dashed stroke.
+    Dashed,
+    /// A style this arm cannot draw; it is drawn as a single underline and named.
+    Unsupported(String),
+}
+
+impl Underline {
+    /// The underline a stated `u` value draws.
+    fn of(value: &str) -> Self {
+        match value {
+            "none" => Self::None,
+            "sng" | "single" | "words" => Self::Single,
+            "dbl" => Self::Double,
+            "thick" | "heavy" => Self::Thick,
+            "dotted" => Self::Dotted,
+            "dash" => Self::Dashed,
+            _ => Self::Unsupported(value.to_string()),
+        }
+    }
+
+    /// What the page draws for this underline.
+    fn drawing(&self) -> page::UnderlineStyle {
+        match self {
+            Self::None => page::UnderlineStyle::None,
+            Self::Single | Self::Unsupported(_) => page::UnderlineStyle::Single,
+            Self::Double => page::UnderlineStyle::Double,
+            Self::Thick => page::UnderlineStyle::Thick,
+            Self::Dotted => page::UnderlineStyle::Dotted,
+            Self::Dashed => page::UnderlineStyle::Dashed,
+        }
+    }
+}
+
+/// How a text body's `a:bodyPr@vert` states its writing mode.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Vertical {
+    /// Horizontal text.
+    #[default]
+    Horizontal,
+    /// Text rotated 90 degrees clockwise.
+    Vert,
+    /// Text rotated 270 degrees clockwise.
+    Vert270,
+    /// A stacked writing mode this arm draws horizontally and names.
+    Stacked,
+}
+
+/// How a text body's autofit element states that its text should fit.
+#[derive(Clone, Copy, PartialEq)]
+enum Autofit {
+    /// `a:noAutofit`.
+    None,
+    /// `a:spAutoFit`: the shape resizes rather than the text shrinking.
+    Shape,
+    /// `a:normAutofit`: the stored scale and line spacing reduction, when present.
+    Norm {
+        /// `fontScale`, in thousandths of a percent, when stored.
+        font_scale: Option<f64>,
+        /// `lnSpcReduction`, in thousandths of a percent, when stored.
+        line_reduction: Option<f64>,
+    },
+}
+
 /// What one step of the inheritance chain states about a paragraph's text and its marker.
 ///
 /// Every field is a statement the step makes or nothing at all: a field left `None` inherits from
@@ -1122,6 +1216,18 @@ struct Declared {
     indent: Option<f64>,
     /// The marker it draws, which `a:buNone` states as none.
     bullet: Option<Marker>,
+    /// The underline it states.
+    underline: Option<Underline>,
+    /// The strikethrough it states.
+    strike: Option<page::StrikeStyle>,
+    /// The case it states.
+    caps: Option<Caps>,
+    /// The letter spacing it states, in points.
+    character_spacing: Option<f64>,
+    /// Its highlight fill, as the deck states it.
+    highlight: Option<Paint>,
+    /// Its baseline shift as a fraction of its stated size: positive raises it.
+    baseline: Option<f64>,
 }
 
 /// The marker a paragraph's properties state: a character, a number, or the format's `a:buNone`,
@@ -1167,6 +1273,15 @@ impl Declared {
                 complex: face(Some(node), "a:cs"),
                 ..Named::default()
             },
+            underline: node.attribute("u").map(Underline::of),
+            strike: strike_of(node),
+            caps: caps_of(node),
+            character_spacing: spacing_of(node),
+            highlight: highlight_paint(Some(node)),
+            baseline: node
+                .attribute("baseline")
+                .and_then(parsed)
+                .map(|value| value * THOUSANDTH_PERCENT),
             ..Self::default()
         }
     }
@@ -1184,6 +1299,79 @@ impl Declared {
         if self.bullet.is_none() {
             self.bullet.clone_from(&lower.bullet);
         }
+        self.underline = self.underline.take().or_else(|| lower.underline.clone());
+        self.strike = self.strike.or(lower.strike);
+        self.caps = self.caps.or(lower.caps);
+        self.character_spacing = self.character_spacing.or(lower.character_spacing);
+        self.highlight = self.highlight.clone().or_else(|| lower.highlight.clone());
+        self.baseline = self.baseline.or(lower.baseline);
+    }
+}
+
+/// The `a:rPr@strike` or `dstrike` statement a run makes, if any.
+fn strike_of(node: &Node) -> Option<page::StrikeStyle> {
+    if let Some(value) = node.attribute("dstrike")
+        && on(Some(value)).unwrap_or(false)
+    {
+        return Some(page::StrikeStyle::Double);
+    }
+    node.attribute("strike").map(|value| match value {
+        "noStrike" | "none" | "0" | "false" => page::StrikeStyle::None,
+        "dblStrike" | "dbl" => page::StrikeStyle::Double,
+        _ => page::StrikeStyle::Single,
+    })
+}
+
+/// The case a run's `cap` attribute states, if it states one.
+fn caps_of(node: &Node) -> Option<Caps> {
+    node.attribute("cap").map(|value| match value {
+        "all" => Caps::All,
+        "small" => Caps::Small,
+        _ => Caps::None,
+    })
+}
+
+/// The letter spacing a run states in points, if it states any.
+fn spacing_of(node: &Node) -> Option<f64> {
+    node.attribute("spc")
+        .and_then(parsed)
+        .map(|spc| spc * SIZE_UNIT_PT)
+}
+
+/// The highlight fill a run's properties state, as a paint.
+fn highlight_paint(properties: Option<&Node>) -> Option<Paint> {
+    let highlight = properties?.child("a:highlight")?;
+    highlight.children.iter().find_map(Paint::read).or_else(|| {
+        highlight
+            .child("a:solidFill")
+            .and_then(|fill| fill.children.iter().find_map(Paint::read))
+    })
+}
+
+/// The autofit a `a:bodyPr` states, if it states one.
+fn autofit_of(properties: &Node) -> Option<Autofit> {
+    if let Some(norm) = properties.child("a:normAutofit") {
+        return Some(Autofit::Norm {
+            font_scale: norm.attribute("fontScale").and_then(parsed),
+            line_reduction: norm.attribute("lnSpcReduction").and_then(parsed),
+        });
+    }
+    if properties.child("a:spAutoFit").is_some() {
+        return Some(Autofit::Shape);
+    }
+    properties
+        .child("a:noAutofit")
+        .is_some()
+        .then_some(Autofit::None)
+}
+
+/// The writing mode a `a:bodyPr@vert` states, if it states one.
+fn vertical_of(value: &str) -> Vertical {
+    match value {
+        "vert" | "wordArtVert" | "wordArtVertRtl" => Vertical::Vert,
+        "vert270" => Vertical::Vert270,
+        "eaVert" | "mongolianVert" => Vertical::Stacked,
+        _ => Vertical::Horizontal,
     }
 }
 
@@ -1192,7 +1380,8 @@ fn align_of(value: &str) -> Align {
     match value {
         "ctr" => Align::Centre,
         "r" => Align::Right,
-        "just" | "dist" => Align::Justify,
+        "just" => Align::Justify,
+        "justLow" | "dist" | "th" => Align::Distributed,
         _ => Align::Left,
     }
 }
@@ -1230,6 +1419,10 @@ struct Boxed {
     anchor: Option<Anchor>,
     /// Whether its lines wrap at its own width.
     wrap: Option<bool>,
+    /// How its text is fitted, when it states that.
+    autofit: Option<Autofit>,
+    /// Its writing mode, when it states that.
+    vertical: Option<Vertical>,
 }
 
 impl Boxed {
@@ -1249,6 +1442,8 @@ impl Boxed {
                 _ => Anchor::Top,
             }),
             wrap: properties.attribute("wrap").map(|value| !no_wrap(value)),
+            autofit: autofit_of(properties),
+            vertical: properties.attribute("vert").map(vertical_of),
         }
     }
 
@@ -1260,6 +1455,8 @@ impl Boxed {
         self.bottom = self.bottom.or(lower.bottom);
         self.anchor = self.anchor.or(lower.anchor);
         self.wrap = self.wrap.or(lower.wrap);
+        self.autofit = self.autofit.or(lower.autofit);
+        self.vertical = self.vertical.or(lower.vertical);
     }
 }
 
@@ -1522,8 +1719,19 @@ struct Style {
     /// state one.
     kerning: Option<f64>,
     ligatures: bool,
+    /// The letter spacing it states, in points: `a:rPr@spc` is in hundredths of a point.
+    character_spacing: f64,
+    /// The underline it states.
+    underline: Underline,
+    /// The strikethrough it states.
+    strike: page::StrikeStyle,
+    /// The case it states.
+    caps: Caps,
+    /// Its baseline shift as a fraction of its stated size: positive raises it.
+    baseline: f64,
+    /// Its highlight fill, when it states one.
+    highlight: Option<Colour>,
 }
-
 impl Style {
     /// The style `properties` states, with `fallback` standing in for every property it states none
     /// of: what the paragraph and the deck say for its outline level.
@@ -1568,7 +1776,108 @@ impl Style {
                 // The attribute states hundredths of a point, as `sz` does.
                 .map(|kern| kern * SIZE_UNIT_PT),
             ligatures: false,
+            character_spacing: properties
+                .and_then(spacing_of)
+                .or(fallback.character_spacing)
+                .unwrap_or(0.0),
+            underline: properties
+                .and_then(|properties| properties.attribute("u"))
+                .map(Underline::of)
+                .or_else(|| fallback.underline.clone())
+                .unwrap_or(Underline::None),
+            strike: properties
+                .and_then(strike_of)
+                .or(fallback.strike)
+                .unwrap_or(page::StrikeStyle::None),
+            caps: properties
+                .and_then(caps_of)
+                .or(fallback.caps)
+                .unwrap_or(Caps::None),
+            baseline: properties
+                .and_then(|properties| properties.attribute("baseline"))
+                .and_then(parsed)
+                .map(|value| value * THOUSANDTH_PERCENT)
+                .or(fallback.baseline)
+                .unwrap_or(0.0),
+            highlight: properties
+                .and_then(|properties| highlight_paint(Some(properties)))
+                .and_then(|paint| paint.resolve(colours))
+                .or_else(|| {
+                    fallback
+                        .highlight
+                        .as_ref()
+                        .and_then(|paint| paint.resolve(colours))
+                }),
         }
+    }
+
+    /// The size factor a superscript or subscript run draws at.
+    fn baseline_factor(&self) -> f64 {
+        if self.baseline == 0.0 {
+            1.0
+        } else {
+            text::SUPERSCRIPT_SCALE
+        }
+    }
+
+    /// How far this style raises its baseline at `scale`, positive upwards in the page's own
+    /// coordinates: negative for a subscript.
+    fn rise_pt(&self, scale: f64) -> f64 {
+        self.baseline * scaled(self.size, scale)
+    }
+
+    /// The size a paragraph mark of this style draws at.
+    fn mark_size(&self) -> f64 {
+        self.size * self.baseline_factor()
+    }
+
+    /// The size the tallest piece of `text` in this style draws at, before any enclosing scale.
+    fn drawn_size(&self, text: &str) -> f64 {
+        let factor = self
+            .rendered(text)
+            .views()
+            .map(|piece| self.piece_factor(piece.scale))
+            .fold(self.baseline_factor(), f64::max);
+        self.size * factor
+    }
+
+    /// The size factor a piece whose own factor is `factor` draws at.
+    fn piece_factor(&self, factor: f64) -> f64 {
+        factor * self.baseline_factor()
+    }
+
+    /// `text` split into the pieces this style draws: its caps, each piece's size factor and the
+    /// source it reports.
+    fn rendered<'a>(&self, text: &'a str) -> Rendered<'a> {
+        let case = match self.caps {
+            Caps::None => Case::None,
+            Caps::All => Case::All,
+            Caps::Small => Case::Small,
+        };
+        case.render(text)
+    }
+
+    /// The width `text` is drawn at in this style, in points, at the size `scale` gives it.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one piece of a run: its page, faces, theme, text, direction, scale and size factor"
+    )]
+    fn measure_piece(
+        &self,
+        page: &Page,
+        faces: &Faces,
+        theme: &Theme,
+        text: &str,
+        direction: Direction,
+        scale: f64,
+        factor: f64,
+    ) -> f64 {
+        let named = self.named(theme, text);
+        page.measure(
+            faces,
+            &self.asked(&named, text, direction, scale, factor),
+            scaled(self.size * factor, scale),
+        )
     }
 
     /// The faces a run of `text` in this style asks for, by slot: the names it states, with each
@@ -1613,12 +1922,20 @@ impl Style {
         direction: Direction,
         scale: f64,
     ) -> f64 {
-        let named = self.named(theme, text);
-        page.measure(
-            faces,
-            &self.asked(&named, text, direction, scale),
-            scaled(self.size, scale),
-        )
+        self.rendered(text)
+            .views()
+            .map(|piece| {
+                self.measure_piece(
+                    page,
+                    faces,
+                    theme,
+                    piece.text,
+                    direction,
+                    scale,
+                    self.piece_factor(piece.scale),
+                )
+            })
+            .sum()
     }
 
     /// The advance of each prefix of `text` in this style at `scale`, in points.
@@ -1631,12 +1948,29 @@ impl Style {
         direction: Direction,
         scale: f64,
     ) -> Vec<f64> {
-        let named = self.named(theme, text);
-        page.measure_prefixes(
-            faces,
-            &self.asked(&named, text, direction, scale),
-            scaled(self.size, scale),
-        )
+        let pieces = self.rendered(text).into_pieces();
+        let count = text.chars().count();
+        let mut widths = vec![0.0; count + 1];
+        let mut offset = 0.0;
+        let mut consumed = 0usize;
+        for piece in &pieces {
+            let factor = self.piece_factor(piece.scale);
+            let named = self.named(theme, &piece.text);
+            let measured = page.measure_prefixes(
+                faces,
+                &self.asked(&named, &piece.text, direction, scale, factor),
+                scaled(self.size * factor, scale),
+            );
+            let local = piece.boundaries.len() - 1;
+            for (k, boundary) in piece.boundaries.iter().enumerate() {
+                if consumed + k <= count {
+                    widths[consumed + k] = offset + measured[*boundary];
+                }
+            }
+            offset += measured.last().copied().unwrap_or(0.0);
+            consumed += local;
+        }
+        widths
     }
 
     /// What a run of `text` in this style, drawn at the size `scale` gives it, asks the set for.
@@ -1646,15 +1980,18 @@ impl Style {
         text: &'a str,
         direction: Direction,
         scale: f64,
+        factor: f64,
     ) -> Asked<'a> {
+        let size = scaled(self.size * factor, scale);
         Asked {
             text,
             named,
             bold: self.bold,
             italic: self.italic,
             direction,
-            kerning: self.kerns(scaled(self.size, scale)),
+            kerning: self.kerns(size),
             ligatures: self.ligatures,
+            letter_spacing_pt: self.character_spacing * scale,
         }
     }
 
@@ -1719,8 +2056,10 @@ enum Align {
     Left,
     Centre,
     Right,
-    /// Justified: drawn flush left, because the word spacing a justification adds is not modelled.
+    /// Justified: inter-word spaces stretch on every line but the last.
     Justify,
+    /// Distributed: inter-word spaces stretch on every line, including the last.
+    Distributed,
 }
 
 /// Where a display paragraph puts its equations: the justification its own markup states.
@@ -1748,6 +2087,9 @@ struct Paragraph {
     /// What the paragraph holds, in order: its runs of text and its equations.
     contents: Vec<Content>,
     align: Align,
+    /// Whether the paragraph itself stated the alignment rather than inheriting it: a right-to-left
+    /// paragraph that states none of its own stands at its start edge.
+    align_stated: bool,
     /// The left edge of its column from the body's left edge, in points.
     margin: f64,
     /// Where its marker stands from that column, in points: negative pulls the marker into the
@@ -1821,6 +2163,12 @@ struct Body {
     wrap: bool,
     /// Its paragraphs, in order.
     paragraphs: Vec<Paragraph>,
+    /// The factor a stored `lnSpcReduction` leaves of line spacing.
+    line_spacing: f64,
+    /// Its writing mode.
+    vertical: Vertical,
+    /// Whether it asks to shrink on overflow without a stored scale.
+    unscaled_autofit: bool,
 }
 
 /// Read a `p:txBody` or `a:txBody`, with what the shape inherits from the placeholders it names.
@@ -1828,6 +2176,31 @@ fn body(node: &Node, inherited: &Inherited<'_>, colours: &Colours) -> Body {
     let mut boxed = Boxed::read(node.child("a:bodyPr"));
     boxed.inherit(&inherited.boxed());
     let own = Levels::read(node.child("a:lstStyle"));
+    let (font_scale, line_spacing, unscaled_autofit) = match boxed.autofit {
+        Some(Autofit::Norm {
+            font_scale,
+            line_reduction,
+        }) => (
+            font_scale.map_or(1.0, |value| (value * THOUSANDTH_PERCENT).max(0.01)),
+            line_reduction.map_or(1.0, |value| (1.0 - value * THOUSANDTH_PERCENT).max(0.01)),
+            font_scale.is_none(),
+        ),
+        _ => (1.0, 1.0, false),
+    };
+    let mut paragraphs: Vec<Paragraph> = node
+        .children_named("a:p")
+        .map(|node| paragraph(node, &own, inherited, colours))
+        .collect();
+    if (font_scale - 1.0).abs() > 1e-9 {
+        for paragraph in &mut paragraphs {
+            paragraph.style.size *= font_scale;
+            for content in &mut paragraph.contents {
+                if let Content::Text(run) = content {
+                    run.style.size *= font_scale;
+                }
+            }
+        }
+    }
     Body {
         left: boxed.left.unwrap_or(DEFAULT_SIDE_INSET_PT),
         top: boxed.top.unwrap_or(DEFAULT_END_INSET_PT),
@@ -1835,10 +2208,10 @@ fn body(node: &Node, inherited: &Inherited<'_>, colours: &Colours) -> Body {
         bottom: boxed.bottom.unwrap_or(DEFAULT_END_INSET_PT),
         anchor: boxed.anchor.unwrap_or(Anchor::Top),
         wrap: boxed.wrap.unwrap_or(true),
-        paragraphs: node
-            .children_named("a:p")
-            .map(|node| paragraph(node, &own, inherited, colours))
-            .collect(),
+        paragraphs,
+        line_spacing,
+        vertical: boxed.vertical.unwrap_or(Vertical::Horizontal),
+        unscaled_autofit,
     }
 }
 
@@ -1849,6 +2222,16 @@ fn body(node: &Node, inherited: &Inherited<'_>, colours: &Colours) -> Body {
 fn content(node: &Node, stated: &Declared, colours: &Colours) -> Vec<Content> {
     match node.name.as_str() {
         "a:r" => vec![Content::Text(Run {
+            text: node
+                .child("a:t")
+                .map_or_else(String::new, |text| text.text.clone()),
+            style: Style::of(node.child("a:rPr"), stated, colours),
+        })],
+        "a:br" => vec![Content::Text(Run {
+            text: "\n".to_string(),
+            style: Style::of(node.child("a:rPr"), stated, colours),
+        })],
+        "a:fld" => vec![Content::Text(Run {
             text: node
                 .child("a:t")
                 .map_or_else(String::new, |text| text.text.clone()),
@@ -1912,6 +2295,7 @@ fn paragraph(node: &Node, own: &Levels, inherited: &Inherited<'_>, colours: &Col
         mark.inherit(&stated);
         stated = mark;
     }
+    let align_stated = stated.align.is_some();
     stated.inherit(&inherited.at(own, level + 1));
     let bullet = match stated.bullet.take() {
         Some(Marker::Char(character)) => Some(Bullet::Char(character)),
@@ -1926,6 +2310,7 @@ fn paragraph(node: &Node, own: &Levels, inherited: &Inherited<'_>, colours: &Col
     Paragraph {
         contents,
         align: stated.align.unwrap_or(Align::Left),
+        align_stated,
         margin: stated.margin.unwrap_or(0.0),
         indent: stated.indent.unwrap_or(0.0),
         bullet,
@@ -2010,6 +2395,8 @@ struct Segment {
     end: f64,
     text: String,
     style: Style,
+    /// The paragraph column's x range this segment's ink is clipped to, when a word is too wide.
+    clip: Option<(f64, f64)>,
 }
 
 /// One line of a paragraph: the stretches of text on it, left to right.
@@ -2079,26 +2466,36 @@ impl Line {
     /// when that one is drawn in the same style and reaches this one: a line is one run per style, not
     /// one per word, so the comparison reads the words it was drawn with. The line breaker measured
     /// the stretch to decide where the line breaks, and it is measured no second time to place it.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one stretch of a line: its place, advance, text, style and clipping"
+    )]
     fn push(
         &mut self,
         x: f64,
         advance: f64,
         text: String,
         style: Style,
+        clip: Option<(f64, f64)>,
         faces: &Faces,
         theme: &Theme,
     ) {
-        if style.size > self.size || self.height == 0.0 {
+        let drawn_size = style.drawn_size(&text);
+        if drawn_size > self.size || self.height == 0.0 {
             let named = style.named(theme, &text);
             let (metrics, unnamed) =
-                faces.metrics_face(&named, &text, style.bold, style.italic, style.size);
-            self.size = self.size.max(style.size);
+                faces.metrics_face(&named, &text, style.bold, style.italic, drawn_size);
+            self.size = self.size.max(drawn_size);
             self.height = metrics.text_height_pt;
             self.descent = metrics.descent_pt;
             self.unnamed = unnamed.map(str::to_owned);
         }
         match self.segments.last_mut() {
-            Some(last) if last.style == style && (last.end - x).abs() <= page::FIT => {
+            Some(last)
+                if last.style == style
+                    && last.clip == clip
+                    && (last.end - x).abs() <= page::FIT =>
+            {
                 last.text.push_str(&text);
                 last.end = x + advance;
             }
@@ -2107,6 +2504,7 @@ impl Line {
                 end: x + advance,
                 text,
                 style,
+                clip,
             }),
         }
         self.width = self.width.max(x + advance);
@@ -2117,7 +2515,7 @@ impl Line {
 /// italic that tells a variable from a word.
 fn math_style(paragraph: &Paragraph) -> super::math::Style {
     super::math::Style::of(
-        paragraph.style.size,
+        paragraph.style.mark_size(),
         paragraph.style.colour,
         paragraph.style.bold,
     )
@@ -2145,7 +2543,7 @@ fn wrap_math(
     let mut spaced = !line.empty();
     let gap = if spaced { space.unwrap_or(0.0) } else { 0.0 };
     if spaced && line.width + gap + boxed.width > width + page::FIT {
-        next_line(lines, line, paragraph.style.size);
+        next_line(lines, line, paragraph.style.mark_size());
         spaced = false;
     }
     let at = line.width + if spaced { gap } else { 0.0 };
@@ -2173,14 +2571,14 @@ fn wrap_display(
     *undrawn += nothing;
     for boxed in boxes {
         if !line.empty() {
-            next_line(lines, line, paragraph.style.size);
+            next_line(lines, line, paragraph.style.mark_size());
         }
-        let mut display = Line::new(paragraph.style.size, mark);
+        let mut display = Line::new(paragraph.style.mark_size(), mark);
         display.align = Some(align);
         display.space_before = if first {
             0.0
         } else {
-            super::math::DISPLAY_GAP * paragraph.style.size
+            super::math::DISPLAY_GAP * paragraph.style.mark_size()
         };
         first = false;
         display.math(0.0, boxed);
@@ -2244,7 +2642,7 @@ impl<'a> Wrapping<'a> {
             "",
             paragraph.style.bold,
             paragraph.style.italic,
-            paragraph.style.size,
+            paragraph.style.mark_size(),
         );
         Self {
             paragraph,
@@ -2256,7 +2654,7 @@ impl<'a> Wrapping<'a> {
             first_paragraph,
             lines: Vec::new(),
             line: Line::new(
-                paragraph.style.size,
+                paragraph.style.mark_size(),
                 (metrics.text_height_pt, metrics.descent_pt),
             ),
             space: false,
@@ -2356,37 +2754,56 @@ impl<'a> Wrapping<'a> {
         let mut spaced = self.space && !self.line.empty();
         loop {
             let leading = usize::from(spaced);
-            let text = with_space(spaced, rest);
+            let has_soft = rest.contains('\u{AD}');
+            let displayed: String = if has_soft {
+                rest.chars()
+                    .filter(|character| *character != '\u{AD}')
+                    .collect()
+            } else {
+                rest.to_string()
+            };
+            let text = with_space(spaced, &displayed);
             let widths = self.measure_prefixes(&run.style, &text);
             let advance = widths[widths.len() - 1];
             if self.line.width + advance <= self.width + page::FIT {
                 let x = self.line.width;
-                self.line
-                    .push(x, advance, text, run.style.clone(), self.faces, self.theme);
+                self.line.push(
+                    x,
+                    advance,
+                    text,
+                    run.style.clone(),
+                    None,
+                    self.faces,
+                    self.theme,
+                );
                 self.space = false;
                 break;
             }
-            let characters: Vec<char> = rest.chars().collect();
-            // A deck states no compatibility mode, so the ideograph breaks are on: a deck's Chinese
-            // text is wrapped between its characters rather than run off the shape.
-            let opportunities = crate::font::r#break::opportunities(&characters, true);
-            let measure = |at: usize| {
-                let prefix: String = characters[..at].iter().collect();
-                let width = self.measure(&run.style, &with_space(spaced, &prefix));
-                (width, self.line.width + width <= self.width + page::FIT)
+            let breaks = page::WordBreaks::new(rest, true);
+            let hyphen = if has_soft {
+                self.measure(&run.style, "-")
+            } else {
+                0.0
             };
             let room = self.width + page::FIT - self.line.width;
-            // The totals index `text`, which holds the space the word follows when it is spaced.
-            if let Some((at, width)) =
-                page::last_break(&opportunities, &widths[leading..], room, measure)
-            {
-                let prefix: String = characters[..at].iter().collect();
+            if let Some((at, width)) = breaks.fit(&widths, leading, hyphen, room, |width| {
+                self.line.width + width <= self.width + page::FIT
+            }) {
+                let prefix = breaks.prefix(at);
                 let text = with_space(spaced, &prefix);
                 let x = self.line.width;
-                self.line
-                    .push(x, width, text, run.style.clone(), self.faces, self.theme);
+                self.line.push(
+                    x,
+                    width,
+                    text,
+                    run.style.clone(),
+                    None,
+                    self.faces,
+                    self.theme,
+                );
                 self.next_line();
-                rest = &rest[prefix.len()..];
+                let bytes = breaks.bytes(at);
+                rest = &rest[bytes..];
                 spaced = false;
                 continue;
             }
@@ -2395,20 +2812,32 @@ impl<'a> Wrapping<'a> {
                 spaced = false;
                 continue;
             }
-            if let Some(script) = crate::font::r#break::unsegmented(&characters)
+            if let Some(script) = crate::font::r#break::unsegmented(&breaks.characters)
                 && !self.unsegmented.contains(&script)
             {
                 self.unsegmented.push(script);
             }
             let x = self.line.width;
-            self.line
-                .push(x, advance, text, run.style.clone(), self.faces, self.theme);
+            let clip = Some((0.0, self.width));
+            self.line.push(
+                x,
+                advance,
+                text,
+                run.style.clone(),
+                clip,
+                self.faces,
+                self.theme,
+            );
             self.space = false;
             break;
         }
     }
     fn next_line(&mut self) {
-        next_line(&mut self.lines, &mut self.line, self.paragraph.style.size);
+        next_line(
+            &mut self.lines,
+            &mut self.line,
+            self.paragraph.style.mark_size(),
+        );
     }
 
     /// The paragraph's lines, the scripts whose words it could not segment, and how many of its
@@ -2483,12 +2912,13 @@ fn scaled(value: f64, scale: f64) -> f64 {
 /// run stands on — a display equation of its own — is measured by the paragraph's mark, as the Word
 /// arm measures an empty line, and the deck's own floor of 1.2 × the size holds for it as it does for
 /// a line of text, so an equation sits where the same paragraph would sit.
-fn extent_of(line: &Line, scale: f64) -> (f64, f64) {
+fn extent_of(line: &Line, scale: f64, spacing: f64) -> (f64, f64) {
     let floor = line.size * LINE_HEIGHT;
     let (height, descent) = match line.height {
         0.0 => (floor.max(line.mark.0), line.mark.1),
         height => (floor.max(height), line.descent),
     };
+    let (height, descent) = (height * spacing, descent * spacing);
     let (ascent, descent) = super::math::reach(
         scaled(height, scale),
         (scaled(height - descent, scale), scaled(descent, scale)),
@@ -2526,12 +2956,34 @@ fn draw_body(
     faces: &Faces,
     theme: &Theme,
 ) {
+    if body.unscaled_autofit {
+        page.note(vocabulary().marks.format("render_autofit_unscaled", &[]));
+    }
+    if body.vertical == Vertical::Stacked {
+        page.note(vocabulary().marks.format("render_vertical_stacked", &[]));
+    }
+    let (layout, insets) = match body.vertical {
+        Vertical::Vert | Vertical::Vert270 => (
+            Frame {
+                x: frame.x + (frame.width - frame.height) / 2.0,
+                y: frame.y + (frame.height - frame.width) / 2.0,
+                width: frame.height,
+                height: frame.width,
+            },
+            if body.vertical == Vertical::Vert {
+                (body.top, body.right, body.bottom, body.left)
+            } else {
+                (body.bottom, body.left, body.top, body.right)
+            },
+        ),
+        _ => (frame, (body.left, body.top, body.right, body.bottom)),
+    };
+    let vertical = vertical_transform(body.vertical, frame);
     let first = page.items.len();
-    let left = frame.x + scaled(body.left, scale);
-    let top = frame.y + scaled(body.top, scale);
-    let across =
-        (frame.width - (scaled(body.left, scale) + scaled(body.right, scale))).max(page::FIT);
-    let down = (frame.height - (scaled(body.top, scale) + scaled(body.bottom, scale))).max(0.0);
+    let left = layout.x + scaled(insets.0, scale);
+    let top = layout.y + scaled(insets.1, scale);
+    let across = (layout.width - scaled(insets.0 + insets.2, scale)).max(page::FIT);
+    let down = (layout.height - scaled(insets.1 + insets.3, scale)).max(0.0);
     let width = if body.wrap { across } else { f64::INFINITY };
     let laid: Vec<(&Paragraph, Direction, Vec<Line>)> = body
         .paragraphs
@@ -2559,7 +3011,7 @@ fn draw_body(
         .iter()
         .flat_map(|(_, _, lines)| lines.iter())
         .map(|line| {
-            let (ascent, descent) = extent_of(line, scale);
+            let (ascent, descent) = extent_of(line, scale, body.line_spacing);
             ascent + descent
         })
         .sum();
@@ -2568,6 +3020,7 @@ fn draw_body(
         faces,
         theme,
         scale,
+        line_spacing: body.line_spacing,
         left,
         across,
         y: match body.anchor {
@@ -2588,6 +3041,27 @@ fn draw_body(
             }
         }
     }
+    if let Some(transform) = vertical {
+        page::transform_items(&mut page.items[first..], Some(transform));
+    }
+}
+
+/// The transform a vertical writing mode turns a rotated layout by about `frame`'s centre.
+fn vertical_transform(vertical: Vertical, frame: Frame) -> Option<Transform> {
+    let rotation_deg = match vertical {
+        Vertical::Vert => 90.0,
+        Vertical::Vert270 => 270.0,
+        _ => return None,
+    };
+    Some(Transform {
+        rotation_deg,
+        flip_h: false,
+        flip_v: false,
+        centre_x: frame.x + frame.width / 2.0,
+        centre_y: frame.y + frame.height / 2.0,
+        offset_x_pt: 0.0,
+        offset_y_pt: 0.0,
+    })
 }
 
 /// One text body being drawn: the column its lines stand in, and the line it has reached.
@@ -2597,6 +3071,8 @@ struct Drawing<'a> {
     theme: &'a Theme,
     /// The scale the body's text is drawn at.
     scale: f64,
+    /// The factor line spacing is reduced by.
+    line_spacing: f64,
     /// The left edge of the body's column, and how far across it reaches.
     left: f64,
     across: f64,
@@ -2612,8 +3088,15 @@ impl Drawing<'_> {
     fn paragraph(&mut self, paragraph: &Paragraph, direction: Direction, lines: &[Line]) {
         note_line_faces(self.page, lines);
         for (index, line) in lines.iter().enumerate() {
-            let (ascent, descent) = extent_of(line, self.scale);
-            self.place(paragraph, direction, line, index, ascent);
+            let (ascent, descent) = extent_of(line, self.scale, self.line_spacing);
+            self.place(
+                paragraph,
+                direction,
+                line,
+                index,
+                ascent,
+                index + 1 == lines.len(),
+            );
             self.y += ascent + descent;
         }
         if matches!(paragraph.bullet, Some(Bullet::Number(_))) {
@@ -2622,6 +3105,10 @@ impl Drawing<'_> {
     }
 
     /// Place one line of `paragraph`: its runs, its equations and, on its first line, its marker.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one line: its alignment, its segments, its equations and its marker"
+    )]
     fn place(
         &mut self,
         paragraph: &Paragraph,
@@ -2629,34 +3116,170 @@ impl Drawing<'_> {
         line: &Line,
         index: usize,
         ascent: f64,
+        last: bool,
     ) {
         let baseline = self.y + ascent;
-        let shift = match line.align.unwrap_or(paragraph.align) {
-            Align::Left | Align::Justify => 0.0,
-            Align::Centre => (self.across - line.width) / 2.0,
-            Align::Right => self.across - line.width,
-        };
-        // A right-to-left paragraph reads from its column's right edge — the body's own width less
-        // the paragraph's margin — so every run's place is mirrored across that column.
         let right_to_left = direction == Direction::Rtl;
-        let column = (self.across - paragraph.margin).max(0.0);
-        for segment in &line.segments {
-            let x = if right_to_left {
-                column - segment.end
+        let align = line
+            .align
+            .unwrap_or(if right_to_left && !paragraph.align_stated {
+                Align::Right
             } else {
-                segment.x
-            };
-            draw_text(
-                self.page,
-                self.faces,
-                self.theme,
-                self.left + scaled(paragraph.margin + shift + x, self.scale),
-                baseline,
-                &segment.text,
-                &segment.style,
-                self.scale,
-                direction,
-            );
+                paragraph.align
+            });
+        // A right-to-left paragraph mirrors its runs across the column, but its alignment still
+        // places the line at the frame's left, centre or right edge, as the reference does.
+        let column = (self.across - paragraph.margin).max(0.0);
+        let shift = if right_to_left {
+            match align {
+                Align::Left => line.width - column,
+                Align::Centre => (line.width - column) / 2.0,
+                Align::Right | Align::Justify | Align::Distributed => 0.0,
+            }
+        } else {
+            match align {
+                Align::Left | Align::Justify | Align::Distributed => 0.0,
+                Align::Centre => (self.across - line.width) / 2.0,
+                Align::Right => self.across - line.width,
+            }
+        };
+        let justify = match align {
+            Align::Justify => !last,
+            Align::Distributed => true,
+            _ => false,
+        };
+        let spaces: usize = line
+            .segments
+            .iter()
+            .map(|segment| {
+                segment
+                    .text
+                    .chars()
+                    .filter(|character| matches!(character, ' ' | '\t'))
+                    .count()
+            })
+            .sum();
+        let extra = if justify && spaces > 0 {
+            let spaces = f64::from(u32::try_from(spaces).unwrap_or(u32::MAX));
+            (column - line.width).max(0.0) / spaces
+        } else {
+            0.0
+        };
+        let mut spaces_before = 0usize;
+        let mut after_space = false;
+        for segment in &line.segments {
+            let spaces_here = segment
+                .text
+                .chars()
+                .filter(|character| matches!(character, ' ' | '\t'))
+                .count();
+            if extra > 0.0 {
+                let mut offset = segment.x;
+                let mut spaces_in_segment = 0usize;
+                for (chunk, spaces) in justified_chunks(&segment.text) {
+                    let width = segment.style.measure(
+                        &*self.page,
+                        self.faces,
+                        self.theme,
+                        &chunk,
+                        direction,
+                        1.0,
+                    );
+                    if spaces > 0 {
+                        let before = f64::from(
+                            u32::try_from(spaces_before + spaces_in_segment).unwrap_or(u32::MAX),
+                        );
+                        let gap_start = offset + before * extra;
+                        let gap_width =
+                            width + f64::from(u32::try_from(spaces).unwrap_or(u32::MAX)) * extra;
+                        let gap_x = if right_to_left {
+                            column - (gap_start + gap_width)
+                        } else {
+                            gap_start
+                        };
+                        let clip = segment.clip.map(|(from, to)| {
+                            (
+                                self.left + scaled(paragraph.margin + shift + from, self.scale),
+                                self.left + scaled(paragraph.margin + shift + to, self.scale),
+                            )
+                        });
+                        draw_decoration(
+                            self.page,
+                            self.left + scaled(paragraph.margin + shift + gap_x, self.scale),
+                            baseline,
+                            scaled(gap_width, self.scale),
+                            &segment.style,
+                            self.scale,
+                            clip,
+                        );
+                        offset += width;
+                        spaces_in_segment += spaces;
+                        after_space = true;
+                        continue;
+                    }
+                    let before_spaces = spaces_before + spaces_in_segment;
+                    let logical = offset
+                        + f64::from(u32::try_from(before_spaces).unwrap_or(u32::MAX)) * extra;
+                    let x = if right_to_left {
+                        column - (logical + width)
+                    } else {
+                        logical
+                    };
+                    let first = self.page.items.len();
+                    draw_text(
+                        self.page,
+                        self.faces,
+                        self.theme,
+                        self.left + scaled(paragraph.margin + shift + x, self.scale),
+                        baseline,
+                        &chunk,
+                        &segment.style,
+                        self.scale,
+                        direction,
+                        segment.clip.map(|(from, to)| {
+                            (
+                                self.left + scaled(paragraph.margin + shift + from, self.scale),
+                                self.left + scaled(paragraph.margin + shift + to, self.scale),
+                            )
+                        }),
+                    );
+                    if after_space {
+                        for item in &mut self.page.items[first..] {
+                            if let Item::Text(text) = item {
+                                text.spaced = true;
+                                break;
+                            }
+                        }
+                    }
+                    after_space = false;
+                    offset += width;
+                }
+                spaces_before += spaces_in_segment;
+            } else {
+                let x = if right_to_left {
+                    column - segment.end
+                } else {
+                    segment.x
+                };
+                draw_text(
+                    self.page,
+                    self.faces,
+                    self.theme,
+                    self.left + scaled(paragraph.margin + shift + x, self.scale),
+                    baseline,
+                    &segment.text,
+                    &segment.style,
+                    self.scale,
+                    direction,
+                    segment.clip.map(|(from, to)| {
+                        (
+                            self.left + scaled(paragraph.margin + shift + from, self.scale),
+                            self.left + scaled(paragraph.margin + shift + to, self.scale),
+                        )
+                    }),
+                );
+                spaces_before += spaces_here;
+            }
         }
         for (x, math) in &line.maths {
             let x = if right_to_left {
@@ -2692,6 +3315,79 @@ impl Drawing<'_> {
     }
 }
 
+/// Split `text` into its whitespace and word runs, each with the number of spaces it holds, so a
+/// justified line can move each word after the spaces before it without drawing the spaces.
+fn justified_chunks(text: &str) -> Vec<(String, usize)> {
+    let mut chunks: Vec<(String, usize)> = Vec::new();
+    for character in text.chars() {
+        let spaces = usize::from(matches!(character, ' ' | '\t'));
+        let whitespace = spaces > 0;
+        match chunks.last_mut() {
+            Some((chunk, count)) if (*count > 0) == whitespace && !chunk.is_empty() => {
+                chunk.push(character);
+                *count += spaces;
+            }
+            _ => chunks.push((character.to_string(), spaces)),
+        }
+    }
+    chunks
+}
+
+/// Draw the decorations a run states across the stretched space between two of its words, so an
+/// underline, highlight or strike spans a justified line rather than stopping at each word.
+fn draw_decoration(
+    page: &mut Page,
+    x: f64,
+    baseline: f64,
+    width: f64,
+    style: &Style,
+    scale: f64,
+    clip: Option<(f64, f64)>,
+) {
+    if width <= page::FIT {
+        return;
+    }
+    let baseline = baseline - style.rise_pt(scale);
+    let size = scaled(style.size * style.piece_factor(1.0), scale);
+    if let Some(colour) = style.highlight {
+        page::highlight(page, x, width, baseline, size, colour, clip, false);
+    }
+    if style.underline != Underline::None {
+        if let Underline::Unsupported(stated) = &style.underline {
+            let stated = crate::support::sentence_value(stated.clone());
+            page.note(
+                vocabulary()
+                    .marks
+                    .format("render_underline_style", &[("style", &stated)]),
+            );
+        }
+        page::underline(
+            page,
+            x,
+            width,
+            baseline,
+            size,
+            style.colour,
+            style.underline.drawing(),
+            clip,
+            false,
+        );
+    }
+    if style.strike != page::StrikeStyle::None {
+        page::strikethrough(
+            page,
+            x,
+            width,
+            baseline,
+            size,
+            style.colour,
+            style.strike,
+            clip,
+            false,
+        );
+    }
+}
+
 /// Draw a paragraph's marker — its bullet or its number — before its first line.
 #[expect(
     clippy::too_many_arguments,
@@ -2722,7 +3418,7 @@ fn draw_marker(
         })
         .unwrap_or_else(|| paragraph.style.clone());
     draw_text(
-        page, faces, theme, x, baseline, &text, &style, scale, direction,
+        page, faces, theme, x, baseline, &text, &style, scale, direction, None,
     );
 }
 
@@ -2744,7 +3440,7 @@ fn body_height(
             wrap(page, paragraph, width, faces, theme, direction, at == 0).lines
         })
         .map(|line| {
-            let (ascent, descent) = extent_of(&line, scale);
+            let (ascent, descent) = extent_of(&line, scale, body.line_spacing);
             ascent + descent
         })
         .sum()
@@ -2753,8 +3449,7 @@ fn body_height(
 /// Draw one run of text at its baseline.
 #[expect(
     clippy::too_many_arguments,
-    reason = "one run of one body: the page, the faces, the theme, where it stands, what it says, \
-              its style, the scale and the paragraph's direction"
+    reason = "one run: its page, faces, theme, place, text, style, scale, direction and clipping"
 )]
 fn draw_text(
     page: &mut Page,
@@ -2766,32 +3461,98 @@ fn draw_text(
     style: &Style,
     scale: f64,
     direction: Direction,
+    clip: Option<(f64, f64)>,
 ) {
     if text.is_empty() {
         return;
     }
-    page.push_text(
-        faces,
-        Text {
-            text: text.to_string(),
-            x_pt: x,
-            baseline_pt: baseline,
-            size_pt: scaled(style.size, scale),
-            bold: style.bold,
-            italic: style.italic,
-            colour: style.colour,
-            width_pt: None,
-            spaced: false,
-            named: style.named(theme, text),
-            direction,
-            kerning: style.kerns(scaled(style.size, scale)),
-            ligatures: style.ligatures,
-            drawn: None,
-            ascent_pt: 0.0,
-            descent_pt: 0.0,
-            transform: None,
-        },
-    );
+    if let Underline::Unsupported(stated) = &style.underline {
+        let stated = crate::support::sentence_value(stated.clone());
+        page.note(
+            vocabulary()
+                .marks
+                .format("render_underline_style", &[("style", &stated)]),
+        );
+    }
+    let baseline = baseline - style.rise_pt(scale);
+    let mut cursor = x;
+    let rendered = style.rendered(text);
+    for piece in rendered.views() {
+        if piece.text.is_empty() {
+            continue;
+        }
+        let factor = style.piece_factor(piece.scale);
+        let size = scaled(style.size * factor, scale);
+        if let Some(colour) = style.highlight {
+            let width =
+                style.measure_piece(&*page, faces, theme, piece.text, direction, scale, factor);
+            page::highlight(page, cursor, width, baseline, size, colour, clip, false);
+        }
+        let named = style.named(theme, piece.text);
+        let before = page.items.len();
+        page.push_text(
+            faces,
+            Text {
+                text: piece.text.to_owned(),
+                x_pt: cursor,
+                baseline_pt: baseline,
+                size_pt: size,
+                bold: style.bold,
+                italic: style.italic,
+                colour: style.colour,
+                width_pt: None,
+                spaced: false,
+                named,
+                direction,
+                kerning: style.kerns(size),
+                ligatures: style.ligatures,
+                letter_spacing_pt: style.character_spacing * scale,
+                line_id: 0,
+                restate_id: 0,
+                restate_spaces: 0,
+                restate_order: 0,
+                flow_rank: page::FLOW_BODY,
+                count: None,
+                reported: piece.reported.map(str::to_owned),
+                clip_x: clip,
+                drawn: None,
+                ascent_pt: 0.0,
+                descent_pt: 0.0,
+                transform: None,
+            },
+        );
+        let Some(Item::Text(drawn)) = page.items.get(before) else {
+            return;
+        };
+        let width = drawn.width_pt.unwrap_or(0.0);
+        if style.underline != Underline::None {
+            page::underline(
+                page,
+                cursor,
+                width,
+                baseline,
+                size,
+                style.colour,
+                style.underline.drawing(),
+                clip,
+                false,
+            );
+        }
+        if style.strike != page::StrikeStyle::None {
+            page::strikethrough(
+                page,
+                cursor,
+                width,
+                baseline,
+                size,
+                style.colour,
+                style.strike,
+                clip,
+                false,
+            );
+        }
+        cursor += width;
+    }
 }
 
 // ── the shape tree ─────────────────────────────────────────────────────────────────────────────
@@ -2994,11 +3755,7 @@ fn shape(
             faces,
             deck.theme,
         );
-        for item in &mut page.items[first..] {
-            if let Item::Text(text) = item {
-                text.transform = transform;
-            }
-        }
+        page::transform_items(&mut page.items[first..], transform);
     }
     if defaulted && page.items.len() > drawn {
         page.default_placeholder();
@@ -3344,6 +4101,9 @@ fn cell_body(cell: &Node, deck: &Deck<'_>) -> Body {
             anchor: Anchor::Top,
             wrap: true,
             paragraphs: Vec::new(),
+            line_spacing: 1.0,
+            vertical: Vertical::Horizontal,
+            unscaled_autofit: false,
         };
     };
     let mut body = body(text, &Inherited::plain(deck.defaults), &deck.colours);
@@ -3412,6 +4172,8 @@ fn borders(page: &mut Page, cell: &Node, frame: Frame, scale: f64) {
             width_pt: width,
             height_pt: height,
             colour: border.colour,
+            transform: None,
+            restate: None,
         }));
     };
     if let Some(border) = &borders.left {
@@ -3460,7 +4222,7 @@ fn borders(page: &mut Page, cell: &Node, frame: Frame, scale: f64) {
 mod tests {
     use super::*;
     use crate::render::page::PathSegment;
-    use crate::render::{lines_of, pictures_of};
+    use crate::render::{detail_lines, lines_of, pictures_of};
 
     /// [`super::render`] with the default formula input: a deck holds no formula.
     fn laid_out(parts: &[(String, Vec<u8>)], faces: &Faces) -> Result<Laid, Failure> {
@@ -5981,6 +6743,42 @@ mod tests {
         assert!(transform.flip_h && !transform.flip_v);
         assert!((transform.centre_x - 200.0).abs() < 0.01);
         assert!((transform.centre_y - 100.0).abs() < 0.01);
+        let text = text_of(page, "Turned");
+        let (x_pt, y_pt) = transform.apply(text.x_pt, text.baseline_pt);
+        let line = &lines_of(&page.items)[0];
+        assert!((line.x_pt - x_pt).abs() < 0.01 && (line.y_pt - y_pt).abs() < 0.01);
+        assert!(
+            (line.x_pt - text.x_pt).abs() > page::FIT
+                || (line.y_pt - text.baseline_pt).abs() > page::FIT
+        );
+    }
+
+    #[test]
+    fn a_rotated_multi_run_line_reports_one_coherent_baseline() {
+        let body = "<a:bodyPr/><a:p><a:r><a:rPr lang=\"en-US\" sz=\"1800\"/><a:t>One</a:t></a:r>\
+             <a:r><a:rPr lang=\"en-US\" sz=\"1800\"/><a:t>Two</a:t></a:r></a:p>";
+        let shapes = format!(
+            "<p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"Turned\"/></p:nvSpPr>\
+             <p:spPr><a:xfrm rot=\"5400000\"><a:off x=\"1270000\" y=\"635000\"/>\
+             <a:ext cx=\"2540000\" cy=\"1270000\"/></a:xfrm></p:spPr>\
+             <p:txBody>{body}</p:txBody></p:sp>"
+        );
+        let laid = laid_out(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        let first = page
+            .items
+            .iter()
+            .find_map(|item| match item {
+                Item::Text(text) if text.text.contains("One") => Some(text),
+                _ => None,
+            })
+            .expect("the first run is drawn");
+        let transform = first
+            .transform
+            .expect("the text carries its shape's transform");
+        let (x_pt, y_pt) = transform.apply(first.x_pt, first.baseline_pt);
+        let line = &lines_of(&page.items)[0];
+        assert!((line.x_pt - x_pt).abs() < 0.01 && (line.y_pt - y_pt).abs() < 0.01);
     }
 
     #[test]
@@ -6209,5 +7007,555 @@ mod tests {
                 fill_of(page)
             );
         }
+    }
+
+    #[test]
+    fn stored_norm_autofit_scales_runs_and_reduces_line_spacing() {
+        let render = |autofit: &str| {
+            let body = format!(
+                "<a:bodyPr>{autofit}</a:bodyPr><a:p>{}</a:p><a:p>{}</a:p>",
+                run("One", 2_000),
+                run("Two", 2_000),
+            );
+            let shapes = text_box((0, 0, 6_096_000, 1_828_800), &body);
+            laid_out(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders")
+        };
+        let scaled = render("<a:normAutofit fontScale=\"75000\" lnSpcReduction=\"20000\"/>");
+        let plain = render("");
+        let one = text_of(&scaled.pages[0], "One");
+        assert!((one.size_pt - 15.0).abs() < 0.01, "{}", one.size_pt);
+        let gap = |laid: &Laid| {
+            let lines = lines_of(&laid.pages[0].items);
+            lines[1].y_pt - lines[0].y_pt
+        };
+        let scaled_gap = gap(&scaled);
+        let plain_gap = gap(&plain);
+        assert!(
+            (scaled_gap - plain_gap * 0.6).abs() < 0.05,
+            "line spacing scales by fontScale and lnSpcReduction: {scaled_gap} against {plain_gap}"
+        );
+    }
+
+    #[test]
+    fn norm_autofit_without_a_stored_scale_is_drawn_stated_and_named() {
+        let body = format!(
+            "<a:bodyPr><a:normAutofit/></a:bodyPr><a:p>{}</a:p>",
+            run("Stated", 2_000)
+        );
+        let shapes = text_box((0, 0, 6_096_000, 914_400), &body);
+        let laid = laid_out(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        let text = text_of(page, "Stated");
+        assert!((text.size_pt - 20.0).abs() < 0.01, "{}", text.size_pt);
+        let named = vocabulary().marks.get("render_autofit_unscaled");
+        assert!(
+            page.notes.iter().any(|note| note.as_str() == named),
+            "the page names the unscaled autofit: {:?}",
+            page.notes
+        );
+        let shape = format!(
+            "<a:bodyPr><a:spAutoFit/></a:bodyPr><a:p>{}</a:p>",
+            run("Stated", 2_000)
+        );
+        let shapes = text_box((0, 0, 6_096_000, 914_400), &shape);
+        let laid = laid_out(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders");
+        assert!(
+            !laid.pages[0]
+                .notes
+                .iter()
+                .any(|note| note.as_str() == named),
+            "spAutoFit resizes the shape rather than naming an unscaled shrink: {:?}",
+            laid.pages[0].notes
+        );
+    }
+
+    #[test]
+    fn a_rotated_shape_rotates_its_run_decorations_with_it() {
+        let body = "<a:bodyPr/><a:p><a:r><a:rPr lang=\"en-US\" sz=\"1800\" u=\"sng\"/>\
+             <a:t>Under</a:t></a:r></a:p>";
+        let shapes = format!(
+            "<p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"Turned\"/></p:nvSpPr>\
+             <p:spPr><a:xfrm rot=\"5400000\"><a:off x=\"1270000\" y=\"635000\"/>\
+             <a:ext cx=\"2540000\" cy=\"1270000\"/></a:xfrm></p:spPr>\
+             <p:txBody>{body}</p:txBody></p:sp>"
+        );
+        let laid = laid_out(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        let text = text_of(page, "Under");
+        assert!((text.transform.expect("text transform").rotation_deg - 90.0).abs() < 0.01);
+        assert!(
+            page.items.iter().any(|item| matches!(
+                item,
+                Item::Rule(rule)
+                    if rule.transform.is_some_and(|transform| (transform.rotation_deg - 90.0).abs() < 0.01)
+            )),
+            "the underline carries the shape's rotation"
+        );
+    }
+
+    #[test]
+    fn a_rotated_shape_turns_its_equation_s_strokes_with_it() {
+        let body = concat!(
+            "<a:bodyPr/><a:p><a14:m xmlns:a14=\"http://schemas.microsoft.com/office/drawing/2010/main\" ",
+            "xmlns:m=\"http://schemas.openxmlformats.org/officeDocument/2006/math\"><m:oMath>",
+            "<m:rad><m:radPr><m:degHide m:val=\"1\"/></m:radPr><m:deg/>",
+            "<m:e><m:r><m:t>x</m:t></m:r></m:e></m:rad></m:oMath></a14:m></a:p>",
+        );
+        let box_of = |turn: &str| {
+            let shapes = format!(
+                "<p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"Turned\"/></p:nvSpPr>\
+                 <p:spPr><a:xfrm {turn}><a:off x=\"1270000\" y=\"635000\"/>\
+                 <a:ext cx=\"2540000\" cy=\"1270000\"/></a:xfrm></p:spPr>\
+                 <p:txBody>{body}</p:txBody></p:sp>"
+            );
+            let laid =
+                laid_out(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders");
+            let path = laid.pages[0]
+                .items
+                .iter()
+                .find_map(|item| match item {
+                    Item::Path(path) => Some(path),
+                    _ => None,
+                })
+                .expect("the radical draws its stroke");
+            let (mut left, mut right) = (f64::INFINITY, f64::NEG_INFINITY);
+            let (mut top, mut bottom) = (f64::INFINITY, f64::NEG_INFINITY);
+            for segment in &path.segments {
+                let (x, y) = match *segment {
+                    PathSegment::Move(x, y)
+                    | PathSegment::Line(x, y)
+                    | PathSegment::Curve(_, _, _, _, x, y) => (x, y),
+                };
+                left = left.min(path.x_pt + x);
+                right = right.max(path.x_pt + x);
+                top = top.min(path.y_pt + y);
+                bottom = bottom.max(path.y_pt + y);
+            }
+            (right - left, bottom - top)
+        };
+        let (width, height) = box_of("");
+        let (turned_width, turned_height) = box_of("rot=\"5400000\"");
+        assert!(
+            (turned_width - height).abs() < 0.5 && (turned_height - width).abs() < 0.5,
+            "the equation's stroke turns with the shape: {turned_width}x{turned_height} against \
+             {width}x{height}"
+        );
+    }
+
+    #[test]
+    fn vertical_text_lays_out_in_a_swapped_frame_and_rotates_its_glyphs() {
+        let text = "one two three four";
+        let frame = (0, 0, 1_270_000, 6_350_000);
+        let render = |properties: &str| {
+            let body = format!("<a:bodyPr {properties}/><a:p>{}</a:p>", run(text, 1_800));
+            let shapes = text_box(frame, &body);
+            laid_out(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders")
+        };
+        let horizontal = render("");
+        assert!(
+            lines_of(&horizontal.pages[0].items).len() > 1,
+            "the narrow box wraps horizontal text"
+        );
+        for (mode, degrees) in [("vert", 90.0), ("vert270", 270.0)] {
+            let laid = render(&format!("vert=\"{mode}\""));
+            let page = &laid.pages[0];
+            let transform = text_of(page, text)
+                .transform
+                .expect("vertical text carries a transform");
+            assert!(
+                (transform.rotation_deg - degrees).abs() < 0.01,
+                "{mode} turns {degrees} degrees: {}",
+                transform.rotation_deg
+            );
+            assert_eq!(
+                lines_of(&page.items).len(),
+                1,
+                "{mode} wraps at the box's height rather than its width"
+            );
+        }
+        let stacked = render("vert=\"eaVert\"");
+        let page = &stacked.pages[0];
+        assert!(
+            page.notes
+                .iter()
+                .any(|note| { note.as_str() == vocabulary().marks.get("render_vertical_stacked") }),
+            "a stacked mode is named: {:?}",
+            page.notes
+        );
+        assert!(
+            page.items.iter().all(|item| match item {
+                Item::Text(text) => text.transform.is_none(),
+                _ => true,
+            }),
+            "stacked text draws horizontally"
+        );
+    }
+
+    #[test]
+    fn transformed_text_is_reported_outside_by_its_drawn_box() {
+        let frame = (0, 0, 6_096_000, 914_400);
+        let text_of = |laid: &Laid, needle: &str| {
+            laid.pages[0]
+                .items
+                .iter()
+                .find_map(|item| match item {
+                    Item::Text(text) if text.text.contains(needle) => Some(text.clone()),
+                    _ => None,
+                })
+                .expect("the text")
+        };
+        for mode in ["vert", "vert270"] {
+            let body = format!(
+                "<a:bodyPr vert=\"{mode}\"/><a:p>{}</a:p>",
+                run("one two", 1_800)
+            );
+            let shapes = text_box(frame, &body);
+            let laid =
+                laid_out(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders");
+            let page = &laid.pages[0];
+            let text = text_of(&laid, "one");
+            assert!(
+                !Page::outside(&text, page.width_pt, page.height_pt),
+                "{mode}: the rotated text lies inside the page"
+            );
+        }
+        let body = format!("<a:bodyPr/><a:p>{}</a:p>", run("one two", 1_800));
+        let shapes = format!(
+            "<p:sp><p:spPr><a:xfrm rot=\"5400000\"><a:off x=\"0\" y=\"0\"/>\
+             <a:ext cx=\"6096000\" cy=\"914400\"/></a:xfrm></p:spPr>\
+             <p:txBody>{body}</p:txBody></p:sp>"
+        );
+        let laid = laid_out(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        let text = text_of(&laid, "one");
+        assert!(
+            Page::outside(&text, page.width_pt, page.height_pt),
+            "the rotated box reaches above the page and is named"
+        );
+    }
+
+    #[test]
+    fn a_break_ends_the_line_and_a_field_draws_its_text() {
+        let body = format!(
+            "<a:bodyPr/><a:p>{}<a:br/><a:fld id=\"{{1}}\" type=\"slidenum\">\
+             <a:rPr lang=\"en-US\" sz=\"1800\"/><a:t>Seven</a:t></a:fld></a:p>",
+            run("First", 1_800),
+        );
+        let shapes = text_box((0, 0, 6_096_000, 1_828_800), &body);
+        let laid = laid_out(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        let lines = lines_of(&page.items);
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert_eq!(lines[0].text, "First", "{lines:?}");
+        assert_eq!(lines[1].text, "Seven", "{lines:?}");
+        assert!(text_of(page, "Seven").size_pt > 17.0);
+    }
+
+    #[test]
+    fn a_run_draws_its_highlight_underline_and_strike() {
+        let body = "<a:bodyPr/><a:p><a:r><a:rPr lang=\"en-US\" sz=\"2000\" u=\"sng\" \
+             strike=\"sngStrike\"><a:solidFill><a:srgbClr val=\"000000\"/></a:solidFill>\
+             <a:highlight><a:srgbClr val=\"FFFF00\"/></a:highlight></a:rPr>\
+             <a:t>Marked</a:t></a:r></a:p>";
+        let shapes = text_box((0, 0, 6_096_000, 914_400), body);
+        let laid = laid_out(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        let text_at = page
+            .items
+            .iter()
+            .position(|item| matches!(item, Item::Text(text) if text.text == "Marked"))
+            .expect("the run is drawn");
+        let rules: Vec<usize> = page
+            .items
+            .iter()
+            .enumerate()
+            .filter_map(|(index, item)| matches!(item, Item::Rule(_)).then_some(index))
+            .collect();
+        assert!(
+            rules.iter().any(|index| {
+                matches!(
+                    &page.items[*index],
+                    Item::Rule(rule)
+                        if rule.colour.iter().zip([1.0, 1.0, 0.0]).all(|(got, want)| {
+                            (got - want).abs() < 1e-9
+                        })
+                ) && *index < text_at
+            }),
+            "the highlight stands behind the run"
+        );
+        assert_eq!(
+            rules.len(),
+            3,
+            "one highlight, one underline and one strike"
+        );
+    }
+
+    #[test]
+    fn an_underline_style_the_arm_cannot_draw_falls_back_and_is_named() {
+        let body = "<a:bodyPr/><a:p><a:r><a:rPr lang=\"en-US\" sz=\"1800\" u=\"dashLong\"/>\
+             <a:t>Dashed</a:t></a:r></a:p>";
+        let shapes = text_box((0, 0, 6_096_000, 914_400), body);
+        let laid = laid_out(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert!(
+            page.notes.iter().any(|note| {
+                note.as_str()
+                    == vocabulary()
+                        .marks
+                        .format("render_underline_style", &[("style", "dashLong")])
+            }),
+            "the fallback is named: {:?}",
+            page.notes
+        );
+        assert_eq!(
+            page.items
+                .iter()
+                .filter(|item| matches!(item, Item::Rule(_)))
+                .count(),
+            1,
+            "the underline is drawn as a single stroke"
+        );
+    }
+
+    #[test]
+    fn all_caps_draw_capitals_and_report_the_source() {
+        let body = "<a:bodyPr/><a:p><a:r><a:rPr lang=\"en-US\" sz=\"1800\" cap=\"all\"/>\
+             <a:t>Mixed Case</a:t></a:r></a:p>";
+        let shapes = text_box((0, 0, 6_096_000, 914_400), body);
+        let laid = laid_out(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        let drawn = text_of(page, "MIXED CASE");
+        assert_eq!(drawn.reported.as_deref(), Some("Mixed Case"));
+        assert!((drawn.size_pt - 18.0).abs() < 0.01, "{}", drawn.size_pt);
+        assert_eq!(lines_of(&page.items)[0].text, "Mixed Case");
+    }
+
+    #[test]
+    fn small_caps_draw_lowercase_letters_smaller_and_report_the_source() {
+        let body = "<a:bodyPr/><a:p><a:r><a:rPr lang=\"en-US\" sz=\"2000\" cap=\"small\"/>\
+             <a:t>Hello</a:t></a:r></a:p>";
+        let shapes = text_box((0, 0, 6_096_000, 914_400), body);
+        let laid = laid_out(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        let capital = text_of(page, "H");
+        assert!((capital.size_pt - 20.0).abs() < 0.01, "{}", capital.size_pt);
+        let small = text_of(page, "ELLO");
+        assert!((small.size_pt - 16.0).abs() < 0.01, "{}", small.size_pt);
+        assert_eq!(small.reported.as_deref(), Some("ello"));
+        assert_eq!(lines_of(&page.items)[0].text, "Hello");
+    }
+
+    #[test]
+    fn a_baseline_shift_raises_a_smaller_run_and_spacing_widens_its_advance() {
+        let body = "<a:bodyPr/><a:p>\
+             <a:r><a:rPr lang=\"en-US\" sz=\"2000\"/><a:t>A</a:t></a:r>\
+             <a:r><a:rPr lang=\"en-US\" sz=\"2000\" baseline=\"30000\"/>\
+             <a:t>B</a:t></a:r></a:p>";
+        let shapes = text_box((0, 0, 6_096_000, 914_400), body);
+        let laid = laid_out(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        let base = text_of(page, "A");
+        let raised = text_of(page, "B");
+        assert!((raised.size_pt - 13.0).abs() < 0.01, "{}", raised.size_pt);
+        assert!(
+            (base.baseline_pt - raised.baseline_pt - 6.0).abs() < 0.01,
+            "a 30% baseline rises six points at 20 pt: {} against {}",
+            base.baseline_pt,
+            raised.baseline_pt
+        );
+        let spaced = "<a:bodyPr/><a:p><a:r><a:rPr lang=\"en-US\" sz=\"1000\" spc=\"600\"/>\
+             <a:t>ab</a:t></a:r></a:p>";
+        let shapes = text_box((0, 0, 6_096_000, 914_400), spaced);
+        let laid = laid_out(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders");
+        assert!((text_of(&laid.pages[0], "ab").letter_spacing_pt - 6.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn justified_lines_stretch_spaces_and_justlow_stretches_the_last_line() {
+        let body = |align: &str| {
+            format!(
+                "<a:bodyPr/><a:p><a:pPr algn=\"{align}\"/>{}<a:br/>{}</a:p>",
+                run("one two", 1_800),
+                run("three four", 1_800),
+            )
+        };
+        let render = |align: &str| {
+            let shapes = text_box((0, 0, 4_064_000, 1_828_800), &body(align));
+            laid_out(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders")
+        };
+        let widths = |align: &str| -> Vec<f64> {
+            let laid = render(align);
+            detail_lines(&laid.pages[0].items)
+                .into_iter()
+                .map(|line| line.width_pt)
+                .collect()
+        };
+        let left = widths("l");
+        let justified = widths("just");
+        let distributed = widths("justLow");
+        assert!(
+            justified[0] > left[0] + 5.0,
+            "the first justified line stretches: {} against {}",
+            justified[0],
+            left[0]
+        );
+        assert!(
+            (justified[1] - left[1]).abs() < 0.5,
+            "the last justified line is not stretched: {} against {}",
+            justified[1],
+            left[1]
+        );
+        assert!(
+            distributed[0] > left[0] + 5.0 && distributed[1] > left[1] + 5.0,
+            "justLow stretches both lines: {distributed:?} against {left:?}"
+        );
+    }
+
+    #[test]
+    fn a_justified_right_to_left_line_stretches() {
+        let body = |align: &str| {
+            format!(
+                "<a:bodyPr/><a:p><a:pPr algn=\"{align}\" rtl=\"1\"/>{}<a:br/>{}</a:p>",
+                run("one two", 1_800),
+                run("three four", 1_800),
+            )
+        };
+        let width = |align: &str| {
+            let shapes = text_box((0, 0, 4_064_000, 1_828_800), &body(align));
+            let laid =
+                laid_out(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders");
+            detail_lines(&laid.pages[0].items)[0].width_pt
+        };
+        let justified = width("just");
+        let left = width("l");
+        assert!(
+            justified > left + 5.0,
+            "the justified right-to-left line stretches: {justified} against {left}"
+        );
+    }
+
+    #[test]
+    fn a_right_to_left_paragraph_aligns_to_the_frame_s_stated_edge() {
+        let edge = |align: &str| -> (f64, f64) {
+            let body = format!(
+                r#"<a:bodyPr lIns="0" rIns="0"/><a:p><a:pPr algn="{align}" rtl="1"/>{}</a:p>"#,
+                run("one", 1_800)
+            );
+            let shapes = text_box((0, 0, 3_657_600, 1_270_000), &body);
+            let laid =
+                laid_out(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders");
+            let line = &detail_lines(&laid.pages[0].items)[0];
+            (line.line.x_pt, line.line.x_pt + line.width_pt)
+        };
+        let (left, _) = edge("l");
+        assert!(
+            left.abs() < 0.5,
+            "a right-to-left left-aligned line starts at the frame's left edge: {left}"
+        );
+        let (centre_left, centre_right) = edge("ctr");
+        assert!(
+            (f64::midpoint(centre_left, centre_right) - 144.0).abs() < 0.5,
+            "the line is centred in the frame: {}",
+            f64::midpoint(centre_left, centre_right)
+        );
+        let (_, right) = edge("r");
+        assert!(
+            (right - 288.0).abs() < 0.5,
+            "a right-to-left right-aligned line ends at the frame's right edge: {right}"
+        );
+    }
+
+    #[test]
+    fn a_right_to_left_paragraph_ignores_an_inherited_alignment() {
+        // The layout states `algn="l"` for the content placeholder. A right-to-left paragraph that
+        // states no alignment of its own stands at its start edge — the reference's placement —
+        // rather than at the physical left edge the layout's statement would put it.
+        let content = CONTENT_STATES.replace("<a:lvl1pPr ", r#"<a:lvl1pPr algn="l" "#);
+        let layout = layout(TITLE_STATES, &content);
+        let shapes = placeholder_shape(
+            r#"<p:ph idx="1"/>"#,
+            &format!(
+                r#"<a:bodyPr/><a:p><a:pPr rtl="1"/>{}</a:p>"#,
+                run("one", 1_800)
+            ),
+        );
+        let parts = layout_deck(&layout, &slide(&shapes));
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let x = laid.pages[0]
+            .items
+            .iter()
+            .find_map(|item| match item {
+                Item::Text(text) if text.text == "one" => Some(text.x_pt),
+                _ => None,
+            })
+            .expect("the paragraph is drawn");
+        assert!(
+            x > 500.0,
+            "a right-to-left paragraph with no alignment of its own stands at its start edge: {x}"
+        );
+    }
+
+    #[test]
+    fn a_justified_line_keeps_its_spaces_at_a_small_size() {
+        let body = format!(
+            "<a:bodyPr lIns=\"0\" rIns=\"0\"/><a:p><a:pPr algn=\"just\"/>{}</a:p>",
+            run("a b c", 200)
+        );
+        let shapes = text_box((0, 0, 32_100, 914_400), &body);
+        let laid = laid_out(
+            &deck(WIDESCREEN, &shapes, &[]),
+            &crate::test_support::font::uniform("a b c"),
+        )
+        .expect("it renders");
+        let lines = lines_of(&laid.pages[0].items);
+        assert_eq!(lines[0].text, "a b", "the justified line reports its space");
+    }
+
+    #[test]
+    fn a_soft_hyphen_breaks_with_its_hyphen_and_a_wide_word_is_clipped() {
+        let body = "<a:bodyPr/><a:p><a:r><a:rPr lang=\"en-US\" sz=\"1800\"/>\
+             <a:t>hy\u{AD}phenation</a:t></a:r></a:p>";
+        let shapes = text_box((0, 0, 1_000_000, 1_500_000), body);
+        let laid = laid_out(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        let drawn: Vec<&Text> = page
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Text(text) => Some(text),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            drawn.iter().any(|text| text.text == "hy-"),
+            "the break draws the run's own hyphen: {drawn:?}"
+        );
+        let rest = drawn
+            .iter()
+            .find(|text| text.text == "phenation")
+            .expect("the rest of the word is on the next line");
+        assert!(
+            rest.clip_x.is_some(),
+            "a word wider than the shape is clipped"
+        );
+
+        let body = "<a:bodyPr/><a:p><a:r><a:rPr lang=\"en-US\" sz=\"1800\"/>\
+             <a:t>left\u{A0}right</a:t></a:r></a:p>";
+        let shapes = text_box((0, 0, 1_000_000, 1_500_000), body);
+        let laid = laid_out(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        let texts: Vec<&str> = page
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Text(text) => Some(text.text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            texts,
+            vec!["left\u{A0}right"],
+            "a non-breaking space is not a break opportunity"
+        );
     }
 }

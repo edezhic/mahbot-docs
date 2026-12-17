@@ -501,6 +501,7 @@
     "container_decode_max_bytes": 4294967296,
     "scan_look_bytes_max": 512,
     "stated_columns_max": 1000,
+    "repeated_mark_max": 64,
     "pptx_table_columns_max": 256,
     "page_order_chars_max": 65536,
     "page_rules_max": 3000,
@@ -4908,12 +4909,6 @@
         "rendering"
       ]
     },
-    "render_columns": {
-      "text": "the section states {count} columns; its text is drawn as one",
-      "printed_by": [
-        "rendering"
-      ]
-    },
     "render_anchor_unresolved": {
       "text": "an anchored picture's anchor could not be resolved; it is drawn where it stands in the text",
       "printed_by": [
@@ -5152,12 +5147,6 @@
         "rendering"
       ]
     },
-    "render_sections": {
-      "text": "the document states {count} sections; they are drawn on the last section's page",
-      "printed_by": [
-        "rendering"
-      ]
-    },
     "render_slide_missing": {
       "text": "slide {n} is not drawn: the package holds no readable part for it",
       "printed_by": [
@@ -5200,14 +5189,38 @@
         "rendering"
       ]
     },
-    "render_justified": {
-      "text": "the document justifies its text; its pages draw it left-aligned",
+    "render_line_face": {
+      "text": "a line stands on {face}'s height, which the run does not name",
       "printed_by": [
         "rendering"
       ]
     },
-    "render_line_face": {
-      "text": "a line stands on {face}'s height, which the run does not name",
+    "render_numbering_fallback": {
+      "text": "list level format {format} has no form this renderer can write from its counter; it is drawn as decimal",
+      "printed_by": [
+        "rendering"
+      ]
+    },
+    "render_underline_style": {
+      "text": "a run states the underline style {style} this renderer cannot draw; it is drawn as a single underline",
+      "printed_by": [
+        "rendering"
+      ]
+    },
+    "render_autofit_unscaled": {
+      "text": "the text body asks to shrink on overflow without a stored scale; it is drawn at its stated size",
+      "printed_by": [
+        "rendering"
+      ]
+    },
+    "render_vertical_stacked": {
+      "text": "the text body states a vertical writing mode this renderer cannot stack; its text is drawn horizontally",
+      "printed_by": [
+        "rendering"
+      ]
+    },
+    "render_page_number_fallback": {
+      "text": "the section states a page number format {format} this renderer cannot format; page numbers are drawn as decimal",
       "printed_by": [
         "rendering"
       ]
@@ -5539,7 +5552,11 @@
       "writing"
     ],
     "stated_columns_max": [
+      "rendering",
       "writing"
+    ],
+    "repeated_mark_max": [
+      "rendering"
     ],
     "page_order_chars_max": [
       "reading"

@@ -1329,6 +1329,7 @@ mod tests {
                 sub: String::new(),
                 attribution: Attribution::Undetermined,
                 cause: Cause::Unexplained,
+                observed_cause: None,
                 detail: "a difference".to_string(),
             }],
             stated: Vec::new(),
@@ -1488,6 +1489,7 @@ mod tests {
             key: "docx/report/1/fill/extra".to_string(),
             count: 1,
             cause: Cause::Unexplained,
+            observed_cause: None,
             category: crate::oracle::compare::decisions::Category::EngineDefect,
             reason: "a decision this test records".to_string(),
         };
