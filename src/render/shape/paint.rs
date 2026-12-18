@@ -9,14 +9,14 @@
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use crate::writing::image::Picture as Embedded;
+use crate::render::picture::Embedded;
 
 use super::super::theme::Palette;
 use super::geometry;
 use super::{
-    ANGLE_UNITS, Arrow, ArrowSize, ArrowType, Compound, Effect, Fill, FillShade, Geometry,
-    Gradient, GradientKind, Ink, Issue, LineCap, LineJoin, Orientation, PERCENT_UNITS, PictureFit,
-    ShapePaint, Stroke, Transform,
+    ANGLE_UNITS, Arrow, ArrowSize, ArrowType, ColourChange, Compound, Crop, Effect, Fill,
+    FillShade, Geometry, Gradient, GradientKind, Ink, Issue, LineCap, LineJoin, Orientation,
+    PERCENT_UNITS, PictureFit, PictureTreatment, ShapePaint, Stroke, Transform,
 };
 use crate::render::colour;
 use crate::render::page::{EMU_PER_POINT, FillSpace, Frame, Item, PathSegment, Shape, ShapePath};
@@ -30,6 +30,8 @@ const DEFAULT_LINE: f64 = 1.0;
 const DEFAULT_MITER: f64 = 8.0;
 /// The default start alpha of a reflection.
 const REFLECTION_START: f64 = 0.5;
+/// The default fade direction of a reflection: 90 degrees.
+const REFLECTION_FADE_DIRECTION: f64 = 90.0 * ANGLE_UNITS;
 
 /// The theme's colour scheme, plus the format scheme's fill, line and effect style lists.
 #[derive(Clone, Default)]
@@ -92,18 +94,15 @@ pub(crate) fn default_map() -> BTreeMap<String, String> {
     map
 }
 
-/// Resolves a media part name to the picture the package holds it as.
-pub(crate) type PictureLookup<'a> = &'a dyn Fn(&str) -> Option<Embedded>;
-
 /// How a shape's fill resolves: the theme it names and the media its relationships resolve.
 pub(crate) struct Context<'a> {
     pub(crate) theme: &'a ThemeScheme,
     pub(crate) map: &'a BTreeMap<String, String>,
     pub(crate) rels: Option<&'a BTreeMap<String, String>>,
-    /// Resolves a media part name to the picture the package holds it as.
-    pub(crate) pictures: Option<PictureLookup<'a>>,
     /// The fill a group gives its children when one of them states `a:grpFill`.
     pub(crate) group_fill: Option<&'a Fill>,
+    /// The picture statement behind `group_fill`, when that fill is a picture.
+    pub(crate) group_picture: Option<&'a PictureFill>,
 }
 
 impl Context<'_> {
@@ -154,6 +153,8 @@ fn attribute_or<T, I>(
 pub(crate) struct Painted {
     pub(crate) paint: ShapePaint,
     pub(crate) issues: Vec<Issue>,
+    /// The picture fill a shape states, before its part is resolved for the page.
+    pub(crate) picture: Option<PictureFill>,
 }
 
 /// Read a shape's paint from its own properties (`spPr`) and its style reference, in `frame`.
@@ -162,6 +163,16 @@ pub(crate) fn read(
     style: Option<&Node>,
     frame: Frame,
     context: &Context<'_>,
+) -> Painted {
+    read_common(properties, style, frame, context, true)
+}
+
+fn read_common(
+    properties: Option<&Node>,
+    style: Option<&Node>,
+    frame: Frame,
+    context: &Context<'_>,
+    with_fill: bool,
 ) -> Painted {
     let mut issues = Vec::new();
     let centre = (frame.x + frame.width / 2.0, frame.y + frame.height / 2.0);
@@ -177,11 +188,20 @@ pub(crate) fn read(
     };
     let geometry = read_geometry(properties, frame, &mut issues);
     // Three dimensions are drawn flat as the shape's geometry and the property is named.
-    if properties.is_some_and(|p| p.child("a:sp3d").is_some() || p.child("a:scene3d").is_some()) {
+    if with_fill
+        && properties.is_some_and(|p| p.child("a:sp3d").is_some() || p.child("a:scene3d").is_some())
+    {
         issues.push(Issue::Property);
     }
-    let fill = read_fill(properties, style, context, &mut issues);
-    if matches!(fill, Fill::Picture { .. })
+    let ReadFill { fill, picture } = if with_fill {
+        read_fill(properties, style, context, &mut issues)
+    } else {
+        ReadFill {
+            fill: Fill::None,
+            picture: None,
+        }
+    };
+    if picture.is_some()
         && geometry
             .paths
             .iter()
@@ -194,7 +214,7 @@ pub(crate) fn read(
     if effects
         .iter()
         .any(|effect| matches!(effect, Effect::Reflection { .. }))
-        && matches!(fill, Fill::Gradient(_) | Fill::Picture { .. })
+        && matches!(fill, Fill::Gradient(_))
     {
         issues.push(Issue::Effect);
     }
@@ -206,7 +226,8 @@ pub(crate) fn read(
             effects,
             transform,
         },
-        issues: super::unique_issues(issues),
+        issues,
+        picture,
     }
 }
 
@@ -252,13 +273,19 @@ fn style_reference(
     Some((index, context.ink_in(reference, None)))
 }
 
+/// A fill read from one element, with the picture statement it came from when it is a picture fill.
+pub(crate) struct ReadFill {
+    pub(crate) fill: Fill,
+    pub(crate) picture: Option<PictureFill>,
+}
+
 /// Read the fill a shape's properties or style reference state.
 fn read_fill(
     properties: Option<&Node>,
     style: Option<&Node>,
     context: &Context<'_>,
     issues: &mut Vec<Issue>,
-) -> Fill {
+) -> ReadFill {
     if let Some(properties) = properties
         && let Some(node) = super::fill_child(properties)
     {
@@ -267,26 +294,39 @@ fn read_fill(
     let Some((index, placeholder)) =
         style_reference(style, "a:fillRef", context, Issue::Fill, issues)
     else {
-        return Fill::None;
+        return ReadFill {
+            fill: Fill::None,
+            picture: None,
+        };
     };
     if index == 0 {
-        return Fill::None;
+        return ReadFill {
+            fill: Fill::None,
+            picture: None,
+        };
     }
     if let Some(node) = context.theme.fill_style(index) {
         let mut inner = Vec::new();
-        let fill = fill_of(node, context, placeholder, &mut inner);
+        let read = fill_of(node, context, placeholder, &mut inner);
         if !inner.is_empty() {
             issues.push(Issue::Fill);
         }
-        fill
+        read
     } else {
         issues.push(Issue::Fill);
-        Fill::None
+        ReadFill {
+            fill: Fill::None,
+            picture: None,
+        }
     }
 }
 
 /// Read one fill element, for a group's own fill which its children inherit.
-pub(crate) fn fill_element(node: &Node, context: &Context<'_>, issues: &mut Vec<Issue>) -> Fill {
+pub(crate) fn fill_element(
+    node: &Node,
+    context: &Context<'_>,
+    issues: &mut Vec<Issue>,
+) -> ReadFill {
     fill_of(node, context, None, issues)
 }
 
@@ -296,31 +336,52 @@ fn fill_of(
     context: &Context<'_>,
     placeholder: Option<Ink>,
     issues: &mut Vec<Issue>,
-) -> Fill {
+) -> ReadFill {
     match node.name.as_str() {
         "a:grpFill" => {
             if let Some(fill) = context.group_fill {
-                fill.clone()
+                ReadFill {
+                    fill: fill.clone(),
+                    picture: context.group_picture.cloned(),
+                }
             } else {
                 issues.push(Issue::Fill);
-                Fill::None
+                ReadFill {
+                    fill: Fill::None,
+                    picture: None,
+                }
             }
         }
         "a:pattFill" => {
             issues.push(Issue::Fill);
-            Fill::None
+            ReadFill {
+                fill: Fill::None,
+                picture: None,
+            }
         }
         "a:solidFill" => {
             if let Some(ink) = context.ink_in(node, placeholder) {
-                Fill::Solid(ink)
+                ReadFill {
+                    fill: Fill::Solid(ink),
+                    picture: None,
+                }
             } else {
                 issues.push(Issue::Fill);
-                Fill::None
+                ReadFill {
+                    fill: Fill::None,
+                    picture: None,
+                }
             }
         }
-        "a:gradFill" => gradient_of(node, context, placeholder, issues),
+        "a:gradFill" => ReadFill {
+            fill: gradient_of(node, context, placeholder, issues),
+            picture: None,
+        },
         "a:blipFill" => picture_fill_of(node, context, issues),
-        _ => Fill::None,
+        _ => ReadFill {
+            fill: Fill::None,
+            picture: None,
+        },
     }
 }
 
@@ -419,48 +480,115 @@ fn gradient_of(
     Fill::Gradient(Gradient { kind, stops })
 }
 
+/// A picture fill's own statement, before its media part is resolved.
+#[derive(Clone)]
+pub(crate) struct PictureFill {
+    /// The media part the blip's relationship names, or `None` when it names none.
+    pub(crate) part: Option<String>,
+    pub(crate) crop: Option<Crop>,
+    pub(crate) fit: PictureFit,
+    pub(crate) alpha: f64,
+    pub(crate) treatment: PictureTreatment,
+    /// The SVG part the blip draws through its raster preview, when it carries one.
+    pub(crate) svg_part: Option<String>,
+}
+
+impl Default for PictureFill {
+    fn default() -> Self {
+        Self {
+            part: None,
+            crop: None,
+            fit: PictureFit::Stretch,
+            alpha: 1.0,
+            treatment: PictureTreatment::default(),
+            svg_part: None,
+        }
+    }
+}
+
+impl PictureFill {
+    /// The fill this statement makes once its picture is resolved.
+    pub(crate) fn fill_with(&self, picture: Rc<Embedded>) -> Fill {
+        Fill::Picture {
+            picture,
+            crop: self.crop,
+            fit: self.fit,
+            alpha: self.alpha,
+            treatment: Box::new(self.treatment.clone()),
+        }
+    }
+}
+
 /// Read a picture fill: the media part its relationship names, stretched or tiled inside the shape.
-fn picture_fill_of(node: &Node, context: &Context<'_>, issues: &mut Vec<Issue>) -> Fill {
-    let Some(blip) = node.find("a:blip") else {
+fn picture_fill_of(node: &Node, context: &Context<'_>, issues: &mut Vec<Issue>) -> ReadFill {
+    if node.find("a:blip").is_none() {
         issues.push(Issue::Fill);
-        return Fill::None;
-    };
-    let part = blip
-        .attribute("r:embed")
-        .and_then(|id| context.rels.and_then(|rels| rels.get(id)));
-    let Some(part) = part else {
-        issues.push(Issue::Fill);
-        return Fill::None;
-    };
-    let picture = context.pictures.and_then(|fetch| fetch(part));
-    let Some(picture) = picture else {
-        issues.push(Issue::Fill);
-        return Fill::None;
-    };
-    let mut crop_values = [0.0, 0.0, 0.0, 0.0];
+        return ReadFill {
+            fill: Fill::None,
+            picture: None,
+        };
+    }
+    let data = picture_fill_data(node, context, issues);
+    ReadFill {
+        fill: Fill::None,
+        picture: Some(data),
+    }
+}
+
+/// Parse a picture's four crop attributes, naming a malformed or fully-cropped statement as a fill
+/// loss.
+pub(crate) fn crop_of(
+    node: Option<&Node>,
+    names: [&str; 4],
+    parse: impl Fn(&str) -> Option<f64>,
+    issues: &mut Vec<Issue>,
+) -> Option<Crop> {
+    let node = node?;
+    let mut crop = [0.0, 0.0, 0.0, 0.0];
     let mut cropped = false;
-    let mut bad_crop = false;
-    if let Some(rect) = node.child("a:srcRect") {
-        for (index, name) in ["l", "t", "r", "b"].iter().enumerate() {
-            if let Some(text) = rect.attribute(name) {
-                match colour::parse_percentage(text) {
-                    Some(value) if value.is_finite() => {
-                        let value = value.clamp(0.0, 1.0);
-                        crop_values[index] = value;
-                        cropped |= value != 0.0;
-                    }
-                    _ => bad_crop = true,
+    let mut bad = false;
+    for (index, name) in names.iter().enumerate() {
+        if let Some(text) = node.attribute(name) {
+            match parse(text) {
+                Some(value) if value.is_finite() && (-1.0..=1.0).contains(&value) => {
+                    crop[index] = value;
+                    cropped |= value != 0.0;
                 }
+                _ => bad = true,
             }
         }
     }
-    let crop = cropped.then_some(crop_values);
-    if bad_crop {
+    let invalid_span = crop[0] + crop[2] >= 1.0 || crop[1] + crop[3] >= 1.0;
+    if bad || invalid_span {
         issues.push(Issue::Fill);
     }
+    if invalid_span {
+        return None;
+    }
+    cropped.then_some(crop)
+}
+
+/// Read a picture fill's own statement from its `blipFill`.
+pub(crate) fn picture_fill_data(
+    node: &Node,
+    context: &Context<'_>,
+    issues: &mut Vec<Issue>,
+) -> PictureFill {
+    let blip = node.find("a:blip");
+    let svg_part = blip.and_then(|blip| context.rels.and_then(|rels| svg_part_of(blip, rels)));
+    let part = blip
+        .and_then(|blip| blip.attribute("r:embed"))
+        .and_then(|id| context.rels.and_then(|rels| rels.get(id)))
+        .cloned();
+    let crop = crop_of(
+        node.child("a:srcRect"),
+        ["l", "t", "r", "b"],
+        colour::parse_percentage,
+        issues,
+    );
     let tile = node.child("a:tile");
     let fit = if let Some(tile) = tile {
-        if cropped
+        if crop.is_some()
             || ["tx", "ty", "sx", "sy", "flip", "algn"]
                 .iter()
                 .any(|name| tile.attribute(name).is_some())
@@ -484,22 +612,202 @@ fn picture_fill_of(node: &Node, context: &Context<'_>, issues: &mut Vec<Issue>) 
         }
         PictureFit::Stretch
     };
-    let alpha = blip.child("a:alphaModFix").map_or(1.0, |fix| {
-        attribute_or(
-            fix,
-            "amt",
-            colour::parse_percentage,
-            Issue::Fill,
-            1.0,
-            issues,
-        )
-    });
-    Fill::Picture {
-        picture: Rc::new(picture),
+    let (alpha, treatment) = match blip {
+        Some(blip) => blip_treatment(blip, context, issues),
+        None => (1.0, PictureTreatment::default()),
+    };
+    PictureFill {
+        part,
         crop,
         fit,
         alpha,
+        treatment,
+        svg_part,
     }
+}
+
+/// The SVG part a blip's `svgBlip` names, when its relationship resolves.
+pub(crate) fn svg_part_of(
+    blip: &Node,
+    rels: &std::collections::BTreeMap<String, String>,
+) -> Option<String> {
+    find_local(blip, "svgBlip")
+        .and_then(|svg| svg.attribute("r:embed"))
+        .and_then(|id| rels.get(id))
+        .cloned()
+}
+
+/// The first descendant whose local name is `local`, whatever prefix or namespace the part binds
+/// it to.
+fn find_local<'a>(node: &'a Node, local: &str) -> Option<&'a Node> {
+    for child in &node.children {
+        let name = if let Some(inner) = child.name.strip_prefix('{') {
+            inner.split_once('}').map_or(inner, |(_, local)| local)
+        } else {
+            child
+                .name
+                .rsplit_once(':')
+                .map_or(child.name.as_str(), |(_, local)| local)
+        };
+        if name == local {
+            return Some(child);
+        }
+        if let Some(found) = find_local(child, local) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+/// Read a picture's shape paint — geometry, outline and effects — from its own properties. Its
+/// picture fill is read separately and set on the result.
+pub(crate) fn picture_shape(
+    properties: Option<&Node>,
+    frame: Frame,
+    context: &Context<'_>,
+) -> Painted {
+    read_common(properties, None, frame, context, false)
+}
+
+/// The alpha and colour treatment a blip states: its uniform alpha and the effects that change the
+/// pixels. An effect this page cannot draw is named rather than dropped.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one match over every blip effect a document may state"
+)]
+fn blip_treatment(
+    blip: &Node,
+    context: &Context<'_>,
+    issues: &mut Vec<Issue>,
+) -> (f64, PictureTreatment) {
+    let mut alpha = 1.0;
+    let mut treatment = PictureTreatment::default();
+    let mut unsupported = false;
+    for effect in &blip.children {
+        match effect.name.as_str() {
+            "a:alphaModFix" | "a:alphaMod" => {
+                alpha *= attribute_or(
+                    effect,
+                    "amt",
+                    colour::parse_percentage,
+                    Issue::Fill,
+                    1.0,
+                    issues,
+                );
+            }
+            "a:alphaOff" => {
+                let off = attribute_or(
+                    effect,
+                    "amt",
+                    colour::parse_percentage,
+                    Issue::Fill,
+                    0.0,
+                    issues,
+                );
+                if off != 0.0 {
+                    treatment.alpha_off = Some(off);
+                }
+            }
+            "a:alphaRepl" => {
+                treatment.alpha_replace = Some(attribute_or(
+                    effect,
+                    "amt",
+                    colour::parse_percentage,
+                    Issue::Fill,
+                    1.0,
+                    issues,
+                ));
+            }
+            "a:alphaInv" => treatment.alpha_invert = true,
+            "a:alphaCeiling" => treatment.alpha_ceiling = true,
+            "a:alphaFloor" => treatment.alpha_floor = true,
+            "a:alphaBiLevel" => {
+                treatment.alpha_bi_level = Some(
+                    attribute_or(
+                        effect,
+                        "thresh",
+                        colour::parse_percentage,
+                        Issue::Fill,
+                        0.5,
+                        issues,
+                    )
+                    .clamp(0.0, 1.0),
+                );
+            }
+            "a:grayscl" => treatment.greyscale = true,
+            "a:biLevel" => {
+                treatment.bi_level = Some(
+                    attribute_or(
+                        effect,
+                        "thresh",
+                        colour::parse_percentage,
+                        Issue::Fill,
+                        0.5,
+                        issues,
+                    )
+                    .clamp(0.0, 1.0),
+                );
+            }
+            "a:lum" => {
+                let mut value = |name: &str| {
+                    attribute_or(
+                        effect,
+                        name,
+                        colour::parse_percentage,
+                        Issue::Fill,
+                        0.0,
+                        issues,
+                    )
+                    .clamp(-1.0, 1.0)
+                };
+                let bright = value("bright");
+                let contrast = value("contrast");
+                if bright != 0.0 {
+                    treatment.brightness = Some(bright);
+                }
+                if contrast != 0.0 {
+                    treatment.contrast = Some(contrast);
+                }
+            }
+            "a:duotone" => {
+                let inks: Vec<Ink> = effect
+                    .children
+                    .iter()
+                    .filter(|child| is_colour(child))
+                    .filter_map(|child| context.ink(child, None))
+                    .take(2)
+                    .collect();
+                match <[Ink; 2]>::try_from(inks) {
+                    Ok(pair) => treatment.duotone = Some(pair),
+                    Err(_) => issues.push(Issue::Fill),
+                }
+            }
+            "a:clrChange" => {
+                let from = effect
+                    .child("a:clrFrom")
+                    .and_then(|node| context.ink_in(node, None));
+                let to = effect
+                    .child("a:clrTo")
+                    .and_then(|node| context.ink_in(node, None));
+                match (from, to) {
+                    (Some(from), Some(to)) => {
+                        treatment.change = Some(ColourChange {
+                            from,
+                            to,
+                            use_alpha: effect.attribute("useA").is_some_and(super::truthy),
+                        });
+                    }
+                    _ => issues.push(Issue::Fill),
+                }
+            }
+            "a:extLst" => {}
+            _ => unsupported = true,
+        }
+    }
+    if unsupported {
+        issues.push(Issue::Fill);
+    }
+    (alpha.clamp(0.0, 1.0), treatment)
 }
 
 /// The part of a line an unreadable value belongs to.
@@ -835,17 +1143,46 @@ fn read_effects(
         }
         match effect.name.as_str() {
             "a:outerShdw" => {
-                if let Some(shadow) = shadow_of(effect, context, placeholder, transform, issues) {
-                    effects.push(shadow);
-                } else {
+                let mut local = Vec::new();
+                match shadow_of(effect, context, placeholder, transform, &mut local) {
+                    Some(shadow) => {
+                        effects.push(shadow);
+                        if !local.is_empty() {
+                            issues.push(Issue::Effect);
+                        }
+                    }
+                    None => issues.push(Issue::Effect),
+                }
+            }
+            "a:reflection" => {
+                let mut local = Vec::new();
+                effects.push(reflection_of(effect, transform, &mut local));
+                if !local.is_empty() {
                     issues.push(Issue::Effect);
                 }
             }
-            "a:reflection" => effects.push(reflection_of(effect, transform, issues)),
             _ => issues.push(Issue::Effect),
         }
     }
     effects
+}
+
+/// Whether an effect states a scale, skew or blur the page does not draw. Scales default to one,
+/// while blur and skew default to zero; a malformed value is named too.
+fn effect_states_unsupported(node: &Node) -> bool {
+    let scaled = ["sx", "sy"].iter().any(|name| match node.attribute(name) {
+        None => false,
+        Some(text) => {
+            colour::parse_percentage(text).is_none_or(|value| (value - 1.0).abs() > f64::EPSILON)
+        }
+    });
+    let other = ["blurRad", "kx", "ky"]
+        .iter()
+        .any(|name| match node.attribute(name) {
+            None => false,
+            Some(text) => parsed(text).is_none_or(|value| value != 0.0),
+        });
+    scaled || other
 }
 
 /// Read an outer shadow as an offset silhouette.
@@ -857,6 +1194,9 @@ fn shadow_of(
     issues: &mut Vec<Issue>,
 ) -> Option<Effect> {
     let ink = context.ink_in(node, placeholder)?;
+    if effect_states_unsupported(node) {
+        issues.push(Issue::Effect);
+    }
     let distance = attribute_or(
         node,
         "dist",
@@ -886,8 +1226,18 @@ fn shadow_of(
     })
 }
 
-/// Read a reflection as a flipped, fading copy below the shape.
+/// Read a reflection as a flipped, fading copy below the shape. A scale, skew or fade direction it
+/// states is named rather than silently dropped.
 fn reflection_of(node: &Node, transform: Transform, issues: &mut Vec<Issue>) -> Effect {
+    let non_default_align = node
+        .attribute("algn")
+        .is_some_and(|value| !value.trim().eq_ignore_ascii_case("tl"));
+    let non_default_fade = node.attribute("fadeDir").is_some_and(|value| {
+        parsed(value).is_none_or(|value| (value - REFLECTION_FADE_DIRECTION).abs() > f64::EPSILON)
+    });
+    if effect_states_unsupported(node) || non_default_align || non_default_fade {
+        issues.push(Issue::Effect);
+    }
     let distance_pt = attribute_or(
         node,
         "dist",
@@ -956,6 +1306,25 @@ pub(crate) fn to_item(
     to_item_at(paint, frame, 0.0, 0.0)
 }
 
+/// The shape's text rectangle in `frame`.
+fn text_rect_at(paint: &ShapePaint, frame: Frame) -> Option<Frame> {
+    paint.geometry.text_rect.map(|rect| Frame {
+        x: frame.x + rect.x,
+        y: frame.y + rect.y,
+        width: rect.width,
+        height: rect.height,
+    })
+}
+
+/// The shape's transform with its position shifted by `(dx, dy)`.
+fn placed_transform(paint: &ShapePaint, dx: f64, dy: f64) -> Transform {
+    Transform {
+        centre_x: paint.transform.centre_x + dx,
+        centre_y: paint.transform.centre_y + dy,
+        ..paint.transform
+    }
+}
+
 /// [`to_item`] with the shape's position shifted by `(dx, dy)` without cloning its paint.
 pub(crate) fn to_item_at(
     paint: &ShapePaint,
@@ -963,11 +1332,7 @@ pub(crate) fn to_item_at(
     dx: f64,
     dy: f64,
 ) -> (Item, Option<Frame>, Option<Transform>) {
-    let transform = Transform {
-        centre_x: paint.transform.centre_x + dx,
-        centre_y: paint.transform.centre_y + dy,
-        ..paint.transform
-    };
+    let transform = placed_transform(paint, dx, dy);
     let space = FillSpace { frame, transform };
     let mut paths = Vec::new();
     for path in &paint.geometry.paths {
@@ -999,12 +1364,7 @@ pub(crate) fn to_item_at(
             space,
         });
     }
-    let text_rect = paint.geometry.text_rect.map(|rect| Frame {
-        x: frame.x + rect.x,
-        y: frame.y + rect.y,
-        width: rect.width,
-        height: rect.height,
-    });
+    let text_rect = text_rect_at(paint, frame);
     (
         Item::Shape(Shape {
             paths,

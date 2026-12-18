@@ -25,6 +25,12 @@ pub struct MarkedPicture {
     pub y_pt: f64,
     pub width_pt: f64,
     pub height_pt: f64,
+    /// Its turn about its own centre, in degrees, as the comparison records it.
+    pub rotation_deg: f64,
+    /// Whether the picture is mirrored horizontally after its turn.
+    pub flip_h: bool,
+    /// Whether the picture is mirrored vertically after its turn.
+    pub flip_v: bool,
     pub order: u32,
 }
 
@@ -137,17 +143,7 @@ fn marks_of(page: &Page, index: usize, picture_over_budget: bool) -> PageMarks {
                 order,
             }),
             Item::Shape(shape) => mark_shape(shape, order, &mut fills, &mut pictures, &mut paths),
-            _ => {
-                if let Some(image) = crate::render::shown_image(item) {
-                    pictures.push(MarkedPicture {
-                        x_pt: image.x_pt,
-                        y_pt: image.y_pt,
-                        width_pt: image.width_pt,
-                        height_pt: image.height_pt,
-                        order,
-                    });
-                }
-            }
+            _ => {}
         }
     }
     for detail in crate::render::detail_lines(&page.items) {
@@ -246,7 +242,9 @@ fn shifted_segments(
         .collect()
 }
 
-/// Add the paint a shape actually draws: its solid filled paths and its outlined paths.
+/// Add the paint a shape actually draws: its solid filled paths and its outlined paths. A picture
+/// fill is one picture however many sub-paths its geometry has, at the same frame the public answer
+/// reports.
 fn mark_shape(
     shape: &crate::render::Shape,
     order: u32,
@@ -254,6 +252,27 @@ fn mark_shape(
     pictures: &mut Vec<MarkedPicture>,
     paths: &mut Vec<MarkedPath>,
 ) {
+    for (_, picture_paths) in crate::render::shape::pictures(shape) {
+        let Some(frame) = crate::render::picture_frame(&picture_paths) else {
+            continue;
+        };
+        let path = picture_paths[0];
+        let (rotation_deg, flip_h, flip_v) = crate::render::canonical_orientation(
+            path.space.transform.rotation_deg,
+            path.space.transform.flip_h,
+            path.space.transform.flip_v,
+        );
+        pictures.push(MarkedPicture {
+            x_pt: frame.x,
+            y_pt: frame.y,
+            width_pt: frame.width,
+            height_pt: frame.height,
+            rotation_deg,
+            flip_h,
+            flip_v,
+            order,
+        });
+    }
     for path in &shape.paths {
         let Some((left, top, right, bottom)) = bounds(&path.segments) else {
             continue;
@@ -263,16 +282,6 @@ fn mark_shape(
             crate::render::shape::Fill::Solid(ink) => Some(*ink),
             crate::render::shape::Fill::Gradient(gradient) => {
                 gradient.stops.first().map(|(_, ink)| *ink)
-            }
-            crate::render::shape::Fill::Picture { .. } => {
-                pictures.push(MarkedPicture {
-                    x_pt: left,
-                    y_pt: top,
-                    width_pt: right - left,
-                    height_pt: bottom - top,
-                    order,
-                });
-                None
             }
             _ => None,
         };
@@ -296,6 +305,40 @@ fn mark_shape(
                 colour: stroke.ink.colour,
                 alpha: stroke.ink.alpha,
                 segments,
+                order,
+            });
+        }
+    }
+    for effect in &shape.effects {
+        let crate::render::shape::Effect::Shadow {
+            ink,
+            offset_x_pt,
+            offset_y_pt,
+        } = effect
+        else {
+            continue;
+        };
+        for path in &shape.paths {
+            let segments: Vec<crate::render::PathSegment> = path
+                .segments
+                .iter()
+                .map(|segment| {
+                    let mut moved = *segment;
+                    moved.map(|x, y| (x + offset_x_pt, y + offset_y_pt));
+                    moved
+                })
+                .collect();
+            let Some((left, top, right, bottom)) = bounds(&segments) else {
+                continue;
+            };
+            fills.push(MarkedFill {
+                x_pt: left,
+                y_pt: top,
+                width_pt: right - left,
+                height_pt: bottom - top,
+                colour: ink.colour,
+                alpha: ink.alpha,
+                segments: shifted_segments(&segments, left, top),
                 order,
             });
         }

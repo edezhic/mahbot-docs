@@ -79,7 +79,7 @@ flate2 = "=1.1.11"
 # tree — naming it changes nothing in the lockfile but which of the tree's crates the crate reaches
 # directly.
 icu_properties = "=2.4.0"
-image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg", "webp"] }
+image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp", "tiff", "ico"] }
 # The PDF page actions' object model: parsing, page-tree walking, deep-copying a page's objects
 # between documents and writing the result back. Already resolved by `pdf-extract`; named here
 # because the writing half uses it directly.

@@ -736,6 +736,11 @@ pub const WITNESSES: &[Witness] = &[
         witness: "skipped 1 embedded image(s) in a format this pipeline cannot convert",
     },
     Witness {
+        mark: "note_picture_frames",
+        document: "raster-formats.docx",
+        witness: "holds 2 images; the primary one is shown",
+    },
+    Witness {
         mark: "note_skipped_oversized",
         document: "many-images.pdf",
         witness: "over the image size limit",
@@ -3418,7 +3423,27 @@ pub const RENDER_WITNESSES: &[Witness] = &[
     Witness {
         mark: "render_unshown_picture",
         document: "media.xlsx",
-        witness: "2 pictures not drawn",
+        witness: "3 pictures not drawn",
+    },
+    Witness {
+        mark: "render_picture_alt",
+        document: "floating-picture-wrap.docx",
+        witness: "alt text: A sample picture",
+    },
+    Witness {
+        mark: "render_picture_frames",
+        document: "gif-picture.pptx",
+        witness: "holds 2 images; the primary one is drawn",
+    },
+    Witness {
+        mark: "render_picture_preview",
+        document: "metafile-picture.pptx",
+        witness: "drawn from its raster preview",
+    },
+    Witness {
+        mark: "render_unshown_picture_effect",
+        document: "picture-effects.pptx",
+        witness: "2 picture effects not drawn",
     },
     Witness {
         mark: "render_wide_column",
@@ -3596,8 +3621,8 @@ pub const UNRENDERED: &[Unproducible] = &[
         marks: &["render_merges_truncated"],
     },
     Unproducible {
-        reason: "the presentation arm's own test states a picture crop; no reading deck does",
-        marks: &["render_unshown_crop"],
+        reason: "the Word arm's own test states a tight wrap; no corpus document states one",
+        marks: &["render_picture_wrap_outline"],
     },
     Unproducible {
         reason: "a page would have to draw text in more faces than `render.faces_per_page_max` allows; the Office arm's `push` reads it and counts the rest, the PDF arm's `names` does the same for a page of faces, and `src/font/pdf/draw.rs`'s `a_face_the_page_drops_does_not_claim_its_shared_glyph` builds a page that reaches it — no generated document comes near",

@@ -627,6 +627,212 @@ fn a_picture_inside_a_document_is_drawn_on_its_page() {
     );
 }
 
+/// A Word package with one inline 4×2 picture carrying `treatment` on its blip.
+fn treated_picture_document(treatment: &str, image: &[u8]) -> Vec<u8> {
+    let body = format!(
+        concat!(
+            r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main""#,
+            r#" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships""#,
+            r#" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing""#,
+            r#" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main""#,
+            r#" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">"#,
+            r#"<w:body><w:p><w:r><w:drawing><wp:inline>"#,
+            r#"<wp:extent cx="914400" cy="457200"/><wp:docPr id="1" name="Picture"/>"#,
+            r#"<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">"#,
+            r#"<pic:pic><pic:nvPicPr><pic:cNvPr id="1" name="Picture"/><pic:cNvPicPr/></pic:nvPicPr>"#,
+            r#"<pic:blipFill><a:blip r:embed="rId1">{treatment}</a:blip><a:stretch><a:fillRect/></a:stretch></pic:blipFill>"#,
+            r#"<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="914400" cy="457200"/></a:xfrm>"#,
+            r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic>"#,
+            r#"</a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>"#,
+            r#"<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr>"#,
+            r#"</w:body></w:document>"#,
+        ),
+        treatment = treatment
+    );
+    let rels = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/image1.png"/></Relationships>"#;
+    zip_parts(&[
+        ("word/document.xml", body.as_bytes()),
+        ("word/_rels/document.xml.rels", rels.as_bytes()),
+        ("word/media/image1.png", image),
+    ])
+}
+
+/// The colour at the centre of a source cell of a 4×2 picture drawn on `page`.
+fn picture_cell_pixel(
+    page: &RenderedPage,
+    picture: &document_engine::reading::Picture,
+    column: u32,
+    row: u32,
+) -> [u8; 4] {
+    let placed = &page.pictures[0];
+    let x = ((placed.x_pt + (f64::from(column) + 0.5) * placed.width_pt / 4.0)
+        * f64::from(picture.width)
+        / page.width_pt) as u32;
+    let y = ((placed.y_pt + (f64::from(row) + 0.5) * placed.height_pt / 2.0)
+        * f64::from(picture.height)
+        / page.height_pt) as u32;
+    let at = usize::try_from((y * picture.width + x) * 4).expect("a pixel index");
+    [
+        picture.rgba[at],
+        picture.rgba[at + 1],
+        picture.rgba[at + 2],
+        picture.rgba[at + 3],
+    ]
+}
+
+fn assert_pixel(actual: [u8; 4], expected: [u8; 4], what: &str) {
+    for (channel, (actual, expected)) in actual.iter().zip(expected).enumerate() {
+        assert!(
+            actual.abs_diff(expected) <= 8,
+            "{what}: channel {channel} is {actual}, expected {expected} in {actual:?}"
+        );
+    }
+}
+
+fn treated_picture_page(
+    directory: &Path,
+    name: &str,
+    treatment: &str,
+    image: &[u8],
+) -> (RenderedPage, document_engine::reading::Picture) {
+    let path = write(directory, name, &treated_picture_document(treatment, image));
+    let (_, pages) = pages(&path, name);
+    let page = pages.into_iter().next().expect("one page");
+    let picture = page.picture.clone().expect("the page is drawn");
+    (page, picture)
+}
+
+#[test]
+fn picture_colour_treatments_are_drawn_as_the_document_states() {
+    let directory = scratch();
+    let image = build::png();
+    let cases = [
+        (
+            "greyscale",
+            r"<a:grayscl/>",
+            [[54, 54, 54, 255], [182, 182, 182, 255], [18, 18, 18, 255]],
+        ),
+        (
+            "bilevel",
+            r#"<a:biLevel thresh="50000"/>"#,
+            [[0, 0, 0, 255], [255, 255, 255, 255], [0, 0, 0, 255]],
+        ),
+        (
+            "duotone",
+            r#"<a:duotone><a:srgbClr val="000000"/><a:srgbClr val="FF0000"/></a:duotone>"#,
+            [[54, 0, 0, 255], [182, 0, 0, 255], [18, 0, 0, 255]],
+        ),
+        (
+            "clrchange",
+            r#"<a:clrChange><a:clrFrom><a:srgbClr val="FF0000"/></a:clrFrom><a:clrTo><a:srgbClr val="0000FF"/></a:clrTo></a:clrChange>"#,
+            [[0, 0, 255, 255], [0, 255, 0, 255], [0, 0, 255, 255]],
+        ),
+        (
+            "lum",
+            r#"<a:lum bright="50000" contrast="0"/>"#,
+            [
+                [255, 128, 128, 255],
+                [128, 255, 128, 255],
+                [128, 128, 255, 255],
+            ],
+        ),
+    ];
+    for (name, treatment, expected) in cases {
+        let (page, picture) =
+            treated_picture_page(directory.path(), &format!("{name}.docx"), treatment, &image);
+        for (column, expected) in expected.into_iter().enumerate() {
+            let actual = picture_cell_pixel(&page, &picture, column as u32, 0);
+            assert_pixel(actual, expected, name);
+        }
+    }
+}
+
+#[test]
+fn picture_alpha_treatments_are_drawn_as_the_document_states() {
+    let directory = scratch();
+    let image = build::png();
+    let cases = [
+        (
+            "alpha-mod",
+            r#"<a:alphaModFix amt="50000"/>"#,
+            [255, 128, 128, 255],
+        ),
+        (
+            "alpha-off",
+            r#"<a:alphaOff amt="-50000"/>"#,
+            [255, 128, 128, 255],
+        ),
+        (
+            "alpha-replace",
+            r#"<a:alphaRepl amt="25000"/>"#,
+            [255, 191, 191, 255],
+        ),
+        ("alpha-invert", r"<a:alphaInv/>", [255, 255, 255, 255]),
+    ];
+    for (name, treatment, expected) in cases {
+        let (page, picture) =
+            treated_picture_page(directory.path(), &format!("{name}.docx"), treatment, &image);
+        let actual = picture_cell_pixel(&page, &picture, 0, 0);
+        assert_pixel(actual, expected, name);
+    }
+
+    let alpha = rgba_png(
+        4,
+        2,
+        &[
+            255, 0, 0, 64, 255, 0, 0, 200, 0, 255, 0, 64, 0, 255, 0, 200, 0, 0, 255, 64, 0, 0, 255,
+            200, 255, 255, 255, 64, 255, 255, 255, 200,
+        ],
+    );
+    let (page, picture) = treated_picture_page(
+        directory.path(),
+        "alpha-bi-level.docx",
+        r#"<a:alphaBiLevel thresh="50000"/>"#,
+        &alpha,
+    );
+    assert_pixel(
+        picture_cell_pixel(&page, &picture, 0, 0),
+        [255, 255, 255, 255],
+        "alphaBiLevel low",
+    );
+    assert_pixel(
+        picture_cell_pixel(&page, &picture, 1, 0),
+        [255, 0, 0, 255],
+        "alphaBiLevel high",
+    );
+    let (page, picture) = treated_picture_page(
+        directory.path(),
+        "alpha-ceiling.docx",
+        r"<a:alphaCeiling/>",
+        &alpha,
+    );
+    assert_pixel(
+        picture_cell_pixel(&page, &picture, 0, 0),
+        [255, 0, 0, 255],
+        "alphaCeiling",
+    );
+    let (page, picture) = treated_picture_page(
+        directory.path(),
+        "alpha-floor.docx",
+        r"<a:alphaFloor/>",
+        &alpha,
+    );
+    assert_pixel(
+        picture_cell_pixel(&page, &picture, 1, 0),
+        [255, 255, 255, 255],
+        "alphaFloor",
+    );
+}
+
+fn rgba_png(width: u32, height: u32, samples: &[u8]) -> Vec<u8> {
+    use image::ImageEncoder as _;
+    let mut bytes = Vec::new();
+    image::codecs::png::PngEncoder::new(&mut bytes)
+        .write_image(samples, width, height, image::ExtendedColorType::Rgba8)
+        .expect("a small RGBA picture is a PNG the encoder accepts");
+    bytes
+}
+
 #[test]
 fn a_picture_past_the_bound_is_a_page_s_gap_and_the_document_still_renders() {
     // A PNG whose header states a side no decoder could allocate is a header bomb, not a picture:
@@ -813,7 +1019,8 @@ fn a_document_with_a_chart_renders_and_names_the_gap() {
 fn a_workbook_names_its_embedded_object_once_and_its_frames_on_their_page() {
     // One anchored embedded object in a workbook is one loss, of kind object: not also an embedded
     // drawing, and not also the object's preview image as a separate drawing. A vector drawing part
-    // is one document loss too; the raster parts the workbook cannot embed are the page's.
+    // a page places is named on that page as a picture the page cannot draw; the rasters the
+    // workbook cannot embed are the page's too.
     let directory = scratch();
     let path = write(
         directory.path(),
@@ -824,25 +1031,27 @@ fn a_workbook_names_its_embedded_object_once_and_its_frames_on_their_page() {
         panic!("media.xlsx renders");
     };
     let document: Vec<&str> = unshown.iter().map(String::as_str).collect();
-    for line in [
-        "1 embedded object part not drawn",
-        "1 embedded drawing not drawn",
-        "1 chart not drawn",
-    ] {
+    for line in ["1 embedded object part not drawn", "1 chart not drawn"] {
         assert!(
             document.contains(&line),
             "the document report names {line:?}: {document:?}"
         );
     }
+    assert!(
+        !document
+            .iter()
+            .any(|line| line.contains("embedded drawing")),
+        "a placed vector drawing is the page's picture, not a document-level line: {document:?}"
+    );
     let page: Vec<&str> = pages
         .iter()
         .flat_map(|page| page.unshown.iter().map(String::as_str))
         .collect();
     assert_eq!(
         page,
-        vec!["3 frames whose part is not drawn", "2 pictures not drawn"],
-        "the frames whose vector, chart and diagram parts the package lacks, and the two rasters it \
-         cannot embed, are the page's own losses"
+        vec!["3 frames whose part is not drawn", "3 pictures not drawn"],
+        "the frames whose vector, chart and diagram parts the package lacks, and the three \
+         pictures the page cannot draw, are the page's own losses"
     );
 }
 
@@ -1279,7 +1488,7 @@ fn render_parts(
 /// notes, never losses (`document_engine::render`'s module doc states the rule). The list is kept by
 /// hand, so the test below also checks the other direction — every line a corpus render puts in its
 /// notes is one of these — and a new mark of this kind therefore cannot slip in unlisted.
-const NOTES: [&str; 28] = [
+const NOTES: [&str; 32] = [
     "formula_not_computed",
     "formula_seed_derived",
     "render_anchor_unresolved",
@@ -1302,6 +1511,10 @@ const NOTES: [&str; 28] = [
     "render_page_number_fallback",
     "render_page_size_ignored",
     "render_paper_unknown",
+    "render_picture_alt",
+    "render_picture_frames",
+    "render_picture_preview",
+    "render_picture_wrap_outline",
     "render_placeholder_default",
     "render_size_clamped",
     "render_slide_size_ignored",
@@ -1551,7 +1764,7 @@ const PAGE_KINDS: [&str; 14] = [
     "render_unshown_shape_property",
     "render_unshown_shape_text",
     "render_unshown_link",
-    "render_unshown_crop",
+    "render_unshown_picture_effect",
     "render_unshown_formula",
     "render_unshown_rendered_page",
 ];
@@ -6037,5 +6250,285 @@ fn a_translucent_open_arrowhead_carries_the_stroke_s_alpha() {
     assert!(
         darkest > 50,
         "the open arrowhead draws at the stroke's half alpha, darkest channel {darkest}"
+    );
+}
+
+/// One pixel of a rendered page at a point in points.
+fn pixel(page: &RenderedPage, x_pt: f64, y_pt: f64) -> [u8; 4] {
+    let picture = page.picture.as_ref().expect("the page is drawn");
+    let x = ((x_pt / page.width_pt) * f64::from(picture.width)).round() as usize;
+    let y = ((y_pt / page.height_pt) * f64::from(picture.height)).round() as usize;
+    let x = x.min(picture.width as usize - 1);
+    let y = y.min(picture.height as usize - 1);
+    let at = (y * picture.width as usize + x) * 4;
+    picture.rgba[at..at + 4].try_into().expect("four channels")
+}
+
+#[test]
+fn a_picture_is_cropped_to_its_frame_and_an_outset_keeps_its_margin() {
+    let directory = scratch();
+    let pages = rendered(&directory, "cropped-picture.pptx");
+    let pictures = &pages[0].pictures;
+    assert_eq!(pictures.len(), 1, "{pictures:?}");
+    // The left crop shows the right three quarters of the source stretched across the frame: the
+    // left edge of the picture is the source's second column (green), not its first (red).
+    let cropped = &pictures[0];
+    let left = pixel(&pages[0], cropped.x_pt + 8.0, cropped.y_pt + 12.0);
+    assert!(
+        left[1] > 150 && left[0] < 100,
+        "the cropped left edge is green: {left:?}"
+    );
+    // A negative crop leaves an empty margin inside the stated frame, and the picture stands in the
+    // middle of it.
+    let pages = rendered(&directory, "outset-picture.pptx");
+    let outset = &pages[0].pictures[0];
+    let corner = pixel(&pages[0], outset.x_pt + 2.0, outset.y_pt + 2.0);
+    assert!(
+        corner[0] > 240 && corner[1] > 240 && corner[2] > 240,
+        "the outset's margin is empty page: {corner:?}"
+    );
+    let centre = pixel(
+        &pages[0],
+        outset.x_pt + outset.width_pt / 2.0,
+        outset.y_pt + outset.height_pt / 2.0,
+    );
+    assert!(
+        !(centre[0] > 240 && centre[1] > 240 && centre[2] > 240),
+        "the picture is drawn inside its margin: {centre:?}"
+    );
+}
+
+#[test]
+fn a_picture_is_mirrored_and_turned_as_the_document_states() {
+    let directory = scratch();
+    let pages = rendered(&directory, "flipped-picture.pptx");
+    let pictures = &pages[0].pictures;
+    assert_eq!(pictures.len(), 2, "{pictures:?}");
+    assert!(
+        pictures[0].flip_h && !pictures[0].flip_v,
+        "{:?}",
+        pictures[0]
+    );
+    assert!(
+        !pictures[1].flip_h && pictures[1].flip_v,
+        "{:?}",
+        pictures[1]
+    );
+    // The first picture is mirrored horizontally: its left edge shows the source's right column
+    // (white on the top row), not its left column (red).
+    let mirrored = pixel(&pages[0], pictures[0].x_pt + 12.0, pictures[0].y_pt + 12.0);
+    assert!(
+        mirrored[0] > 200 && mirrored[1] > 200 && mirrored[2] > 200,
+        "the mirrored picture's left edge is its source's right: {mirrored:?}"
+    );
+    // The second is mirrored vertically: its top edge shows the source's bottom row (black on the
+    // left), not its top row (red).
+    let flipped = pixel(&pages[0], pictures[1].x_pt + 12.0, pictures[1].y_pt + 12.0);
+    assert!(
+        flipped[0] < 80 && flipped[1] < 80 && flipped[2] < 80,
+        "the vertically mirrored picture's top edge is its source's bottom: {flipped:?}"
+    );
+
+    let turned = rendered(&directory, "rotated-picture.pptx");
+    let picture = &turned[0].pictures[0];
+    assert!((picture.rotation_deg - 30.0).abs() < 0.01, "{picture:?}");
+}
+
+#[test]
+fn a_translucent_picture_blends_and_a_clipped_one_is_an_ellipse() {
+    let directory = scratch();
+    let pages = rendered(&directory, "transparent-picture.pptx");
+    let picture = &pages[0].pictures[0];
+    let blended = pixel(&pages[0], picture.x_pt + 12.0, picture.y_pt + 12.0);
+    assert!(
+        blended[0] > 200 && blended[1] > 150 && blended[2] > 150,
+        "the fifth-opacity red picture blends towards white: {blended:?}"
+    );
+
+    let pages = rendered(&directory, "clipped-picture.pptx");
+    let picture = &pages[0].pictures[0];
+    let corner = pixel(&pages[0], picture.x_pt + 2.0, picture.y_pt + 2.0);
+    assert!(
+        corner[0] > 240 && corner[1] > 240 && corner[2] > 240,
+        "the ellipse leaves the frame's corner empty: {corner:?}"
+    );
+    let centre = pixel(
+        &pages[0],
+        picture.x_pt + picture.width_pt / 2.0,
+        picture.y_pt + picture.height_pt / 2.0,
+    );
+    assert!(
+        !(centre[0] > 240 && centre[1] > 240 && centre[2] > 240),
+        "the ellipse draws its picture in the middle: {centre:?}"
+    );
+}
+
+#[test]
+fn a_metafile_and_a_gif_draw_through_what_they_carry_and_are_named() {
+    let directory = scratch();
+    let pages = rendered(&directory, "metafile-picture.pptx");
+    assert_eq!(pages[0].pictures.len(), 1);
+    assert!(
+        pages[0]
+            .notes
+            .iter()
+            .any(|note| note.contains("drawn from its raster preview")),
+        "{:?}",
+        pages[0].notes
+    );
+
+    let pages = rendered(&directory, "gif-picture.pptx");
+    assert_eq!(pages[0].pictures.len(), 1);
+    assert!(
+        pages[0]
+            .notes
+            .iter()
+            .any(|note| note.contains("holds 2 images; the primary one is drawn")),
+        "{:?}",
+        pages[0].notes
+    );
+}
+
+#[test]
+fn a_floating_picture_wraps_text_and_reports_its_alt_text() {
+    let directory = scratch();
+    let pages = rendered(&directory, "floating-picture-wrap.docx");
+    let picture = &pages[0].pictures[0];
+    let right = picture.x_pt + picture.width_pt;
+    let bottom = picture.y_pt + picture.height_pt;
+    let lines = &pages[0].lines;
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.x_pt > right && line.y_pt > picture.y_pt && line.y_pt < bottom),
+        "a line beside the picture starts past its right edge: {lines:?}"
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.y_pt > bottom && line.x_pt <= picture.x_pt + 1.0),
+        "a line below the picture returns to the column margin: {lines:?}"
+    );
+    assert!(
+        pages[0]
+            .notes
+            .iter()
+            .any(|note| note.contains("alt text: A sample picture")),
+        "{:?}",
+        pages[0].notes
+    );
+    assert!(
+        !lines
+            .iter()
+            .any(|line| line.text.contains("A sample picture")),
+        "alt text is never drawn: {lines:?}"
+    );
+}
+
+#[test]
+fn a_picture_treatment_colours_its_pixels_and_an_effect_is_drawn_or_named() {
+    let directory = scratch();
+    let body = concat!(
+        r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" "#,
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" "#,
+        r#"xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" "#,
+        r#"xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" "#,
+        r#"xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><w:body>"#,
+        r#"<w:p><w:r><w:drawing><wp:inline><wp:extent cx="1828800" cy="914400"/>"#,
+        r#"<wp:docPr id="1" name="Picture 1"/><a:graphic><a:graphicData "#,
+        r#"uri="http://schemas.openxmlformats.org/drawingml/2006/picture">"#,
+        r#"<pic:pic><pic:blipFill><a:blip r:embed="rId1"><a:grayscl/></a:blip>"#,
+        r#"<a:stretch><a:fillRect/></a:stretch></pic:blipFill></pic:pic>"#,
+        r#"</a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>"#,
+        r#"<w:sectPr><w:pgSz w:w="11906" w:h="16838"/>"#,
+        r#"<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/>"#,
+        r#"</w:sectPr></w:body></w:document>"#,
+    );
+    let rels = concat!(
+        r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
+        r#"<Relationship Id="rId1" "#,
+        r#"Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" "#,
+        r#"Target="media/image1.png"/></Relationships>"#,
+    );
+    let bytes = zip_parts(&[
+        ("word/document.xml", body.as_bytes()),
+        ("word/_rels/document.xml.rels", rels.as_bytes()),
+        ("word/media/image1.png", &build::png()),
+    ]);
+    let path = write(directory.path(), "grey.docx", &bytes);
+    let (_, pages) = pages(&path, "grey.docx");
+    let picture = &pages[0].pictures[0];
+    let grey = pixel(&pages[0], picture.x_pt + 12.0, picture.y_pt + 12.0);
+    assert!(
+        grey[0].abs_diff(grey[1]) <= 2 && grey[1].abs_diff(grey[2]) <= 2,
+        "the greyscale treatment removes the colour: {grey:?}"
+    );
+    assert!(!(grey[0] > 240 && grey[1] > 240 && grey[2] > 240));
+
+    let pages = rendered(&directory, "picture-effects.pptx");
+    assert!(
+        pages[0]
+            .unshown
+            .iter()
+            .any(|line| line.contains("2 picture effects not drawn")),
+        "the glow and soft edge are named: {:?}",
+        pages[0].unshown
+    );
+    let picture = &pages[0].pictures[0];
+    let shadow = pixel(
+        &pages[0],
+        picture.x_pt + picture.width_pt / 2.0,
+        picture.y_pt + picture.height_pt + 5.0,
+    );
+    assert!(
+        !(shadow[0] > 240 && shadow[1] > 240 && shadow[2] > 240),
+        "the shadow draws ink below the picture: {shadow:?}"
+    );
+    let reflected = pixel(
+        &pages[0],
+        picture.x_pt + picture.width_pt / 2.0,
+        picture.y_pt + picture.height_pt + 40.0,
+    );
+    assert!(
+        !(reflected[0] > 240 && reflected[1] > 240 && reflected[2] > 240),
+        "the reflection draws the flipped picture below it: {reflected:?}"
+    );
+}
+
+#[test]
+fn an_engine_created_webp_picture_renders() {
+    let directory = scratch();
+    let image = write(directory.path(), "picture.webp", &build::webp_picture());
+    let destination = directory.path().join("out");
+    std::fs::create_dir_all(&destination).expect("a destination");
+    let values = serde_json::json!({
+        "format": "docx",
+        "content": [
+            {"type": "paragraph", "text": "Above the picture."},
+            {"type": "image", "image": image.to_str().expect("a path")}
+        ]
+    });
+    let request = Request {
+        operation: "create".to_string(),
+        values: values.as_object().expect("a map").clone(),
+        destination: Destination {
+            directory: destination,
+            base_name: "webp".to_string(),
+        },
+    };
+    let outcome = execute(&request);
+    assert!(outcome.failure.is_none(), "{:?}", outcome.failure);
+    let output = outcome.outputs[0].clone();
+    let (_, pages) = pages(&output, "webp.docx");
+    assert_eq!(pages[0].pictures.len(), 1, "{:?}", pages[0].unshown);
+    let picture = &pages[0].pictures[0];
+    let centre = pixel(
+        &pages[0],
+        picture.x_pt + picture.width_pt / 2.0,
+        picture.y_pt + picture.height_pt / 2.0,
+    );
+    assert!(
+        !(centre[0] > 240 && centre[1] > 240 && centre[2] > 240),
+        "the WebP picture draws its ink: {centre:?}"
     );
 }

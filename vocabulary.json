@@ -462,7 +462,10 @@
     "raster_jpeg_quality": 90,
     "text_spill_chars": 5000,
     "raster_decode_max_alloc_bytes": 268435456,
-    "raster_decode_max_dimension_px": 16384
+    "raster_decode_max_dimension_px": 16384,
+    "picture_sniff_bytes": 1024,
+    "picture_svg_prologue_max_bytes": 65536,
+    "picture_tiff_pages_max": 4096
   },
   "limits": {
     "zip_entry_max_bytes": 67108864,
@@ -763,6 +766,13 @@
       "prefix": "o",
       "uris": [
         "urn:schemas-microsoft-com:office:office"
+      ]
+    },
+    {
+      "name": "w10",
+      "prefix": "w10",
+      "uris": [
+        "urn:schemas-microsoft-com:office:word"
       ]
     },
     {
@@ -1471,6 +1481,12 @@
     },
     "note_skipped_failed": {
       "text": "that could not be extracted",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "note_picture_frames": {
+      "text": "picture {name} holds {count} images; the primary one is shown",
       "printed_by": [
         "reading"
       ]
@@ -4908,6 +4924,36 @@
         "rendering"
       ]
     },
+    "render_picture_frames": {
+      "text": "picture {name} holds {count} images; the primary one is drawn",
+      "printed_by": [
+        "rendering"
+      ]
+    },
+    "render_picture_preview": {
+      "text": "picture {name} is drawn from its raster preview, not from its vectors",
+      "printed_by": [
+        "rendering"
+      ]
+    },
+    "render_picture_alt": {
+      "text": "picture {name} alt text: {alt}",
+      "printed_by": [
+        "rendering"
+      ]
+    },
+    "render_picture_wrap_outline": {
+      "text": "picture {name}'s wrap follows its outline; it is drawn as a rectangular wrap",
+      "printed_by": [
+        "rendering"
+      ]
+    },
+    "render_unshown_picture_effect": {
+      "text": "{count} picture effect{s} not drawn",
+      "printed_by": [
+        "rendering"
+      ]
+    },
     "render_sheet_hidden": {
       "text": "the workbook hides sheet \"{name}\"; it was not drawn",
       "printed_by": [
@@ -5088,12 +5134,6 @@
     },
     "render_unshown_media_annotation": {
       "text": "{count} media annotation{s} not drawn",
-      "printed_by": [
-        "rendering"
-      ]
-    },
-    "render_unshown_crop": {
-      "text": "{count} picture crop{s} not applied",
       "printed_by": [
         "rendering"
       ]
@@ -5440,9 +5480,21 @@
       "caller"
     ],
     "raster_decode_max_alloc_bytes": [
-      "reading"
+      "reading",
+      "rendering"
     ],
     "raster_decode_max_dimension_px": [
+      "reading",
+      "rendering"
+    ],
+    "picture_sniff_bytes": [
+      "reading"
+    ],
+    "picture_svg_prologue_max_bytes": [
+      "reading",
+      "rendering"
+    ],
+    "picture_tiff_pages_max": [
       "reading",
       "rendering"
     ],

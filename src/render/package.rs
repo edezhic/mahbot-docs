@@ -10,11 +10,11 @@
 //! Two caches keep a package cheap to read: its parts are indexed by name once, and a part's
 //! relationships are parsed once however many pictures, slides or headers ask for them. The folders
 //! the census walks are built once per root, so a frame asking whether a part is already counted
-//! allocates nothing. The picture parts a package holds are charged as they are read, against the
-//! render's own source-byte budget, so a document that references one picture many times is bounded
-//! where its bytes are actually held. A part that reaches one of the vocabulary's own bounds — its
-//! nesting or its element count — is not read at all, and the arm that asked for it names the bound
-//! it reached.
+//! allocates nothing. The picture parts a package holds are decoded once and charged by their
+//! decoded samples against the render's own picture-part budget, so a document that references one
+//! picture many times is bounded where its pixels are actually held. A part that reaches one of the
+//! vocabulary's own bounds — its nesting or its element count — is not read at all, and the arm that
+//! asked for it names the bound it reached.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
@@ -23,12 +23,13 @@ use std::rc::Rc;
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
 
+use super::picture::Embedded;
 use crate::names::Scopes;
+use crate::picture;
 use crate::reading::ooxml::{PackageMedia, is_chart_part, is_numbered_part, package_media};
 use crate::support::{part_directory, rels_part_for, resolve_part};
 use crate::unshown::UnshownKind;
 use crate::vocabulary::vocabulary;
-use crate::writing::image::{Picture as Embedded, package_picture};
 
 use super::xml::{Node, TreeError, tree};
 
@@ -110,8 +111,16 @@ pub(crate) struct Package<'a> {
     targets: RefCell<BTreeMap<String, Rc<BTreeMap<String, String>>>>,
     /// The census's own view of the folders under each root it was asked about, built once.
     folders: RefCell<BTreeMap<String, Rc<Folders>>>,
-    /// The bytes of the picture parts this render has read, against its picture budget.
-    pictures: Cell<u64>,
+    /// The decoded samples of the picture parts this render has read, against its picture budget.
+    picture_parts: Cell<u64>,
+    /// Each picture part, decoded once and shared by every placement of it.
+    picture_cache: RefCell<BTreeMap<String, Option<Rc<Embedded>>>>,
+    /// The media parts a page placed, drawn or not: the census counts only the parts no page places.
+    placed: RefCell<BTreeSet<String>>,
+    /// The media parts a page drew through the raster a metafile carries.
+    previewed: RefCell<BTreeSet<String>>,
+    /// Whether each part's bytes are a vector drawing, read once per part.
+    drawing_parts: RefCell<BTreeMap<String, bool>>,
     /// Every part refused for reaching one of its own bounds, with which, in the order the render
     /// reached them: a part that is not read is named rather than passed off as absent, and each one
     /// is named — the reading half names each, so the page does too.
@@ -129,7 +138,11 @@ impl<'a> Package<'a> {
             relationships: RefCell::new(BTreeMap::new()),
             targets: RefCell::new(BTreeMap::new()),
             folders: RefCell::new(BTreeMap::new()),
-            pictures: Cell::new(0),
+            picture_parts: Cell::new(0),
+            picture_cache: RefCell::new(BTreeMap::new()),
+            placed: RefCell::new(BTreeSet::new()),
+            previewed: RefCell::new(BTreeSet::new()),
+            drawing_parts: RefCell::new(BTreeMap::new()),
             refused: RefCell::new(Vec::new()),
         }
     }
@@ -240,32 +253,96 @@ impl<'a> Package<'a> {
         self.reach(name, super::PartBound::of(fault));
     }
 
-    /// One part as the picture it is, or `None` when the part is absent, its name's extension is not
-    /// one the crate draws, its bytes are not a whole image of that kind, or it would take the
-    /// render past the bytes of picture parts it may read.
+    /// One part as the picture it is, or `None` when the part is absent, its bytes are not a picture
+    /// this crate decodes, its raster is past the reading's envelope, or it would take the render
+    /// past the bytes of picture parts it may decode. A metafile is drawn through the bitmap record
+    /// it carries when it carries one, and `previewed` says so.
     ///
-    /// The bytes are charged as the picture is read, so a document that references one picture
-    /// thousands of times cannot grow the render without limit; the page that asked for it names the
-    /// picture as not drawn.
-    pub(crate) fn picture(&self, part: &str) -> Option<Embedded> {
-        let name = part.rsplit('/').next()?;
-        let (_, extension) = name.rsplit_once('.')?;
-        let kind = match extension.to_ascii_lowercase().as_str() {
-            "png" => "png",
-            "jpg" | "jpeg" => "jpg",
-            "webp" => "webp",
-            _ => return None,
-        };
-        let bytes = self.part(part)?;
-        let taken = self
-            .pictures
-            .get()
-            .saturating_add(u64::try_from(bytes.len()).unwrap_or(u64::MAX));
-        if taken > vocabulary().render.picture_part_bytes_max {
-            return None;
+    /// The part is decoded once and every placement shares the picture; its decoded samples are
+    /// charged once, so a document that references one picture thousands of times cannot grow the
+    /// render without limit and a compressed picture costs what it decodes to.
+    pub(crate) fn picture(&self, part: &str) -> Option<Rc<Embedded>> {
+        self.placed.borrow_mut().insert(part.to_string());
+        if let Some(cached) = self.picture_cache.borrow().get(part) {
+            return cached.clone();
         }
-        self.pictures.set(taken);
-        package_picture(name.to_string(), kind, bytes.to_vec())
+        let resolved = self.resolve_picture(part);
+        self.picture_cache
+            .borrow_mut()
+            .insert(part.to_string(), resolved.clone());
+        resolved
+    }
+
+    /// Resolve one picture part, before it is cached.
+    fn resolve_picture(&self, part: &str) -> Option<Rc<Embedded>> {
+        let bytes = self.part(part)?;
+        let format = picture::sniff(bytes);
+        let previewed = format.drawing();
+        let (bytes, format) = if previewed {
+            let bitmap = picture::metafile_bitmap(bytes, format)?;
+            let format = picture::sniff(&bitmap);
+            (bitmap, format)
+        } else if format.decodable() {
+            (bytes.to_vec(), format)
+        } else {
+            return None;
+        };
+        let taken = self.picture_parts.get();
+        let remaining = vocabulary()
+            .render
+            .picture_part_bytes_max
+            .saturating_sub(taken);
+        let decoded = picture::decode_within(&bytes, remaining).ok()?;
+        let decoded_bytes = u64::from(decoded.image.width())
+            .saturating_mul(u64::from(decoded.image.height()))
+            .saturating_mul(4);
+        self.picture_parts.set(taken.saturating_add(decoded_bytes));
+        if previewed {
+            self.previewed.borrow_mut().insert(part.to_string());
+        }
+        Some(Rc::new(Embedded::new(
+            part.to_string(),
+            format,
+            bytes,
+            decoded.image,
+            decoded.images,
+        )))
+    }
+
+    /// Whether a picture part was drawn through the bitmap record its metafile carries.
+    pub(crate) fn previewed(&self, part: &str) -> bool {
+        self.previewed.borrow().contains(part)
+    }
+
+    /// Whether a part's bytes are a vector drawing, read once per part.
+    pub(crate) fn is_drawing_part(&self, part: &str) -> bool {
+        if let Some(&known) = self.drawing_parts.borrow().get(part) {
+            return known;
+        }
+        let drawing = self
+            .part(part)
+            .is_some_and(|bytes| picture::sniff(bytes).drawing());
+        self.drawing_parts
+            .borrow_mut()
+            .insert(part.to_string(), drawing);
+        drawing
+    }
+
+    /// Note that `part` was placed, even when the page could not draw it, so the census does not
+    /// count it a second time.
+    pub(crate) fn mark_placed(&self, part: &str) {
+        self.placed.borrow_mut().insert(part.to_string());
+    }
+
+    /// Note that `part` was drawn through the raster preview another part carries.
+    pub(crate) fn mark_previewed(&self, part: &str) {
+        self.placed.borrow_mut().insert(part.to_string());
+        self.previewed.borrow_mut().insert(part.to_string());
+    }
+
+    /// Whether any page placed a media part, drawn or named.
+    pub(crate) fn placed(&self, part: &str) -> bool {
+        self.placed.borrow().contains(part)
     }
 
     /// The relationships a part's own list states, by id, parsed once per part. A part stating none
@@ -556,16 +633,24 @@ impl Folders {
         }
     }
 
-    /// What the census counts one part as, from its own name and folder: `None` for a part no line of
+    /// What the census counts one part as, from its bytes and folder: `None` for a part no line of
     /// the census names.
-    fn kind(&self, name: &str) -> Option<UnshownKind> {
+    fn kind(&self, package: &Package<'_>, name: &str) -> Option<UnshownKind> {
         if name.ends_with('/') {
             return None;
         }
         if name.starts_with(&self.media) {
+            if let Some(bytes) = package.part(name) {
+                match picture::sniff(bytes).kind() {
+                    picture::Kind::Raster(_) => return None,
+                    picture::Kind::Drawing(_) => return Some(UnshownKind::Drawing),
+                    picture::Kind::Undecodable(_) => return Some(UnshownKind::Media),
+                    picture::Kind::Unrecognised => {}
+                }
+            }
             return match package_media(name) {
                 PackageMedia::Unshown(kind) => Some(kind),
-                PackageMedia::Image => None,
+                PackageMedia::Image => Some(UnshownKind::Media),
             };
         }
         // A diagram's numbered data parts are the diagram: one diagram, however many parts state it.
@@ -582,12 +667,19 @@ impl Folders {
     }
 }
 
+/// The kind the census counts `part` as, when the package holds it: a part no line of the census
+/// names answers `None`.
+pub(crate) fn census_kind(package: &Package<'_>, root: &str, part: &str) -> Option<UnshownKind> {
+    package.part(part)?;
+    package.folders(root).kind(package, part)
+}
+
 /// Whether the document's report counts a part from the package itself — a vector drawing, video,
 /// audio or media of no known kind under the family's media folder, a diagram's data part, a chart
 /// part, an embedded object. Derived from the census's own walk, so a part of a kind the census does
 /// not visit is never claimed as counted and left named by nothing.
 pub(crate) fn counted_by_census(package: &Package<'_>, root: &str, part: &str) -> bool {
-    package.part(part).is_some() && package.folders(root).kind(part).is_some()
+    census_kind(package, root, part).is_some()
 }
 
 /// The parts of a package under `root` that no page draws, counted once each from the parts
@@ -623,10 +715,10 @@ pub(crate) fn unopened(
     }
     let mut unshown = Unshown::default();
     for name in package.names() {
-        if skip.contains(name) || data.contains(name) {
+        if skip.contains(name) || data.contains(name) || package.placed(name) {
             continue;
         }
-        if let Some(kind) = folders.kind(name) {
+        if let Some(kind) = folders.kind(package, name) {
             unshown.add(kind, 1);
         }
     }

@@ -1,0 +1,212 @@
+{
+  "shape": "sha256-bc2a31e087670bb949f8730c8019af5229fbd78bdee5e2fc588351490e82546d",
+  "id": "docx/floating-picture-wrap",
+  "format": "docx",
+  "direct": true,
+  "chain": [],
+  "source": {
+    "digest": "sha256-19c9b04ab9bd97c38b16712d4c24be8d647cf74cf8c0bac05ab865b7f7d5881c",
+    "metadata_excluded": [
+      "the two dcterms dates in docProps/core.xml, which the writer stamps with the time it wrote the file"
+    ]
+  },
+  "produced": {
+    "filter": "writer_pdf_Export",
+    "metadata_excluded": [
+      "the document dates and the trailer's identifier, which the reference stamps with the time it ran",
+      "the document checksum the reference writes into the trailer, which covers those stamps",
+      "the whole XMP packet, which carries the reference's own dates and document identifiers and is replaced by a placeholder rather than read",
+      "the six-letter tag the reference puts in front of every font subset's name",
+      "the reference's own encoding of a face — the subset it splits the face into, the program, the widths and the character map of that subset — which the reference chooses differently from one run to the next; what a page drew in is recorded by the face's name and the face file's digest instead"
+    ],
+    "digest": "sha256-1973c639bb7c9c6c197c305c128a991cde2dadc693520af463570c5ebabf4185"
+  },
+  "pages": {
+    "blank": [],
+    "pages": [
+      {
+        "page": 1,
+        "width_pt": 595.304,
+        "height_pt": 841.89,
+        "faces": [
+          "Carlito"
+        ],
+        "lines": [
+          {
+            "text": "This paragraph is long enough that its words wrap around the",
+            "x_pt": 225.1,
+            "y_pt": 93.701,
+            "size_pt": 11.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 277.636,
+            "order": 0
+          },
+          {
+            "text": "floating picture and continue on the right side of it before the line",
+            "x_pt": 225.1,
+            "y_pt": 107.151,
+            "size_pt": 11.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 296.136,
+            "order": 2
+          },
+          {
+            "text": "reaches the page margin. More words follow so the wrap covers",
+            "x_pt": 225.1,
+            "y_pt": 120.601,
+            "size_pt": 11.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 289.686,
+            "order": 4
+          },
+          {
+            "text": "several lines of the page, and then the paragraph ends. A second",
+            "x_pt": 225.1,
+            "y_pt": 134.051,
+            "size_pt": 11.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 291.536,
+            "order": 6
+          },
+          {
+            "text": "paragraph continues below the picture once the text has passed",
+            "x_pt": 225.1,
+            "y_pt": 147.501,
+            "size_pt": 11.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 289.136,
+            "order": 8
+          },
+          {
+            "text": "its bottom edge and the full column width is available again.",
+            "x_pt": 72.1,
+            "y_pt": 160.951,
+            "size_pt": 11.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 268.125,
+            "order": 10
+          },
+          {
+            "text": "This paragraph is long enough that its words wrap around the floating picture and continue on the",
+            "x_pt": 72.1,
+            "y_pt": 174.401,
+            "size_pt": 11.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 440.986,
+            "order": 11
+          },
+          {
+            "text": "right side of it before the line reaches the page margin. More words follow so the wrap covers",
+            "x_pt": 72.1,
+            "y_pt": 187.851,
+            "size_pt": 11.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 422.486,
+            "order": 13
+          },
+          {
+            "text": "several lines of the page, and then the paragraph ends. A second paragraph continues below the",
+            "x_pt": 72.1,
+            "y_pt": 201.301,
+            "size_pt": 11.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 433.536,
+            "order": 15
+          },
+          {
+            "text": "picture once the text has passed its bottom edge and the full column width is available again.",
+            "x_pt": 72.1,
+            "y_pt": 214.751,
+            "size_pt": 11.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 415.041,
+            "order": 17
+          }
+        ],
+        "pictures": [
+          {
+            "x_pt": 72.0,
+            "y_pt": 72.0,
+            "width_pt": 144.0,
+            "height_pt": 71.951,
+            "rotation_deg": -0.0,
+            "flip_h": false,
+            "flip_v": false,
+            "order": 18
+          }
+        ],
+        "fills": [],
+        "paths": []
+      }
+    ]
+  },
+  "faces": {
+    "named": [
+      {
+        "face": "Calibri",
+        "source": "the document's styles",
+        "metric_substitute": "Carlito"
+      }
+    ],
+    "default": null,
+    "used": [
+      "Carlito"
+    ],
+    "metric_compatible": [
+      {
+        "face": "Carlito",
+        "substitutes": "Calibri"
+      }
+    ],
+    "not_metric_compatible": [],
+    "without_metric_substitute": []
+  },
+  "engine_faces": [
+    {
+      "face": "Carlito",
+      "digest": "b4ff23ba370cc95a3c349336b73f9c28514a1371210f89832efc85c4b1ea7131"
+    }
+  ],
+  "engine_computed": [],
+  "not_shown": []
+}

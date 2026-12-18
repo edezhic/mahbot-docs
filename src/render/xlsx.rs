@@ -107,7 +107,7 @@ use crate::unshown::UnshownKind;
 use crate::vocabulary::vocabulary;
 
 use super::page::{
-    self, Canvas, Colour, EMU_PER_POINT, Image, POINTS_PER_PIXEL, ROTATION_UNITS, Size, colour,
+    self, Canvas, Colour, EMU_PER_POINT, POINTS_PER_PIXEL, ROTATION_UNITS, Size, colour,
 };
 use super::{Item, Laid, Page, Rule, Text, parsed};
 
@@ -1880,14 +1880,22 @@ fn geometry(paper: Option<u32>, landscape: bool, margins: Margins) -> (Canvas, b
 
 /// One thing a sheet's drawings place, or one frame this arm cannot draw.
 enum Placement {
-    /// A raster picture at the anchor its drawing states, with the media part it names — `None` when
-    /// the drawing's own relationship list does not hold the id. The part is decoded when the page
-    /// that draws it is laid out, so a page the render does not draw cannot spend the bytes a drawn
-    /// page's pictures are held to; a part this arm cannot embed is named as the picture it is. The
-    /// anchor is boxed to keep the enum small: a sheet's frames are mostly the other variant.
+    /// A picture at the anchor its drawing states, when the drawing part's tree did not state its
+    /// markup, with the media part it names — `None` when the drawing's own relationship list does
+    /// not hold the id. The part is decoded when the page that draws it is laid out, so a page the
+    /// render does not draw cannot spend the bytes a drawn page's pictures are held to; a part this
+    /// arm cannot embed is named as the picture it is. The anchor is boxed to keep the enum small: a
+    /// sheet's frames are mostly the other variant.
     Picture {
         anchor: Box<Anchor>,
         part: Option<String>,
+    },
+    /// A picture shape at the anchor its drawing states, with its own markup, enclosing groups and
+    /// the drawing's relationship list.
+    PictureShape {
+        anchor: Box<Anchor>,
+        plan: Rc<PicturePlan>,
+        rels: Rc<BTreeMap<String, String>>,
     },
     /// A frame this arm does not draw, at the cell its anchor names, named as what the frame holds.
     Frame {
@@ -1908,9 +1916,9 @@ impl Placement {
     /// The cell the placement hangs from, which decides the page it is counted on.
     fn anchor(&self) -> (u32, u32) {
         match self {
-            Self::Picture { anchor, .. } | Self::Shape { anchor, .. } => {
-                (anchor.first_column, anchor.first_row)
-            }
+            Self::Picture { anchor, .. }
+            | Self::PictureShape { anchor, .. }
+            | Self::Shape { anchor, .. } => (anchor.first_column, anchor.first_row),
             Self::Frame { column, row, .. } => (*column, *row),
         }
     }
@@ -1919,7 +1927,9 @@ impl Placement {
     /// frame it states even when no cell stands there.
     fn span(&self) -> (u32, u32) {
         match self {
-            Self::Picture { anchor, .. } | Self::Shape { anchor, .. } => (
+            Self::Picture { anchor, .. }
+            | Self::PictureShape { anchor, .. }
+            | Self::Shape { anchor, .. } => (
                 anchor.last_column.unwrap_or(anchor.first_column),
                 anchor.last_row.unwrap_or(anchor.first_row),
             ),
@@ -1937,13 +1947,30 @@ struct ShapePlan {
     /// The enclosing `xdr:grpSpPr` elements, outermost first.
     groups: Vec<Rc<Node>>,
     text: bool,
+    alt: Option<String>,
 }
 
-/// The shapes one anchor holds, with the drawing's relationship list and the group losses above
-/// them.
+/// One picture a drawing part's anchor states: its properties, its fill, its alt text and the groups
+/// enclosing it.
+struct PicturePlan {
+    properties: Option<Node>,
+    blip_fill: Option<Node>,
+    alt: Option<String>,
+    /// The enclosing `xdr:grpSpPr` elements, outermost first.
+    groups: Vec<Rc<Node>>,
+}
+
+/// One child of an anchor, in drawing order.
+enum ChildPlan {
+    Shape(Rc<ShapePlan>),
+    Picture(Rc<PicturePlan>),
+}
+
+/// The shapes and pictures one anchor holds, with the drawing's relationship list and the group
+/// losses above them.
 struct ShapeAnchor {
     anchor: Anchor,
-    plans: Vec<Rc<ShapePlan>>,
+    plans: Vec<ChildPlan>,
     rels: Rc<BTreeMap<String, String>>,
     issues: Vec<UnshownKind>,
 }
@@ -1972,7 +1999,7 @@ struct Frame {
     /// The media part the anchor names, when its drawing's own relationship list holds it.
     part: Option<String>,
     holds: Holds,
-    /// The shapes the anchor holds, when its part was readable as a tree.
+    /// The shapes and pictures the anchor holds, when its part was readable as a tree.
     shape: Option<ShapeAnchor>,
 }
 
@@ -2246,7 +2273,7 @@ fn placements(frames: &[Frame]) -> Vec<Placement> {
     placements
 }
 
-/// Push one placement for each shape an anchor holds, after any group loss it names.
+/// Push one placement for each shape or picture an anchor holds, after any group loss it names.
 fn push_shapes(placements: &mut Vec<Placement>, shape: &ShapeAnchor) {
     for kind in &shape.issues {
         placements.push(Placement::Frame {
@@ -2256,11 +2283,18 @@ fn push_shapes(placements: &mut Vec<Placement>, shape: &ShapeAnchor) {
         });
     }
     for plan in &shape.plans {
-        placements.push(Placement::Shape {
-            anchor: Box::new(shape.anchor.clone()),
-            plan: Rc::clone(plan),
-            rels: Rc::clone(&shape.rels),
-        });
+        match plan {
+            ChildPlan::Shape(plan) => placements.push(Placement::Shape {
+                anchor: Box::new(shape.anchor.clone()),
+                plan: Rc::clone(plan),
+                rels: Rc::clone(&shape.rels),
+            }),
+            ChildPlan::Picture(plan) => placements.push(Placement::PictureShape {
+                anchor: Box::new(shape.anchor.clone()),
+                plan: Rc::clone(plan),
+                rels: Rc::clone(&shape.rels),
+            }),
+        }
     }
 }
 
@@ -2564,14 +2598,14 @@ impl Anchor {
     }
 }
 
-/// One anchor read from a drawing part's tree, with the shapes it holds.
+/// One anchor read from a drawing part's tree, with the shapes and pictures it holds.
 struct PlannedAnchor {
     anchor: Anchor,
-    plans: Vec<Rc<ShapePlan>>,
+    plans: Vec<ChildPlan>,
     issues: Vec<UnshownKind>,
 }
 
-/// Every anchor of a drawing part's tree, in document order, with its shape children.
+/// Every anchor of a drawing part's tree, in document order, with its shape and picture children.
 fn planned_anchors(root: &Node) -> Vec<PlannedAnchor> {
     let mut nodes = Vec::new();
     collect_anchor_nodes(root, &mut nodes);
@@ -2582,7 +2616,10 @@ fn planned_anchors(root: &Node) -> Vec<PlannedAnchor> {
             let mut issues = Vec::new();
             for child in &node.children {
                 match child.name.as_str() {
-                    "xdr:sp" | "xdr:cxnSp" => plans.push(Rc::new(shape_plan(child, &[]))),
+                    "xdr:sp" | "xdr:cxnSp" => {
+                        plans.push(ChildPlan::Shape(Rc::new(shape_plan(child, &[]))));
+                    }
+                    "xdr:pic" => plans.push(ChildPlan::Picture(Rc::new(picture_plan(child, &[])))),
                     "xdr:grpSp" => {
                         collect_group(child, &mut Vec::new(), 0, &mut plans, &mut issues);
                     }
@@ -2672,15 +2709,34 @@ fn shape_plan(node: &Node, groups: &[Rc<Node>]) -> ShapePlan {
         style: node.child("xdr:style").cloned(),
         groups: groups.to_vec(),
         text: node.child("xdr:txBody").is_some_and(has_text),
+        alt: node
+            .child("xdr:nvSpPr")
+            .and_then(|nv| nv.child("xdr:cNvPr"))
+            .and_then(|pr| pr.attribute("descr"))
+            .map(str::to_string),
     }
 }
 
-/// Collect the shapes a group holds, stopping at the vocabulary's group nesting bound.
+/// One picture of an anchor or group, with the groups enclosing it.
+fn picture_plan(node: &Node, groups: &[Rc<Node>]) -> PicturePlan {
+    PicturePlan {
+        properties: node.child("xdr:spPr").cloned(),
+        blip_fill: node.child("xdr:blipFill").cloned(),
+        alt: node
+            .child("xdr:nvPicPr")
+            .and_then(|nv| nv.child("xdr:cNvPr"))
+            .and_then(|pr| pr.attribute("descr"))
+            .map(str::to_string),
+        groups: groups.to_vec(),
+    }
+}
+
+/// Collect the shapes and pictures a group holds, stopping at the vocabulary's group nesting bound.
 fn collect_group(
     node: &Node,
     groups: &mut Vec<Rc<Node>>,
     depth: usize,
-    plans: &mut Vec<Rc<ShapePlan>>,
+    plans: &mut Vec<ChildPlan>,
     issues: &mut Vec<UnshownKind>,
 ) {
     if depth >= vocabulary().render.shape_group_depth_max {
@@ -2693,7 +2749,10 @@ fn collect_group(
     }
     for child in &node.children {
         match child.name.as_str() {
-            "xdr:sp" | "xdr:cxnSp" => plans.push(Rc::new(shape_plan(child, groups))),
+            "xdr:sp" | "xdr:cxnSp" => {
+                plans.push(ChildPlan::Shape(Rc::new(shape_plan(child, groups))));
+            }
+            "xdr:pic" => plans.push(ChildPlan::Picture(Rc::new(picture_plan(child, groups)))),
             "xdr:grpSp" => collect_group(child, groups, depth + 1, plans, issues),
             _ => {}
         }
@@ -3195,6 +3254,18 @@ struct Band<'a> {
     map: &'a BTreeMap<String, String>,
 }
 
+/// One picture's markup, as the drawing part's tree states it or the streaming anchor falls back
+/// to it.
+#[derive(Clone, Copy)]
+struct PictureSource<'a> {
+    properties: Option<&'a Node>,
+    blip_fill: Option<&'a Node>,
+    alt: Option<&'a str>,
+    fallback: Option<&'a str>,
+    rotation_deg: Option<f64>,
+    rels: Option<&'a BTreeMap<String, String>>,
+}
+
 impl Band<'_> {
     /// The page's own x for a content x, the scale applied.
     fn x(&self, content: f64) -> f64 {
@@ -3422,22 +3493,76 @@ impl Band<'_> {
                 if !self.holds(anchor.first_column, anchor.first_row) {
                     return;
                 }
-                let Some(picture) = part.as_deref().and_then(|part| self.package.picture(part))
-                else {
-                    page.add_unshown(UnshownKind::Picture, 1);
-                    return;
-                };
                 let (left, top, width, height) = box_of(anchor, self.columns, self.rows);
-                page.push(Item::Image(Image {
-                    x_pt: self.x(left - self.origin_x),
-                    y_pt: self.y(top - self.origin_y),
-                    width_pt: width * scale,
-                    height_pt: height * scale,
-                    rotation_deg: anchor.rotation_deg,
-                    flip_h: false,
-                    flip_v: false,
-                    picture,
-                }));
+                let frame = page::Frame {
+                    x: super::shape::held(self.x(left - self.origin_x)),
+                    y: super::shape::held(self.y(top - self.origin_y)),
+                    width: super::shape::held(width * scale),
+                    height: super::shape::held(height * scale),
+                };
+                self.picture(
+                    page,
+                    frame,
+                    GroupPlacement::identity(),
+                    false,
+                    &PictureSource {
+                        properties: None,
+                        blip_fill: None,
+                        alt: None,
+                        fallback: part.as_deref(),
+                        rotation_deg: Some(anchor.rotation_deg),
+                        rels: None,
+                    },
+                );
+            }
+            Placement::PictureShape { anchor, plan, rels } => {
+                if !self.holds(anchor.first_column, anchor.first_row) {
+                    return;
+                }
+                let (left, top, width, height) = box_of(anchor, self.columns, self.rows);
+                let (boxed, placement, lost) = if plan.groups.is_empty() {
+                    (
+                        page::Frame {
+                            x: super::shape::held(left),
+                            y: super::shape::held(top),
+                            width: super::shape::held(width),
+                            height: super::shape::held(height),
+                        },
+                        GroupPlacement::identity(),
+                        false,
+                    )
+                } else {
+                    let ShapeBox {
+                        frame,
+                        placement,
+                        lost,
+                    } = shape_box(
+                        (left, top, width, height),
+                        &plan.groups,
+                        plan.properties.as_ref(),
+                    );
+                    (frame, placement, lost)
+                };
+                let frame = page::Frame {
+                    x: super::shape::held(self.x(boxed.x - self.origin_x)),
+                    y: super::shape::held(self.y(boxed.y - self.origin_y)),
+                    width: super::shape::held(boxed.width * scale),
+                    height: super::shape::held(boxed.height * scale),
+                };
+                self.picture(
+                    page,
+                    frame,
+                    placement,
+                    lost,
+                    &PictureSource {
+                        properties: plan.properties.as_ref(),
+                        blip_fill: plan.blip_fill.as_ref(),
+                        alt: plan.alt.as_deref(),
+                        fallback: None,
+                        rotation_deg: None,
+                        rels: Some(rels.as_ref()),
+                    },
+                );
             }
             Placement::Frame { column, row, kind } => {
                 if self.holds(*column, *row) {
@@ -3449,6 +3574,68 @@ impl Band<'_> {
                     self.shape(page, anchor, plan, rels);
                 }
             }
+        }
+    }
+
+    /// Draw one picture as a shape whose fill is the picture, from its own markup when the drawing
+    /// part's tree stated it and from the streaming anchor otherwise.
+    fn picture(
+        &self,
+        page: &mut Page,
+        frame: page::Frame,
+        placement: GroupPlacement,
+        lost: bool,
+        source: &PictureSource<'_>,
+    ) {
+        let PictureSource {
+            properties,
+            blip_fill,
+            alt,
+            fallback,
+            rotation_deg,
+            rels,
+        } = *source;
+        let context = paint::Context {
+            theme: self.theme,
+            map: self.map,
+            rels,
+            group_fill: None,
+            group_picture: None,
+        };
+        let mut issues = Vec::new();
+        let mut painted = paint::picture_shape(properties, frame, &context);
+        if let Some(rotation_deg) = rotation_deg {
+            painted.paint.transform.rotation_deg = rotation_deg;
+        }
+        let data = match blip_fill {
+            Some(node) => Some(paint::picture_fill_data(node, &context, &mut issues)),
+            None => fallback.map(|part| paint::PictureFill {
+                part: Some(part.to_string()),
+                ..paint::PictureFill::default()
+            }),
+        };
+        let Some(data) = data else {
+            page.add_unshown(UnshownKind::Picture, 1);
+            return;
+        };
+        painted.issues.extend(issues);
+        if lost && !painted.issues.contains(&super::shape::Issue::Property) {
+            painted.issues.push(super::shape::Issue::Property);
+        }
+        let (item, ..) = super::picture::place(
+            page,
+            self.package,
+            &data,
+            alt,
+            painted.paint,
+            painted.issues,
+            |mut paint| {
+                apply_placement(&mut paint, placement);
+                paint::to_item(&paint, frame)
+            },
+        );
+        if let Some(item) = item {
+            page.push(item);
         }
     }
 
@@ -3477,21 +3664,25 @@ impl Band<'_> {
             width: super::shape::held(boxed.width * scale),
             height: super::shape::held(boxed.height * scale),
         };
-        let fetch = |part: &str| self.package.picture(part);
         let mut group_fill: Option<Fill> = None;
+        let mut group_picture: Option<paint::PictureFill> = None;
         let mut group_issues = Vec::new();
         for group in &plan.groups {
+            let mut own_picture = None;
             let fill = super::shape::fill_child(group).map(|element| {
                 let context = paint::Context {
                     theme: self.theme,
                     map: self.map,
                     rels: Some(rels),
-                    pictures: Some(&fetch),
                     group_fill: group_fill.as_ref(),
+                    group_picture: group_picture.as_ref(),
                 };
-                paint::fill_element(element, &context, &mut group_issues)
+                let read = paint::fill_element(element, &context, &mut group_issues);
+                own_picture = read.picture;
+                read.fill
             });
             if let Some(fill) = fill {
+                group_picture = own_picture;
                 group_fill = Some(fill);
             }
         }
@@ -3500,8 +3691,8 @@ impl Band<'_> {
             theme: self.theme,
             map: self.map,
             rels: Some(rels),
-            pictures: Some(&fetch),
             group_fill: group_fill.as_ref(),
+            group_picture: group_picture.as_ref(),
         };
         let mut painted = paint::read(
             plan.properties.as_ref(),
@@ -3512,16 +3703,28 @@ impl Band<'_> {
         if lost && !painted.issues.contains(&super::shape::Issue::Property) {
             painted.issues.push(super::shape::Issue::Property);
         }
-        let named = !painted.issues.is_empty();
+        let mut named = !painted.issues.is_empty();
         let paints = painted.paint.paints();
-        super::shape::note_issues(page, painted.issues);
         apply_placement(&mut painted.paint, placement);
-        let (item, _text_rect, _transform) = paint::to_item(&painted.paint, frame);
+        let (item, ..) = if let Some(fill) = painted.picture.take() {
+            named = true;
+            super::picture::place(
+                page,
+                self.package,
+                &fill,
+                plan.alt.as_deref(),
+                painted.paint,
+                painted.issues,
+                |paint| paint::to_item(&paint, frame),
+            )
+        } else {
+            super::shape::note_issues(page, painted.issues);
+            let (item, text_rect, transform) = paint::to_item(&painted.paint, frame);
+            (super::shape::non_empty(item), text_rect, transform)
+        };
         let mut handled = false;
-        if let Item::Shape(shape) = item
-            && !shape.paths.is_empty()
-        {
-            page.push(Item::Shape(shape));
+        if let Some(item) = item {
+            page.push(item);
             handled = true;
         }
         if plan.text {
@@ -4731,6 +4934,80 @@ mod tests {
     }
 
     #[test]
+    fn an_xlsx_picture_with_crop_and_alpha_draws_as_a_shape() {
+        let anchor = format!(
+            "{ANCHOR_BOX}<pic><nvPicPr><cNvPr id=\"2\" name=\"Picture\" descr=\"Cropped picture\"/>\
+             </nvPicPr><blipFill><a:blip r:embed=\"rId1\"><a:alphaModFix amt=\"50000\"/></a:blip>\
+             <a:srcRect l=\"10000\"/></blipFill></pic>"
+        );
+        let mut parts = drawing_book("", &[anchor], &[("rId1", "image1.png")], &[]);
+        parts.push((
+            "xl/media/image1.png".to_string(),
+            crate::test_support::build::png(),
+        ));
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let shape = shape_of(&laid.pages[0]);
+        let Fill::Picture {
+            picture,
+            crop,
+            alpha,
+            ..
+        } = &shape.paths[0].fill
+        else {
+            panic!("the picture is drawn as a shape");
+        };
+        assert_eq!(*crop, Some([0.1, 0.0, 0.0, 0.0]));
+        assert!((*alpha - 0.5).abs() < 1e-9, "{alpha}");
+        assert_eq!(picture.format(), crate::picture::Format::Png);
+        assert_eq!(pictures_of(&laid.pages[0].items).len(), 1);
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Picture), 0);
+        assert!(
+            laid.pages[0]
+                .report
+                .notes
+                .iter()
+                .any(|note| note.contains("Cropped picture")),
+            "{:?}",
+            laid.pages[0].report.notes
+        );
+    }
+
+    #[test]
+    fn a_picture_in_a_group_draws_under_the_group_transform() {
+        let group = |rot: &str| {
+            format!(
+                "<grpSp><grpSpPr><a:xfrm{rot}><a:off x=\"0\" y=\"0\"/>\
+                 <a:ext cx=\"1270000\" cy=\"635000\"/><a:chOff x=\"0\" y=\"0\"/>\
+                 <a:chExt cx=\"1270000\" cy=\"635000\"/></a:xfrm></grpSpPr>\
+                 <pic><nvPicPr><cNvPr id=\"2\" name=\"Picture\"/></nvPicPr>\
+                 <blipFill><a:blip r:embed=\"rId1\"/></blipFill>\
+                 <spPr><a:xfrm><a:off x=\"127000\" y=\"127000\"/>\
+                 <a:ext cx=\"254000\" cy=\"127000\"/></a:xfrm></spPr></pic></grpSp>"
+            )
+        };
+        let bounds = |rot: &str| {
+            let mut parts = drawing_book(
+                "",
+                &[format!("{ANCHOR_BOX}{}", group(rot))],
+                &[("rId1", "image1.png")],
+                &[],
+            );
+            parts.push((
+                "xl/media/image1.png".to_string(),
+                crate::test_support::build::png(),
+            ));
+            let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+            assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Picture), 0);
+            let (left, top, right, bottom) = bounds_of(&laid.pages[0]);
+            (right - left, bottom - top)
+        };
+        let (plain_width, plain_height) = bounds("");
+        let (turned_width, turned_height) = bounds(" rot=\"5400000\"");
+        assert!((turned_width - plain_height).abs() < 0.01);
+        assert!((turned_height - plain_width).abs() < 0.01);
+    }
+
+    #[test]
     fn a_rotated_group_turns_its_child() {
         let shape = |rot: &str| {
             format!(
@@ -5121,9 +5398,9 @@ mod tests {
     }
 
     #[test]
-    fn a_vector_drawing_part_named_by_an_anchor_is_one_drawing_loss_and_no_page_loss() {
-        // The package holds the EMF the anchor names, so the census counts the part once at document
-        // level and the frame that places it is not a second loss.
+    fn a_vector_drawing_part_named_by_an_anchor_is_a_page_picture_loss() {
+        // The package holds the EMF the anchor names, so the page places it; with no embedded bitmap
+        // preview it cannot be drawn, and the page names it as the picture it is.
         let parts = drawing_book(
             "",
             &[format!(
@@ -5133,14 +5410,9 @@ mod tests {
             &["image1.emf"],
         );
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
-        assert!(
-            laid.unshown
-                .iter()
-                .any(|line| line.contains("1 embedded drawing not drawn")),
-            "{:?}",
-            laid.unshown
-        );
+        assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
         assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Drawing), 0);
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Picture), 1);
     }
 
     #[test]
@@ -5265,23 +5537,19 @@ mod tests {
 
     #[test]
     fn a_picture_no_page_draws_cannot_cost_a_drawn_page_its_picture() {
-        // A sheet's pages stop at the bound, so the anchors past the last band are never laid out and
-        // their parts are never read: a page that is drawn cannot lose its picture to work done for a
-        // page that is not. Each of those anchors names the same part, which — charged once per
-        // reference — would take the whole picture-part budget before the drawn page asked for its
-        // own.
+        // A sheet's pages stop at the bound, so the anchor past the last band is never laid out and
+        // its part is never decoded: a page that is drawn cannot lose its picture to a picture the
+        // sheet carries past the page bound, even one that would fill the whole decoded-sample
+        // budget by itself.
         let bound = vocabulary().render.pages_max;
-        let part = 1_usize << 20;
-        let reads = usize::try_from(vocabulary().render.picture_part_bytes_max).unwrap() / part + 1;
         let far = "<twoCellAnchor>\
                    <from><col>0</col><colOff>0</colOff><row>90000</row><rowOff>0</rowOff></from>\
                    <to><col>2</col><colOff>0</colOff><row>90001</row><rowOff>0</rowOff></to>\
                    <pic><blipFill><a:blip r:embed=\"rId1\"/></blipFill></pic></twoCellAnchor>";
-        let mut anchors: Vec<String> = std::iter::repeat_n(far.to_string(), reads).collect();
-        anchors.push(format!(
-            "<twoCellAnchor>{ANCHOR_BOX}\
+        let anchors = format!(
+            "{far}<twoCellAnchor>{ANCHOR_BOX}\
              <pic><blipFill><a:blip r:embed=\"rId2\"/></blipFill></pic></twoCellAnchor>"
-        ));
+        );
         let data = sheet(&format!("<row r=\"1\">{}</row>", cell("A1", "Hello")));
         let mut parts = book(&[("Data", &data, None)]);
         drawing(
@@ -5294,9 +5562,12 @@ mod tests {
         );
         parts.push((
             "xl/drawings/drawing1.xml".to_string(),
-            drawing_part(&anchors.join("")).into_bytes(),
+            drawing_part(&anchors).into_bytes(),
         ));
-        parts.push(("xl/media/big.png".to_string(), vec![b'x'; part]));
+        parts.push((
+            "xl/media/big.png".to_string(),
+            crate::test_support::build::budget_png(),
+        ));
         parts.push((
             "xl/media/image1.png".to_string(),
             crate::test_support::build::png(),
@@ -5312,10 +5583,9 @@ mod tests {
     }
 
     #[test]
-    fn a_pict_part_the_package_holds_is_one_document_drawing() {
+    fn a_pict_part_the_package_holds_is_a_page_picture_loss() {
         // PICT is one of the reading's own vector formats, so a frame naming a PICT the package holds
-        // is the document's drawing: the census counts the part once and the page, which has nothing
-        // to draw, names no loss of its own.
+        // places it; with no embedded bitmap preview the page names it as the picture it is.
         let parts = drawing_book(
             "",
             &[format!(
@@ -5325,13 +5595,8 @@ mod tests {
             &["image1.pict"],
         );
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
-        assert_eq!(
-            laid.unshown,
-            [vocabulary()
-                .marks
-                .format("render_unshown_drawing", &[("count", "1"), ("s", "")])]
-        );
-        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Picture), 0);
+        assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Picture), 1);
     }
 
     #[test]
@@ -5363,9 +5628,9 @@ mod tests {
     }
 
     #[test]
-    fn media_the_census_counts_is_not_named_again_by_its_page() {
-        // A media part of no known kind is one document-level loss, counted from the part itself; a
-        // frame naming it names no second loss of its own.
+    fn media_the_census_counts_is_a_page_picture_loss_when_its_page_places_it() {
+        // A media part of no known kind is the document's loss when no page places it; a frame the
+        // page draws places it, so the page names the picture it could not embed.
         let parts = drawing_book(
             "",
             &[format!(
@@ -5375,13 +5640,8 @@ mod tests {
             &["blob.dat"],
         );
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
-        assert_eq!(
-            laid.unshown,
-            [vocabulary()
-                .marks
-                .format("render_unshown_media", &[("count", "1"), ("s", "")])]
-        );
-        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Picture), 0);
+        assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Picture), 1);
     }
 
     #[test]

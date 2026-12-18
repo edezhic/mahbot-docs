@@ -113,7 +113,15 @@ fn the_committed_records_are_consistent() {
         let mut tail = parts.next_back().unwrap_or_default();
         let sub = if matches!(
             tail,
-            "missing" | "moved" | "extra" | "resized" | "colour" | "alpha" | "geometry" | "width"
+            "missing"
+                | "moved"
+                | "extra"
+                | "resized"
+                | "colour"
+                | "alpha"
+                | "geometry"
+                | "width"
+                | "orientation"
         ) {
             let sub = tail;
             tail = parts.next_back().unwrap_or_default();
@@ -899,6 +907,9 @@ fn own_entry(id: &str) -> crate::oracle::record::DocumentRecord {
                         y_pt: picture.y_pt,
                         width_pt: picture.width_pt,
                         height_pt: picture.height_pt,
+                        rotation_deg: picture.rotation_deg,
+                        flip_h: picture.flip_h,
+                        flip_v: picture.flip_v,
                         order: picture.order,
                     })
                     .collect(),

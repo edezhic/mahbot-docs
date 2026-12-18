@@ -142,9 +142,6 @@ pub(crate) fn element_pattern(name: &str) -> Arc<Regex> {
     ))
 }
 
-/// Recognised image extensions: what the engine treats as a picture wherever it sees a name.
-pub(crate) const IMAGE_EXTENSIONS: &[&str] = &["jpg", "jpeg", "png", "webp", "heic", "heif"];
-
 /// The containers a video rides in, in the engine's own order.
 pub(crate) const VIDEO_EXTENSIONS: &[&str] = &[
     "mp4", "m4v", "mov", "mkv", "avi", "webm", "flv", "wmv", "mpg", "mpeg", "ogv", "3gp", "3g2",
@@ -199,11 +196,6 @@ pub(crate) fn is_video_extension(path: &std::path::Path) -> bool {
 /// read or written, spells its column through this.
 pub(crate) fn column_letters(index: usize) -> String {
     crate::package::address::column_letters(index)
-}
-
-/// Whether a media part's name is a picture's.
-pub(crate) fn is_image_extension(path: &std::path::Path) -> bool {
-    has_extension(path, IMAGE_EXTENSIONS)
 }
 
 /// The file name of a package entry, which names a part by a path.

@@ -391,6 +391,16 @@ pub struct PictureRecord {
     pub width_pt: f64,
     /// Its height, in points.
     pub height_pt: f64,
+    /// Its turn about its own centre, in degrees, in the canonical placement the comparison uses:
+    /// a horizontal mirror is folded into a turn of 180 and a vertical mirror.
+    #[serde(default)]
+    pub rotation_deg: f64,
+    /// Whether the picture is mirrored horizontally after its turn.
+    #[serde(default)]
+    pub flip_h: bool,
+    /// Whether the picture is mirrored vertically after its turn.
+    #[serde(default)]
+    pub flip_v: bool,
     /// Its paint order among the page's painted operations.
     pub order: u32,
 }

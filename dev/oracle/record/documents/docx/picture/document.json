@@ -1,5 +1,5 @@
 {
-  "shape": "sha256-57bee08123a4202807b8de35ece27fcec4d9957346a776e95b1312328af1792c",
+  "shape": "sha256-1dbbecc9aa880e92abe3747788d93ac9daf90ecdfdaf9824bc73bcc9a82658f8",
   "id": "docx/picture",
   "format": "docx",
   "direct": false,
@@ -86,6 +86,9 @@
             "y_pt": 83.6,
             "width_pt": 72.0,
             "height_pt": 47.9,
+            "rotation_deg": -0.0,
+            "flip_h": false,
+            "flip_v": false,
             "order": 1
           }
         ],

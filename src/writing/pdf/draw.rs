@@ -507,15 +507,57 @@ fn deflate(data: &[u8]) -> Vec<u8> {
 
 /// A stream object carrying `data`, compressed. The model decodes it before anything reads it, so
 /// compression is spelling rather than meaning.
-pub(super) fn stream(document: &mut Document, mut dict: Dictionary, data: &[u8]) -> ObjectId {
+pub(crate) fn stream(document: &mut Document, mut dict: Dictionary, data: &[u8]) -> ObjectId {
     let compressed = deflate(data);
     graph::set(&mut dict, "Filter", Object::Name(b"FlateDecode".to_vec()));
     document.add_object(Stream::new(dict, compressed))
 }
 
 /// A name object.
-pub(super) fn name(value: &str) -> Object {
+pub(crate) fn name(value: &str) -> Object {
     Object::Name(value.as_bytes().to_vec())
+}
+
+/// The entries every image XObject states: what it is, how large it is and how deep its samples are.
+pub(crate) fn image_base(width: u32, height: u32) -> Vec<(&'static str, Object)> {
+    vec![
+        ("Type", name("XObject")),
+        ("Subtype", name("Image")),
+        ("Width", Object::Integer(i64::from(width))),
+        ("Height", Object::Integer(i64::from(height))),
+        ("BitsPerComponent", Object::Integer(8)),
+    ]
+}
+
+/// A JPEG carried through as a DCTDecode image XObject, its colour space read from its frame
+/// header.
+pub(crate) fn jpeg_stream(
+    document: &mut Document,
+    width: u32,
+    height: u32,
+    bytes: &[u8],
+) -> ObjectId {
+    let components = crate::writing::image::jpeg_components(bytes);
+    let (color_space, decode) = match components {
+        1 => ("DeviceGray", false),
+        4 => ("DeviceCMYK", true),
+        _ => ("DeviceRGB", false),
+    };
+    let mut entries = image_base(width, height);
+    entries.push(("ColorSpace", name(color_space)));
+    if decode {
+        entries.push((
+            "Decode",
+            Object::Array(
+                [1, 0, 1, 0, 1, 0, 1, 0]
+                    .into_iter()
+                    .map(Object::Integer)
+                    .collect(),
+            ),
+        ));
+    }
+    entries.push(("Filter", name("DCTDecode")));
+    document.add_object(Stream::new(Dictionary::from_iter(entries), bytes.to_vec()))
 }
 
 /// The subset font embedded as a Type0 CID font, as the object a page's `/Font` entry names.

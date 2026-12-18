@@ -80,6 +80,18 @@ pub(crate) enum Entry {
     Bytes(Vec<u8>),
 }
 
+/// One named entry's first bytes, and the rest only when they were wanted.
+pub(crate) enum Head {
+    /// The archive has no entry under the name.
+    Missing,
+    /// The entry is present but cannot be read.
+    Unreadable,
+    /// The head was read and the caller declined the rest; the bytes are the head.
+    Declined(Vec<u8>),
+    /// The head was accepted and the entry's full bytes are these.
+    Bytes(Vec<u8>),
+}
+
 /// The two archive bounds the vocabulary states: one entry and the whole package.
 #[derive(Clone, Copy)]
 pub(crate) struct Bounds {
@@ -277,6 +289,37 @@ impl<R: Read + Seek> Package<R> {
         result
     }
 
+    /// Read `name`'s first `head` bytes and let `accept` decide whether the rest is wanted. An
+    /// entry `accept` declines is charged the bytes read and never inflated past the head.
+    ///
+    /// # Errors
+    ///
+    /// The entry or the package together reaches its bound. The bound fault is also recorded for
+    /// [`Package::fault`].
+    pub(crate) fn read_head(
+        &mut self,
+        name: &str,
+        head: usize,
+        accept: impl FnOnce(&[u8]) -> bool,
+    ) -> Result<Head, PackageError> {
+        if let Some(error) = self.totals.over(self.bounds) {
+            self.fault = Some(error.clone());
+            return Err(error);
+        }
+        let result = read_head_named(
+            &mut self.archive,
+            name,
+            head,
+            self.bounds,
+            &mut self.totals,
+            accept,
+        );
+        if let Err(error) = &result {
+            self.fault = Some(error.clone());
+        }
+        result
+    }
+
     /// Read every part in archive order, bounded by both bounds.
     ///
     /// # Errors
@@ -326,6 +369,21 @@ impl<R: Read + Seek> Package<R> {
     }
 }
 
+/// One archive entry opened by name.
+enum Opened<'a, R: Read + ?Sized> {
+    Missing,
+    Unreadable,
+    Entry(zip::read::ZipFile<'a, R>),
+}
+
+fn open_entry<'a, R: Read + Seek>(archive: &'a mut ZipArchive<R>, name: &str) -> Opened<'a, R> {
+    match archive.by_name(name) {
+        Ok(entry) => Opened::Entry(entry),
+        Err(zip::result::ZipError::FileNotFound) => Opened::Missing,
+        Err(_) => Opened::Unreadable,
+    }
+}
+
 /// Read the named entry from `archive`, charging it toward `totals`.
 fn read_named<R: Read + Seek>(
     archive: &mut ZipArchive<R>,
@@ -333,10 +391,10 @@ fn read_named<R: Read + Seek>(
     bounds: Bounds,
     totals: &mut Totals,
 ) -> Result<Entry, PackageError> {
-    let mut entry = match archive.by_name(name) {
-        Ok(entry) => entry,
-        Err(zip::result::ZipError::FileNotFound) => return Ok(Entry::Missing),
-        Err(_) => return Ok(Entry::Unreadable),
+    let mut entry = match open_entry(archive, name) {
+        Opened::Missing => return Ok(Entry::Missing),
+        Opened::Unreadable => return Ok(Entry::Unreadable),
+        Opened::Entry(entry) => entry,
     };
     let declared = entry.size();
     check_entry_bound(name, declared, bounds)?;
@@ -348,6 +406,59 @@ fn read_named<R: Read + Seek>(
     };
     totals.charge(bounds, name, bytes.len())?;
     Ok(Entry::Bytes(bytes))
+}
+
+/// Read the first `head` bytes of `name` and the rest only when `accept` takes the head.
+fn read_head_named<R: Read + Seek>(
+    archive: &mut ZipArchive<R>,
+    name: &str,
+    head: usize,
+    bounds: Bounds,
+    totals: &mut Totals,
+    accept: impl FnOnce(&[u8]) -> bool,
+) -> Result<Head, PackageError> {
+    let mut entry = match open_entry(archive, name) {
+        Opened::Missing => return Ok(Head::Missing),
+        Opened::Unreadable => return Ok(Head::Unreadable),
+        Opened::Entry(entry) => entry,
+    };
+    let mut content = Vec::new();
+    let want = u64::try_from(head)
+        .unwrap_or(u64::MAX)
+        .min(bounds.entry.saturating_add(1));
+    if entry.by_ref().take(want).read_to_end(&mut content).is_err() {
+        return Ok(Head::Unreadable);
+    }
+    if let Some(error) = bounds.entry_error(name, u64::try_from(content.len()).unwrap_or(u64::MAX))
+    {
+        return Err(error);
+    }
+    if !accept(&content) {
+        totals.charge(bounds, name, content.len())?;
+        return Ok(Head::Declined(content));
+    }
+    let declared = entry.size();
+    check_entry_bound(name, declared, bounds)?;
+    totals.check_declared(bounds, name, declared)?;
+    let remaining = bounds
+        .entry
+        .saturating_add(1)
+        .saturating_sub(u64::try_from(content.len()).unwrap_or(u64::MAX));
+    if entry
+        .by_ref()
+        .take(remaining)
+        .read_to_end(&mut content)
+        .is_err()
+    {
+        return Ok(Head::Unreadable);
+    }
+    let read = u64::try_from(content.len()).unwrap_or(u64::MAX);
+    if let Some(error) = bounds.entry_error(name, read) {
+        tracing::warn!(%name, "document: ZIP entry exceeds the decompression bound");
+        return Err(error);
+    }
+    totals.charge(bounds, name, content.len())?;
+    Ok(Head::Bytes(content))
 }
 
 /// Refuse an entry whose declared size passes `bounds.entry`.

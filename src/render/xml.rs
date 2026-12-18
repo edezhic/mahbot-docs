@@ -76,11 +76,24 @@ impl Node {
 
     /// The first element of this name anywhere below this one.
     pub(crate) fn find(&self, name: &str) -> Option<&Node> {
+        self.find_with_skip(None, name)
+    }
+
+    /// The first element of this name anywhere below this one, skipping an element named `skip`
+    /// and its content: what a shape holds is its own, never its text box's content.
+    pub(crate) fn find_skipping(&self, skip: &str, name: &str) -> Option<&Node> {
+        self.find_with_skip(Some(skip), name)
+    }
+
+    fn find_with_skip(&self, skip: Option<&str>, name: &str) -> Option<&Node> {
         for child in &self.children {
+            if skip == Some(child.name.as_str()) {
+                continue;
+            }
             if child.name == name {
                 return Some(child);
             }
-            if let Some(found) = child.find(name) {
+            if let Some(found) = child.find_with_skip(skip, name) {
                 return Some(found);
             }
         }

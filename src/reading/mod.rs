@@ -1340,18 +1340,6 @@ pub(crate) enum SkipReason {
     Oversized,
 }
 
-/// Extensions of the pictures this pipeline delivers: an embedded picture of one of these
-/// formats is written through to `out_dir` verbatim. Every other format would need a
-/// transcoding the readings avoid, and a reading names it instead. Shared by the OOXML arms'
-/// media walk and the legacy arms' picture list, so the two cannot drift.
-pub(crate) const DELIVERABLE_IMAGE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "webp"];
-
-/// Extensions of the embedded media that are vector drawings rather than pixels: a reading
-/// names them as the drawings they are. Like [`DELIVERABLE_IMAGE_EXTENSIONS`] it is asked of a
-/// file name and shared by both readers, because both meet it — a package as a media part's
-/// name, a legacy file as a BLIP record type's.
-pub(crate) const DRAWING_EXTENSIONS: &[&str] = &["emf", "wmf", "svg", "pict"];
-
 /// The images already written for the document: image XObject identities plus the form
 /// XObjects whose inline images have been collected. A producer shows one image on many pages.
 #[derive(Default)]
@@ -2117,7 +2105,7 @@ pub(crate) fn ensure_out_dir(out_dir: &Path) {
 /// worth trying per name.
 ///
 /// A write failure is counted into `skipped`, never raised: the document itself was read.
-pub(crate) fn write_picture(
+fn write_picture(
     out_dir: &Path,
     file_name: &str,
     data: &[u8],
@@ -2139,6 +2127,96 @@ pub(crate) fn write_picture(
             skipped.add(SkipReason::Failed);
             None
         }
+    }
+}
+
+/// The name a delivered picture takes: `file_name` unchanged when its extension already names
+/// `format`, otherwise the same stem with `format`'s extension. A decoded picture is delivered as
+/// PNG, so its name ends `.png`.
+fn delivered_picture_name(file_name: &str, format: crate::picture::Format) -> String {
+    if crate::picture::Format::of_name(file_name) == Some(format) {
+        file_name.to_owned()
+    } else {
+        Path::new(file_name)
+            .with_extension(format.extension())
+            .to_string_lossy()
+            .into_owned()
+    }
+}
+
+/// Deliver one embedded picture by its bytes: a verbatim raster under its own name, a decodable
+/// one decoded and written as PNG, and every other kind counted by [`ooxml::count_media`].
+pub(crate) fn deliver_picture(
+    out_dir: &Path,
+    file_name: &str,
+    data: &[u8],
+    next_suffix: &mut HashMap<String, u32>,
+    skipped: &mut SkippedImages,
+    unshown: &mut Unshown,
+    notes: &mut Vec<String>,
+) -> Option<PathBuf> {
+    match crate::picture::sniff(data).kind() {
+        crate::picture::Kind::Raster(format) if format.verbatim() => {
+            ensure_out_dir(out_dir);
+            let name = delivered_picture_name(file_name, format);
+            let path = write_picture(out_dir, &name, data, next_suffix, skipped)?;
+            note_picture_frames(notes, &name, crate::picture::image_count(data));
+            Some(path)
+        }
+        crate::picture::Kind::Raster(_) => {
+            ensure_out_dir(out_dir);
+            write_decoded_picture(out_dir, file_name, data, next_suffix, skipped, notes)
+        }
+        kind => {
+            ooxml::count_media(file_name, kind, skipped, unshown);
+            None
+        }
+    }
+}
+
+/// Decode a picture this crate reads but does not deliver verbatim and write it as PNG under the
+/// same stem. A picture holding more than one image names the frame count; a refusal is counted
+/// in `skipped` with its reason.
+fn write_decoded_picture(
+    out_dir: &Path,
+    file_name: &str,
+    data: &[u8],
+    next_suffix: &mut HashMap<String, u32>,
+    skipped: &mut SkippedImages,
+    notes: &mut Vec<String>,
+) -> Option<PathBuf> {
+    let decoded = match crate::picture::decode(data) {
+        Ok(decoded) => decoded,
+        Err(crate::picture::DecodeError::Oversized) => {
+            skipped.add(SkipReason::Oversized);
+            return None;
+        }
+        Err(crate::picture::DecodeError::Unsupported) => {
+            skipped.add(SkipReason::Unsupported);
+            return None;
+        }
+        Err(crate::picture::DecodeError::Failed) => {
+            skipped.add(SkipReason::Failed);
+            return None;
+        }
+    };
+    let Some(png) = crate::picture::encode_png(&decoded.image) else {
+        skipped.add(SkipReason::Failed);
+        return None;
+    };
+    let name = delivered_picture_name(file_name, crate::picture::Format::Png);
+    let path = write_picture(out_dir, &name, &png, next_suffix, skipped)?;
+    note_picture_frames(notes, &name, decoded.images);
+    Some(path)
+}
+
+/// Name the frame count a multi-image picture carries, once its file is written.
+fn note_picture_frames(notes: &mut Vec<String>, name: &str, images: usize) {
+    if images > 1 {
+        notes.push(crate::vocabulary::vocabulary().marks.format(
+            "note_picture_frames",
+            &[("name", name), ("count", &images.to_string())],
+        ));
     }
 }
 

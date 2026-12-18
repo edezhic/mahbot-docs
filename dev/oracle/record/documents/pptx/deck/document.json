@@ -1,5 +1,5 @@
 {
-  "shape": "sha256-fbde6679db2bd1e350dacd5b7ee03b9817479d912f2c53399bcce8e2377d461a",
+  "shape": "sha256-6cebddbd30e014ac96d873b2f8859ecb7b249785533f02b493241f6cede892ff",
   "id": "pptx/deck",
   "format": "pptx",
   "direct": false,
@@ -331,6 +331,9 @@
             "y_pt": 283.181,
             "width_pt": 319.975,
             "height_pt": 159.959,
+            "rotation_deg": -0.0,
+            "flip_h": false,
+            "flip_v": false,
             "order": 9
           }
         ],

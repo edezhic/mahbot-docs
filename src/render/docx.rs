@@ -103,7 +103,7 @@ use crate::writing::docx::layout::text::{Font, tab_stop};
 
 use super::frame::{Holds, Media, Stated};
 use super::package::Package;
-use super::page::{self, Count, ROTATION_UNITS};
+use super::page::{self, Count};
 use super::shape::{
     Arrow, ArrowSize, ArrowType, Effect, Fill, Gradient, GradientKind, Ink, Issue, LineCap,
     LineJoin, Orientation, Placement as GroupPlacement, ShapePaint, Stroke, Transform,
@@ -573,6 +573,8 @@ fn placement(
 /// The share of the column one unit of a table's stated percentage is: `w:w` counts fiftieths of a
 /// percent, so the whole column is `5000` of them.
 const SHARE_OF_COLUMN: f64 = 0.0002;
+/// A line's height when a floating picture wraps around it, as a multiple of its font size.
+const WRAP_LINE_HEIGHT: f64 = 1.2;
 
 /// The namespace URI Word binds `wps` to.
 const WPS_URI: &str = "http://schemas.microsoft.com/office/word/2010/wordprocessingShape";
@@ -1861,7 +1863,7 @@ enum Piece {
     /// A column break: the rest of the paragraph is laid out in the next column.
     ColumnBreak,
     /// An inline picture at its own size, or the size of a picture whose part could not be embedded.
-    Picture(Drawing),
+    Picture(Box<Drawing>),
     /// A text box: its blocks, laid out in a box of its own on the page it stands on.
     Box(TextBox),
     /// A shape: its geometry and paint, its text and where it stands.
@@ -1896,16 +1898,51 @@ enum Field {
     SectionPageCount,
 }
 
-/// An inline picture: its own size in points, and the part it was embedded from.
+/// An inline picture: its own size in points, its paint in its local frame, and the fill that places
+/// its picture.
 struct Drawing {
     width: f64,
     height: f64,
-    /// Its turn about its own centre, in degrees clockwise.
-    rotation_deg: f64,
-    /// The part the drawing embeds, or `None` when the drawing names no picture this arm can embed.
-    part: Option<String>,
+    /// The shape paint built in the frame `(0, 0, width, height)`, with its fill left empty.
+    paint: ShapePaint,
+    /// The picture fill, resolved when the picture is placed.
+    fill: paint::PictureFill,
+    issues: Vec<Issue>,
+    alt: Option<String>,
     /// Where the drawing states it stands, when it is anchored rather than inline.
     anchor: Option<Anchor>,
+}
+
+/// Which side of a square wrap text may stand on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WrapSide {
+    BothSides,
+    Left,
+    Right,
+    Largest,
+}
+
+/// How text flows around a floating picture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Wrap {
+    /// No wrapping: the picture floats over or under the text.
+    None,
+    /// A rectangular wrap on the stated side; `outline` marks a tight or through wrap, which is
+    /// drawn as the rectangular kind and named.
+    Square { side: WrapSide, outline: bool },
+    /// Text stops above the picture and resumes below it.
+    TopAndBottom,
+}
+
+/// One floating picture's wrap area on the current column, with its wrap distances applied.
+#[derive(Clone, Copy)]
+struct WrapRect {
+    left: f64,
+    top: f64,
+    right: f64,
+    bottom: f64,
+    side: WrapSide,
+    top_and_bottom: bool,
 }
 
 /// Where an anchored picture states it stands, before the flow resolves it against the page.
@@ -1913,6 +1950,15 @@ struct Drawing {
 struct Anchor {
     horizontal: Option<Placement>,
     vertical: Option<Placement>,
+    /// Whether the picture is drawn behind the page's text.
+    behind: bool,
+    /// Its order among anchored pictures.
+    order: i64,
+    wrap: Wrap,
+    dist_left: f64,
+    dist_right: f64,
+    dist_top: f64,
+    dist_bottom: f64,
 }
 
 /// One axis of an anchor: what it is measured from, and the offset or the alignment it states.
@@ -2514,11 +2560,14 @@ struct ShapePiece {
     parts: Vec<ShapePart>,
     /// Where it floats, when it is anchored; `None` when it stands inline.
     anchor: Option<Anchor>,
-    /// Whether an anchored shape is drawn behind the page's text.
-    behind: bool,
-    /// Its order among anchored shapes on its side: `relativeHeight` or `z-index`.
-    order: i64,
     /// The property kinds the shape could not draw, counted when it is placed.
+    issues: Vec<Issue>,
+}
+
+/// What a picture part in a group says about itself, for the page's notes.
+struct PictureNote {
+    fill: paint::PictureFill,
+    alt: Option<String>,
     issues: Vec<Issue>,
 }
 
@@ -2530,6 +2579,8 @@ struct ShapePart {
     paint: ShapePaint,
     /// The blocks its `w:txbxContent` holds.
     text: Option<Vec<Block>>,
+    /// The picture this part draws, when the part is a picture.
+    picture: Option<PictureNote>,
 }
 
 /// One equation as the paragraph draws it: laid out against the faces the set holds, inline or as a
@@ -2566,6 +2617,16 @@ fn math_piece(
     }
 }
 
+/// The first element named `name` in a drawing frame, skipping a text box's own content.
+fn frame_find<'a>(node: &'a Node, name: &str) -> Option<&'a Node> {
+    node.find_skipping(super::frame::TEXT_BOX_CONTENT, name)
+}
+
+/// The VML shape a drawing frame holds, preferring the picture shape over a text box's own shape.
+fn vml_frame_shape(node: &Node) -> Option<&Node> {
+    vml_picture_shape(node).or_else(|| frame_find(node, "v:shape"))
+}
+
 /// What a drawing draws: the text box it holds, the picture it embeds at its own size, or the kind of
 /// thing it is that this arm does not draw — and nothing at all for what the document's report counts
 /// from the package. Two pieces for the one frame that holds two things: a video or an audio link,
@@ -2584,24 +2645,29 @@ fn drawing_of(node: &Node, styles: &Styles, look: &Look, context: &Context<'_>) 
     // the older markup a `w:pict` carries places its shape this way rather than through `wp:extent`
     // and `wp:anchor`.
     let mut style_issues = Vec::new();
-    let vml = node
-        .find("v:shape")
+    let vml_element = vml_frame_shape(node);
+    let vml = vml_element
         .and_then(|shape| shape.attribute("style"))
         .map(|style| vml_style(style, &mut style_issues));
+    let vml_size = vml.as_ref().and_then(|style| style.size);
+    let vml_anchor = vml_anchor_of(node, vml.as_ref(), &mut style_issues);
     let with_style = |mut pieces: Vec<Piece>| {
         if !style_issues.is_empty() {
             pieces.push(Piece::Unshown(UnshownKind::ShapeProperty));
         }
         pieces
     };
-    let vml_size = vml.as_ref().and_then(|style| style.size);
-    let vml_anchor = vml.and_then(|style| style.anchor);
+    // An equation a drawing holds is the content the drawing draws: its markup states the construct,
+    // so it is laid out rather than counted as a drawing this arm does not draw. A frame that states
+    // where it stands places the equation there, as it places a picture.
+    let anchor = frame_find(node, "wp:anchor")
+        .and_then(anchor_of)
+        .or(vml_anchor);
     // A text box is drawn as the box it is: its own paragraphs, laid out where the shape stands. A
     // shape with text is the same shape, so a `wps:txbx` and a `v:textbox` read alike.
-    if let Some(content) = node.find("w:txbxContent") {
-        return with_style(vec![Piece::Box(TextBox {
-            width: node
-                .find("wp:extent")
+    let text_box = node.find(super::frame::TEXT_BOX_CONTENT).map(|content| {
+        Piece::Box(TextBox {
+            width: frame_find(node, "wp:extent")
                 .and_then(|extent| extent.attribute("cx"))
                 .and_then(parsed)
                 .map(|emu| emu / page::EMU_PER_POINT)
@@ -2614,89 +2680,368 @@ fn drawing_of(node: &Node, styles: &Styles, look: &Look, context: &Context<'_>) 
                 None,
                 context,
             ),
-            anchor: node.find("wp:anchor").and_then(anchor_of).or(vml_anchor),
-        })]);
-    }
-    // An equation a drawing holds is the content the drawing draws: its markup states the construct,
-    // so it is laid out rather than counted as a drawing this arm does not draw. A frame that states
-    // where it stands places the equation there, as it places a picture.
-    let anchor = node.find("wp:anchor").and_then(anchor_of).or(vml_anchor);
-    if let Some(math) = node.find("m:oMathPara") {
+            anchor: anchor.clone(),
+        })
+    });
+    let has_picture = vml_picture_shape(node).is_some()
+        || frame_find(node, "a:blip").is_some()
+        || frame_find(node, "v:imagedata").is_some();
+    let text_box = match (has_picture, text_box) {
+        (false, Some(text)) => return with_style(vec![text]),
+        (_, text) => text,
+    };
+    if let Some(math) = frame_find(node, "m:oMathPara") {
         return with_style(
-            math_piece(math, look, context, true, anchor)
+            math_piece(math, look, context, true, anchor.clone())
                 .into_iter()
                 .collect(),
         );
     }
-    if let Some(math) = node.find("m:oMath") {
+    if let Some(math) = frame_find(node, "m:oMath") {
         return with_style(
-            math_piece(math, look, context, false, anchor)
+            math_piece(math, look, context, false, anchor.clone())
                 .into_iter()
                 .collect(),
         );
     }
-    let embed = node
-        .find("a:blip")
-        .and_then(|blip| blip.attribute("r:embed"))
-        .or_else(|| {
-            node.find("v:imagedata")
-                .and_then(|data| data.attribute("r:id"))
-        });
-    let part = embed.and_then(|id| context.rels.get(id));
+    let blip = frame_find(node, "a:blip");
+    let embed = blip.and_then(|blip| blip.attribute("r:embed")).or_else(|| {
+        frame_find(node, "v:imagedata")
+            .and_then(|data| data.attribute("r:id").or_else(|| data.attribute("o:relid")))
+    });
+    let preview = embed.and_then(|id| context.rels.get(id));
+    let svg_part = blip.and_then(|blip| paint::svg_part_of(blip, context.rels));
+    let part = preview.map(String::as_str).or(svg_part.as_deref());
     let stated = Stated {
         content: super::frame::content_of(node),
-        media: match (part, embed.is_some()) {
-            (Some(part), _) => Media::Part(part),
-            (None, true) => Media::Unresolved,
-            (None, false) => Media::None,
+        media: match preview.map(String::as_str) {
+            Some(part) => Media::Part(part),
+            None if embed.is_some() || svg_part.is_some() => Media::Unresolved,
+            None => Media::None,
         },
-        object: node
-            .find("o:OLEObject")
+        object: frame_find(node, "o:OLEObject")
             .and_then(|object| object.attribute("r:id"))
             .map(|id| context.rels.get(id).map_or(id, String::as_str)),
     };
-    with_style(
-        match stated.holds(context.package, DOCX_BASE, context.rels) {
-            // The document's report counts the frame — from the object's own part, or from the part the
-            // frame names — so nothing of it is the page's.
-            Holds::Counted | Holds::Object => Vec::new(),
-            // A video or an audio link is not played, so the page names it; the still picture the same
-            // frame carries is a part of its own, drawn as the picture it is.
-            Holds::Link => vec![
-                Piece::Unshown(UnshownKind::Link),
-                placed_picture(node, vml_size, part),
-            ],
-            Holds::Unshown(kind) => vec![Piece::Unshown(kind)],
-            Holds::Picture => vec![placed_picture(node, vml_size, part)],
-        },
-    )
+    let place_picture =
+        |anchor| placed_picture(node, vml_size, part, styles, context, vml.as_ref(), anchor);
+    let mut pieces = match stated.holds(context.package, DOCX_BASE, context.rels) {
+        // The document's report counts the frame — from the object's own part, or from the part the
+        // frame names — so nothing of it is the page's.
+        Holds::Counted | Holds::Object => Vec::new(),
+        // A video or an audio link is not played, so the page names it; the still picture the same
+        // frame carries is a part of its own, drawn as the picture it is.
+        Holds::Link => vec![
+            Piece::Unshown(UnshownKind::Link),
+            place_picture(anchor.clone()),
+        ],
+        Holds::Unshown(kind) => vec![Piece::Unshown(kind)],
+        Holds::Picture => vec![place_picture(anchor)],
+    };
+    if let Some(text) = text_box {
+        pieces.insert(0, text);
+    }
+    with_style(pieces)
 }
 
 /// A drawing's picture at its own size, or the kind the page names when this arm cannot place it: a
-/// part of no kind it draws, or a drawing stating no size to place it by.
-fn placed_picture(node: &Node, vml_size: Option<(f64, f64)>, part: Option<&String>) -> Piece {
+/// drawing stating no size to place it by, or one naming no part.
+fn placed_picture(
+    node: &Node,
+    vml_size: Option<(f64, f64)>,
+    part: Option<&str>,
+    styles: &Styles,
+    context: &Context<'_>,
+    vml: Option<&VmlStyle>,
+    anchor: Option<Anchor>,
+) -> Piece {
     let (Some((width, height)), Some(part)) = (size_of(node, vml_size), part) else {
         return Piece::Unshown(UnshownKind::Picture);
     };
-    let raster = part
-        .rsplit_once('.')
-        .map(|(_, extension)| extension.to_ascii_lowercase());
-    match raster.as_deref() {
-        Some("png" | "webp" | "jpg" | "jpeg") => Piece::Picture(Drawing {
-            width,
-            height,
-            rotation_deg: rotation_of(node),
-            part: Some(part.clone()),
-            anchor: node.find("wp:anchor").and_then(anchor_of),
-        }),
-        _ => Piece::Unshown(UnshownKind::Picture),
+    let paint_context = paint_context(styles, context);
+    let frame = page::Frame {
+        x: 0.0,
+        y: 0.0,
+        width,
+        height,
+    };
+    let shapetype = vml_frame_shape(node).and_then(|shape| vml_shapetype(node, shape));
+    let parts = picture_parts(node, frame, Some(part), vml, shapetype, &paint_context);
+    Piece::Picture(Box::new(Drawing {
+        width,
+        height,
+        paint: parts.paint,
+        fill: parts.fill,
+        issues: parts.issues,
+        alt: parts.alt,
+        anchor,
+    }))
+}
+
+/// The paint, fill, alt text and named losses one picture states.
+struct PictureParts {
+    paint: ShapePaint,
+    fill: paint::PictureFill,
+    alt: Option<String>,
+    issues: Vec<Issue>,
+}
+
+/// Read one picture's paint, fill, alt text and the markup it cannot draw.
+fn picture_parts(
+    node: &Node,
+    frame: page::Frame,
+    part: Option<&str>,
+    vml: Option<&VmlStyle>,
+    shapetype: Option<&Node>,
+    context: &paint::Context<'_>,
+) -> PictureParts {
+    let mut issues = Vec::new();
+    let shape = vml_frame_shape(node).unwrap_or(node);
+    let mut painted = paint::picture_shape(frame_find(node, "pic:spPr"), frame, context);
+    if let Some(style) = vml {
+        let orientation = vml_orientation(style);
+        painted.paint.transform.rotation_deg = orientation.rotation_deg;
+        painted.paint.transform.flip_h = orientation.flip_h;
+        painted.paint.transform.flip_v = orientation.flip_v;
     }
+    let fill = if let Some(blip_fill) = frame_find(node, "pic:blipFill") {
+        paint::picture_fill_data(blip_fill, context, &mut issues)
+    } else {
+        vml_picture_fill(shape, part, vml, shapetype, &mut issues)
+    };
+    issues.extend(painted.issues);
+    if vml.is_some() || frame_find(node, "v:imagedata").is_some() {
+        vml_picture_markup_issues(shape, shapetype, &mut issues);
+    }
+    PictureParts {
+        paint: painted.paint,
+        fill,
+        alt: picture_alt(node),
+        issues,
+    }
+}
+
+/// The fill a VML picture states: its crop, treatment and opacity.
+fn vml_picture_fill(
+    shape: &Node,
+    part: Option<&str>,
+    vml: Option<&VmlStyle>,
+    shapetype: Option<&Node>,
+    issues: &mut Vec<Issue>,
+) -> paint::PictureFill {
+    let imagedata = shape.child("v:imagedata");
+    let crop = vml_crop(imagedata, issues);
+    let treatment = vml_treatment(imagedata, issues);
+    let fill = vml_child(shape, shapetype, "v:fill");
+    let fill_opacity = vml_parsed(
+        fill.and_then(|fill| {
+            fill.attribute("opacity")
+                .or_else(|| fill.attribute("fillopacity"))
+        })
+        .or_else(|| vml_attribute(shape, shapetype, "fillopacity")),
+        vml_opacity,
+        Issue::Fill,
+        issues,
+    );
+    let shape_opacity = vml_parsed(
+        vml_attribute(shape, shapetype, "opacity"),
+        vml_opacity,
+        Issue::Fill,
+        issues,
+    );
+    let alpha = vml.and_then(|style| style.opacity).unwrap_or(1.0)
+        * fill_opacity.unwrap_or(1.0)
+        * shape_opacity.unwrap_or(1.0);
+    paint::PictureFill {
+        part: part.map(str::to_owned),
+        crop,
+        treatment,
+        alpha,
+        ..paint::PictureFill::default()
+    }
+}
+
+/// A picture's alt text: its `o:title`, or a `descr` on the drawing's name.
+fn picture_alt(node: &Node) -> Option<String> {
+    frame_find(node, "v:imagedata")
+        .and_then(|data| data.attribute("o:title"))
+        .or_else(|| {
+            frame_find(node, "wp:docPr")
+                .or_else(|| frame_find(node, "pic:cNvPr"))
+                .and_then(|node| node.attribute("descr"))
+        })
+        .or_else(|| vml_frame_shape(node).and_then(|shape| shape.attribute("alt")))
+        .map(str::to_owned)
+}
+
+/// Name the paint and effect markup a VML picture shape carries but the picture fill does not draw.
+fn vml_picture_markup_issues(shape: &Node, shapetype: Option<&Node>, issues: &mut Vec<Issue>) {
+    let stroke = vml_child(shape, shapetype, "v:stroke");
+    let stroke_colour = stroke
+        .and_then(|stroke| stroke.attribute("color"))
+        .or_else(|| vml_attribute(shape, shapetype, "strokecolor"));
+    let stroke_stated = stroke.is_some()
+        || vml_attribute(shape, shapetype, "stroked").is_some()
+        || vml_attribute(shape, shapetype, "strokecolor").is_some()
+        || vml_attribute(shape, shapetype, "strokeweight").is_some();
+    let stroke_off = vml_attribute(shape, shapetype, "stroked").is_some_and(xml_false)
+        || stroke
+            .and_then(|stroke| stroke.attribute("on"))
+            .is_some_and(xml_false)
+        || stroke_colour.is_some_and(|value| value.trim().eq_ignore_ascii_case("none"));
+    if stroke_stated && !stroke_off {
+        issues.push(Issue::Outline);
+    }
+    if let Some(shadow) = vml_child(shape, shapetype, "v:shadow")
+        && !shadow.attribute("on").is_some_and(xml_false)
+    {
+        issues.push(Issue::Effect);
+    }
+    for name in ["v:glow", "v:softedge"] {
+        if vml_child(shape, shapetype, name).is_some() {
+            issues.push(Issue::Effect);
+        }
+    }
+    for name in ["v:extrusion", "v:skew", "v:3d"] {
+        if vml_child(shape, shapetype, name).is_some() {
+            issues.push(Issue::Property);
+        }
+    }
+    let fill = vml_child(shape, shapetype, "v:fill");
+    let fill_off = vml_attribute(shape, shapetype, "filled").is_some_and(xml_false)
+        || fill
+            .and_then(|fill| fill.attribute("on"))
+            .is_some_and(xml_false);
+    let fill_stated = vml_attribute(shape, shapetype, "filled")
+        .is_some_and(|value| !xml_false(value))
+        || vml_attribute(shape, shapetype, "fillcolor").is_some()
+        || fill.is_some_and(|fill| {
+            fill.attributes()
+                .any(|(name, _)| !matches!(name, "opacity" | "fillopacity" | "on"))
+        });
+    if fill_stated && !fill_off {
+        issues.push(Issue::Fill);
+    }
+    let standard_picture = shapetype.is_some_and(|shapetype| {
+        shapetype.attribute("id") == Some("_x0000_t75")
+            || shapetype.attribute("o:spt") == Some("75")
+    });
+    let states_geometry =
+        |node: &Node| node.attribute("path").is_some() || node.attribute("coordsize").is_some();
+    let geometry = shape.attribute("path").is_some()
+        || (!standard_picture
+            && (shape.attribute("coordsize").is_some() || shapetype.is_some_and(states_geometry)));
+    if geometry {
+        issues.push(Issue::Geometry);
+    }
+}
+
+/// A VML fraction: a decimal share or a percentage.
+fn vml_fraction(value: &str) -> Option<f64> {
+    let text = value.trim();
+    if let Some(percent) = text.strip_suffix('%') {
+        parsed(percent).map(|value| value / 100.0)
+    } else {
+        parsed(text)
+    }
+}
+
+/// A VML fixed-point number: a 16.16 value written with a trailing `f`, in decimal or hex.
+fn vml_fixed_point(value: &str) -> Option<f64> {
+    let text = value.trim();
+    let digits = text.strip_suffix('f').or_else(|| text.strip_suffix('F'))?;
+    let (negative, digits) = digits
+        .strip_prefix('-')
+        .map_or((false, digits), |rest| (true, rest));
+    let magnitude = digits
+        .parse::<u32>()
+        .or_else(|_| u32::from_str_radix(digits, 16))
+        .ok()?;
+    let value = f64::from(magnitude);
+    Some(if negative { -value } else { value } / 65_536.0)
+}
+
+/// A VML share written as a fixed-point number, a decimal fraction or a percentage.
+fn vml_share(value: &str) -> Option<f64> {
+    vml_fixed_point(value).or_else(|| vml_fraction(value))
+}
+
+/// A VML picture's crop from its `v:imagedata` attributes.
+fn vml_crop(imagedata: Option<&Node>, issues: &mut Vec<Issue>) -> Option<super::shape::Crop> {
+    paint::crop_of(
+        imagedata,
+        ["cropleft", "croptop", "cropright", "cropbottom"],
+        vml_share,
+        issues,
+    )
+}
+
+/// The colour treatment VML's `v:imagedata` states with `gain`, `blacklevel`, `grayscale`,
+/// `bilevel` and `chromakey`.
+fn vml_treatment(
+    imagedata: Option<&Node>,
+    issues: &mut Vec<Issue>,
+) -> super::shape::PictureTreatment {
+    let mut treatment = super::shape::PictureTreatment::default();
+    let Some(data) = imagedata else {
+        return treatment;
+    };
+    if let Some(text) = data.attribute("gain") {
+        match vml_share(text) {
+            Some(gain) if gain.is_finite() => {
+                if (gain - 1.0).abs() > f64::EPSILON {
+                    treatment.contrast = Some(gain - 1.0);
+                }
+            }
+            _ => issues.push(Issue::Fill),
+        }
+    }
+    if let Some(text) = data.attribute("blacklevel") {
+        match vml_share(text) {
+            Some(level) if level.is_finite() => {
+                if level != 0.0 {
+                    treatment.brightness = Some(level * 2.0);
+                }
+            }
+            _ => issues.push(Issue::Fill),
+        }
+    }
+    if data
+        .attribute("grayscale")
+        .is_some_and(|value| !xml_false(value))
+    {
+        treatment.greyscale = true;
+    }
+    if data
+        .attribute("bilevel")
+        .is_some_and(|value| !xml_false(value))
+    {
+        treatment.bi_level = Some(0.5);
+    }
+    if let Some(text) = data.attribute("chromakey")
+        && !matches!(text.trim().to_ascii_lowercase().as_str(), "none" | "auto")
+    {
+        match vml_colour(text) {
+            Some(ink) => {
+                treatment.change = Some(super::page::ColourChange {
+                    from: ink,
+                    to: Ink {
+                        colour: ink.colour,
+                        alpha: 0.0,
+                    },
+                    use_alpha: true,
+                });
+            }
+            None => issues.push(Issue::Fill),
+        }
+    }
+    treatment
 }
 
 /// The size a drawing states, in points: its `wp:extent`, or the box a `v:shape` states in its own
 /// style.
 fn size_of(node: &Node, vml_size: Option<(f64, f64)>) -> Option<(f64, f64)> {
-    node.find("wp:extent")
+    frame_find(node, "wp:extent")
         .and_then(|extent| {
             let length = |name: &str| {
                 extent
@@ -2709,17 +3054,10 @@ fn size_of(node: &Node, vml_size: Option<(f64, f64)>) -> Option<(f64, f64)> {
         .or(vml_size)
 }
 
-/// A drawing's turn about its own centre, in degrees clockwise.
-fn rotation_of(node: &Node) -> f64 {
-    node.find("a:xfrm")
-        .and_then(|transform| transform.attribute("rot"))
-        .and_then(parsed)
-        .map_or(0.0, |value| value / ROTATION_UNITS)
-}
-
 /// Where a `wp:anchor` states its picture stands: the offset or alignment it states on each axis,
-/// and what each is measured from. A `wp:simplePos` anchor states no axis of its own and answers
-/// none, so the picture is drawn where it stands in the text and the report says why.
+/// what each is measured from, its wrap and its order. A `wp:simplePos` anchor states no axis of
+/// its own and answers none, so the picture is drawn where it stands in the text and the report
+/// says why.
 fn anchor_of(anchor: &Node) -> Option<Anchor> {
     let axis = |name: &str| {
         anchor.child(name).map(|axis| Placement {
@@ -2741,10 +3079,127 @@ fn anchor_of(anchor: &Node) -> Option<Anchor> {
     if horizontal.is_none() && vertical.is_none() {
         return None;
     }
+    let distance = |name: &str| {
+        anchor
+            .attribute(name)
+            .and_then(parsed)
+            .map_or(0.0, |emu| emu / page::EMU_PER_POINT)
+    };
+    let wrap_node = [
+        "wp:wrapNone",
+        "wp:wrapSquare",
+        "wp:wrapTight",
+        "wp:wrapThrough",
+        "wp:wrapTopAndBottom",
+    ]
+    .iter()
+    .find_map(|name| anchor.child(name));
+    let wrap = match wrap_node {
+        None => Wrap::None,
+        Some(node) => {
+            let kind = match node.name.as_str() {
+                "wp:wrapNone" => "none",
+                "wp:wrapTopAndBottom" => "topandbottom",
+                "wp:wrapTight" => "tight",
+                "wp:wrapThrough" => "through",
+                _ => "square",
+            };
+            wrap_kind(kind, node.attribute("wrapText"))
+        }
+    };
     Some(Anchor {
         horizontal,
         vertical,
+        behind: anchor.attribute("behindDoc").is_some_and(truthy),
+        order: anchor
+            .attribute("relativeHeight")
+            .and_then(|value| value.trim().parse::<i64>().ok())
+            .unwrap_or(0),
+        wrap,
+        dist_left: distance("distL"),
+        dist_right: distance("distR"),
+        dist_top: distance("distT"),
+        dist_bottom: distance("distB"),
     })
+}
+
+/// A VML positioning base as a Word anchor's reference.
+fn vml_relative(value: &str, horizontal: bool) -> Option<String> {
+    let normalized = value.trim().to_ascii_lowercase().replace(['-', '_'], "");
+    Some(match normalized.as_str() {
+        "page" => "page".to_string(),
+        "margin" => "margin".to_string(),
+        "text" => if horizontal { "column" } else { "paragraph" }.to_string(),
+        "char" | "character" => if horizontal { "character" } else { "line" }.to_string(),
+        "line" => "line".to_string(),
+        "column" => "column".to_string(),
+        "paragraph" => "paragraph".to_string(),
+        "leftmargin" | "leftmarginarea" => "leftMargin".to_string(),
+        "rightmargin" | "rightmarginarea" => "rightMargin".to_string(),
+        "topmargin" | "topmarginarea" => "topMargin".to_string(),
+        "bottommargin" | "bottommarginarea" => "bottomMargin".to_string(),
+        "insidemargin" | "innermarginarea" => "insideMargin".to_string(),
+        "outsidemargin" | "outermarginarea" => "outsideMargin".to_string(),
+        _ => return None,
+    })
+}
+
+/// A VML floating picture's anchor: its style's position, with the wrap `w10:wrap` states.
+fn vml_anchor_of(node: &Node, vml: Option<&VmlStyle>, issues: &mut Vec<Issue>) -> Option<Anchor> {
+    let mut anchor = vml?.anchor.clone()?;
+    let Some(wrap) = frame_find(node, "w10:wrap") else {
+        return Some(anchor);
+    };
+    let kind = wrap
+        .attribute("type")
+        .map(|value| value.trim().to_ascii_lowercase());
+    anchor.wrap = wrap_kind(kind.as_deref().unwrap_or("square"), wrap.attribute("side"));
+    if let Some(horizontal) = anchor.horizontal.as_mut()
+        && let Some(anchorx) = wrap.attribute("anchorx")
+    {
+        match vml_relative(anchorx, true) {
+            Some(relative) => horizontal.relative = relative,
+            None => issues.push(Issue::Property),
+        }
+    }
+    if let Some(vertical) = anchor.vertical.as_mut()
+        && let Some(anchory) = wrap.attribute("anchory")
+    {
+        match vml_relative(anchory, false) {
+            Some(relative) => vertical.relative = relative,
+            None => issues.push(Issue::Property),
+        }
+    }
+    Some(anchor)
+}
+
+/// A wrap kind and side as the flow's wrap area.
+fn wrap_kind(kind: &str, side: Option<&str>) -> Wrap {
+    match kind {
+        "none" => Wrap::None,
+        "topandbottom" => Wrap::TopAndBottom,
+        "tight" | "through" => Wrap::Square {
+            side: wrap_side(side),
+            outline: true,
+        },
+        _ => Wrap::Square {
+            side: wrap_side(side),
+            outline: false,
+        },
+    }
+}
+
+/// Which side a square wrap states text may stand on.
+fn wrap_side(value: Option<&str>) -> WrapSide {
+    match value
+        .map(|value| value.trim().to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("left") => WrapSide::Left,
+        Some("right") => WrapSide::Right,
+        Some("largest") => WrapSide::Largest,
+        _ => WrapSide::BothSides,
+    }
 }
 
 /// The local name of a WordprocessingML shape element, under the namespace Word binds `wps`/`wpg`
@@ -2778,7 +3233,7 @@ fn word_child<'a>(node: &'a Node, local: &str) -> Option<&'a Node> {
 /// content.
 fn word_shape_element(node: &Node) -> Option<&Node> {
     for child in &node.children {
-        if child.name == "w:txbxContent" {
+        if child.name == super::frame::TEXT_BOX_CONTENT {
             continue;
         }
         if matches!(word_local(child), Some("wsp" | "wgp")) {
@@ -2820,7 +3275,7 @@ fn word_own_frame(shape: &Node) -> Option<page::Frame> {
 
 /// The width and height a drawing's `wp:extent` states, in points.
 fn word_extent(node: &Node) -> Option<(f64, f64)> {
-    let extent = node.find("wp:extent")?;
+    let extent = frame_find(node, "wp:extent")?;
     Some((emu(extent, "cx")?, emu(extent, "cy")?))
 }
 
@@ -2873,7 +3328,34 @@ struct ShapePalette<'a> {
     theme: &'a paint::ThemeScheme,
     map: &'a BTreeMap<String, String>,
     rels: &'a BTreeMap<String, String>,
-    fetch: &'a dyn Fn(&str) -> Option<crate::writing::image::Picture>,
+}
+
+/// Scale a picture's frame and the paint built in its local frame by `scale`.
+fn scale_drawing(drawing: &mut Drawing, scale: f64) {
+    drawing.width = super::shape::held(drawing.width * scale);
+    drawing.height = super::shape::held(drawing.height * scale);
+    let paint = &mut drawing.paint;
+    for path in &mut paint.geometry.paths {
+        for segment in &mut path.segments {
+            segment.map(|x, y| (x * scale, y * scale));
+        }
+    }
+    if let Some(rect) = &mut paint.geometry.text_rect {
+        rect.x *= scale;
+        rect.y *= scale;
+        rect.width *= scale;
+        rect.height *= scale;
+    }
+    paint.transform.centre_x *= scale;
+    paint.transform.centre_y *= scale;
+    if let Some(stroke) = &mut paint.stroke {
+        stroke.width_pt = super::shape::held(stroke.width_pt * scale);
+    }
+    for effect in &mut paint.effects {
+        let (x, y) = effect.offsets_mut();
+        *x *= scale;
+        *y *= scale;
+    }
 }
 
 /// Scale every text size, spacing and length a shape's blocks state, as an enclosing group scales
@@ -2929,10 +3411,7 @@ fn scale_blocks(blocks: &mut [Block], scale: f64) {
                         | Piece::Footnote(_, look)
                         | Piece::Mark(_, look)
                         | Piece::Field(_, look) => scale_look(look),
-                        Piece::Picture(drawing) => {
-                            drawing.width = scaled(drawing.width);
-                            drawing.height = scaled(drawing.height);
-                        }
+                        Piece::Picture(drawing) => scale_drawing(drawing, scale),
                         Piece::Box(text_box) => {
                             if let Some(width) = &mut text_box.width {
                                 *width = scaled(*width);
@@ -2995,7 +3474,7 @@ fn scale_blocks(blocks: &mut [Block], scale: f64) {
 
 /// The blocks a shape's `w:txbxContent` holds, when it has one.
 fn shape_text_blocks(node: &Node, styles: &Styles, context: &Context<'_>) -> Option<Vec<Block>> {
-    let text = node.find("w:txbxContent")?;
+    let text = node.find(super::frame::TEXT_BOX_CONTENT)?;
     Some(read_blocks(
         text,
         styles,
@@ -3014,21 +3493,11 @@ fn word_shape_piece(
     context: &Context<'_>,
 ) -> Option<ShapePiece> {
     let local = word_local(shape)?;
-    let anchor_node = source.find("wp:anchor");
-    let anchor = anchor_node.and_then(anchor_of);
-    let behind = anchor_node
-        .and_then(|anchor| anchor.attribute("behindDoc"))
-        .is_some_and(truthy);
-    let order = anchor_node
-        .and_then(|anchor| anchor.attribute("relativeHeight"))
-        .and_then(|value| value.trim().parse::<i64>().ok())
-        .unwrap_or(0);
-    let fetch = |part: &str| context.package.picture(part);
+    let anchor = frame_find(source, "wp:anchor").and_then(anchor_of);
     let palette = ShapePalette {
         theme: &styles.formats,
         map: &styles.scheme_map,
         rels: context.rels,
-        fetch: &fetch,
     };
     let (width, height) = word_extent(source)
         .or_else(|| word_own_frame(shape).map(|frame| (frame.width, frame.height)))
@@ -3045,20 +3514,23 @@ fn word_shape_piece(
                 width,
                 height,
             };
-            let paint_context = paint::Context {
-                theme: palette.theme,
-                map: palette.map,
-                rels: Some(palette.rels),
-                pictures: Some(palette.fetch),
-                group_fill: None,
-            };
-            let painted = paint::read(word_child(shape, "spPr"), None, frame, &paint_context);
+            let paint_context = paint_context(styles, context);
+            let mut painted = paint::read(word_child(shape, "spPr"), None, frame, &paint_context);
+            let picture = painted.picture.take().map(|fill| PictureNote {
+                fill,
+                alt: frame_find(source, "wp:docPr")
+                    .and_then(|node| node.attribute("descr"))
+                    .or_else(|| word_child(shape, "cNvPr").and_then(|node| node.attribute("descr")))
+                    .map(str::to_owned),
+                issues: std::mem::take(&mut painted.issues),
+            });
             issues.extend(painted.issues);
             let text = shape_text_blocks(shape, styles, context);
             parts.push(ShapePart {
                 frame,
                 paint: painted.paint,
                 text,
+                picture,
             });
         }
         "wgp" => {
@@ -3090,6 +3562,7 @@ fn word_shape_piece(
                 styles,
                 context,
                 None,
+                None,
                 &mut parts,
                 &mut issues,
             );
@@ -3101,8 +3574,6 @@ fn word_shape_piece(
         height,
         parts,
         anchor,
-        behind,
-        order,
         issues,
     })
 }
@@ -3114,6 +3585,10 @@ fn word_shape_piece(
     reason = "one group: the palette, the document context, the fill its children inherit, the \
               parts gathered and the losses named, and how many groups enclose it"
 )]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one group: its inherited fill, its shapes, groups and pictures in one walk"
+)]
 fn collect_word_group(
     group: &Node,
     placement: GroupPlacement,
@@ -3122,6 +3597,7 @@ fn collect_word_group(
     styles: &Styles,
     context: &Context<'_>,
     inherited_fill: Option<&Fill>,
+    inherited_picture: Option<&paint::PictureFill>,
     parts: &mut Vec<ShapePart>,
     issues: &mut Vec<Issue>,
 ) {
@@ -3134,24 +3610,72 @@ fn collect_word_group(
         theme: palette.theme,
         map: palette.map,
         rels: Some(palette.rels),
-        pictures: Some(palette.fetch),
         group_fill: inherited_fill,
+        group_picture: inherited_picture,
     };
+    let mut own_picture: Option<paint::PictureFill> = None;
     let fill = properties.and_then(fill_child).map(|element| {
         let mut fill_issues = Vec::new();
-        let fill = paint::fill_element(element, &group_context, &mut fill_issues);
+        let read = paint::fill_element(element, &group_context, &mut fill_issues);
         issues.extend(fill_issues);
-        fill
+        own_picture = read.picture;
+        read.fill
     });
     let group_fill = fill.as_ref().or(inherited_fill);
+    let group_picture = if fill.is_some() {
+        own_picture.as_ref()
+    } else {
+        inherited_picture
+    };
     let child_context = paint::Context {
         theme: palette.theme,
         map: palette.map,
         rels: Some(palette.rels),
-        pictures: Some(palette.fetch),
         group_fill,
+        group_picture,
     };
     for child in &group.children {
+        if child
+            .name
+            .rsplit_once(':')
+            .is_some_and(|(_, local)| local == "pic")
+        {
+            let properties = child.find("pic:spPr");
+            let Some(own) = properties
+                .and_then(|properties| properties.child("a:xfrm"))
+                .and_then(|xfrm| super::shape::shape_frame(xfrm).ok().flatten())
+            else {
+                issues.push(Issue::Shape);
+                continue;
+            };
+            let frame = placement.frame(own);
+            let mut painted = paint::picture_shape(properties, frame, &child_context);
+            let mut picture_note = None;
+            if let Some(blip_fill) = child.find("pic:blipFill") {
+                let mut fill_issues = Vec::new();
+                let data = paint::picture_fill_data(blip_fill, &child_context, &mut fill_issues);
+                let mut picture_issues = painted.issues;
+                picture_issues.extend(fill_issues);
+                picture_note = Some(PictureNote {
+                    fill: data,
+                    alt: child
+                        .find("pic:cNvPr")
+                        .and_then(|node| node.attribute("descr"))
+                        .map(str::to_owned),
+                    issues: picture_issues,
+                });
+                painted.issues = Vec::new();
+            }
+            apply_placement(&mut painted.paint, placement);
+            issues.extend(painted.issues);
+            parts.push(ShapePart {
+                frame,
+                paint: painted.paint,
+                text: None,
+                picture: picture_note,
+            });
+            continue;
+        }
         match word_local(child) {
             Some("wsp") => {
                 let Some(own) = word_own_frame(child) else {
@@ -3162,6 +3686,13 @@ fn collect_word_group(
                 let mut painted =
                     paint::read(word_child(child, "spPr"), None, frame, &child_context);
                 apply_placement(&mut painted.paint, placement);
+                let picture = painted.picture.take().map(|fill| PictureNote {
+                    fill,
+                    alt: word_child(child, "cNvPr")
+                        .and_then(|node| node.attribute("descr"))
+                        .map(str::to_owned),
+                    issues: std::mem::take(&mut painted.issues),
+                });
                 issues.extend(painted.issues);
                 let mut text = shape_text_blocks(child, styles, context);
                 if let Some(blocks) = &mut text {
@@ -3171,6 +3702,7 @@ fn collect_word_group(
                     frame,
                     paint: painted.paint,
                     text,
+                    picture,
                 });
             }
             Some("wgp") => {
@@ -3188,6 +3720,7 @@ fn collect_word_group(
                     styles,
                     context,
                     group_fill,
+                    group_picture,
                     parts,
                     issues,
                 );
@@ -3219,6 +3752,8 @@ struct VmlStyle {
     flip_v: bool,
     behind: bool,
     order: i64,
+    opacity: Option<f64>,
+    wrap_distances: [f64; 4],
 }
 
 /// A CSS-like length in points: `pt`, `in`, `cm`, `mm`, `px`, `pc`, `emu` or twips.
@@ -3273,6 +3808,9 @@ fn vml_pair(text: &str, read: impl Fn(&str) -> Option<f64>) -> Option<(f64, f64)
 
 /// A VML percentage or fraction as a share of one.
 fn vml_opacity(value: &str) -> Option<f64> {
+    if let Some(fixed) = vml_fixed_point(value) {
+        return Some(fixed.clamp(0.0, 1.0));
+    }
     let text = value.trim();
     let (number, percent) = match text.strip_suffix('%') {
         Some(number) => (parsed(number.trim())?, true),
@@ -3285,6 +3823,7 @@ fn vml_opacity(value: &str) -> Option<f64> {
     };
     Some(share.clamp(0.0, 1.0))
 }
+
 /// Parse a document-stated VML value, naming the property when its spelling is malformed.
 fn vml_parsed<T>(
     text: Option<&str>,
@@ -3751,10 +4290,11 @@ fn vml_shape_paint(
     let unique = unique_issues(issues.drain(start..));
     issues.extend(unique);
     let centre = (frame.x + frame.width / 2.0, frame.y + frame.height / 2.0);
+    let orientation = vml_orientation(style);
     let transform = Transform {
-        rotation_deg: vml_orientation(style).rotation_deg,
-        flip_h: style.flip_h,
-        flip_v: style.flip_v,
+        rotation_deg: orientation.rotation_deg,
+        flip_h: orientation.flip_h,
+        flip_v: orientation.flip_v,
         centre_x: centre.0,
         centre_y: centre.1,
         offset_x_pt: 0.0,
@@ -3789,18 +4329,55 @@ fn vml_shapetype<'a>(scope: &'a Node, shape: &Node) -> Option<&'a Node> {
 /// The first VML vector shape or group a `w:pict`/`w:object`/`w:drawing` holds.
 fn vml_shape_element(node: &Node) -> Option<&Node> {
     for child in &node.children {
-        if child.name == "v:group" || VML_VECTORS.contains(&child.name.as_str()) {
+        if child.name == "v:group" {
             return Some(child);
         }
-        if child.name == "v:shape" && vml_vector_shape(child) {
+        if (child.name == "v:shape" || VML_VECTORS.contains(&child.name.as_str()))
+            && vml_vector_shape(child)
+        {
             return Some(child);
         }
     }
     None
 }
 
+/// The VML element a drawing holds that carries a picture, if any.
+fn vml_picture_shape(node: &Node) -> Option<&Node> {
+    let picture = |node: &Node| {
+        (node.name == "v:shape" || VML_VECTORS.contains(&node.name.as_str()))
+            && node.child("v:imagedata").is_some()
+    };
+    if picture(node) {
+        Some(node)
+    } else {
+        node.children.iter().find(|child| picture(child))
+    }
+}
+
+/// The relationship part a VML picture names, if the document resolves it.
+fn vml_picture_part<'a>(node: &Node, context: &'a Context<'_>) -> Option<&'a str> {
+    frame_find(node, "v:imagedata")
+        .and_then(|data| data.attribute("r:id").or_else(|| data.attribute("o:relid")))
+        .and_then(|id| context.rels.get(id))
+        .map(String::as_str)
+}
+
+/// The paint context a shape reads its theme, scheme map and relationships from.
+fn paint_context<'a>(styles: &'a Styles, context: &'a Context<'_>) -> paint::Context<'a> {
+    paint::Context {
+        theme: &styles.formats,
+        map: &styles.scheme_map,
+        rels: Some(context.rels),
+        group_fill: None,
+        group_picture: None,
+    }
+}
+
 /// Whether a VML element is a vector shape rather than the older picture or text box form.
 fn vml_vector_shape(element: &Node) -> bool {
+    if element.child("v:imagedata").is_some() {
+        return false;
+    }
     if element.name != "v:shape" {
         return true;
     }
@@ -3811,8 +4388,8 @@ fn vml_vector_shape(element: &Node) -> bool {
         || element.attribute("fillcolor").is_some()
         || element.attribute("strokecolor").is_some()
         || element.attribute("strokeweight").is_some()
+        || element.child("v:fill").is_some()
         || [
-            "v:fill",
             "v:stroke",
             "v:shadow",
             "v:extrusion",
@@ -3823,9 +4400,10 @@ fn vml_vector_shape(element: &Node) -> bool {
         .iter()
         .any(|name| element.child(name).is_some());
     marked
-        || (element.child("v:imagedata").is_none()
-            && element.child("v:textbox").is_none()
-            && element.find("o:OLEObject").is_none())
+        || (element.child("v:textbox").is_none()
+            && element
+                .find_skipping(super::frame::TEXT_BOX_CONTENT, "o:OLEObject")
+                .is_none())
 }
 
 /// The orientation a VML style states.
@@ -3925,15 +4503,18 @@ fn vml_shape_piece(
     } else {
         let paint = vml_shape_paint(element, shapetype, frame, &style, &mut issues);
         let text = shape_text_blocks(element, styles, context);
-        parts.push(ShapePart { frame, paint, text });
+        parts.push(ShapePart {
+            frame,
+            paint,
+            text,
+            picture: None,
+        });
     }
     ShapePiece {
         width,
         height,
         parts,
         anchor: style.anchor,
-        behind: style.behind,
-        order: style.order,
         issues,
     }
 }
@@ -3941,7 +4522,7 @@ fn vml_shape_piece(
 /// Expand a VML group's children into parts under `placement`.
 #[expect(
     clippy::too_many_arguments,
-    reason = "one group: its scope, inherited shapetype, placement, style, document context, parts and losses"
+    reason = "one group: its scope, inherited shapetype, placement, style, document context and parts"
 )]
 fn collect_vml_group(
     scope: &Node,
@@ -3983,8 +4564,34 @@ fn collect_vml_group(
                 parts,
                 issues,
             );
-        } else if child.name == "v:shape" && vml_vector_shape(child)
-            || VML_VECTORS.contains(&child.name.as_str())
+        } else if child.child("v:imagedata").is_some() {
+            let style = child
+                .attribute("style")
+                .map_or_else(VmlStyle::default, |style| vml_style(style, issues));
+            let frame = placement.frame(vml_local_frame(&style));
+            let inherited = vml_shapetype(scope, child).or(shapetype);
+            let paint_context = paint_context(styles, context);
+            let part = vml_picture_part(child, context);
+            let picture =
+                picture_parts(child, frame, part, Some(&style), inherited, &paint_context);
+            let mut paint = picture.paint;
+            apply_placement(&mut paint, placement);
+            let mut text = shape_text_blocks(child, styles, context);
+            if let Some(blocks) = &mut text {
+                scale_blocks(blocks, placement.vertical_scale());
+            }
+            parts.push(ShapePart {
+                frame,
+                paint,
+                text,
+                picture: Some(PictureNote {
+                    fill: picture.fill,
+                    alt: picture.alt,
+                    issues: picture.issues,
+                }),
+            });
+        } else if (child.name == "v:shape" || VML_VECTORS.contains(&child.name.as_str()))
+            && vml_vector_shape(child)
         {
             let style = child
                 .attribute("style")
@@ -3997,10 +4604,15 @@ fn collect_vml_group(
             if let Some(blocks) = &mut text {
                 scale_blocks(blocks, placement.vertical_scale());
             }
-            parts.push(ShapePart { frame, paint, text });
+            parts.push(ShapePart {
+                frame,
+                paint,
+                text,
+                picture: None,
+            });
         } else if matches!(
             child.name.as_str(),
-            "v:shapetype" | "v:fill" | "v:stroke" | "v:textbox" | "w:txbxContent"
+            "v:shapetype" | "v:fill" | "v:stroke" | "v:textbox" | super::frame::TEXT_BOX_CONTENT
         ) {
         } else if child.name.starts_with("v:") {
             issues.push(Issue::Shape);
@@ -4009,8 +4621,12 @@ fn collect_vml_group(
 }
 
 /// The size a `v:shape`'s style states, in points: `width:72pt;height:36pt`, and where an
-/// absolutely positioned one stands from the page's own edges, its rotation and flip, and its
+/// absolutely positioned one stands from the page's own edges, its alignment, rotation, flip and
 /// `z-index`.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one VML style declaration read in one pass, each property named where malformed"
+)]
 fn vml_style(style: &str, issues: &mut Vec<Issue>) -> VmlStyle {
     let mut parsed_style = VmlStyle::default();
     let mut positioned = false;
@@ -4018,6 +4634,10 @@ fn vml_style(style: &str, issues: &mut Vec<Issue>) -> VmlStyle {
     let mut height = None;
     let mut order = None;
     let mut malformed = false;
+    let mut horizontal_align = None;
+    let mut vertical_align = None;
+    let mut horizontal_relative = None;
+    let mut vertical_relative = None;
     for declaration in style.split(';') {
         let Some((key, value)) = declaration.split_once(':') else {
             continue;
@@ -4033,17 +4653,74 @@ fn vml_style(style: &str, issues: &mut Vec<Issue>) -> VmlStyle {
                 height = vml_length(value);
                 malformed |= height.is_none();
             }
-            "margin-left" | "left" => parsed_style.left = vml_length(value),
-            "margin-top" | "top" => parsed_style.top = vml_length(value),
+            "margin-left" | "left" => {
+                parsed_style.left = vml_length(value);
+                malformed |= parsed_style.left.is_none();
+            }
+            "margin-top" | "top" => {
+                parsed_style.top = vml_length(value);
+                malformed |= parsed_style.top.is_none();
+            }
+            "mso-wrap-distance-left" => {
+                let distance = vml_length(value);
+                malformed |= distance.is_none();
+                parsed_style.wrap_distances[0] = distance.unwrap_or(0.0);
+            }
+            "mso-wrap-distance-right" => {
+                let distance = vml_length(value);
+                malformed |= distance.is_none();
+                parsed_style.wrap_distances[1] = distance.unwrap_or(0.0);
+            }
+            "mso-wrap-distance-top" => {
+                let distance = vml_length(value);
+                malformed |= distance.is_none();
+                parsed_style.wrap_distances[2] = distance.unwrap_or(0.0);
+            }
+            "mso-wrap-distance-bottom" => {
+                let distance = vml_length(value);
+                malformed |= distance.is_none();
+                parsed_style.wrap_distances[3] = distance.unwrap_or(0.0);
+            }
             "position" => positioned = value.eq_ignore_ascii_case("absolute"),
-            "mso-position-horizontal" | "mso-position-vertical" => {
-                positioned |= value.eq_ignore_ascii_case("absolute");
+            "mso-position-horizontal" => {
+                positioned = true;
+                let value = value.to_ascii_lowercase();
+                match value.as_str() {
+                    "absolute" => {}
+                    "left" | "center" | "right" | "inside" | "outside" => {
+                        horizontal_align = Some(value);
+                    }
+                    "middle" => horizontal_align = Some("center".to_string()),
+                    _ => malformed = true,
+                }
+            }
+            "mso-position-vertical" => {
+                positioned = true;
+                let value = value.to_ascii_lowercase();
+                match value.as_str() {
+                    "absolute" => {}
+                    "top" | "center" | "bottom" | "inside" | "outside" => {
+                        vertical_align = Some(value);
+                    }
+                    "middle" => vertical_align = Some("center".to_string()),
+                    _ => malformed = true,
+                }
+            }
+            "mso-position-horizontal-relative" => {
+                horizontal_relative = Some(value.to_string());
+            }
+            "mso-position-vertical-relative" => {
+                vertical_relative = Some(value.to_string());
             }
             "rotation" => {
                 parsed_style.rotation = match vml_degrees(value) {
                     Some(degrees) => VmlRotation::Degrees(degrees),
                     None => VmlRotation::Malformed,
                 };
+            }
+            "opacity" => {
+                parsed_style.opacity = vml_opacity(value);
+                malformed |= parsed_style.opacity.is_none();
             }
             "flip" => {
                 let value = value.to_ascii_lowercase();
@@ -4060,30 +4737,71 @@ fn vml_style(style: &str, issues: &mut Vec<Issue>) -> VmlStyle {
             _ => {}
         }
     }
-    if malformed || matches!(parsed_style.rotation, VmlRotation::Malformed) {
-        issues.push(Issue::Property);
-    }
     parsed_style.size = width.zip(height);
     if let Some(order) = order {
         parsed_style.behind = order < 0;
         parsed_style.order = order;
     }
     if positioned {
-        let axis = |offset_pt: Option<f64>| {
-            offset_pt.map(|offset_pt| Placement {
-                relative: "page".to_string(),
-                offset_pt: Some(offset_pt),
-                align: None,
+        let axis = |align: Option<String>,
+                    offset: Option<f64>,
+                    relative: Option<String>,
+                    horizontal: bool,
+                    malformed: &mut bool| {
+            if align.is_none() && offset.is_none() {
+                return None;
+            }
+            let relative = relative.map_or_else(
+                || {
+                    if horizontal {
+                        "column".to_string()
+                    } else {
+                        "paragraph".to_string()
+                    }
+                },
+                |value| {
+                    vml_relative(&value, horizontal).unwrap_or_else(|| {
+                        *malformed = true;
+                        "page".to_string()
+                    })
+                },
+            );
+            Some(Placement {
+                relative,
+                offset_pt: if align.is_some() { None } else { offset },
+                align,
             })
         };
-        let horizontal = axis(parsed_style.left);
-        let vertical = axis(parsed_style.top);
+        let horizontal = axis(
+            horizontal_align,
+            parsed_style.left,
+            horizontal_relative,
+            true,
+            &mut malformed,
+        );
+        let vertical = axis(
+            vertical_align,
+            parsed_style.top,
+            vertical_relative,
+            false,
+            &mut malformed,
+        );
         if horizontal.is_some() || vertical.is_some() {
             parsed_style.anchor = Some(Anchor {
                 horizontal,
                 vertical,
+                behind: parsed_style.behind,
+                order: parsed_style.order,
+                wrap: Wrap::None,
+                dist_left: parsed_style.wrap_distances[0],
+                dist_right: parsed_style.wrap_distances[1],
+                dist_top: parsed_style.wrap_distances[2],
+                dist_bottom: parsed_style.wrap_distances[3],
             });
         }
+    }
+    if malformed || matches!(parsed_style.rotation, VmlRotation::Malformed) {
+        issues.push(Issue::Property);
     }
     parsed_style
 }
@@ -4317,7 +5035,7 @@ fn atoms_of(items: &[Piece]) -> Vec<Atom<'_>> {
             Piece::LineBreak => atoms.push(Atom::LineBreak),
             Piece::PageBreak => atoms.push(Atom::PageBreak),
             Piece::ColumnBreak => atoms.push(Atom::ColumnBreak),
-            Piece::Picture(drawing) => atoms.push(Atom::Picture(drawing)),
+            Piece::Picture(drawing) => atoms.push(Atom::Picture(drawing.as_ref())),
             Piece::Box(text_box) => atoms.push(Atom::Box(text_box)),
             Piece::Shape(shape) => atoms.push(Atom::Shape(shape)),
             Piece::Unshown(kind) => atoms.push(Atom::Unshown(*kind)),
@@ -5011,6 +5729,10 @@ struct Layout<'a> {
     front: Vec<(i64, usize, ShapeItems)>,
     /// How many anchored shapes the current page has met, so ties keep encounter order.
     shapes_seen: usize,
+    /// The floating pictures' wrap areas on the current column.
+    wraps: Vec<WrapRect>,
+    /// The line height a wrap area tests a line against, set per paragraph.
+    wrap_height: f64,
 }
 
 impl<'a> Layout<'a> {
@@ -5081,6 +5803,8 @@ impl<'a> Layout<'a> {
             behind: Vec::new(),
             front: Vec::new(),
             shapes_seen: 0,
+            wraps: Vec::new(),
+            wrap_height: 12.0,
         }
     }
 
@@ -5244,6 +5968,7 @@ impl<'a> Layout<'a> {
     /// Make `index` the column the flow is in, taking its place from the section's columns.
     fn select_column(&mut self, index: usize) {
         self.column_index = index;
+        self.wraps.clear();
         if let Some(column) = self.section.columns.columns.get(index) {
             self.column_left = column.left;
             self.column_width = column.width;
@@ -5509,6 +6234,26 @@ impl<'a> Layout<'a> {
         self.page.clamp_inlines();
     }
 
+    /// Place one picture at `(x, y)`, resolving its part and reporting what it states.
+    fn picture_item(&mut self, drawing: &Drawing, x: f64, y: f64) -> Option<Item> {
+        let frame = page::Frame {
+            x,
+            y,
+            width: drawing.width,
+            height: drawing.height,
+        };
+        super::picture::place(
+            &mut self.page,
+            self.package,
+            &drawing.fill,
+            drawing.alt.as_deref(),
+            drawing.paint.clone(),
+            drawing.issues.clone(),
+            |paint| paint::to_item_at(&paint, frame, x, y),
+        )
+        .0
+    }
+
     /// The items a shape draws at `(x, y)`: each part's shape before its text, with the shape's
     /// issues counted on the page.
     fn shape_items(&mut self, piece: &ShapePiece, x: f64, y: f64) -> ShapeItems {
@@ -5521,11 +6266,22 @@ impl<'a> Layout<'a> {
                 width: part.frame.width,
                 height: part.frame.height,
             };
-            let (item, text_rect, transform) = paint::to_item_at(&part.paint, frame, x, y);
-            if let Item::Shape(shape) = item
-                && !shape.paths.is_empty()
-            {
-                out.items.push(Item::Shape(shape));
+            let (item, text_rect, transform) = if let Some(note) = &part.picture {
+                super::picture::place(
+                    &mut self.page,
+                    self.package,
+                    &note.fill,
+                    note.alt.as_deref(),
+                    part.paint.clone(),
+                    note.issues.clone(),
+                    |paint| paint::to_item_at(&paint, frame, x, y),
+                )
+            } else {
+                let (item, text_rect, transform) = paint::to_item_at(&part.paint, frame, x, y);
+                (super::shape::non_empty(item), text_rect, transform)
+            };
+            if let Some(item) = item {
+                out.items.push(item);
             }
             if let Some(blocks) = &part.text {
                 let rect = text_rect.unwrap_or(frame);
@@ -5568,6 +6324,61 @@ impl<'a> Layout<'a> {
         ShapeItems { items, inlines }
     }
 
+    /// Place an anchored picture at its anchor: register its wrap area when it states one, and
+    /// otherwise put it behind or in front of the page's text as its own order says.
+    fn anchored_picture(&mut self, drawing: &Drawing, anchor: &Anchor, x: f64, y: f64) {
+        let wrap = match anchor.wrap {
+            Wrap::None => None,
+            Wrap::Square { side, outline } => {
+                if outline
+                    && let Some(part) = drawing
+                        .fill
+                        .part
+                        .as_deref()
+                        .or(drawing.fill.svg_part.as_deref())
+                {
+                    let name = super::picture::picture_name(part, drawing.fill.svg_part.as_deref());
+                    self.page.note(
+                        vocabulary()
+                            .marks
+                            .format("render_picture_wrap_outline", &[("name", &name)]),
+                    );
+                }
+                Some((side, false))
+            }
+            Wrap::TopAndBottom => Some((WrapSide::BothSides, true)),
+        };
+        if let Some((side, top_and_bottom)) = wrap {
+            self.wraps.push(WrapRect {
+                left: x - anchor.dist_left,
+                top: y - anchor.dist_top,
+                right: x + drawing.width + anchor.dist_right,
+                bottom: y + drawing.height + anchor.dist_bottom,
+                side,
+                top_and_bottom,
+            });
+        }
+        let Some(item) = self.picture_item(drawing, x, y) else {
+            return;
+        };
+        let wrapped = wrap.is_some();
+        let sequence = self.shapes_seen;
+        self.shapes_seen += 1;
+        let entry = (
+            anchor.order,
+            sequence,
+            ShapeItems {
+                items: vec![item],
+                inlines: Vec::new(),
+            },
+        );
+        if !wrapped && anchor.behind {
+            self.behind.push(entry);
+        } else {
+            self.front.push(entry);
+        }
+    }
+
     /// Draw an anchored shape behind or in front of the page's flow according to its stated order;
     /// `false` when its anchor names something this flow cannot measure from.
     fn anchored_shape(&mut self, piece: &ShapePiece, line: &Line<'_>, paragraph_top: f64) -> bool {
@@ -5587,10 +6398,10 @@ impl<'a> Layout<'a> {
         let items = self.shape_items(piece, x, y);
         let sequence = self.shapes_seen;
         self.shapes_seen += 1;
-        if piece.behind {
-            self.behind.push((piece.order, sequence, items));
+        if anchor.behind {
+            self.behind.push((anchor.order, sequence, items));
         } else {
-            self.front.push((piece.order, sequence, items));
+            self.front.push((anchor.order, sequence, items));
         }
         true
     }
@@ -5663,41 +6474,73 @@ impl<'a> Layout<'a> {
             (self.section.page.width - self.section.page.left - self.section.page.right).max(0.0);
         let down =
             (self.section.page.height - self.section.page.top - self.section.page.bottom).max(0.0);
+        let odd = if self.page_printed != 0 {
+            self.page_printed % 2 == 1
+        } else {
+            self.number % 2 == 1
+        };
+        let left_edge = self.section.page.left;
+        let right_edge = self.section.page.width - self.section.page.right;
+        let top_edge = self.section.page.top;
+        let bottom_edge = self.section.page.height - self.section.page.bottom;
+        let resolved = |placement: Option<&Placement>, horizontal: bool| {
+            let placement = placement?;
+            let align = placement.align.as_deref().map(|align| {
+                match (align, horizontal, odd) {
+                    ("inside", true, true) | ("outside", true, false) => "left",
+                    ("inside", true, false) | ("outside", true, true) => "right",
+                    ("inside", false, true) | ("outside", false, false) => "top",
+                    ("inside", false, false) | ("outside", false, true) => "bottom",
+                    _ => align,
+                }
+                .to_string()
+            });
+            Some(Placement {
+                relative: placement.relative.clone(),
+                offset_pt: placement.offset_pt,
+                align,
+            })
+        };
+        let horizontal = resolved(anchor.horizontal.as_ref(), true);
         let x = placement(
-            anchor.horizontal.as_ref(),
+            horizontal.as_ref(),
             |relative| match relative {
                 "page" => Some(0.0),
-                "margin" | "leftMargin" | "rightMargin" | "insideMargin" | "outsideMargin" => {
-                    Some(self.section.page.left)
-                }
+                "margin" | "leftMargin" => Some(left_edge),
+                "rightMargin" => Some(right_edge),
+                "insideMargin" => Some(if odd { left_edge } else { right_edge }),
+                "outsideMargin" => Some(if odd { right_edge } else { left_edge }),
                 "column" | "character" | "paragraph" => Some(self.column_left),
                 _ => None,
             },
             |relative| match relative {
                 "page" => Some(self.section.page.width),
-                "margin" | "leftMargin" | "rightMargin" | "insideMargin" | "outsideMargin"
-                | "column" | "character" | "paragraph" => Some(across),
+                "margin" | "leftMargin" => Some(across),
+                "column" | "character" | "paragraph" => Some(self.column_width),
+                "rightMargin" | "insideMargin" | "outsideMargin" => Some(0.0),
                 _ => None,
             },
             width,
         )?;
+        let vertical = resolved(anchor.vertical.as_ref(), false);
         let y = placement(
-            anchor.vertical.as_ref(),
+            vertical.as_ref(),
             |relative| match relative {
                 "page" => Some(0.0),
-                "margin" | "topMargin" | "bottomMargin" | "insideMargin" | "outsideMargin" => {
-                    Some(self.section.page.top)
-                }
+                "margin" | "topMargin" => Some(top_edge),
+                "bottomMargin" => Some(bottom_edge),
+                "insideMargin" => Some(if odd { top_edge } else { bottom_edge }),
+                "outsideMargin" => Some(if odd { bottom_edge } else { top_edge }),
                 "paragraph" => Some(paragraph_top),
                 "line" => Some(line.top),
                 _ => None,
             },
             |relative| match relative {
                 "page" => Some(self.section.page.height),
-                "margin" | "topMargin" | "bottomMargin" | "insideMargin" | "outsideMargin" => {
-                    Some(down)
-                }
-                "paragraph" | "line" => Some((self.bottom - paragraph_top).max(0.0)),
+                "margin" | "topMargin" => Some(down),
+                "bottomMargin" | "insideMargin" | "outsideMargin" => Some(0.0),
+                "paragraph" => Some((self.bottom - paragraph_top).max(0.0)),
+                "line" => Some(Self::line_height(line)),
                 _ => None,
             },
             height,
@@ -5746,19 +6589,115 @@ impl<'a> Layout<'a> {
         true
     }
 
-    /// The left and right edges of a line in this flow's current column, mirrored for a paragraph
-    /// that runs right to left: its start indent comes off the right edge and its end indent off the
-    /// left.
-    fn bounds(&self, format: &ParagraphFormat, direction: Direction) -> (f64, f64) {
+    /// The line's horizontal bounds at the current vertical position, and the position it must
+    /// move to when a wrap leaves no room beside it for a stretch `required` points wide.
+    fn bounds_at(
+        &self,
+        format: &ParagraphFormat,
+        direction: Direction,
+        required: f64,
+    ) -> (f64, f64, Option<f64>) {
         let (left, right) = if direction == Direction::Rtl {
             (format.indent_right, format.indent_left)
         } else {
             (format.indent_left, format.indent_right)
         };
-        (
-            self.column_left + left,
-            self.column_left + self.column_width - right,
-        )
+        let base_left = self.column_left + left;
+        let base_right = self.column_left + self.column_width - right;
+        let height = self.wrap_height;
+        let top = self.y;
+        let bottom = top + height;
+        let mut line_left = base_left;
+        let mut line_right = base_right;
+        for rect in &self.wraps {
+            if top >= rect.bottom || bottom <= rect.top {
+                continue;
+            }
+            if rect.top_and_bottom {
+                return (base_left, base_right, Some(rect.bottom));
+            }
+            if rect.right <= line_left || rect.left >= line_right {
+                continue;
+            }
+            let left_room = (rect.left - line_left).max(0.0);
+            let right_room = (line_right - rect.right).max(0.0);
+            let fits = |room: f64| room > page::FIT && room + page::FIT >= required;
+            let left_usable = fits(left_room);
+            let right_usable = fits(right_room);
+            let on_right = match rect.side {
+                WrapSide::Left => {
+                    if left_usable {
+                        false
+                    } else {
+                        return (base_left, base_right, Some(rect.bottom));
+                    }
+                }
+                WrapSide::Right => {
+                    if right_usable {
+                        true
+                    } else {
+                        return (base_left, base_right, Some(rect.bottom));
+                    }
+                }
+                WrapSide::Largest | WrapSide::BothSides => {
+                    if !left_usable && !right_usable {
+                        return (base_left, base_right, Some(rect.bottom));
+                    }
+                    if left_usable && right_usable {
+                        left_room < right_room
+                    } else {
+                        right_usable
+                    }
+                }
+            };
+            if on_right {
+                line_left = line_left.max(rect.right);
+            } else {
+                line_right = line_right.min(rect.left);
+            }
+        }
+        (line_left, line_right, None)
+    }
+
+    /// Step the flow past any wrap band it cannot stand beside, answering whether it moved.
+    fn step_wrap(&mut self, format: &ParagraphFormat, direction: Direction) -> bool {
+        self.step_wrap_for(format, direction, 0.0)
+    }
+
+    /// Step the flow past any wrap band that leaves no room for a stretch `required` points wide.
+    fn step_wrap_for(
+        &mut self,
+        format: &ParagraphFormat,
+        direction: Direction,
+        required: f64,
+    ) -> bool {
+        let mut moved = false;
+        while let (_, _, Some(bottom)) = self.bounds_at(format, direction, required) {
+            if bottom <= self.y {
+                break;
+            }
+            self.y = bottom;
+            moved = true;
+        }
+        moved
+    }
+
+    /// The line's horizontal bounds, stepping past a wrap band first and keeping the line's top
+    /// with the flow.
+    fn refresh_bounds(&mut self, format: &ParagraphFormat, line: &mut Line<'_>) -> (f64, f64) {
+        if self.step_wrap(format, line.direction) {
+            line.top = self.y;
+        }
+        let (left, right, _) = self.bounds_at(format, line.direction, 0.0);
+        (left, right)
+    }
+
+    /// The left and right edges of a line in this flow's current column, mirrored for a paragraph
+    /// that runs right to left: its start indent comes off the right edge and its end indent off the
+    /// left. A wrap band the line cannot stand beside is stepped past by [`Self::step_wrap`].
+    fn bounds(&self, format: &ParagraphFormat, direction: Direction) -> (f64, f64) {
+        let (left, right, _) = self.bounds_at(format, direction, 0.0);
+        (left, right)
     }
 
     /// How many pages the section's blocks fill when its columns are laid out at their own widths,
@@ -6092,6 +7031,8 @@ impl<'a> Layout<'a> {
         self.y += leading;
         self.keep_space_before = false;
         let direction = Self::direction(paragraph);
+        self.wrap_height = paragraph.mark.size().max(1.0) * WRAP_LINE_HEIGHT;
+        self.step_wrap(format, direction);
         let (mut left, mut right) = self.bounds(format, direction);
         let atoms = atoms_of(&paragraph.items);
         let measure = self.measure(&atoms, direction);
@@ -6160,7 +7101,7 @@ impl<'a> Layout<'a> {
                         format,
                         &paragraph.mark,
                     );
-                    (left, right) = self.bounds(format, line.direction);
+                    (left, right) = self.refresh_bounds(format, &mut line);
                 }
                 Atom::Marker(text, look, justification, fallbacks) => {
                     closed = false;
@@ -6217,24 +7158,14 @@ impl<'a> Layout<'a> {
                             drawing.width,
                             drawing.height,
                         ) {
-                            match drawing
-                                .part
-                                .as_deref()
-                                .and_then(|part| self.package.picture(part))
-                            {
-                                Some(picture) => {
-                                    self.page.push(Item::Image(super::page::Image {
-                                        x_pt,
-                                        y_pt,
-                                        width_pt: drawing.width,
-                                        height_pt: drawing.height,
-                                        rotation_deg: drawing.rotation_deg,
-                                        flip_h: false,
-                                        flip_v: false,
-                                        picture,
-                                    }));
+                            self.anchored_picture(drawing, anchor, x_pt, y_pt);
+                            if line.empty() {
+                                let (new_left, new_right) = self.refresh_bounds(format, &mut line);
+                                if (new_left - left).abs() > page::FIT {
+                                    x = new_left + (x - left);
+                                    left = new_left;
                                 }
-                                None => self.page.add_unshown(UnshownKind::Picture, 1),
+                                right = new_right;
                             }
                             continue;
                         }
@@ -6248,7 +7179,7 @@ impl<'a> Layout<'a> {
                     let (space, spaces) = pending.take().unwrap_or((0.0, 0));
                     let spaces = if !line.empty() && x + space + drawing.width > right + page::FIT {
                         self.flush(&mut line, format, &paragraph.mark, left, right);
-                        (left, right) = self.bounds(format, line.direction);
+                        (left, right) = self.refresh_bounds(format, &mut line);
                         x = left;
                         0
                     } else {
@@ -6273,7 +7204,7 @@ impl<'a> Layout<'a> {
                     let (space, spaces) = pending.take().unwrap_or((0.0, 0));
                     let spaces = if !line.empty() && x + space + math.width > right + page::FIT {
                         self.flush(&mut line, format, &paragraph.mark, left, right);
-                        (left, right) = self.bounds(format, line.direction);
+                        (left, right) = self.refresh_bounds(format, &mut line);
                         x = left;
                         0
                     } else {
@@ -6296,7 +7227,7 @@ impl<'a> Layout<'a> {
                     }
                     if !line.empty() {
                         self.flush(&mut line, format, &paragraph.mark, left, right);
-                        (left, right) = self.bounds(format, line.direction);
+                        (left, right) = self.refresh_bounds(format, &mut line);
                     }
                     // The flush has placed the text the equation follows, so the body's top is now
                     // behind it: an equation standing after text keeps the gap above itself, exactly
@@ -6319,7 +7250,7 @@ impl<'a> Layout<'a> {
                         };
                         line.math(x, math, 0);
                         self.flush(&mut line, &display, &paragraph.mark, left, right);
-                        (left, right) = self.bounds(format, line.direction);
+                        (left, right) = self.refresh_bounds(format, &mut line);
                     }
                     // Every equation has drawn its own line: the paragraph's end draws none.
                     closed = true;
@@ -6338,7 +7269,7 @@ impl<'a> Layout<'a> {
                     let (space, spaces) = pending.take().unwrap_or((0.0, 0));
                     let spaces = if !line.empty() && x + space + shape.width > right + page::FIT {
                         self.flush(&mut line, format, &paragraph.mark, left, right);
-                        (left, right) = self.bounds(format, line.direction);
+                        (left, right) = self.refresh_bounds(format, &mut line);
                         x = left;
                         0
                     } else {
@@ -6355,7 +7286,7 @@ impl<'a> Layout<'a> {
                     let advance = space + line.measure(&self.page, look, &text);
                     if !line.empty() && x + advance > right + page::FIT {
                         self.flush(&mut line, format, &paragraph.mark, left, right);
-                        (left, right) = self.bounds(format, line.direction);
+                        (left, right) = self.refresh_bounds(format, &mut line);
                         x = left;
                         line.text(&self.page, x, &text, look, false, 0, None);
                     } else {
@@ -6382,7 +7313,7 @@ impl<'a> Layout<'a> {
                     // separates it by a space, as it separates any two runs that do not touch.
                     if !line.empty() && x + advance > right + page::FIT {
                         self.flush(&mut line, format, &paragraph.mark, left, right);
-                        (left, right) = self.bounds(format, line.direction);
+                        (left, right) = self.refresh_bounds(format, &mut line);
                         x = left;
                         line.text(&self.page, x, &text, look, true, 1, None);
                     } else {
@@ -6403,7 +7334,7 @@ impl<'a> Layout<'a> {
                     let mut spaces_before = between;
                     if !line.empty() && x + advance > right + page::FIT {
                         self.flush(&mut line, format, &paragraph.mark, left, right);
-                        (left, right) = self.bounds(format, line.direction);
+                        (left, right) = self.refresh_bounds(format, &mut line);
                         x = left;
                         spaced = false;
                         spaces_before = 0;
@@ -6432,7 +7363,7 @@ impl<'a> Layout<'a> {
                     closed = false;
                     pending = None;
                     self.flush(&mut line, format, &paragraph.mark, left, right);
-                    (left, right) = self.bounds(format, line.direction);
+                    (left, right) = self.refresh_bounds(format, &mut line);
                     x = left;
                 }
                 Atom::PageBreak => {
@@ -6450,7 +7381,7 @@ impl<'a> Layout<'a> {
                     } else {
                         self.turn();
                     }
-                    (left, right) = self.bounds(format, line.direction);
+                    (left, right) = self.refresh_bounds(format, &mut line);
                     x = left;
                     line.top = self.y;
                     line.start = left;
@@ -6468,7 +7399,7 @@ impl<'a> Layout<'a> {
                     } else {
                         self.next_column();
                     }
-                    (left, right) = self.bounds(format, line.direction);
+                    (left, right) = self.refresh_bounds(format, &mut line);
                     x = left;
                     line.top = self.y;
                     line.start = left;
@@ -6600,7 +7531,20 @@ impl<'a> Layout<'a> {
         format: &ParagraphFormat,
         mark: &Look,
     ) -> f64 {
-        let (left, right) = self.bounds(format, line.direction);
+        let required = advance_hint.max(0.0);
+        let mut x = x;
+        let (left, right) = if line.empty() {
+            let (old_left, _) = self.bounds(format, line.direction);
+            if self.step_wrap_for(format, line.direction, required) {
+                line.top = self.y;
+                let (left, _) = self.bounds(format, line.direction);
+                x = left + (x - old_left).max(0.0);
+            }
+            let (left, right, _) = self.bounds_at(format, line.direction, required);
+            (left, right)
+        } else {
+            self.bounds(format, line.direction)
+        };
         let mut placement = WordPlacement {
             layout: self,
             line,
@@ -6610,6 +7554,7 @@ impl<'a> Layout<'a> {
             x,
             space,
             spaces,
+            required,
             column: text::Column { left, right },
             hint: Some(advance_hint),
         };
@@ -7054,6 +7999,7 @@ impl<'a> Layout<'a> {
                 if self.stopped {
                     return;
                 }
+                self.step_wrap(format, line.direction);
                 let (new_left, new_right) = self.bounds(format, line.direction);
                 if new_right - new_left < old_right - old_left - page::FIT
                     && line.end - line.start > new_right - new_left + page::FIT
@@ -7462,24 +8408,8 @@ impl<'a> Layout<'a> {
                 drawing.width,
             );
             let first = self.page.items.len();
-            match drawing
-                .part
-                .as_deref()
-                .and_then(|part| self.package.picture(part))
-            {
-                Some(picture) => {
-                    self.page.push(Item::Image(super::page::Image {
-                        x_pt: x,
-                        y_pt: line.top,
-                        width_pt: drawing.width,
-                        height_pt: drawing.height,
-                        rotation_deg: drawing.rotation_deg,
-                        flip_h: false,
-                        flip_v: false,
-                        picture,
-                    }));
-                }
-                None => self.page.add_unshown(UnshownKind::Picture, 1),
+            if let Some(item) = self.picture_item(drawing, x, line.top) {
+                self.page.push(item);
             }
             if self.page.items.len() > first {
                 let at = self.page.inline(first, baseline);
@@ -8093,6 +9023,7 @@ struct WordPlacement<'a, 'b, 'c> {
     x: f64,
     space: f64,
     spaces: usize,
+    required: f64,
     column: text::Column,
     hint: Option<f64>,
 }
@@ -8184,6 +9115,12 @@ impl text::WordBreak for WordPlacement<'_, '_, '_> {
             self.column.left,
             self.column.right,
         );
+        if self
+            .layout
+            .step_wrap_for(self.format, self.line.direction, self.required)
+        {
+            self.line.top = self.layout.y;
+        }
         let (left, right) = self.layout.bounds(self.format, self.line.direction);
         self.column = text::Column { left, right };
         self.x = left;
@@ -8469,6 +9406,7 @@ mod tests {
         ),
         ("v", "urn:schemas-microsoft-com:vml"),
         ("o", "urn:schemas-microsoft-com:office:office"),
+        ("w10", "urn:schemas-microsoft-com:office:word"),
         (
             "mc",
             "http://schemas.openxmlformats.org/markup-compatibility/2006",
@@ -11182,6 +12120,632 @@ mod tests {
     }
 
     #[test]
+    fn an_anchored_picture_relative_to_a_column_uses_that_column_width() {
+        let picture = crate::test_support::build::png();
+        let section = SECTION.replace(
+            "</w:sectPr>",
+            r#"<w:cols w:num="2" w:space="720"/></w:sectPr>"#,
+        );
+        let blocks = concat!(
+            r#"<w:p><w:r><w:br w:type="column"/></w:r></w:p>"#,
+            r#"<w:p><w:r><w:drawing><wp:anchor><wp:simplePos x="0" y="0"/>"#,
+            r#"<wp:positionH relativeFrom="column"><wp:align>right</wp:align></wp:positionH>"#,
+            r#"<wp:positionV relativeFrom="page"><wp:posOffset>0</wp:posOffset></wp:positionV>"#,
+            r#"<wp:extent cx="914400" cy="457200"/><a:graphic>"#,
+            r#"<a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">"#,
+            r#"<pic:pic><pic:blipFill><a:blip r:embed="rIdMedia0"/></pic:blipFill></pic:pic>"#,
+            r"</a:graphicData></a:graphic></wp:anchor></w:drawing></w:r></w:p>",
+        );
+        let parts = package(&[
+            ("word/document.xml", body(blocks, &section).as_bytes()),
+            (
+                "word/_rels/document.xml.rels",
+                relationships(&[("rIdMedia0", "media/picture.png")]).as_bytes(),
+            ),
+            ("word/media/picture.png", &picture),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let pictures = pictures_of(&laid.pages[0].items);
+        assert_eq!(pictures.len(), 1, "{pictures:?}");
+        assert!(
+            (pictures[0].x_pt - (595.3 - 72.0 - 72.0)).abs() < 0.05,
+            "{}",
+            pictures[0].x_pt
+        );
+    }
+
+    #[test]
+    fn a_top_and_bottom_wrapped_picture_moves_following_text_below_it() {
+        let picture = crate::test_support::build::png();
+        let blocks = concat!(
+            r#"<w:p><w:r><w:drawing><wp:anchor><wp:simplePos x="0" y="0"/>"#,
+            r#"<wp:positionH relativeFrom="page"><wp:posOffset>3600000</wp:posOffset></wp:positionH>"#,
+            r#"<wp:positionV relativeFrom="page"><wp:posOffset>720000</wp:posOffset></wp:positionV>"#,
+            r#"<wp:extent cx="914400" cy="457200"/><wp:wrapTopAndBottom/><a:graphic>"#,
+            r#"<a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">"#,
+            r#"<pic:pic><pic:blipFill><a:blip r:embed="rIdMedia0"/></pic:blipFill></pic:pic>"#,
+            r#"</a:graphicData></a:graphic></wp:anchor></w:drawing></w:r>"#,
+            r"<w:r><w:t>Below</w:t></w:r></w:p>",
+        );
+        let parts = package(&[
+            ("word/document.xml", body(blocks, SECTION).as_bytes()),
+            (
+                "word/_rels/document.xml.rels",
+                relationships(&[("rIdMedia0", "media/picture.png")]).as_bytes(),
+            ),
+            ("word/media/picture.png", &picture),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let text = laid.pages[0]
+            .items
+            .iter()
+            .find_map(|item| match item {
+                Item::Text(text) if text.text == "Below" => Some(text),
+                _ => None,
+            })
+            .expect("the following text is drawn");
+        let bottom = (720_000.0 + 457_200.0) / page::EMU_PER_POINT;
+        assert!(text.geometry.baseline_pt > bottom, "{text:?}");
+    }
+
+    #[test]
+    fn anchored_picture_margins_land_on_the_margin_and_mirror_by_parity() {
+        let picture = crate::test_support::build::png();
+        let anchor = |horizontal: &str, vertical: &str, id: u32| {
+            format!(
+                concat!(
+                    r#"<w:p><w:r><w:drawing><wp:anchor><wp:simplePos x="0" y="0"/>"#,
+                    r#"<wp:positionH relativeFrom="{h}"><wp:posOffset>0</wp:posOffset></wp:positionH>"#,
+                    r#"<wp:positionV relativeFrom="{v}"><wp:posOffset>0</wp:posOffset></wp:positionV>"#,
+                    r#"<wp:extent cx="914400" cy="457200"/><wp:wrapNone/>"#,
+                    r#"<wp:docPr id="{id}" name="Picture {id}"/><a:graphic>"#,
+                    r#"<a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">"#,
+                    r#"<pic:pic><pic:blipFill><a:blip r:embed="rIdMedia0"/></pic:blipFill></pic:pic>"#,
+                    r#"</a:graphicData></a:graphic></wp:anchor></w:drawing></w:r></w:p>"#,
+                ),
+                h = horizontal,
+                v = vertical,
+                id = id
+            )
+        };
+        let blocks = format!(
+            "{}{}{}{}",
+            anchor("rightMargin", "page", 1),
+            anchor("page", "bottomMargin", 2),
+            anchor("outsideMargin", "page", 3),
+            anchor("insideMargin", "page", 4),
+        );
+        let parts = package(&[
+            ("word/document.xml", body(&blocks, SECTION).as_bytes()),
+            (
+                "word/_rels/document.xml.rels",
+                relationships(&[("rIdMedia0", "media/picture.png")]).as_bytes(),
+            ),
+            ("word/media/picture.png", &picture),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let pictures = pictures_of(&laid.pages[0].items);
+        assert_eq!(pictures.len(), 4, "{pictures:?}");
+        let page_width = 11906.0 / 20.0;
+        let page_height = 16838.0 / 20.0;
+        let margin = 72.0;
+        assert!(
+            (pictures[0].x_pt - (page_width - margin)).abs() < 0.01,
+            "{:?}",
+            pictures[0]
+        );
+        assert!(
+            (pictures[1].y_pt - (page_height - margin)).abs() < 0.01,
+            "{:?}",
+            pictures[1]
+        );
+        assert!(
+            (pictures[2].x_pt - (page_width - margin)).abs() < 0.01,
+            "{:?}",
+            pictures[2]
+        );
+        assert!(
+            (pictures[3].x_pt - margin).abs() < 0.01,
+            "{:?}",
+            pictures[3]
+        );
+    }
+
+    #[test]
+    fn anchored_picture_inside_and_outside_alignments_mirror_by_parity() {
+        let picture = crate::test_support::build::png();
+        let anchor = |relative: &str, align: &str, id: u32| {
+            format!(
+                concat!(
+                    r#"<w:p><w:r><w:drawing><wp:anchor><wp:simplePos x="0" y="0"/>"#,
+                    r#"<wp:positionH relativeFrom="{relative}"><wp:align>{align}</wp:align></wp:positionH>"#,
+                    r#"<wp:positionV relativeFrom="page"><wp:posOffset>0</wp:posOffset></wp:positionV>"#,
+                    r#"<wp:extent cx="914400" cy="457200"/><wp:wrapNone/>"#,
+                    r#"<wp:docPr id="{id}" name="Picture {id}"/><a:graphic>"#,
+                    r#"<a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">"#,
+                    r#"<pic:pic><pic:blipFill><a:blip r:embed="rIdMedia0"/></pic:blipFill></pic:pic>"#,
+                    r#"</a:graphicData></a:graphic></wp:anchor></w:drawing></w:r></w:p>"#,
+                ),
+                relative = relative,
+                align = align,
+                id = id
+            )
+        };
+        let blocks = format!(
+            "{}{}{}{}{}{}{}",
+            anchor("insideMargin", "center", 1),
+            anchor("outsideMargin", "center", 2),
+            anchor("page", "outside", 3),
+            r#"<w:p><w:r><w:br w:type="page"/></w:r></w:p>"#,
+            anchor("insideMargin", "center", 4),
+            anchor("outsideMargin", "center", 5),
+            anchor("page", "outside", 6),
+        );
+        let parts = package(&[
+            ("word/document.xml", body(&blocks, SECTION).as_bytes()),
+            (
+                "word/_rels/document.xml.rels",
+                relationships(&[("rIdMedia0", "media/picture.png")]).as_bytes(),
+            ),
+            ("word/media/picture.png", &picture),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert_eq!(laid.pages.len(), 2);
+        let odd = pictures_of(&laid.pages[0].items);
+        let even = pictures_of(&laid.pages[1].items);
+        assert!((odd[0].x_pt - even[1].x_pt).abs() < 0.01);
+        assert!((odd[1].x_pt - even[0].x_pt).abs() < 0.01);
+        assert!((odd[0].x_pt - odd[1].x_pt).abs() > 100.0);
+        assert!(odd[2].x_pt > odd[0].x_pt && even[2].x_pt < even[0].x_pt);
+    }
+
+    #[test]
+    fn a_picture_is_drawn_behind_text_only_when_it_states_no_wrap() {
+        let picture = crate::test_support::build::png();
+        let markup = |wrap: &str, behind: &str| {
+            format!(
+                concat!(
+                    r#"<w:p><w:r><w:drawing><wp:anchor behindDoc="{behind}" relativeHeight="1">"#,
+                    r#"<wp:simplePos x="0" y="0"/>"#,
+                    r#"<wp:positionH relativeFrom="page"><wp:posOffset>914400</wp:posOffset></wp:positionH>"#,
+                    r#"<wp:positionV relativeFrom="page"><wp:posOffset>914400</wp:posOffset></wp:positionV>"#,
+                    r#"<wp:extent cx="914400" cy="457200"/>{wrap}"#,
+                    r#"<wp:docPr id="1" name="Picture 1"/><a:graphic>"#,
+                    r#"<a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">"#,
+                    r#"<pic:pic><pic:blipFill><a:blip r:embed="rIdMedia0"/></pic:blipFill></pic:pic>"#,
+                    r#"</a:graphicData></a:graphic></wp:anchor></w:drawing></w:r></w:p>"#,
+                ),
+                behind = behind,
+                wrap = wrap
+            )
+        };
+        let build = |wrap: &str, behind: &str| {
+            let blocks = format!(
+                "<w:p><w:r><w:t>Text</w:t></w:r></w:p>{}",
+                markup(wrap, behind)
+            );
+            let parts = package(&[
+                ("word/document.xml", body(&blocks, SECTION).as_bytes()),
+                (
+                    "word/_rels/document.xml.rels",
+                    relationships(&[("rIdMedia0", "media/picture.png")]).as_bytes(),
+                ),
+                ("word/media/picture.png", &picture),
+            ]);
+            laid_out(&parts, Faces::carried()).expect("it renders")
+        };
+        let behind = build("<wp:wrapNone/>", "1");
+        let first_shape = behind.pages[0]
+            .items
+            .iter()
+            .position(|item| matches!(item, Item::Shape(_)));
+        let first_text = behind.pages[0]
+            .items
+            .iter()
+            .position(|item| matches!(item, Item::Text(_)));
+        assert!(first_shape < first_text, "a behind picture is drawn first");
+        let wrapped = build(r#"<wp:wrapSquare wrapText="bothSides"/>"#, "1");
+        let first_shape = wrapped.pages[0]
+            .items
+            .iter()
+            .position(|item| matches!(item, Item::Shape(_)));
+        let first_text = wrapped.pages[0]
+            .items
+            .iter()
+            .position(|item| matches!(item, Item::Text(_)));
+        assert!(
+            first_text < first_shape,
+            "a wrapped picture's behind flag does not put it behind the text"
+        );
+        let tight = build(r#"<wp:wrapTight wrapText="bothSides"/>"#, "0");
+        assert!(
+            tight.pages[0]
+                .report
+                .notes
+                .iter()
+                .any(|note| note.contains("wrap follows its outline")),
+            "{:?}",
+            tight.pages[0].report.notes
+        );
+    }
+
+    #[test]
+    fn a_floating_picture_with_no_room_beside_it_moves_text_below() {
+        let picture = crate::test_support::build::png();
+        let markup = |wrap: &str, width: &str| {
+            format!(
+                concat!(
+                    r#"<w:p><w:r><w:drawing><wp:anchor behindDoc="1" relativeHeight="1">"#,
+                    r#"<wp:simplePos x="0" y="0"/>"#,
+                    r#"<wp:positionH relativeFrom="page"><wp:posOffset>914400</wp:posOffset></wp:positionH>"#,
+                    r#"<wp:positionV relativeFrom="page"><wp:posOffset>914400</wp:posOffset></wp:positionV>"#,
+                    r#"<wp:extent cx="{width}" cy="635000"/>"#,
+                    r#"<wp:wrapSquare wrapText="{wrap}"/>"#,
+                    r#"<wp:docPr id="1" name="Picture 1"/><a:graphic>"#,
+                    r#"<a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">"#,
+                    r#"<pic:pic><pic:blipFill><a:blip r:embed="rIdMedia0"/></pic:blipFill></pic:pic>"#,
+                    r#"</a:graphicData></a:graphic></wp:anchor></w:drawing></w:r></w:p>"#,
+                ),
+                wrap = wrap,
+                width = width
+            )
+        };
+        for (wrap, width) in [("bothSides", "5588000"), ("right", "5359400")] {
+            let blocks = format!(
+                "{}<w:p><w:r><w:t>Wonderful world</w:t></w:r></w:p>",
+                markup(wrap, width)
+            );
+            let parts = package(&[
+                ("word/document.xml", body(&blocks, SECTION).as_bytes()),
+                (
+                    "word/_rels/document.xml.rels",
+                    relationships(&[("rIdMedia0", "media/picture.png")]).as_bytes(),
+                ),
+                ("word/media/picture.png", &picture),
+            ]);
+            let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+            let page = &laid.pages[0];
+            let placed = pictures_of(&page.items);
+            assert_eq!(placed.len(), 1);
+            let bottom = placed[0].y_pt + placed[0].height_pt;
+            let line = lines_of(&page.items)
+                .into_iter()
+                .next()
+                .expect("the paragraph draws a line");
+            assert!(
+                line.y_pt > bottom,
+                "{wrap}: the text starts below the picture ({line:?}, bottom {bottom})"
+            );
+        }
+    }
+
+    #[test]
+    fn a_wmf_preview_and_a_core_header_dib_are_drawn() {
+        let blocks = concat!(
+            r#"<w:p><w:r><w:drawing><wp:inline><wp:extent cx="914400" cy="457200"/>"#,
+            r#"<wp:docPr id="1" name="Picture 1"/><a:graphic>"#,
+            r#"<a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">"#,
+            r#"<pic:pic><pic:blipFill><a:blip r:embed="rIdWmf"/></pic:blipFill></pic:pic>"#,
+            r#"</a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>"#,
+            r#"<w:p><w:r><w:drawing><wp:inline><wp:extent cx="914400" cy="457200"/>"#,
+            r#"<wp:docPr id="2" name="Picture 2"/><a:graphic>"#,
+            r#"<a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">"#,
+            r#"<pic:pic><pic:blipFill><a:blip r:embed="rIdDib"/></pic:blipFill></pic:pic>"#,
+            r#"</a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>"#,
+        );
+        let wmf = crate::test_support::build::wmf_with_bitmap();
+        let dib = crate::test_support::build::os2_dib();
+        let parts = package(&[
+            ("word/document.xml", body(blocks, SECTION).as_bytes()),
+            (
+                "word/_rels/document.xml.rels",
+                relationships(&[
+                    ("rIdWmf", "media/picture.wmf"),
+                    ("rIdDib", "media/picture.dib"),
+                ])
+                .as_bytes(),
+            ),
+            ("word/media/picture.wmf", &wmf),
+            ("word/media/picture.dib", &dib),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert_eq!(page.report.unshown.count(UnshownKind::Picture), 0);
+        assert_eq!(pictures_of(&page.items).len(), 2);
+        assert!(
+            page.report
+                .notes
+                .iter()
+                .any(|note| note.contains("drawn from its raster preview")),
+            "{:?}",
+            page.report.notes
+        );
+    }
+
+    #[test]
+    fn a_svg_picture_is_drawn_from_its_raster_preview_and_named_as_that() {
+        let preview = crate::test_support::build::png();
+        let svg = crate::test_support::build::svg();
+        let blocks = concat!(
+            r#"<w:p><w:r><w:drawing><wp:inline><wp:extent cx="914400" cy="457200"/>"#,
+            r#"<wp:docPr id="1" name="Picture 1"/><a:graphic>"#,
+            r#"<a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">"#,
+            r#"<pic:pic><pic:blipFill><a:blip r:embed="rIdPreview">"#,
+            r#"<a:extLst><a:ext uri="{96DAC541-7B7A-43D3-8B79-37D633B846F1}">"#,
+            r#"<asvg:svgBlip xmlns:asvg="http://schemas.microsoft.com/office/drawing/2016/SVG/main" r:embed="rIdSvg"/>"#,
+            r#"</a:ext></a:extLst></a:blip></pic:blipFill></pic:pic>"#,
+            r#"</a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>"#,
+        );
+        let parts = package(&[
+            ("word/document.xml", body(blocks, SECTION).as_bytes()),
+            (
+                "word/_rels/document.xml.rels",
+                relationships(&[
+                    ("rIdPreview", "media/preview.png"),
+                    ("rIdSvg", "media/picture.svg"),
+                ])
+                .as_bytes(),
+            ),
+            ("word/media/preview.png", &preview),
+            ("word/media/picture.svg", &svg),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert_eq!(pictures_of(&laid.pages[0].items).len(), 1);
+        assert!(
+            laid.pages[0]
+                .report
+                .notes
+                .iter()
+                .any(|note| note.contains("drawn from its raster preview")),
+            "{:?}",
+            laid.pages[0].report.notes
+        );
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Picture), 0);
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Drawing), 0);
+        assert!(
+            laid.unshown.is_empty(),
+            "the SVG part drawn through its preview is not also a document-level drawing: {:?}",
+            laid.unshown
+        );
+    }
+
+    #[test]
+    fn an_svg_named_only_in_svg_blip_is_one_page_picture_loss() {
+        let svg = crate::test_support::build::svg();
+        let blocks = concat!(
+            r#"<w:p><w:r><w:drawing><wp:inline><wp:extent cx="914400" cy="457200"/>"#,
+            r#"<wp:docPr id="1" name="Picture 1" descr="SVG only"/><a:graphic>"#,
+            r#"<a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">"#,
+            r#"<pic:pic><pic:blipFill><a:blip>"#,
+            r#"<a:extLst><a:ext uri="{96DAC541-7B7A-43D3-8B79-37D633B846F1}">"#,
+            r#"<asvg:svgBlip xmlns:asvg="http://schemas.microsoft.com/office/drawing/2016/SVG/main" r:embed="rIdSvg"/>"#,
+            r#"</a:ext></a:extLst></a:blip></pic:blipFill></pic:pic>"#,
+            r#"</a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>"#,
+        );
+        let parts = package(&[
+            ("word/document.xml", body(blocks, SECTION).as_bytes()),
+            (
+                "word/_rels/document.xml.rels",
+                relationships(&[("rIdSvg", "media/picture.svg")]).as_bytes(),
+            ),
+            ("word/media/picture.svg", &svg),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Picture), 1);
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Shape), 0);
+        assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
+        assert!(
+            laid.pages[0]
+                .report
+                .notes
+                .iter()
+                .any(|note| note.contains("SVG only")),
+            "{:?}",
+            laid.pages[0].report.notes
+        );
+        assert!(
+            laid.pages[0]
+                .report
+                .notes
+                .iter()
+                .all(|note| !note.contains("drawn from its raster preview")),
+            "{:?}",
+            laid.pages[0].report.notes
+        );
+    }
+
+    #[test]
+    fn an_empty_picture_shape_is_one_picture_loss_without_a_preview_note() {
+        let preview = crate::test_support::build::png();
+        let svg = crate::test_support::build::svg();
+        let shape = concat!(
+            r#"<wps:wsp><wps:spPr><a:xfrm rot="5400000"/>"#,
+            r#"<a:custGeom><a:pathLst/></a:custGeom>"#,
+            r#"<a:blipFill><a:blip r:embed="rIdPreview">"#,
+            r#"<a:extLst><a:ext uri="{96DAC541-7B7A-43D3-8B79-37D633B846F1}">"#,
+            r#"<asvg:svgBlip xmlns:asvg="http://schemas.microsoft.com/office/drawing/2016/SVG/main" r:embed="rIdSvg"/>"#,
+            r#"</a:ext></a:extLst></a:blip></a:blipFill></wps:spPr>"#,
+            r#"<wps:txbx><w:txbxContent><w:p><w:r><w:t>Text</w:t></w:r></w:p></w:txbxContent></wps:txbx>"#,
+            r#"</wps:wsp>"#,
+        );
+        let drawing = anchored_wps("", "914400", "457200", "914400", "914400", shape);
+        let blocks = format!(r"<w:p><w:r>{drawing}</w:r></w:p>");
+        let parts = package(&[
+            ("word/document.xml", body(&blocks, SECTION).as_bytes()),
+            (
+                "word/_rels/document.xml.rels",
+                relationships(&[
+                    ("rIdPreview", "media/preview.png"),
+                    ("rIdSvg", "media/picture.svg"),
+                ])
+                .as_bytes(),
+            ),
+            ("word/media/preview.png", &preview),
+            ("word/media/picture.svg", &svg),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Picture), 1);
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Shape), 0);
+        assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
+        assert!(
+            laid.pages[0]
+                .report
+                .notes
+                .iter()
+                .all(|note| !note.contains("drawn from its raster preview")),
+            "{:?}",
+            laid.pages[0].report.notes
+        );
+    }
+
+    #[test]
+    fn a_drawn_picture_part_is_not_counted_undrawn_by_a_later_empty_placement() {
+        let picture = crate::test_support::build::png();
+        let filled = concat!(
+            r#"<wps:wsp><wps:cNvPr id="1" name="Filled" descr="First alt"/>"#,
+            r#"<wps:spPr><a:xfrm/><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>"#,
+            r#"<a:blipFill><a:blip r:embed="rIdMedia0"/></a:blipFill></wps:spPr></wps:wsp>"#,
+        );
+        let empty = concat!(
+            r#"<wps:wsp><wps:cNvPr id="2" name="Empty" descr="Later alt"/>"#,
+            r#"<wps:spPr><a:xfrm/><a:custGeom><a:pathLst/></a:custGeom>"#,
+            r#"<a:blipFill><a:blip r:embed="rIdMedia0"/></a:blipFill></wps:spPr></wps:wsp>"#,
+        );
+        let drawing = |shape: &str| anchored_wps("", "914400", "457200", "0", "0", shape);
+        let blocks = format!(
+            "<w:p><w:r>{}{}</w:r></w:p>",
+            drawing(filled),
+            drawing(empty)
+        );
+        let parts = package(&[
+            ("word/document.xml", body(&blocks, SECTION).as_bytes()),
+            (
+                "word/_rels/document.xml.rels",
+                relationships(&[("rIdMedia0", "media/picture.png")]).as_bytes(),
+            ),
+            ("word/media/picture.png", &picture),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert_eq!(pictures_of(&laid.pages[0].items).len(), 1);
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Picture), 0);
+        assert!(
+            laid.pages[0]
+                .report
+                .notes
+                .iter()
+                .any(|note| note.contains("First alt"))
+        );
+        assert!(
+            laid.pages[0]
+                .report
+                .notes
+                .iter()
+                .all(|note| !note.contains("Later alt")),
+            "{:?}",
+            laid.pages[0].report.notes
+        );
+    }
+
+    #[test]
+    fn an_explicit_identity_lum_leaves_a_picture_treatment_identity() {
+        let picture = crate::test_support::build::png();
+        let shape = concat!(
+            r#"<wps:wsp><wps:spPr><a:xfrm/><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>"#,
+            r#"<a:blipFill><a:blip r:embed="rIdMedia0">"#,
+            r#"<a:lum bright="0" contrast="0"/></a:blip></a:blipFill></wps:spPr></wps:wsp>"#,
+        );
+        let drawing = anchored_wps("", "914400", "457200", "0", "0", shape);
+        let parts = package(&[
+            (
+                "word/document.xml",
+                body(&format!("<w:p><w:r>{drawing}</w:r></w:p>"), SECTION).as_bytes(),
+            ),
+            (
+                "word/_rels/document.xml.rels",
+                relationships(&[("rIdMedia0", "media/picture.png")]).as_bytes(),
+            ),
+            ("word/media/picture.png", &picture),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let shapes = shapes_of(&laid.pages[0].items);
+        let Fill::Picture { treatment, .. } = &shapes[0].paths[0].fill else {
+            panic!("the shape is a picture fill");
+        };
+        assert!(treatment.is_identity());
+    }
+
+    #[test]
+    fn a_word_shape_picture_fill_reports_the_shape_s_alt_text() {
+        let picture = crate::test_support::build::png();
+        let shape = concat!(
+            r#"<wps:wsp><wps:cNvPr id="1" name="Picture" descr="Shape alt"/>"#,
+            r#"<wps:spPr><a:xfrm/><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>"#,
+            r#"<a:blipFill><a:blip r:embed="rIdMedia0"/></a:blipFill></wps:spPr></wps:wsp>"#,
+        );
+        let drawing = anchored_wps("", "914400", "457200", "0", "0", shape);
+        let parts = package(&[
+            (
+                "word/document.xml",
+                body(&format!("<w:p><w:r>{drawing}</w:r></w:p>"), SECTION).as_bytes(),
+            ),
+            (
+                "word/_rels/document.xml.rels",
+                relationships(&[("rIdMedia0", "media/picture.png")]).as_bytes(),
+            ),
+            ("word/media/picture.png", &picture),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert!(
+            laid.pages[0]
+                .report
+                .notes
+                .iter()
+                .any(|note| note.contains("Shape alt")),
+            "{:?}",
+            laid.pages[0].report.notes
+        );
+    }
+
+    #[test]
+    fn a_group_draws_every_picture_child_in_its_own_space() {
+        let picture = crate::test_support::build::png();
+        let group = concat!(
+            r#"<w:p><w:r><w:drawing><wp:anchor><wp:simplePos x="0" y="0"/>"#,
+            r#"<wp:positionH relativeFrom="page"><wp:posOffset>0</wp:posOffset></wp:positionH>"#,
+            r#"<wp:positionV relativeFrom="page"><wp:posOffset>0</wp:posOffset></wp:positionV>"#,
+            r#"<wp:extent cx="2540000" cy="1270000"/><a:graphic><a:graphicData>"#,
+            r#"<wpg:wgp><wpg:grpSpPr><a:xfrm>"#,
+            r#"<a:off x="0" y="0"/><a:ext cx="2540000" cy="1270000"/>"#,
+            r#"<a:chOff x="0" y="0"/><a:chExt cx="1270000" cy="635000"/></a:xfrm></wpg:grpSpPr>"#,
+            r#"<pic:pic><pic:nvPicPr><pic:cNvPr id="1" name="First"/><pic:cNvPicPr/></pic:nvPicPr>"#,
+            r#"<pic:blipFill><a:blip r:embed="rIdMedia0"/></pic:blipFill>"#,
+            r#"<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="635000" cy="635000"/></a:xfrm>"#,
+            r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic>"#,
+            r#"<pic:pic><pic:nvPicPr><pic:cNvPr id="2" name="Second"/><pic:cNvPicPr/></pic:nvPicPr>"#,
+            r#"<pic:blipFill><a:blip r:embed="rIdMedia0"/></pic:blipFill>"#,
+            r#"<pic:spPr><a:xfrm><a:off x="635000" y="0"/><a:ext cx="635000" cy="635000"/></a:xfrm>"#,
+            r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic>"#,
+            r#"</wpg:wgp></a:graphicData></a:graphic></wp:anchor></w:drawing></w:r></w:p>"#,
+        );
+        let parts = package(&[
+            ("word/document.xml", body(group, SECTION).as_bytes()),
+            (
+                "word/_rels/document.xml.rels",
+                relationships(&[("rIdMedia0", "media/picture.png")]).as_bytes(),
+            ),
+            ("word/media/picture.png", &picture),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let pictures = pictures_of(&laid.pages[0].items);
+        assert_eq!(pictures.len(), 2, "{pictures:?}");
+        assert!(pictures[1].x_pt > pictures[0].x_pt, "{pictures:?}");
+        assert!(
+            (pictures[1].x_pt - pictures[0].x_pt - 100.0).abs() < 0.01,
+            "{pictures:?}"
+        );
+    }
+
+    #[test]
     fn an_anchored_equation_is_drawn_at_its_anchor() {
         // An equation a floating drawing holds is drawn where the anchor puts it, not inline in the
         // paragraph the drawing stands in: the frame's own position is what the page states.
@@ -12259,6 +13823,602 @@ mod tests {
     }
 
     #[test]
+    fn a_vml_picture_applies_its_crop_treatment_and_title() {
+        let picture = crate::test_support::build::png();
+        let blocks = concat!(
+            r#"<w:p><w:r><w:pict><v:shape style="width:72pt;height:72pt">"#,
+            r#"<v:imagedata r:id="rIdMedia0" o:title="Alt VML" cropleft="0.25" croptop="0.1" cropright="0.25" cropbottom="0.1" gain="0.5" blacklevel="0.25" grayscale="t"/>"#,
+            r"</v:shape></w:pict></w:r></w:p>",
+        );
+        let parts = package(&[
+            ("word/document.xml", body(blocks, SECTION).as_bytes()),
+            (
+                "word/_rels/document.xml.rels",
+                relationships(&[("rIdMedia0", "media/picture.png")]).as_bytes(),
+            ),
+            ("word/media/picture.png", &picture),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        let shapes = shapes_of(&page.items);
+        let Fill::Picture {
+            crop, treatment, ..
+        } = &shapes[0].paths[0].fill
+        else {
+            panic!("the VML picture is a picture fill");
+        };
+        assert_eq!(crop, &Some([0.25, 0.1, 0.25, 0.1]));
+        assert!(treatment.greyscale);
+        assert_eq!(treatment.contrast, Some(-0.5));
+        assert_eq!(treatment.brightness, Some(0.5));
+        assert!(
+            page.report
+                .notes
+                .iter()
+                .any(|line| line.contains("Alt VML")),
+            "{:?}",
+            page.report.notes
+        );
+    }
+
+    #[test]
+    fn a_vml_picture_applies_shape_and_fill_opacity() {
+        let picture = crate::test_support::build::png();
+        let cases = [
+            (
+                r#"<v:shape style="width:72pt;height:72pt;opacity:0.5">"#,
+                r#"<v:imagedata r:id="rIdMedia0"/>"#,
+            ),
+            (
+                r#"<v:shape style="width:72pt;height:72pt">"#,
+                r#"<v:fill opacity="0.5"/><v:imagedata r:id="rIdMedia0"/>"#,
+            ),
+        ];
+        for (shape, child) in cases {
+            let blocks =
+                format!(r"<w:p><w:r><w:pict>{shape}{child}</v:shape></w:pict></w:r></w:p>");
+            let parts = package(&[
+                ("word/document.xml", body(&blocks, SECTION).as_bytes()),
+                (
+                    "word/_rels/document.xml.rels",
+                    relationships(&[("rIdMedia0", "media/picture.png")]).as_bytes(),
+                ),
+                ("word/media/picture.png", &picture),
+            ]);
+            let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+            let shapes = shapes_of(&laid.pages[0].items);
+            let Fill::Picture { alpha, .. } = &shapes[0].paths[0].fill else {
+                panic!("the VML picture is a picture fill");
+            };
+            assert!((alpha - 0.5).abs() < 1e-9, "opacity is applied: {alpha}");
+        }
+    }
+
+    #[test]
+    fn a_malformed_crop_is_named_and_not_applied() {
+        let picture = crate::test_support::build::png();
+        let blocks = concat!(
+            r#"<w:p><w:r><w:pict><v:shape style="width:72pt;height:72pt">"#,
+            r#"<v:imagedata r:id="rIdMedia0" cropleft="0.6" cropright="0.4"/>"#,
+            r"</v:shape></w:pict></w:r></w:p>",
+        );
+        let parts = package(&[
+            ("word/document.xml", body(blocks, SECTION).as_bytes()),
+            (
+                "word/_rels/document.xml.rels",
+                relationships(&[("rIdMedia0", "media/picture.png")]).as_bytes(),
+            ),
+            ("word/media/picture.png", &picture),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        let shapes = shapes_of(&page.items);
+        let Fill::Picture { crop, .. } = &shapes[0].paths[0].fill else {
+            panic!("the VML picture is a picture fill");
+        };
+        assert_eq!(crop, &None, "the impossible crop is not applied");
+        assert_eq!(
+            page.report.unshown.count(UnshownKind::ShapeFill),
+            1,
+            "the malformed crop is named"
+        );
+    }
+
+    #[test]
+    fn a_vml_picture_reads_fixed_point_crop_and_opacity() {
+        let picture = crate::test_support::build::png();
+        let blocks = concat!(
+            r#"<w:p><w:r><w:pict><v:shape style="width:72pt;height:72pt;opacity:52429f">"#,
+            r#"<v:imagedata r:id="rIdMedia0" cropleft="32429f"/>"#,
+            r"</v:shape></w:pict></w:r></w:p>",
+        );
+        let parts = package(&[
+            ("word/document.xml", body(blocks, SECTION).as_bytes()),
+            (
+                "word/_rels/document.xml.rels",
+                relationships(&[("rIdMedia0", "media/picture.png")]).as_bytes(),
+            ),
+            ("word/media/picture.png", &picture),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let shapes = shapes_of(&laid.pages[0].items);
+        let Fill::Picture { crop, alpha, .. } = &shapes[0].paths[0].fill else {
+            panic!("the VML picture is a picture fill");
+        };
+        let crop = crop.expect("the fixed-point crop is read");
+        assert!((crop[0] - 32_429.0 / 65_536.0).abs() < 1e-9, "{crop:?}");
+        assert!((alpha - 52_429.0 / 65_536.0).abs() < 1e-9, "{alpha}");
+    }
+
+    #[test]
+    fn a_vml_group_draws_its_picture_children() {
+        let picture = crate::test_support::build::png();
+        let blocks = concat!(
+            r#"<w:p><w:r><w:pict><v:group style="width:144pt;height:72pt" coordsize="144,72">"#,
+            r#"<v:shape style="width:72pt;height:36pt"><v:imagedata r:id="rIdMedia0"/></v:shape>"#,
+            r"</v:group></w:pict></w:r></w:p>",
+        );
+        let parts = package(&[
+            ("word/document.xml", body(blocks, SECTION).as_bytes()),
+            (
+                "word/_rels/document.xml.rels",
+                relationships(&[("rIdMedia0", "media/picture.png")]).as_bytes(),
+            ),
+            ("word/media/picture.png", &picture),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert_eq!(pictures_of(&laid.pages[0].items).len(), 1);
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Picture), 0);
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Shape), 0);
+    }
+
+    #[test]
+    fn a_vml_picture_inherits_its_shapetype_fill_and_opacity() {
+        let picture = crate::test_support::build::png();
+        let blocks = concat!(
+            r#"<w:p><w:r><w:pict>"#,
+            r##"<v:shapetype id="_x0000_t5"><v:fill color="#ff0000" fillopacity="50%"/></v:shapetype>"##,
+            r##"<v:shape type="#_x0000_t5" style="width:72pt;height:36pt"><v:imagedata r:id="rIdMedia0"/></v:shape>"##,
+            r"</w:pict></w:r></w:p>",
+        );
+        let parts = package(&[
+            ("word/document.xml", body(blocks, SECTION).as_bytes()),
+            (
+                "word/_rels/document.xml.rels",
+                relationships(&[("rIdMedia0", "media/picture.png")]).as_bytes(),
+            ),
+            ("word/media/picture.png", &picture),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert_eq!(page.report.unshown.count(UnshownKind::ShapeFill), 1);
+        let shapes = shapes_of(&page.items);
+        let Fill::Picture { alpha, .. } = &shapes[0].paths[0].fill else {
+            panic!("the VML picture is a picture fill");
+        };
+        assert!((alpha - 0.5).abs() < 1e-9, "{alpha}");
+    }
+
+    #[test]
+    fn a_vml_vector_element_carrying_a_picture_draws_it_and_names_its_geometry() {
+        let picture = crate::test_support::build::png();
+        let blocks = concat!(
+            r##"<w:p><w:r><w:pict><v:rect style="width:72pt;height:36pt" filled="t" fillcolor="#ff0000" path="m 0,0 l 10,0 x e">"##,
+            r#"<v:imagedata r:id="rIdMedia0"/></v:rect></w:pict></w:r></w:p>"#,
+        );
+        let parts = package(&[
+            ("word/document.xml", body(blocks, SECTION).as_bytes()),
+            (
+                "word/_rels/document.xml.rels",
+                relationships(&[("rIdMedia0", "media/picture.png")]).as_bytes(),
+            ),
+            ("word/media/picture.png", &picture),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert_eq!(pictures_of(&page.items).len(), 1);
+        assert_eq!(page.report.unshown.count(UnshownKind::Shape), 0);
+        assert_eq!(page.report.unshown.count(UnshownKind::ShapeGeometry), 1);
+        assert_eq!(page.report.unshown.count(UnshownKind::ShapeFill), 1);
+    }
+
+    #[test]
+    fn a_vml_text_box_shape_holding_a_picture_draws_both() {
+        let picture = crate::test_support::build::png();
+        let blocks = concat!(
+            r#"<w:p><w:r><w:pict><v:shape style="width:72pt;height:36pt">"#,
+            r#"<v:imagedata r:id="rIdMedia0"/><v:textbox><w:txbxContent><w:p><w:r><w:t>Inside</w:t></w:r></w:p></w:txbxContent></v:textbox>"#,
+            r"</v:shape></w:pict></w:r></w:p>",
+        );
+        let parts = package(&[
+            ("word/document.xml", body(blocks, SECTION).as_bytes()),
+            (
+                "word/_rels/document.xml.rels",
+                relationships(&[("rIdMedia0", "media/picture.png")]).as_bytes(),
+            ),
+            ("word/media/picture.png", &picture),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert_eq!(pictures_of(&page.items).len(), 1);
+        assert!(
+            page.items
+                .iter()
+                .any(|item| matches!(item, Item::Text(text) if text.text == "Inside"))
+        );
+    }
+
+    #[test]
+    fn a_vml_text_box_holding_a_picture_draws_it_once() {
+        let picture = crate::test_support::build::png();
+        let blocks = concat!(
+            r#"<w:p><w:r><w:pict><v:shape style="width:72pt;height:72pt"><v:textbox><w:txbxContent>"#,
+            r#"<w:p><w:r><w:pict><v:shape style="width:36pt;height:18pt"><v:imagedata r:id="rIdMedia0"/></v:shape></w:pict></w:r></w:p>"#,
+            r"</w:txbxContent></v:textbox></v:shape></w:pict></w:r></w:p>",
+        );
+        let parts = package(&[
+            ("word/document.xml", body(blocks, SECTION).as_bytes()),
+            (
+                "word/_rels/document.xml.rels",
+                relationships(&[("rIdMedia0", "media/picture.png")]).as_bytes(),
+            ),
+            ("word/media/picture.png", &picture),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert_eq!(pictures_of(&page.items).len(), 1);
+        assert_eq!(page.report.unshown.count(UnshownKind::Picture), 0);
+    }
+
+    #[test]
+    fn a_legacy_shape_keeps_its_own_picture_when_its_text_box_holds_a_chart() {
+        let picture = crate::test_support::build::png();
+        let blocks = format!(
+            r#"<w:p><w:r><w:pict><v:shape style="width:72pt;height:36pt"><v:imagedata r:id="rIdMedia0"/><v:textbox><w:txbxContent>{}<w:p><w:r><w:t>Inside</w:t></w:r></w:p></w:txbxContent></v:textbox></v:shape></w:pict></w:r></w:p>"#,
+            chart("rIdChart")
+        );
+        let rels = concat!(
+            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
+            r#"<Relationship Id="rIdMedia0" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/picture.png"/>"#,
+            r#"<Relationship Id="rIdChart" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="charts/chart1.xml"/>"#,
+            r"</Relationships>"
+        );
+        let parts = package(&[
+            ("word/document.xml", body(&blocks, SECTION).as_bytes()),
+            ("word/_rels/document.xml.rels", rels.as_bytes()),
+            ("word/media/picture.png", &picture),
+            ("word/charts/chart1.xml", b"<c:chartSpace/>"),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert_eq!(pictures_of(&page.items).len(), 1);
+        assert!(
+            page.items
+                .iter()
+                .any(|item| matches!(item, Item::Text(text) if text.text == "Inside"))
+        );
+    }
+
+    #[test]
+    fn a_vml_group_text_box_keeps_its_text_when_its_content_holds_an_object() {
+        let blocks = concat!(
+            r#"<w:p><w:r><w:pict><v:group style="width:144pt;height:72pt" coordsize="144,72">"#,
+            r#"<v:shape style="width:72pt;height:36pt"><w:txbxContent>"#,
+            r#"<w:p><w:r><w:t>Boxed</w:t></w:r></w:p>"#,
+            r#"<w:p><w:r><w:object><o:OLEObject r:id="rIdObject"/></w:object></w:r></w:p>"#,
+            r#"</w:txbxContent></v:shape></v:group></w:pict></w:r></w:p>"#,
+        );
+        let parts = package(&[("word/document.xml", body(blocks, SECTION).as_bytes())]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert!(
+            page.items
+                .iter()
+                .any(|item| matches!(item, Item::Text(text) if text.text == "Boxed"))
+        );
+    }
+
+    #[test]
+    fn a_vml_picture_shapetype_rectangle_names_no_geometry_loss() {
+        let picture = crate::test_support::build::png();
+        let blocks = concat!(
+            r#"<w:p><w:r><w:pict>"#,
+            r##"<v:shapetype id="_x0000_t75" coordsize="21600,21600" o:spt="75" o:preferrelative="t" path="m@4@5l@4@11@9@11@9@5xe" filled="f" stroked="f"><v:stroke joinstyle="miter"/></v:shapetype>"##,
+            r##"<v:shape type="#_x0000_t75" style="width:72pt;height:36pt"><v:imagedata r:id="rIdMedia0"/></v:shape>"##,
+            r"</w:pict></w:r></w:p>",
+        );
+        let parts = package(&[
+            ("word/document.xml", body(blocks, SECTION).as_bytes()),
+            (
+                "word/_rels/document.xml.rels",
+                relationships(&[("rIdMedia0", "media/picture.png")]).as_bytes(),
+            ),
+            ("word/media/picture.png", &picture),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert_eq!(pictures_of(&page.items).len(), 1);
+        assert_eq!(page.report.unshown.count(UnshownKind::ShapeGeometry), 0);
+    }
+
+    #[test]
+    fn a_vml_floating_picture_stands_at_its_anchor_and_wraps() {
+        let picture = crate::test_support::build::png();
+        let blocks = concat!(
+            r#"<w:p><w:r><w:pict><v:shape style="position:absolute;margin-left:100pt;margin-top:50pt;width:72pt;height:36pt;mso-position-horizontal-relative:page;mso-position-vertical-relative:page">"#,
+            r#"<v:imagedata r:id="rIdMedia0"/><w10:wrap type="square" side="right"/>"#,
+            r"</v:shape></w:pict></w:r><w:r><w:t>Wrapped</w:t></w:r></w:p>",
+        );
+        let parts = package(&[
+            ("word/document.xml", body(blocks, SECTION).as_bytes()),
+            (
+                "word/_rels/document.xml.rels",
+                relationships(&[("rIdMedia0", "media/picture.png")]).as_bytes(),
+            ),
+            ("word/media/picture.png", &picture),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let pictures = pictures_of(&laid.pages[0].items);
+        assert_eq!(pictures.len(), 1);
+        assert!((pictures[0].x_pt - 100.0).abs() < 0.01, "{:?}", pictures[0]);
+        assert!((pictures[0].y_pt - 50.0).abs() < 0.01, "{:?}", pictures[0]);
+        let text = laid.pages[0]
+            .items
+            .iter()
+            .find_map(|item| match item {
+                Item::Text(text) if text.text == "Wrapped" => Some(text),
+                _ => None,
+            })
+            .expect("the wrapped text is drawn");
+        assert!(text.geometry.x_pt >= 171.9, "{}", text.geometry.x_pt);
+    }
+
+    #[test]
+    fn a_vml_wrap_side_and_distance_place_text_beside_the_picture() {
+        let picture = crate::test_support::build::png();
+        let blocks = concat!(
+            r#"<w:p><w:r><w:pict><v:shape style="position:absolute;margin-left:100pt;margin-top:50pt;width:72pt;height:36pt;mso-wrap-distance-right:10pt;mso-position-horizontal-relative:page;mso-position-vertical-relative:page">"#,
+            r#"<v:imagedata r:id="rIdMedia0"/><w10:wrap type="square" side="right"/>"#,
+            r"</v:shape></w:pict></w:r><w:r><w:t>Text beside the picture wraps on its right side.</w:t></w:r></w:p>",
+        );
+        let parts = package(&[
+            ("word/document.xml", body(blocks, SECTION).as_bytes()),
+            (
+                "word/_rels/document.xml.rels",
+                relationships(&[("rIdMedia0", "media/picture.png")]).as_bytes(),
+            ),
+            ("word/media/picture.png", &picture),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let text = laid.pages[0]
+            .items
+            .iter()
+            .find_map(|item| match item {
+                Item::Text(text) if text.text == "Text" => Some(text),
+                _ => None,
+            })
+            .expect("the paragraph's text is drawn");
+        assert!(
+            text.geometry.x_pt >= 181.9,
+            "the wrap distance keeps the text right of the picture: {}",
+            text.geometry.x_pt
+        );
+    }
+
+    #[test]
+    fn a_vml_floating_picture_uses_its_alignment_and_relative_base() {
+        let picture = crate::test_support::build::png();
+        let blocks = concat!(
+            r#"<w:p><w:r><w:pict><v:shape style="position:absolute;width:72pt;height:36pt;mso-position-horizontal:center;mso-position-horizontal-relative:margin;mso-position-vertical:bottom;mso-position-vertical-relative:margin">"#,
+            r#"<v:imagedata r:id="rIdMedia0"/></v:shape></w:pict></w:r></w:p>"#,
+            r#"<w:p><w:r><w:pict><v:shape style="position:absolute;width:72pt;height:36pt;mso-position-horizontal:right;mso-position-horizontal-relative:text;mso-position-vertical:top;mso-position-vertical-relative:page">"#,
+            r#"<v:imagedata r:id="rIdMedia0"/></v:shape></w:pict></w:r></w:p>"#,
+        );
+        let parts = package(&[
+            ("word/document.xml", body(blocks, SECTION).as_bytes()),
+            (
+                "word/_rels/document.xml.rels",
+                relationships(&[("rIdMedia0", "media/picture.png")]).as_bytes(),
+            ),
+            ("word/media/picture.png", &picture),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let pictures = pictures_of(&laid.pages[0].items);
+        assert_eq!(pictures.len(), 2, "{pictures:?}");
+        let page_width = 11906.0 / 20.0;
+        let page_height = 16838.0 / 20.0;
+        let margin = 72.0;
+        let across = page_width - 2.0 * margin;
+        let down = page_height - 2.0 * margin;
+        let expected_x = margin + (across - 72.0) / 2.0;
+        let expected_y = margin + down - 36.0;
+        assert!(
+            (pictures[0].x_pt - expected_x).abs() < 0.01,
+            "{:?}",
+            pictures[0]
+        );
+        assert!(
+            (pictures[0].y_pt - expected_y).abs() < 0.01,
+            "{:?}",
+            pictures[0]
+        );
+        let expected_text_x = margin + across - 72.0;
+        assert!(
+            (pictures[1].x_pt - expected_text_x).abs() < 0.01,
+            "{:?}",
+            pictures[1]
+        );
+        assert!((pictures[1].y_pt).abs() < 0.01, "{:?}", pictures[1]);
+    }
+
+    #[test]
+    fn a_vml_floating_picture_defaults_to_text_and_reads_margin_bases() {
+        let picture = crate::test_support::build::png();
+        let blocks = concat!(
+            r#"<w:p><w:r><w:pict><v:shape style="position:absolute;margin-left:10pt;margin-top:20pt;width:72pt;height:36pt">"#,
+            r#"<v:imagedata r:id="rIdMedia0"/></v:shape></w:pict></w:r></w:p>"#,
+            r#"<w:p><w:r><w:pict><v:shape style="position:absolute;width:72pt;height:36pt;mso-position-horizontal:right;mso-position-horizontal-relative:right-margin;mso-position-vertical:top;mso-position-vertical-relative:top-margin">"#,
+            r#"<v:imagedata r:id="rIdMedia0"/></v:shape></w:pict></w:r></w:p>"#,
+        );
+        let parts = package(&[
+            ("word/document.xml", body(blocks, SECTION).as_bytes()),
+            (
+                "word/_rels/document.xml.rels",
+                relationships(&[("rIdMedia0", "media/picture.png")]).as_bytes(),
+            ),
+            ("word/media/picture.png", &picture),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let pictures = pictures_of(&laid.pages[0].items);
+        assert_eq!(pictures.len(), 2, "{pictures:?}");
+        let margin = 72.0;
+        let page_width = 11906.0 / 20.0;
+        assert!(
+            (pictures[0].x_pt - (margin + 10.0)).abs() < 0.01,
+            "{:?}",
+            pictures[0]
+        );
+        assert!(
+            (pictures[0].y_pt - (margin + 20.0)).abs() < 0.01,
+            "{:?}",
+            pictures[0]
+        );
+        assert!(
+            (pictures[1].x_pt - (page_width - margin - 72.0)).abs() < 0.01,
+            "{:?}",
+            pictures[1]
+        );
+        assert!(
+            (pictures[1].y_pt - margin).abs() < 0.01,
+            "{:?}",
+            pictures[1]
+        );
+    }
+
+    #[test]
+    fn a_vml_picture_with_paint_and_effect_markup_is_drawn_and_names_them() {
+        let picture = crate::test_support::build::png();
+        let markup = concat!(
+            r##"filled="t" fillcolor="#ff0000" stroked="t" strokecolor="#0000ff">"##,
+            r##"<v:stroke color="#0000ff" weight="2pt"/><v:shadow on="t" offset="4pt,3pt" color="#000000"/>"##,
+            r##"<v:glow/><v:softedge/><v:imagedata r:id="rIdMedia0"/>"##,
+        );
+        let top = format!(
+            r#"<w:p><w:r><w:pict><v:shape style="width:72pt;height:72pt" {markup}</v:shape></w:pict></w:r></w:p>"#
+        );
+        let grouped = format!(
+            r#"<w:p><w:r><w:pict><v:group style="width:144pt;height:72pt" coordsize="144,72"><v:shape style="width:72pt;height:36pt" {markup}</v:shape></v:group></w:pict></w:r></w:p>"#
+        );
+        for blocks in [top, grouped] {
+            let parts = package(&[
+                ("word/document.xml", body(&blocks, SECTION).as_bytes()),
+                (
+                    "word/_rels/document.xml.rels",
+                    relationships(&[("rIdMedia0", "media/picture.png")]).as_bytes(),
+                ),
+                ("word/media/picture.png", &picture),
+            ]);
+            let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+            let page = &laid.pages[0];
+            assert_eq!(pictures_of(&page.items).len(), 1, "{blocks}");
+            assert_eq!(page.report.unshown.count(UnshownKind::Shape), 0, "{blocks}");
+            assert_eq!(
+                page.report.unshown.count(UnshownKind::ShapeOutline),
+                1,
+                "{blocks}"
+            );
+            assert_eq!(
+                page.report.unshown.count(UnshownKind::PictureEffect),
+                3,
+                "{blocks}"
+            );
+            assert_eq!(
+                page.report.unshown.count(UnshownKind::ShapeFill),
+                1,
+                "{blocks}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_vml_picture_reads_bilevel_and_chromakey() {
+        let picture = crate::test_support::build::png();
+        let blocks = concat!(
+            r#"<w:p><w:r><w:pict><v:shape style="width:72pt;height:72pt">"#,
+            r##"<v:imagedata r:id="rIdMedia0" bilevel="t" chromakey="#ff0000"/>"##,
+            r"</v:shape></w:pict></w:r></w:p>",
+        );
+        let parts = package(&[
+            ("word/document.xml", body(blocks, SECTION).as_bytes()),
+            (
+                "word/_rels/document.xml.rels",
+                relationships(&[("rIdMedia0", "media/picture.png")]).as_bytes(),
+            ),
+            ("word/media/picture.png", &picture),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let shapes = shapes_of(&laid.pages[0].items);
+        let Fill::Picture { treatment, .. } = &shapes[0].paths[0].fill else {
+            panic!("the VML picture is a picture fill");
+        };
+        assert_eq!(treatment.bi_level, Some(0.5));
+        let change = treatment
+            .change
+            .as_ref()
+            .expect("chromakey changes a colour");
+        assert!((change.from.colour[0] - 1.0).abs() < 1e-9);
+        assert_eq!(change.to.alpha, 0.0);
+        assert!(change.use_alpha);
+    }
+
+    #[test]
+    fn a_malformed_vml_picture_margin_and_wrap_distance_are_named_once() {
+        let picture = crate::test_support::build::png();
+        let blocks = concat!(
+            r#"<w:p><w:r><w:pict><v:shape style="position:absolute;margin-left:bad;margin-top:bad;mso-wrap-distance-left:bad;width:72pt;height:36pt">"#,
+            r#"<v:imagedata r:id="rIdMedia0"/></v:shape></w:pict></w:r></w:p>"#,
+        );
+        let parts = package(&[
+            ("word/document.xml", body(blocks, SECTION).as_bytes()),
+            (
+                "word/_rels/document.xml.rels",
+                relationships(&[("rIdMedia0", "media/picture.png")]).as_bytes(),
+            ),
+            ("word/media/picture.png", &picture),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert_eq!(page.report.unshown.count(UnshownKind::ShapeProperty), 1);
+        assert_eq!(pictures_of(&page.items).len(), 1);
+    }
+
+    #[test]
+    fn a_malformed_vml_picture_rotation_is_named_once() {
+        let picture = crate::test_support::build::png();
+        let blocks = concat!(
+            r#"<w:p><w:r><w:pict><v:shape style="width:72pt;height:72pt;rotation:bogus">"#,
+            r#"<v:imagedata r:id="rIdMedia0"/></v:shape></w:pict></w:r></w:p>"#,
+        );
+        let parts = package(&[
+            ("word/document.xml", body(blocks, SECTION).as_bytes()),
+            (
+                "word/_rels/document.xml.rels",
+                relationships(&[("rIdMedia0", "media/picture.png")]).as_bytes(),
+            ),
+            ("word/media/picture.png", &picture),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert_eq!(
+            laid.pages[0]
+                .report
+                .unshown
+                .count(UnshownKind::ShapeProperty),
+            1
+        );
+        assert_eq!(pictures_of(&laid.pages[0].items).len(), 1);
+    }
+
+    #[test]
     fn vml_shapetype_paint_is_inherited_per_property() {
         let blocks = concat!(
             r#"<w:p><w:r><w:pict>"#,
@@ -12417,6 +14577,51 @@ mod tests {
             shapes[0].effects.as_slice(),
             [Effect::Shadow { .. }]
         ));
+    }
+
+    #[test]
+    fn explicit_default_effect_scales_and_reflection_defaults_are_not_losses() {
+        let shape = |effects: &str| {
+            format!(
+                concat!(
+                    r#"<wps:wsp><wps:spPr><a:prstGeom prst="rect"><a:avLst/></a:prstGeom>"#,
+                    r#"<a:solidFill><a:srgbClr val="00FF00"/></a:solidFill>"#,
+                    r#"<a:effectLst>{effects}</a:effectLst></wps:spPr></wps:wsp>"#,
+                ),
+                effects = effects
+            )
+        };
+        let defaults = concat!(
+            r#"<a:outerShdw sx="100000" sy="100000" blurRad="0" kx="0" ky="0">"#,
+            r#"<a:srgbClr val="000000"/></a:outerShdw>"#,
+            r#"<a:reflection sx="100000" sy="100000" algn="tl" fadeDir="5400000"/>"#,
+        );
+        let drawing = anchored_wps("", "914400", "457200", "0", "0", &shape(defaults));
+        let laid = laid_out(
+            &alone(&format!("<w:p><w:r>{drawing}</w:r></w:p>")),
+            Faces::carried(),
+        )
+        .expect("it renders");
+        assert_eq!(
+            laid.pages[0].report.unshown.count(UnshownKind::ShapeEffect),
+            0
+        );
+        assert_eq!(shapes_of(&laid.pages[0].items)[0].effects.len(), 2);
+
+        let scaled = concat!(
+            r#"<a:outerShdw sx="50%" sy="100000">"#,
+            r#"<a:srgbClr val="000000"/></a:outerShdw>"#,
+        );
+        let drawing = anchored_wps("", "914400", "457200", "0", "0", &shape(scaled));
+        let laid = laid_out(
+            &alone(&format!("<w:p><w:r>{drawing}</w:r></w:p>")),
+            Faces::carried(),
+        )
+        .expect("it renders");
+        assert_eq!(
+            laid.pages[0].report.unshown.count(UnshownKind::ShapeEffect),
+            1
+        );
     }
 
     #[test]
@@ -12856,7 +15061,7 @@ mod tests {
     fn a_vml_shape_applies_its_rotation_flip_and_behind_z_index() {
         let drawing = concat!(
             r#"<w:p><w:r><w:pict><v:shape style="position:absolute;margin-left:72pt;"#,
-            r#"margin-top:72pt;width:80pt;height:40pt;rotation:90;flip:x;z-index:-1" "#,
+            r#"margin-top:72pt;mso-position-horizontal-relative:page;mso-position-vertical-relative:page;width:80pt;height:40pt;rotation:90;flip:x;z-index:-1" "#,
             r##"path="m 0,0 l 80,0 l 80,40 l 0,40 x e" fillcolor="#ff0000"/>"##,
             r"</w:pict></w:r></w:p>",
             r"<w:p><w:r><w:t>Flow</w:t></w:r></w:p>",
@@ -13231,8 +15436,14 @@ mod tests {
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         let lines: Vec<&str> = laid.unshown.iter().map(String::as_str).collect();
         assert!(
-            lines.iter().any(|line| line.contains("embedded drawing")),
-            "the preview is a drawing, not the object's: {lines:?}"
+            !lines.iter().any(|line| line.contains("embedded drawing")),
+            "the preview is the page's picture, not a document-level drawing: {lines:?}"
+        );
+        assert_eq!(
+            laid.pages[0].report.unshown.count(UnshownKind::Picture),
+            1,
+            "the preview is a picture the page cannot draw: {:?}",
+            laid.pages[0].report.unshown.drawn()
         );
     }
 
@@ -13403,21 +15614,21 @@ mod tests {
                 .any(|line| line.contains("1 embedded object part not drawn")),
             "{lines:?}"
         );
-        assert!(
-            lines
-                .iter()
-                .any(|line| line.contains("1 embedded drawing not drawn")),
-            "the nested frame's picture is counted: {lines:?}"
+        assert_eq!(
+            dropped.pages[0].report.unshown.count(UnshownKind::Picture),
+            1,
+            "the nested frame's picture is named on its page: {:?}",
+            dropped.pages[0].report.unshown.drawn()
         );
         assert_eq!(
             dropped.pages[0].report.unshown.count(UnshownKind::Drawing),
             0
         );
 
-        // The same frame with the object's preview a vector: the enclosing preview is the object's and
-        // is skipped, and the nested raster is no part of the census. A census that clears its state
-        // when it leaves an owner rather than when it enters one loses the enclosing preview to the
-        // nested owner and counts it as a drawing.
+        // The same frame with the object's preview a vector: the enclosing preview is the object's
+        // and is skipped, and the nested raster is drawn. A census that clears its state when it
+        // leaves an owner rather than when it enters one loses the enclosing preview to the nested
+        // owner and counts it as a drawing.
         let taken = nested_frames(("preview.emf", b"EMF bytes"), ("inner.png", &raster));
         let lines: Vec<&str> = taken.unshown.iter().map(String::as_str).collect();
         assert!(
@@ -13431,6 +15642,12 @@ mod tests {
                 .iter()
                 .any(|line| line.contains("embedded drawing not drawn")),
             "the enclosing preview is the object's: {lines:?}"
+        );
+        assert_eq!(
+            taken.pages[0].report.unshown.count(UnshownKind::Picture),
+            0,
+            "the nested raster draws and the object's preview is the object's: {:?}",
+            taken.pages[0].report.unshown.drawn()
         );
         assert_eq!(taken.pages[0].report.unshown.count(UnshownKind::Drawing), 0);
     }
@@ -13559,10 +15776,9 @@ mod tests {
     }
 
     #[test]
-    fn a_drawing_the_body_names_twice_is_one_loss() {
-        // Two drawings name the same vector part, and the part is what the report counts: a loss is
-        // the part the package holds, not the reference that draws it. The page names nothing, since
-        // the document census already counts the part.
+    fn a_drawing_the_body_names_twice_is_named_on_its_page() {
+        // Two drawings place the same vector part the package holds: each picture the page cannot
+        // draw is named on the page that holds it, and the part is no document-level line.
         let picture = concat!(
             r"<w:p><w:r><w:drawing><wp:inline>",
             r#"<wp:extent cx="914400" cy="914400"/>"#,
@@ -13580,25 +15796,21 @@ mod tests {
         parts.push(("word/media/drawing.emf".to_string(), b"EMF bytes".to_vec()));
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         assert_eq!(
-            laid.pages[0].report.unshown.drawn(),
-            Vec::<String>::new(),
-            "the page names no part the census counts"
+            laid.pages[0].report.unshown.count(UnshownKind::Picture),
+            1,
+            "one undrawable picture is one loss on its page"
         );
-        assert_eq!(
-            laid.unshown,
-            vec![
-                vocabulary()
-                    .marks
-                    .format("render_unshown_drawing", &[("count", "1"), ("s", "")])
-            ],
-            "one part is one loss"
+        assert!(
+            laid.unshown.is_empty(),
+            "a placed part is not a document-level line: {:?}",
+            laid.unshown
         );
     }
 
     #[test]
-    fn a_vector_drawing_named_by_two_anchors_is_one_document_level_loss() {
-        // Both anchors name the same vector part the package holds: one drawing at document level,
-        // and no page loss.
+    fn a_vector_drawing_named_by_two_anchors_is_named_on_its_page() {
+        // Both anchors place the same vector part the package holds: the page names the pictures it
+        // cannot draw, and the census does not count the placed part again.
         let blocks = format!(
             r"<w:p><w:r>{}{}</w:r></w:p>",
             anchored("914400", "914400", "rIdDrawing", "page", "0", "0"),
@@ -13613,14 +15825,11 @@ mod tests {
         ]);
         parts.push(("word/media/drawing.emf".to_string(), b"EMF bytes".to_vec()));
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
-        assert_eq!(laid.pages[0].report.unshown.drawn(), Vec::<String>::new());
-        assert_eq!(
-            laid.unshown,
-            vec![
-                vocabulary()
-                    .marks
-                    .format("render_unshown_drawing", &[("count", "1"), ("s", "")])
-            ]
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Picture), 1);
+        assert!(
+            laid.unshown.is_empty(),
+            "a placed part is not a document-level line: {:?}",
+            laid.unshown
         );
     }
 

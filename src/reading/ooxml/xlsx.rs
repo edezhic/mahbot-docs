@@ -165,6 +165,7 @@ fn convert_xlsx_package<R: Read + Seek>(
         out_dir,
         &mut skipped,
         &mut unshown,
+        &mut notes,
     );
 
     let book = Book {

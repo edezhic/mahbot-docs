@@ -349,6 +349,14 @@ pub fn documents() -> &'static [Document] {
         PPTX_PICTURE_FILL,
         PPTX_CUSTOM_OUTLINE,
         CROPPED_PICTURE,
+        FLIPPED_PICTURE,
+        ROTATED_PICTURE,
+        TRANSPARENT_PICTURE,
+        PICTURE_EFFECTS,
+        CLIPPED_PICTURE,
+        METAFILE_PICTURE,
+        GIF_PICTURE,
+        FLOATING_PICTURE_WRAP,
         WORKBOOK,
         FORMULAS,
         FORMULAS_DATES,
@@ -1167,12 +1175,123 @@ pub const PPTX_CUSTOM_OUTLINE: Document = Document {
 };
 
 /// A deck with one picture cropped on its left side: the placement and the pixels are recorded and
-/// compared, and the crop itself is stated rather than recorded. Built directly because the writer
-/// never crops a picture.
+/// compared. Built directly because the writer never crops a picture.
 pub const CROPPED_PICTURE: Document = Document {
     id: "pptx/cropped-picture",
     format: Format::Pptx,
     source: Source::Direct(document_engine::test_support::build::pptx_cropped_picture),
+    formula: NO_INPUT,
+    volatile_cells: &[],
+    steps: &[],
+    layout: Layout::PagesClaimed,
+    blank: &[],
+    not_shown: &[],
+    engine_computed: &[],
+};
+
+/// A deck with one picture mirrored horizontally and one vertically.
+pub const FLIPPED_PICTURE: Document = Document {
+    id: "pptx/flipped-picture",
+    format: Format::Pptx,
+    source: Source::Direct(document_engine::test_support::build::pptx_flipped_picture),
+    formula: NO_INPUT,
+    volatile_cells: &[],
+    steps: &[],
+    layout: Layout::PagesClaimed,
+    blank: &[],
+    not_shown: &[],
+    engine_computed: &[],
+};
+
+/// A deck with one picture turned a third of a turn.
+pub const ROTATED_PICTURE: Document = Document {
+    id: "pptx/rotated-picture",
+    format: Format::Pptx,
+    source: Source::Direct(document_engine::test_support::build::pptx_rotated_picture),
+    formula: NO_INPUT,
+    volatile_cells: &[],
+    steps: &[],
+    layout: Layout::PagesClaimed,
+    blank: &[],
+    not_shown: &[],
+    engine_computed: &[],
+};
+
+/// A deck with one picture drawn at a fifth of its opacity.
+pub const TRANSPARENT_PICTURE: Document = Document {
+    id: "pptx/transparent-picture",
+    format: Format::Pptx,
+    source: Source::Direct(document_engine::test_support::build::pptx_transparent_picture),
+    formula: NO_INPUT,
+    volatile_cells: &[],
+    steps: &[],
+    layout: Layout::PagesClaimed,
+    blank: &[],
+    not_shown: &[],
+    engine_computed: &[],
+};
+
+/// A deck with one picture carrying an outer shadow and a reflection.
+pub const PICTURE_EFFECTS: Document = Document {
+    id: "pptx/picture-effects",
+    format: Format::Pptx,
+    source: Source::Direct(document_engine::test_support::build::pptx_picture_effects),
+    formula: NO_INPUT,
+    volatile_cells: &[],
+    steps: &[],
+    layout: Layout::PagesClaimed,
+    blank: &[],
+    not_shown: &[],
+    engine_computed: &[],
+};
+
+/// A deck with one picture clipped to an ellipse and outlined.
+pub const CLIPPED_PICTURE: Document = Document {
+    id: "pptx/clipped-picture",
+    format: Format::Pptx,
+    source: Source::Direct(document_engine::test_support::build::pptx_clipped_picture),
+    formula: NO_INPUT,
+    volatile_cells: &[],
+    steps: &[],
+    layout: Layout::PagesClaimed,
+    blank: &[],
+    not_shown: &[],
+    engine_computed: &[],
+};
+
+/// A deck with one metafile picture carrying its own bitmap record.
+pub const METAFILE_PICTURE: Document = Document {
+    id: "pptx/metafile-picture",
+    format: Format::Pptx,
+    source: Source::Direct(document_engine::test_support::build::pptx_metafile_picture),
+    formula: NO_INPUT,
+    volatile_cells: &[],
+    steps: &[],
+    layout: Layout::PagesClaimed,
+    blank: &[],
+    not_shown: &[],
+    engine_computed: &[],
+};
+
+/// A deck with one GIF picture.
+pub const GIF_PICTURE: Document = Document {
+    id: "pptx/gif-picture",
+    format: Format::Pptx,
+    source: Source::Direct(document_engine::test_support::build::pptx_gif_picture),
+    formula: NO_INPUT,
+    volatile_cells: &[],
+    steps: &[],
+    layout: Layout::PagesClaimed,
+    blank: &[],
+    not_shown: &[],
+    engine_computed: &[],
+};
+
+/// A Word document with a floating picture and text wrapping around it.
+pub const FLOATING_PICTURE_WRAP: Document = Document {
+    id: "docx/floating-picture-wrap",
+    format: Format::Docx,
+    source: Source::Direct(document_engine::test_support::build::docx_floating_picture_wrap),
     formula: NO_INPUT,
     volatile_cells: &[],
     steps: &[],

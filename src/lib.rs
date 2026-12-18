@@ -66,6 +66,7 @@ mod number;
 mod numfmt;
 pub mod operation;
 mod package;
+mod picture;
 pub mod reading;
 pub mod render;
 mod support;

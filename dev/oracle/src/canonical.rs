@@ -313,9 +313,25 @@ fn render(
             } else if is_font_program(&stream.dict) {
                 out.push_str("<font program>");
             } else {
-                let content = stream
-                    .decompressed_content()
-                    .map_err(|error| format!("cannot decompress a stream: {error}"))?;
+                let content = match stream.decompressed_content() {
+                    Ok(content) => content,
+                    // A filter lopdf does not decode — a JPEG's DCTDecode above all — is digested
+                    // as its own bytes with the filter named, so the reference's re-encoded picture
+                    // is still covered by the digest.
+                    Err(lopdf::Error::Unimplemented(_)) => {
+                        let mut raw = Vec::new();
+                        if let Ok(filters) = stream.filters() {
+                            for filter in filters {
+                                raw.extend_from_slice(filter);
+                                raw.push(b',');
+                            }
+                        }
+                        raw.push(b':');
+                        raw.extend_from_slice(&stream.content);
+                        raw
+                    }
+                    Err(error) => return Err(format!("cannot decompress a stream: {error}")),
+                };
                 out.push_str(&digest(&content));
             }
         }

@@ -259,6 +259,22 @@ impl Matrix {
     }
 }
 
+/// A picture's placement as the canonical turn and flips the comparison records: the turn of the
+/// picture's own x axis in degrees `[0, 360)`, a horizontal mirror folded into a turn of 180 and a
+/// vertical mirror.
+fn picture_orientation(ctm: Matrix) -> (f64, bool, bool) {
+    // The image's unit square has y growing up while the page's grows down: the engine's
+    // placement matrix in page space is `[a, -c; -b, d]`.
+    let (xx, xy, yx, yy) = (ctm.a, -ctm.c, -ctm.b, ctm.d);
+    let theta = yx.atan2(xx);
+    let (sin, cos) = theta.sin_cos();
+    let mut degrees = theta.to_degrees().rem_euclid(360.0);
+    if (360.0 - degrees).abs() <= 1e-9 {
+        degrees = 0.0;
+    }
+    (degrees, false, -sin * xy + cos * yy < 0.0)
+}
+
 /// The page being walked, and what it has drawn so far.
 struct Walker<'a> {
     /// The document the page belongs to.
@@ -857,11 +873,15 @@ impl Walker<'_> {
                 if !self.seen.insert(box_key) {
                     return Ok(());
                 }
+                let (rotation_deg, flip_h, flip_v) = picture_orientation(state.ctm);
                 self.pictures.push(PictureRecord {
                     x_pt: round_pt(left),
                     y_pt: round_pt(top),
                     width_pt: round_pt(width),
                     height_pt: round_pt(height),
+                    rotation_deg,
+                    flip_h,
+                    flip_v,
                     order,
                 });
             }

@@ -1,5 +1,5 @@
 {
-  "shape": "sha256-87506eb001c11323313d8f742712e524a9a99771c88b72c9e74c4bde8d73abe6",
+  "shape": "sha256-ebbb854f83bd08f2653c4e9b57d42c7c4da81cecfc9933149ec390a7038b2ab9",
   "id": "pptx/cropped-picture",
   "format": "pptx",
   "direct": true,
@@ -36,6 +36,9 @@
             "y_pt": 89.999,
             "width_pt": 575.971,
             "height_pt": 359.944,
+            "rotation_deg": -0.0,
+            "flip_h": false,
+            "flip_v": false,
             "order": 1
           }
         ],

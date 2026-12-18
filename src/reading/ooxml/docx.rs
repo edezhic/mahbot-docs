@@ -2754,14 +2754,15 @@ fn convert_docx_package<R: Read + Seek>(archive: &mut Package<R>, out_dir: &Path
         &word.described,
     );
     let mut skipped = SkippedImages::default();
+    let mut notes = word.part_notes().to_vec();
     let images = write_media_parts(
         archive,
         DOCX_MEDIA_PREFIX,
         out_dir,
         &mut skipped,
         &mut unshown,
+        &mut notes,
     );
-    let mut notes = word.part_notes().to_vec();
     notes.extend(skipped.notes());
     DocOutcome::text(text, images, notes, unshown)
 }

@@ -273,6 +273,11 @@ const FORMAT_NAMES: &[(&str, &[(&str, &str)])] = &[
                 "a `wp:positionV` reference, format knowledge rather than a printed word",
             ),
             (
+                "text",
+                "a VML `mso-position-horizontal-relative` value, format knowledge rather than a \
+                 printed word",
+            ),
+            (
                 "none",
                 "the `w:val` a run's `w:ligatures` states for no ligatures, format knowledge rather \
                  than a printed word",
@@ -1420,7 +1425,7 @@ fn half_sources() -> Vec<(Producer, String)> {
         (
             Producer::Reading,
             &[
-                "reading", "formula", "numfmt", "package", "support", "names",
+                "reading", "formula", "numfmt", "package", "picture", "support", "names",
             ][..],
         ),
         (
@@ -1432,7 +1437,7 @@ fn half_sources() -> Vec<(Producer, String)> {
         (
             Producer::Rendering,
             &[
-                "render", "font", "formula", "numfmt", "package", "support", "names",
+                "render", "font", "formula", "numfmt", "package", "picture", "support", "names",
             ][..],
         ),
     ] {

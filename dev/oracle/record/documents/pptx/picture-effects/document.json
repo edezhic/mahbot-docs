@@ -1,0 +1,188 @@
+{
+  "shape": "sha256-ebbb854f83bd08f2653c4e9b57d42c7c4da81cecfc9933149ec390a7038b2ab9",
+  "id": "pptx/picture-effects",
+  "format": "pptx",
+  "direct": true,
+  "chain": [],
+  "source": {
+    "digest": "sha256-64fc7597d713dbbafa7077a8221311b7d43519d943c29908b8a9d0840492e2a5",
+    "metadata_excluded": [
+      "the two dcterms dates in docProps/core.xml, which the writer stamps with the time it wrote the file"
+    ]
+  },
+  "produced": {
+    "filter": "impress_pdf_Export",
+    "metadata_excluded": [
+      "the document dates and the trailer's identifier, which the reference stamps with the time it ran",
+      "the document checksum the reference writes into the trailer, which covers those stamps",
+      "the whole XMP packet, which carries the reference's own dates and document identifiers and is replaced by a placeholder rather than read",
+      "the six-letter tag the reference puts in front of every font subset's name",
+      "the reference's own encoding of a face — the subset it splits the face into, the program, the widths and the character map of that subset — which the reference chooses differently from one run to the next; what a page drew in is recorded by the face's name and the face file's digest instead"
+    ],
+    "digest": "sha256-6d88d15c1aa79f46e82d40e404a4fba84f3531d16da4489f406462b76dff4c26"
+  },
+  "pages": {
+    "blank": [],
+    "pages": [
+      {
+        "page": 1,
+        "width_pt": 720.0,
+        "height_pt": 405.014,
+        "faces": [],
+        "lines": [],
+        "pictures": [
+          {
+            "x_pt": 355.011,
+            "y_pt": 66.982,
+            "width_pt": 225.95,
+            "height_pt": 153.95,
+            "rotation_deg": -0.0,
+            "flip_h": false,
+            "flip_v": false,
+            "order": 3
+          },
+          {
+            "x_pt": 72.0,
+            "y_pt": 71.971,
+            "width_pt": 215.972,
+            "height_pt": 143.972,
+            "rotation_deg": -0.0,
+            "flip_h": false,
+            "flip_v": false,
+            "order": 2
+          },
+          {
+            "x_pt": 360.0,
+            "y_pt": 71.971,
+            "width_pt": 215.972,
+            "height_pt": 143.972,
+            "rotation_deg": -0.0,
+            "flip_h": false,
+            "flip_v": false,
+            "order": 4
+          }
+        ],
+        "fills": [
+          {
+            "x_pt": 0.0,
+            "y_pt": -0.0,
+            "width_pt": 719.972,
+            "height_pt": 404.986,
+            "colour": [
+              255,
+              255,
+              255
+            ],
+            "alpha": 255,
+            "segments": [
+              {
+                "Move": {
+                  "x_pt": 0.0,
+                  "y_pt": -0.0
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 719.972,
+                  "y_pt": -0.0
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 719.972,
+                  "y_pt": 404.986
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 0.0,
+                  "y_pt": 404.986
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 0.0,
+                  "y_pt": -0.0
+                }
+              }
+            ],
+            "order": 0
+          },
+          {
+            "x_pt": 82.602,
+            "y_pt": 82.602,
+            "width_pt": 215.971,
+            "height_pt": 143.971,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "alpha": 102,
+            "segments": [
+              {
+                "Move": {
+                  "x_pt": 82.602,
+                  "y_pt": 82.602
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 298.573,
+                  "y_pt": 82.602
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 298.573,
+                  "y_pt": 226.573
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 82.602,
+                  "y_pt": 226.573
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 82.602,
+                  "y_pt": 82.602
+                }
+              }
+            ],
+            "order": 1
+          }
+        ],
+        "paths": []
+      }
+    ]
+  },
+  "faces": {
+    "named": [
+      {
+        "face": "Calibri",
+        "source": "the document's theme minor font",
+        "metric_substitute": "Carlito"
+      },
+      {
+        "face": "Calibri Light",
+        "source": "the document's theme major font",
+        "metric_substitute": null
+      }
+    ],
+    "default": null,
+    "used": [],
+    "metric_compatible": [],
+    "not_metric_compatible": [],
+    "without_metric_substitute": [
+      {
+        "face": "Calibri Light",
+        "measured_in": []
+      }
+    ]
+  },
+  "engine_faces": [],
+  "engine_computed": [],
+  "not_shown": []
+}

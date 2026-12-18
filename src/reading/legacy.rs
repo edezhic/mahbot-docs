@@ -32,10 +32,7 @@
 use crate::reading::output::{
     column_letters, note, sheet_header, slide_header, slide_notes_header, text_block, text_lines,
 };
-use crate::reading::{
-    DELIVERABLE_IMAGE_EXTENSIONS, DRAWING_EXTENSIONS, DocOutcome, SkipReason, SkippedImages,
-    ensure_out_dir, write_picture,
-};
+use crate::reading::{DocOutcome, SkippedImages, deliver_picture};
 use crate::support::mark;
 use crate::support::one_line;
 use crate::unshown::{Unshown, UnshownKind};
@@ -333,12 +330,11 @@ fn convert_ppt(bytes: &[u8], out_dir: Option<&Path>) -> DocOutcome {
 }
 
 /// Write the pictures a legacy reading delivers into `out_dir` (created when the first lands) and
-/// return their paths, naming every other one the way a modern package's media is named: a vector
-/// drawing is one the reading does not show — counted in `unshown` — and any other undelivered
-/// format is added to `notes` as the reason note [`crate::reading::SkippedImages`] states. The
-/// delivered formats are the shared ones, so an old format and a modern package deliver the same.
-/// The reader's accessor is called only when there is an `out_dir` to write into, and it extracts
-/// lazily, so a reading with no output directory scans for pictures not at all.
+/// return their paths, deciding by bytes rather than by the record type: a verbatim format is
+/// written as it stands, a decodable one is decoded and delivered as PNG, and every other one is
+/// named the way a modern package's media is named. The reader's accessor is called only when
+/// there is an `out_dir` to write into, and it extracts lazily, so a reading with no output
+/// directory scans for pictures not at all.
 fn write_pictures<'a>(
     images: impl FnOnce() -> &'a [BlipImage],
     out_dir: Option<&Path>,
@@ -353,22 +349,14 @@ fn write_pictures<'a>(
     let mut paths = Vec::new();
     for (slot, image) in images().iter().enumerate() {
         let file_name = format!("image_{}.{}", slot + 1, image.format.extension());
-        let named = Path::new(&file_name);
-        if !crate::support::has_extension(named, DELIVERABLE_IMAGE_EXTENSIONS) {
-            if crate::support::has_extension(named, DRAWING_EXTENSIONS) {
-                unshown.add(UnshownKind::Drawing, 1);
-            } else {
-                skipped.add(SkipReason::Unsupported);
-            }
-            continue;
-        }
-        ensure_out_dir(out_dir);
-        paths.extend(write_picture(
+        paths.extend(deliver_picture(
             out_dir,
             &file_name,
             &image.data,
             &mut next_suffix,
             &mut skipped,
+            unshown,
+            notes,
         ));
     }
     notes.extend(skipped.notes());
@@ -1184,6 +1172,7 @@ mod tests {
     use super::test_fixtures::*;
     use super::*;
     use crate::support::test::noisy_png;
+    use office_oxide::cfb::blip::BlipFormat;
 
     /// The report line an arm gives one embedded object — pinned as a literal so a wording drift
     /// in [`crate::unshown::Unshown`] fails a test.
@@ -1289,6 +1278,147 @@ mod tests {
             assert!(notes.is_empty(), "{family:?}: {notes:?}");
             assert!(unshown.lines().is_empty(), "{family:?}");
         }
+    }
+
+    /// One `BlipImage` carrying `data` under the record type `format`.
+    fn blip_image(format: BlipFormat, data: Vec<u8>) -> BlipImage {
+        BlipImage {
+            format,
+            data,
+            index: 0,
+        }
+    }
+
+    /// Read `images` through [`write_pictures`] and return what it delivered, reported and left
+    /// unshown.
+    fn legacy_pictures(
+        images: &[BlipImage],
+        out_dir: Option<&Path>,
+    ) -> (Vec<PathBuf>, Vec<String>, Unshown) {
+        let mut unshown = Unshown::default();
+        let mut notes = Vec::new();
+        let paths = write_pictures(|| images, out_dir, &mut unshown, &mut notes);
+        (paths, notes, unshown)
+    }
+
+    #[test]
+    fn legacy_pictures_are_delivered_by_bytes_not_by_record_type() {
+        use crate::test_support::build::{bmp, gif, heic, ico, jpeg, svg, tiff, webp_picture};
+        let png = noisy_png(2, 2);
+        let jpeg = jpeg();
+        let webp = webp_picture();
+        let images = vec![
+            blip_image(BlipFormat::Png, gif()),
+            blip_image(BlipFormat::Dib, bmp()),
+            blip_image(BlipFormat::Tiff, tiff()),
+            blip_image(BlipFormat::Jpeg, ico()),
+            blip_image(BlipFormat::Png, png.clone()),
+            blip_image(BlipFormat::Jpeg, jpeg.clone()),
+            blip_image(BlipFormat::Png, webp.clone()),
+            blip_image(BlipFormat::Emf, svg()),
+            blip_image(BlipFormat::Emf, b"not a metafile".to_vec()),
+            blip_image(BlipFormat::Png, heic()),
+            blip_image(BlipFormat::Unknown(0xF099), b"opaque".to_vec()),
+            blip_image(BlipFormat::Dib, b"not a dib".to_vec()),
+            blip_image(BlipFormat::Png, b"unrecognised".to_vec()),
+        ];
+        let dir = tempfile::tempdir().expect("temp dir");
+        let (paths, notes, unshown) = legacy_pictures(&images, Some(dir.path()));
+        let names: Vec<String> = paths
+            .iter()
+            .map(|path| {
+                path.file_name()
+                    .expect("a file name")
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "image_1.png",
+                "image_2.png",
+                "image_3.png",
+                "image_4.png",
+                "image_5.png",
+                "image_6.jpg",
+                "image_7.webp",
+            ]
+        );
+        for path in &paths[..4] {
+            let bytes = std::fs::read(path).expect("read the written picture");
+            assert_eq!(
+                crate::picture::sniff(&bytes),
+                crate::picture::Format::Png,
+                "{} is delivered as PNG",
+                path.display()
+            );
+        }
+        assert_eq!(std::fs::read(&paths[4]).expect("read"), png);
+        assert_eq!(std::fs::read(&paths[5]).expect("read"), jpeg);
+        assert_eq!(std::fs::read(&paths[6]).expect("read"), webp);
+        assert_eq!(
+            notes,
+            ["skipped 3 embedded image(s) in a format this pipeline cannot convert"]
+        );
+        assert_eq!(
+            unshown.lines(),
+            [
+                "2 embedded drawing(s) not shown",
+                "1 embedded media file(s) not shown",
+            ]
+        );
+    }
+
+    #[test]
+    fn legacy_multi_image_pictures_name_the_frame_count() {
+        use crate::test_support::build::{animated_gif, animated_webp, multi_page_tiff};
+        let images = vec![
+            blip_image(BlipFormat::Png, animated_gif()),
+            blip_image(BlipFormat::Tiff, multi_page_tiff()),
+            blip_image(BlipFormat::Png, animated_webp()),
+        ];
+        let dir = tempfile::tempdir().expect("temp dir");
+        let (paths, mut notes, _) = legacy_pictures(&images, Some(dir.path()));
+        assert_eq!(paths.len(), 3, "{paths:?}");
+        let marks = &crate::vocabulary::vocabulary().marks;
+        let mut expected: Vec<String> =
+            [("image_1.png", 2), ("image_2.png", 2), ("image_3.webp", 2)]
+                .into_iter()
+                .map(|(name, count)| {
+                    marks.format(
+                        "note_picture_frames",
+                        &[("name", name), ("count", &count.to_string())],
+                    )
+                })
+                .collect();
+        notes.sort();
+        expected.sort();
+        assert_eq!(notes, expected);
+    }
+
+    #[test]
+    fn legacy_reading_without_output_directory_delivers_no_images() {
+        let images = vec![blip_image(BlipFormat::Png, noisy_png(2, 2))];
+        let mut called = false;
+        let mut unshown = Unshown::default();
+        let mut notes = Vec::new();
+        let paths = write_pictures(
+            || {
+                called = true;
+                &images
+            },
+            None,
+            &mut unshown,
+            &mut notes,
+        );
+        assert!(paths.is_empty(), "{paths:?}");
+        assert!(
+            !called,
+            "the picture accessor is not called without an output directory"
+        );
+        assert!(notes.is_empty(), "{notes:?}");
+        assert!(unshown.lines().is_empty(), "{:?}", unshown.lines());
     }
 
     #[test]

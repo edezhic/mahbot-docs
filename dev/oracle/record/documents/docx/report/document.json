@@ -1,5 +1,5 @@
 {
-  "shape": "sha256-1a2ecdffccf8865255dd71221838accc1567b1d6688ff63a7836ecd82b04b521",
+  "shape": "sha256-1f88314e65a1cba4fe0086f894077098a8822a99db5fde4ea4b38303bd35c851",
   "id": "docx/report",
   "format": "docx",
   "direct": false,
@@ -431,6 +431,9 @@
             "y_pt": 306.5,
             "width_pt": 240.0,
             "height_pt": 119.9,
+            "rotation_deg": -0.0,
+            "flip_h": false,
+            "flip_v": false,
             "order": 51
           }
         ],

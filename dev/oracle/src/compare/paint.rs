@@ -947,6 +947,9 @@ mod tests {
                 y_pt: 0.0,
                 width_pt: 80.0,
                 height_pt: 80.0,
+                rotation_deg: 0.0,
+                flip_h: false,
+                flip_v: false,
                 order: 0,
             });
         assert_eq!(class_of(&with_picture, &[], &[]), OfficePixelClass::Picture);
@@ -959,6 +962,9 @@ mod tests {
                 y_pt: 10.0,
                 width_pt: 20.0,
                 height_pt: 20.0,
+                rotation_deg: 0.0,
+                flip_h: false,
+                flip_v: false,
                 order: 0,
             });
         assert_eq!(

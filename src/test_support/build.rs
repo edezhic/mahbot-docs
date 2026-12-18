@@ -49,6 +49,16 @@ fn picture_samples() -> Vec<u8> {
     .collect()
 }
 
+/// The sample picture's samples with an opaque alpha channel.
+fn picture_rgba() -> Vec<u8> {
+    picture_samples()
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .flat_map(|pixel| [pixel[0], pixel[1], pixel[2], 255])
+        .collect()
+}
+
 /// A valid 4×2 RGB PNG, encoded in code: the picture `docx_with_image` embeds and a case hands to
 /// `add_image`.
 #[must_use]
@@ -101,6 +111,36 @@ pub fn large_png() -> Vec<u8> {
     /// The picture's side in pixels: 4096 x 4096 x 4 bytes is exactly the model's per-image charge.
     const SIDE: usize = 4096;
     rgb_png(SIDE as u32, SIDE as u32, &noise(SIDE * SIDE * 3))
+}
+
+/// A grayscale PNG whose decoded RGBA samples fill the render's whole picture-part budget: a
+/// picture that costs the budget by itself when a page resolves it.
+#[must_use]
+pub fn budget_png() -> Vec<u8> {
+    let max = crate::vocabulary::vocabulary()
+        .render
+        .picture_part_bytes_max;
+    let side = u32::try_from((max / 4).isqrt()).expect("the picture side fits a pixel count");
+    let row = vec![0_u8; side as usize + 1];
+    let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+    for _ in 0..side {
+        encoder.write_all(&row).expect("a row encodes");
+    }
+    let idat = encoder.finish().expect("the stream finishes");
+    let mut header = Vec::with_capacity(13);
+    header.extend_from_slice(&side.to_be_bytes());
+    header.extend_from_slice(&side.to_be_bytes());
+    header.extend_from_slice(&[8, 0, 0, 0, 0]);
+    let mut bytes = vec![0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+    for (kind, data) in [(b"IHDR", header), (b"IDAT", idat), (b"IEND", Vec::new())] {
+        bytes.extend_from_slice(&u32::try_from(data.len()).unwrap_or(u32::MAX).to_be_bytes());
+        bytes.extend_from_slice(kind);
+        bytes.extend_from_slice(&data);
+        let mut checked = kind.to_vec();
+        checked.extend_from_slice(&data);
+        bytes.extend_from_slice(&png_crc(&checked).to_be_bytes());
+    }
+    bytes
 }
 
 /// An 800 by 600 RGB PNG of one colour: wider and taller than the create arm's 400 by 374 pixel fit
@@ -312,6 +352,415 @@ pub fn webp() -> Vec<u8> {
     bytes.extend_from_slice(&[0x2f, 0, 0, 0, 0]);
     bytes.push(0);
     bytes
+}
+
+/// A real lossless WebP of the sample picture: a picture the engine's own writer can embed and the
+/// page decodes.
+#[must_use]
+pub fn webp_picture() -> Vec<u8> {
+    use image::ImageEncoder as _;
+    let mut bytes = Vec::new();
+    image::codecs::webp::WebPEncoder::new_lossless(&mut bytes)
+        .write_image(
+            &picture_samples(),
+            PICTURE_WIDTH,
+            PICTURE_HEIGHT,
+            image::ExtendedColorType::Rgb8,
+        )
+        .expect("a 4x2 RGB picture is a WebP the encoder accepts");
+    bytes
+}
+
+/// A two-frame animated WebP whose frames carry the sample picture.
+#[must_use]
+pub fn animated_webp() -> Vec<u8> {
+    fn chunk(kind: &[u8; 4], data: &[u8]) -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend_from_slice(kind);
+        out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        out.extend_from_slice(data);
+        if data.len() % 2 == 1 {
+            out.push(0);
+        }
+        out
+    }
+    let still = webp_picture();
+    let mut offset = 12_usize;
+    let frame_chunk = loop {
+        let size =
+            u32::from_le_bytes(still[offset + 4..offset + 8].try_into().expect("a chunk")) as usize;
+        let end = offset + 8 + size + (size & 1);
+        if matches!(&still[offset..offset + 4], b"VP8 " | b"VP8L") {
+            break still[offset..end].to_vec();
+        }
+        offset = end;
+    };
+    let mut vp8x = vec![0x02, 0, 0, 0];
+    let width = PICTURE_WIDTH - 1;
+    let height = PICTURE_HEIGHT - 1;
+    vp8x.extend_from_slice(&width.to_le_bytes()[..3]);
+    vp8x.extend_from_slice(&height.to_le_bytes()[..3]);
+    let mut anmf = Vec::new();
+    anmf.extend_from_slice(&[0; 3]);
+    anmf.extend_from_slice(&[0; 3]);
+    anmf.extend_from_slice(&width.to_le_bytes()[..3]);
+    anmf.extend_from_slice(&height.to_le_bytes()[..3]);
+    anmf.extend_from_slice(&100_u32.to_le_bytes()[..3]);
+    anmf.push(0);
+    anmf.extend_from_slice(&frame_chunk);
+    let mut body = Vec::new();
+    body.extend_from_slice(b"WEBP");
+    body.extend_from_slice(&chunk(b"VP8X", &vp8x));
+    body.extend_from_slice(&chunk(b"ANIM", &[0; 6]));
+    body.extend_from_slice(&chunk(b"ANMF", &anmf));
+    body.extend_from_slice(&chunk(b"ANMF", &anmf));
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(b"RIFF");
+    bytes.extend_from_slice(&(body.len() as u32).to_le_bytes());
+    bytes.extend_from_slice(&body);
+    bytes
+}
+
+/// A GIF of the sample picture.
+#[must_use]
+pub fn gif() -> Vec<u8> {
+    use image::ImageEncoder as _;
+    let mut bytes = Vec::new();
+    image::codecs::gif::GifEncoder::new(&mut bytes)
+        .write_image(
+            &picture_samples(),
+            PICTURE_WIDTH,
+            PICTURE_HEIGHT,
+            image::ExtendedColorType::Rgb8,
+        )
+        .expect("a 4x2 RGB picture is a GIF the encoder accepts");
+    bytes
+}
+
+/// A two-frame animated GIF: one picture the reading names the rest of.
+#[must_use]
+pub fn animated_gif() -> Vec<u8> {
+    let rgba = picture_rgba();
+    let frame = || {
+        image::Frame::new(
+            image::RgbaImage::from_raw(PICTURE_WIDTH, PICTURE_HEIGHT, rgba.clone())
+                .expect("the sample picture's pixels"),
+        )
+    };
+    let mut bytes = Vec::new();
+    image::codecs::gif::GifEncoder::new(&mut bytes)
+        .encode_frames([frame(), frame()])
+        .expect("a two-frame GIF the encoder accepts");
+    bytes
+}
+
+/// A BMP of the sample picture.
+#[must_use]
+pub fn bmp() -> Vec<u8> {
+    use image::ImageEncoder as _;
+    let mut bytes = Vec::new();
+    image::codecs::bmp::BmpEncoder::new(&mut bytes)
+        .write_image(
+            &picture_samples(),
+            PICTURE_WIDTH,
+            PICTURE_HEIGHT,
+            image::ExtendedColorType::Rgb8,
+        )
+        .expect("a 4x2 RGB picture is a BMP the encoder accepts");
+    bytes
+}
+
+/// A TIFF of the sample picture.
+#[must_use]
+pub fn tiff() -> Vec<u8> {
+    use image::ImageEncoder as _;
+    let mut cursor = Cursor::new(Vec::new());
+    image::codecs::tiff::TiffEncoder::new(&mut cursor)
+        .write_image(
+            &picture_samples(),
+            PICTURE_WIDTH,
+            PICTURE_HEIGHT,
+            image::ExtendedColorType::Rgb8,
+        )
+        .expect("a 4x2 RGB picture is a TIFF the encoder accepts");
+    cursor.into_inner()
+}
+
+/// A one-entry ICO of the sample picture.
+#[must_use]
+pub fn ico() -> Vec<u8> {
+    let rgba = picture_rgba();
+    let frame = image::codecs::ico::IcoFrame::as_png(
+        &rgba,
+        PICTURE_WIDTH,
+        PICTURE_HEIGHT,
+        image::ExtendedColorType::Rgba8,
+    )
+    .expect("a 4x2 RGBA picture is an ICO frame");
+    let mut bytes = Vec::new();
+    image::codecs::ico::IcoEncoder::new(&mut bytes)
+        .encode_images(&[frame])
+        .expect("an ICO the encoder accepts");
+    bytes
+}
+
+/// A two-page 1×1 greyscale TIFF.
+#[must_use]
+pub fn multi_page_tiff() -> Vec<u8> {
+    fn ifd(pixel_offset: u32, next: u32) -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend_from_slice(&9u16.to_le_bytes());
+        let mut entry = |id: u16, kind: u16, count: u32, value: u32| {
+            out.extend_from_slice(&id.to_le_bytes());
+            out.extend_from_slice(&kind.to_le_bytes());
+            out.extend_from_slice(&count.to_le_bytes());
+            out.extend_from_slice(&value.to_le_bytes());
+        };
+        entry(256, 4, 1, 1);
+        entry(257, 4, 1, 1);
+        entry(258, 3, 1, 8);
+        entry(259, 3, 1, 1);
+        entry(262, 3, 1, 1);
+        entry(273, 4, 1, pixel_offset);
+        entry(277, 3, 1, 1);
+        entry(278, 4, 1, 1);
+        entry(279, 4, 1, 1);
+        out.extend_from_slice(&next.to_le_bytes());
+        out
+    }
+    let mut bytes = b"II".to_vec();
+    bytes.extend_from_slice(&42u16.to_le_bytes());
+    bytes.extend_from_slice(&8u32.to_le_bytes());
+    bytes.extend_from_slice(&ifd(122, 124));
+    bytes.push(0);
+    bytes.push(0);
+    bytes.extend_from_slice(&ifd(238, 0));
+    bytes.push(0);
+    bytes
+}
+
+/// HEIC bytes: an `ftyp` box naming the HEIC brand.
+#[must_use]
+pub fn heic() -> Vec<u8> {
+    let mut bytes = vec![0, 0, 0, 0x18];
+    bytes.extend_from_slice(b"ftypheic");
+    bytes.extend_from_slice(&[0; 12]);
+    bytes
+}
+
+/// A minimal SVG whose raster preview is the sample picture.
+#[must_use]
+pub fn svg() -> Vec<u8> {
+    br#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="2"><rect width="4" height="2" fill="red"/></svg>"#.to_vec()
+}
+
+/// An EMF whose one drawing record is a `STRETCHDIBITS` bitmap of the sample picture: a metafile
+/// that carries its own raster.
+#[must_use]
+pub fn emf_with_bitmap() -> Vec<u8> {
+    emf_bitmap_record(81)
+}
+
+/// An EMF whose one drawing record is a `SETDIBITSTODEVICE` bitmap of the sample picture.
+#[must_use]
+pub fn emf_setdibitstodevice() -> Vec<u8> {
+    emf_bitmap_record(80)
+}
+
+fn emf_bitmap_record(record_type: u32) -> Vec<u8> {
+    let samples = picture_samples();
+    let row_bytes = usize::try_from(PICTURE_WIDTH * 3).expect("a small row");
+    let mut dib = Vec::new();
+    dib.extend_from_slice(&40_u32.to_le_bytes());
+    dib.extend_from_slice(
+        &i32::try_from(PICTURE_WIDTH)
+            .expect("a small width")
+            .to_le_bytes(),
+    );
+    dib.extend_from_slice(
+        &i32::try_from(PICTURE_HEIGHT)
+            .expect("a small height")
+            .to_le_bytes(),
+    );
+    dib.extend_from_slice(&1_u16.to_le_bytes());
+    dib.extend_from_slice(&24_u16.to_le_bytes());
+    dib.extend_from_slice(&0_u32.to_le_bytes());
+    dib.extend_from_slice(&(PICTURE_WIDTH * PICTURE_HEIGHT * 3).to_le_bytes());
+    dib.extend_from_slice(&[0_u8; 16]);
+    let mut bits = Vec::new();
+    for row in (0..PICTURE_HEIGHT as usize).rev() {
+        bits.extend_from_slice(&samples[row * row_bytes..(row + 1) * row_bytes]);
+    }
+    let mut stretch = Vec::new();
+    let size = 80 + dib.len() + bits.len();
+    stretch.extend_from_slice(&record_type.to_le_bytes());
+    stretch.extend_from_slice(&(size as u32).to_le_bytes());
+    stretch.extend_from_slice(&[0_u8; 16]);
+    for value in [0_i32, 0, 0, 0] {
+        stretch.extend_from_slice(&value.to_le_bytes());
+    }
+    stretch.extend_from_slice(
+        &i32::try_from(PICTURE_WIDTH)
+            .expect("a small width")
+            .to_le_bytes(),
+    );
+    stretch.extend_from_slice(
+        &i32::try_from(PICTURE_HEIGHT)
+            .expect("a small height")
+            .to_le_bytes(),
+    );
+    stretch.extend_from_slice(&80_u32.to_le_bytes());
+    stretch.extend_from_slice(&(dib.len() as u32).to_le_bytes());
+    stretch.extend_from_slice(&((80 + dib.len()) as u32).to_le_bytes());
+    stretch.extend_from_slice(&(bits.len() as u32).to_le_bytes());
+    stretch.extend_from_slice(&0_u32.to_le_bytes());
+    stretch.extend_from_slice(&0x00CC_0020_u32.to_le_bytes());
+    stretch.extend_from_slice(
+        &i32::try_from(PICTURE_WIDTH)
+            .expect("a small width")
+            .to_le_bytes(),
+    );
+    stretch.extend_from_slice(
+        &i32::try_from(PICTURE_HEIGHT)
+            .expect("a small height")
+            .to_le_bytes(),
+    );
+    assert_eq!(stretch.len(), 80);
+    stretch.extend_from_slice(&dib);
+    stretch.extend_from_slice(&bits);
+    let mut emf = Vec::new();
+    let total = 88 + 12 + stretch.len() + 20;
+    emf.extend_from_slice(&1_u32.to_le_bytes());
+    emf.extend_from_slice(&88_u32.to_le_bytes());
+    for value in [0_i32, 0, 4, 2] {
+        emf.extend_from_slice(&value.to_le_bytes());
+    }
+    for value in [0_i32, 0, 106, 53] {
+        emf.extend_from_slice(&value.to_le_bytes());
+    }
+    emf.extend_from_slice(&0x464D_4520_u32.to_le_bytes());
+    emf.extend_from_slice(&0x0001_0000_u32.to_le_bytes());
+    emf.extend_from_slice(&(total as u32).to_le_bytes());
+    emf.extend_from_slice(&4_u32.to_le_bytes());
+    emf.extend_from_slice(&1_u16.to_le_bytes());
+    emf.extend_from_slice(&0_u16.to_le_bytes());
+    emf.extend_from_slice(&0_u32.to_le_bytes());
+    emf.extend_from_slice(&0_u32.to_le_bytes());
+    emf.extend_from_slice(&0_u32.to_le_bytes());
+    emf.extend_from_slice(&1024_i32.to_le_bytes());
+    emf.extend_from_slice(&768_i32.to_le_bytes());
+    emf.extend_from_slice(&270_i32.to_le_bytes());
+    emf.extend_from_slice(&203_i32.to_le_bytes());
+    assert_eq!(emf.len(), 88);
+    // EMR_SETMAPMODE: MM_TEXT, so the bitmap record's coordinates are device units.
+    emf.extend_from_slice(&17_u32.to_le_bytes());
+    emf.extend_from_slice(&12_u32.to_le_bytes());
+    emf.extend_from_slice(&1_u32.to_le_bytes());
+    emf.extend_from_slice(&stretch);
+    emf.extend_from_slice(&14_u32.to_le_bytes());
+    emf.extend_from_slice(&20_u32.to_le_bytes());
+    emf.extend_from_slice(&[0_u8; 12]);
+    emf
+}
+
+/// A placeable WMF whose one bitmap record is a `META_STRETCHDIB` of the sample picture.
+#[must_use]
+pub fn wmf_with_bitmap() -> Vec<u8> {
+    let samples = picture_samples();
+    let row_bytes = usize::try_from(PICTURE_WIDTH * 3).expect("a small row");
+    let mut dib = Vec::new();
+    dib.extend_from_slice(&40_u32.to_le_bytes());
+    dib.extend_from_slice(
+        &i32::try_from(PICTURE_WIDTH)
+            .expect("a small width")
+            .to_le_bytes(),
+    );
+    dib.extend_from_slice(
+        &i32::try_from(PICTURE_HEIGHT)
+            .expect("a small height")
+            .to_le_bytes(),
+    );
+    dib.extend_from_slice(&1_u16.to_le_bytes());
+    dib.extend_from_slice(&24_u16.to_le_bytes());
+    dib.extend_from_slice(&0_u32.to_le_bytes());
+    dib.extend_from_slice(&(PICTURE_WIDTH * PICTURE_HEIGHT * 3).to_le_bytes());
+    dib.extend_from_slice(&[0_u8; 16]);
+    let mut bits = Vec::new();
+    for row in (0..PICTURE_HEIGHT as usize).rev() {
+        bits.extend_from_slice(&samples[row * row_bytes..(row + 1) * row_bytes]);
+    }
+    let mut tail = dib;
+    tail.extend_from_slice(&bits);
+    wmf_file(&wmf_stretchdib_record(&tail))
+}
+
+/// A placeable WMF whose `META_STRETCHDIB` record carries a PNG as its DIB.
+#[must_use]
+pub fn wmf_with_png_bitmap() -> Vec<u8> {
+    wmf_file(&wmf_stretchdib_record(&png()))
+}
+
+/// A `META_STRETCHDIB` record holding `tail` after its fixed header.
+fn wmf_stretchdib_record(tail: &[u8]) -> Vec<u8> {
+    let mut record = Vec::new();
+    let size = 28 + tail.len();
+    record.extend_from_slice(&((size / 2) as u32).to_le_bytes());
+    record.extend_from_slice(&0x0f43_u16.to_le_bytes());
+    record.extend_from_slice(&0x00CC_0020_u32.to_le_bytes());
+    for value in [0_u16, 2, 4, 0, 0, 2, 4, 0, 0] {
+        record.extend_from_slice(&value.to_le_bytes());
+    }
+    assert_eq!(record.len(), 28);
+    record.extend_from_slice(tail);
+    record
+}
+
+/// A placeable WMF holding one record.
+fn wmf_file(record: &[u8]) -> Vec<u8> {
+    let mut wmf = Vec::new();
+    wmf.extend_from_slice(&[0xd7, 0xcd, 0xc6, 0x9a]);
+    wmf.extend_from_slice(&0_u16.to_le_bytes());
+    for value in [0_i16, 0, 4, 2] {
+        wmf.extend_from_slice(&value.to_le_bytes());
+    }
+    wmf.extend_from_slice(&1440_u16.to_le_bytes());
+    wmf.extend_from_slice(&0_u32.to_le_bytes());
+    wmf.extend_from_slice(&0_u16.to_le_bytes());
+    assert_eq!(wmf.len(), 22);
+    wmf.extend_from_slice(&1_u16.to_le_bytes());
+    wmf.extend_from_slice(&9_u16.to_le_bytes());
+    wmf.extend_from_slice(&0x0300_u16.to_le_bytes());
+    wmf.extend_from_slice(&(((18 + record.len()) / 2) as u32).to_le_bytes());
+    wmf.extend_from_slice(&0_u16.to_le_bytes());
+    wmf.extend_from_slice(&((record.len() / 2) as u32).to_le_bytes());
+    wmf.extend_from_slice(&0_u16.to_le_bytes());
+    wmf.extend_from_slice(record);
+    wmf
+}
+
+/// A bare OS/2 BITMAPCOREHEADER DIB of the sample picture.
+#[must_use]
+pub fn os2_dib() -> Vec<u8> {
+    let samples = picture_samples();
+    let row_bytes = usize::try_from(PICTURE_WIDTH * 3).expect("a small row");
+    let mut dib = Vec::new();
+    dib.extend_from_slice(&12_u32.to_le_bytes());
+    dib.extend_from_slice(
+        &u16::try_from(PICTURE_WIDTH)
+            .expect("a small width")
+            .to_le_bytes(),
+    );
+    dib.extend_from_slice(
+        &u16::try_from(PICTURE_HEIGHT)
+            .expect("a small height")
+            .to_le_bytes(),
+    );
+    dib.extend_from_slice(&1_u16.to_le_bytes());
+    dib.extend_from_slice(&24_u16.to_le_bytes());
+    for row in (0..PICTURE_HEIGHT as usize).rev() {
+        dib.extend_from_slice(&samples[row * row_bytes..(row + 1) * row_bytes]);
+    }
+    dib
 }
 
 // ── packages ────────────────────────────────────────────────────────────────────────────────────
@@ -5459,6 +5908,248 @@ pub fn pptx_cropped_picture() -> Vec<u8> {
         "",
         r#"<Override PartName="/ppt/media/image1.png" ContentType="image/png"/>"#,
         &[("ppt/media/image1.png", &png())],
+    )
+}
+
+/// A deck whose one slide holds a picture cropped outward on every side: its box is the stated
+/// frame and the empty margin stands inside it.
+#[must_use]
+pub fn pptx_outset_picture() -> Vec<u8> {
+    let picture = concat!(
+        r#"<p:pic><p:nvPicPr><p:cNvPr id="3" name="Outset"/>"#,
+        r#"<p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr>"#,
+        r#"<p:blipFill><a:blip r:embed="rId4"/>"#,
+        r#"<a:srcRect l="-25000" t="-25000" r="-25000" b="-25000"/>"#,
+        r#"<a:stretch><a:fillRect/></a:stretch></p:blipFill>"#,
+        r#"<p:spPr><a:xfrm><a:off x="914400" y="1143000"/>"#,
+        r#"<a:ext cx="2743200" cy="1828800"/></a:xfrm>"#,
+        r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>"#,
+    );
+    pptx_picture_slide(picture, "media/image1.png", &png(), "image/png")
+}
+
+/// One picture slide with the stated picture markup, media part and content type.
+fn pptx_picture_slide(pictures: &str, media: &str, bytes: &[u8], content_type: &str) -> Vec<u8> {
+    let target = format!("../{media}");
+    let slide = PptxSlide::new(pptx_slide(pictures)).with_rels(pptx_rel("rId4", "image", &target));
+    let types = format!(r#"<Override PartName="/ppt/{media}" ContentType="{content_type}"/>"#);
+    let path = format!("ppt/{media}");
+    pptx_deck(&[slide], "", &types, &[(&path, bytes)])
+}
+
+/// A deck with one picture mirrored horizontally and one vertically.
+#[must_use]
+pub fn pptx_flipped_picture() -> Vec<u8> {
+    let picture = |id: u32, flip: &str, x: u32| {
+        format!(
+            concat!(
+                r#"<p:pic><p:nvPicPr><p:cNvPr id="{id}" name="Picture {id}"/>"#,
+                r#"<p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr>"#,
+                r#"<p:blipFill><a:blip r:embed="rId4"/>"#,
+                r#"<a:stretch><a:fillRect/></a:stretch></p:blipFill>"#,
+                r#"<p:spPr><a:xfrm {flip}><a:off x="{x}" y="1143000"/>"#,
+                r#"<a:ext cx="2743200" cy="1828800"/></a:xfrm>"#,
+                r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>"#,
+            ),
+            id = id,
+            flip = flip,
+            x = x
+        )
+    };
+    let pictures = format!(
+        "{}{}",
+        picture(3, r#"flipH="1""#, 914400),
+        picture(4, r#"flipV="1""#, 4572000),
+    );
+    pptx_picture_slide(&pictures, "media/image1.png", &png(), "image/png")
+}
+
+/// A deck with one picture turned a third of a turn.
+#[must_use]
+pub fn pptx_rotated_picture() -> Vec<u8> {
+    let pictures = concat!(
+        r#"<p:pic><p:nvPicPr><p:cNvPr id="3" name="Turned"/>"#,
+        r#"<p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr>"#,
+        r#"<p:blipFill><a:blip r:embed="rId4"/>"#,
+        r#"<a:stretch><a:fillRect/></a:stretch></p:blipFill>"#,
+        r#"<p:spPr><a:xfrm rot="1800000"><a:off x="2286000" y="1600200"/>"#,
+        r#"<a:ext cx="2743200" cy="1828800"/></a:xfrm>"#,
+        r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>"#,
+    );
+    pptx_picture_slide(pictures, "media/image1.png", &png(), "image/png")
+}
+
+/// A deck with one picture drawn at a fifth of its opacity.
+#[must_use]
+pub fn pptx_transparent_picture() -> Vec<u8> {
+    let pictures = concat!(
+        r#"<p:pic><p:nvPicPr><p:cNvPr id="3" name="Watermark"/>"#,
+        r#"<p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr>"#,
+        r#"<p:blipFill><a:blip r:embed="rId4"><a:alphaModFix amt="20000"/></a:blip>"#,
+        r#"<a:stretch><a:fillRect/></a:stretch></p:blipFill>"#,
+        r#"<p:spPr><a:xfrm><a:off x="914400" y="1143000"/>"#,
+        r#"<a:ext cx="4572000" cy="2743200"/></a:xfrm>"#,
+        r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>"#,
+    );
+    pptx_picture_slide(pictures, "media/image1.png", &png(), "image/png")
+}
+
+/// A deck with one picture carrying an outer shadow and a reflection.
+#[must_use]
+pub fn pptx_picture_effects() -> Vec<u8> {
+    let pictures = concat!(
+        r#"<p:pic><p:nvPicPr><p:cNvPr id="3" name="Shadowed"/>"#,
+        r#"<p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr>"#,
+        r#"<p:blipFill><a:blip r:embed="rId4"/>"#,
+        r#"<a:stretch><a:fillRect/></a:stretch></p:blipFill>"#,
+        r#"<p:spPr><a:xfrm><a:off x="914400" y="914400"/>"#,
+        r#"<a:ext cx="2743200" cy="1828800"/></a:xfrm>"#,
+        r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>"#,
+        r#"<a:effectLst>"#,
+        r#"<a:outerShdw blurRad="0" dist="190500" dir="2700000" algn="tl" rotWithShape="0">"#,
+        r#"<a:srgbClr val="000000"><a:alpha val="40000"/></a:srgbClr></a:outerShdw>"#,
+        r#"<a:reflection dist="0" dir="5400000" stA="50000" endA="0" stPos="0" endPos="100000"/>"#,
+        r#"</a:effectLst></p:spPr></p:pic>"#,
+        r#"<p:pic><p:nvPicPr><p:cNvPr id="4" name="Glowing"/>"#,
+        r#"<p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr>"#,
+        r#"<p:blipFill><a:blip r:embed="rId4"/>"#,
+        r#"<a:stretch><a:fillRect/></a:stretch></p:blipFill>"#,
+        r#"<p:spPr><a:xfrm><a:off x="4572000" y="914400"/>"#,
+        r#"<a:ext cx="2743200" cy="1828800"/></a:xfrm>"#,
+        r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>"#,
+        r#"<a:effectLst><a:glow rad="63500"><a:srgbClr val="FFFF00"/></a:glow>"#,
+        r#"<a:softEdge rad="63500"/></a:effectLst></p:spPr></p:pic>"#,
+    );
+    pptx_picture_slide(pictures, "media/image1.png", &png(), "image/png")
+}
+
+/// A deck with one picture clipped to an ellipse and outlined.
+#[must_use]
+pub fn pptx_clipped_picture() -> Vec<u8> {
+    let pictures = concat!(
+        r#"<p:pic><p:nvPicPr><p:cNvPr id="3" name="Oval"/>"#,
+        r#"<p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr>"#,
+        r#"<p:blipFill><a:blip r:embed="rId4"/>"#,
+        r#"<a:stretch><a:fillRect/></a:stretch></p:blipFill>"#,
+        r#"<p:spPr><a:xfrm><a:off x="1371600" y="1143000"/>"#,
+        r#"<a:ext cx="3657600" cy="2743200"/></a:xfrm>"#,
+        r#"<a:prstGeom prst="ellipse"><a:avLst/></a:prstGeom>"#,
+        r#"<a:ln w="19050"><a:solidFill><a:srgbClr val="C00000"/></a:solidFill></a:ln>"#,
+        r#"</p:spPr></p:pic>"#,
+    );
+    pptx_picture_slide(pictures, "media/image1.png", &png(), "image/png")
+}
+
+/// A deck with one metafile picture carrying its own bitmap record.
+#[must_use]
+pub fn pptx_metafile_picture() -> Vec<u8> {
+    let pictures = concat!(
+        r#"<p:pic><p:nvPicPr><p:cNvPr id="3" name="Metafile"/>"#,
+        r#"<p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr>"#,
+        r#"<p:blipFill><a:blip r:embed="rId4"/>"#,
+        r#"<a:stretch><a:fillRect/></a:stretch></p:blipFill>"#,
+        r#"<p:spPr><a:xfrm><a:off x="1371600" y="1600200"/>"#,
+        r#"<a:ext cx="2286000" cy="1143000"/></a:xfrm>"#,
+        r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>"#,
+    );
+    pptx_picture_slide(
+        pictures,
+        "media/image1.emf",
+        &emf_with_bitmap(),
+        "image/x-emf",
+    )
+}
+
+/// A deck with one GIF picture.
+#[must_use]
+pub fn pptx_gif_picture() -> Vec<u8> {
+    let pictures = concat!(
+        r#"<p:pic><p:nvPicPr><p:cNvPr id="3" name="Gif"/>"#,
+        r#"<p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr>"#,
+        r#"<p:blipFill><a:blip r:embed="rId4"/>"#,
+        r#"<a:stretch><a:fillRect/></a:stretch></p:blipFill>"#,
+        r#"<p:spPr><a:xfrm><a:off x="1371600" y="1600200"/>"#,
+        r#"<a:ext cx="3657600" cy="1828800"/></a:xfrm>"#,
+        r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>"#,
+    );
+    pptx_picture_slide(pictures, "media/image1.gif", &animated_gif(), "image/gif")
+}
+
+/// A Word document with a floating picture and text wrapping around it.
+#[must_use]
+pub fn docx_floating_picture_wrap() -> Vec<u8> {
+    let picture = concat!(
+        r#"<w:p><w:r><w:drawing><wp:anchor distT="0" distB="0" distL="114300" distR="114300" "#,
+        r#"simplePos="0" relativeHeight="1" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1">"#,
+        r#"<wp:simplePos x="0" y="0"/>"#,
+        r#"<wp:positionH relativeFrom="page"><wp:posOffset>914400</wp:posOffset></wp:positionH>"#,
+        r#"<wp:positionV relativeFrom="page"><wp:posOffset>914400</wp:posOffset></wp:positionV>"#,
+        r#"<wp:extent cx="1828800" cy="914400"/>"#,
+        r#"<wp:effectExtent l="0" t="0" r="0" b="0"/>"#,
+        r#"<wp:wrapSquare wrapText="bothSides"/>"#,
+        r#"<wp:docPr id="1" name="Picture 1" descr="A sample picture"/>"#,
+        r#"<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">"#,
+        r#"<pic:pic><pic:nvPicPr><pic:cNvPr id="1" name="Picture 1"/><pic:cNvPicPr/></pic:nvPicPr>"#,
+        r#"<pic:blipFill><a:blip r:embed="rId6"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>"#,
+        r#"<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1828800" cy="914400"/></a:xfrm>"#,
+        r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic>"#,
+        r#"</a:graphicData></a:graphic></wp:anchor></w:drawing></w:r></w:p>"#,
+    );
+    let text = concat!(
+        "This paragraph is long enough that its words wrap around the floating picture ",
+        "and continue on the right side of it before the line reaches the page margin. ",
+        "More words follow so the wrap covers several lines of the page, and then the ",
+        "paragraph ends. A second paragraph continues below the picture once the text ",
+        "has passed its bottom edge and the full column width is available again."
+    );
+    let body = format!(
+        "{picture}<w:p><w:r><w:t>{text}</w:t></w:r></w:p><w:p><w:r><w:t>{text}</w:t></w:r></w:p><w:sectPr><w:pgSz w:w=\"11906\" w:h=\"16838\"/><w:pgMar w:top=\"1440\" w:right=\"1440\" w:bottom=\"1440\" w:left=\"1440\"/></w:sectPr>"
+    );
+    let rels = docx_rels(&[
+        ("rId1", "styles", "styles.xml"),
+        ("rId6", "image", "media/image1.png"),
+    ]);
+    let types = docx_content_types(
+        &[("png", "image/png")],
+        &[("/word/styles.xml", DOCX_STYLES_TYPE)],
+    );
+    docx_package_around(
+        &body,
+        DOCX_NAMESPACES,
+        &rels,
+        &types,
+        &[
+            ("word/styles.xml", DOCX_STYLES.as_bytes()),
+            ("word/media/image1.png", &png()),
+        ],
+    )
+}
+
+/// A Word document whose media parts carry the wider raster formats, an animated GIF, a metafile,
+/// an SVG and a format with no decoder, for the reading's delivery record.
+#[must_use]
+pub fn docx_with_raster_formats() -> Vec<u8> {
+    let body = format!(
+        "{}{}",
+        r#"<w:p><w:r><w:t>Raster formats</w:t></w:r></w:p>"#, DOCX_PICTURE_PARAGRAPH,
+    );
+    let rels = docx_rels(&[("rId6", "image", "media/image1.png")]);
+    let types = docx_content_types(&[("png", "image/png")], &[]);
+    docx_package_around(
+        &body,
+        DOCX_NAMESPACES,
+        &rels,
+        &types,
+        &[
+            ("word/media/image1.png", &png()),
+            ("word/media/anim.gif", &animated_gif()),
+            ("word/media/pic.bmp", &bmp()),
+            ("word/media/scan.tiff", &tiff()),
+            ("word/media/icon.ico", &ico()),
+            ("word/media/vector.emf", &emf_with_bitmap()),
+            ("word/media/vector.svg", &svg()),
+            ("word/media/photo.heic", b"\0\0\0\x18ftypheic\0\0\0\0heic"),
+        ],
     )
 }
 

@@ -101,6 +101,7 @@ mod math;
 mod package;
 mod page;
 mod pdf;
+mod picture;
 mod pptx;
 pub(crate) mod shape;
 mod text;
@@ -121,7 +122,9 @@ pub(crate) use page::Colour;
 pub(crate) use page::PathSegment;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use page::Shape;
-pub(crate) use page::{Image, Item, Page, Rule, Text};
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use page::canonical_orientation;
+pub(crate) use page::{Item, Page, Rule, Text};
 
 /// The faces a page may draw with.
 ///
@@ -159,8 +162,11 @@ pub struct PlacedImage {
     pub height_pt: f64,
     /// Its turn about its own centre, in degrees clockwise.
     pub rotation_deg: f64,
+    /// Whether the picture is mirrored horizontally about its centre.
+    pub flip_h: bool,
+    /// Whether the picture is mirrored vertically about its centre.
+    pub flip_v: bool,
 }
-
 /// One page of a rendered document.
 #[derive(Clone, Debug)]
 pub struct RenderedPage {
@@ -205,10 +211,8 @@ pub struct RenderedPage {
     /// [`Rendered::Pages::notes`] instead, stated once rather than on every page that met it.
     pub notes: Vec<String>,
     /// What was found on it and not drawn — one line per kind, and one per fault no kind covers, such
-    /// as a run that lands outside the page. The one kind that also names a fault where the page drew
-    /// what the document stated differently is the picture crop it did not apply: the crop is what the
-    /// document stated and the page did not draw. A line that states what the page *did* draw is a
-    /// note, never a line here.
+    /// as a run that lands outside the page. A line that states what the page *did* draw is a note,
+    /// never a line here.
     pub unshown: Vec<String>,
 }
 
@@ -782,28 +786,64 @@ pub(crate) fn detail_lines(items: &[Item]) -> Vec<DetailLine> {
     })
 }
 
-/// The image item a page shows as a picture, once the picture floor is applied.
-pub(crate) fn shown_image(item: &Item) -> Option<&Image> {
-    let min = vocabulary().render.min_picture_pt;
-    match item {
-        Item::Image(image) if image.width_pt >= min && image.height_pt >= min => Some(image),
-        _ => None,
+/// The rectangular frame a picture fill paints, as the bounds of its transformed paths, after the
+/// picture floor: the one box convention the public answer and the drawn marks share.
+pub(crate) fn picture_frame(paths: &[&page::ShapePath]) -> Option<page::Frame> {
+    let mut bounds: Option<(f64, f64, f64, f64)> = None;
+    for path in paths {
+        for segment in &path.segments {
+            let points: &[(f64, f64)] = match segment {
+                page::PathSegment::Move(x, y) | page::PathSegment::Line(x, y) => &[(*x, *y)],
+                page::PathSegment::Curve(x1, y1, x2, y2, x, y) => {
+                    &[(*x1, *y1), (*x2, *y2), (*x, *y)]
+                }
+            };
+            for &(x, y) in points {
+                bounds = Some(match bounds {
+                    Some((left, top, right, bottom)) => {
+                        (left.min(x), top.min(y), right.max(x), bottom.max(y))
+                    }
+                    None => (x, y, x, y),
+                });
+            }
+        }
     }
+    let (left, top, right, bottom) = bounds?;
+    let (width, height) = (right - left, bottom - top);
+    (width >= vocabulary().render.min_picture_pt && height >= vocabulary().render.min_picture_pt)
+        .then_some(page::Frame {
+            x: left,
+            y: top,
+            width,
+            height,
+        })
 }
 
-/// The pictures a page's image items drew.
+/// The pictures a page's shapes drew, each once at the frame its picture fill is placed in, once the
+/// picture floor is applied.
 pub(crate) fn pictures_of(items: &[Item]) -> Vec<PlacedImage> {
-    items
-        .iter()
-        .filter_map(shown_image)
-        .map(|image| PlacedImage {
-            x_pt: image.x_pt,
-            y_pt: image.y_pt,
-            width_pt: image.width_pt,
-            height_pt: image.height_pt,
-            rotation_deg: image.rotation_deg,
-        })
-        .collect()
+    let mut pictures: Vec<PlacedImage> = Vec::new();
+    for item in items {
+        let Item::Shape(shape) = item else {
+            continue;
+        };
+        for (_, paths) in shape::pictures(shape) {
+            let Some(frame) = picture_frame(&paths) else {
+                continue;
+            };
+            let path = paths[0];
+            pictures.push(PlacedImage {
+                x_pt: frame.x,
+                y_pt: frame.y,
+                width_pt: frame.width,
+                height_pt: frame.height,
+                rotation_deg: path.space.transform.rotation_deg,
+                flip_h: path.space.transform.flip_h,
+                flip_v: path.space.transform.flip_v,
+            });
+        }
+    }
+    pictures
 }
 
 /// A number a document states in text, or `None` when it is not a finite one. A length, a size or a

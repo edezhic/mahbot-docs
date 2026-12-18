@@ -17,6 +17,18 @@ pub const CODECS: &[&str] = &[
     "zune-core",
     "zune-jpeg",
     "png",
+    // The decoders behind the wider raster formats the picture list reads: GIF, TIFF and ICO
+    // through their own decoders and the crates those call.
+    "gif",
+    "tiff",
+    "weezl",
+    "color_quant",
+    "fax",
+    "half",
+    "crunchy",
+    "quick-error",
+    "zerocopy",
+    "cfg-if",
     "hayro",
     "hayro-syntax",
     "hayro-interpret",

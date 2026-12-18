@@ -23,18 +23,18 @@ use crate::unshown::UnshownKind;
 use crate::writing::pdf::{
     draw,
     font::{Face, Subset},
-    page, picture,
+    page,
 };
 
 use super::finish::{Drawn, PagePicture, Unsupported};
 use super::page::{FillSpace, Path, PathSegment, Shape as PageShape, ShapePath, matrix};
+use super::picture::Embedded;
 use super::shape::{
     Arrow, ArrowSize, ArrowType, Compound, Effect, Fill, Gradient, GradientKind, Ink, LineCap,
     LineJoin, PictureFit, Stroke,
 };
-use super::{Image, Item, Page, Rule, Text};
+use super::{Item, Page, Rule, Text};
 use crate::vocabulary::vocabulary;
-use crate::writing::image::Picture as Embedded;
 use crate::writing::pdf::graph::Document as PdfDocument;
 
 /// How thick a bold run's stroke is, as a fraction of its size: a face that states no bold member is
@@ -125,18 +125,18 @@ pub(crate) fn draw_pages(
 /// The document could not be built: the engine's own failure.
 fn build(pages: &mut [Page], pictures_for: usize, faces: &Faces) -> Result<Vec<u8>, Failure> {
     let mut document = page::fresh();
+    let mut pictures = super::picture::Cache::default();
     for page in pages.iter_mut().take(pictures_for) {
         let geometry = page.geometry;
         let id = page::blank_page_sized(&mut document, geometry.width_pt, geometry.height_pt);
         page::add_page(&mut document, id)?;
         let mut states: BTreeMap<(u32, u32), String> = BTreeMap::new();
         let mut shape_preps: Vec<Option<ShapePrep>> = Vec::with_capacity(page.items.len());
-        let mut raster = 0_usize;
         let mut missing_fills = 0_usize;
         for item in &page.items {
             match item {
                 Item::Shape(shape) => {
-                    let prep = prepare_shape(&mut document, id, shape, &mut states, &mut raster)?;
+                    let prep = prepare_shape(&mut document, id, shape, &mut states, &mut pictures)?;
                     missing_fills += prep.missing;
                     shape_preps.push(Some(prep));
                 }
@@ -183,22 +183,7 @@ fn build(pages: &mut [Page], pictures_for: usize, faces: &Faces) -> Result<Vec<u
                 },
             );
         }
-        // A picture whose bytes no decoder here can read is that page's own gap: the page keeps
-        // every other thing it draws, and the document is never refused over one picture.
-        let mut images = Vec::new();
-        for item in &page.items {
-            if let Item::Image(image) = item {
-                let name = format!("RasterImage{}", images.len() + 1);
-                let key = picture::embed(&mut document, &image.picture, &name)
-                    .ok()
-                    .map(|object| draw::add_resource(&mut document, id, "XObject", object, &name))
-                    .transpose()?;
-                images.push(key);
-            }
-        }
-        let missed = images.iter().filter(|key| key.is_none()).count();
         let mut content = String::new();
-        let mut drawn = 0_usize;
         let mut boxed = 0_usize;
         for (at, item) in page.items.iter().enumerate() {
             match item {
@@ -210,30 +195,11 @@ fn build(pages: &mut [Page], pictures_for: usize, faces: &Faces) -> Result<Vec<u
                         draw_page_shape(&mut content, page, shape, prep);
                     }
                 }
-                Item::Image(image) => {
-                    let key = images.get(drawn).and_then(Option::as_ref);
-                    drawn += 1;
-                    if let Some(key) = key {
-                        draw_image(&mut content, page, image, key);
-                    }
-                }
             }
         }
         page.add_unshown(UnshownKind::ShapeFill, missing_fills);
         page.report.boxed = boxed;
         draw::push_content(&mut document, id, content.as_bytes())?;
-        page.add_unshown(UnshownKind::Picture, missed);
-        // A picture no decoder here could read is not one of the pictures the page drew: the page's
-        // description names the ones it shows, and the report names the one it does not.
-        let mut at = 0_usize;
-        page.items.retain(|item| match item {
-            Item::Image(_) => {
-                let drawn = images[at].is_some();
-                at += 1;
-                drawn
-            }
-            _ => true,
-        });
     }
     page::save(document, true)
 }
@@ -616,35 +582,6 @@ fn draw_shape(content: &mut String, page: &Page, text: &Text, x: f64, shape: Sha
     let _ = writeln!(content, " Q");
 }
 
-/// Draw one picture, turned about its own centre when the document states a rotation.
-fn draw_image(content: &mut String, page: &Page, image: &Image, key: &str) {
-    let (width, height) = (image.width_pt, image.height_pt);
-    let (centre_x, centre_y) = (
-        image.x_pt + width / 2.0,
-        page.geometry.height_pt - image.y_pt - height / 2.0,
-    );
-    let (sin, cos) = image.rotation_deg.to_radians().sin_cos();
-    let sx = if image.flip_h { -1.0 } else { 1.0 };
-    let sy = if image.flip_v { -1.0 } else { 1.0 };
-    let _ = writeln!(
-        content,
-        "q {} {} {} {} {} {} cm {} 0 0 {} 0 0 cm 1 0 0 1 {} {} cm {} 0 0 {} 0 0 cm /{} Do Q",
-        draw::number(cos),
-        draw::number(sin),
-        draw::number(-sin),
-        draw::number(cos),
-        draw::number(centre_x),
-        draw::number(centre_y),
-        draw::number(sx),
-        draw::number(sy),
-        draw::number(-width / 2.0),
-        draw::number(-height / 2.0),
-        draw::number(width),
-        draw::number(height),
-        key,
-    );
-}
-
 /// Draw one stroked path: the geometry an equation's radicals, growing delimiters and group characters
 /// are drawn as.
 fn draw_path(content: &mut String, page: &Page, path: &Path) {
@@ -718,8 +655,15 @@ fn draw_rule(content: &mut String, page: &Page, rule: &Rule) {
 struct ShapePrep {
     paths: Vec<PathPrep>,
     shadows: Vec<String>,
-    reflections: Vec<Vec<String>>,
+    reflections: Vec<ReflectionPrep>,
     missing: usize,
+}
+
+/// One reflection effect's alpha states: per path, one state per strip with the path's own fill
+/// and stroke alpha composed with the strip's fade.
+struct ReflectionPrep {
+    strips: usize,
+    paths: Vec<Vec<String>>,
 }
 
 /// The resources one sub-path needs.
@@ -1010,11 +954,11 @@ fn prepare_shape(
     page_id: lopdf::ObjectId,
     shape: &PageShape,
     states: &mut BTreeMap<(u32, u32), String>,
-    raster: &mut usize,
+    pictures: &mut super::picture::Cache,
 ) -> Result<ShapePrep, Failure> {
     let mut missing = 0_usize;
+    let mut keys: Vec<(&Rc<Embedded>, super::page::PictureTreatment, String)> = Vec::new();
     let mut paths = Vec::with_capacity(shape.paths.len());
-    let mut pictures: Vec<(Rc<Embedded>, String)> = Vec::new();
     for path in &shape.paths {
         let fill = match &path.fill {
             Fill::None => FillPrep::None,
@@ -1043,6 +987,7 @@ fn prepare_shape(
                 picture,
                 alpha,
                 fit,
+                treatment,
                 ..
             } => {
                 let (width, height) = (path.space.frame.width, path.space.frame.height);
@@ -1052,28 +997,20 @@ fn prepare_shape(
                 } {
                     missing += 1;
                 }
-                let key = if let Some((_, key)) =
-                    pictures.iter().find(|(seen, _)| Rc::ptr_eq(seen, picture))
-                {
-                    Some(key.clone())
+                let key = if let Some((_, _, key)) =
+                    keys.iter().find(|(held, held_treatment, _)| {
+                        Rc::ptr_eq(held, picture) && held_treatment == treatment.as_ref()
+                    }) {
+                    key.clone()
                 } else {
-                    let name = format!("ShapeImage{}", *raster + 1);
-                    *raster += 1;
-                    if let Ok(object) = picture::embed(document, picture, &name) {
-                        let key = draw::add_resource(document, page_id, "XObject", object, &name)?;
-                        pictures.push((Rc::clone(picture), key.clone()));
-                        Some(key)
-                    } else {
-                        missing += 1;
-                        None
-                    }
+                    let object = pictures.embed(document, picture, treatment);
+                    let key =
+                        draw::add_resource(document, page_id, "XObject", object, "ShapeImage")?;
+                    keys.push((picture, treatment.as_ref().clone(), key.clone()));
+                    key
                 };
-                if let Some(key) = key {
-                    let state = state_key(document, page_id, states, *alpha, *alpha)?;
-                    FillPrep::Picture(key, state)
-                } else {
-                    FillPrep::None
-                }
+                let state = state_key(document, page_id, states, *alpha, *alpha)?;
+                FillPrep::Picture(key, state)
             }
         };
         let stroke = match &path.stroke {
@@ -1103,13 +1040,33 @@ fn prepare_shape(
                 ..
             } => {
                 let strip_count = vocabulary().render.shape_reflection_strips_max;
-                let mut strips = Vec::with_capacity(strip_count);
-                for strip in 0..strip_count {
-                    let t = (strip as f64 + 0.5) / strip_count as f64;
-                    let alpha = reflection_alpha(*start_alpha, *end_alpha, *start_pos, *end_pos, t);
-                    strips.push(state_key(document, page_id, states, alpha, alpha)?);
+                let mut paths = Vec::with_capacity(shape.paths.len());
+                for path in &shape.paths {
+                    let fill_alpha = match &path.fill {
+                        Fill::Solid(ink) => Some(ink.alpha),
+                        Fill::Picture { alpha, .. } => Some(*alpha),
+                        _ => None,
+                    };
+                    let stroke_alpha = path.stroke.as_ref().map(|stroke| stroke.ink.alpha);
+                    if fill_alpha.is_none() && stroke_alpha.is_none() {
+                        paths.push(Vec::new());
+                        continue;
+                    }
+                    let mut states_for_path = Vec::with_capacity(strip_count);
+                    for strip in 0..strip_count {
+                        let t = (strip as f64 + 0.5) / strip_count as f64;
+                        let fade =
+                            reflection_alpha(*start_alpha, *end_alpha, *start_pos, *end_pos, t);
+                        let fill = fill_alpha.map_or(fade, |alpha| fade * alpha);
+                        let stroke = stroke_alpha.map_or(fill, |alpha| fade * alpha);
+                        states_for_path.push(state_key(document, page_id, states, fill, stroke)?);
+                    }
+                    paths.push(states_for_path);
                 }
-                reflections.push(strips);
+                reflections.push(ReflectionPrep {
+                    strips: strip_count,
+                    paths,
+                });
             }
         }
     }
@@ -1180,6 +1137,7 @@ fn draw_page_shape(content: &mut String, page: &Page, shape: &PageShape, prep: &
                     content,
                     page,
                     shape,
+                    prep,
                     bbox,
                     *offset_x_pt,
                     *offset_y_pt,
@@ -1248,11 +1206,7 @@ fn draw_body_path(content: &mut String, page: &Page, path: &ShapePath, prep: &Pa
     clippy::cast_precision_loss,
     reason = "a picture's pixel size is far below the range where f64 loses a whole number"
 )]
-fn tile_grid(
-    picture: &crate::writing::image::Picture,
-    width: f64,
-    height: f64,
-) -> (f64, f64, f64, f64, bool) {
+fn tile_grid(picture: &Embedded, width: f64, height: f64) -> (f64, f64, f64, f64, bool) {
     let natural_w = (f64::from(picture.width()) * super::page::POINTS_PER_PIXEL).max(1.0);
     let natural_h = (f64::from(picture.height()) * super::page::POINTS_PER_PIXEL).max(1.0);
     let tile_limit = vocabulary().render.shape_tile_max as f64;
@@ -1286,13 +1240,26 @@ fn fill_space_matrix(space: FillSpace, page_height: f64) -> (f64, f64, f64, f64,
     (xx, -yx, -xy, yy, e, f)
 }
 
-/// Write the local-to-page transform for a rotated or flipped fill, when it has one.
+/// Write the local-to-page transform for a rotated or flipped fill, when it has one. A reflection
+/// mirrors that page transform about `bottom` and moves it by `(dx, dy)`.
 #[expect(
     clippy::many_single_char_names,
     reason = "the six values are the PDF affine matrix's own names"
 )]
-fn write_fill_space(content: &mut String, space: FillSpace, page_height: f64) {
+fn write_fill_space(
+    content: &mut String,
+    space: FillSpace,
+    page_height: f64,
+    reflect: Option<(f64, f64, f64)>,
+) {
     let (a, b, c, d, e, f) = fill_space_matrix(space, page_height);
+    let (a, b, c, d, e, f) = match reflect {
+        Some((dx, dy, bottom)) => {
+            let mirror = 2.0 * (page_height - bottom) - dy;
+            (a, -b, c, -d, e + dx, mirror - f)
+        }
+        None => (a, b, c, d, e, f),
+    };
     let _ = write!(
         content,
         "{} {} {} {} {} {} cm ",
@@ -1306,12 +1273,6 @@ fn write_fill_space(content: &mut String, space: FillSpace, page_height: f64) {
 }
 
 /// Draw one sub-path's fill.
-#[expect(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    clippy::cast_precision_loss,
-    reason = "tile counts are clamped between one and the vocabulary's tile bound"
-)]
 fn draw_fill(content: &mut String, page: &Page, path: &ShapePath, prep: &PathPrep) {
     if matches!(path.fill, Fill::None) || matches!(prep.fill, FillPrep::None) {
         return;
@@ -1333,60 +1294,79 @@ fn draw_fill(content: &mut String, page: &Page, path: &ShapePath, prep: &PathPre
             let _ = write!(content, "q /{state} gs ");
             emit_segments(content, page.geometry.height_pt, &path.segments);
             let _ = write!(content, "W n ");
-            write_fill_space(content, path.space, page.geometry.height_pt);
+            write_fill_space(content, path.space, page.geometry.height_pt, None);
             let _ = writeln!(content, "/{key} sh Q");
         }
-        (
-            Fill::Picture {
-                crop, fit, picture, ..
-            },
-            FillPrep::Picture(key, state),
-        ) => {
-            let width = path.space.frame.width;
-            let height = path.space.frame.height;
+        (Fill::Picture { .. }, FillPrep::Picture(key, state)) => {
             let _ = write!(content, "q /{state} gs ");
             emit_segments(content, page.geometry.height_pt, &path.segments);
             let _ = write!(content, "W n ");
-            write_fill_space(content, path.space, page.geometry.height_pt);
-            let [left, top, right, below] = crop.unwrap_or([0.0; 4]);
-            let across = (1.0 - left - right).max(0.001);
-            let down = (1.0 - top - below).max(0.001);
-            match fit {
-                PictureFit::Stretch => {
-                    let sx = width / across;
-                    let sy = height / down;
-                    let x0 = -left * sx;
-                    let y0 = -below * sy;
-                    let _ = writeln!(
-                        content,
-                        "{} 0 0 {} {} {} cm /{key} Do Q",
-                        draw::number(sx),
-                        draw::number(sy),
-                        draw::number(x0),
-                        draw::number(y0)
-                    );
-                }
-                PictureFit::Tile => {
-                    let (tiles_x, tiles_y, tile_w, tile_h, _) = tile_grid(picture, width, height);
-                    for row in 0..tiles_y as usize {
-                        for column in 0..tiles_x as usize {
-                            let tx = column as f64 * tile_w;
-                            let ty = height - (row as f64 + 1.0) * tile_h;
-                            let _ = write!(
-                                content,
-                                "q {} 0 0 {} {} {} cm /{key} Do Q ",
-                                draw::number(tile_w),
-                                draw::number(tile_h),
-                                draw::number(tx),
-                                draw::number(ty)
-                            );
-                        }
-                    }
-                    let _ = writeln!(content, "Q");
+            draw_picture_fill(content, page, path, key, None);
+            let _ = writeln!(content, "Q");
+        }
+        _ => {}
+    }
+}
+
+/// Draw one picture fill inside the current clip: `place` maps the unit image square onto the
+/// path's local frame, and a reflection mirrors that frame about `bottom` on the page and moves it
+/// by `(dx, dy)`.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_precision_loss,
+    reason = "tile counts are clamped between one and the vocabulary's tile bound"
+)]
+fn draw_picture_fill(
+    content: &mut String,
+    page: &Page,
+    path: &ShapePath,
+    key: &str,
+    reflect: Option<(f64, f64, f64)>,
+) {
+    let Fill::Picture {
+        picture, crop, fit, ..
+    } = &path.fill
+    else {
+        return;
+    };
+    let width = path.space.frame.width;
+    let height = path.space.frame.height;
+    let [left, top, right, below] = crop.unwrap_or([0.0; 4]);
+    let across = (1.0 - left - right).max(0.001);
+    let down = (1.0 - top - below).max(0.001);
+    let mut place = |matrix: [f64; 6]| {
+        let _ = write!(content, "q ");
+        write_fill_space(content, path.space, page.geometry.height_pt, reflect);
+        let [m00, m01, m10, m11, m20, m21] = matrix;
+        let _ = writeln!(
+            content,
+            "{} {} {} {} {} {} cm /{} Do Q",
+            draw::number(m00),
+            draw::number(m01),
+            draw::number(m10),
+            draw::number(m11),
+            draw::number(m20),
+            draw::number(m21),
+            key
+        );
+    };
+    match fit {
+        PictureFit::Stretch => {
+            let sx = width / across;
+            let sy = height / down;
+            place([sx, 0.0, 0.0, sy, -left * sx, -below * sy]);
+        }
+        PictureFit::Tile => {
+            let (tiles_x, tiles_y, tile_w, tile_h, _) = tile_grid(picture, width, height);
+            for row in 0..tiles_y as usize {
+                for column in 0..tiles_x as usize {
+                    let tx = column as f64 * tile_w;
+                    let ty = height - (row as f64 + 1.0) * tile_h;
+                    place([tile_w, 0.0, 0.0, tile_h, tx, ty]);
                 }
             }
         }
-        _ => {}
     }
 }
 
@@ -1762,14 +1742,19 @@ fn draw_arrow(
     clippy::cast_precision_loss,
     reason = "a reflection's strip index and count are bounded by the vocabulary's strip bound"
 )]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one reflection: the page, the shape, its resources, its bounds, the offset and strips"
+)]
 fn draw_reflection(
     content: &mut String,
     page: &Page,
     shape: &PageShape,
+    prep: &ShapePrep,
     bbox: (f64, f64, f64, f64),
     dx: f64,
     dy: f64,
-    states: &[String],
+    states: &ReflectionPrep,
 ) {
     let (x, y, width, height) = bbox;
     let bottom = y + height;
@@ -1795,19 +1780,27 @@ fn draw_reflection(
         })
         .collect();
     let top = bottom + dy;
-    let step = height / states.len().max(1) as f64;
-    for (index, state) in states.iter().enumerate() {
+    let strips = states.strips;
+    let step = height / strips.max(1) as f64;
+    for index in 0..strips {
         let band_top = top + index as f64 * step;
         let band_bottom = band_top + step;
         let _ = write!(
             content,
-            "q {} {} {} {} re W n /{state} gs ",
+            "q {} {} {} {} re W n ",
             draw::number(x + dx),
             draw::number(page.geometry.height_pt - band_bottom),
             draw::number(width),
             draw::number(step)
         );
-        for (path, segments) in shape.paths.iter().zip(&reflected) {
+        for (path_index, (path, segments)) in shape.paths.iter().zip(&reflected).enumerate() {
+            let state = states
+                .paths
+                .get(path_index)
+                .and_then(|path| path.get(index));
+            if let Some(state) = state {
+                let _ = write!(content, "/{state} gs ");
+            }
             if let Fill::Solid(ink) = &path.fill {
                 let [red, green, blue] = ink.colour;
                 let _ = write!(
@@ -1819,6 +1812,20 @@ fn draw_reflection(
                 );
                 emit_segments(content, page.geometry.height_pt, segments);
                 let _ = write!(content, "f ");
+            }
+            if let (
+                Fill::Picture { .. },
+                Some(PathPrep {
+                    fill: FillPrep::Picture(key, _),
+                    ..
+                }),
+            ) = (&path.fill, prep.paths.get(path_index))
+            {
+                let _ = write!(content, "q ");
+                emit_segments(content, page.geometry.height_pt, segments);
+                let _ = write!(content, "W n ");
+                draw_picture_fill(content, page, path, key, Some((dx, dy, bottom)));
+                let _ = write!(content, "Q ");
             }
             if let Some(stroke) = &path.stroke {
                 let [red, green, blue] = stroke.ink.colour;

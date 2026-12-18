@@ -49,35 +49,6 @@ pub(crate) fn truncated_mark() -> String {
     )
 }
 
-/// The largest side a picture a page embeds may state, in pixels: the reading's own bound for an
-/// image it will decode, applied here to every kind, so a header stating a size no decoder could
-/// allocate is named rather than decoded. It sits far above any picture a document carries.
-fn picture_side_max() -> u32 {
-    vocabulary().reading.raster_decode_max_dimension_px
-}
-
-/// Take from `page` the pictures this render will not embed: one whose stated size is past the
-/// largest side a picture may claim, and one whose kind has no PDF filter. Each is counted as the
-/// page's own gap, so the page still draws its text and its other pictures and the document is
-/// never refused over one picture.
-fn drop_undrawable(page: &mut Page) {
-    let mut missed = 0_usize;
-    page.items.retain(|item| {
-        let Item::Image(image) = item else {
-            return true;
-        };
-        let picture = &image.picture;
-        let drawable = matches!(picture.kind(), "png" | "jpg")
-            && picture.width() <= picture_side_max()
-            && picture.height() <= picture_side_max();
-        if !drawable {
-            missed += 1;
-        }
-        drawable
-    });
-    page.add_unshown(UnshownKind::Picture, missed);
-}
-
 /// Take from `page` the runs it cannot draw, and count the runs that land outside it.
 ///
 /// A run whose stated size is below the tolerance the page places anything to has no ink the picture
@@ -208,7 +179,6 @@ fn finish_inner(
         );
     }
     for page in &mut pages {
-        drop_undrawable(page);
         gaps(page);
         faces_past(page);
     }
@@ -301,20 +271,23 @@ fn fit_pictures(pages: &mut [Page]) -> usize {
     // The pictures are bounded by a byte budget, not by the page count alone: a thousand pages at
     // the stated long side would need gigabytes, and so would the samples of the pictures a page
     // embeds. A page's pictures give way before its own raster does — the largest first, each named
-    // as the page's gap — so one large picture cannot cost every page its picture.
+    // as the page's gap — so one large picture cannot cost every page its picture. A part repeated
+    // on another page is charged once for the document, not once per placement.
     let budget = vocabulary().render.picture_bytes_max;
     let mut used = 0_u64;
     let mut fit = 0_usize;
+    let mut charged: std::collections::BTreeSet<usize> = std::collections::BTreeSet::new();
     for page in pages {
+        let raster = picture_bytes(page.geometry.width_pt, page.geometry.height_pt);
         let room = budget.saturating_sub(used);
         // A page is drawn when the budget still holds its own raster; its pictures then give way to
         // what is left. A page the budget cannot hold at all is not drawn, and nothing on it is
         // named as a picture that gave way.
-        if picture_bytes(page.geometry.width_pt, page.geometry.height_pt) > room {
+        if raster > room {
             break;
         }
-        trim_pictures(page, room);
-        used = used.saturating_add(page_bytes(page));
+        let charged_bytes = trim_pictures(page, room - raster, &mut charged);
+        used = used.saturating_add(raster).saturating_add(charged_bytes);
         fit += 1;
     }
     fit
@@ -540,76 +513,130 @@ fn rendered_page(page_number: usize, page: &Page, picture: PagePicture) -> Rende
     }
 }
 
-/// Take from `page` the pictures that would not fit `room` bytes: the largest first, so the page
-/// keeps as many as it can, and each taken picture is counted as the page's own gap.
-fn trim_pictures(page: &mut Page, room: u64) {
-    let mut needed = page_bytes(page);
-    if needed <= room {
-        return;
+/// Take from `page` the picture fills that would not fit `room` bytes: the largest first, so the
+/// page keeps as many as it can, suppressing only the picture fill so a shape's outline and other
+/// paths remain, and each taken picture is counted as the page's own gap.
+fn trim_pictures(
+    page: &mut Page,
+    room: u64,
+    charged: &mut std::collections::BTreeSet<usize>,
+) -> u64 {
+    let pictures = page_pictures(page);
+    let mut needed = 0_u64;
+    let mut fresh: Vec<PlacedPicture> = Vec::new();
+    for picture in pictures {
+        if charged.contains(&picture.pointer) {
+            continue;
+        }
+        needed = needed.saturating_add(picture.bytes);
+        fresh.push(picture);
     }
-    let mut images: Vec<(usize, u64)> = page
-        .items
-        .iter()
-        .enumerate()
-        .filter_map(|(at, item)| match item {
-            Item::Image(image) => Some((at, held(&image.picture))),
-            _ => None,
-        })
-        .collect();
-    images.sort_by(|one, other| other.1.cmp(&one.1).then(one.0.cmp(&other.0)));
-    let mut taken = vec![false; page.items.len()];
-    for (at, bytes) in images {
+    if needed <= room {
+        for picture in &fresh {
+            charged.insert(picture.pointer);
+        }
+        return needed;
+    }
+    fresh.sort_by(|one, other| other.bytes.cmp(&one.bytes).then(one.at.cmp(&other.at)));
+    let mut removed: std::collections::BTreeSet<usize> = std::collections::BTreeSet::new();
+    for picture in &fresh {
         if needed <= room {
             break;
         }
-        needed = needed.saturating_sub(bytes);
-        taken[at] = true;
+        needed = needed.saturating_sub(picture.bytes);
+        removed.insert(picture.pointer);
     }
-    let missed = taken.iter().filter(|taken| **taken).count();
-    // One pass over the page rather than one removal per picture: a page at the item bound holds a
-    // hundred thousand things, and removing each picture from the middle of them costs the square.
-    // Nothing gives way when the page's own raster is what exceeds the room: the caller stops the
-    // budget at that page.
-    let mut at = 0_usize;
-    page.items.retain(|_| {
-        let keep = !taken[at];
-        at += 1;
-        keep
-    });
-    page.add_unshown(UnshownKind::Picture, missed);
+    for item in &mut page.items {
+        let Item::Shape(shape) = item else {
+            continue;
+        };
+        let mut suppressed = false;
+        for path in &mut shape.paths {
+            if matches!(
+                &path.fill,
+                crate::render::shape::Fill::Picture { picture, .. }
+                    if removed.contains(&(std::rc::Rc::as_ptr(picture) as usize))
+            ) {
+                path.fill = crate::render::shape::Fill::None;
+                suppressed = true;
+            }
+        }
+        if suppressed {
+            shape.paths.retain(|path| {
+                !matches!(path.fill, crate::render::shape::Fill::None) || path.stroke.is_some()
+            });
+        }
+    }
+    page.items
+        .retain(|item| !crate::render::shape::is_empty(item));
+    for picture in &fresh {
+        if removed.contains(&picture.pointer) {
+            page.add_picture_trimmed(&picture.part);
+        } else {
+            charged.insert(picture.pointer);
+        }
+    }
+    needed
 }
 
-/// The bytes a page's picture takes: its own raster at the stated long side and scale ceiling, plus
-/// the bytes of every picture the page embeds, at the peak they are held. Both are held to the one
-/// budget, because both are memory the render really holds.
-fn page_bytes(page: &Page) -> u64 {
-    let samples = page
-        .items
-        .iter()
-        .filter_map(|item| match item {
-            Item::Image(image) => Some(held(&image.picture)),
-            _ => None,
-        })
-        .fold(0_u64, u64::saturating_add);
-    picture_bytes(page.geometry.width_pt, page.geometry.height_pt).saturating_add(samples)
+/// One picture part placed on a page, with its item index and decoded bytes.
+struct PlacedPicture {
+    at: usize,
+    pointer: usize,
+    part: String,
+    bytes: u64,
 }
 
-/// The bytes one embedded picture makes the render hold at its peak.
-///
-/// A JPEG is carried through as it is and decoded once when the page is rasterised, so it is charged
-/// its samples once. A PNG is charged four bytes a sample, held three times: the peak of producing
-/// the picture from it.
-fn held(picture: &crate::writing::image::Picture) -> u64 {
+/// Every picture fill on the page, once per part.
+fn page_pictures(page: &Page) -> Vec<PlacedPicture> {
+    let mut pictures: Vec<PlacedPicture> = Vec::new();
+    for (at, item) in page.items.iter().enumerate() {
+        let Item::Shape(shape) = item else {
+            continue;
+        };
+        for (picture, paths) in crate::render::shape::pictures(shape) {
+            let pointer = std::rc::Rc::as_ptr(picture) as usize;
+            let bytes = paths.iter().fold(0_u64, |most, path| {
+                let bytes = match &path.fill {
+                    crate::render::shape::Fill::Picture { treatment, .. } => {
+                        held(picture, treatment)
+                    }
+                    _ => 0,
+                };
+                most.max(bytes)
+            });
+            if let Some(existing) = pictures.iter_mut().find(|seen| seen.pointer == pointer) {
+                existing.bytes = existing.bytes.max(bytes);
+            } else {
+                pictures.push(PlacedPicture {
+                    at,
+                    pointer,
+                    part: picture.part().to_string(),
+                    bytes,
+                });
+            }
+        }
+    }
+    pictures
+}
+
+/// The bytes one embedded picture makes the render hold at its peak: the samples it decodes to,
+/// held three times for every placement that decodes to a raster; a JPEG carried through as
+/// DCTDecode is charged its samples once.
+fn held(
+    picture: &crate::render::picture::Embedded,
+    treatment: &crate::render::shape::PictureTreatment,
+) -> u64 {
     let samples = samples(picture);
-    if picture.kind() == "png" {
-        samples.saturating_mul(3)
-    } else {
+    if picture.format() == crate::picture::Format::Jpeg && treatment.is_identity() {
         samples
+    } else {
+        samples.saturating_mul(3)
     }
 }
 
 /// The decoded samples one embedded picture allocates, in bytes.
-fn samples(picture: &crate::writing::image::Picture) -> u64 {
+fn samples(picture: &crate::render::picture::Embedded) -> u64 {
     u64::from(picture.width())
         .saturating_mul(u64::from(picture.height()))
         .saturating_mul(4)
@@ -627,4 +654,57 @@ fn picture_bytes(width_pt: f64, height_pt: f64) -> u64 {
     let width = (width_pt * scale).ceil().max(1.0) as u64;
     let height = (height_pt * scale).ceil().max(1.0) as u64;
     width.saturating_mul(height).saturating_mul(4)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::render::page::{
+        Fill, FillSpace, Frame, Item, PictureFit, Shape, ShapePath, Transform,
+    };
+    use crate::render::picture::Embedded;
+    use std::rc::Rc;
+
+    #[test]
+    fn a_trimmed_picture_is_counted_once_through_the_part_keyed_accounting() {
+        let part = "word/media/picture.png";
+        let picture = Rc::new(Embedded::new(
+            part.to_string(),
+            crate::picture::Format::Png,
+            Vec::new(),
+            image::RgbaImage::new(4, 2),
+            1,
+        ));
+        let path = || ShapePath {
+            segments: Vec::new(),
+            fill: Fill::Picture {
+                picture: Rc::clone(&picture),
+                crop: None,
+                fit: PictureFit::Stretch,
+                alpha: 1.0,
+                treatment: Box::default(),
+            },
+            stroke: None,
+            space: FillSpace {
+                frame: Frame {
+                    width: 10.0,
+                    height: 10.0,
+                    ..Frame::default()
+                },
+                transform: Transform::default(),
+            },
+        };
+        let mut page = Page::new(200.0, 200.0);
+        page.items.push(Item::Shape(Shape {
+            paths: vec![path(), path()],
+            effects: Vec::new(),
+        }));
+        page.add_picture_drawn(part);
+        let mut charged = std::collections::BTreeSet::new();
+        assert_eq!(trim_pictures(&mut page, 0, &mut charged), 0);
+        assert_eq!(page.report.unshown.count(UnshownKind::Picture), 1);
+        assert!(page.report.named_pictures.contains(part));
+        assert!(!page.report.drawn_pictures.contains(part));
+        assert!(page.items.is_empty());
+    }
 }

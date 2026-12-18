@@ -14,8 +14,8 @@ pub(crate) mod paint;
 
 pub(crate) use super::colour::{ANGLE_UNITS, PERCENT_UNITS};
 pub(crate) use super::page::{
-    Arrow, ArrowSize, ArrowType, Compound, Effect, Fill, Gradient, GradientKind, Ink, LineCap,
-    LineJoin, PictureFit, Stroke, Transform,
+    Arrow, ArrowSize, ArrowType, ColourChange, Compound, Crop, Effect, Fill, Gradient,
+    GradientKind, Ink, LineCap, LineJoin, PictureFit, PictureTreatment, Stroke, Transform,
 };
 use super::page::{EMU_PER_POINT, Frame, Matrix, PathSegment};
 use crate::render::xml::Node;
@@ -564,14 +564,71 @@ pub(crate) fn apply_placement(paint: &mut ShapePaint, placement: Placement) {
     }
 }
 
+/// Whether an item draws nothing: a shape with no paths is no page item.
+pub(crate) fn is_empty(item: &crate::render::page::Item) -> bool {
+    matches!(item, crate::render::page::Item::Shape(shape) if shape.paths.is_empty())
+}
+
+/// `item` when it draws something.
+pub(crate) fn non_empty(item: crate::render::page::Item) -> Option<crate::render::page::Item> {
+    (!is_empty(&item)).then_some(item)
+}
+
 /// Count each property kind a shape could not draw on `page`.
 pub(crate) fn note_issues(
     page: &mut crate::render::page::Page,
     issues: impl IntoIterator<Item = Issue>,
 ) {
-    for issue in issues {
+    for issue in unique_issues(issues) {
         page.add_unshown(issue.unshown(), 1);
     }
+}
+
+/// Report a picture's issues: every non-effect kind once, and each unsupported effect its own
+/// picture-effect entry.
+pub(crate) fn note_picture_issues(
+    page: &mut crate::render::page::Page,
+    issues: impl IntoIterator<Item = Issue>,
+) {
+    let mut seen = Vec::new();
+    for issue in issues {
+        if matches!(issue, Issue::Effect) || !seen.contains(&issue) {
+            seen.push(issue);
+            let kind = if matches!(issue, Issue::Effect) {
+                crate::unshown::UnshownKind::PictureEffect
+            } else {
+                issue.unshown()
+            };
+            page.add_unshown(kind, 1);
+        }
+    }
+}
+
+/// Each picture a shape's paths fill, once per picture part, with every path that carries it.
+pub(crate) fn pictures(
+    shape: &crate::render::page::Shape,
+) -> Vec<(
+    &std::rc::Rc<crate::render::picture::Embedded>,
+    Vec<&crate::render::page::ShapePath>,
+)> {
+    let mut grouped: Vec<(
+        &std::rc::Rc<crate::render::picture::Embedded>,
+        Vec<&crate::render::page::ShapePath>,
+    )> = Vec::new();
+    for path in &shape.paths {
+        let Fill::Picture { picture, .. } = &path.fill else {
+            continue;
+        };
+        if let Some((_, paths)) = grouped
+            .iter_mut()
+            .find(|(held, _)| std::rc::Rc::ptr_eq(held, picture))
+        {
+            paths.push(path);
+        } else {
+            grouped.push((picture, vec![path]));
+        }
+    }
+    grouped
 }
 
 /// Each property kind once, in the order first named.

@@ -15,11 +15,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
+use super::picture::Embedded;
 use crate::font::order::Direction;
 use crate::font::set::{Drawn, Event, Faces, Named, Run};
 use crate::unshown::{Unshown, UnshownKind};
 use crate::vocabulary::vocabulary;
-use crate::writing::image::Picture as Embedded;
 
 /// A colour's three channels, each in `0.0..=1.0`.
 pub(crate) type Colour = [f64; CHANNELS];
@@ -210,19 +210,6 @@ impl WordBreaks {
         }
         widths
     }
-}
-
-/// Whether a part's own name states a vector drawing — EMF, WMF, SVG, PICT — which no rasteriser here
-/// draws: the kind a report names as [`UnshownKind::Drawing`] rather than a picture whose bytes it
-/// could not read.
-///
-/// The extensions are the reading's own list, so a part the reading calls a drawing is a drawing here
-/// too and one part is never counted at two levels.
-pub(crate) fn is_drawing(part: &str) -> bool {
-    crate::support::has_extension(
-        std::path::Path::new(part),
-        crate::reading::DRAWING_EXTENSIONS,
-    )
 }
 
 /// A colour from its hexadecimal digits, each channel in `0.0..=1.0`, and its alpha: six digits
@@ -446,6 +433,12 @@ pub(crate) struct PageReport {
     /// not name the same loss twice. Counted only for a run that really reaches past the page's side,
     /// by [`Page::past_side`], so the count is exactly what the finishing pass would otherwise name.
     pub(crate) named_outside: usize,
+    /// The picture parts this page has already named as not drawn, so a repeated reference to one
+    /// undrawable picture is one loss on the page.
+    pub(crate) named_pictures: BTreeSet<String>,
+    /// The picture parts this page drew, so a later placement of the same part that draws nothing
+    /// is not also counted as not drawn.
+    pub(crate) drawn_pictures: BTreeSet<String>,
     /// The characters the page drew as a missing-glyph box of its own — the face's missing glyph or
     /// the engine's box, drawn for a character no face the set held draws. A shape the character
     /// names is ink of the page's and not a box, and a blank no face maps draws nothing; both are
@@ -710,7 +703,47 @@ pub(crate) enum PictureFit {
     /// Tiled at its own size, repeated.
     Tile,
 }
-
+/// A colour replacement a picture states: pixels matching `from` become `to`.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct ColourChange {
+    pub(crate) from: Ink,
+    pub(crate) to: Ink,
+    /// Whether the replacement colour's alpha replaces the pixel's own.
+    pub(crate) use_alpha: bool,
+}
+/// The colour and alpha treatment a picture states beyond a uniform alpha.
+#[derive(Clone, Debug, Default, PartialEq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each states one independent blip effect the document can state on its own"
+)]
+pub(crate) struct PictureTreatment {
+    pub(crate) greyscale: bool,
+    /// The luminance threshold a bi-level treatment cuts at, `0.0..=1.0`.
+    pub(crate) bi_level: Option<f64>,
+    /// Brightness in `-1.0..=1.0`.
+    pub(crate) brightness: Option<f64>,
+    /// Contrast in `-1.0..=1.0`.
+    pub(crate) contrast: Option<f64>,
+    /// The two colours a duotone maps dark and light luminance onto.
+    pub(crate) duotone: Option<[Ink; 2]>,
+    pub(crate) change: Option<ColourChange>,
+    /// Added to every pixel's alpha, in `-1.0..=1.0`.
+    pub(crate) alpha_off: Option<f64>,
+    /// Replaces every pixel's alpha, in `0.0..=1.0`.
+    pub(crate) alpha_replace: Option<f64>,
+    /// The threshold an alpha bi-level treatment cuts at, `0.0..=1.0`.
+    pub(crate) alpha_bi_level: Option<f64>,
+    pub(crate) alpha_invert: bool,
+    pub(crate) alpha_ceiling: bool,
+    pub(crate) alpha_floor: bool,
+}
+impl PictureTreatment {
+    /// Whether the treatment leaves every pixel as it was.
+    pub(crate) fn is_identity(&self) -> bool {
+        *self == Self::default()
+    }
+}
 /// What fills a shape.
 #[derive(Clone, Debug)]
 pub(crate) enum Fill {
@@ -722,6 +755,7 @@ pub(crate) enum Fill {
         crop: Option<Crop>,
         fit: PictureFit,
         alpha: f64,
+        treatment: Box<PictureTreatment>,
     },
 }
 
@@ -775,7 +809,7 @@ pub(crate) fn matrix(rotation_deg: f64, flip_h: bool, flip_v: bool) -> Matrix {
 }
 
 /// A shape's rotation and flip about its frame's centre, in points on the page.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct Transform {
     /// Clockwise turn in degrees.
     pub(crate) rotation_deg: f64,
@@ -826,12 +860,12 @@ pub(crate) enum Item {
     Text(Text),
     /// A filled rectangle: a table border, a cell fill, a rule.
     Rule(Rule),
-    /// A picture, at its own box.
-    Image(Image),
     /// A stroked path: the geometry an equation's radicals, growing delimiters and group characters
     /// are drawn as.
     Path(Path),
-    /// A shape: its filled and stroked sub-paths, with the effects the document states for it.
+    /// A shape: its filled and stroked sub-paths, with the effects the document states for it. A
+    /// picture is a shape whose fill is the picture, so its clip, outline, effects and transform are
+    /// the same machinery every other shape uses.
     Shape(Shape),
 }
 
@@ -1108,10 +1142,6 @@ pub(crate) fn translate(item: &mut Item, dx: f64, dy: f64) {
                 transform.centre_y += dy;
             }
         }
-        Item::Image(image) => {
-            image.x_pt += dx;
-            image.y_pt += dy;
-        }
         Item::Path(path) => {
             path.x_pt += dx;
             path.y_pt += dy;
@@ -1134,7 +1164,6 @@ pub(crate) fn transform_items(items: &mut [Item], outer: Option<Transform>) {
             }
             Item::Rule(rule) => rule.transform = compose(Some(outer), rule.transform),
             Item::Path(path) => transform_path(path, outer),
-            Item::Image(image) => transform_image(image, outer),
             Item::Shape(shape) => transform_shape(shape, outer),
         }
     }
@@ -1189,26 +1218,23 @@ fn transform_path(path: &mut Path, transform: Transform) {
     path.y_pt = origin_y;
 }
 
-/// Map a picture's box through `transform`: its centre moves with it and its turn and flips compose
-/// with its own.
-fn transform_image(image: &mut Image, transform: Transform) {
-    let (width, height) = (image.width_pt, image.height_pt);
-    let (centre_x, centre_y) = transform.apply(image.x_pt + width / 2.0, image.y_pt + height / 2.0);
-    image.x_pt = centre_x - width / 2.0;
-    image.y_pt = centre_y - height / 2.0;
-    let combined = super::shape::Orientation {
-        rotation_deg: transform.rotation_deg,
-        flip_h: transform.flip_h,
-        flip_v: transform.flip_v,
+/// A rotation and flip state as the one canonical placement the comparison records: the turn of
+/// the picture's own x axis in degrees `[0, 360)`, a horizontal flip folded into a turn of 180 and
+/// a vertical flip, so every visual placement has one spelling.
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn canonical_orientation(
+    rotation_deg: f64,
+    flip_h: bool,
+    flip_v: bool,
+) -> (f64, bool, bool) {
+    let [a, b, c, d] = matrix(rotation_deg, flip_h, flip_v);
+    let theta = c.atan2(a);
+    let (sin, cos) = theta.sin_cos();
+    let mut degrees = theta.to_degrees().rem_euclid(360.0);
+    if (360.0 - degrees).abs() <= 1e-9 {
+        degrees = 0.0;
     }
-    .then(super::shape::Orientation {
-        rotation_deg: image.rotation_deg,
-        flip_h: image.flip_h,
-        flip_v: image.flip_v,
-    });
-    image.rotation_deg = combined.rotation_deg;
-    image.flip_h = combined.flip_h;
-    image.flip_v = combined.flip_v;
+    (degrees, false, -sin * b + cos * d < 0.0)
 }
 
 /// What one run's answer says the page must note: the faces it drew in, and the events it states
@@ -1602,27 +1628,12 @@ fn push_dashes(
 }
 
 /// A rectangle in points from the page's top-left corner.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Frame {
     pub(crate) x: f64,
     pub(crate) y: f64,
     pub(crate) width: f64,
     pub(crate) height: f64,
-}
-
-/// A picture, in points from the page's top-left corner.
-pub(crate) struct Image {
-    pub(crate) x_pt: f64,
-    pub(crate) y_pt: f64,
-    pub(crate) width_pt: f64,
-    pub(crate) height_pt: f64,
-    /// Its turn about its own centre, in degrees clockwise.
-    pub(crate) rotation_deg: f64,
-    /// Whether the picture is mirrored horizontally about its centre.
-    pub(crate) flip_h: bool,
-    /// Whether the picture is mirrored vertically about its centre.
-    pub(crate) flip_v: bool,
-    pub(crate) picture: Embedded,
 }
 
 /// The units a DrawingML rotation is stated in: 60 000 to a degree.
@@ -1699,6 +1710,8 @@ impl Page {
                 dropped: 0,
                 defaulted: 0,
                 named_outside: 0,
+                named_pictures: BTreeSet::new(),
+                drawn_pictures: BTreeSet::new(),
                 boxed: 0,
             },
             faces: PageFaces {
@@ -2589,6 +2602,34 @@ impl Page {
     pub(crate) fn add_unshown(&mut self, kind: UnshownKind, count: usize) {
         self.report.unshown.add(kind, count);
     }
+    /// Note a picture part this page drew.
+    pub(crate) fn add_picture_drawn(&mut self, part: &str) {
+        if self.report.named_pictures.remove(part) {
+            self.report.unshown.remove(UnshownKind::Picture, 1);
+        }
+        self.report.drawn_pictures.insert(part.to_string());
+    }
+
+    /// Note a picture part this page could not draw, once per part, unless the same part was drawn.
+    /// Answers whether the part is newly named.
+    pub(crate) fn add_picture_unshown(&mut self, part: &str) -> bool {
+        if self.report.drawn_pictures.contains(part) {
+            return false;
+        }
+        if self.report.named_pictures.insert(part.to_string()) {
+            self.add_unshown(UnshownKind::Picture, 1);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Note a picture part whose fills gave way to the finishing picture budget: the page no longer
+    /// draws it, so it is the page's loss once per part.
+    pub(crate) fn add_picture_trimmed(&mut self, part: &str) {
+        self.report.drawn_pictures.remove(part);
+        self.add_picture_unshown(part);
+    }
 
     /// Note one more placeholder this page drew in a default area because no part stated its frame.
     pub(crate) fn default_placeholder(&mut self) {
@@ -2702,8 +2743,20 @@ impl Page {
     /// Fold another page's report and faces into this one, with its inline item ranges moved by
     /// `offset`: the index the first of its items was carried onto this page at. The missing-glyph
     /// box count is not merged: it is still zero when a box is folded in.
-    pub(crate) fn absorb_at(&mut self, faces: &Faces, other: Self, offset: usize) {
+    pub(crate) fn absorb_at(&mut self, faces: &Faces, mut other: Self, offset: usize) {
+        let other_named = std::mem::take(&mut other.report.named_pictures);
+        let other_drawn = std::mem::take(&mut other.report.drawn_pictures);
+        other
+            .report
+            .unshown
+            .remove(UnshownKind::Picture, other_named.len());
         self.report.unshown.merge(&other.report.unshown);
+        for part in &other_named {
+            self.add_picture_unshown(part);
+        }
+        for part in &other_drawn {
+            self.add_picture_drawn(part);
+        }
         for line in other.report.stated {
             self.state(line);
         }
@@ -3145,6 +3198,33 @@ mod tests {
             "one family, once"
         );
         assert_eq!(page.faces_past(), 0);
+    }
+
+    #[test]
+    fn a_folded_page_reconciles_drawn_and_undrawn_picture_parts() {
+        let faces = Faces::carried();
+        let mut inner = Page::new(600.0, 800.0);
+        assert!(inner.add_picture_unshown("media/picture.png"));
+        let mut outer = Page::new(600.0, 800.0);
+        outer.add_picture_drawn("media/picture.png");
+        outer.absorb(faces, inner);
+        assert_eq!(outer.report.unshown.count(UnshownKind::Picture), 0);
+        assert!(!outer.report.named_pictures.contains("media/picture.png"));
+
+        let mut inner = Page::new(600.0, 800.0);
+        inner.add_picture_unshown("media/picture.png");
+        let mut outer = Page::new(600.0, 800.0);
+        outer.add_picture_unshown("media/picture.png");
+        outer.absorb(faces, inner);
+        assert_eq!(outer.report.unshown.count(UnshownKind::Picture), 1);
+
+        let mut inner = Page::new(600.0, 800.0);
+        inner.add_picture_drawn("media/picture.png");
+        let mut outer = Page::new(600.0, 800.0);
+        outer.add_picture_unshown("media/picture.png");
+        outer.absorb(faces, inner);
+        assert_eq!(outer.report.unshown.count(UnshownKind::Picture), 0);
+        assert!(!outer.report.named_pictures.contains("media/picture.png"));
     }
 
     #[test]

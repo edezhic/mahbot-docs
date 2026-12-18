@@ -46,23 +46,6 @@ pub(super) struct Pixels {
     pub(super) height: f64,
 }
 
-impl Picture {
-    /// The width the picture's own header states, in pixels.
-    pub(crate) fn width(&self) -> u32 {
-        self.width
-    }
-
-    /// The height the picture's own header states, in pixels.
-    pub(crate) fn height(&self) -> u32 {
-        self.height
-    }
-
-    /// The kind its name claims.
-    pub(crate) fn kind(&self) -> &'static str {
-        self.kind
-    }
-}
-
 /// An image's bytes, checked against the kind its name claims: every writer embeds them as that
 /// type and two of the three do not decode what they embed, so a mislabelled or truncated file
 /// would become content no reader can open — in a document the caller receives as a success.
@@ -130,33 +113,6 @@ pub(super) fn read_create_image(value: Option<&Value>) -> Result<Picture, Failur
     read_image(value)
 }
 
-/// A picture a package embeds, by its part's bytes and the kind its part name claims. A part whose
-/// bytes are not a whole image of that kind is `None`: the renderer names it as not drawn rather
-/// than embedding bytes no reader can open.
-pub(crate) fn package_picture(name: String, kind: &'static str, bytes: Vec<u8>) -> Option<Picture> {
-    let size = match kind {
-        "png" => png_size(&bytes),
-        "webp" => webp_size(&bytes),
-        _ => jpeg_size(&bytes),
-    }?;
-    if size.0 == 0 || size.1 == 0 {
-        return None;
-    }
-    let (kind, content_type) = match kind {
-        "png" => ("png", "image/png"),
-        "webp" => ("webp", "image/webp"),
-        _ => ("jpg", "image/jpeg"),
-    };
-    Some(Picture {
-        name,
-        kind,
-        content_type,
-        bytes,
-        width: size.0,
-        height: size.1,
-    })
-}
-
 /// A 32-bit word's four bytes, the unit the image formats' own offsets are counted in.
 const U32_BYTES: usize = 4;
 
@@ -218,7 +174,7 @@ fn png_size(bytes: &[u8]) -> Option<(u32, u32)> {
 /// chunk already states the right one, so a whole picture is copied only when it needs repairing.
 /// pdf-lib's decoder never checks a checksum, so a damaged one must not cost the caller
 /// the picture: the samples are the same either way. The walk is the one [`png_size`] takes.
-pub(super) fn rechecksummed(bytes: &[u8]) -> Option<Vec<u8>> {
+pub(crate) fn rechecksummed(bytes: &[u8]) -> Option<Vec<u8>> {
     let mut repaired: Option<Vec<u8>> = None;
     let mut offset = PNG_SIGNATURE.len();
     while offset.saturating_add(PNG_CHUNK_OVERHEAD) <= bytes.len() {
@@ -547,6 +503,43 @@ pub(super) fn image_size(
         width: round(natural.width * fit),
         height: round(natural.height * fit),
     })
+}
+
+/// How many colour components a JPEG's frame header states; a file whose header cannot be read is
+/// taken as RGB, which is what the decoder's own default is.
+pub(crate) fn jpeg_components(bytes: &[u8]) -> u8 {
+    let mut offset = 2;
+    while offset + 4 <= bytes.len() {
+        if bytes[offset] != 0xFF {
+            break;
+        }
+        while offset < bytes.len() && bytes[offset] == 0xFF {
+            offset += 1;
+        }
+        let Some(&marker) = bytes.get(offset) else {
+            break;
+        };
+        if marker == 0xDA || marker == 0xD9 {
+            break;
+        }
+        if marker == 0x01 || (0xD0..=0xD7).contains(&marker) {
+            offset += 1;
+            continue;
+        }
+        let Some(length) = bytes
+            .get(offset + 1..offset + 3)
+            .map(|pair| usize::from(u16::from_be_bytes([pair[0], pair[1]])))
+        else {
+            break;
+        };
+        if (0xC0..=0xCF).contains(&marker) && ![0xC4, 0xC8, 0xCC].contains(&marker) {
+            // The segment's own length is two bytes after the marker, then the precision, the
+            // height and the width; the component count is the byte after those.
+            return bytes.get(offset + 8).copied().unwrap_or(3);
+        }
+        offset += 1 + length;
+    }
+    3
 }
 
 #[cfg(test)]

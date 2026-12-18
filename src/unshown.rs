@@ -70,10 +70,10 @@ pub(crate) enum UnshownKind {
     /// A formula cell the engine could not compute and the workbook states no value for, so there
     /// is nothing to draw.
     Formula,
-    /// A picture whose stated crop was not applied, drawn whole into its frame.
-    Crop,
     /// A page a renderer could not produce at all, which is named rather than passed off as empty.
     RenderedPage,
+    /// A picture effect a renderer could not draw as the document states it.
+    PictureEffect,
 }
 
 impl UnshownKind {
@@ -113,8 +113,8 @@ impl UnshownKind {
             Self::ShapeText => Words::Render("render_unshown_shape_text"),
             Self::Picture => Words::Render("render_unshown_picture"),
             Self::Formula => Words::Render("render_unshown_formula"),
-            Self::Crop => Words::Render("render_unshown_crop"),
             Self::RenderedPage => Words::Render("render_unshown_rendered_page"),
+            Self::PictureEffect => Words::Render("render_unshown_picture_effect"),
         }
     }
 
@@ -212,6 +212,12 @@ impl Unshown {
     /// Note `count` more of one kind. A count of zero is not a finding.
     pub(crate) fn add(&mut self, kind: UnshownKind, count: usize) {
         self.counts[kind as usize] += count;
+    }
+
+    /// Withdraw `count` findings of one kind, saturating at zero.
+    pub(crate) fn remove(&mut self, kind: UnshownKind, count: usize) {
+        let slot = &mut self.counts[kind as usize];
+        *slot = slot.saturating_sub(count);
     }
 
     /// Fold another pass's findings in: the parts of one document are read by more than one pass (a

@@ -109,17 +109,6 @@ fn rotation(quarter_turns: i64) -> &'static str {
     }
 }
 
-/// The entries every image XObject states: what it is, how large it is and how deep its samples are.
-fn base(picture: &Picture) -> Vec<(&'static str, Object)> {
-    vec![
-        ("Type", draw::name("XObject")),
-        ("Subtype", draw::name("Image")),
-        ("Width", Object::Integer(i64::from(picture.width))),
-        ("Height", Object::Integer(i64::from(picture.height))),
-        ("BitsPerComponent", Object::Integer(8)),
-    ]
-}
-
 /// The picture as a PDF image XObject: a JPEG is carried through as DCTDecode, a PNG's samples are
 /// decoded and written as raw samples (with an SMask when the picture has alpha). Every dictionary here
 /// is one the engine builds, so its entries are stated once, in the order the reference states them.
@@ -128,7 +117,7 @@ pub(crate) fn embed(
     picture: &Picture,
     name: &str,
 ) -> Result<lopdf::ObjectId, Failure> {
-    let mut entries = base(picture);
+    let mut entries = draw::image_base(picture.width, picture.height);
     if picture.kind == "png" {
         // A PNG is decoded to its samples, so this is the one kind whose bytes a call allocates.
         // The size it states is the caller's own picture, and a caller's picture is embedded as it
@@ -155,7 +144,7 @@ pub(crate) fn embed(
         ));
         if let Some(mask) = alpha(&decoded) {
             let mask_dict = Dictionary::from_iter(
-                base(picture)
+                draw::image_base(picture.width, picture.height)
                     .into_iter()
                     .chain([("ColorSpace", draw::name("DeviceGray"))]),
             );
@@ -168,29 +157,12 @@ pub(crate) fn embed(
             &samples,
         ))
     } else {
-        let components = jpeg_components(&picture.bytes);
-        let (color_space, decode) = match components {
-            1 => ("DeviceGray", false),
-            4 => ("DeviceCMYK", true),
-            _ => ("DeviceRGB", false),
-        };
-        entries.push(("ColorSpace", draw::name(color_space)));
-        if decode {
-            entries.push((
-                "Decode",
-                Object::Array(
-                    [1, 0, 1, 0, 1, 0, 1, 0]
-                        .into_iter()
-                        .map(Object::Integer)
-                        .collect(),
-                ),
-            ));
-        }
-        entries.push(("Filter", draw::name("DCTDecode")));
-        Ok(document.add_object(lopdf::Stream::new(
-            Dictionary::from_iter(entries),
-            picture.bytes.clone(),
-        )))
+        Ok(draw::jpeg_stream(
+            document,
+            picture.width,
+            picture.height,
+            &picture.bytes,
+        ))
     }
 }
 
@@ -215,41 +187,4 @@ fn alpha(image: &image::DynamicImage) -> Option<Vec<u8>> {
     }
     let buffer = image.to_rgba8();
     Some(buffer.pixels().map(|pixel| pixel.0[3]).collect())
-}
-
-/// How many colour components a JPEG's frame header states; a file whose header cannot be read is
-/// taken as RGB, which is what the decoder's own default is.
-fn jpeg_components(bytes: &[u8]) -> u8 {
-    let mut offset = 2;
-    while offset + 4 <= bytes.len() {
-        if bytes[offset] != 0xFF {
-            break;
-        }
-        while offset < bytes.len() && bytes[offset] == 0xFF {
-            offset += 1;
-        }
-        let Some(&marker) = bytes.get(offset) else {
-            break;
-        };
-        if marker == 0xDA || marker == 0xD9 {
-            break;
-        }
-        if marker == 0x01 || (0xD0..=0xD7).contains(&marker) {
-            offset += 1;
-            continue;
-        }
-        let Some(length) = bytes
-            .get(offset + 1..offset + 3)
-            .map(|pair| usize::from(u16::from_be_bytes([pair[0], pair[1]])))
-        else {
-            break;
-        };
-        if (0xC0..=0xCF).contains(&marker) && ![0xC4, 0xC8, 0xCC].contains(&marker) {
-            // The segment's own length is two bytes after the marker, then the precision, the
-            // height and the width; the component count is the byte after those.
-            return bytes.get(offset + 8).copied().unwrap_or(3);
-        }
-        offset += 1 + length;
-    }
-    3
 }

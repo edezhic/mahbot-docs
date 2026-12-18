@@ -316,6 +316,12 @@ pub struct ReadingLimits {
     pub raster_decode_max_alloc_bytes: u64,
     /// The largest width or height one embedded image may claim before it is decoded.
     pub raster_decode_max_dimension_px: u32,
+    /// The first bytes of a picture a media walk reads to decide its format by its bytes.
+    pub picture_sniff_bytes: usize,
+    /// The most leading bytes an SVG's XML prologue is scanned through.
+    pub picture_svg_prologue_max_bytes: usize,
+    /// The most image file directories a TIFF's page chain is followed through.
+    pub picture_tiff_pages_max: usize,
 }
 
 /// The reader and producer caps that are not input rules.
@@ -629,12 +635,11 @@ pub struct RenderBounds {
     /// named as not drawn, and a page the budget cannot hold at all keeps its text and its
     /// description and names its picture. A render is never stopped by exhausting memory.
     pub picture_bytes_max: u64,
-    /// The most bytes of picture parts one render may read, before any of them is decoded: 256 MiB.
-    /// A document that references one picture many times would otherwise hold a copy of its bytes
-    /// per reference, so the bytes are charged as the part is read and a reference past the bound
-    /// is a picture the page names as not drawn. It is a different count from
-    /// [`picture_bytes_max`](Self::picture_bytes_max) — source bytes here, decoded samples there —
-    /// and both are memory one rendering really holds.
+    /// The most bytes of picture parts one render may decode: 256 MiB. A document that references
+    /// one picture many times would otherwise hold a copy of its pixels per reference, so the
+    /// samples are charged once per part as it is decoded and a part past the bound is a picture
+    /// the page names as not drawn. A compressed picture therefore costs what it decodes to, not
+    /// the size its bytes state.
     pub picture_part_bytes_max: u64,
     /// The most bytes a package's parts together may expand to before it is refused: 256 MiB. A
     /// rendering holds a whole package at once, so this is the bound for one such document on a

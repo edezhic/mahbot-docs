@@ -281,12 +281,25 @@ pub const COVERAGE: &[(&str, Option<&str>, Option<&str>)] = &[
         None,
         Some("the writer emits no equation, so no recorded page carries one"),
     ),
+    ("picture flip", Some("pptx/flipped-picture"), None),
+    ("picture rotation", Some("pptx/rotated-picture"), None),
     (
-        "floating and rotated pictures",
+        "picture transparency",
+        Some("pptx/transparent-picture"),
         None,
-        Some(
-            "the writer places a picture inline and never rotates one, so no recorded page carries either",
-        ),
+    ),
+    ("picture effects", Some("pptx/picture-effects"), None),
+    (
+        "pictures clipped to a preset shape",
+        Some("pptx/clipped-picture"),
+        None,
+    ),
+    ("metafile pictures", Some("pptx/metafile-picture"), None),
+    ("non-PNG raster pictures", Some("pptx/gif-picture"), None),
+    (
+        "floating pictures and wrap",
+        Some("docx/floating-picture-wrap"),
+        None,
     ),
 ];
 
@@ -1178,6 +1191,38 @@ fn compare_pictures(
         Cause::Unexplained
     };
     let mut divergences = Vec::new();
+    for (index, picture) in recorded.iter().enumerate() {
+        let Some(other) = matched_record[index] else {
+            continue;
+        };
+        let drawn_picture = &drawn[other];
+        let raw = (picture.rotation_deg - drawn_picture.rotation_deg).rem_euclid(360.0);
+        let difference = raw.min(360.0 - raw);
+        if difference > 0.5
+            || picture.flip_h != drawn_picture.flip_h
+            || picture.flip_v != drawn_picture.flip_v
+        {
+            divergences.push(
+                Divergence::about(
+                    Some(number),
+                    DivergenceKind::Picture,
+                    "orientation",
+                    Attribution::Undetermined,
+                    format!(
+                        "the recorded picture is turned {:.3} deg (flip h {}, v {}) and the engine \
+                         draws it turned {:.3} deg (flip h {}, v {})",
+                        picture.rotation_deg,
+                        picture.flip_h,
+                        picture.flip_v,
+                        drawn_picture.rotation_deg,
+                        drawn_picture.flip_h,
+                        drawn_picture.flip_v
+                    ),
+                )
+                .because(cause),
+            );
+        }
+    }
     push_missing_extra(
         recorded,
         drawn,
@@ -2534,6 +2579,9 @@ mod tests {
             y_pt: 10.0,
             width_pt: 100.0,
             height_pt: 100.0,
+            rotation_deg: 0.0,
+            flip_h: false,
+            flip_v: false,
             order: 0,
         };
         let drawn = MarkedPicture {
@@ -2541,6 +2589,9 @@ mod tests {
             y_pt: 20.0,
             width_pt: 100.0,
             height_pt: 100.0,
+            rotation_deg: 0.0,
+            flip_h: false,
+            flip_v: false,
             order: 5,
         };
         let (divergences, matched) =
@@ -2571,6 +2622,9 @@ mod tests {
             y_pt: 500.0,
             width_pt: 100.0,
             height_pt: 100.0,
+            rotation_deg: 0.0,
+            flip_h: false,
+            flip_v: false,
             order: 5,
         };
         let (divergences, matched) =

@@ -85,6 +85,13 @@ pub const ALL_MEDIA_DOCX: Document = Document {
     build: build::docx_with_all_media,
 };
 
+/// A Word document whose media parts carry the wider raster formats, an animated GIF, a metafile,
+/// an SVG and a format with no decoder.
+pub const RASTER_FORMATS_DOCX: Document = Document {
+    name: "raster-formats.docx",
+    build: build::docx_with_raster_formats,
+};
+
 /// A Word document with eight distinct pictures, more than the caller's attachment cap.
 pub const MANY_PICTURES_DOCX: Document = Document {
     name: "many-pictures.docx",
@@ -2626,8 +2633,69 @@ pub fn render_documents() -> Vec<Document> {
         PPTX_CUSTOM_OUTLINE,
         PPTX_SHAPE_PRESETS,
         PPTX_SHAPE_UNSHOWN,
+        PPTX_CROPPED_PICTURE,
+        PPTX_OUTSET_PICTURE,
+        PPTX_FLIPPED_PICTURE,
+        PPTX_ROTATED_PICTURE,
+        PPTX_TRANSPARENT_PICTURE,
+        PPTX_PICTURE_EFFECTS,
+        PPTX_CLIPPED_PICTURE,
+        PPTX_METAFILE_PICTURE,
+        PPTX_GIF_PICTURE,
+        DOCX_FLOATING_PICTURE_WRAP,
     ]
 }
+
+/// A deck with one picture cropped on its left side.
+pub const PPTX_CROPPED_PICTURE: Document = Document {
+    name: "cropped-picture.pptx",
+    build: build::pptx_cropped_picture,
+};
+/// A deck with one picture cropped outward on every side.
+pub const PPTX_OUTSET_PICTURE: Document = Document {
+    name: "outset-picture.pptx",
+    build: build::pptx_outset_picture,
+};
+/// A deck with one picture mirrored horizontally and one vertically.
+pub const PPTX_FLIPPED_PICTURE: Document = Document {
+    name: "flipped-picture.pptx",
+    build: build::pptx_flipped_picture,
+};
+/// A deck with one picture turned a third of a turn.
+pub const PPTX_ROTATED_PICTURE: Document = Document {
+    name: "rotated-picture.pptx",
+    build: build::pptx_rotated_picture,
+};
+/// A deck with one picture drawn at a fifth of its opacity.
+pub const PPTX_TRANSPARENT_PICTURE: Document = Document {
+    name: "transparent-picture.pptx",
+    build: build::pptx_transparent_picture,
+};
+/// A deck with one picture carrying an outer shadow and a reflection.
+pub const PPTX_PICTURE_EFFECTS: Document = Document {
+    name: "picture-effects.pptx",
+    build: build::pptx_picture_effects,
+};
+/// A deck with one picture clipped to an ellipse and outlined.
+pub const PPTX_CLIPPED_PICTURE: Document = Document {
+    name: "clipped-picture.pptx",
+    build: build::pptx_clipped_picture,
+};
+/// A deck with one metafile picture carrying its own bitmap record.
+pub const PPTX_METAFILE_PICTURE: Document = Document {
+    name: "metafile-picture.pptx",
+    build: build::pptx_metafile_picture,
+};
+/// A deck with one GIF picture.
+pub const PPTX_GIF_PICTURE: Document = Document {
+    name: "gif-picture.pptx",
+    build: build::pptx_gif_picture,
+};
+/// A Word document with a floating picture and text wrapping around it.
+pub const DOCX_FLOATING_PICTURE_WRAP: Document = Document {
+    name: "floating-picture-wrap.docx",
+    build: build::docx_floating_picture_wrap,
+};
 
 /// Every document a reading is recorded on, in the order it is recorded: the original corpus
 /// first, the deeper-reading documents after it, and the fixed mutations last.
@@ -2670,6 +2738,7 @@ pub fn reader_documents() -> Vec<Document> {
         UNREFERENCED_NOTES_DOCX,
         ANONYMOUS_REVISION_DOCX,
         ALL_MEDIA_DOCX,
+        RASTER_FORMATS_DOCX,
         MANY_PICTURES_DOCX,
         RICH_XLSX,
         COMMENTS_XLSX,

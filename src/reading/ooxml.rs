@@ -31,14 +31,11 @@ use crate::package::family::{
     PPTX_MODERN_AUTHORS_PART as PPT_MODERN_AUTHORS_PART, PRESENTATION, REL_AUTHORS,
     REL_COMMENT_AUTHORS, REL_COMMENTS, REL_NOTES_SLIDE, REL_SLIDE_LAYOUT,
 };
-use crate::package::{Entry, Package};
+use crate::package::{Entry, Head, Package};
 use crate::reading::output::{
     note, slide_comments_header, slide_header, slide_notes_header, text_block, text_lines,
 };
-use crate::reading::{
-    DELIVERABLE_IMAGE_EXTENSIONS, DRAWING_EXTENSIONS, DocOutcome, SkipReason, SkippedImages,
-    ensure_out_dir, write_picture,
-};
+use crate::reading::{DocOutcome, SkipReason, SkippedImages, deliver_picture, ensure_out_dir};
 use crate::support::{
     append_entity, attr, counted, fault_text, mark, next_event, one_line, part_directory,
     part_note, rel_id, rels_part_for, resolve_part, scan_names, scan_names_in,
@@ -67,11 +64,6 @@ fn slide_note(key: &str, number: usize) -> String {
         .format(key, &[("n", &number.to_string())])
 }
 
-/// Picture formats a package embeds that this pipeline does not convert and the
-/// engine's own picture list ([`crate::support::IMAGE_EXTENSIONS`]) does not name: named
-/// as images, with the reason, because that is what they are.
-const EMBEDDED_EXTRA_IMAGE_EXTENSIONS: &[&str] =
-    &["gif", "bmp", "dib", "tif", "tiff", "ico", "jfif"];
 /// Extensions of the audio a package embeds.
 const EMBEDDED_AUDIO_EXTENSIONS: &[&str] = &[
     "mp3", "wav", "m4a", "aac", "ogg", "oga", "wma", "flac", "mid", "midi",
@@ -177,6 +169,7 @@ fn convert_pptx_package<R: Read + Seek>(archive: &mut Package<R>, out_dir: &Path
         out_dir,
         &mut skipped,
         &mut unshown,
+        &mut notes,
     );
 
     let mut blocks = layout_block(&layouts);
@@ -1801,12 +1794,10 @@ pub(crate) enum PackageMedia {
 /// part says no more about it than that, and the report repeats no more.
 pub(crate) fn package_media(file_name: &str) -> PackageMedia {
     let path = Path::new(file_name);
-    if crate::support::is_image_extension(path)
-        || crate::support::has_extension(path, EMBEDDED_EXTRA_IMAGE_EXTENSIONS)
-    {
-        PackageMedia::Image
-    } else if crate::support::has_extension(path, DRAWING_EXTENSIONS) {
+    if crate::picture::is_drawing_name(file_name) {
         PackageMedia::Unshown(UnshownKind::Drawing)
+    } else if crate::picture::is_picture_name(file_name) {
+        PackageMedia::Image
     } else if crate::support::is_video_extension(path) {
         PackageMedia::Unshown(UnshownKind::Video)
     } else if crate::support::has_extension(path, EMBEDDED_AUDIO_EXTENSIONS) {
@@ -1816,15 +1807,17 @@ pub(crate) fn package_media(file_name: &str) -> PackageMedia {
     }
 }
 
-/// Write every entry under `prefix` that names a raster file into `out_dir`, counting the
-/// rest into `skipped` and non-picture media into `unshown`. A nested path takes a
-/// suffixed output name rather than overwriting its predecessor (only the base name survives).
+/// Write every entry under `prefix` that is a picture this crate delivers into `out_dir`,
+/// deciding by bytes rather than by name; every other entry is counted into `skipped` or
+/// `unshown`. A nested path takes a suffixed output name rather than overwriting its predecessor
+/// (only the base name survives).
 fn write_media_parts<R: Read + Seek>(
     archive: &mut Package<R>,
     prefix: &str,
     out_dir: &Path,
     skipped: &mut SkippedImages,
     unshown: &mut Unshown,
+    notes: &mut Vec<String>,
 ) -> Vec<PathBuf> {
     let entries: Vec<String> = archive
         .names()
@@ -1839,27 +1832,69 @@ fn write_media_parts<R: Read + Seek>(
         // Only the entry's file name is used: a crafted `../..` entry must
         // never escape `out_dir`.
         let file_name = crate::support::neutralized_name(crate::support::file_name_or_path(&entry));
-        if !crate::support::has_extension(Path::new(&file_name), DELIVERABLE_IMAGE_EXTENSIONS) {
-            match package_media(&file_name) {
-                PackageMedia::Image => skipped.add(SkipReason::Unsupported),
-                PackageMedia::Unshown(kind) => unshown.add(kind, 1),
-            }
-            continue;
-        }
-        let Some(content) = read_zip_entry(archive, &entry).bytes() else {
-            tracing::warn!(%file_name, "document: failed to read embedded image");
-            skipped.add(SkipReason::Failed);
-            continue;
+        let sniff_bytes = crate::vocabulary::vocabulary().reading.picture_sniff_bytes;
+        let head = match archive.read_head(&entry, sniff_bytes, |head| {
+            matches!(
+                crate::picture::sniff(head).kind(),
+                crate::picture::Kind::Raster(_)
+            ) || crate::picture::xml_start(head)
+        }) {
+            Ok(head) => head,
+            Err(_) => Head::Unreadable,
         };
-        images.extend(write_picture(
+        let content = match head {
+            Head::Missing | Head::Unreadable => {
+                tracing::warn!(%file_name, "document: failed to read embedded image");
+                if crate::picture::is_verbatim_name(&file_name) {
+                    skipped.add(SkipReason::Failed);
+                } else {
+                    match package_media(&file_name) {
+                        PackageMedia::Image => skipped.add(SkipReason::Unsupported),
+                        PackageMedia::Unshown(kind) => unshown.add(kind, 1),
+                    }
+                }
+                continue;
+            }
+            Head::Declined(head) => {
+                count_media(
+                    &file_name,
+                    crate::picture::sniff(&head).kind(),
+                    skipped,
+                    unshown,
+                );
+                continue;
+            }
+            Head::Bytes(content) => content,
+        };
+        images.extend(deliver_picture(
             out_dir,
             &file_name,
             &content,
             &mut next_suffix,
             skipped,
+            unshown,
+            notes,
         ));
     }
     images
+}
+
+/// Count a part whose bytes are not a raster this crate delivers: a drawing, a format with no
+/// decoder, or a media part the name classifies.
+pub(crate) fn count_media(
+    file_name: &str,
+    kind: crate::picture::Kind,
+    skipped: &mut SkippedImages,
+    unshown: &mut Unshown,
+) {
+    match kind {
+        crate::picture::Kind::Drawing(_) => unshown.add(UnshownKind::Drawing, 1),
+        crate::picture::Kind::Undecodable(_) => skipped.add(SkipReason::Unsupported),
+        _ => match package_media(file_name) {
+            PackageMedia::Image => skipped.add(SkipReason::Unsupported),
+            PackageMedia::Unshown(kind) => unshown.add(kind, 1),
+        },
+    }
 }
 
 /// Count the chart parts under `prefix` (`chart<N>.xml`, modern `chartEx<N>.xml`) less
@@ -2337,6 +2372,200 @@ mod tests {
             ["skipped 1 embedded image(s) in a format this pipeline cannot convert"]
         );
         assert_eq!(images, vec![dir.path().join("pic.png")]);
+    }
+
+    /// Read the package's media parts through [`write_media_parts`] and return what it delivered,
+    /// reported and left unshown.
+    fn media_outcome(
+        entries: &[(&str, &[u8])],
+    ) -> (tempfile::TempDir, Vec<PathBuf>, Vec<String>, Unshown) {
+        let bytes = zip_fixture(entries);
+        let mut archive = Package::open(&bytes).expect("the package opens");
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut skipped = SkippedImages::default();
+        let mut unshown = Unshown::default();
+        let mut notes = Vec::new();
+        let images = write_media_parts(
+            &mut archive,
+            "ppt/media/",
+            dir.path(),
+            &mut skipped,
+            &mut unshown,
+            &mut notes,
+        );
+        notes.extend(skipped.notes());
+        (dir, images, notes, unshown)
+    }
+
+    #[test]
+    fn media_parts_are_delivered_by_bytes_not_by_name() {
+        use crate::test_support::build::{bmp, gif, ico, tiff};
+        let bmp = bmp();
+        let mut large = bmp[14..].to_vec();
+        large[4..8].copy_from_slice(&32_i32.to_le_bytes());
+        large[8..12].copy_from_slice(&32_i32.to_le_bytes());
+        large.resize(40 + 32 * 3 * 32, 0);
+        let entries_owned = [
+            ("ppt/media/photo.gif", gif()),
+            ("ppt/media/bitmap.bmp", bmp.clone()),
+            ("ppt/media/scan.tiff", tiff()),
+            ("ppt/media/icon.ico", ico()),
+            ("ppt/media/bare.dib", bmp[14..].to_vec()),
+            ("ppt/media/large.dib", large),
+        ];
+        let entries: Vec<(&str, &[u8])> = entries_owned
+            .iter()
+            .map(|(name, bytes)| (*name, bytes.as_slice()))
+            .collect();
+        let (_dir, images, notes, unshown) = media_outcome(&entries);
+        let mut names: Vec<String> = images
+            .iter()
+            .map(|path| {
+                path.file_name()
+                    .expect("a file name")
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        names.sort();
+        assert_eq!(
+            names,
+            [
+                "bare.png",
+                "bitmap.png",
+                "icon.png",
+                "large.png",
+                "photo.png",
+                "scan.png"
+            ]
+        );
+        for path in &images {
+            let bytes = std::fs::read(path).expect("read the written picture");
+            assert_eq!(
+                crate::picture::sniff(&bytes),
+                crate::picture::Format::Png,
+                "{} is delivered as PNG",
+                path.display()
+            );
+            image::open(path).expect("the written picture decodes");
+        }
+        assert!(notes.is_empty(), "{notes:?}");
+        assert!(unshown.lines().is_empty(), "{:?}", unshown.lines());
+    }
+
+    #[test]
+    fn a_part_named_png_whose_bytes_are_gif_is_delivered_decoded() {
+        use crate::test_support::build::gif;
+        let gif = gif();
+        let (_dir, images, notes, unshown) = media_outcome(&[("ppt/media/misnamed.png", &gif)]);
+        assert_eq!(images.len(), 1, "{images:?}");
+        let bytes = std::fs::read(&images[0]).expect("read the written picture");
+        assert_eq!(crate::picture::sniff(&bytes), crate::picture::Format::Png);
+        assert_ne!(
+            bytes, gif,
+            "the GIF bytes are decoded rather than delivered"
+        );
+        assert!(notes.is_empty(), "{notes:?}");
+        assert!(unshown.lines().is_empty(), "{:?}", unshown.lines());
+    }
+
+    #[test]
+    fn multi_image_media_names_the_frame_count() {
+        use crate::test_support::build::{animated_gif, animated_webp, multi_page_tiff};
+        let gif = animated_gif();
+        let tiff = multi_page_tiff();
+        let webp = animated_webp();
+        let (_dir, images, mut notes, _) = media_outcome(&[
+            ("ppt/media/anim.gif", &gif),
+            ("ppt/media/pages.tiff", &tiff),
+            ("ppt/media/frames.webp", &webp),
+        ]);
+        assert_eq!(images.len(), 3, "{images:?}");
+        let marks = &crate::vocabulary::vocabulary().marks;
+        let mut expected: Vec<String> = [("anim.png", 2), ("pages.png", 2), ("frames.webp", 2)]
+            .into_iter()
+            .map(|(name, count)| {
+                marks.format(
+                    "note_picture_frames",
+                    &[("name", name), ("count", &count.to_string())],
+                )
+            })
+            .collect();
+        notes.sort();
+        expected.sort();
+        assert_eq!(notes, expected);
+    }
+
+    #[test]
+    fn heic_media_is_skipped_not_delivered() {
+        use crate::test_support::build::heic;
+        let heic = heic();
+        let (_dir, images, notes, unshown) = media_outcome(&[
+            ("ppt/media/phone.heic", &heic),
+            ("ppt/media/photo.png", &heic),
+        ]);
+        assert!(images.is_empty(), "{images:?}");
+        assert_eq!(
+            notes,
+            ["skipped 2 embedded image(s) in a format this pipeline cannot convert"]
+        );
+        assert!(unshown.lines().is_empty(), "{:?}", unshown.lines());
+    }
+
+    #[test]
+    fn svg_and_emf_media_are_named_as_drawings() {
+        use crate::test_support::build::{emf_with_bitmap, svg};
+        let svg = svg();
+        let emf = emf_with_bitmap();
+        let (_dir, images, notes, unshown) = media_outcome(&[
+            ("ppt/media/vector.svg", &svg),
+            ("ppt/media/diagram.emf", &emf),
+        ]);
+        assert!(images.is_empty(), "{images:?}");
+        assert!(notes.is_empty(), "{notes:?}");
+        assert_eq!(unshown.lines(), ["2 embedded drawing(s) not shown"]);
+    }
+
+    #[test]
+    fn verbatim_pictures_keep_their_bytes_and_matching_names() {
+        use crate::test_support::build::{jpeg, webp_picture};
+        let png = crate::support::test::noisy_png(2, 2);
+        let jpeg = jpeg();
+        let webp = webp_picture();
+        let entries_owned = [
+            ("ppt/media/pic.png", png.clone()),
+            ("ppt/media/photo.jpg", jpeg.clone()),
+            ("ppt/media/other.jpeg", jpeg.clone()),
+            ("ppt/media/image.webp", webp.clone()),
+            ("ppt/media/misnamed.gif", png.clone()),
+            ("ppt/media/misnamed.png", jpeg.clone()),
+        ];
+        let entries: Vec<(&str, &[u8])> = entries_owned
+            .iter()
+            .map(|(name, bytes)| (*name, bytes.as_slice()))
+            .collect();
+        let (_dir, images, notes, unshown) = media_outcome(&entries);
+        let written: std::collections::HashMap<String, Vec<u8>> = images
+            .iter()
+            .map(|path| {
+                (
+                    path.file_name()
+                        .expect("a file name")
+                        .to_string_lossy()
+                        .into_owned(),
+                    std::fs::read(path).expect("read the written picture"),
+                )
+            })
+            .collect();
+        assert_eq!(written.get("pic.png"), Some(&png));
+        assert_eq!(written.get("photo.jpg"), Some(&jpeg));
+        assert_eq!(written.get("other.jpeg"), Some(&jpeg));
+        assert_eq!(written.get("image.webp"), Some(&webp));
+        assert_eq!(written.get("misnamed.png"), Some(&png));
+        assert_eq!(written.get("misnamed.jpg"), Some(&jpeg));
+        assert_eq!(written.len(), 6);
+        assert!(notes.is_empty(), "{notes:?}");
+        assert!(unshown.lines().is_empty(), "{:?}", unshown.lines());
     }
 
     #[test]

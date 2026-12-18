@@ -10,8 +10,7 @@ use std::collections::BTreeMap;
 
 use crate::unshown::UnshownKind;
 
-use super::package::{Package, counted_by_census};
-use super::page;
+use super::package::{Package, census_kind, counted_by_census};
 use super::xml::Node;
 
 /// The elements that state a chart, in the order they are looked for: the older chart and the newer
@@ -20,6 +19,9 @@ const CHART_ELEMENTS: [&str; 2] = ["c:chart", "cx:chart"];
 
 /// The element that states a diagram's part ids.
 const DIAGRAM_ELEMENT: &str = "dgm:relIds";
+
+/// The content a text box holds: what the box draws, never what the frame around it holds.
+pub(crate) const TEXT_BOX_CONTENT: &str = "w:txbxContent";
 
 /// The elements that state a video or an audio part a frame links to, and the attribute each names
 /// it by: the newer DrawingML pair, and the older VML video, which states no id of its own.
@@ -117,21 +119,21 @@ pub(crate) fn content_of(node: &Node) -> Content<'_> {
     Names {
         chart: CHART_ELEMENTS
             .iter()
-            .find_map(|name| node.find(name))
+            .find_map(|name| node.find_skipping(TEXT_BOX_CONTENT, name))
             .and_then(|chart| chart.attribute("r:id")),
         diagram: node
-            .find(DIAGRAM_ELEMENT)
+            .find_skipping(TEXT_BOX_CONTENT, DIAGRAM_ELEMENT)
             .and_then(|ids| ids.attribute("r:dm")),
         linked: LINKED_ELEMENTS
             .iter()
             .find_map(|(name, attribute)| {
-                let element = node.find(name)?;
+                let element = node.find_skipping(TEXT_BOX_CONTENT, name)?;
                 let id = attribute.and_then(|attribute| element.attribute(attribute));
                 Some(id.map_or(Linked::Unnamed, Linked::Named))
             })
             .unwrap_or(Linked::None),
         uri: node
-            .find("a:graphicData")
+            .find_skipping(TEXT_BOX_CONTENT, "a:graphicData")
             .and_then(|data| data.attribute("uri")),
     }
     .content()
@@ -171,11 +173,11 @@ pub(crate) enum Holds {
 
 impl Stated<'_> {
     /// Whether the still picture a video or an audio frame carries is the page's: it names a part the
-    /// census does not count, or an id the frame's own relationships lack. A still that is a vector
-    /// drawing the census counts is the census's, so the page names nothing for it.
+    /// census does not count, an absent part, or an id the frame's own relationships lack. A still
+    /// that is video, audio, an object, a chart or a diagram is the census's.
     fn still_is_ours(&self, package: &Package<'_>, root: &str) -> bool {
         match self.media {
-            Media::Part(part) => !counted_by_census(package, root, part),
+            Media::Part(part) => !counted_media(census_kind(package, root, part)),
             Media::Unresolved => true,
             Media::None => false,
         }
@@ -232,14 +234,28 @@ impl Stated<'_> {
             Media::Unresolved => return Holds::Picture,
             Media::Part(part) => part,
         };
-        if counted_by_census(package, root, part) {
+        if counted_media(census_kind(package, root, part)) {
             return Holds::Counted;
         }
         // A vector drawing the package does not hold is the missing part; anything else is a picture,
-        // to draw or to name — a raster, or a part no line of the census names.
-        if page::is_drawing(part) && package.part(part).is_none() {
+        // to draw or to name — a raster, a metafile, or a part no line of the census names.
+        if crate::picture::is_drawing_name(part) && package.part(part).is_none() {
             return Holds::Unshown(UnshownKind::MissingPart);
         }
         Holds::Picture
     }
+}
+
+/// Whether the document-level census counts a part of this kind rather than the page.
+fn counted_media(kind: Option<UnshownKind>) -> bool {
+    matches!(
+        kind,
+        Some(
+            UnshownKind::Video
+                | UnshownKind::Audio
+                | UnshownKind::Object
+                | UnshownKind::Chart
+                | UnshownKind::Diagram
+        )
+    )
 }

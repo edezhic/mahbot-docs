@@ -61,8 +61,6 @@
 //!   that draws no text and names no placeholder is counted only when it had no paint to draw: an
 //!   empty placeholder — one holding the single empty paragraph an edit gives it — draws nothing and
 //!   is no loss.
-//! * A picture's `a:srcRect` crop is not applied: the picture is drawn whole into the box the slide
-//!   states, and the report names the crop.
 //! * A paragraph the deck states right-to-left with `a:pPr@rtl`, or one whose first strong character
 //!   is, is drawn from the shape's right edge: each run's place is mirrored across the column and the
 //!   run's own characters are ordered by the face that shaped them. A paragraph the deck states
@@ -102,7 +100,7 @@ use crate::writing::docx::layout::read::on;
 
 use super::frame::{Holds, Media, Stated};
 use super::package::Package;
-use super::page::{self, Canvas, Colour, Frame, Image, Size, Transform};
+use super::page::{self, Canvas, Colour, Frame, Size, Transform};
 use super::shape::{Fill, Orientation, Placement, apply_placement, paint};
 use super::text::{self, Case, Rendered};
 use super::theme::{self, Palette, Set, Theme};
@@ -492,6 +490,7 @@ fn draw_slide(
             placeholders,
             faces,
             deck,
+            None,
             None,
             0,
         );
@@ -3583,6 +3582,7 @@ fn draw_shapes(
     faces: &Faces,
     deck: &Deck<'_>,
     group_fill: Option<&Fill>,
+    group_picture: Option<&paint::PictureFill>,
     depth: usize,
 ) {
     for shape in &parent.children {
@@ -3596,6 +3596,7 @@ fn draw_shapes(
             faces,
             deck,
             group_fill,
+            group_picture,
             depth,
         );
     }
@@ -3619,6 +3620,7 @@ fn draw_shape(
     faces: &Faces,
     deck: &Deck<'_>,
     group_fill: Option<&Fill>,
+    group_picture: Option<&paint::PictureFill>,
     depth: usize,
 ) {
     match node.name.as_str() {
@@ -3632,8 +3634,9 @@ fn draw_shape(
             faces,
             deck,
             group_fill,
+            group_picture,
         ),
-        "p:pic" => picture(package, page, node, rels, placement),
+        "p:pic" => picture(package, page, node, rels, placement, deck),
         "p:graphicFrame" => {
             graphic_frame(package, page, node, rels, placement, faces, deck);
         }
@@ -3647,6 +3650,7 @@ fn draw_shape(
             faces,
             deck,
             group_fill,
+            group_picture,
             depth,
         ),
         // The tree's own properties and the group's are not shapes.
@@ -3669,6 +3673,7 @@ fn draw_shape(
                         faces,
                         deck,
                         group_fill,
+                        group_picture,
                         depth,
                     );
                 }
@@ -3697,6 +3702,7 @@ fn shape(
     faces: &Faces,
     deck: &Deck<'_>,
     group_fill: Option<&Fill>,
+    group_picture: Option<&paint::PictureFill>,
 ) {
     let properties = node.child("p:spPr");
     let own = properties
@@ -3726,25 +3732,41 @@ fn shape(
         .map(|text| body(text, &inherited, &deck.colours))
         .filter(has_text);
     let map = deck.colours.map();
-    let fetch = |part: &str| package.picture(part);
     let context = paint::Context {
         theme: deck.formats,
         map: &map,
         rels: Some(rels),
-        pictures: Some(&fetch),
         group_fill,
+        group_picture,
     };
     let mut painted = paint::read(properties, node.child("p:style"), frame, &context);
-    let named = !painted.issues.is_empty();
+    let mut named = !painted.issues.is_empty();
     let paints = painted.paint.paints();
-    super::shape::note_issues(page, painted.issues);
-    apply_placement(&mut painted.paint, placement);
-    let (item, text_rect, transform) = paint::to_item(&painted.paint, frame);
+    let alt = node
+        .child("p:nvSpPr")
+        .and_then(|nv| nv.child("p:cNvPr"))
+        .and_then(|pr| pr.attribute("descr"));
+    let (item, text_rect, transform) = if let Some(fill) = painted.picture.take() {
+        named = true;
+        apply_placement(&mut painted.paint, placement);
+        super::picture::place(
+            page,
+            package,
+            &fill,
+            alt,
+            painted.paint,
+            painted.issues,
+            |paint| paint::to_item(&paint, frame),
+        )
+    } else {
+        super::shape::note_issues(page, painted.issues);
+        apply_placement(&mut painted.paint, placement);
+        let (item, text_rect, transform) = paint::to_item(&painted.paint, frame);
+        (super::shape::non_empty(item), text_rect, transform)
+    };
     let mut handled = false;
-    if let Item::Shape(shape) = item
-        && !shape.paths.is_empty()
-    {
-        page.push(Item::Shape(shape));
+    if let Some(item) = item {
+        page.push(item);
         handled = true;
     }
     if text.is_none() && !handled {
@@ -3803,6 +3825,7 @@ fn group(
     faces: &Faces,
     deck: &Deck<'_>,
     group_fill: Option<&Fill>,
+    group_picture: Option<&paint::PictureFill>,
     depth: usize,
 ) {
     if depth >= vocabulary().render.shape_group_depth_max {
@@ -3816,22 +3839,28 @@ fn group(
         page.add_unshown(UnshownKind::ShapeProperty, 1);
     }
     let map = deck.colours.map();
-    let fetch = |part: &str| package.picture(part);
     let context = paint::Context {
         theme: deck.formats,
         map: &map,
         rels: Some(rels),
-        pictures: Some(&fetch),
         group_fill,
+        group_picture,
     };
+    let mut own_picture = None;
     let fill = properties
         .and_then(super::shape::fill_child)
         .map(|element| {
             let mut issues = Vec::new();
-            let fill = paint::fill_element(element, &context, &mut issues);
+            let read = paint::fill_element(element, &context, &mut issues);
             super::shape::note_issues(page, issues);
-            fill
+            own_picture = read.picture;
+            read.fill
         });
+    let picture = if fill.is_some() {
+        own_picture.as_ref()
+    } else {
+        group_picture
+    };
     draw_shapes(
         package,
         page,
@@ -3842,22 +3871,24 @@ fn group(
         faces,
         deck,
         fill.as_ref().or(group_fill),
+        picture,
         depth + 1,
     );
 }
 
-/// A `p:pic`: the media part its `r:embed` names, drawn at the frame it states. A picture stating no
-/// frame of its own cannot be placed, and is named as the picture it holds rather than as a shape.
+/// A `p:pic`: the media part its `r:embed` names, drawn as a shape whose fill is the picture. A
+/// picture stating no frame of its own cannot be placed, and is named as the picture it holds rather
+/// than as a shape.
 fn picture(
     package: &Package<'_>,
     page: &mut Page,
     node: &Node,
     rels: &BTreeMap<String, String>,
     placement: Placement,
+    deck: &Deck<'_>,
 ) {
-    let xfrm = node
-        .child("p:spPr")
-        .and_then(|properties| properties.child("a:xfrm"));
+    let properties = node.child("p:spPr");
+    let xfrm = properties.and_then(|properties| properties.child("a:xfrm"));
     let Some(frame) = xfrm
         .and_then(|xfrm| super::shape::shape_frame(xfrm).ok().flatten())
         .map(|frame| placement.frame(frame))
@@ -3891,38 +3922,44 @@ fn picture(
         // before this is called — so every other answer is a part the document's report counts.
         _ => return,
     }
-    let Some(picture) = part.and_then(|part| package.picture(part)) else {
+    let map = deck.colours.map();
+    let context = paint::Context {
+        theme: deck.formats,
+        map: &map,
+        rels: Some(rels),
+        group_fill: None,
+        group_picture: None,
+    };
+    let mut issues = Vec::new();
+    let painted = paint::picture_shape(properties, frame, &context);
+    let fill = node
+        .child("p:blipFill")
+        .map(|blip_fill| paint::picture_fill_data(blip_fill, &context, &mut issues));
+    let Some(fill) = fill else {
         page.add_unshown(UnshownKind::Picture, 1);
         return;
     };
-    if cropped(node) {
-        page.add_unshown(UnshownKind::Crop, 1);
+    let alt = node
+        .child("p:nvPicPr")
+        .and_then(|nv| nv.child("p:cNvPr"))
+        .and_then(|pr| pr.attribute("descr"));
+    let mut all_issues = painted.issues;
+    all_issues.extend(issues);
+    let (item, ..) = super::picture::place(
+        page,
+        package,
+        &fill,
+        alt,
+        painted.paint,
+        all_issues,
+        |mut paint| {
+            apply_placement(&mut paint, placement);
+            paint::to_item(&paint, frame)
+        },
+    );
+    if let Some(item) = item {
+        page.push(item);
     }
-    let mut issues = Vec::new();
-    let orientation = placement
-        .orientation()
-        .then(Orientation::checked(xfrm, &mut issues));
-    super::shape::note_issues(page, issues);
-    page.push(Item::Image(Image {
-        x_pt: frame.x,
-        y_pt: frame.y,
-        width_pt: frame.width,
-        height_pt: frame.height,
-        rotation_deg: orientation.rotation_deg,
-        flip_h: orientation.flip_h,
-        flip_v: orientation.flip_v,
-        picture,
-    }));
-}
-
-/// Whether the picture's `a:srcRect` states a crop: anything but absent, or all four sides at zero.
-fn cropped(node: &Node) -> bool {
-    node.find("a:srcRect").is_some_and(|rect| {
-        ["l", "t", "r", "b"].iter().any(|side| {
-            rect.attribute(side)
-                .is_some_and(|value| value.trim() != "0")
-        })
-    })
 }
 
 // ── graphic frames: a table, and what this arm does not draw ───────────────────────────────────
@@ -3980,7 +4017,7 @@ fn graphic_frame(
     }
     // Otherwise a frame holding a picture is a picture, drawn or named as one.
     if let Some(held) = data.and_then(|data| data.find("p:pic")) {
-        picture(package, page, held, rels, placement);
+        picture(package, page, held, rels, placement, deck);
         return;
     }
     // What is left holds no picture of its own: a part the document's report counts from its own
@@ -4500,22 +4537,9 @@ mod tests {
         )
     }
 
-    /// A two-by-three PNG: the signature, a 13-byte IHDR, one image-data chunk and an IEND, which is
-    /// the whole structure the picture reader walks.
+    /// A small RGB PNG the picture reader decodes.
     fn png() -> Vec<u8> {
-        let mut bytes = vec![0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
-        bytes.extend_from_slice(&[0, 0, 0, 13]);
-        bytes.extend_from_slice(b"IHDR");
-        bytes.extend_from_slice(&[0, 0, 0, 2, 0, 0, 0, 3, 8, 2, 0, 0, 0]);
-        bytes.extend_from_slice(&[0, 0, 0, 0]);
-        bytes.extend_from_slice(&[0, 0, 0, 1]);
-        bytes.extend_from_slice(b"IDAT");
-        bytes.push(0);
-        bytes.extend_from_slice(&[0, 0, 0, 0]);
-        bytes.extend_from_slice(&[0, 0, 0, 0]);
-        bytes.extend_from_slice(b"IEND");
-        bytes.extend_from_slice(&[0, 0, 0, 0]);
-        bytes
+        crate::test_support::build::png()
     }
 
     /// The first shape item `page` drew.
@@ -4820,19 +4844,24 @@ mod tests {
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         let pictures = pictures_of(&laid.pages[0].items);
         assert_eq!(pictures.len(), 1, "{pictures:?}");
+        let side = 150.0 * std::f64::consts::SQRT_2;
         assert!(
-            (pictures[0].x_pt - 100.0).abs() < 0.001,
-            "{:?}",
-            pictures[0]
-        );
-        assert!((pictures[0].y_pt - 50.0).abs() < 0.001, "{:?}", pictures[0]);
-        assert!(
-            (pictures[0].width_pt - 200.0).abs() < 0.001,
+            (pictures[0].x_pt - (200.0 - side / 2.0)).abs() < 0.001,
             "{:?}",
             pictures[0]
         );
         assert!(
-            (pictures[0].height_pt - 100.0).abs() < 0.001,
+            (pictures[0].y_pt - (100.0 - side / 2.0)).abs() < 0.001,
+            "{:?}",
+            pictures[0]
+        );
+        assert!(
+            (pictures[0].width_pt - side).abs() < 0.001,
+            "{:?}",
+            pictures[0]
+        );
+        assert!(
+            (pictures[0].height_pt - side).abs() < 0.001,
             "{:?}",
             pictures[0]
         );
@@ -4867,19 +4896,16 @@ mod tests {
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         let page = &laid.pages[0];
         assert_eq!(page.report.unshown.count(UnshownKind::ShapeProperty), 0);
-        let image = page
-            .items
-            .iter()
-            .find_map(|item| match item {
-                Item::Image(image) => Some(image),
-                _ => None,
-            })
-            .expect("the picture is drawn");
-        let (sin, cos) = image.rotation_deg.to_radians().sin_cos();
-        let sx = if image.flip_h { -1.0 } else { 1.0 };
-        let sy = if image.flip_v { -1.0 } else { 1.0 };
-        assert!((sx * cos + 1.0).abs() < 1e-9 && (sy * sin).abs() < 1e-9);
-        assert!((sx * sin).abs() < 1e-9 && (sy * cos - 1.0).abs() < 1e-9);
+        let shape = shape_of(page);
+        assert!(
+            matches!(shape.paths[0].fill, Fill::Picture { .. }),
+            "the picture is drawn as a shape"
+        );
+        let transform = shape.paths[0].space.transform;
+        assert!(
+            transform.flip_h && !transform.flip_v,
+            "the picture is drawn mirrored: {transform:?}"
+        );
     }
 
     #[test]
@@ -4950,9 +4976,9 @@ mod tests {
     }
 
     #[test]
-    fn a_linked_video_s_still_the_census_counts_is_not_named_again() {
-        // The still is a vector drawing, so the document's report counts it from the part: the page
-        // names the link and nothing else, and one part is never named at two levels.
+    fn a_linked_video_s_metafile_still_without_a_preview_is_named_as_a_picture() {
+        // The still is a vector drawing the package holds, so the page places it; a metafile with no
+        // embedded bitmap preview cannot be drawn and the page names it as the picture it is.
         let shapes = "<p:pic><p:nvPicPr><p:cNvPr id=\"2\" name=\"Video 1\"/>\
              <p:nvPr><a:videoFile r:link=\"rId2\"/></p:nvPr></p:nvPicPr>\
              <p:blipFill><a:blip r:embed=\"rId1\"/></p:blipFill>\
@@ -4977,12 +5003,12 @@ mod tests {
         );
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Link), 1);
-        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Picture), 0);
-        assert_eq!(laid.unshown.len(), 1, "{:?}", laid.unshown);
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Picture), 1);
+        assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
     }
 
     #[test]
-    fn a_cropped_picture_is_drawn_whole_and_the_crop_is_counted() {
+    fn a_cropped_picture_is_drawn_with_its_crop() {
         let shapes = "<p:pic><p:nvPicPr><p:cNvPr id=\"2\" name=\"Picture 0\"/></p:nvPicPr>\
              <p:blipFill><a:blip r:embed=\"rId1\"/><a:srcRect l=\"10000\"/></p:blipFill>\
              <p:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"1270000\" cy=\"635000\"/>\
@@ -5003,20 +5029,123 @@ mod tests {
             ],
         );
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
-        assert_eq!(pictures_of(&laid.pages[0].items).len(), 1);
-        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Crop), 1);
-        assert_eq!(
-            laid.pages[0].report.unshown.drawn(),
-            ["1 picture crop not applied"],
+        let pictures = pictures_of(&laid.pages[0].items);
+        assert_eq!(pictures.len(), 1, "{pictures:?}");
+        assert!(
+            (pictures[0].width_pt - 100.0).abs() < 0.001,
             "{:?}",
-            laid.pages[0].report.unshown
+            pictures[0]
+        );
+        let Fill::Picture { crop, .. } = fill_of(&laid.pages[0]) else {
+            panic!("the picture is drawn as a shape");
+        };
+        assert_eq!(*crop, Some([0.1, 0.0, 0.0, 0.0]));
+    }
+
+    #[test]
+    fn pictures_in_a_group_draw_under_the_group_transform() {
+        let picture = |id: &str, embed: &str, x: &str| {
+            format!(
+                "<p:pic><p:nvPicPr><p:cNvPr id=\"{id}\" name=\"Picture {id}\"/></p:nvPicPr>\
+                 <p:blipFill><a:blip r:embed=\"{embed}\"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>\
+                 <p:spPr><a:xfrm><a:off x=\"{x}\" y=\"0\"/>\
+                 <a:ext cx=\"1270000\" cy=\"635000\"/></a:xfrm></p:spPr></p:pic>"
+            )
+        };
+        let shapes = format!(
+            "<p:grpSp><p:nvGrpSpPr><p:cNvPr id=\"1\" name=\"Group\"/><p:cNvGrpSpPr/><p:nvPr/>\
+             </p:nvGrpSpPr><p:grpSpPr><a:xfrm rot=\"5400000\"><a:off x=\"0\" y=\"0\"/>\
+             <a:ext cx=\"2540000\" cy=\"1270000\"/><a:chOff x=\"0\" y=\"0\"/>\
+             <a:chExt cx=\"2540000\" cy=\"1270000\"/></a:xfrm></p:grpSpPr>{}{}</p:grpSp>",
+            picture("2", "rId1", "0"),
+            picture("3", "rId2", "1270000"),
+        );
+        let relationships = format!(
+            "<Relationships xmlns=\"{REL}\">\
+             <Relationship Id=\"rId1\" Type=\"{R}/image\" Target=\"../media/image1.png\"/>\
+             <Relationship Id=\"rId2\" Type=\"{R}/image\" Target=\"../media/image2.png\"/>\
+             </Relationships>"
+        );
+        let parts = deck(
+            WIDESCREEN,
+            &shapes,
+            &[
+                (
+                    "ppt/slides/_rels/slide1.xml.rels",
+                    relationships.into_bytes(),
+                ),
+                ("ppt/media/image1.png", png()),
+                ("ppt/media/image2.png", png()),
+            ],
+        );
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let pictures = pictures_of(&laid.pages[0].items);
+        assert_eq!(pictures.len(), 2, "{pictures:?}");
+        for picture in &pictures {
+            assert!((picture.rotation_deg - 90.0).abs() < 0.001, "{picture:?}");
+            assert!((picture.x_pt - 100.0).abs() < 0.001, "{picture:?}");
+            assert!((picture.width_pt - 50.0).abs() < 0.001, "{picture:?}");
+            assert!((picture.height_pt - 100.0).abs() < 0.001, "{picture:?}");
+        }
+        assert!((pictures[0].y_pt + 50.0).abs() < 0.001, "{:?}", pictures[0]);
+        assert!((pictures[1].y_pt - 50.0).abs() < 0.001, "{:?}", pictures[1]);
+    }
+
+    #[test]
+    fn a_webp_picture_is_drawn_and_embedded() {
+        let shapes = "<p:pic><p:nvPicPr><p:cNvPr id=\"2\" name=\"Picture 0\"/></p:nvPicPr>\
+             <p:blipFill><a:blip r:embed=\"rId1\"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>\
+             <p:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"1270000\" cy=\"635000\"/>\
+             </a:xfrm></p:spPr></p:pic>";
+        let relationships = format!(
+            "<Relationships xmlns=\"{REL}\"><Relationship Id=\"rId1\" Type=\"{R}/image\" \
+             Target=\"../media/image1.webp\"/></Relationships>"
+        );
+        let parts = deck(
+            WIDESCREEN,
+            shapes,
+            &[
+                (
+                    "ppt/slides/_rels/slide1.xml.rels",
+                    relationships.into_bytes(),
+                ),
+                (
+                    "ppt/media/image1.webp",
+                    crate::test_support::build::webp_picture(),
+                ),
+            ],
+        );
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let Fill::Picture { picture, .. } = fill_of(&laid.pages[0]) else {
+            panic!("the picture is drawn as a shape");
+        };
+        assert_eq!(picture.format(), crate::picture::Format::Webp);
+        assert_eq!(pictures_of(&laid.pages[0].items).len(), 1);
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Picture), 0);
+        let rendered =
+            crate::render::finish::finish(crate::vocabulary::Family::Pptx, laid, |pages, fit| {
+                crate::render::draw::draw_pages(
+                    pages,
+                    fit,
+                    vocabulary().reading.raster_long_side_px,
+                    vocabulary().reading.raster_max_scale,
+                    Faces::carried(),
+                )
+            });
+        let crate::render::Rendered::Pages { pages, .. } = rendered else {
+            panic!("the deck renders");
+        };
+        let picture = &pages[0].picture.as_ref().expect("a page picture").rgba;
+        assert!(
+            picture.chunks(4).any(|pixel| pixel[..3] != [255, 255, 255]),
+            "the WebP picture draws its ink"
         );
     }
 
     #[test]
-    fn a_vector_drawing_part_is_one_document_level_drawing_and_no_page_loss() {
-        // A drawing part the package holds is counted once, from the part itself: the frame that
-        // names it adds nothing, so two pictures of one drawing are still one drawing.
+    fn a_vector_drawing_without_a_bitmap_preview_is_a_page_picture_loss() {
+        // A metafile the package holds is placed by its frame; with no embedded bitmap preview it
+        // cannot be drawn, so the page names it as the picture it is and the document counts nothing.
         let shapes = "<p:pic><p:nvPicPr><p:cNvPr id=\"2\" name=\"Picture 0\"/></p:nvPicPr>\
              <p:blipFill><a:blip r:embed=\"rId1\"/></p:blipFill>\
              <p:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"1270000\" cy=\"635000\"/>\
@@ -5038,8 +5167,8 @@ mod tests {
         );
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Drawing), 0);
-        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Picture), 0);
-        assert_eq!(laid.unshown, ["1 embedded drawing not drawn"]);
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Picture), 1);
+        assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
     }
 
     #[test]
@@ -5096,6 +5225,10 @@ mod tests {
         );
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Picture), 1);
+        assert!(
+            pictures_of(&laid.pages[0].items).is_empty(),
+            "a picture the page names as not drawn is not also reported as drawn"
+        );
     }
 
     #[test]
@@ -6604,7 +6737,7 @@ mod tests {
         };
         assert_eq!(*crop, None);
         assert_eq!(*fit, crate::render::shape::PictureFit::Stretch);
-        assert_eq!(picture.kind(), "png");
+        assert_eq!(picture.format(), crate::picture::Format::Png);
     }
 
     #[test]
@@ -6946,6 +7079,48 @@ mod tests {
              <a:solidFill><a:srgbClr val=\"00FF00\"/></a:solidFill></p:grpSpPr>{child}</p:grpSp>"
         );
         let laid = laid_out(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders");
+        assert!(
+            matches!(fill_of(&laid.pages[0]), Fill::Solid(ink)
+                if ink.colour.iter().zip([0.0, 1.0, 0.0]).all(|(got, want)| (*got - want).abs() < f64::EPSILON)),
+            "{:?}",
+            fill_of(&laid.pages[0])
+        );
+    }
+
+    #[test]
+    fn a_nested_group_s_solid_fill_overrides_an_outer_picture_fill() {
+        let child = "<p:sp><p:nvSpPr><p:cNvPr id=\"3\" name=\"Child\"/></p:nvSpPr>\
+             <p:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"1270000\" cy=\"635000\"/></a:xfrm>\
+             <a:grpFill/></p:spPr></p:sp>";
+        let inner = format!(
+            "<p:grpSp><p:grpSpPr><a:xfrm><a:off x=\"0\" y=\"0\"/>\
+             <a:ext cx=\"1270000\" cy=\"635000\"/><a:chOff x=\"0\" y=\"0\"/>\
+             <a:chExt cx=\"1270000\" cy=\"635000\"/></a:xfrm>\
+             <a:solidFill><a:srgbClr val=\"00FF00\"/></a:solidFill></p:grpSpPr>{child}</p:grpSp>"
+        );
+        let shapes = format!(
+            "<p:grpSp><p:grpSpPr><a:xfrm><a:off x=\"0\" y=\"0\"/>\
+             <a:ext cx=\"1270000\" cy=\"635000\"/><a:chOff x=\"0\" y=\"0\"/>\
+             <a:chExt cx=\"1270000\" cy=\"635000\"/></a:xfrm>\
+             <a:blipFill><a:blip r:embed=\"rId1\"/></a:blipFill></p:grpSpPr>{inner}</p:grpSp>"
+        );
+        let relationships = format!(
+            "<Relationships xmlns=\"{REL}\"><Relationship Id=\"rId1\" Type=\"{R}/image\" \
+             Target=\"../media/image1.png\"/></Relationships>"
+        );
+        let parts = deck(
+            WIDESCREEN,
+            &shapes,
+            &[
+                (
+                    "ppt/slides/_rels/slide1.xml.rels",
+                    relationships.into_bytes(),
+                ),
+                ("ppt/media/image1.png", png()),
+            ],
+        );
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert_eq!(pictures_of(&laid.pages[0].items).len(), 0);
         assert!(
             matches!(fill_of(&laid.pages[0]), Fill::Solid(ink)
                 if ink.colour.iter().zip([0.0, 1.0, 0.0]).all(|(got, want)| (*got - want).abs() < f64::EPSILON)),

@@ -413,6 +413,11 @@ fn pdf(text: &str) -> Vec<u8> {
 
 /// A PDF holding one page with an image drawn at a known box, as the reference places one.
 fn pdf_with_image() -> Vec<u8> {
+    pdf_with_image_content(b"q 100 0 0 50 72 700 cm /Im1 Do Q")
+}
+
+/// A PDF with the sample image drawn by `content`.
+fn pdf_with_image_content(content: &[u8]) -> Vec<u8> {
     use lopdf::{Dictionary, Document, Object, Stream, dictionary};
     let mut document = Document::with_version("1.5");
     let pages_id = document.new_object_id();
@@ -430,10 +435,7 @@ fn pdf_with_image() -> Vec<u8> {
     let resources = document.add_object(dictionary! {
         "XObject" => dictionary! { "Im1" => image },
     });
-    let content = document.add_object(Stream::new(
-        Dictionary::new(),
-        b"q 100 0 0 50 72 700 cm /Im1 Do Q".to_vec(),
-    ));
+    let content = document.add_object(Stream::new(Dictionary::new(), content.to_vec()));
     let page = document.add_object(dictionary! {
         "Type" => "Page",
         "Parent" => pages_id,
@@ -497,9 +499,31 @@ fn a_drawn_image_is_recorded_at_the_box_the_transform_gives_it() {
             y_pt: 92.0,
             width_pt: 100.0,
             height_pt: 50.0,
+            rotation_deg: 0.0,
+            flip_h: false,
+            flip_v: false,
             order: 0,
         }]
     );
+}
+
+#[test]
+fn a_turned_and_mirrored_image_records_its_placement() {
+    let turned = crate::oracle::pages::describe(&pdf_with_image_content(
+        b"q 0 100 -50 0 100 700 cm /Im1 Do Q",
+    ))
+    .expect("a sample PDF must be described");
+    let picture = &turned.pages[0].pictures[0];
+    assert!((picture.rotation_deg - 270.0).abs() < 0.001, "{picture:?}");
+    assert!(!picture.flip_h && !picture.flip_v, "{picture:?}");
+
+    let mirrored = crate::oracle::pages::describe(&pdf_with_image_content(
+        b"q -100 0 0 50 200 700 cm /Im1 Do Q",
+    ))
+    .expect("a sample PDF must be described");
+    let picture = &mirrored.pages[0].pictures[0];
+    assert!((picture.rotation_deg - 180.0).abs() < 0.001, "{picture:?}");
+    assert!(!picture.flip_h && picture.flip_v, "{picture:?}");
 }
 
 /// A directory under the operating system's temporary area, removed when it drops.

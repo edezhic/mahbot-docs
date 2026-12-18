@@ -18,6 +18,27 @@
       "reason": "a word wider than its column is a deliberate departure: the engine clips it at the column's edge and keeps it whole on one line, where the reference splits it into character chunks across lines"
     },
     {
+      "key": "docx/columns-paginated/1/fill/missing",
+      "count": 4,
+      "cause": "unexplained",
+      "category": "outside-quirk",
+      "reason": "the reference strokes its filled column separator as well as filling it, so its paint model holds the stroke's four edge areas while the engine draws the one filled 0.1 pt rule the document states"
+    },
+    {
+      "key": "docx/columns-paginated/2/fill/missing",
+      "count": 4,
+      "cause": "unexplained",
+      "category": "outside-quirk",
+      "reason": "the reference strokes its filled column separator as well as filling it, so its paint model holds the stroke's four edge areas while the engine draws the one filled 0.1 pt rule the document states"
+    },
+    {
+      "key": "docx/columns-paginated/2/fill/resized",
+      "count": 1,
+      "cause": "unexplained",
+      "category": "engine-defect",
+      "reason": "The engine shortens the column separator on the section's last page to its own balanced text height, as the reference does; the balanced bottom differs by about a point because the engine's line pitch comes from its own face metrics, and the columns and their text agree."
+    },
+    {
       "key": "docx/core-symbols/2/fill/missing",
       "count": 4,
       "cause": "unexplained",
@@ -106,6 +127,13 @@
       "reason": "the engine honours only a stored font scale and draws a frame asking to shrink without one at its stated size, naming the missing scale; the reference shrinks the text to fit"
     },
     {
+      "key": "pptx/flipped-picture/1/picture/orientation",
+      "count": 2,
+      "cause": "unexplained",
+      "category": "outside-quirk",
+      "reason": "the reference bakes a picture's mirror into the raster it exports, so its recorded placement states no flip while the engine draws the document's flip in the page transform; the page's pixels judge the mirrored picture"
+    },
+    {
       "key": "pptx/gradient-fill/1/fill/geometry",
       "count": 1,
       "cause": "unexplained",
@@ -118,6 +146,20 @@
       "cause": "unexplained",
       "category": "outside-quirk",
       "reason": "The reference exports a DrawingML gradient fill as 91 clipped filled bands whose colours interpolate between the stops; the engine records the same gradient as one filled area at its first stop, and draws it as one PDF shading, which the record's filled-area model cannot equate with the remaining bands. The page's pixels judge the gradient (first-run fraction 0.001316 of the shapes class), and the structure comparison compares every other painted area."
+    },
+    {
+      "key": "pptx/picture-effects/1/picture/missing",
+      "count": 1,
+      "cause": "unexplained",
+      "category": "outside-quirk",
+      "reason": "the reference exports a picture with a glow or soft edge as a larger bitmap expanded by the blur radius, while the engine draws the picture at its stated frame and names the blur effect as not drawn; the page's pixels judge the effect"
+    },
+    {
+      "key": "pptx/rotated-picture/1/picture/orientation",
+      "count": 1,
+      "cause": "unexplained",
+      "category": "outside-quirk",
+      "reason": "the reference bakes a picture's turn into the raster it exports, so its recorded placement states no turn while the engine draws the document's turn in the page transform; the page's pixels judge the turned picture"
     },
     {
       "key": "xlsx/workbook/1/page-size",
@@ -160,27 +202,6 @@
       "cause": "words-agree",
       "category": "out-of-scope",
       "reason": "The workbook states no column widths, no row heights and no margins, so each side lays its cells out on its own defaults: the record's text starts at 54.822 pt on a 13.776 pt row pitch, the outside suite's defaults for a workbook that states none, and the engine's starts at 79.2 pt on a 15 pt pitch, the vocabulary's stated defaults. The words and their order agree; only where they sit differs."
-    },
-    {
-      "key": "docx/columns-paginated/2/fill/resized",
-      "count": 1,
-      "cause": "unexplained",
-      "category": "engine-defect",
-      "reason": "The engine shortens the column separator on the section's last page to its own balanced text height, as the reference does; the balanced bottom differs by about a point because the engine's line pitch comes from its own face metrics, and the columns and their text agree."
-    },
-    {
-      "key": "docx/columns-paginated/1/fill/missing",
-      "count": 4,
-      "cause": "unexplained",
-      "category": "outside-quirk",
-      "reason": "the reference strokes its filled column separator as well as filling it, so its paint model holds the stroke's four edge areas while the engine draws the one filled 0.1 pt rule the document states"
-    },
-    {
-      "key": "docx/columns-paginated/2/fill/missing",
-      "count": 4,
-      "cause": "unexplained",
-      "category": "outside-quirk",
-      "reason": "the reference strokes its filled column separator as well as filling it, so its paint model holds the stroke's four edge areas while the engine draws the one filled 0.1 pt rule the document states"
     }
   ]
 }
