@@ -21,8 +21,7 @@ use crate::vocabulary::paragraph_lists;
 use crate::vocabulary::vocabulary;
 
 /// The OPC content type a numbering part is declared with.
-const NUMBERING_CONTENT_TYPE: &str =
-    "application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml";
+use crate::package::family::DOCX_NUMBERING_CONTENT_TYPE as NUMBERING_CONTENT_TYPE;
 
 /// The `w:numFmt` a list kind writes.
 fn list_format(kind: &str) -> Option<String> {
@@ -79,7 +78,7 @@ fn name_numbering_part(editor: &mut Editor, name: &str, dialect: Dialect) -> Res
         .unwrap_or_default();
     if opc::relationships(&rels)
         .iter()
-        .any(|rel| rel.rel_type.ends_with("/numbering"))
+        .any(|rel| rel.kind.ends_with(crate::package::family::REL_NUMBERING))
     {
         return Ok(());
     }

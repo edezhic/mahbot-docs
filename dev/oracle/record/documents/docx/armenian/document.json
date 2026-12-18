@@ -1,4 +1,5 @@
 {
+  "shape": "sha256-33755d8e077f2cadaa884fa931aa5d9cd0ac24e0499c3326a3f46a3305edc9b0",
   "id": "docx/armenian",
   "format": "docx",
   "direct": false,
@@ -999,6 +1000,16 @@
     ],
     "without_metric_substitute": []
   },
+  "engine_faces": [
+    {
+      "face": "Noto Sans Armenian",
+      "digest": "2780f67be4688ae6a3e0810c400b5f489ce1a51cc8dfe2672bc27180520450b2"
+    },
+    {
+      "face": "Times New Roman",
+      "digest": "906157e8294fdf168d83002eaabde01c2d30fc3f44977be89e33fa22f262002a"
+    }
+  ],
   "engine_computed": [
     "the page numbers a table of contents prints"
   ],

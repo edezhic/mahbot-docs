@@ -139,11 +139,10 @@ reads has no place in the data, and `tests/vocabulary.rs` fails if the data stat
 name no source reads or a source reads a name the data does not state. Which module of the package
 states a constant is the package's own business, so the data does not carry it. The bundler's
 `$1`/`$2` aliases are folded into one name, and so are two names the package gives one quantity: its
-four `36`s for the distance between automatic tab stops are stated once, as `TAB_STOP`. The scan
-reads `quantity` and `unit`: a numeral that coincides with a vocabulary bound **of another quantity in
-another unit** is not a restatement of it, and one that names the same quantity in the same unit is.
-(The scan's own exemptions state their quantity the same way, as a field rather than as prose, so a
-rewording cannot pass the rule.)
+four `36`s for the distance between automatic tab stops are stated once, as `TAB_STOP`. The
+layout-data check reads `quantity` and `unit`: a numeral that coincides with a vocabulary bound **of
+another quantity in another unit** is not a restatement of it, and one that names the same quantity
+in the same unit is.
 
 `unicode.json` is read by the layout port's line-break rules
 (`src/writing/docx/layout/breaks.rs`): `marks` — the code points of `\p{M}`, a mark

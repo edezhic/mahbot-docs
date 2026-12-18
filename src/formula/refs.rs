@@ -18,15 +18,6 @@ pub(crate) fn column_letters(column: u32) -> String {
     crate::support::column_letters(usize::try_from(column.saturating_sub(1)).unwrap_or(0))
 }
 
-/// The 1-based column a run of letters names: `A` is 1.
-#[must_use]
-pub(crate) fn column_index(letters: &str) -> Option<u32> {
-    if letters.is_empty() || !letters.bytes().all(|byte| byte.is_ascii_alphabetic()) {
-        return None;
-    }
-    crate::support::column_index(letters).map(|index| index.saturating_add(1))
-}
-
 /// The cell a spelling names, or `None` when it is not an address.
 ///
 /// A spelling with letters and no digits is not a cell — it may be a column of a whole-column
@@ -35,62 +26,33 @@ pub(crate) fn column_index(letters: &str) -> Option<u32> {
 /// address either: a name that merely looks like one (`ZZZ1`, `RATE1`) is a name, as Excel reads it.
 #[must_use]
 pub(crate) fn parse_cell_ref(text: &str) -> Option<CellRef> {
-    let (column, column_absolute, rest) = take_column(text)?;
-    let (row, row_absolute) = take_row(rest)?;
+    let address = crate::package::address::parse_cell(text)?;
+    let column = address.column_in_grid()?;
+    let row = address.row_in_grid()?;
     Some(CellRef {
         column: Some(column),
         row: Some(row),
-        column_absolute,
-        row_absolute,
+        column_absolute: address.column.as_ref()?.absolute,
+        row_absolute: address.row.as_ref()?.absolute,
     })
 }
 
 /// The 1-based column a whole-column end names, and whether it is pinned.
 #[must_use]
 pub(crate) fn parse_column(text: &str) -> Option<(u32, bool)> {
-    let (column, absolute, rest) = take_column(text)?;
-    rest.is_empty().then_some((column, absolute))
+    let address = crate::package::address::parse(text)?;
+    address.row.is_none().then_some(())?;
+    let column = address.column_in_grid()?;
+    Some((column, address.column.as_ref()?.absolute))
 }
 
 /// The 1-based row a whole-row end names, and whether it is pinned.
 #[must_use]
 pub(crate) fn parse_row(text: &str) -> Option<(u32, bool)> {
-    let (row, absolute) = take_row(text)?;
-    Some((row, absolute))
-}
-
-/// The column at the start of `text`, and what is left of it.
-fn take_column(text: &str) -> Option<(u32, bool, &str)> {
-    let (absolute, rest) = match text.strip_prefix('$') {
-        Some(rest) => (true, rest),
-        None => (false, text),
-    };
-    let letters = rest.bytes().take_while(u8::is_ascii_alphabetic).count();
-    if letters == 0 {
-        return None;
-    }
-    let column = column_index(&rest[..letters])?;
-    if column > crate::support::GRID_COLUMNS {
-        return None;
-    }
-    Some((column, absolute, &rest[letters..]))
-}
-
-/// The row at the start of `text`.
-fn take_row(text: &str) -> Option<(u32, bool)> {
-    let (absolute, rest) = match text.strip_prefix('$') {
-        Some(rest) => (true, rest),
-        None => (false, text),
-    };
-    let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
-    if digits == 0 || digits != rest.len() {
-        return None;
-    }
-    let row = rest
-        .parse::<u32>()
-        .ok()
-        .filter(|row| (1..=crate::support::GRID_ROWS).contains(row))?;
-    Some((row, absolute))
+    let address = crate::package::address::parse(text)?;
+    address.column.is_none().then_some(())?;
+    let row = address.row_in_grid()?;
+    Some((row, address.row.as_ref()?.absolute))
 }
 
 /// The area a spelling names: `A1`, `A1:B2`, `A:A`, `1:1`, either end pinned or not.
@@ -277,7 +239,7 @@ fn beside_colon(tokens: &[lexer::Spanned], index: usize) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_cell_ref, shift_formula};
+    use super::{parse_cell_ref, parse_column, parse_row, shift_formula};
 
     #[test]
     fn an_address_outside_the_grid_is_a_name() {
@@ -287,6 +249,16 @@ mod tests {
         assert!(parse_cell_ref("ZZZ1").is_none());
         assert!(parse_cell_ref("RATE1").is_none());
         assert!(parse_cell_ref("A1048577").is_none());
+    }
+
+    #[test]
+    fn the_shared_grammar_keeps_its_pins_case_and_grid() {
+        assert!(parse_cell_ref("$A$1").is_some());
+        assert!(parse_cell_ref("a1").is_some());
+        assert!(parse_cell_ref("$A").is_none(), "a column is not a cell");
+        assert_eq!(parse_column("$a"), Some((1, true)));
+        assert_eq!(parse_row("$1"), Some((1, true)));
+        assert!(parse_column("XFE").is_none(), "past the grid");
     }
 
     #[test]

@@ -1,4 +1,5 @@
 {
+  "shape": "sha256-fe05db69d79d684727398164cf6a8468a11e67d7d4abb40f2b316f8620c0c211",
   "id": "docx/named-cambria",
   "format": "docx",
   "direct": true,
@@ -202,6 +203,12 @@
     "not_metric_compatible": [],
     "without_metric_substitute": []
   },
+  "engine_faces": [
+    {
+      "face": "Caladea",
+      "digest": "d2f6cad33f191e65b68bd74e6d4f7708080a41b32db635866109df3090265d91"
+    }
+  ],
   "engine_computed": [],
   "not_shown": []
 }

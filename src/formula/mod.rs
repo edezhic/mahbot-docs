@@ -63,6 +63,7 @@ pub(crate) use manifest::{base_name, stored_prefix};
 
 use std::collections::HashMap;
 
+use crate::package::{Bounds, Entry, Totals};
 use crate::vocabulary::vocabulary;
 
 /// A workbook package as the formula reader asks for it: one named part's bytes, and the names of
@@ -71,8 +72,12 @@ use crate::vocabulary::vocabulary;
 /// A caller supplies the ZIP it already has; nothing here opens a container, so the reader costs
 /// exactly the parts it asks for.
 pub(crate) trait Package {
-    /// The bytes of the part `name`, or `None` when the package does not hold it.
-    fn part(&mut self, name: &str) -> Option<Vec<u8>>;
+    /// The part `name`, as the package holds it: bytes, absent, or unreadable.
+    ///
+    /// # Errors
+    ///
+    /// The part or the package together reaches an archive bound.
+    fn part(&mut self, name: &str) -> Result<Entry, crate::package::PackageError>;
     /// Every part's name, in the archive's order.
     fn names(&mut self) -> Vec<String>;
 }
@@ -83,22 +88,36 @@ pub(crate) trait Package {
 /// this rather than unzipping the file a second time.
 pub(crate) struct MemoryPackage<'a> {
     parts: &'a [(String, Vec<u8>)],
+    bounds: Bounds,
+    totals: Totals,
 }
 
 impl<'a> MemoryPackage<'a> {
     /// The package `parts` states.
     #[must_use]
     pub(crate) fn new(parts: &'a [(String, Vec<u8>)]) -> Self {
-        Self { parts }
+        Self {
+            parts,
+            bounds: Bounds::vocabulary(),
+            totals: Totals::new(),
+        }
     }
 }
 
 impl Package for MemoryPackage<'_> {
-    fn part(&mut self, name: &str) -> Option<Vec<u8>> {
-        self.parts
-            .iter()
-            .find(|(part, _)| part == name)
-            .map(|(_, bytes)| bytes.clone())
+    fn part(&mut self, name: &str) -> Result<Entry, crate::package::PackageError> {
+        let Some((_, bytes)) = self.parts.iter().find(|(part, _)| part == name) else {
+            return match self.totals.over(self.bounds) {
+                Some(error) => Err(error),
+                None => Ok(Entry::Missing),
+            };
+        };
+        let len = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+        if let Some(error) = self.bounds.entry_error(name, len) {
+            return Err(error);
+        }
+        self.totals.charge(self.bounds, name, bytes.len())?;
+        Ok(Entry::Bytes(bytes.clone()))
     }
 
     fn names(&mut self) -> Vec<String> {
@@ -113,49 +132,16 @@ impl Package for MemoryPackage<'_> {
 /// adapts the archive it already has, rather than reading the file twice or copying every part into
 /// memory first.
 pub(crate) struct ZipPackage<'a, R: std::io::Read + std::io::Seek>(
-    pub(crate) &'a mut zip::ZipArchive<R>,
+    pub(crate) &'a mut crate::package::Package<R>,
 );
 
 impl<R: std::io::Read + std::io::Seek> Package for ZipPackage<'_, R> {
-    fn part(&mut self, name: &str) -> Option<Vec<u8>> {
-        use std::io::Read as _;
-        let mut entry = self.0.by_name(name).ok()?;
-        let bound = vocabulary().limits.zip_entry_max_bytes;
-        // The declared size is checked first, so a bomb that admits its size is rejected before any
-        // inflation; the read then goes through the same cap so a lying header cannot exceed it
-        // either.
-        if entry.size() > bound {
-            tracing::warn!(
-                %name,
-                declared_bytes = entry.size(),
-                "document: ZIP entry exceeds the decompression bound"
-            );
-            return None;
-        }
-        let mut bytes = Vec::new();
-        // One byte past the bound, so an entry exactly at the limit is accepted whole while a larger
-        // one is detected instead of silently truncated.
-        if entry
-            .by_ref()
-            .take(bound + 1)
-            .read_to_end(&mut bytes)
-            .is_err()
-        {
-            return None;
-        }
-        if bytes.len() as u64 > bound {
-            tracing::warn!(%name, "document: ZIP entry exceeds the decompression bound");
-            return None;
-        }
-        Some(bytes)
+    fn part(&mut self, name: &str) -> Result<Entry, crate::package::PackageError> {
+        self.0.read(name)
     }
 
     fn names(&mut self) -> Vec<String> {
-        self.0
-            .file_names()
-            .filter_map(Result::ok)
-            .map(std::borrow::Cow::into_owned)
-            .collect()
+        self.0.names()
     }
 }
 
@@ -176,6 +162,8 @@ pub(crate) struct Computed {
     /// Whether the computation could not run at all, so no sheet holds a value and the file's own
     /// values are all there is.
     pub(crate) failed: bool,
+    /// The parts the formula reader could not read, as the vocabulary names them.
+    part_notes: Vec<String>,
 }
 
 impl Computed {
@@ -193,6 +181,7 @@ impl Computed {
             uncomputed,
             seed_derived,
             failed: false,
+            part_notes: Vec::new(),
         }
     }
 
@@ -209,6 +198,12 @@ impl Computed {
     #[must_use]
     pub(crate) fn notes(&self) -> Vec<String> {
         pass_notes(self.failed, self.seed_derived)
+    }
+
+    /// The notes naming parts the formula reader could not read.
+    #[must_use]
+    pub(crate) fn part_notes(&self) -> &[String] {
+        &self.part_notes
     }
 
     /// The sheet `name`, matched case-insensitively as a workbook matches its own sheet names —

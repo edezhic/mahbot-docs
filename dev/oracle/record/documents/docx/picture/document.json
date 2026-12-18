@@ -1,4 +1,5 @@
 {
+  "shape": "sha256-57bee08123a4202807b8de35ece27fcec4d9957346a776e95b1312328af1792c",
   "id": "docx/picture",
   "format": "docx",
   "direct": false,
@@ -103,6 +104,12 @@
     "not_metric_compatible": [],
     "without_metric_substitute": []
   },
+  "engine_faces": [
+    {
+      "face": "Times New Roman",
+      "digest": "906157e8294fdf168d83002eaabde01c2d30fc3f44977be89e33fa22f262002a"
+    }
+  ],
   "engine_computed": [],
   "not_shown": [
     "a picture's own resolution: the export re-encodes what it was given, so a page shows the picture as the reference drew it, not as the bytes the writer embedded"

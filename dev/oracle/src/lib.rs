@@ -17,6 +17,7 @@ pub mod chain;
 pub mod compare;
 pub mod corpus;
 pub mod engine;
+pub(crate) mod equivalence;
 pub mod fonts;
 pub mod ink;
 pub mod modes;
@@ -56,6 +57,115 @@ pub fn page_text_extractor() -> String {
     digest.update(FORM_DEPTH.to_le_bytes());
     let digest = digest.finalize();
     format!("page-oracle positions 2 ({})", &format!("{digest:x}")[..16])
+}
+
+/// Top-level oracle sources that drive recording, surveying or rendering rather than decide
+/// equivalence. Every other `.rs` file under `dev/oracle/src` is part of the comparison identity.
+const COMPARISON_EXCLUDED: &[&str] = &[
+    "chain.rs",
+    "corpus.rs",
+    "engine.rs",
+    "fonts.rs",
+    "ink.rs",
+    "lib.rs",
+    "pages.rs",
+    "pdfium.rs",
+    "positions.rs",
+    "record.rs",
+    "reference.rs",
+    "run.rs",
+];
+/// The comparison sources that format reports or generate allowances rather than decide
+/// equivalence.
+const COMPARISON_SKIPPED: &[&str] = &["report.rs", "generate.rs"];
+
+/// Every source that decides what counts as the same document: the equivalence-deciding top-level
+/// modules, then every comparison module except the report's formatting and the allowance
+/// generator.
+///
+/// # Errors
+///
+/// The source or comparison directory cannot be read.
+pub(crate) fn comparison_sources(
+    root: &std::path::Path,
+) -> Result<Vec<std::path::PathBuf>, String> {
+    let base = root.join("dev/oracle/src");
+    let mut sources = Vec::new();
+    let entries = std::fs::read_dir(&base)
+        .map_err(|error| format!("cannot read {}: {error}", base.display()))?;
+    for entry in entries {
+        let entry = entry.map_err(|error| format!("cannot read {}: {error}", base.display()))?;
+        let path = entry.path();
+        if path.extension().is_none_or(|extension| extension != "rs") {
+            continue;
+        }
+        if path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| COMPARISON_EXCLUDED.contains(&name))
+        {
+            continue;
+        }
+        sources.push(path);
+    }
+    sources.sort();
+    let compare_dir = base.join("compare");
+    let entries = std::fs::read_dir(&compare_dir)
+        .map_err(|error| format!("cannot read {}: {error}", compare_dir.display()))?;
+    let mut compare = Vec::new();
+    for entry in entries {
+        let entry =
+            entry.map_err(|error| format!("cannot read {}: {error}", compare_dir.display()))?;
+        let path = entry.path();
+        if path.extension().is_none_or(|extension| extension != "rs") {
+            continue;
+        }
+        if path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| COMPARISON_SKIPPED.contains(&name))
+        {
+            continue;
+        }
+        compare.push(path);
+    }
+    compare.sort();
+    sources.extend(compare);
+    Ok(sources)
+}
+
+/// The canonical comparison model, the equivalence rules and the comparison harness, as the record
+/// names them. A change to what counts as the same document moves the identity and makes the record
+/// stale until it is re-recorded; the report's formatting and the allowance generator are not part
+/// of what decides equivalence. A source tree that cannot be read answers an unavailable identity,
+/// which no record made from a readable tree states.
+#[must_use]
+pub fn comparison() -> String {
+    use sha2::{Digest as _, Sha256};
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let sources = match comparison_sources(root) {
+        Ok(sources) => sources,
+        Err(error) => return format!("page-oracle comparison unavailable ({error})"),
+    };
+    let mut digest = Sha256::new();
+    for source in sources {
+        let relative = source
+            .strip_prefix(root)
+            .unwrap_or(&source)
+            .to_string_lossy()
+            .replace('\\', "/");
+        let bytes = match std::fs::read(&source) {
+            Ok(bytes) => bytes,
+            Err(error) => return format!("page-oracle comparison unavailable ({error})"),
+        };
+        digest.update(relative.as_bytes());
+        digest.update(bytes);
+    }
+    let digest = digest.finalize();
+    format!(
+        "page-oracle comparison 1 ({})",
+        &format!("{digest:x}")[..16]
+    )
 }
 
 /// How deep a form `XObject` may be nested. A form that reaches itself, directly or through another

@@ -1,9 +1,10 @@
 //! The small helpers both halves share: path and name handling, text flattening, entity decoding,
 //! the escape a spreadsheet states a character XML cannot carry with, the extension tables a
-//! package's media parts are classified by, the one reader of a cell address, a plain reader of a
-//! vocabulary mark, and the streaming XML walks (`attr`, `rel_id`, `scan_names`, and the
+//! package's media parts are classified by, a plain reader of a vocabulary mark, and the streaming
+//! XML walks (`attr`, `rel_id`, `scan_names`, and the
 //! namespace-aware `scan_names_in`) that the deck traversal, the reading's chart/docx/xlsx/table
-//! walks and the writer's own readers all read a part's elements through.
+//! walks and the writer's own readers all read a part's elements through. The cell-address grammar
+//! is [`crate::package::address`]'s.
 //!
 //! A name taken from a document is untrusted, so [`neutralized_name`] is what every artifact name
 //! is built from. A line break in a document's text is flattened by [`one_line`] before it reaches
@@ -11,7 +12,135 @@
 
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
+use regex::Regex;
 use std::borrow::Cow;
+use std::collections::HashMap;
+use std::sync::{Arc, LazyLock, Mutex};
+
+/// One compiled pattern per distinct pattern text. Every text is built from a format's own words —
+/// an element or attribute name the code states — and never from a document's bytes, so the map
+/// holds one entry per distinct call shape and stays bounded; without it a per-cell read recompiles
+/// the same expression on every row.
+///
+/// The compile happens before the guard is taken, so the lock is never held across a panic and a
+/// pattern text that does not build an expression cannot poison the cache for every later call. Two
+/// threads asking for one pattern at once may each compile it; one of the two is dropped.
+///
+/// # Panics
+///
+/// The pattern text does not build a regular expression: a defect here, since the text is built
+/// from a format's own names rather than from a document's bytes.
+#[must_use]
+pub(crate) fn pattern(text: String) -> Arc<Regex> {
+    static CACHE: LazyLock<Mutex<HashMap<String, Arc<Regex>>>> =
+        LazyLock::new(|| Mutex::new(HashMap::new()));
+    if let Some(compiled) = CACHE
+        .lock()
+        .expect("the pattern cache's lock is never poisoned")
+        .get(&text)
+    {
+        return Arc::clone(compiled);
+    }
+    let compiled = Arc::new(
+        Regex::new(&text).expect("a pattern built from a format's own names must compile"),
+    );
+    CACHE
+        .lock()
+        .expect("the pattern cache's lock is never poisoned")
+        .entry(text)
+        .or_insert_with(|| Arc::clone(&compiled));
+    compiled
+}
+
+/// The first capture group of `text`'s match of `expression`, whichever alternative took part.
+#[must_use]
+pub(crate) fn first_capture<'a>(text: &'a str, expression: &Regex) -> Option<&'a str> {
+    expression
+        .captures(text)?
+        .iter()
+        .skip(1)
+        .flatten()
+        .next()
+        .map(|group| group.as_str())
+}
+
+/// The value of the attribute `name` on a tag, read the way an XML parser reads it: both quote
+/// styles and whitespace around the `=` are read, and each style keeps its own quote as the
+/// terminator, so a value holding the other quote is read whole.
+#[must_use]
+pub(crate) fn attribute_value_any_quote<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
+    first_capture(
+        tag,
+        &pattern(format!(
+            r#"(?:^|\s){}\s*=\s*(?:"([^"]*)"|'([^']*)')"#,
+            regex::escape(name)
+        )),
+    )
+}
+
+/// The attributes and whitespace between an element's name and its tag's close, stopping at the
+/// first `>` so a read never runs past the tag it is on. An element may state no attributes at all.
+pub(crate) const TAG_MIDDLE: &str = r"(?:\s[^>]*)?";
+/// [`TAG_MIDDLE`] for a tag that does not close itself: the middle may not end in `/`, so a
+/// self-closing tag never matches it.
+///
+/// A backtracking engine backs out of the greedy `[^>]*` until `/>` fits, so the self-closing
+/// shape wins whenever a tag is written that way. Rust's `regex` does not: the greedy run swallows
+/// the `/`, the paired shape wins the alternation, and one match covers a self-closing element and
+/// the next one. Keeping the two shapes disjoint makes the alternation's order irrelevant.
+pub(crate) const PAIRED_MIDDLE: &str = r"(?:\s[^>]*[^>/]|\s)?";
+/// The open spelling of a tag of `name`.
+#[must_use]
+pub(crate) fn open_tag(name: &str) -> String {
+    open_tag_with(name, TAG_MIDDLE)
+}
+/// [`open_tag`] with a caller's own `middle`, for a pattern that captures part of the tag or states
+/// what it must hold.
+#[must_use]
+pub(crate) fn open_tag_with(name: &str, middle: &str) -> String {
+    format!("<{name}{middle}>")
+}
+/// The self-closing spelling of a tag of `name`.
+#[must_use]
+pub(crate) fn self_closing_tag(name: &str) -> String {
+    self_closing_tag_with(name, TAG_MIDDLE)
+}
+/// [`self_closing_tag`] with a caller's own `middle`; see [`open_tag_with`].
+#[must_use]
+pub(crate) fn self_closing_tag_with(name: &str, middle: &str) -> String {
+    format!("<{name}{middle}\\s*/>")
+}
+/// The close spelling of a tag of `name`, tolerating the whitespace XML allows before its `>`.
+#[must_use]
+pub(crate) fn close_tag(name: &str) -> String {
+    format!("</{name}\\s*>")
+}
+/// The two shapes a tag of `name` can take where a pattern is anchored at the start of a text: the
+/// element opens and closes itself, or it opens and its close tag follows.
+///
+/// The alternatives may overlap; where they do they match the same text, so their order in the
+/// alternation does not matter.
+#[must_use]
+pub(crate) fn tag_shapes(name: &str) -> String {
+    format!("^(?:{}|{})", self_closing_tag(name), open_tag(name))
+}
+
+/// The pattern of an element of `name` in both shapes a part may write it: self-closing, or opened
+/// and closed with a non-greedy body between.
+///
+/// # Panics
+///
+/// The name is a format word the caller states, not document bytes; a name that does not build a
+/// regular expression is a defect here.
+#[must_use]
+pub(crate) fn element_pattern(name: &str) -> Arc<Regex> {
+    pattern(format!(
+        "{}|{}[\\s\\S]*?{}",
+        self_closing_tag(name),
+        open_tag_with(name, PAIRED_MIDDLE),
+        close_tag(name)
+    ))
+}
 
 /// Recognised image extensions: what the engine treats as a picture wherever it sees a name.
 pub(crate) const IMAGE_EXTENSIONS: &[&str] = &["jpg", "jpeg", "png", "webp", "heic", "heif"];
@@ -29,24 +158,17 @@ pub(crate) const GRID_COLUMNS: u32 = 16_384;
 pub(crate) const GRID_ROWS: u32 = 1_048_576;
 
 /// The zero-based column index of a cell reference (`"B12"` -> `1`), or `None` when it does
-/// not start with a column letter — the inverse of [`column_letters`]. Both halves address
-/// cells, so the one reader of an address is stated here rather than in either of them.
+/// not start with a column letter — the inverse of [`column_letters`]. The grammar is
+/// [`crate::package::address`]'s.
 pub(crate) fn column_index(reference: &str) -> Option<u32> {
-    let mut index = 0u32;
-    let mut seen = false;
-    for byte in reference.bytes() {
-        if !byte.is_ascii_alphabetic() {
-            break;
-        }
-        // An address past `u32` is clamped rather than worth a panic.
-        index = index
-            .saturating_mul(26)
-            .saturating_add(u32::from(byte.to_ascii_uppercase() - b'A') + 1);
-        seen = true;
+    let letters = reference
+        .bytes()
+        .take_while(u8::is_ascii_alphabetic)
+        .count();
+    if letters == 0 {
+        return None;
     }
-    // `then_some` would evaluate the subtraction even when no letter was seen,
-    // which is a panic on a reference that starts with anything else (`1`, `$A1`).
-    seen.then(|| index - 1)
+    crate::package::address::column_index(&reference[..letters])
 }
 
 /// One vocabulary mark's text, for a caller that prints a fixed sentence with no values to fill.
@@ -75,18 +197,8 @@ pub(crate) fn is_video_extension(path: &std::path::Path) -> bool {
 
 /// The spreadsheet column letters for a zero-based column index (`0` is `A`). Every cell address,
 /// read or written, spells its column through this.
-pub(crate) fn column_letters(mut index: usize) -> String {
-    let mut letters: Vec<char> = Vec::new();
-    loop {
-        let digit = b'A' + u8::try_from(index % 26).unwrap_or(0);
-        letters.push(char::from(digit));
-        if index < 26 {
-            break;
-        }
-        index = index / 26 - 1;
-    }
-    letters.reverse();
-    letters.into_iter().collect()
+pub(crate) fn column_letters(index: usize) -> String {
+    crate::package::address::column_letters(index)
 }
 
 /// Whether a media part's name is a picture's.
@@ -217,10 +329,9 @@ pub(crate) fn rel_id(scopes: &crate::names::Scopes, event: &BytesStart<'_>) -> O
 }
 
 /// Every open or empty element whose local name is one of `names`, in one pass, with what `collect`
-/// makes of it, and whether a chunk of the part is not valid UTF-8: `None` when the part stops
-/// parsing before its end, and otherwise the values with the hole — which is left out, so the
-/// elements around it are answered, and the caller names its part with
-/// [`part_lost_chunk_note`].
+/// makes of it, whether the walk was cut short and whether a chunk of the part is not valid UTF-8:
+/// the values with the hole left out are answered, and the caller names the part with the ending it
+/// states or the fault that stopped it.
 ///
 /// This scan does not decide by namespace: it is for a dedicated comment or author registry the page
 /// view never draws, where the local name alone is unambiguous (the exception `reading::ooxml`'s
@@ -229,28 +340,13 @@ pub(crate) fn scan_names<T>(
     xml: &[u8],
     names: &[&str],
     mut collect: impl FnMut(&BytesStart<'_>) -> Option<T>,
-) -> Option<(Vec<T>, bool)> {
-    let mut reader = Reader::from_reader(xml);
-    let mut buffer = Vec::new();
-    let mut found = Vec::new();
-    let mut lost_chunk = false;
-    loop {
-        match next_event(&mut reader, &mut buffer) {
-            Ok(Some(Event::Start(event) | Event::Empty(event)))
-                if names.contains(&event.local_name().as_ref()) =>
-            {
-                if let Some(value) = collect(&event) {
-                    found.push(value);
-                }
-            }
-            Ok(Some(Event::Eof)) => break,
-            Ok(None) => lost_chunk = true,
-            Ok(Some(_)) => {}
-            Err(_) => return None,
-        }
-        buffer.clear();
-    }
-    Some((found, lost_chunk))
+) -> Result<(Vec<T>, bool, bool), crate::names::Fault> {
+    walk(xml, |_, event| {
+        names
+            .contains(&event.local_name().as_ref())
+            .then(|| collect(event))
+            .flatten()
+    })
 }
 
 /// Every open or empty element of `local` in `xml` in one of `namespaces`, in one pass, with what
@@ -451,6 +547,14 @@ pub(crate) fn part_malformed_note(part: &str, reason: &str) -> String {
             ("name", &sentence_value(part.to_owned())),
             ("reason", reason),
         ],
+    )
+}
+
+/// The line naming `part` as one whose entry the archive could not read.
+pub(crate) fn part_unreadable_note(part: &str) -> String {
+    crate::vocabulary::vocabulary().marks.format(
+        "part_unreadable",
+        &[("name", &sentence_value(part.to_owned()))],
     )
 }
 
@@ -998,5 +1102,14 @@ pub(crate) mod test {
             );
             assert!(line.contains("word/a\\nb_[31m.xml"), "{line:?}");
         }
+    }
+
+    #[test]
+    fn column_helpers_keep_their_acceptance() {
+        assert_eq!(super::column_index("B12"), Some(1));
+        assert_eq!(super::column_index("$A1"), None);
+        assert_eq!(super::column_index("1A"), None);
+        assert_eq!(super::column_index("A1B2"), Some(0));
+        assert_eq!(super::column_letters(27), "AB");
     }
 }

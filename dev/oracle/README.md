@@ -54,6 +54,10 @@ cargo test --test oracle -- --ignored --exact verify
                                           # verify the committed record against this machine's reference
 DOCUMENT_ENGINE_RECORD=1 cargo test --test oracle -- --ignored --exact record
                                           # deliberately re-record it (two runs, which must agree)
+DOCUMENT_ENGINE_RECORD=1 cargo test --test oracle -- --ignored --exact record -- \
+    --document <id> [--document <id> ...]
+                                          # re-record only the named documents, leaving the rest
+                                          # of the record and its pixel fractions alone
 cargo test --test oracle -- --ignored --exact verify -- --root <dir>
                                           # use <dir> instead of dev/oracle/record
 cargo test --test oracle -- --ignored --exact compare
@@ -103,7 +107,10 @@ evidence.
 profile of its own for each, and refuses to write anything unless the second run reproduces the
 first's pages under the record's canonical equality. It then records the Office pages' pixel
 fractions in `pixel-fractions.json`, the ratchet the comparison reads, beside the entry that states
-the record itself. A deliberate re-record is then a reviewable diff:
+the record itself. With `--document <id>` it surveys only the named documents and writes only their
+entries and the recomputed union aggregates, refusing unless the recorded ambient identity, reference,
+font set and every other declared document are current. A deliberate re-record is then a reviewable
+diff:
 `record/documents/*/*/document.json` is the canonical description of every page, so a changed line
 break, page size, face or text shows up as text. A document the reference cannot lay out is a
 verdict in either survey — nothing is recorded — and the record written is read back and compared

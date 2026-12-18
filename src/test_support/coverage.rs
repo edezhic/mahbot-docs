@@ -1387,6 +1387,9 @@ pub const WITNESSES: &[Witness] = &[
     },
 ];
 
+/// Why no corpus document names a part whose ZIP entry cannot be read.
+const UNREADABLE_ENTRY: &str = "a part whose ZIP entry cannot be read is named with the part; the formula reader's own unit test states one, and no corpus document carries an unreadable entry.";
+
 /// The reading marks a synthesized document cannot carry.
 pub const UNPRODUCIBLE: &[Unproducible] = &[
     Unproducible {
@@ -1408,6 +1411,10 @@ pub const UNPRODUCIBLE: &[Unproducible] = &[
     Unproducible {
         reason: "a package whose body part is not well-formed XML is refused with the part and the fault the reader found; the rendering half's own fixture (`malformed-part.docx`) states one, and no recorded corpus document is malformed.",
         marks: &["part_malformed"],
+    },
+    Unproducible {
+        reason: UNREADABLE_ENTRY,
+        marks: &["part_unreadable"],
     },
     Unproducible {
         reason: "a part nested past the depth bound is read down to it and named; the rendering half's own fixture (`deep-part.docx`) states one, and no corpus document is that deep.",
@@ -1496,6 +1503,10 @@ pub const UNPRODUCIBLE: &[Unproducible] = &[
     Unproducible {
         reason: "a workbook would have to add more computed cells than `engine.formula_model_cells_max`; two `SEQUENCE(1024,1024)` anchors would do it inside every other bound, and a generated workbook that heavy is deliberately not built",
         marks: &["formula_reason_model"],
+    },
+    Unproducible {
+        reason: "a package would have to expand past the bytes one part or one package may hold; the shared package reader's own unit test reaches both bounds with numbers small enough to test, and no corpus document comes near",
+        marks: &["package_part_too_large", "package_too_large"],
     },
 ];
 
@@ -2259,7 +2270,7 @@ pub const WRITING_WITNESSES: &[WritingWitness] = &[
     },
     // ── the created document's marks ──────────────────────────────────────────────────────────────
     // The fragments `create_word_only` interpolates are not marks of their own; the sentence that
-    // carries them is witnessed here, and the fragments are held by the restatement scan.
+    // carries them is witnessed here, and the fragments are held by the mark check.
     WritingWitness {
         mark: "create_word_only",
         case: "pdf/create@word_only_link",
@@ -3149,6 +3160,10 @@ pub const WRITING_UNREACHED: &[Unreached] = &[
         reason: "a package sent down the Word or presentation path whose workbook part is left to the workbook filler — in practice one that declares a workbook content type but holds no workbook part, and a hybrid package holding both a Word and a workbook part, since the scan keeps every family and the last match wins: the fill's content-type scan answers a workbook and refuses, while the workbook path finds its parts by name and produces the package. No generated sample has either shape, so no case reaches it",
         marks: &["fill_workbook_sample"],
     },
+    Unreached {
+        reason: "an archive would have to fail to open; the writing refusal names an unreadable archive through `edit_open_unreadable`, whose recorded message is a placeholder",
+        marks: &["package_unreadable"],
+    },
 ];
 
 // ── the rendering marks ─────────────────────────────────────────────────────────────────────────
@@ -3518,7 +3533,11 @@ pub const UNRENDERED: &[Unproducible] = &[
     },
     Unproducible {
         reason: "a package would have to expand past the bytes one render may hold; the package reader's own unit test reaches both bounds with numbers small enough to test, and no corpus document comes near",
-        marks: &["render_package_too_large", "render_part_too_large"],
+        marks: &["package_too_large", "package_part_too_large"],
+    },
+    Unproducible {
+        reason: UNREADABLE_ENTRY,
+        marks: &["part_unreadable"],
     },
     Unproducible {
         reason: "a part would have to hold more elements than the element bound; the tree's own unit test states that many empty elements, and no corpus document comes near",

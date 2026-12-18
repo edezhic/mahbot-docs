@@ -1,7 +1,8 @@
 {
-  "schema": 12,
+  "schema": 13,
   "recorded_by": "page-oracle 0.1.0",
   "page_text_extractor": "page-oracle positions 2 (130bab269edc10a3)",
+  "comparison": "page-oracle comparison 1 (135f5d0b5fdcc728)",
   "line_band_pt": 4.0,
   "line_gap_pt": 1.0,
   "min_picture_pt": 1.0,

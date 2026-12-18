@@ -97,8 +97,8 @@ impl MathPiece {
     fn shift(&mut self, dx: f64, dy: f64) {
         match self {
             Self::Text(text) => {
-                text.x_pt += dx;
-                text.baseline_pt += dy;
+                text.geometry.x_pt += dx;
+                text.geometry.baseline_pt += dy;
             }
             Self::Rule(rule) => {
                 rule.x_pt += dx;
@@ -115,13 +115,12 @@ impl MathPiece {
     fn scale(&mut self, scale: f64) {
         match self {
             Self::Text(text) => {
-                text.x_pt *= scale;
-                text.baseline_pt *= scale;
-                text.size_pt *= scale;
+                text.geometry.x_pt *= scale;
+                text.geometry.baseline_pt *= scale;
+                text.geometry.size_pt *= scale;
                 // A run drawn at another size is another run: the answer it was shaped at no longer
                 // holds, so the page shapes it again at the size it is now drawn at.
-                text.width_pt = None;
-                text.drawn = None;
+                text.shape = None;
             }
             Self::Rule(rule) => {
                 rule.x_pt *= scale;
@@ -198,8 +197,8 @@ impl MathBox {
                 }
                 match piece {
                     MathPiece::Text(mut text) => {
-                        text.x_pt += x;
-                        text.baseline_pt += baseline;
+                        text.geometry.x_pt += x;
+                        text.geometry.baseline_pt += baseline;
                         Item::Text(*text)
                     }
                     MathPiece::Rule(mut rule) => {
@@ -661,31 +660,32 @@ fn text_of(faces: &Faces, text: &str, size: f64, style: Style) -> MathBox {
         descent,
         vec![MathPiece::Text(Box::new(Text {
             text: text.clone(),
-            x_pt: 0.0,
-            baseline_pt: 0.0,
-            size_pt: size,
-            bold: style.bold,
-            italic: style.italic,
-            colour: style.colour,
-            width_pt: Some(width),
-            spaced: false,
-            named,
-            direction: Direction::Ltr,
-            kerning: false,
-            ligatures: false,
-            letter_spacing_pt: 0.0,
-            line_id: 0,
-            restate_id: 0,
-            restate_spaces: 0,
-            restate_order: 0,
-            flow_rank: super::page::FLOW_BODY,
-            count: None,
+            geometry: super::page::TextGeometry {
+                x_pt: 0.0,
+                baseline_pt: 0.0,
+                size_pt: size,
+                transform: None,
+            },
+            style: super::page::TextStyle {
+                bold: style.bold,
+                italic: style.italic,
+                colour: style.colour,
+                spaced: false,
+                named,
+                direction: Direction::Ltr,
+                kerning: false,
+                ligatures: false,
+                letter_spacing_pt: 0.0,
+            },
+            shape: Some(super::page::Shaped {
+                width_pt: width,
+                drawn,
+                ascent_pt: ascent,
+                descent_pt: descent,
+            }),
             reported: None,
             clip_x: None,
-            drawn: Some(drawn),
-            ascent_pt: ascent,
-            descent_pt: descent,
-            transform: None,
+            word: None,
         }))],
     )
 }
@@ -1272,7 +1272,7 @@ fn brace(character: &str, width: f64, over: bool, style: Style) -> Option<MathBo
 fn marked(mut boxed: MathBox) -> MathBox {
     for piece in &mut boxed.pieces {
         if let MathPiece::Text(text) = piece {
-            text.spaced = true;
+            text.style.spaced = true;
         }
     }
     boxed
@@ -1305,9 +1305,9 @@ fn ink_reach(boxed: &MathBox, faces: &Faces) -> (f64, f64) {
 /// face guarantees it draws within.
 fn text_ink(text: &Text, faces: &Faces) -> (f64, f64) {
     // The run's pieces are placed at its own baseline; the box's is the one the ink is answered at.
-    let shift = -text.baseline_pt;
-    let Some(drawn) = text.drawn.as_ref() else {
-        return (text.ascent_pt + shift, shift - text.descent_pt);
+    let shift = -text.geometry.baseline_pt;
+    let Some(drawn) = text.drawn() else {
+        return (text.ascent() + shift, shift - text.descent());
     };
     let mut ink: Option<(f64, f64)> = None;
     let mut fold = |top: f64, bottom: f64| {
@@ -1320,7 +1320,7 @@ fn text_ink(text: &Text, faces: &Faces) -> (f64, f64) {
         let Ok(face) = faces.face(segment.face) else {
             continue;
         };
-        let factor = text.size_pt / f64::from(face.units_per_em());
+        let factor = text.geometry.size_pt / f64::from(face.units_per_em());
         let mut measured = false;
         for glyph in &segment.glyphs {
             if let Some([_, y_min, _, y_max]) = face.glyph_box(glyph.id) {
@@ -1335,7 +1335,7 @@ fn text_ink(text: &Text, faces: &Faces) -> (f64, f64) {
             fold(segment.ascent_pt + shift, shift - segment.descent_pt);
         }
     }
-    ink.unwrap_or((text.ascent_pt + shift, shift - text.descent_pt))
+    ink.unwrap_or((text.ascent() + shift, shift - text.descent()))
 }
 
 /// A box drawn around its base.
@@ -1424,7 +1424,7 @@ mod tests {
             .pieces
             .iter()
             .filter_map(|piece| match piece {
-                MathPiece::Text(text) => Some((text.text.clone(), text.baseline_pt)),
+                MathPiece::Text(text) => Some((text.text.clone(), text.geometry.baseline_pt)),
                 _ => None,
             })
             .collect()
@@ -1516,7 +1516,7 @@ mod tests {
         );
         let run = drawn(&boxed, "x");
         let segment = run
-            .drawn
+            .drawn()
             .as_ref()
             .expect("the run is shaped")
             .segments
@@ -1606,7 +1606,7 @@ mod tests {
             -over_script
         );
         assert!(
-            superscript.baseline_pt < 0.0,
+            superscript.geometry.baseline_pt < 0.0,
             "the superscript stands above the box's baseline"
         );
     }
@@ -1721,14 +1721,14 @@ mod tests {
         };
         let (array, name) = (drawn("a"), drawn("sin"));
         assert_eq!(
-            array.baseline_pt, name.baseline_pt,
+            array.geometry.baseline_pt, name.geometry.baseline_pt,
             "the two stand on one line"
         );
-        let end = array.x_pt + array.width_pt.unwrap_or(0.0);
+        let end = array.geometry.x_pt + array.width();
         assert!(
-            name.x_pt > end + 0.5,
+            name.geometry.x_pt > end + 0.5,
             "a gap stands between the array and the function beside it: {} against {end}",
-            name.x_pt
+            name.geometry.x_pt
         );
     }
 
@@ -1742,11 +1742,11 @@ mod tests {
         let numerator = drawn(&boxed, "a");
         let denominator = drawn(&boxed, "b");
         assert!(
-            numerator.baseline_pt < 0.0,
+            numerator.geometry.baseline_pt < 0.0,
             "the numerator stands over the bar"
         );
         assert!(
-            denominator.baseline_pt > 0.0,
+            denominator.geometry.baseline_pt > 0.0,
             "the denominator stands under it"
         );
         // The bar stands on the equation's axis, not on the text baseline a word beside it sits on.
@@ -1995,7 +1995,7 @@ mod tests {
             );
             let boxed = layout(&element(&markup), style(), faces);
             let text = drawn(&boxed, "x");
-            (text.italic, text.bold, text.size_pt)
+            (text.style.italic, text.style.bold, text.geometry.size_pt)
         };
         assert_eq!(
             run("", ""),
@@ -2052,7 +2052,10 @@ mod tests {
             paragraph,
             faces,
         );
-        assert!(drawn(&boxed, "x").italic, "a run states its own italic");
+        assert!(
+            drawn(&boxed, "x").style.italic,
+            "a run states its own italic"
+        );
     }
 
     #[test]

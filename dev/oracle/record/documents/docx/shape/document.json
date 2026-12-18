@@ -1,4 +1,5 @@
 {
+  "shape": "sha256-16f7ee466095b5b447922d841b2455300d6fff19d367ce488d1184e9c3e38bd8",
   "id": "docx/shape",
   "format": "docx",
   "direct": true,
@@ -396,6 +397,7 @@
     "not_metric_compatible": [],
     "without_metric_substitute": []
   },
+  "engine_faces": [],
   "engine_computed": [],
   "not_shown": []
 }

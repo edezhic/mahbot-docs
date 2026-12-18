@@ -1,4 +1,5 @@
 {
+  "shape": "sha256-a914d55a186f044c0c7ecd4f53276155cfb1a0868c169651a57e6f158999fb0b",
   "id": "pptx/shape",
   "format": "pptx",
   "direct": true,
@@ -451,6 +452,7 @@
       }
     ]
   },
+  "engine_faces": [],
   "engine_computed": [],
   "not_shown": []
 }

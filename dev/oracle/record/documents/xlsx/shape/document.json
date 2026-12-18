@@ -1,4 +1,5 @@
 {
+  "shape": "sha256-18f97e4cd141124d8a1283393b6b49dc7ce99bc4bcefb9a0a16ee12b619d5670",
   "id": "xlsx/shape",
   "format": "xlsx",
   "direct": true,
@@ -405,6 +406,7 @@
     "not_metric_compatible": [],
     "without_metric_substitute": []
   },
+  "engine_faces": [],
   "engine_computed": [],
   "not_shown": []
 }

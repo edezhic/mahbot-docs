@@ -28,13 +28,40 @@
 use super::ast::Area;
 use super::refs;
 use super::{Package, Value};
-/// The workbook part every sheet, defined name and calculation setting is reached through.
-const WORKBOOK_PART: &str = "xl/workbook.xml";
-/// The shared-string table's conventional part, when the workbook names none.
-const SHARED_STRINGS_PART: &str = "xl/sharedStrings.xml";
-/// The cell metadata part's conventional name, when the workbook names none: where the record that
-/// marks a dynamic array lives.
-const METADATA_PART: &str = "xl/metadata.xml";
+use crate::package::family::{
+    REL_SHARED_STRINGS, REL_SHEET_METADATA, REL_TABLE, REL_XL_MACROSHEET, SHARED_STRINGS_PART,
+    WORKBOOK_PART, XLSX_MACROSHEETS_PREFIX, XLSX_METADATA_PART as METADATA_PART,
+};
+use crate::package::rels::Relationship;
+use crate::package::{Entry, PackageError};
+
+/// How a part's walk ended: cut short, missing a chunk, or stopped on a fault.
+#[derive(Default)]
+struct Ending {
+    cut: bool,
+    lost_chunk: bool,
+    fault: Option<crate::names::Fault>,
+}
+
+impl Ending {
+    /// Fold the walk's open scopes into the cut it states, as [`crate::support::cut_short`] does.
+    fn finish(mut self, scopes: &Scopes) -> Self {
+        self.cut = crate::support::cut_short(self.cut, scopes, self.lost_chunk);
+        self
+    }
+
+    /// Note what the walk lost, or the fault that stopped it, naming `part`; answers whether a
+    /// fault stopped it.
+    fn report(&self, notes: &mut Vec<String>, part: &str) -> bool {
+        if let Some(fault) = &self.fault {
+            notes.push(part_note(part, fault));
+            true
+        } else {
+            note_ending(notes, part, self.cut, self.lost_chunk);
+            false
+        }
+    }
+}
 
 /// Whether an XML boolean attribute states true, as the format spells it.
 fn is_true(value: &str) -> bool {
@@ -43,7 +70,8 @@ fn is_true(value: &str) -> bool {
 
 use crate::names::Scopes;
 use crate::support::{
-    attr, next_event, part_directory, rel_id, rels_part_for, resolve_part, unescaped_x_string,
+    attr, fault_text, next_event, note_ending, part_directory, part_note, part_unreadable_note,
+    rel_id, rels_part_for, resolve_part, unescaped_x_string, xml_cut_short,
 };
 use crate::vocabulary::vocabulary;
 use quick_xml::Reader;
@@ -52,6 +80,10 @@ use std::collections::HashMap;
 
 /// One workbook, as its parts state it.
 #[derive(Clone, Debug, Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "the workbook's own flags are facts the file states, not states of one machine"
+)]
 pub(crate) struct Book {
     /// The sheets, in workbook order.
     pub(crate) sheets: Vec<Sheet>,
@@ -71,6 +103,10 @@ pub(crate) struct Book {
     /// Whether the workbook holds more cells than the engine's model bound, which leaves every
     /// formula of it uncomputed.
     pub(crate) too_large: bool,
+    /// The parts the reader could not read, as the vocabulary names them.
+    pub(crate) notes: Vec<String>,
+    /// Whether an archive bound stopped the read.
+    pub(crate) failed: bool,
 }
 
 /// One sheet: its name, the part it is read from, and its cells.
@@ -229,6 +265,10 @@ pub(crate) struct Iteration {
 }
 
 /// Read the workbook `package` holds. Every piece the package does not state is left empty.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one workbook's whole read: the workbook, its relationships, sheets, shared strings, metadata and tables"
+)]
 pub(crate) fn read(package: &mut dyn Package) -> Book {
     let names = package.names();
     let mut book = Book {
@@ -237,12 +277,39 @@ pub(crate) fn read(package: &mut dyn Package) -> Book {
             .any(|name| name.eq_ignore_ascii_case("xl/vbaProject.bin")),
         ..Book::default()
     };
-    let Some(xml) = part(package, WORKBOOK_PART) else {
+    let Some(xml) = read_part(package, WORKBOOK_PART, &mut book) else {
         return book;
     };
-    let workbook = workbook(&xml);
-    let rels =
-        part(package, &rels_part_for(WORKBOOK_PART)).map_or_default(|xml| relationships(&xml));
+    if book.failed {
+        return book;
+    }
+    let (workbook, ending) = workbook(&xml);
+    let faulted = ending.report(&mut book.notes, WORKBOOK_PART);
+    if faulted && matches!(ending.fault, Some(crate::names::Fault::Malformed(_))) {
+        return book;
+    }
+    let rels_part = rels_part_for(WORKBOOK_PART);
+    let rels = match read_part(package, &rels_part, &mut book) {
+        Some(xml) => match crate::package::rels::parse(&xml) {
+            Ok(declared) => {
+                crate::support::note_ending(
+                    &mut book.notes,
+                    &rels_part,
+                    declared.cut,
+                    declared.lost_chunk,
+                );
+                declared.entries.unwrap_or_default()
+            }
+            Err(fault) => {
+                book.notes.push(part_note(&rels_part, &fault));
+                Vec::new()
+            }
+        },
+        None => Vec::new(),
+    };
+    if book.failed {
+        return book;
+    }
     book.date1904 = workbook.date1904;
     book.names = workbook.names;
     book.iterate = workbook.iterate;
@@ -260,27 +327,76 @@ pub(crate) fn read(package: &mut dyn Package) -> Book {
             );
             let macro_sheet = sheet_part
                 .to_ascii_lowercase()
-                .starts_with("xl/macrosheets/")
-                || relationship.is_some_and(|rel| rel.kind.ends_with("/xlMacrosheet"));
+                .starts_with(XLSX_MACROSHEETS_PREFIX)
+                || relationship.is_some_and(|rel| rel.kind.ends_with(REL_XL_MACROSHEET));
             (entry.name.clone(), sheet_part, macro_sheet)
         })
         .collect();
 
-    // A workbook whose every sheet states no formula costs one scan per part and no cell parse:
+    // A workbook whose every sheet states no formula costs one walk per part and no cell parse:
     // no cell is read into the model, the shared-string table is not opened and no table is read,
     // because no formula can read any of them. The scan reads each part once and drops it rather
     // than holding the package's sheets in memory; a workbook that does state a formula pays that
     // second read of each sheet part, which is one decompression rather than a second cell map.
-    let formula = entries
-        .iter()
-        .any(|(_, sheet_part, _)| part(package, sheet_part).is_some_and(|xml| holds_formula(&xml)));
+    let mut formula = false;
+    let mut pending = Vec::new();
+    for (_, sheet_part, _) in &entries {
+        if formula {
+            break;
+        }
+        let xml = match package.part(sheet_part) {
+            Ok(Entry::Bytes(xml)) => xml,
+            Ok(Entry::Missing) => {
+                pending.push((sheet_part.clone(), PendingSheet::Missing));
+                continue;
+            }
+            Ok(Entry::Unreadable) => {
+                pending.push((sheet_part.clone(), PendingSheet::Unreadable));
+                continue;
+            }
+            Err(error) => {
+                book.failed = true;
+                if let Some(note) = error.bound_note() {
+                    book.notes.push(note);
+                }
+                return book;
+            }
+        };
+        match scan_sheet(&xml) {
+            SheetScan::Formula => {
+                formula = true;
+                pending.clear();
+            }
+            SheetScan::NoFormula(ending) => {
+                pending.push((sheet_part.clone(), PendingSheet::Ending(ending)));
+            }
+        }
+    }
+    if !formula {
+        for (part, outcome) in pending {
+            match outcome {
+                PendingSheet::Missing => {}
+                PendingSheet::Unreadable => book.notes.push(part_unreadable_note(&part)),
+                PendingSheet::Ending(ending) => {
+                    ending.report(&mut book.notes, &part);
+                }
+            }
+        }
+    }
     let shared = if formula {
-        part(
-            package,
-            &related_part(&rels, "/sharedStrings")
-                .unwrap_or_else(|| SHARED_STRINGS_PART.to_owned()),
-        )
-        .map_or_default(|xml| shared_strings(&xml))
+        let shared_part = related_part(&rels, REL_SHARED_STRINGS)
+            .unwrap_or_else(|| SHARED_STRINGS_PART.to_owned());
+        match read_part(package, &shared_part, &mut book) {
+            Some(xml) if !book.failed => {
+                let (strings, ending) = shared_strings(&xml);
+                if ending.report(&mut book.notes, &shared_part) {
+                    Vec::new()
+                } else {
+                    strings
+                }
+            }
+            _ => Vec::new(),
+        }
     } else {
         Vec::new()
     };
@@ -288,14 +404,25 @@ pub(crate) fn read(package: &mut dyn Package) -> Book {
     // once for the whole workbook. A workbook with no formula reads none: an array formula is the
     // only thing the marker qualifies.
     let metadata = if formula {
-        part(
-            package,
-            &related_part(&rels, "/sheetMetadata").unwrap_or_else(|| METADATA_PART.to_owned()),
-        )
-        .map_or_default(|xml| cell_metadata(&xml))
+        let metadata_part =
+            related_part(&rels, REL_SHEET_METADATA).unwrap_or_else(|| METADATA_PART.to_owned());
+        match read_part(package, &metadata_part, &mut book) {
+            Some(xml) if !book.failed => {
+                let (metadata, ending) = cell_metadata(&xml);
+                if ending.report(&mut book.notes, &metadata_part) {
+                    Metadata::default()
+                } else {
+                    metadata
+                }
+            }
+            _ => Metadata::default(),
+        }
     } else {
         Metadata::default()
     };
+    if book.failed {
+        return book;
+    }
 
     let model_max = vocabulary().engine.formula_model_cells_max;
     let mut held = 0usize;
@@ -307,13 +434,33 @@ pub(crate) fn read(package: &mut dyn Package) -> Book {
             cells: HashMap::new(),
         };
         let mut too_large = false;
-        if formula && let Some(xml) = part(package, &sheet_part) {
-            too_large = read_sheet(&xml, &shared, &metadata, &mut sheet, &mut held, model_max);
+        if formula && let Some(xml) = read_part(package, &sheet_part, &mut book) {
+            if book.failed {
+                return book;
+            }
+            let held_before = held;
+            let (bound, ending) =
+                read_sheet(&xml, &shared, &metadata, &mut sheet, &mut held, model_max);
+            too_large = bound;
+            if ending.report(&mut book.notes, &sheet_part) {
+                sheet.cells.clear();
+                held = held_before;
+                too_large = false;
+            }
         }
         // A workbook with no formula reads no table either: a table is only ever what a formula
         // reads.
         if formula {
-            book.tables.extend(read_tables(package, index, &sheet_part));
+            match read_tables(package, index, &sheet_part, &mut book.notes) {
+                Ok(tables) => book.tables.extend(tables),
+                Err(error) => {
+                    book.failed = true;
+                    if let Some(note) = error.bound_note() {
+                        book.notes.push(note);
+                    }
+                    return book;
+                }
+            }
         }
         book.by_name
             .insert(sheet.name.to_lowercase(), book.sheets.len());
@@ -326,99 +473,138 @@ pub(crate) fn read(package: &mut dyn Package) -> Book {
     book
 }
 
-/// One part's bytes, or `None` when the package does not hold it or holds more than the reader
-/// will take.
-fn part(package: &mut dyn Package, name: &str) -> Option<Vec<u8>> {
-    let bytes = package.part(name)?;
-    let max = vocabulary().limits.zip_entry_max_bytes;
-    (u64::try_from(bytes.len()).unwrap_or(u64::MAX) <= max).then_some(bytes)
+/// One part's bytes, or `None` when the package does not hold it, cannot read it, or a bound
+/// stopped the read.
+fn read_part(package: &mut dyn Package, name: &str, book: &mut Book) -> Option<Vec<u8>> {
+    match part_bytes(package, name, &mut book.notes) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            book.failed = true;
+            if let Some(note) = error.bound_note() {
+                book.notes.push(note);
+            }
+            None
+        }
+    }
 }
 
-/// The one spelling of "does this part hold a formula": a formula element in the spreadsheetml
-/// namespace, whatever prefix the part spells that namespace with, so a `<fill>` or a `<font>` is
-/// not one and a part written as `<s:f>` is.
-///
-/// Only the root start tag is parsed, for the names its declarations bind; the bytes are then walked
-/// once, and the name that follows each `<` is asked of those scopes, with the byte after it ending
-/// the name (`>`, `/`, a space, a tab, a carriage return or a line feed). One pass, whatever the
-/// number of declarations the root states, and none at all when the root binds the namespace
-/// nowhere. A part whose root states no spreadsheetml namespace holds no formula this engine can
-/// compute, and neither does one the reader cannot follow.
-///
-/// What the scan can miss is a part that rebinds the prefix below the root, or spells a formula
-/// with a prefix its root never declares: such a part answers `false`, which reads its workbook as
-/// one stating no formula.
-pub(crate) fn holds_formula(xml: &[u8]) -> bool {
+/// One part's bytes, noting the part when the archive cannot read it; a bound is the caller's to
+/// refuse whole.
+fn part_bytes(
+    package: &mut dyn Package,
+    name: &str,
+    notes: &mut Vec<String>,
+) -> Result<Option<Vec<u8>>, PackageError> {
+    match package.part(name)? {
+        Entry::Bytes(bytes) => Ok(Some(bytes)),
+        Entry::Missing => Ok(None),
+        Entry::Unreadable => {
+            notes.push(part_unreadable_note(name));
+            Ok(None)
+        }
+    }
+}
+
+/// What the pre-scan of a sheet part found when no formula was met.
+enum PendingSheet {
+    /// The package does not hold the sheet part.
+    Missing,
+    /// The package holds the sheet part but cannot read its entry.
+    Unreadable,
+    /// The sheet part states no formula, and its walk ended as `Ending` says.
+    Ending(Ending),
+}
+
+/// One walk of a sheet part: it holds a formula, or it does not and its walk ended as stated.
+enum SheetScan {
+    Formula,
+    NoFormula(Ending),
+}
+
+/// Scan `xml` once for a formula and, when none is met, for how the walk ended.
+fn scan_sheet(xml: &[u8]) -> SheetScan {
     let mut reader = Reader::from_reader(xml);
     let mut buffer = Vec::new();
-    let root = loop {
-        match next_event(&mut reader, &mut buffer) {
-            Ok(Some(Event::Start(root))) => break root,
-            // A root that closes where it stands has no child to hold a formula, and a part the
-            // reader cannot follow states none either.
-            Ok(Some(Event::Empty(_) | Event::Eof)) | Err(_) => return false,
-            Ok(Some(_) | None) => {}
+    let mut scopes = Scopes::new();
+    let mut ending = Ending::default();
+    loop {
+        let event = match next_event(&mut reader, &mut buffer) {
+            Ok(Some(event)) => event,
+            Ok(None) => {
+                ending.lost_chunk = true;
+                continue;
+            }
+            Err(error) if xml_cut_short(&error) => {
+                ending.cut = true;
+                break;
+            }
+            Err(error) => {
+                ending.fault = Some(crate::names::Fault::Malformed(fault_text(&error)));
+                break;
+            }
+        };
+        let closes = match scopes.note(&event) {
+            Ok(closes) => closes,
+            Err(fault) => {
+                ending.fault = Some(fault);
+                break;
+            }
+        };
+        if let Event::Start(event) | Event::Empty(event) = &event
+            && scopes.namespace(event.name().as_ref()) == Some("spreadsheetml")
+            && event.local_name().as_ref() == "f"
+        {
+            return SheetScan::Formula;
+        }
+        if closes {
+            scopes.close();
+        }
+        if matches!(event, Event::Eof) {
+            break;
         }
         buffer.clear();
-    };
-    // A root whose declarations cannot be unescaped leaves no name below it resolvable, which is
-    // what a part stating no spreadsheetml namespace answers.
-    let Ok(scopes) = Scopes::of(&root) else {
-        return false;
-    };
-    if !scopes.binds("spreadsheetml") {
-        return false;
     }
-    // One pass: the name that follows a `<` is a formula when the root's own scopes resolve it to
-    // the spreadsheetml namespace and the byte after it ends the name.
-    let mut index = 0;
-    while index < xml.len() {
-        if xml[index] != b'<' {
-            index += 1;
-            continue;
-        }
-        let start = index + 1;
-        let mut end = start;
-        // A `<` stops the name without ending it, so a part of nothing but `<` still costs one pass.
-        while end < xml.len() && !ends_name(xml[end]) && xml[end] != b'<' {
-            end += 1;
-        }
-        if xml.get(end).copied().is_some_and(ends_name)
-            && std::str::from_utf8(&xml[start..end])
-                .is_ok_and(|name| scopes.element_is(name, "spreadsheetml", "f"))
-        {
-            return true;
-        }
-        index = end;
-    }
-    false
+    SheetScan::NoFormula(ending.finish(&scopes))
 }
 
-/// Whether `byte` ends an element's name, as the formula scan reads one: `<f>`, `<f/>` and
-/// `<f si="0">` state the element, and `<fill>` and `<font>` do not.
-fn ends_name(byte: u8) -> bool {
-    matches!(byte, b'>' | b'/' | b' ' | b'\t' | b'\r' | b'\n')
+/// The one spelling of "does this part hold a formula": [`scan_sheet`] finds a formula element in
+/// the spreadsheetml namespace, whatever prefix is in scope where the element stands.
+pub(crate) fn holds_formula(xml: &[u8]) -> bool {
+    matches!(scan_sheet(xml), SheetScan::Formula)
 }
 
 /// The workbook part, as the sheets, the names, the date system and the iteration settings it
 /// states.
-fn workbook(xml: &[u8]) -> Workbook {
+fn workbook(xml: &[u8]) -> (Workbook, Ending) {
     let mut reader = Reader::from_reader(xml);
     let mut buffer = Vec::new();
     let mut scopes = Scopes::new();
     let mut workbook = Workbook::default();
     let mut current: Option<DefinedName> = None;
     let mut text = String::new();
+    let mut ending = Ending::default();
     loop {
         let event = match next_event(&mut reader, &mut buffer) {
             Ok(Some(event)) => event,
-            Ok(None) => continue,
-            Err(_) => break,
+            Ok(None) => {
+                ending.lost_chunk = true;
+                continue;
+            }
+            Err(error) if xml_cut_short(&error) => {
+                ending.cut = true;
+                break;
+            }
+            Err(error) => {
+                ending.fault = Some(crate::names::Fault::Malformed(fault_text(&error)));
+                break;
+            }
         };
-        // A part the scope cannot follow ends the walk here: the reading's own walk of the same
-        // part names it, so the computation stops without saying it twice.
-        let Ok(closes) = scopes.note(&event) else {
-            break;
+        let closes = match scopes.note(&event) {
+            Ok(closes) => closes,
+            Err(fault) => {
+                ending.fault = Some(fault);
+                break;
+            }
         };
         match event {
             Event::Start(event) => {
@@ -482,7 +668,7 @@ fn workbook(xml: &[u8]) -> Workbook {
         }
         buffer.clear();
     }
-    workbook
+    (workbook, ending.finish(&scopes))
 }
 
 /// What the workbook part states.
@@ -550,63 +736,13 @@ fn iteration(scopes: &Scopes, event: &BytesStart<'_>) -> Iteration {
     }
 }
 
-/// One relationship of a `.rels` part.
-struct Relationship {
-    id: String,
-    kind: String,
-    target: String,
-}
-
-/// The relationships a rels part states.
-fn relationships(xml: &[u8]) -> Vec<Relationship> {
-    let mut reader = Reader::from_reader(xml);
-    let mut buffer = Vec::new();
-    let mut scopes = Scopes::new();
-    let mut entries = Vec::new();
-    loop {
-        let event = match next_event(&mut reader, &mut buffer) {
-            Ok(Some(event)) => event,
-            Ok(None) => continue,
-            Err(_) => break,
-        };
-        let Ok(closes) = scopes.note(&event) else {
-            break;
-        };
-        match event {
-            Event::Start(event) | Event::Empty(event)
-                if scopes.namespace(event.name().as_ref()) == Some("package-relationships")
-                    && event.local_name().as_ref() == "Relationship" =>
-            {
-                if let (Some(id), Some(target)) =
-                    (attr(&scopes, &event, "Id"), attr(&scopes, &event, "Target"))
-                {
-                    entries.push(Relationship {
-                        id,
-                        kind: attr(&scopes, &event, "Type").unwrap_or_default(),
-                        target,
-                    });
-                }
-            }
-            Event::Eof => break,
-            _ => {}
-        }
-        if closes {
-            scopes.close();
-        }
-        buffer.clear();
-    }
-    entries
-}
-
 /// The part a relationship whose type ends with `suffix` names, resolved against `xl/`.
 fn related_part(rels: &[Relationship], suffix: &str) -> Option<String> {
-    rels.iter()
-        .find(|rel| rel.kind.ends_with(suffix))
-        .map(|rel| resolve_part("xl/", &rel.target))
+    crate::package::rels::target_where(rels, "xl/", |kind| kind.ends_with(suffix))
 }
 
 /// The shared-string table: one string per `<si>`, the phonetic runs a part states skipped.
-fn shared_strings(xml: &[u8]) -> Vec<String> {
+fn shared_strings(xml: &[u8]) -> (Vec<String>, Ending) {
     let mut reader = Reader::from_reader(xml);
     let mut buffer = Vec::new();
     let mut scopes = Scopes::new();
@@ -614,14 +750,29 @@ fn shared_strings(xml: &[u8]) -> Vec<String> {
     let mut current: Option<String> = None;
     let mut phonetic = 0usize;
     let mut in_text = false;
+    let mut ending = Ending::default();
     loop {
         let event = match next_event(&mut reader, &mut buffer) {
             Ok(Some(event)) => event,
-            Ok(None) => continue,
-            Err(_) => break,
+            Ok(None) => {
+                ending.lost_chunk = true;
+                continue;
+            }
+            Err(error) if xml_cut_short(&error) => {
+                ending.cut = true;
+                break;
+            }
+            Err(error) => {
+                ending.fault = Some(crate::names::Fault::Malformed(fault_text(&error)));
+                break;
+            }
         };
-        let Ok(closes) = scopes.note(&event) else {
-            break;
+        let closes = match scopes.note(&event) {
+            Ok(closes) => closes,
+            Err(fault) => {
+                ending.fault = Some(fault);
+                break;
+            }
         };
         match event {
             Event::Start(event) => {
@@ -683,7 +834,7 @@ fn shared_strings(xml: &[u8]) -> Vec<String> {
         }
         buffer.clear();
     }
-    strings
+    (strings, ending.finish(&scopes))
 }
 
 /// The workbook's cell metadata: which cells' metadata records name a dynamic array.
@@ -734,7 +885,7 @@ impl Metadata {
     reason = "one part's three lists are read in one pass, and splitting it would keep a second \
               copy of the section a record belongs to"
 )]
-fn cell_metadata(xml: &[u8]) -> Metadata {
+fn cell_metadata(xml: &[u8]) -> (Metadata, Ending) {
     /// Which list of `bk` entries the walk is inside.
     enum Section {
         Future(usize),
@@ -746,14 +897,29 @@ fn cell_metadata(xml: &[u8]) -> Metadata {
     let mut metadata = Metadata::default();
     let mut section: Option<Section> = None;
     let mut entry = false;
+    let mut ending = Ending::default();
     loop {
         let event = match next_event(&mut reader, &mut buffer) {
             Ok(Some(event)) => event,
-            Ok(None) => continue,
-            Err(_) => break,
+            Ok(None) => {
+                ending.lost_chunk = true;
+                continue;
+            }
+            Err(error) if xml_cut_short(&error) => {
+                ending.cut = true;
+                break;
+            }
+            Err(error) => {
+                ending.fault = Some(crate::names::Fault::Malformed(fault_text(&error)));
+                break;
+            }
         };
-        let Ok(closes) = scopes.note(&event) else {
-            break;
+        let closes = match scopes.note(&event) {
+            Ok(closes) => closes,
+            Err(fault) => {
+                ending.fault = Some(fault);
+                break;
+            }
         };
         let empty = matches!(&event, Event::Empty(_));
         match event {
@@ -854,12 +1020,13 @@ fn cell_metadata(xml: &[u8]) -> Metadata {
         }
         buffer.clear();
     }
-    metadata
+    (metadata, ending.finish(&scopes))
 }
 
 /// Read one sheet's cells into `sheet`, holding the workbook to `max` cells across every sheet
 /// read so far: the walk stops the moment `held` passes it, so a part stating millions of cells
-/// costs the cells the bound allows and no more. Answers whether the bound was passed.
+/// costs the cells the bound allows and no more. Answers whether the bound was passed and how the
+/// walk ended.
 #[expect(
     clippy::too_many_lines,
     reason = "one walk over one part; splitting it would thread a dozen pieces of walk state through a struct that exists only for this function"
@@ -871,7 +1038,7 @@ fn read_sheet(
     sheet: &mut Sheet,
     held: &mut usize,
     max: usize,
-) -> bool {
+) -> (bool, Ending) {
     let mut reader = Reader::from_reader(xml);
     let mut buffer = Vec::new();
     let mut scopes = Scopes::new();
@@ -883,14 +1050,29 @@ fn read_sheet(
     let mut in_formula = false;
     let mut masters: HashMap<String, (u32, u32)> = HashMap::new();
     let mut too_large = false;
+    let mut ending = Ending::default();
     loop {
         let event = match next_event(&mut reader, &mut buffer) {
             Ok(Some(event)) => event,
-            Ok(None) => continue,
-            Err(_) => break,
+            Ok(None) => {
+                ending.lost_chunk = true;
+                continue;
+            }
+            Err(error) if xml_cut_short(&error) => {
+                ending.cut = true;
+                break;
+            }
+            Err(error) => {
+                ending.fault = Some(crate::names::Fault::Malformed(fault_text(&error)));
+                break;
+            }
         };
-        let Ok(closes) = scopes.note(&event) else {
-            break;
+        let closes = match scopes.note(&event) {
+            Ok(closes) => closes,
+            Err(fault) => {
+                ending.fault = Some(fault);
+                break;
+            }
         };
         match event {
             Event::Start(event) => {
@@ -1004,7 +1186,7 @@ fn read_sheet(
         buffer.clear();
     }
     if too_large {
-        return true;
+        return (true, ending);
     }
     // A shared formula's followers are translated from the master's text, which the part may state
     // after them.
@@ -1044,7 +1226,7 @@ fn read_sheet(
             ..shared.clone()
         });
     }
-    false
+    (false, ending.finish(&scopes))
 }
 
 /// One cell as the walk reads it.
@@ -1208,27 +1390,48 @@ fn parse_value(kind: CellKind, text: &str, shared: &[String]) -> Option<Value> {
 }
 
 /// Read the tables a sheet's relationships name.
-fn read_tables(package: &mut dyn Package, index: usize, sheet_part: &str) -> Vec<Table> {
-    let Some(xml) = part(package, &rels_part_for(sheet_part)) else {
-        return Vec::new();
+fn read_tables(
+    package: &mut dyn Package,
+    index: usize,
+    sheet_part: &str,
+    notes: &mut Vec<String>,
+) -> Result<Vec<Table>, PackageError> {
+    let rels_part = rels_part_for(sheet_part);
+    let Some(xml) = part_bytes(package, &rels_part, notes)? else {
+        return Ok(Vec::new());
+    };
+    let rels = match crate::package::rels::parse(&xml) {
+        Ok(declared) => {
+            crate::support::note_ending(notes, &rels_part, declared.cut, declared.lost_chunk);
+            declared.entries.unwrap_or_default()
+        }
+        Err(fault) => {
+            notes.push(part_note(&rels_part, &fault));
+            return Ok(Vec::new());
+        }
     };
     let mut tables = Vec::new();
-    for relationship in relationships(&xml) {
-        if !relationship.kind.ends_with("/table") {
+    for relationship in rels {
+        if !relationship.kind.ends_with(REL_TABLE) {
             continue;
         }
         let target = resolve_part(part_directory(sheet_part), &relationship.target);
-        if let Some(xml) = part(package, &target)
-            && let Some(table) = table(&xml, index)
-        {
+        let Some(xml) = part_bytes(package, &target, notes)? else {
+            continue;
+        };
+        let (value, ending) = table(&xml, index);
+        if ending.report(notes, &target) {
+            continue;
+        }
+        if let Some(table) = value {
             tables.push(table);
         }
     }
-    tables
+    Ok(tables)
 }
 
 /// One `<table>` element and its columns.
-fn table(xml: &[u8], index: usize) -> Option<Table> {
+fn table(xml: &[u8], index: usize) -> (Option<Table>, Ending) {
     let mut reader = Reader::from_reader(xml);
     let mut buffer = Vec::new();
     let mut scopes = Scopes::new();
@@ -1236,14 +1439,29 @@ fn table(xml: &[u8], index: usize) -> Option<Table> {
     let mut area = None;
     let mut totals = None;
     let mut columns = Vec::new();
+    let mut ending = Ending::default();
     loop {
         let event = match next_event(&mut reader, &mut buffer) {
             Ok(Some(event)) => event,
-            Ok(None) => continue,
-            Err(_) => break,
+            Ok(None) => {
+                ending.lost_chunk = true;
+                continue;
+            }
+            Err(error) if xml_cut_short(&error) => {
+                ending.cut = true;
+                break;
+            }
+            Err(error) => {
+                ending.fault = Some(crate::names::Fault::Malformed(fault_text(&error)));
+                break;
+            }
         };
-        let Ok(closes) = scopes.note(&event) else {
-            break;
+        let closes = match scopes.note(&event) {
+            Ok(closes) => closes,
+            Err(fault) => {
+                ending.fault = Some(fault);
+                break;
+            }
         };
         match event {
             Event::Start(event) | Event::Empty(event)
@@ -1276,13 +1494,23 @@ fn table(xml: &[u8], index: usize) -> Option<Table> {
         }
         buffer.clear();
     }
-    Some(Table {
-        name: name.filter(|name| !name.is_empty())?,
-        sheet: index,
-        area: area?,
-        columns,
-        totals,
-    })
+    let ending = ending.finish(&scopes);
+    let Some(name) = name.filter(|name| !name.is_empty()) else {
+        return (None, ending);
+    };
+    let Some(area) = area else {
+        return (None, ending);
+    };
+    (
+        Some(Table {
+            name,
+            sheet: index,
+            area,
+            columns,
+            totals,
+        }),
+        ending,
+    )
 }
 
 /// Resolve one XML entity reference (`&amp;`, `&#x41;`) in text. An unresolvable reference is
@@ -1301,6 +1529,7 @@ fn append_entity(text: &mut String, reference: &BytesRef<'_>) {
 mod tests {
     use super::{Book, Package};
     use crate::formula::Value;
+    use crate::package::Entry;
     use std::collections::HashMap;
 
     /// A package built in memory: the parts it holds, by name.
@@ -1319,8 +1548,12 @@ mod tests {
     }
 
     impl Package for Map {
-        fn part(&mut self, name: &str) -> Option<Vec<u8>> {
-            self.0.get(name).cloned()
+        fn part(&mut self, name: &str) -> Result<Entry, crate::package::PackageError> {
+            Ok(self
+                .0
+                .get(name)
+                .cloned()
+                .map_or(Entry::Missing, Entry::Bytes))
         }
 
         fn names(&mut self) -> Vec<String> {
@@ -1601,7 +1834,7 @@ mod tests {
     /// leaves the array a legacy one, as does a `cm` the part states no record for.
     #[test]
     fn a_cell_metadata_record_of_another_type_marks_no_dynamic_array() {
-        let metadata = super::cell_metadata(
+        let (metadata, _) = super::cell_metadata(
             br#"<?xml version="1.0"?><metadata xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
                 <metadataTypes count="2"><metadataType name="XLRICHVALUE"/><metadataType name="XLDAPR"/></metadataTypes>
                 <futureMetadata name="XLDAPR" count="1"><bk><extLst><ext uri="{x}"><xlrd:dynamicArrayProperties fDynamic="1" fCollapsed="0"/></ext></extLst></bk></futureMetadata>
@@ -1622,7 +1855,7 @@ mod tests {
     /// array the file did not mark into a dynamic one.
     #[test]
     fn a_value_metadata_record_is_no_cell_metadata_record() {
-        let metadata = super::cell_metadata(
+        let (metadata, _) = super::cell_metadata(
             br#"<?xml version="1.0"?><metadata xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
                 <metadataTypes count="1"><metadataType name="XLDAPR"/></metadataTypes>
                 <futureMetadata name="XLDAPR" count="1"><bk><extLst><ext uri="{x}"><xlrd:dynamicArrayProperties fDynamic="1" fCollapsed="0"/></ext></extLst></bk></futureMetadata>
@@ -1633,7 +1866,7 @@ mod tests {
         assert!(metadata.dynamic(1), "the cell record is a dynamic array's");
         assert!(!metadata.dynamic(2), "the value record is nobody's cell");
         // An empty list of cell records and a value-metadata list state no record either.
-        let metadata = super::cell_metadata(
+        let (metadata, _) = super::cell_metadata(
             br#"<?xml version="1.0"?><metadata xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
                 <metadataTypes count="1"><metadataType name="XLDAPR"/></metadataTypes>
                 <cellMetadata count="0"/>
@@ -1690,6 +1923,10 @@ mod tests {
         assert!(!super::holds_formula(
             br#"<worksheet xmlns="urn:foreign"><sheetData><row><c><f>1+1</f></c></row></sheetData></worksheet>"#
         ));
+        // A prefix bound below the root is in scope for the formula under it.
+        assert!(super::holds_formula(
+            br#"<worksheet xmlns:s="urn:foreign"><s:sheetData xmlns:s="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><s:row><s:c><s:f>1+1</s:f></s:c></s:row></s:sheetData></worksheet>"#
+        ));
     }
 
     #[test]
@@ -1699,15 +1936,133 @@ mod tests {
         let xml = br#"<?xml version="1.0"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetData><row r="1"><c r="A1"><v>1</v></c><c r="B1"><v>2</v></c><c r="C1"><v>3</v></c><c r="D1"><v>4</v></c><c r="E1"><v>5</v></c></row></sheetData></worksheet>"#;
         let mut sheet = super::Sheet::default();
         let mut held = 0usize;
-        assert!(super::read_sheet(
+        let (too_large, _) = super::read_sheet(
             xml,
             &[],
             &super::Metadata::default(),
             &mut sheet,
             &mut held,
-            2
-        ));
+            2,
+        );
+        assert!(too_large);
         assert_eq!(held, 3);
         assert_eq!(sheet.cells.len(), 3);
+    }
+
+    #[test]
+    fn a_malformed_sheet_in_a_formula_less_workbook_is_named() {
+        let mut parts = one_sheet("");
+        parts[2].1 = r#"<?xml version="1.0"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row></worksheet>"#.to_owned();
+        let book = read(&borrowed(&parts));
+        assert!(
+            book.notes
+                .iter()
+                .any(|note| note.contains("xl/worksheets/sheet1.xml")
+                    && note.contains("not readable XML")),
+            "{:?}",
+            book.notes
+        );
+    }
+
+    #[test]
+    fn an_unreadable_part_is_named() {
+        struct Unreadable(Map);
+        impl Package for Unreadable {
+            fn part(&mut self, name: &str) -> Result<Entry, crate::package::PackageError> {
+                if name == "xl/sharedStrings.xml" {
+                    return Ok(Entry::Unreadable);
+                }
+                self.0.part(name)
+            }
+            fn names(&mut self) -> Vec<String> {
+                self.0.names()
+            }
+        }
+        let parts = one_sheet(r#"<row r="1"><c r="A1"><f>1</f><v>1</v></c></row>"#);
+        let mut package = Unreadable(Map::new(&borrowed(&parts)));
+        let book = super::read(&mut package);
+        let expected = crate::vocabulary::vocabulary()
+            .marks
+            .format("part_unreadable", &[("name", "xl/sharedStrings.xml")]);
+        assert_eq!(
+            book.notes.iter().filter(|note| **note == expected).count(),
+            1,
+            "{:?}",
+            book.notes
+        );
+    }
+
+    #[test]
+    fn an_unreadable_sheet_before_a_formula_sheet_is_named_once() {
+        struct UnreadableSheet(Map);
+        impl Package for UnreadableSheet {
+            fn part(&mut self, name: &str) -> Result<Entry, crate::package::PackageError> {
+                if name == "xl/worksheets/sheet1.xml" {
+                    return Ok(Entry::Unreadable);
+                }
+                self.0.part(name)
+            }
+            fn names(&mut self) -> Vec<String> {
+                self.0.names()
+            }
+        }
+        let parts = vec![
+            (
+                "xl/workbook.xml",
+                r#"<?xml version="1.0"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="First" sheetId="1" r:id="rId1"/><sheet name="Second" sheetId="2" r:id="rId2"/></sheets></workbook>"#,
+            ),
+            (
+                "xl/_rels/workbook.xml.rels",
+                r#"<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/></Relationships>"#,
+            ),
+            ("xl/worksheets/sheet1.xml", ""),
+            (
+                "xl/worksheets/sheet2.xml",
+                r#"<?xml version="1.0"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1"><f>1</f><v>1</v></c></row></sheetData></worksheet>"#,
+            ),
+        ];
+        let mut package = UnreadableSheet(Map::new(&parts));
+        let book = super::read(&mut package);
+        let expected = crate::vocabulary::vocabulary()
+            .marks
+            .format("part_unreadable", &[("name", "xl/worksheets/sheet1.xml")]);
+        assert_eq!(
+            book.notes.iter().filter(|note| **note == expected).count(),
+            1,
+            "{:?}",
+            book.notes
+        );
+    }
+
+    #[test]
+    fn a_cut_metadata_or_table_part_is_named_and_still_delivers_what_it_reached() {
+        let mut parts = one_sheet(r#"<row r="1"><c r="A1"><f>1</f><v>1</v></c></row>"#);
+        parts.push((
+            "xl/metadata.xml",
+            r#"<?xml version="1.0"?><metadata xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><metadataTypes count="1"><metadataType name="XLDAPR"/></metadataTypes><cellMetadata count="1"><bk><rc t="1" v="0"/></bk></cellMetadata>"#.to_owned(),
+        ));
+        parts.push((
+            "xl/worksheets/_rels/sheet1.xml.rels",
+            r#"<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/table" Target="../tables/table1.xml"/></Relationships>"#.to_owned(),
+        ));
+        parts.push((
+            "xl/tables/table1.xml",
+            r#"<?xml version="1.0"?><table xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" name="Table1" displayName="Table1" ref="A1:B2"><tableColumns count="1"><tableColumn name="Name"/>"#.to_owned(),
+        ));
+        let book = read(&borrowed(&parts));
+        assert_eq!(
+            book.tables.len(),
+            1,
+            "the cut table still delivers what it reached"
+        );
+        for part in ["xl/metadata.xml", "xl/tables/table1.xml"] {
+            assert!(
+                book.notes
+                    .iter()
+                    .any(|note| note.contains(part) && note.contains("cut short")),
+                "{part} is named with its cut: {:?}",
+                book.notes
+            );
+        }
     }
 }

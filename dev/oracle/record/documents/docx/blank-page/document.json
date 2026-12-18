@@ -1,4 +1,5 @@
 {
+  "shape": "sha256-171dc3ae5cbc1ed9cb28bc89f11856637d125c066f6dd8cb0a365015b20633ee",
   "id": "docx/blank-page",
   "format": "docx",
   "direct": false,
@@ -125,6 +126,12 @@
     "not_metric_compatible": [],
     "without_metric_substitute": []
   },
+  "engine_faces": [
+    {
+      "face": "Times New Roman",
+      "digest": "906157e8294fdf168d83002eaabde01c2d30fc3f44977be89e33fa22f262002a"
+    }
+  ],
   "engine_computed": [],
   "not_shown": [
     "an empty page is drawn as an empty page: the export marks it in no way, so a page with no ink and a page that is missing look the same to a reader of the file"

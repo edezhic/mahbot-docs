@@ -7,9 +7,9 @@
 //! beside the crate — the captured parts [`docx_fixture`] builds its document from and the layout's
 //! own tables — which is data the writer produced rather than a fixture a test was written around.
 //!
-//! This module is test support, not engine behaviour: the restatement scan in
-//! `tests/vocabulary.rs` does not read it, because the names and numbers in a generated document
-//! are that document's content rather than the engine's statement of a bound or a mark.
+//! This module is test support, not engine behaviour: the mark check in `tests/vocabulary.rs` does
+//! not read it, because the names in a generated document are that document's content rather than
+//! the engine's printed marks.
 //!
 //! The layout's own shapes are re-exported rather than mirrored: a test asserts over [`Row`],
 //! [`Layout`] and [`Summary`], so there is one spelling of each and nothing to keep in step.
@@ -104,7 +104,7 @@ pub fn formula_cells(path: &std::path::Path, input: &crate::FormulaInput) -> Vec
     let Ok(bytes) = std::fs::read(path) else {
         return Vec::new();
     };
-    let Ok(mut archive) = zip::ZipArchive::new(std::io::Cursor::new(bytes)) else {
+    let Ok(mut archive) = crate::package::Package::open(&bytes) else {
         return Vec::new();
     };
     let computed = crate::formula::compute(&mut crate::formula::ZipPackage(&mut archive), input);

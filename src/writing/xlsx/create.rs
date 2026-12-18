@@ -90,9 +90,12 @@ use crate::vocabulary::{Family, vocabulary};
 use crate::writing::PRODUCER;
 use crate::writing::opc::{package_rel_ns, rel_ns};
 
-/// The content type the workbook part is declared with.
-const WORKBOOK_CONTENT_TYPE: &str =
-    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml";
+use crate::package::family::{
+    APP_PROPERTIES_CONTENT_TYPE as APP_CONTENT_TYPE, APP_PROPERTIES_REL_TYPE as APP_REL_TYPE,
+    CORE_PROPERTIES_CONTENT_TYPE as CORE_CONTENT_TYPE, CORE_PROPERTIES_REL_TYPE as CORE_REL_TYPE,
+    OFFICE_DOCUMENT_REL_TYPE, RELS_CONTENT_TYPE, ROOT_RELS,
+    XLSX_MAIN_CONTENT_TYPE as WORKBOOK_CONTENT_TYPE,
+};
 
 /// The application properties part a created workbook carries: it names the engine as the
 /// application that produced the file and as its company.
@@ -102,32 +105,10 @@ const APP: &str = "docProps/app.xml";
 /// which name the engine, and the two moments the workbook was made.
 const CORE: &str = "docProps/core.xml";
 
-/// The content type the application properties part is declared with.
-const APP_CONTENT_TYPE: &str =
-    "application/vnd.openxmlformats-officedocument.extended-properties+xml";
-
-/// The content type the core properties part is declared with.
-const CORE_CONTENT_TYPE: &str = "application/vnd.openxmlformats-package.core-properties+xml";
-
-/// The relationship type the package's root names the application properties with.
-const APP_REL_TYPE: &str =
-    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties";
-
-/// The relationship type the package's root names the core properties with.
-const CORE_REL_TYPE: &str =
-    "http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties";
-
-/// The relationship type the package's root names its main part with.
-const OFFICE_DOCUMENT_REL_TYPE: &str =
-    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument";
-
 /// The content-types namespace a package's `[Content_Types].xml` is written in, from the vocabulary.
 fn content_types_ns() -> &'static str {
     vocabulary().namespaces.uri("content-types", 0)
 }
-
-/// The content type every `.rels` part is declared with.
-const RELS_CONTENT_TYPE: &str = "application/vnd.openxmlformats-package.relationships+xml";
 
 /// The declaration every part this arm writes opens with.
 const DECLARATION: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>";
@@ -137,9 +118,6 @@ const DECLARATION: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\
 pub(super) fn main_ns() -> &'static str {
     vocabulary().namespaces.uri("spreadsheetml", 0)
 }
-
-/// The package's root relationship list.
-const ROOT_RELS: &str = "_rels/.rels";
 
 /// The directory the workbook and its own parts live in.
 const WORKBOOK_DIR: &str = "xl/";

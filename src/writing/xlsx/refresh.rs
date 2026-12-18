@@ -55,7 +55,7 @@
 //!   never removed when every formula computed: the pass only adds.
 //!
 //! Nothing else is touched: a sheet part that holds no `<f>` is answered exactly as it stands
-//! without being parsed, and the workbook, content-type and relationship parts are written only
+//! without its cells being parsed, and the workbook, content-type and relationship parts are written only
 //! when one of the rules above changes them. A sheet part that cannot be read is left exactly as it
 //! was, and because none of the values computed for it could be written the workbook asks for a
 //! recalculation — the pass still answers. A cell the pass would change whose own value
@@ -123,7 +123,7 @@ const WORKBOOK_ORDER: &[&str] = &[
 
 /// What one refresh did: the count an answer reports, the seed the random functions used, whether
 /// any part's bytes changed, and the work the pass walked.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Refreshed {
     /// The formula cells the engine could not compute.
     pub(crate) uncomputed: usize,
@@ -141,6 +141,8 @@ pub(crate) struct Refreshed {
     /// The work the pass walked, in UTF-16 code units: every part it read plus every cell and row
     /// it wrote.
     pub(crate) work: u64,
+    /// The parts the formula reader could not read, as the vocabulary names them.
+    pub(crate) part_notes: Vec<String>,
 }
 
 impl Refreshed {
@@ -171,6 +173,7 @@ impl Refreshed {
             notes.push(marks.get("edit_formula_unwritten").to_string());
         }
         notes.extend(formula::pass_notes(self.failed, self.seed_derived));
+        notes.extend(self.part_notes.iter().cloned());
         notes
     }
 }
@@ -201,6 +204,7 @@ fn refresh_from(
         uncomputed: computed.uncomputed,
         failed: computed.failed,
         seed_derived: computed.seed_derived,
+        part_notes: computed.part_notes().to_vec(),
         ..Refreshed::default()
     };
     // The part a sheet lives in is the one its own relationship names, which the computation has
@@ -216,7 +220,7 @@ fn refresh_from(
             return refreshed;
         }
         // A part with no `<f>` holds no formula, and therefore no spill target and no data-table
-        // body either: it is answered exactly as it stands without being parsed.
+        // body either: it is answered exactly as it stands without its cells being parsed.
         if !formula::holds_formula(text.as_bytes()) {
             continue;
         }

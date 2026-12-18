@@ -51,23 +51,13 @@ use crate::operation::Failure;
 use crate::support::{numbered_parts, part_directory, rels_part_for, resolve_part};
 use crate::vocabulary::vocabulary;
 
-/// Where a slide's own part lives, and where its notes and media do.
-const SLIDES: &str = "ppt/slides/";
-const NOTES_SLIDES: &str = "ppt/notesSlides/";
-const NOTES_MASTERS: &str = "ppt/notesMasters/";
-const MEDIA: &str = "ppt/media/";
+use crate::package::family::{
+    PPTX_MEDIA_PREFIX as MEDIA, PPTX_NOTES_CONTENT_TYPE as NOTES_CONTENT_TYPE,
+    PPTX_NOTES_MASTERS_PREFIX as NOTES_MASTERS, PPTX_NOTES_SLIDES_PREFIX as NOTES_SLIDES,
+    PPTX_SLIDE_CONTENT_TYPE as SLIDE_CONTENT_TYPE, PPTX_SLIDES_PREFIX as SLIDES, REL_BASE,
+    REL_NOTES_SLIDE,
+};
 
-/// The content type a slide part and a notes part are declared with. A package's own flavour — a
-/// macro-enabled one, say — may declare another spelling; a part this engine creates is declared
-/// with these.
-const SLIDE_CONTENT_TYPE: &str =
-    "application/vnd.openxmlformats-officedocument.presentationml.slide+xml";
-const NOTES_CONTENT_TYPE: &str =
-    "application/vnd.openxmlformats-officedocument.presentationml.notesSlide+xml";
-
-/// The base of every relationship type these parts are wired with.
-pub(super) const REL_BASE: &str =
-    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/";
 /// The run language of a slide this engine writes. A placeholder inherits its type, size and
 /// bullets from the layout, so nothing else about it is stated.
 pub(super) const SLIDE_LANG: &str = "en-US";
@@ -363,7 +353,7 @@ fn related_part(editor: &Editor, slide_part: &str, suffix: &str) -> Option<Strin
     let rels = editor.peek(&rels_part_for(slide_part))?;
     let rel = opc::relationships(&rels)
         .into_iter()
-        .find(|rel| rel.rel_type.ends_with(suffix))?;
+        .find(|rel| rel.kind.ends_with(suffix))?;
     Some(resolve_part(part_directory(slide_part), &rel.target))
 }
 
@@ -627,7 +617,7 @@ fn delete_slide(editor: &mut Editor, edit: &Value) -> Result<(), Failure> {
     let cut = list
         .as_ref()
         .map_or(0, |list| list.index.saturating_add(offset));
-    let notes = related_part(editor, &part, "/notesSlide");
+    let notes = related_part(editor, &part, REL_NOTES_SLIDE);
     let others: Vec<String> = parts
         .iter()
         .enumerate()
@@ -640,7 +630,7 @@ fn delete_slide(editor: &mut Editor, edit: &Value) -> Result<(), Failure> {
     let notes_shared = notes.as_ref().is_some_and(|notes| {
         others
             .iter()
-            .any(|other| related_part(editor, other, "/notesSlide").as_ref() == Some(notes))
+            .any(|other| related_part(editor, other, REL_NOTES_SLIDE).as_ref() == Some(notes))
     });
     if !part_shared {
         editor.remove(&part);
@@ -758,7 +748,7 @@ fn duplicate_slide(editor: &mut Editor, edit: &Value) -> Result<(), Failure> {
             marks.get("edit_pptx_duplicate_unlisted").to_string(),
         ));
     }
-    let notes = related_part(editor, &source, "/notesSlide");
+    let notes = related_part(editor, &source, REL_NOTES_SLIDE);
     // A copy carries the source's notes as its own, so a source declaring notes the package does
     // not hold has none to carry: a copy left naming that declaration would put the two slides'
     // notes in the one part a later edit rewrites. Both checks are made before the copy is written.
@@ -782,7 +772,7 @@ fn duplicate_slide(editor: &mut Editor, edit: &Value) -> Result<(), Failure> {
             None => text,
             Some(copy) => opc::with_relationship_target(
                 &text,
-                &|rel_type| rel_type.ends_with("/notesSlide"),
+                &|rel_type| rel_type.ends_with(REL_NOTES_SLIDE),
                 &opc::relative_target(part_directory(&part), copy),
             ),
         };
@@ -814,7 +804,7 @@ fn duplicate_notes(editor: &mut Editor, notes: &str, slide_part: &str) -> Result
             &rels_part_for(&part),
             opc::with_relationship_target(
                 &text,
-                &|rel_type| rel_type.ends_with("/slide"),
+                &|rel_type| rel_type.ends_with(crate::package::family::REL_SLIDE),
                 &opc::relative_target(part_directory(&part), slide_part),
             ),
         )?;
@@ -833,7 +823,7 @@ fn duplicate_notes(editor: &mut Editor, notes: &str, slide_part: &str) -> Result
 fn add_slide_notes(editor: &mut Editor, edit: &Value) -> Result<(), Failure> {
     let (_, part) = addressed_slide(editor, edit.get("slide"))?;
     let text = edit_text(edit.get("text"), "text")?;
-    let declared = related_part(editor, &part, "/notesSlide");
+    let declared = related_part(editor, &part, REL_NOTES_SLIDE);
     if let Some(declared) = declared.filter(|declared| editor.holds(declared)) {
         let slide = interpolated(edit.get("slide"));
         editor.part_edit(&declared, |xml_text| {
@@ -863,7 +853,7 @@ fn add_slide_notes(editor: &mut Editor, edit: &Value) -> Result<(), Failure> {
 /// so adding one to it is refused rather than written as a file a reader has to repair.
 fn create_notes_part(editor: &mut Editor, slide_part: &str, text: &str) -> Result<String, Failure> {
     let marks = &vocabulary().marks;
-    let declared = related_part(editor, slide_part, "/notesSlide");
+    let declared = related_part(editor, slide_part, REL_NOTES_SLIDE);
     let Some(master) = notes_master_part(editor) else {
         return Err(Failure::usage(
             marks.get("edit_pptx_no_notes_master").to_string(),

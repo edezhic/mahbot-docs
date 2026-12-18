@@ -65,7 +65,7 @@ ordinary test holds the committed bytes to what those programs measure. The hand
 `assets/docx-layout/probes/` are documentation, not part of a run.
 
 The crate is the repository root; the harness is a development-only target of it. `cargo test` runs
-the crate's own suite (including its vocabulary restatement scan) and this harness; the harness is
+the crate's own suite (including its vocabulary check) and this harness; the harness is
 the `gate` target. The development oracle is the crate's other development-only target,
 `dev/oracle_target.rs`: it records what
 LibreOffice lays out for the documents the corpus declares, and it compares the engine's own output
@@ -147,7 +147,7 @@ readings whose page picture was drawn with them, are reported as not compared.
 | `dev/corpus/` | The writer scenarios (`cases.rs`) and their declared effects (`effect.rs`); `ledger.rs` records, per (operation, family) pair, what the crate's writer delivers — checked against the engine's statement and compiled for the tests only, never read by the gate. |
 | `dev/canonical/` | The canonical model, one module per format; each states what it compares, normalises, does not compare and refuses, and the diff. |
 | `dev/pptx_capture.rs`, `dev/docx_capture.rs`, `dev/notices.rs` | The created deck's and created Word document's frozen parts: the archive readers the tests use, the sets the crate ships, and the one home of the licence notices' names, which the crate's identity and the archive comparison both read so they cannot disagree about what is a part. |
-| `dev/crate_identity.rs`, `dev/codecs.rs` | The one rule that digests a build: the engine's own identity over `src/`, `vocabulary.json`, the font, the captured parts and the layout data, and the codec list read from the lockfile. Computed when a target runs, so an ordinary build digests nothing. |
+| `dev/crate_identity.rs`, `dev/codecs.rs` | The one rule that digests a build: the engine's own identity over `src/`, `vocabulary.json`, the font, the captured parts and the layout data, the canonical comparison model and comparison harness, and the codec list read from the lockfile. Computed when a target runs, so an ordinary build digests nothing. |
 | `dev/modes.rs` | How a hidden mode is reached — the argument prefix and the re-invocation command — shared by the gate, the oracle and the measurer, plus the opt-in the destructive modes require. |
 | `dev/measure.rs`, `dev/measure/` | The instrument the Word layout data is measured with: the tables, their record, `fetch-cjk.sh` for the one program the repository does not carry, and the ordinary tests that hold the committed bytes to what the programs state and the record's counts to the tables. |
 | `dev/harness.rs` | Runs a corpus against an engine, compares, and produces verdicts. `run()` is the in-process path (the recorder and the fake-engine tests); `supervise()` is the gate's, one child per case. |

@@ -45,6 +45,7 @@
 use super::{Relationship, ZipEntry, append_entity, is_chart_part, read_zip_entry, resolve_part};
 use crate::names::Fault;
 use crate::numfmt;
+use crate::package::Package;
 use crate::reading::output::{chart_excess, chart_header, chart_series, chart_size, note};
 use crate::support::{
     attr, mark, next_event, one_line, printed_x_string, rel_id, unescaped_x_string,
@@ -54,7 +55,6 @@ use quick_xml::events::{BytesRef, BytesStart, Event};
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
 use std::io::{Read, Seek};
-use zip::ZipArchive;
 
 /// How many chart parts of one package are read. A package that holds more keeps the rest as a loss
 /// its census still names, so the number of parts a crafted package carries cannot decide the
@@ -154,16 +154,15 @@ impl ChartRead {
 /// content a reading prints where the chart sits. `date1904` is the workbook's date system, used
 /// for a part that does not state its own.
 pub(crate) fn read_charts<R: Read + Seek>(
-    archive: &mut ZipArchive<R>,
+    archive: &mut Package<R>,
     prefix: &str,
     date1904: bool,
 ) -> HashMap<String, ChartRead> {
     let parts: Vec<String> = archive
-        .file_names()
-        .filter_map(Result::ok)
+        .names()
+        .into_iter()
         .filter(|name| is_chart_part(name, prefix))
         .take(max_charts())
-        .map(std::borrow::Cow::into_owned)
         .collect();
     parts
         .into_iter()

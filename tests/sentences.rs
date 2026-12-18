@@ -1110,6 +1110,15 @@ const SENTENCES: &[(&str, &str)] = &[
     ),
     ("note_slide_unreadable", "slide {n} could not be read"),
     (
+        "package_part_too_large",
+        "the part {name} expands past the {max} bytes one part may hold",
+    ),
+    (
+        "package_too_large",
+        "the package's parts together expand past the {max} bytes one package may hold",
+    ),
+    ("package_unreadable", "the archive could not be read"),
+    (
         "part_malformed",
         "the part {name} is not readable XML: {reason}",
     ),

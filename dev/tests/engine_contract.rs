@@ -414,6 +414,35 @@ fn the_identities_record_the_codec_versions() {
     }
 }
 
+/// The crate's build identity covers the canonical comparison model and the comparison harness: a
+/// change to what counts as the same document must move the identity rather than pass as the same
+/// build.
+#[test]
+fn the_crate_identity_covers_the_comparison_model_and_harness() {
+    use crate::engine::Reader as _;
+
+    let identity = crate::engines::CrateReader.identity();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let canonical = crate::crate_identity::canonical_sources(root);
+    assert!(!canonical.is_empty(), "the canonical model has sources");
+    for (name, _) in canonical {
+        let key = format!("canonical:{name}");
+        assert!(
+            identity.components.contains_key(&key),
+            "the crate's identity does not cover `{key}`"
+        );
+    }
+    let harness = crate::crate_identity::harness_sources(root);
+    assert!(!harness.is_empty(), "the comparison harness has sources");
+    for (name, _) in harness {
+        let key = format!("harness:{name}");
+        assert!(
+            identity.components.contains_key(&key),
+            "the crate's identity does not cover `{key}`"
+        );
+    }
+}
+
 /// The crate's build identity covers the parts a created deck is captured from: a captured byte is
 /// a byte the writer produces, so a re-captured part must move the identity rather than pass as the
 /// same build. The licence notices beside the parts are not parts, so they stay out of it.

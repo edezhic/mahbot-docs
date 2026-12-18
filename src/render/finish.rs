@@ -88,7 +88,7 @@ fn drop_undrawable(page: &mut Page) {
 /// document puts it and named as a gap, because the picture cannot show the part that falls outside
 /// the page — except the runs the arm's own report already named falling outside.
 fn gaps(page: &mut Page) {
-    let (width, height) = (page.width_pt, page.height_pt);
+    let (width, height) = (page.geometry.width_pt, page.geometry.height_pt);
     let mut scaled: Vec<String> = Vec::new();
     let mut beyond = 0_usize;
     page.items.retain(|item| {
@@ -268,24 +268,24 @@ fn check_page_sizes(pages: &[Page]) -> Result<(), Rendered> {
     // does not state, and a page past the bound is one it states too large.
     let stated = |value: f64| value.is_finite() && value > 0.0;
     for page in pages {
-        if !stated(page.width_pt) || !stated(page.height_pt) {
+        if !stated(page.geometry.width_pt) || !stated(page.geometry.height_pt) {
             return Err(Rendered::Refused(Failure::usage(
                 vocabulary().marks.format(
                     "render_page_empty",
                     &[
-                        ("width", &mark_value(page.width_pt)),
-                        ("height", &mark_value(page.height_pt)),
+                        ("width", &mark_value(page.geometry.width_pt)),
+                        ("height", &mark_value(page.geometry.height_pt)),
                     ],
                 ),
             )));
         }
-        if page.width_pt > max || page.height_pt > max {
+        if page.geometry.width_pt > max || page.geometry.height_pt > max {
             return Err(Rendered::Refused(Failure::usage(
                 vocabulary().marks.format(
                     "render_page_size",
                     &[
-                        ("width", &mark_value(page.width_pt)),
-                        ("height", &mark_value(page.height_pt)),
+                        ("width", &mark_value(page.geometry.width_pt)),
+                        ("height", &mark_value(page.geometry.height_pt)),
                         ("max", &mark_value(max)),
                     ],
                 ),
@@ -310,7 +310,7 @@ fn fit_pictures(pages: &mut [Page]) -> usize {
         // A page is drawn when the budget still holds its own raster; its pictures then give way to
         // what is left. A page the budget cannot hold at all is not drawn, and nothing on it is
         // named as a picture that gave way.
-        if picture_bytes(page.width_pt, page.height_pt) > room {
+        if picture_bytes(page.geometry.width_pt, page.geometry.height_pt) > room {
             break;
         }
         trim_pictures(page, room);
@@ -327,7 +327,7 @@ fn rendered_pages(pages: &[Page], pictures: Vec<PagePicture>) -> Vec<RenderedPag
         .zip(pictures)
         .enumerate()
         .map(|(index, (page, picture))| {
-            rendered_page(page.number.unwrap_or(index + 1), page, picture)
+            rendered_page(page.identity.number.unwrap_or(index + 1), page, picture)
         })
         .collect()
 }
@@ -396,7 +396,7 @@ fn document_wide(event: &Event) -> bool {
 /// found is in its own notes.
 fn face_notes(pages: &[Page]) -> Vec<String> {
     let mut notes = Vec::new();
-    for event in pages.iter().flat_map(|page| page.events.iter()) {
+    for event in pages.iter().flat_map(|page| page.faces.events.iter()) {
         if document_wide(event) {
             notes.push(event_note(event));
         }
@@ -411,16 +411,18 @@ fn page_face_notes(page: &Page) -> Vec<String> {
     let mut notes: Vec<String> = Vec::new();
     let mut seen = std::collections::BTreeSet::new();
     for line in page
+        .report
         .notes
         .iter()
         .cloned()
         .chain(
-            page.events
+            page.faces
+                .events
                 .iter()
                 .filter(|event| !document_wide(event))
                 .map(event_note),
         )
-        .chain(crate::vocabulary::boxes_note(page.boxed))
+        .chain(crate::vocabulary::boxes_note(page.report.boxed))
     {
         if seen.insert(line.clone()) {
             notes.push(line);
@@ -495,7 +497,7 @@ pub(crate) struct Drawn {
 /// One page's answer: its picture or the reason it has none, and the description the comparison
 /// reads.
 fn rendered_page(page_number: usize, page: &Page, picture: PagePicture) -> RenderedPage {
-    let mut report = page.unshown;
+    let mut report = page.report.unshown;
     let (picture, failed) = match picture {
         PagePicture::Drawn(picture) => (Some(picture), false),
         PagePicture::Failed => {
@@ -505,12 +507,12 @@ fn rendered_page(page_number: usize, page: &Page, picture: PagePicture) -> Rende
         PagePicture::OverBudget => (None, false),
     };
     let mut unshown = report.drawn();
-    unshown.extend(page.stated.iter().cloned());
-    if page.dropped > 0 {
+    unshown.extend(page.report.stated.iter().cloned());
+    if page.report.dropped > 0 {
         unshown.push(vocabulary().marks.format(
             "render_items_truncated",
             &[
-                ("count", &page.dropped.to_string()),
+                ("count", &page.report.dropped.to_string()),
                 ("max", &vocabulary().render.items_max_per_page.to_string()),
             ],
         ));
@@ -526,13 +528,13 @@ fn rendered_page(page_number: usize, page: &Page, picture: PagePicture) -> Rende
     }
     RenderedPage {
         number: page_number,
-        source: page.source.clone(),
-        width_pt: page.width_pt,
-        height_pt: page.height_pt,
+        source: page.identity.source.clone(),
+        width_pt: page.geometry.width_pt,
+        height_pt: page.geometry.height_pt,
         picture,
         lines: lines_of(&page.items),
         pictures: pictures_of(&page.items),
-        faces: page.faces.clone(),
+        faces: page.faces.families.clone(),
         notes: page_face_notes(page),
         unshown,
     }
@@ -589,7 +591,7 @@ fn page_bytes(page: &Page) -> u64 {
             _ => None,
         })
         .fold(0_u64, u64::saturating_add);
-    picture_bytes(page.width_pt, page.height_pt).saturating_add(samples)
+    picture_bytes(page.geometry.width_pt, page.geometry.height_pt).saturating_add(samples)
 }
 
 /// The bytes one embedded picture makes the render hold at its peak.

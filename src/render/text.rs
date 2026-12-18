@@ -1,4 +1,7 @@
-//! How a run's case statement and super/subscript state turn its characters into drawn pieces.
+//! How a run's text is drawn: its case statement, its super/subscript state, its prefix advances,
+//! its word breaking, and how a line is aligned in its column.
+
+use super::page;
 
 /// The fraction of its stated size a superscript or subscript run is drawn at.
 pub(crate) const SUPERSCRIPT_SCALE: f64 = 0.65;
@@ -53,6 +56,17 @@ pub(crate) enum Case {
 }
 
 impl Case {
+    /// The case a run stating `caps` and `small_caps` draws in: capitals take precedence.
+    pub(crate) fn of(caps: bool, small_caps: bool) -> Self {
+        if caps {
+            Self::All
+        } else if small_caps {
+            Self::Small
+        } else {
+            Self::None
+        }
+    }
+
     /// The pieces `text` is drawn as in this case statement.
     pub(crate) fn render(self, text: &str) -> Rendered<'_> {
         match self {
@@ -155,6 +169,185 @@ fn upper_boundaries(text: &str) -> (String, Vec<usize>) {
         boundaries.push(count);
     }
     (upper, boundaries)
+}
+
+/// Where a line stands across its column, in the paragraph's own direction.
+#[derive(Clone, Copy)]
+pub(crate) enum Place {
+    /// At the paragraph's start edge.
+    Start,
+    /// Centred between the edges.
+    Middle,
+    /// At the paragraph's end edge.
+    End,
+}
+
+/// The offset of a line inside its column, given the `slack` between the line's end and the
+/// column's end, mirrored when the paragraph runs right to left.
+pub(crate) fn alignment_offset(place: Place, slack: f64, right_to_left: bool) -> f64 {
+    let signed = if right_to_left { -slack } else { slack };
+    match place {
+        Place::Start => 0.0,
+        Place::Middle => signed / 2.0,
+        Place::End => signed,
+    }
+}
+
+/// The advance of each prefix of `source` across its rendered `pieces`, each piece's prefix
+/// advances answered by `measure` and its boundaries mapping source characters to drawn ones.
+pub(crate) fn piece_prefixes(
+    source: &str,
+    pieces: &[Piece],
+    mut measure: impl FnMut(&Piece) -> Vec<f64>,
+) -> Vec<f64> {
+    let count = source.chars().count();
+    let mut widths = vec![0.0; count + 1];
+    let mut offset = 0.0;
+    let mut consumed = 0usize;
+    for piece in pieces {
+        let measured = measure(piece);
+        let local = piece.boundaries.len().saturating_sub(1);
+        for (k, boundary) in piece.boundaries.iter().enumerate() {
+            if consumed + k <= count {
+                widths[consumed + k] = offset
+                    + measured
+                        .get(*boundary)
+                        .copied()
+                        .unwrap_or_else(|| measured.last().copied().unwrap_or(0.0));
+            }
+        }
+        offset += measured.last().copied().unwrap_or(0.0);
+        consumed += local;
+    }
+    widths
+}
+
+/// A word's whole advance, the x it starts at on its line, its prefix advances when the arm
+/// measured them, and how many leading spaces the arm measures before it.
+pub(crate) struct Measured {
+    pub(crate) base: f64,
+    pub(crate) whole: f64,
+    pub(crate) widths: Option<Vec<f64>>,
+    pub(crate) leading: usize,
+}
+
+/// One column's horizontal bounds, and the placement rule first layout and a column reflow share:
+/// a stretch that does not fit opens a new line at the left edge, and one wider than the column is
+/// clipped to it.
+#[derive(Clone, Copy)]
+pub(crate) struct Column {
+    pub(crate) left: f64,
+    pub(crate) right: f64,
+}
+
+/// Where a stretch of text lands in a column: its left edge and whether it opened a new line.
+pub(crate) struct Placement {
+    pub(crate) x: f64,
+    pub(crate) new_line: bool,
+}
+
+impl Column {
+    /// Whether a stretch `width` points wide starting at `start` fits on the line.
+    pub(crate) fn fits(&self, start: f64, width: f64) -> bool {
+        start + width <= self.right + page::FIT
+    }
+
+    /// Place a stretch `width` points wide starting at `start` on a line holding `empty` nothing.
+    pub(crate) fn place(&self, start: f64, width: f64, empty: bool) -> Placement {
+        if !empty && !self.fits(start, width) {
+            Placement {
+                x: self.left,
+                new_line: true,
+            }
+        } else {
+            Placement {
+                x: start,
+                new_line: false,
+            }
+        }
+    }
+
+    /// The clip a stretch `width` points wide takes in this column, keeping one it already carries.
+    pub(crate) fn clip(&self, width: f64, existing: Option<(f64, f64)>) -> Option<(f64, f64)> {
+        if existing.is_some() || width > self.right - self.left + page::FIT {
+            Some((self.left, self.right))
+        } else {
+            None
+        }
+    }
+}
+
+/// One arm's policy around breaking a word across lines: how it displays and measures the word,
+/// where each piece is placed, and what it does when the word is wider than an empty line.
+pub(crate) trait WordBreak {
+    /// The word's text as the arm displays it, soft hyphens dropped.
+    fn displayed(&self, rest: &str, has_soft: bool) -> String;
+    /// The word's whole advance and prefix advances, and where it starts on the line.
+    fn measured(&mut self, rest: &str, displayed: &str, has_soft: bool) -> Measured;
+    /// The prefix advances when [`WordBreak::measured`] answered no widths.
+    fn prefix_widths(&mut self, rest: &str, displayed: &str, has_soft: bool) -> Vec<f64>;
+    /// The column the word is laid out in.
+    fn column(&self) -> Column;
+    /// Whether ideographs provide break opportunities.
+    fn ideographs(&self) -> bool;
+    /// The width of a drawn soft hyphen, when the word states one.
+    fn hyphen(&self, has_soft: bool) -> f64;
+    /// Place `text` `width` points wide at `x`, clipped when `clip` is set.
+    fn place(&mut self, x: f64, width: f64, text: &str, clip: Option<(f64, f64)>);
+    /// Whether the line holds nothing yet.
+    fn line_empty(&self) -> bool;
+    /// Move the word's rest to the next line, clearing the space before it.
+    fn next_line(&mut self);
+    /// Note that the script of `characters` has no word boundaries this engine can find.
+    fn unsegmented(&mut self, characters: &[char]);
+    /// The cut prefix as the arm draws it.
+    fn cut(&self, prefix: &str) -> String;
+}
+
+/// Break `word` across lines under `policy`, answering where its last piece ends.
+pub(crate) fn break_word(policy: &mut impl WordBreak, word: &str) -> f64 {
+    let mut rest = word;
+    loop {
+        let has_soft = rest.contains('\u{AD}');
+        let displayed = policy.displayed(rest, has_soft);
+        let measured = policy.measured(rest, &displayed, has_soft);
+        let column = policy.column();
+        let empty = policy.line_empty();
+        if column.fits(measured.base, measured.whole) {
+            let placed = column.place(measured.base, measured.whole, empty);
+            policy.place(placed.x, measured.whole, &displayed, None);
+            return placed.x + measured.whole;
+        }
+        let widths = measured
+            .widths
+            .unwrap_or_else(|| policy.prefix_widths(rest, &displayed, has_soft));
+        let breaks = page::WordBreaks::new(rest, policy.ideographs());
+        let hyphen = policy.hyphen(has_soft);
+        let room = column.right + page::FIT - measured.base;
+        if let Some((at, width)) = breaks.fit(&widths, measured.leading, hyphen, room, |width| {
+            column.fits(measured.base, width)
+        }) {
+            let prefix = policy.cut(&breaks.prefix(at));
+            let placed = column.place(measured.base, width, empty);
+            policy.place(placed.x, width, &prefix, None);
+            policy.next_line();
+            rest = &rest[breaks.bytes(at)..];
+            continue;
+        }
+        if !empty {
+            policy.next_line();
+            continue;
+        }
+        policy.unsegmented(&breaks.characters);
+        let placed = column.place(measured.base, measured.whole, true);
+        policy.place(
+            placed.x,
+            measured.whole,
+            &displayed,
+            Some((column.left, column.right)),
+        );
+        return placed.x + measured.whole;
+    }
 }
 
 /// Add one small-caps piece holding `source` to `pieces`.

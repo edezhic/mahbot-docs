@@ -14,49 +14,12 @@
 //! A name is a format word the caller states (an element's own name), so the regular expressions
 //! built from it are the caller's own and not a document's bytes.
 
-use std::borrow::{Borrow, Cow};
-use std::collections::HashMap;
-use std::sync::{Arc, LazyLock, Mutex};
-
-use regex::Regex;
-
 use crate::operation::Failure;
+pub(super) use crate::support::pattern;
 use crate::vocabulary::vocabulary;
-
-/// One compiled pattern per distinct pattern text. Every text is built from a format's own words —
-/// an element or attribute name the code states — and never from a document's bytes, so the map
-/// holds one entry per distinct call shape and stays bounded; without it a per-cell read recompiles
-/// the same expression on every row.
-///
-/// The compile happens before the guard is taken, so the lock is never held across a panic and a
-/// pattern text that does not build an expression cannot poison the cache for every later call. Two
-/// threads asking for one pattern at once may each compile it; one of the two is dropped.
-///
-/// # Panics
-///
-/// The pattern text does not build a regular expression: a defect here, since the text is built
-/// from a format's own names rather than from a document's bytes.
-#[must_use]
-pub(super) fn pattern(text: String) -> Arc<Regex> {
-    static CACHE: LazyLock<Mutex<HashMap<String, Arc<Regex>>>> =
-        LazyLock::new(|| Mutex::new(HashMap::new()));
-    if let Some(compiled) = CACHE
-        .lock()
-        .expect("the pattern cache's lock is never poisoned")
-        .get(&text)
-    {
-        return Arc::clone(compiled);
-    }
-    let compiled = Arc::new(
-        Regex::new(&text).expect("a pattern built from a format's own names must compile"),
-    );
-    CACHE
-        .lock()
-        .expect("the pattern cache's lock is never poisoned")
-        .entry(text)
-        .or_insert_with(|| Arc::clone(&compiled));
-    compiled
-}
+use regex::Regex;
+use std::borrow::{Borrow, Cow};
+use std::sync::{Arc, LazyLock};
 
 /// The close of an open tag, used when an attribute is appended to one that states none.
 static CLOSE_TAG: LazyLock<Regex> = LazyLock::new(|| {
@@ -69,81 +32,10 @@ static ENTITY: LazyLock<Regex> = LazyLock::new(|| {
         .expect("an entity reference must build a regular expression")
 });
 
-/// The attributes and whitespace between an element's name and its tag's close, stopping at the
-/// first `>` so a read never runs past the tag it is on. An element may state no attributes at all.
-pub(super) const TAG_MIDDLE: &str = r"(?:\s[^>]*)?";
-
-/// [`TAG_MIDDLE`] for a tag that does not close itself: the middle may not end in `/`, so a
-/// self-closing tag never matches it.
-///
-/// A backtracking engine backs out of the greedy `[^>]*` until `/>` fits, so the self-closing
-/// shape wins whenever a tag is written that way. Rust's `regex` does not: the greedy run swallows
-/// the `/`, the paired shape wins the alternation, and one match covers a self-closing element and
-/// the next one. Keeping the two shapes disjoint makes the alternation's order irrelevant.
-pub(super) const PAIRED_MIDDLE: &str = r"(?:\s[^>]*[^>/]|\s)?";
-
-/// The open spelling of a tag of `name`. `name` is a format's tag name, or a pattern the caller
-/// states — `xdr:(?:from|to)` reads both anchor ends — because the name is interpolated into the
-/// pattern unescaped and a second rule here would disagree about which elements exist.
-#[must_use]
-pub(super) fn open_tag(name: &str) -> String {
-    open_tag_with(name, TAG_MIDDLE)
-}
-
-/// [`open_tag`] with a caller's own `middle`, for a pattern that captures part of the tag or states
-/// what it must hold.
-#[must_use]
-pub(super) fn open_tag_with(name: &str, middle: &str) -> String {
-    format!("<{name}{middle}>")
-}
-
-/// The self-closing spelling of a tag of `name`.
-#[must_use]
-pub(super) fn self_closing_tag(name: &str) -> String {
-    self_closing_tag_with(name, TAG_MIDDLE)
-}
-
-/// [`self_closing_tag`] with a caller's own `middle`; see [`open_tag_with`].
-#[must_use]
-pub(super) fn self_closing_tag_with(name: &str, middle: &str) -> String {
-    format!("<{name}{middle}\\s*/>")
-}
-
-/// The two shapes a tag of `name` can take where a pattern is anchored at the start of a text: the
-/// element opens and closes itself, or it opens and its close tag follows.
-///
-/// The alternatives may overlap; where they do they match the same text, so their order in the
-/// alternation does not matter.
-#[must_use]
-pub(super) fn tag_shapes(name: &str) -> String {
-    format!("^(?:{}|{})", self_closing_tag(name), open_tag(name))
-}
-
-/// The close spelling of a tag of `name`, tolerating the whitespace XML allows before its `>`.
-#[must_use]
-pub(super) fn close_tag(name: &str) -> String {
-    format!("</{name}\\s*>")
-}
-
-/// The pattern of an element of `name` in both shapes a part may write it: self-closing, or opened
-/// and closed with a non-greedy body between. A pattern that kept one shape would drop the other,
-/// which is how a hand-spelled copy of this rule once left a second element beside the first.
-///
-/// The two shapes are disjoint ([`PAIRED_MIDDLE`]), so neither can shadow the other.
-///
-/// # Panics
-///
-/// The name is a format word the caller states, not document bytes; a name that does not build a
-/// regular expression is a defect here.
-#[must_use]
-pub(super) fn element_pattern(name: &str) -> Arc<Regex> {
-    pattern(format!(
-        "{}|{}[\\s\\S]*?{}",
-        self_closing_tag(name),
-        open_tag_with(name, PAIRED_MIDDLE),
-        close_tag(name)
-    ))
-}
+pub(super) use crate::support::{
+    PAIRED_MIDDLE, close_tag, element_pattern, open_tag, open_tag_with, self_closing_tag,
+    self_closing_tag_with, tag_shapes,
+};
 
 /// The pattern of a tag of `name` in all three spellings a part may write it, for a balanced walk:
 /// the self-closing shape, the open one and the close one. A walker tells them apart by the text the
@@ -602,22 +494,11 @@ pub(super) fn xml_unescape(text: &str) -> String {
 /// reference with no letters.
 #[must_use]
 pub(super) fn column_of(reference: &str) -> Option<usize> {
-    let mut index = 0usize;
-    let mut letters = 0usize;
-    for character in reference
+    let letters: String = reference
         .chars()
         .filter(|character| !character.is_ascii_digit())
-    {
-        let upper = character.to_ascii_uppercase();
-        if !upper.is_ascii_uppercase() {
-            return None;
-        }
-        index = index
-            .checked_mul(26)?
-            .checked_add(upper as usize - 'A' as usize + 1)?;
-        letters += 1;
-    }
-    (letters > 0).then(|| index - 1)
+        .collect();
+    crate::package::address::column_value(&letters)
 }
 
 /// `1, 2 or 3` (or `1, 2 and 3`) — how these messages name the values a rule allows.
@@ -643,27 +524,12 @@ pub(super) fn attribute_value<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
 /// [`attribute_value`] spelled the way an XML parser reads it: both quote styles and whitespace
 /// around the `=` are read, and each style keeps its own quote as the terminator, so a value holding
 /// the other quote is read whole.
-#[must_use]
-pub(super) fn attribute_value_any_quote<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
-    value_of(
-        tag,
-        format!(
-            r#"(?:^|\s){}\s*=\s*(?:"([^"]*)"|'([^']*)')"#,
-            regex::escape(name)
-        ),
-    )
-}
+pub(super) use crate::support::attribute_value_any_quote;
 
 /// The first capture group of `text`'s match of `expression`: whichever quote style the attribute
 /// was written with is the group that took part.
 fn value_of(text: &str, expression: String) -> Option<&str> {
-    pattern(expression)
-        .captures(text)?
-        .iter()
-        .skip(1)
-        .flatten()
-        .next()
-        .map(|group| group.as_str())
+    crate::support::first_capture(text, &pattern(expression))
 }
 
 #[cfg(test)]
@@ -862,6 +728,8 @@ mod tests {
         assert_eq!(column_of(""), None);
         assert_eq!(column_of("12"), None);
         assert_eq!(column_of("A1B2"), Some(27));
+        assert_eq!(column_of("$A1"), None);
+        assert_eq!(column_of("b2"), Some(1));
     }
 
     #[test]

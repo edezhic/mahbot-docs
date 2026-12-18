@@ -1,4 +1,5 @@
 {
+  "shape": "sha256-fe05db69d79d684727398164cf6a8468a11e67d7d4abb40f2b316f8620c0c211",
   "id": "docx/clipped-word",
   "format": "docx",
   "direct": true,
@@ -150,6 +151,12 @@
     "not_metric_compatible": [],
     "without_metric_substitute": []
   },
+  "engine_faces": [
+    {
+      "face": "Carlito",
+      "digest": "b4ff23ba370cc95a3c349336b73f9c28514a1371210f89832efc85c4b1ea7131"
+    }
+  ],
   "engine_computed": [],
   "not_shown": []
 }

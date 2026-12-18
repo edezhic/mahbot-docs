@@ -1,4 +1,5 @@
 {
+  "shape": "sha256-33755d8e077f2cadaa884fa931aa5d9cd0ac24e0499c3326a3f46a3305edc9b0",
   "id": "docx/canadian-aboriginal",
   "format": "docx",
   "direct": false,
@@ -1005,6 +1006,16 @@
     ],
     "without_metric_substitute": []
   },
+  "engine_faces": [
+    {
+      "face": "Euphemia UCAS",
+      "digest": "10cec00bc47c1a5e16f5ed8102b8891b3e1c9a8928264c434ba3c923eb2933a8"
+    },
+    {
+      "face": "Times New Roman",
+      "digest": "906157e8294fdf168d83002eaabde01c2d30fc3f44977be89e33fa22f262002a"
+    }
+  ],
   "engine_computed": [
     "the page numbers a table of contents prints"
   ],

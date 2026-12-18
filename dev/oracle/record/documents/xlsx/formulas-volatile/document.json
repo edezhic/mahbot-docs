@@ -1,4 +1,5 @@
 {
+  "shape": "sha256-ef93257595017ff284e575c396e103cdb811bdf3b1817df3006c93a80ba6b2b1",
   "id": "xlsx/formulas-volatile",
   "format": "xlsx",
   "direct": true,
@@ -125,6 +126,12 @@
     ],
     "without_metric_substitute": []
   },
+  "engine_faces": [
+    {
+      "face": "Carlito",
+      "digest": "b4ff23ba370cc95a3c349336b73f9c28514a1371210f89832efc85c4b1ea7131"
+    }
+  ],
   "engine_computed": [],
   "not_shown": [
     "the layout of this workbook's pages: it states no column widths, row heights or margins, so each side lays its cells out on its own defaults and breaks the pages where its own metrics do; what this document is recorded for is the cell comparison, which reads every value it states",

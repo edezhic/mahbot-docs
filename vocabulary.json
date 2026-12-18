@@ -1927,6 +1927,13 @@
         "writing"
       ]
     },
+    "part_unreadable": {
+      "text": "the part {name} could not be read",
+      "printed_by": [
+        "reading",
+        "rendering"
+      ]
+    },
     "part_cut": {
       "text": "the part {name} is cut short, so what it states after that point is not read",
       "printed_by": [
@@ -4650,16 +4657,26 @@
         "rendering"
       ]
     },
-    "render_part_too_large": {
+    "package_part_too_large": {
       "text": "the part {name} expands past the {max} bytes one part may hold",
       "printed_by": [
+        "reading",
+        "writing",
         "rendering"
       ]
     },
-    "render_package_too_large": {
-      "text": "the package's parts together expand past the {max} bytes one render may hold",
+    "package_too_large": {
+      "text": "the package's parts together expand past the {max} bytes one package may hold",
       "printed_by": [
-        "rendering"
+        "reading",
+        "rendering",
+        "writing"
+      ]
+    },
+    "package_unreadable": {
+      "text": "the archive could not be read",
+      "printed_by": [
+        "writing"
       ]
     },
     "render_pages_max": {
@@ -5634,6 +5651,8 @@
       "rendering"
     ],
     "package_bytes_max": [
+      "reading",
+      "writing",
       "rendering"
     ],
     "part_elements_max": [

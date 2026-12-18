@@ -1,4 +1,5 @@
 {
+  "shape": "sha256-675fef17b5b2e2672d94c8a8f5fa5a07f82911ae074677e243ff905c2560d63f",
   "id": "docx/filled-report",
   "format": "docx",
   "direct": false,
@@ -177,6 +178,12 @@
     "not_metric_compatible": [],
     "without_metric_substitute": []
   },
+  "engine_faces": [
+    {
+      "face": "Times New Roman",
+      "digest": "906157e8294fdf168d83002eaabde01c2d30fc3f44977be89e33fa22f262002a"
+    }
+  ],
   "engine_computed": [],
   "not_shown": [
     "a filled value is drawn as ordinary text: a page shows what the value said and not that it came from a list item, so a repeated row and a row the template wrote out by hand look the same"

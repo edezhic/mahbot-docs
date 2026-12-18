@@ -1,4 +1,5 @@
 {
+  "shape": "sha256-f30ba7d5112d450bdf32f8eb116ec15723592c45a394cad7dfda83e2b5b44a32",
   "id": "pptx/autofit-without-scale",
   "format": "pptx",
   "direct": true,
@@ -169,6 +170,12 @@
       }
     ]
   },
+  "engine_faces": [
+    {
+      "face": "Carlito",
+      "digest": "b4ff23ba370cc95a3c349336b73f9c28514a1371210f89832efc85c4b1ea7131"
+    }
+  ],
   "engine_computed": [],
   "not_shown": []
 }

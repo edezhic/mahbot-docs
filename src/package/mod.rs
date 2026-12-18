@@ -1,0 +1,457 @@
+//! One home for OOXML package plumbing: the two archive bounds, part access, relationships,
+//! content types, family metadata and the cell-address grammar.
+//!
+//! A package is bounded twice, both bounds read from the vocabulary: one entry by
+//! `limits.zip_entry_max_bytes` and the parts together by `render.package_bytes_max`. A package
+//! past either is refused with the bound's sentence; a reading names it as its unreadable reason,
+//! an edit and a fill refuse it, and the formula reader notes it.
+//!
+//! The cut/malformed rule is [`crate::support::xml_cut_short`]'s: a reader names a cut part
+//! `part_cut`, a writer refuses a cut or malformed part it must write, and no consumer silently
+//! stops on a malformed part. Each consumer applies the rule through its own walk, naming the part
+//! with [`crate::support::part_note`] or [`crate::support::note_ending`], except the fill's root
+//! relationships part, which refuses through its invalid-XML sentence.
+
+pub(crate) mod address;
+pub(crate) mod content_types;
+pub(crate) mod family;
+pub(crate) mod rels;
+
+use std::collections::HashSet;
+use std::io::{Cursor, Read, Seek};
+
+use zip::ZipArchive;
+
+use crate::vocabulary::vocabulary;
+
+/// Why a package could not be read: the archive itself, or one of the two bounds.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum PackageError {
+    /// The archive cannot be opened or an entry cannot be read.
+    Unreadable,
+    /// One part expands past the bytes one part may hold, and the bound it reached.
+    Part {
+        /// The part's name in the archive.
+        name: String,
+        /// The bound the part reached.
+        max: u64,
+    },
+    /// The parts together expand past the bytes one package may hold, and the bound they reached.
+    Whole {
+        /// The bound the parts together reached.
+        max: u64,
+    },
+}
+
+impl PackageError {
+    /// The vocabulary sentence naming a bound this error reached, or `None` for an unreadable
+    /// archive, which each consumer words itself.
+    pub(crate) fn bound_note(&self) -> Option<String> {
+        let marks = &vocabulary().marks;
+        match self {
+            Self::Unreadable => None,
+            Self::Part { name, max } => Some(marks.format(
+                "package_part_too_large",
+                &[
+                    ("name", &crate::support::sentence_value(name.clone())),
+                    ("max", &max.to_string()),
+                ],
+            )),
+            Self::Whole { max } => {
+                Some(marks.format("package_too_large", &[("max", &max.to_string())]))
+            }
+        }
+    }
+
+    /// The message a writing refusal carries for this error.
+    pub(crate) fn message(&self) -> String {
+        self.bound_note()
+            .unwrap_or_else(|| vocabulary().marks.get("package_unreadable").to_owned())
+    }
+}
+
+/// One named entry as a streaming read found it.
+pub(crate) enum Entry {
+    /// The archive has no entry under the name.
+    Missing,
+    /// The entry is present but cannot be read whole.
+    Unreadable,
+    /// The entry's bytes.
+    Bytes(Vec<u8>),
+}
+
+/// The two archive bounds the vocabulary states: one entry and the whole package.
+#[derive(Clone, Copy)]
+pub(crate) struct Bounds {
+    /// The most bytes one entry may expand to.
+    pub(crate) entry: u64,
+    /// The most bytes the parts together may expand to.
+    pub(crate) total: u64,
+}
+
+impl Bounds {
+    /// The bounds the vocabulary states.
+    pub(crate) fn vocabulary() -> Self {
+        Self {
+            entry: vocabulary().limits.zip_entry_max_bytes,
+            total: vocabulary().render.package_bytes_max,
+        }
+    }
+
+    /// The refusal when `name` reaches `bytes` past the entry bound.
+    pub(crate) fn entry_error(&self, name: &str, bytes: u64) -> Option<PackageError> {
+        (bytes > self.entry).then(|| PackageError::Part {
+            name: name.to_owned(),
+            max: self.entry,
+        })
+    }
+
+    /// The refusal when the parts together reach `bytes` past the total bound.
+    pub(crate) fn total_error(&self, bytes: u64) -> Option<PackageError> {
+        (bytes > self.total).then_some(PackageError::Whole { max: self.total })
+    }
+}
+
+/// What the parts read so far cost toward the total bound: a streaming read of one name counts
+/// once, while [`Totals::charge_entry`] counts every archive entry, duplicate names included.
+#[derive(Default)]
+pub(crate) struct Totals {
+    total: u64,
+    seen: HashSet<String>,
+}
+
+impl Totals {
+    /// No part read yet.
+    pub(crate) fn new() -> Self {
+        Self::default()
+    }
+
+    /// The refusal when what has already been read is past `bounds`' total.
+    pub(crate) fn over(&self, bounds: Bounds) -> Option<PackageError> {
+        bounds.total_error(self.total)
+    }
+
+    /// Charge `len` bytes of one archive entry toward the total, without name deduplication.
+    pub(crate) fn charge_entry(&mut self, bounds: Bounds, len: u64) -> Result<(), PackageError> {
+        if let Some(error) = self.over(bounds) {
+            return Err(error);
+        }
+        let new_total = self.total.saturating_add(len);
+        self.total = new_total;
+        match bounds.total_error(new_total) {
+            Some(error) => Err(error),
+            None => Ok(()),
+        }
+    }
+
+    /// Refuse a declared entry size that would pass `bounds`' total before the entry is inflated.
+    pub(crate) fn check_declared_entry(
+        &mut self,
+        bounds: Bounds,
+        name: &str,
+        len: u64,
+    ) -> Result<(), PackageError> {
+        if let Some(error) = self.over(bounds) {
+            return Err(error);
+        }
+        let new_total = self.total.saturating_add(len);
+        match bounds.total_error(new_total) {
+            Some(error) => {
+                self.total = new_total;
+                tracing::warn!(%name, declared_bytes = len, "document: ZIP entry exceeds the package bound");
+                Err(error)
+            }
+            None => Ok(()),
+        }
+    }
+
+    /// [`Totals::check_declared_entry`] for a streaming read, where a repeated name is charged
+    /// once.
+    pub(crate) fn check_declared(
+        &mut self,
+        bounds: Bounds,
+        name: &str,
+        len: u64,
+    ) -> Result<(), PackageError> {
+        if self.seen.contains(name) {
+            return self.over(bounds).map_or(Ok(()), Err);
+        }
+        self.check_declared_entry(bounds, name, len)
+    }
+
+    /// Charge `len` bytes of `name` toward the total, counting a repeated name once.
+    pub(crate) fn charge(
+        &mut self,
+        bounds: Bounds,
+        name: &str,
+        len: usize,
+    ) -> Result<(), PackageError> {
+        if self.seen.contains(name) {
+            return self.over(bounds).map_or(Ok(()), Err);
+        }
+        let len = u64::try_from(len).unwrap_or(u64::MAX);
+        self.charge_entry(bounds, len)?;
+        self.seen.insert(name.to_owned());
+        Ok(())
+    }
+}
+
+/// A ZIP package read under the vocabulary's per-entry and total bounds.
+pub(crate) struct Package<R: Read + Seek> {
+    archive: ZipArchive<R>,
+    bounds: Bounds,
+    totals: Totals,
+    fault: Option<PackageError>,
+}
+
+impl<'a> Package<Cursor<&'a [u8]>> {
+    /// Open `bytes` under both bounds the vocabulary states.
+    ///
+    /// # Errors
+    ///
+    /// The archive cannot be opened.
+    pub(crate) fn open(bytes: &'a [u8]) -> Result<Self, PackageError> {
+        Self::with_bounds(bytes, Bounds::vocabulary())
+    }
+
+    /// Open `bytes` under `bounds`.
+    ///
+    /// # Errors
+    ///
+    /// The archive cannot be opened.
+    fn with_bounds(bytes: &'a [u8], bounds: Bounds) -> Result<Self, PackageError> {
+        let archive = ZipArchive::new(Cursor::new(bytes)).map_err(|_| PackageError::Unreadable)?;
+        Ok(Self {
+            archive,
+            bounds,
+            totals: Totals::new(),
+            fault: None,
+        })
+    }
+
+    /// [`Package::with_bounds`] with the bounds stated by the caller, for a test that needs a
+    /// package past a bound without building one.
+    #[cfg(test)]
+    fn open_with(bytes: &'a [u8], entry_max: u64, total_max: u64) -> Result<Self, PackageError> {
+        Self::with_bounds(
+            bytes,
+            Bounds {
+                entry: entry_max,
+                total: total_max,
+            },
+        )
+    }
+}
+
+impl<R: Read + Seek> Package<R> {
+    /// Every part's name, in archive order, with folder entries skipped.
+    pub(crate) fn names(&self) -> Vec<String> {
+        (0..self.archive.len())
+            .filter_map(|index| self.archive.name_for_index(index))
+            .filter_map(Result::ok)
+            .map(std::borrow::Cow::into_owned)
+            .filter(|name| !name.ends_with('/'))
+            .collect()
+    }
+
+    /// Whether the archive holds an entry under `name`.
+    pub(crate) fn holds(&self, name: &str) -> bool {
+        self.archive.index_for_name(name).is_some()
+    }
+
+    /// Read the named part, bounded by the per-entry bound and the package's total bound.
+    ///
+    /// # Errors
+    ///
+    /// The entry or the package together reaches its bound. The bound fault is also recorded for
+    /// [`Package::fault`].
+    pub(crate) fn read(&mut self, name: &str) -> Result<Entry, PackageError> {
+        if let Some(error) = self.totals.over(self.bounds) {
+            self.fault = Some(error.clone());
+            return Err(error);
+        }
+        let result = read_named(&mut self.archive, name, self.bounds, &mut self.totals);
+        if let Err(error) = &result {
+            self.fault = Some(error.clone());
+        }
+        result
+    }
+
+    /// Read every part in archive order, bounded by both bounds.
+    ///
+    /// # Errors
+    ///
+    /// The archive cannot be read, an entry reaches its bound, or the parts together reach the
+    /// package's bound.
+    pub(crate) fn read_all(&mut self) -> Result<Vec<(String, Vec<u8>)>, PackageError> {
+        let result = self.read_all_entries();
+        if let Err(error) = &result {
+            self.fault = Some(error.clone());
+        }
+        result
+    }
+
+    fn read_all_entries(&mut self) -> Result<Vec<(String, Vec<u8>)>, PackageError> {
+        if let Some(error) = &self.fault {
+            return Err(error.clone());
+        }
+        let mut parts = Vec::with_capacity(self.archive.len());
+        for index in 0..self.archive.len() {
+            let mut entry = self
+                .archive
+                .by_index(index)
+                .map_err(|_| PackageError::Unreadable)?;
+            if entry.is_dir() {
+                continue;
+            }
+            let name = entry
+                .name()
+                .map_err(|_| PackageError::Unreadable)?
+                .into_owned();
+            let declared = entry.size();
+            check_entry_bound(&name, declared, self.bounds)?;
+            self.totals
+                .check_declared_entry(self.bounds, &name, declared)?;
+            let bytes = read_content(&mut entry, &name, self.bounds)?;
+            self.totals
+                .charge_entry(self.bounds, u64::try_from(bytes.len()).unwrap_or(u64::MAX))?;
+            parts.push((name, bytes));
+        }
+        Ok(parts)
+    }
+
+    /// The bound fault the last read met, if any.
+    pub(crate) fn fault(&self) -> Option<&PackageError> {
+        self.fault.as_ref()
+    }
+}
+
+/// Read the named entry from `archive`, charging it toward `totals`.
+fn read_named<R: Read + Seek>(
+    archive: &mut ZipArchive<R>,
+    name: &str,
+    bounds: Bounds,
+    totals: &mut Totals,
+) -> Result<Entry, PackageError> {
+    let mut entry = match archive.by_name(name) {
+        Ok(entry) => entry,
+        Err(zip::result::ZipError::FileNotFound) => return Ok(Entry::Missing),
+        Err(_) => return Ok(Entry::Unreadable),
+    };
+    let declared = entry.size();
+    check_entry_bound(name, declared, bounds)?;
+    totals.check_declared(bounds, name, declared)?;
+    let bytes = match read_content(&mut entry, name, bounds) {
+        Ok(bytes) => bytes,
+        Err(PackageError::Unreadable) => return Ok(Entry::Unreadable),
+        Err(error) => return Err(error),
+    };
+    totals.charge(bounds, name, bytes.len())?;
+    Ok(Entry::Bytes(bytes))
+}
+
+/// Refuse an entry whose declared size passes `bounds.entry`.
+fn check_entry_bound(name: &str, declared: u64, bounds: Bounds) -> Result<(), PackageError> {
+    if let Some(error) = bounds.entry_error(name, declared) {
+        tracing::warn!(%name, declared_bytes = declared, "document: ZIP entry exceeds the decompression bound");
+        return Err(error);
+    }
+    Ok(())
+}
+
+/// Read `entry`'s bytes, refusing an entry whose read bytes pass `bounds.entry`.
+fn read_content(
+    entry: &mut impl Read,
+    name: &str,
+    bounds: Bounds,
+) -> Result<Vec<u8>, PackageError> {
+    let mut content = Vec::new();
+    entry
+        .by_ref()
+        .take(bounds.entry.saturating_add(1))
+        .read_to_end(&mut content)
+        .map_err(|_| PackageError::Unreadable)?;
+    let read = u64::try_from(content.len()).unwrap_or(u64::MAX);
+    if let Some(error) = bounds.entry_error(name, read) {
+        tracing::warn!(%name, "document: ZIP entry exceeds the decompression bound");
+        return Err(error);
+    }
+    Ok(content)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::build;
+
+    #[test]
+    fn a_package_past_a_bound_names_the_bound_and_the_part() {
+        let package = build::docx_basic();
+        match Package::open_with(&package, 8, u64::MAX).and_then(|mut package| package.read_all()) {
+            Err(PackageError::Part { name, max }) => {
+                assert!(!name.is_empty(), "the refusal names the part");
+                assert_eq!(max, 8);
+            }
+            other => panic!("a part past its bound is refused as one: {other:?}"),
+        }
+        match Package::open_with(&package, u64::MAX, 16).and_then(|mut package| package.read_all())
+        {
+            Err(PackageError::Whole { max }) => assert_eq!(max, 16),
+            other => panic!("a package past its bound is refused as one: {other:?}"),
+        }
+        assert!(matches!(
+            Package::open_with(b"not a zip", u64::MAX, u64::MAX),
+            Err(PackageError::Unreadable)
+        ));
+    }
+
+    #[test]
+    fn a_streaming_read_counts_each_part_once_toward_the_total() {
+        let bytes = build::docx_basic();
+        let parts = Package::open_with(&bytes, u64::MAX, u64::MAX)
+            .and_then(|mut package| package.read_all())
+            .expect("a package");
+        let (first, other) = parts
+            .iter()
+            .find(|(_, bytes)| !bytes.is_empty())
+            .and_then(|first| {
+                parts
+                    .iter()
+                    .find(|(name, bytes)| name != &first.0 && !bytes.is_empty())
+                    .map(|other| (first, other))
+            })
+            .expect("two parts");
+        let total = u64::try_from(first.1.len()).expect("a part size");
+        let mut package = Package::open_with(&bytes, u64::MAX, total).expect("a package");
+        assert!(
+            matches!(package.read(&first.0), Ok(Entry::Bytes(_))),
+            "the first read fits the total"
+        );
+        assert!(
+            matches!(package.read(&first.0), Ok(Entry::Bytes(_))),
+            "a repeated read of the same part counts once"
+        );
+        assert!(matches!(
+            package.read(&other.0),
+            Err(PackageError::Whole { max }) if max == total
+        ));
+        assert!(matches!(
+            package.fault(),
+            Some(PackageError::Whole { max }) if *max == total
+        ));
+    }
+
+    #[test]
+    fn every_archive_entry_is_charged_even_when_names_repeat() {
+        let mut totals = Totals::new();
+        let bounds = Bounds {
+            entry: u64::MAX,
+            total: 16,
+        };
+        totals.charge_entry(bounds, 10).expect("the first entry");
+        assert!(matches!(
+            totals.charge_entry(bounds, 10),
+            Err(PackageError::Whole { max: 16 })
+        ));
+    }
+}

@@ -2900,7 +2900,13 @@ fn derive_seed(book: &Book) -> u64 {
 pub(crate) fn compute(package: &mut dyn Package, input: &crate::FormulaInput) -> Computed {
     crate::contained::contain_panics(|| {
         let book = super::book::read(package);
-        evaluate(&book, input)
+        let mut computed = if book.failed {
+            Computed::failed()
+        } else {
+            evaluate(&book, input)
+        };
+        computed.part_notes = book.notes;
+        computed
     })
     .unwrap_or_else(|_| Computed::failed())
 }
@@ -3851,11 +3857,17 @@ mod tests {
     struct Parts(Vec<(&'static str, &'static str)>);
 
     impl super::Package for Parts {
-        fn part(&mut self, name: &str) -> Option<Vec<u8>> {
-            self.0
+        fn part(
+            &mut self,
+            name: &str,
+        ) -> Result<crate::package::Entry, crate::package::PackageError> {
+            Ok(self
+                .0
                 .iter()
                 .find(|(part, _)| *part == name)
-                .map(|(_, xml)| xml.as_bytes().to_vec())
+                .map_or(crate::package::Entry::Missing, |(_, xml)| {
+                    crate::package::Entry::Bytes(xml.as_bytes().to_vec())
+                }))
         }
 
         fn names(&mut self) -> Vec<String> {
@@ -5004,7 +5016,10 @@ mod tests {
     fn a_package_that_panics_answers_a_computation_that_computed_nothing() {
         struct Panicking;
         impl crate::formula::Package for Panicking {
-            fn part(&mut self, _name: &str) -> Option<Vec<u8>> {
+            fn part(
+                &mut self,
+                _name: &str,
+            ) -> Result<crate::package::Entry, crate::package::PackageError> {
                 panic!("a defect in the engine");
             }
             fn names(&mut self) -> Vec<String> {

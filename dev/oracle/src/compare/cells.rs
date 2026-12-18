@@ -42,10 +42,11 @@ use document_engine::test_support::{
     FormulaCell, FormulaValue, column_index, column_letters, same_number,
 };
 
+use crate::oracle::compare::RecordEntry;
 use crate::oracle::compare::words::{named, named_readable};
 use crate::oracle::corpus::Document;
 use crate::oracle::engine::Built;
-use crate::oracle::record::{CellValue, DocumentRecord};
+use crate::oracle::record::CellValue;
 use crate::oracle::workbook;
 
 named! {
@@ -156,17 +157,27 @@ impl CellOutcome {
     }
 }
 
-/// Compare one workbook's engine values against its record entry.
+/// Compare one workbook's engine values against its record entry, or report why the record
+/// refused the document.
 #[must_use]
-pub fn compare(document: &Document, built: &Built, entry: Option<&DocumentRecord>) -> CellOutcome {
-    let Some(entry) = entry else {
-        return CellOutcome::uncovered(
-            document.id,
-            format!(
-                "the record holds no entry for {}: run the oracle's `record` mode to cover it",
-                document.id
-            ),
-        );
+pub fn compare(document: &Document, built: &Built, entry: RecordEntry<'_>) -> CellOutcome {
+    let entry = match entry {
+        RecordEntry::Entry(entry) => entry,
+        RecordEntry::Refused(reason) => {
+            return CellOutcome::uncovered(
+                document.id,
+                format!("the record refused {}: {reason}", document.id),
+            );
+        }
+        RecordEntry::Missing => {
+            return CellOutcome::uncovered(
+                document.id,
+                format!(
+                    "the record holds no entry for {}: run the oracle's `record` mode to cover it",
+                    document.id
+                ),
+            );
+        }
     };
     let Some(table) = &entry.cells else {
         return CellOutcome::uncovered(

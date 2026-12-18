@@ -1,4 +1,5 @@
 {
+  "shape": "sha256-0d0ab24a65b69005a45466cb98f161f8c34067d84049f11ee47603c2b01635eb",
   "id": "xlsx/workbook",
   "format": "xlsx",
   "direct": false,
@@ -606,6 +607,12 @@
     "not_metric_compatible": [],
     "without_metric_substitute": []
   },
+  "engine_faces": [
+    {
+      "face": "Carlito",
+      "digest": "b4ff23ba370cc95a3c349336b73f9c28514a1371210f89832efc85c4b1ea7131"
+    }
+  ],
   "engine_computed": [],
   "not_shown": [
     "cell comments: the export draws no comment indicator",

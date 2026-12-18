@@ -26,9 +26,9 @@ from (`sources.json`).
 | `reading_order` | The thresholds a PDF page's text order is reconstructed by: the duplicate-draw tolerance, what makes a column prose and a line one of the whole block, the narrowest gutter, the baseline band, the spacing that sets a page's own line apart from a column, the balance two columns must keep, and the length and aspect that make a drawn line a ruling line. They are not bounds. |
 | `limits` | The reader and producer caps: the ZIP entry, XML depth, Word table/style/field/link, Excel range-probe, chart, number-format, PDF mark/field/catalogue, edit-work and multi-file bounds. Three of them — `pdf_catalogue_max`, `pdf_catalogue_chars_max` and `edit_work_max_code_units` — are vocabulary values nothing re-derives. |
 | `engine` | The bounds the engine states for itself: the paragraph-, template- and object-nesting caps, the copies and bytes a fill may add, the gaps of one name a fill names, the depth of the object graph the PDF body scan builds, the bytes one look at what comes next may inspect, the bytes one PDF stream chain it decodes may expand to, the columns a table row may state and a PowerPoint table's grid is read over, a page's reading-order characters, drawn lines and candidate gutters, the longest fault one part's reader prints, the three an equation's walk is bounded by — its depth, the elements its tree may hold and the characters its linear form prints — and the bounds a formula's evaluation is held to, from its nesting to the longest defined name a workbook may state. Each entry's own doc states the value and what it counts. |
-| `render` | The page renderer's bounds: the pages one call may produce, the page a document may state, the things one page may draw, the names one report line lists, the bytes its page rasters and the pictures they embed may hold, the bytes of picture parts it reads and of a package it reads, the elements one part's tree may hold, the tab stops a paragraph may state and the tabs it may hold, the line band, the gap that makes a space between two runs, the smallest box that counts as a picture, the bounds a font file is opened and parsed under (files discovered, their size, tables and glyphs, collection faces, composite depth, what a process and a document keep parsed, the decisions one document keeps, and the faces one page may draw in), and the three the shaper states for what a face's own layout tables may make of one unit. The picture's long side and scale ceiling stay in `reading`, where the raster envelope already lives, and name the renderer as a second enforcer; so does the largest side a picture a page embeds may claim, which the reading applies before it decodes an image and the renderer before it embeds one. Each bound's doc states the value and the reason it has that value; the three thresholds a line or a picture is grouped by are stated data rather than limits, and the restatement scan names them. The shape renderer's guide-formula depth, custom path commands, group nesting, arrowhead size, picture-tile, curve-step, reflection-strip, alpha-step, gradient-stop and effect-entry bounds are stated with them. |
+| `render` | The page renderer's bounds: the pages one call may produce, the page a document may state, the things one page may draw, the names one report line lists, the bytes its page rasters and the pictures they embed may hold, the bytes of picture parts it reads and of a package it reads, the elements one part's tree may hold, the tab stops a paragraph may state and the tabs it may hold, the line band, the gap that makes a space between two runs, the smallest box that counts as a picture, the bounds a font file is opened and parsed under (files discovered, their size, tables and glyphs, collection faces, composite depth, what a process and a document keep parsed, the decisions one document keeps, and the faces one page may draw in), and the three the shaper states for what a face's own layout tables may make of one unit. The picture's long side and scale ceiling stay in `reading`, where the raster envelope already lives, and name the renderer as a second enforcer; so does the largest side a picture a page embeds may claim, which the reading applies before it decodes an image and the renderer before it embeds one. Each bound's doc states the value and the reason it has that value; the three thresholds a line or a picture is grouped by are stated data rather than limits, and the section table names them. The shape renderer's guide-formula depth, custom path commands, group nesting, arrowhead size, picture-tile, curve-step, reflection-strip, alpha-step, gradient-stop and effect-entry bounds are stated with them. |
 | `page` | The one canvas the renderer draws a document that states none on, and the paper sizes a workbook's `pageSetup` names: the default width, height and margin, where a header and a footer stand from the page's own edges, the default column width and row height in twips, the `paperSize` codes that mean this page, and the other codes' sizes. It is stated data rather than a bound, so it is not classified in `enforced`; the rendering half is its only reader — a created PDF's page is the `create` section's — so one page size is stated once. |
-| `create` | The layout a created PDF lays its content out with, and the fragments its Word-only refusal is composed from. `heading_size_points` states one point size per level of `rules.heading_levels`, and the list of levels stays in `rules`, its one home; a crate-side test holds the refusal sentence to it, so neither can drift. `pdf_page_width_pt` and `pdf_page_height_pt` state the page a created PDF is laid out on, apart from the rendering canvas so a change to one cannot move the other. `word_only_features` holds the words a block, a footnote, a running header and a running footer are named by; they are not marks — the sentence they are interpolated into is — but the restatement scan reads them too, so a fragment spelled in code fails it. |
+| `create` | The layout a created PDF lays its content out with, and the fragments its Word-only refusal is composed from. `heading_size_points` states one point size per level of `rules.heading_levels`, and the list of levels stays in `rules`, its one home; a crate-side test holds the refusal sentence to it, so neither can drift. `pdf_page_width_pt` and `pdf_page_height_pt` state the page a created PDF is laid out on, apart from the rendering canvas so a change to one cannot move the other. `word_only_features` holds the words a block, a footnote, a running header and a running footer are named by; they are not marks — the sentence they are interpolated into is — but the mark check reads them too, so a fragment spelled in code fails it. |
 | `namespaces` | The namespaces the engine recognises, each with the name the engine calls it, the conventional prefix the crate's own names are written in and every URI that means it: the transitional spelling first and the strict spelling of the same vocabulary second where the format states one. Several namespaces — the package relationships, the content types, the spreadsheet vocabulary — are spelled with the default declaration, so the table states the name the engine calls each and a walk matches that rather than a prefix; `src/names.rs` is where a part's own declarations are resolved through it, and where what the engine does with a name it does not recognise is stated. It is stated data rather than a bound, so it is not classified in `enforced`. |
 | `marks` | The fixed words, labels, templates and note fragments a reading, an operation or a rendering prints, by key, each with the producers that print it. `{name}` placeholders are replaced with `Marks::format`. A mark the `rules` section already states (a Word tracked-change or chart label, a peripheral part's kind, a PDF form word) is not repeated here: `src/vocabulary.rs` reads it from `rules` under its key. A note with no values ("the workbook declares no sheets") is a fixed sentence and lives here; one that interpolates values is composed at the reporting site from this section's fragments and marks. |
 | `derived_marks` | The `rules` sections whose values are printed marks (Word marks and their chart labels, slide labels, PDF form words and field kinds, metadata keys, and peripheral parts), each naming the producers that print them today. The Word marks and peripheral parts are printed by both halves — a reading labels them and a Word edit names them in a refusal — and so are the presentation marks and slide labels, which a presentation edit names in a refusal and prints for a slide it could not read. The PDF form words and field kinds and the metadata keys are the reading's alone; a chart's labels live in `docx_marks`, so both halves print them. They live in `rules` as request vocabulary; this section says they are marks too. |
@@ -76,10 +76,10 @@ sheet's name is delivered as the document states it, folded only to one line.
 
 A bound is stated once, in this file, and read by the code that enforces it; a bound whose consumer
 has not landed yet is stated ahead of it, so a caller and the engine agree on one number from the
-start. No reading bound or printed mark is restated in code. The one exception is an
-implementation's own loop bound, such as the most name suffixes the collision guard tries: it
-bounds a loop rather than a reading, so it lives beside the loop and is named in the test's
-reviewed list.
+start. A printed mark is caught by a test when it is restated in code, and a bound is held by the
+identifier-path tests in both directions — a half the map names reads the entry, and a half that
+reads an entry the map names. An implementation's own loop bound, such as the most name suffixes
+the collision guard tries, bounds a loop rather than a reading, so it lives beside the loop.
 
 ## Who enforces what
 
@@ -120,11 +120,13 @@ The `enforced` map is the reading of every bound and every `reading_order` thres
   `src/font/pdf/draw.rs`'s. The picture's long side and scale ceiling are the reading's raster
   envelope, which the renderer enforces too, so those two entries name both sides; the line band, the
   gap and the smallest picture are the record's thresholds too, and the oracle's extractor reads the
-  same entries. The reading's own per-entry archive bound (`limits.zip_entry_max_bytes`) is enforced
-  by both halves as well, since a renderer draws the package the reading would read. The package's
-  total is the renderer's own, not the PDF decoder's container ceiling: a rendering holds a whole
-  package at once, so its bound sits where a modest machine still has room, and it fires before the
-  process is at risk;
+  same entries. Both archive bounds — one entry by `limits.zip_entry_max_bytes` and the parts
+  together by `render.package_bytes_max` — are enforced by the reading, the writing and the
+  rendering halves through the shared package layer (`src/package/`); a package past either is
+  refused, with the reading, the writing and the rendering naming the bound through
+  `package_part_too_large` and `package_too_large`. The total is not the PDF
+  decoder's container ceiling: a rendering holds a whole package at once, so its bound sits where a
+  modest machine still has room, and it fires before the process is at risk;
 - the **page** section is stated data rather than a bound, and the rendering half is its only
   reader: the page a document that states none is drawn on (`page.width_pt`, `page.height_pt`,
   `page.margin_pt`), where a section that states no margins stands its header and its footer
@@ -233,7 +235,7 @@ invisible gap.
 - **A sentence the reading composes.** A note that interpolates values ("slide 3 could not be
   read") is composed at the reporting site from this file's fragments and marks, not stated whole.
   A note with no values is a fixed sentence and is in `marks`, so a restatement of it in code fails
-  the scan.
+  the mark check.
 - **A sentence the caller composes from a reading.** The no-text sentence, the spilled-text note
   and the sentence about pictures left out are chosen by the caller from what a reading returned,
   so they are the caller's prose.
@@ -245,44 +247,25 @@ invisible gap.
 - **A decoder's algorithm constants.** A number-format value limit or a date epoch is part of the
   decoder that uses it, not a bound the engine states.
 - **Format knowledge.** Magic bytes, part names, extensions and XML schema words are the reader's
-  own knowledge of a format, not vocabulary. Where such a name or number happens to equal a mark or
-  a bound, it is listed once in `tests/vocabulary.rs` with its reason, not exempted by a blanket
-  rule.
+  own knowledge of a format, not vocabulary. Where such a name happens to equal a mark, it is listed once in
+  `tests/vocabulary.rs` with its reason, not exempted by a blanket rule.
 - **The corpus.** `src/test_support/` is generated test data — the one home of the document
   builders, shared by the crate's tests and the harness. Its document names and round numbers are
-  not the engine's statement of a bound, so the restatement scan does not read it.
+  not the engine's statement of a bound, so the mark check does not read it.
 
 ## The restatement check
 
-`tests/vocabulary.rs` scans the crate's `src/` and its layout data for a literal that repeats a
-limit or a mark and fails on a match. It reads:
+`tests/vocabulary.rs` scans the crate's `src/` for a literal that repeats a printed mark and fails on
+a match. A restated printed sentence is caught by a test; a bound is held by the identifier-path
+tests in both directions — a half the map names reads the entry, and a half that reads an entry the
+map names — not by a literal scan. The mark scan reads:
 
 - every `.rs` file under `src/`, including `src/vocabulary.rs`, except the generated corpus under
   `src/test_support/` and the formula library's function files under `src/formula/functions/`
   (Excel's own function semantics — an argument position, a radix, a calendar constant — rather than
-  a bound the engine enforces), stopping at a `#[cfg(test)]` module. The function library is still
-  scanned for the engine's own `formula_*` bounds, so a bound hard-coded there is not invisible;
-- the layout data files under `assets/docx-layout/` — `widths.json`, `more_widths.json`,
-  `arabic_widths.json`, `unicode.json`, `east_asian.json`, `constants.json` and `modules.json` — and
-  the records that ship with them (`sources.json`, whose numbers are counts of programs and code
-  points, and `moves.json`, whose numbers are the widths, line metrics and code points that moved) —
-  as data: a value is a finding
-  when it equals a vocabulary bound **in the same unit** *and* the quantity the data states for it
-  names the same thing the bound's key does. A numeral that coincides with a bound of another
-  quantity or another unit is not a restatement (a width in thousandths of an em is not a page count
-  in pages, a pass cap is not a raster scale, and a module's version number is not a bound at all).
-  The source scan keeps its reviewed `EXEMPTIONS` entries, each stating what its number counts as
-  well as why it is exempt, and a test holds each of them to the same rule: a quantity that names the
-  colliding bound's quantity would fail it. The entry is the one home of both the exemption and its
-  quantity;
+  a bound the engine enforces), stopping at a `#[cfg(test)]` module;
 - a string literal's value — normal, byte or raw, with escapes decoded where they apply — compared
-  exactly with a mark; a one-word mark included;
-- a decimal numeric literal in code whose value is one of the vocabulary's bounds — every entry of
-  `reading`, `limits`, `engine` and `render`, except the three `render` thresholds the section table
-  names as stated data rather than limits. Every bound is scanned; there is no size threshold. The
-  `reading_order` section is not scanned: its entries are small numbers that coincide with literals
-  stating something else entirely all over the crate, so a scan would report restatements that are
-  not ones. Each is read through its own accessor, which is what holds it.
+  exactly with a mark; a one-word mark included.
 
 The mark set is the `marks` section plus the `derived_marks` sections of `rules` a reading or the
 writing half prints (`ppt_marks`, `ppt_slide_labels`, `pdf_form_words`, `pdf_field_kinds`, each
@@ -290,38 +273,29 @@ writing half prints (`ppt_marks`, `ppt_slide_labels`, `pdf_form_words`, `pdf_fie
 metadata field's key), plus the fragments the `create` section states for its Word-only refusal,
 which are composed into a sentence rather than printed on their own. The marks read from `rules` are
 therefore scanned in their one home. The `marks` section includes the fixed note sentences, so a
-restated note fails the scan; a note the reader composes with values is composed from fragments and
+restated note fails the check; a note the reader composes with values is composed from fragments and
 is not a whole sentence in the set. A rule that is request vocabulary — an alignment, a size, a
 header or footer part the engine asks for — is not a printed mark and is not scanned.
 
-Two reviewed lists carry what a test needs named rather than read, each entry tied to the file or
-bound it covers:
+One reviewed list carries what the check needs named rather than read: `FORMAT_NAMES` names the
+format knowledge a file states — an extension, an Info dictionary key, a Word package part, an
+annotation subtype, an element or placeholder name, a value or attribute name an edit's request
+states. A name is an exact literal, so the file that matches the format is the scope; each still
+collides with a vocabulary mark, and a test fails when an entry stops colliding, so the list cannot
+rot into silence. The mark check does not fire on a format name in the file that states it, and the
+same word in another file still fails.
 
-- `FORMAT_NAMES` — the names a file needs as format knowledge: an extension, an Info dictionary key,
-  a Word package part, an annotation subtype, an element or placeholder name, a value or attribute
-  name an edit's request states. A name is an exact literal, so the file that matches the format is
-  the scope; each still collides with a vocabulary mark, and a test fails when an entry stops
-  colliding, so the list cannot rot into silence;
-- `EXEMPTIONS` — the constants a file states that coincide with a bound without being one. Each names
-  the one file and value it covers, how many occurrences of it the file states, what the number
-  counts, and why it is not a restatement; entries for one file and value are summed into one
-  exemption. A number the layout port states also carries its quantity, and a number whose quantity
-  names the same thing a bound's key does is that bound restated, so it must be read from the
-  vocabulary instead — the column bound the layout shares with the rules is read that way, not
-  exempted.
+The layout data under `assets/docx-layout/` — `widths.json`, `more_widths.json`,
+`arabic_widths.json`, `unicode.json`, `east_asian.json`, `constants.json` and `modules.json`, and
+the records that ship with them (`sources.json`, whose numbers are counts of programs and code
+points, and `moves.json`, whose numbers are the widths, line metrics and code points that moved) —
+is checked as data: a value is a finding when it equals a vocabulary bound **in the same unit** *and*
+the quantity the data states for it names the same thing the bound's key does. A numeral that
+coincides with a bound of another quantity or another unit is not a restatement (a width in
+thousandths of an em is not a page count in pages, a pass cap is not a raster scale, and a module's
+version number is not a bound at all).
 
-Neither silences the check wholesale: a coincidence in a file that does not state the value fails
-until it is added with a reason. Because the scope is the file, the value and the number of
-occurrences its entries account for, a further literal of an already-exempted value in that file is a
-restatement until it is reviewed into the entry — the list cannot mask a bound restated beside a
-constant it already covers. The mark check does not fire on a format name, nor the number check on a
-specification constant, and the same word or number in another file still fails. The number scan is
-deliberately a cheap heuristic — file, value and count, with no site — so a rename or a reformat never
-fails it. The number check scans `reading`, `limits`, `engine` and `render` apart from the three
-`render` thresholds the section table names as stated data, and does not scan `reading_order`, whose
-entries are thresholds rather than bounds; a cap restated in code therefore fails wherever it lives.
-
-What it cannot see, and why that is recorded rather than fixed:
+What the mark check cannot see, and why that is recorded rather than fixed:
 
 - `tests/` and the `#[cfg(test)]` modules: a fixture's round numbers and expected strings are not
   the engine's statement of a limit, and a formatter test necessarily spells a mark to exercise it;
@@ -329,19 +303,9 @@ What it cannot see, and why that is recorded rather than fixed:
 - comments: line and block comments are removed, so a mark in a comment is prose, not a finding;
 - a mark embedded in a longer literal: the literal's whole value is compared with a mark, so a mark
   that is only part of a string is invisible;
-- hex, octal and binary literals, and values computed at run time;
-- a restatement that replaces a reviewed occurrence of the same number: the count is the scope, not
-  the purpose, so the scan cannot tell a specification constant from a bound written over it;
 - an escape other than `\n`, `\t`, `\r`, `\0`, `\\`, `\"`, `\'` or `\u{…}`: it is left as written,
   so a mark spelled with `\xNN` is invisible;
-- any other crate and a caller's sources;
-- a synonym in a quantity: an exemption states what its number counts, and the rule that a number
-  coinciding with a bound must count something else decides "the same quantity" by matching words of
-  the bound's key inside that phrase. A phrase that says "extent" where the key says `length` passes
-  a restatement the rule means to catch, and one that happens to share a word with an unrelated
-  bound fails spuriously; the quantity is reviewed prose, so a reviewer is the check;
-- coincidence: a literal that happens to equal a limit fails whether or not it was meant as one,
-  which is the intended strictness.
+- any other crate and a caller's sources.
 
 ## Standing alone
 

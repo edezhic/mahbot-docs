@@ -285,17 +285,6 @@ impl Scopes {
         name_of(self.declared_namespace(name)?)
     }
 
-    /// Whether any prefix in scope means the namespace `namespace`, the default declaration
-    /// included: what a scan for a name in that namespace asks before it walks the bytes.
-    pub(crate) fn binds(&self, namespace: &str) -> bool {
-        self.default().and_then(name_of) == Some(namespace)
-            || self
-                .declared
-                .values()
-                .filter_map(|bindings| bindings.last())
-                .any(|uri| name_of(uri) == Some(namespace))
-    }
-
     /// An element's conventional name, or `None` when its namespace is one the vocabulary does not
     /// state.
     fn known_element(&self, name: &str) -> Option<String> {

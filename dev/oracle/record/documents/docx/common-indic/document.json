@@ -1,4 +1,5 @@
 {
+  "shape": "sha256-33755d8e077f2cadaa884fa931aa5d9cd0ac24e0499c3326a3f46a3305edc9b0",
   "id": "docx/common-indic",
   "format": "docx",
   "direct": false,
@@ -979,6 +980,16 @@
     ],
     "without_metric_substitute": []
   },
+  "engine_faces": [
+    {
+      "face": "MuktaMahee Bold",
+      "digest": "1b3107a0b99ccf581ea8b1a3fd36abaee4681d2312d333576e05f13b81f157cc"
+    },
+    {
+      "face": "Times New Roman",
+      "digest": "906157e8294fdf168d83002eaabde01c2d30fc3f44977be89e33fa22f262002a"
+    }
+  ],
   "engine_computed": [
     "the page numbers a table of contents prints"
   ],

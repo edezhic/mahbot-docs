@@ -255,15 +255,8 @@ pub fn fraction_string(changed: u64, total: u64) -> String {
 }
 
 impl Fractions {
-    /// Read the fractions under `root`, against the record's own documents.
-    ///
-    /// # Errors
-    ///
-    /// The file cannot be read or parsed, its shape is not this tool's, a document is not one the
-    /// corpus declares or is not a page-claimed document, a page repeats, the record holds no such
-    /// document or page, the stated class is not the one the record derives, a fraction states no
-    /// pixels, changed pixels exceed the total, or the stated fraction does not match its counts.
-    pub fn read(root: &Path, documents: &BTreeMap<String, DocumentRecord>) -> Result<Self, String> {
+    /// Parse the fractions file under `root` and check its shape, without judging its entries.
+    pub(crate) fn parse(root: &Path) -> Result<Self, String> {
         let path = path(root);
         let bytes = std::fs::read(&path)
             .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
@@ -276,8 +269,42 @@ impl Fractions {
                 fractions.schema
             ));
         }
+        Ok(fractions)
+    }
+
+    /// Read the fractions under `root`, against the record's own documents.
+    ///
+    /// # Errors
+    ///
+    /// The file cannot be read or parsed, its shape is not this tool's, a document is not one the
+    /// corpus declares or is not a page-claimed document, a page repeats, the record holds no such
+    /// document or page, the stated class is not the one the record derives, a fraction states no
+    /// pixels, changed pixels exceed the total, or the stated fraction does not match its counts.
+    pub fn read(root: &Path, documents: &BTreeMap<String, DocumentRecord>) -> Result<Self, String> {
+        Self::parse(root)?.validate(root, documents, &BTreeSet::new())
+    }
+
+    /// Read the fractions under `root` for a record, ignoring entries of documents the record
+    /// refused: those documents are reported as not compared rather than refusing the whole run.
+    ///
+    /// # Errors
+    ///
+    /// As [`Fractions::read`], for every entry whose document the record did not refuse.
+    pub fn read_for(root: &Path, record: &Record) -> Result<Self, String> {
+        let refused: BTreeSet<&str> = record.refused.keys().map(String::as_str).collect();
+        Self::parse(root)?.validate(root, &record.documents, &refused)
+    }
+
+    /// Validate every entry against the record's documents, skipping refused documents.
+    pub(crate) fn validate(
+        self,
+        root: &Path,
+        documents: &BTreeMap<String, DocumentRecord>,
+        refused: &BTreeSet<&str>,
+    ) -> Result<Self, String> {
+        let path = path(root);
         let mut seen = std::collections::BTreeSet::new();
-        for entry in &fractions.pages {
+        for entry in &self.pages {
             let Some(document) = corpus::documents()
                 .iter()
                 .find(|document| document.id == entry.document)
@@ -302,6 +329,9 @@ impl Fractions {
                     entry.document,
                     entry.page
                 ));
+            }
+            if refused.contains(entry.document.as_str()) {
+                continue;
             }
             let Some(record) = documents.get(&entry.document) else {
                 return Err(format!(
@@ -357,7 +387,7 @@ impl Fractions {
                 ));
             }
         }
-        Ok(fractions)
+        Ok(self)
     }
 
     /// The recorded fraction for one page.
@@ -366,6 +396,28 @@ impl Fractions {
         self.pages
             .iter()
             .find(|entry| entry.document == document && entry.page == page)
+    }
+}
+
+/// Merge newly measured fractions into the recorded ones: every re-measured document's entries are
+/// replaced and every other document's entries are kept untouched, sorted by document and page.
+#[must_use]
+pub fn merge(existing: &Fractions, measured: &Fractions, replaced: &BTreeSet<String>) -> Fractions {
+    let mut pages: Vec<FractionRecord> = existing
+        .pages
+        .iter()
+        .filter(|entry| !replaced.contains(&entry.document))
+        .cloned()
+        .collect();
+    pages.extend(measured.pages.iter().cloned());
+    pages.sort_by(|one, other| {
+        one.document
+            .cmp(&other.document)
+            .then(one.page.cmp(&other.page))
+    });
+    Fractions {
+        schema: SCHEMA,
+        pages,
     }
 }
 
@@ -459,21 +511,26 @@ pub fn calibration_path(root: &Path) -> Result<PathBuf, String> {
     ))
 }
 
-/// Measure every compared Office page's pixel fraction in the record at `root` with the calibration
-/// at `calibration_path`, without writing the file.
+/// Measure the pixel fractions of `documents`, or of every compared Office document when `None`,
+/// in the record `record` at `root` with the calibration at `calibration_path`, without writing
+/// the file.
 ///
 /// # Errors
 ///
-/// The record or its calibration cannot be read, a corpus document cannot be built or rendered, or
-/// the temporary area cannot be made.
-pub fn measure(root: &Path, calibration_path: &Path) -> Result<Fractions, String> {
+/// The calibration cannot be read, a corpus document cannot be built or rendered, or the temporary
+/// area cannot be made.
+pub fn measure(
+    record: &Record,
+    root: &Path,
+    calibration_path: &Path,
+    documents: Option<&BTreeSet<String>>,
+) -> Result<Fractions, String> {
     let calibration_bytes = std::fs::read(calibration_path)
         .map_err(|error| format!("cannot read {}: {error}", calibration_path.display()))?;
     let calibration: Calibration = serde_json::from_slice(&calibration_bytes)
         .map_err(|error| format!("cannot read {}: {error}", calibration_path.display()))?;
     calibration.validate()?;
     let tolerances = &calibration.office;
-    let record = Record::load(root)?;
     let mut fonts: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
     for face in &record.identity.fonts.faces {
         fonts.insert(face.face.clone(), face.family.clone());
@@ -487,6 +544,11 @@ pub fn measure(root: &Path, calibration_path: &Path) -> Result<Fractions, String
     let mut pages = Vec::new();
     for document in corpus::documents() {
         if document.layout != corpus::Layout::PagesClaimed {
+            continue;
+        }
+        if let Some(only) = documents
+            && !only.contains(document.id)
+        {
             continue;
         }
         let Some(entry) = record.documents.get(document.id) else {

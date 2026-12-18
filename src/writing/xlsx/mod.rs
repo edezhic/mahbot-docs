@@ -53,32 +53,14 @@ use crate::operation::Failure;
 use crate::support::{column_letters, escaped_x_string, resolve_part};
 use crate::vocabulary::vocabulary;
 
-/// The workbook part every sheet, style and defined name is reached through.
-const WORKBOOK: &str = "xl/workbook.xml";
-
-/// The workbook's own relationship list.
-const WORKBOOK_RELS: &str = "xl/_rels/workbook.xml.rels";
-
-/// The conventional styles part: what a package that names none is read at, and the name an
-/// edit that brings formatting to such a workbook writes.
-const STYLES: &str = "xl/styles.xml";
-
-/// The content type and relationship type a styles part is declared and named with.
-const STYLES_CONTENT_TYPE: &str =
-    "application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml";
-const STYLES_REL_TYPE: &str =
-    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles";
-
-/// The content type and relationship type a worksheet part is declared and named with.
-const WORKSHEET_CONTENT_TYPE: &str =
-    "application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml";
-const WORKSHEET_REL_TYPE: &str =
-    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet";
-
-/// The content type and relationship type a drawing part is declared and named with.
-const DRAWING_CONTENT_TYPE: &str = "application/vnd.openxmlformats-officedocument.drawing+xml";
-const DRAWING_REL_TYPE: &str =
-    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing";
+use crate::package::family::{
+    DRAWING_CONTENT_TYPE, DRAWING_REL_TYPE, WORKBOOK_PART as WORKBOOK,
+    WORKBOOK_RELS_PART as WORKBOOK_RELS, XLSX_CHARTSHEETS_PREFIX as CHARTSHEETS_DIRECTORY,
+    XLSX_DRAWINGS_DIRECTORY as DRAWINGS_DIRECTORY, XLSX_MEDIA_PREFIX as MEDIA_DIRECTORY,
+    XLSX_SHEET_CONTENT_TYPE as WORKSHEET_CONTENT_TYPE,
+    XLSX_STYLES_CONTENT_TYPE as STYLES_CONTENT_TYPE, XLSX_STYLES_PART as STYLES,
+    XLSX_STYLES_REL_TYPE as STYLES_REL_TYPE, XLSX_WORKSHEET_REL_TYPE as WORKSHEET_REL_TYPE,
+};
 
 /// The spreadsheet drawing's own namespace, from the vocabulary, and the directories a workbook
 /// keeps a picture's bytes and the drawing that anchors it in. Word and PowerPoint spell the
@@ -86,12 +68,6 @@ const DRAWING_REL_TYPE: &str =
 fn xdr_ns() -> &'static str {
     vocabulary().namespaces.uri("xdr", 0)
 }
-const MEDIA_DIRECTORY: &str = "xl/media/";
-const DRAWINGS_DIRECTORY: &str = "xl/drawings/";
-
-/// Where a chart sheet's part lives: a `<sheet>` list holds both kinds, and this tool edits
-/// worksheets only.
-const CHARTSHEETS_DIRECTORY: &str = "xl/chartsheets/";
 
 /// A chart, as the format names its part: a chart's colour or style sidecar
 /// (`xl/charts/colors1.xml`) is not one, and raises no caveat of its own.
@@ -549,7 +525,7 @@ fn workbook_sheet_list(editor: &mut Editor) -> Result<SheetList, Failure> {
                     .filter(|value| is_digits(value))
                     .and_then(|value| value.parse().ok()),
                 id: id.map(str::to_string),
-                rel_type: relation.map(|entry| entry.rel_type.clone()),
+                rel_type: relation.map(|entry| entry.kind.clone()),
                 part: target.map_or_else(
                     || format!("xl/worksheets/sheet{}.xml", index.saturating_add(1)),
                     |target| resolve_part("xl/", target),
@@ -614,12 +590,12 @@ fn sheet_part(editor: &mut Editor, name: Option<&str>) -> Result<SheetRef, Failu
         || entry
             .rel_type
             .as_ref()
-            .is_some_and(|kind| kind.ends_with("/chartsheet"));
+            .is_some_and(|kind| kind.ends_with(crate::package::family::REL_CHARTSHEET));
     if chart
         || entry
             .rel_type
             .as_ref()
-            .is_some_and(|kind| !kind.ends_with("/worksheet"))
+            .is_some_and(|kind| !kind.ends_with(crate::package::family::REL_WORKSHEET))
     {
         return Err(Failure::usage(marks.format(
             if chart {
@@ -689,7 +665,7 @@ fn cell_address(value: Option<&Value>, what: &str) -> Result<Address, Failure> {
             ],
         )));
     }
-    let Some(column) = xml::column_of(letters) else {
+    let Some(column) = crate::package::address::column_value(letters) else {
         return Err(Failure::usage(marks.format(
             "edit_address_column",
             &[
@@ -714,15 +690,11 @@ fn cell_address(value: Option<&Value>, what: &str) -> Result<Address, Failure> {
 
 /// The letters and digits of an A1 reference, `None` for a value in another shape.
 fn split_address(value: &str) -> Option<(&str, &str)> {
-    let split = value.find(|character: char| character.is_ascii_digit())?;
-    let (letters, digits) = value.split_at(split);
-    if letters.is_empty()
-        || !letters.bytes().all(|byte| byte.is_ascii_alphabetic())
-        || !is_digits(digits)
-    {
+    let address = crate::package::address::parse_cell(value)?;
+    if address.absolute() {
         return None;
     }
-    Some((letters, digits))
+    Some((address.column?.text, address.row?.text))
 }
 
 /// The row a caller's own `row` field names.
@@ -2739,5 +2711,25 @@ mod tests {
         let failure = insert_worksheet_child("<worksheet/>", "notAChild", "<notAChild/>")
             .expect_err("the sequence does not list the name");
         assert!(!failure.is_usage(), "{failure:?}");
+    }
+
+    #[test]
+    fn an_edit_address_keeps_its_own_acceptance() {
+        assert_eq!(split_address("a1"), Some(("a", "1")));
+        assert_eq!(split_address("$A1"), None);
+        assert_eq!(split_address("A1B"), None);
+        let shape = cell_address(Some(&json!("$A1")), "cell").expect_err("a pin is refused");
+        assert_eq!(
+            shape.reason,
+            vocabulary().marks.format(
+                "edit_address_shape",
+                &[("what", "cell"), ("value", "\"$A1\"")]
+            )
+        );
+        let column = cell_address(Some(&json!("XFE1")), "cell").expect_err("past the grid");
+        assert!(column.reason.contains("XFD"), "{}", column.reason);
+        let row = cell_address(Some(&json!("A1048577")), "cell").expect_err("past the grid");
+        assert!(row.reason.contains("1048576"), "{}", row.reason);
+        assert!(cell_address(Some(&json!("a1")), "cell").is_ok());
     }
 }

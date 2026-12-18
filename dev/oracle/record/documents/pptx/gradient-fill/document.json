@@ -1,4 +1,5 @@
 {
+  "shape": "sha256-9b18840020c22e6ffbda2c6d8a9516c8042b39c71394656f7789042b8d955903",
   "id": "pptx/gradient-fill",
   "format": "pptx",
   "direct": true,
@@ -4200,6 +4201,7 @@
       }
     ]
   },
+  "engine_faces": [],
   "engine_computed": [],
   "not_shown": []
 }

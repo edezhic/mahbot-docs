@@ -18,7 +18,7 @@ use crate::oracle::run;
 
 /// Run the record's entry point with `args`.
 pub fn run(args: &[String]) -> i32 {
-    let (recording, root) = match start(args, crate::modes::recording_permitted()) {
+    let (recording, root, documents) = match start(args, crate::modes::recording_permitted()) {
         Ok(Some(started)) => started,
         Ok(None) => return 0,
         Err(message) => return refuse(&message),
@@ -30,7 +30,11 @@ pub fn run(args: &[String]) -> i32 {
     let mut out = stdout.lock();
     let started = std::time::Instant::now();
     let outcome = if recording {
-        run::record(&root, &mut out)
+        if documents.is_empty() {
+            run::record(&root, &mut out)
+        } else {
+            run::record_subset(&root, &documents, &mut out)
+        }
     } else {
         run::verify(&root, &mut out)
     };
@@ -62,15 +66,29 @@ pub fn run(args: &[String]) -> i32 {
 /// A pure function of its arguments and the permission, so a test proves the refusal without a
 /// survey and without touching the record. `Ok(None)` means `--help` was asked for; the opt-in is
 /// checked after it, so help answers without the variable.
-pub(crate) fn start(args: &[String], permitted: bool) -> Result<Option<(bool, PathBuf)>, String> {
+pub(crate) fn start(
+    args: &[String],
+    permitted: bool,
+) -> Result<Option<(bool, PathBuf, Vec<String>)>, String> {
     let mut arguments = args.iter();
     let mut recording = false;
     let mut root = run::record_root();
+    let mut documents = Vec::new();
     while let Some(argument) = arguments.next() {
         match argument.as_str() {
             "--record" => recording = true,
             "--root" => {
                 root = crate::modes::value(arguments.next().map(String::as_str), "--root")?.into()
+            }
+            "--document" => {
+                let id = crate::modes::value(arguments.next().map(String::as_str), "--document")?;
+                if !crate::oracle::corpus::documents()
+                    .iter()
+                    .any(|document| document.id == id)
+                {
+                    return Err(format!("the corpus declares no document {id}"));
+                }
+                documents.push(id);
             }
             "--help" | "-h" => {
                 crate::modes::out(USAGE);
@@ -79,13 +97,16 @@ pub(crate) fn start(args: &[String], permitted: bool) -> Result<Option<(bool, Pa
             other => return Err(format!("unknown argument {other}")),
         }
     }
+    if !recording && !documents.is_empty() {
+        return Err("--document names a document to re-record and needs --record".to_string());
+    }
     if recording && !permitted {
         return Err(format!(
             "record: refusing to rewrite the committed record: set {}=1 to mean it",
             crate::modes::RECORD_ENV
         ));
     }
-    Ok(Some((recording, root)))
+    Ok(Some((recording, root, documents)))
 }
 
 /// Report an invocation that cannot mean anything.
@@ -110,6 +131,8 @@ verify, record: record what the outside reference lays out for every document th
 
     verify             verify the committed record against the reference on this machine
     record             deliberately re-record it (two runs, which must agree)
+    --document <id>    re-record only this corpus document (repeatable); the rest of the record
+                       must already be current, and the union aggregates are recomputed from it
     --root <d>         use <d> instead of the committed record directory
 
 Both are hidden modes of the crate's `oracle` test target, and a mode's own arguments follow its `--`:

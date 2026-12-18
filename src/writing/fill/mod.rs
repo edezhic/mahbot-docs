@@ -603,13 +603,11 @@ fn nested_failure(depth: usize, bound: usize) -> Failure {
 
 /// A notes page's part name, as the pattern matches it.
 fn is_notes_slide(name: &str) -> bool {
-    let Some(rest) = name.strip_prefix("ppt/notesSlides/notesSlide") else {
-        return false;
-    };
-    let Some(number) = rest.strip_suffix(".xml") else {
-        return false;
-    };
-    opc::is_digits(number)
+    let number = name
+        .strip_prefix(crate::package::family::PPTX_NOTES_SLIDES_PREFIX)
+        .and_then(|rest| rest.strip_prefix("notesSlide"))
+        .and_then(|rest| rest.strip_suffix(".xml"));
+    number.is_some_and(opc::is_digits)
 }
 
 /// The sentence a sample's compile, render or part-selection failure is answered with. A failure is

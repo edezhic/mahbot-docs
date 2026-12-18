@@ -1,4 +1,4 @@
-//! The record on disk: its shape, its one home, and how two records are compared.
+//! The record on disk: its shape, its one home, and how it is read, written and checked.
 //!
 //! ```text
 //! record/
@@ -33,8 +33,10 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::oracle::equivalence::{faces_text, page_differences, used_faces};
+
 /// The shape version of the record, so a change to it is deliberate rather than silent.
-pub const SCHEMA: u32 = 12;
+pub const SCHEMA: u32 = 13;
 
 /// Everything the record states once for the whole corpus.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -47,6 +49,10 @@ pub struct Identity {
     /// The reading of a produced PDF's text and positions, as the record names it. A run by another
     /// reading refuses rather than judging the pages with one the record does not state.
     pub page_text_extractor: String,
+    /// The canonical comparison model and the comparison harness, as the record names them. A run
+    /// by another comparison refuses rather than judging the pages with one the record does not
+    /// state.
+    pub comparison: String,
     /// How far apart two baselines the reading groups into one line may be, in points. The record's
     /// lines were grouped with it, so a different value makes the record mean something else.
     pub line_band_pt: f64,
@@ -191,6 +197,10 @@ pub struct FaceIdentity {
 /// One corpus document's record.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DocumentRecord {
+    /// The digest of this entry's own JSON type skeleton, so a field added or removed is refused
+    /// rather than silently defaulted or ignored.
+    #[serde(default)]
+    pub shape: String,
     /// The record's name for it.
     pub id: String,
     /// Its family.
@@ -215,6 +225,9 @@ pub struct DocumentRecord {
     pub cells: Option<CellTable>,
     /// The faces it names and the faces its pages drew a glyph in.
     pub faces: FaceReport,
+    /// The faces the engine's own pages drew text in.
+    #[serde(default)]
+    pub engine_faces: Vec<DrawnFace>,
     /// The numbers the document prints from the engine's layout pass rather than from the
     /// reference.
     pub engine_computed: Vec<String>,
@@ -533,6 +546,16 @@ pub struct UnsubstitutedFace {
 }
 
 impl DocumentRecord {
+    /// This record with its shape stamped from its own structure.
+    #[must_use]
+    pub fn with_shape(&self) -> Self {
+        let mut stamped = self.clone();
+        stamped.shape = shape_digest(
+            &serde_json::to_value(self).expect("a document record serialises as JSON"),
+        );
+        stamped
+    }
+
     /// The path of the document's record directory, relative to the record's root.
     #[must_use]
     pub fn directory(&self) -> PathBuf {
@@ -544,398 +567,6 @@ impl DocumentRecord {
     pub fn produced_path(&self, root: &Path) -> PathBuf {
         root.join(self.directory()).join("produced.pdf")
     }
-
-    /// Every difference between this record and a run of the same corpus document, as sentences.
-    ///
-    /// A page's size is compared to within `tolerance_pt` — the tolerance the record states, so the
-    /// number has one home — and everything else is compared exactly, because everything else is
-    /// either text or a count.
-    #[must_use]
-    pub fn differences(&self, current: &Self, tolerance_pt: f64) -> Vec<String> {
-        let mut out = Vec::new();
-        if self.id != current.id {
-            out.push(format!("the id is now {}", current.id));
-        }
-        if self.format != current.format {
-            out.push(format!("the format is now {}", current.format));
-        }
-        if self.direct != current.direct {
-            out.push("its provenance is now another one".to_string());
-        }
-        if self.chain != current.chain {
-            out.push("the request chain the corpus declares has changed".to_string());
-        }
-        if self.source.digest != current.source.digest {
-            out.push(format!(
-                "the engine's own output has changed: {} is now {}",
-                self.source.digest, current.source.digest
-            ));
-        }
-        if self.source.metadata_excluded != current.source.metadata_excluded {
-            out.push("what the source digest leaves out has changed".to_string());
-        }
-        if self.produced.filter != current.produced.filter {
-            out.push(format!(
-                "the export filter is now {}",
-                current.produced.filter
-            ));
-        }
-        if self.produced.metadata_excluded != current.produced.metadata_excluded {
-            out.push("what the produced digest leaves out has changed".to_string());
-        }
-        if self.produced.digest != current.produced.digest {
-            out.push(format!(
-                "the produced pages have changed beyond the reference's producer metadata: {} is now {}",
-                self.produced.digest, current.produced.digest
-            ));
-        }
-        if self.pages.pages.len() != current.pages.pages.len() {
-            out.push(format!(
-                "the page count is now {} (the record states {})",
-                current.pages.pages.len(),
-                self.pages.pages.len()
-            ));
-        }
-        out.extend(blank_differences(&self.pages.blank, &current.pages.blank));
-        for (recorded, page) in self.pages.pages.iter().zip(&current.pages.pages) {
-            out.extend(page_differences(recorded, page, tolerance_pt));
-        }
-        if self.faces != current.faces {
-            out.push("the faces the document names or drew a glyph in have changed".to_string());
-        }
-        if self.engine_computed != current.engine_computed {
-            out.push("the numbers the engine's layout pass prints have changed".to_string());
-        }
-        if self.not_shown != current.not_shown {
-            out.push("what the reference does not show has changed".to_string());
-        }
-        if self.cells != current.cells {
-            out.push("the reference's per-cell values have changed".to_string());
-        }
-        out
-    }
-}
-
-/// Every difference between two descriptions of one page. The one comparison both a fresh run and a
-/// kept document are judged by, so the sentences have one home.
-fn page_differences(
-    recorded: &PageRecord,
-    observed: &PageRecord,
-    tolerance_pt: f64,
-) -> Vec<String> {
-    let mut out = Vec::new();
-    if recorded.page != observed.page {
-        out.push(format!(
-            "page {} is now page {}",
-            recorded.page, observed.page
-        ));
-    }
-    if (recorded.width_pt - observed.width_pt).abs() > tolerance_pt
-        || (recorded.height_pt - observed.height_pt).abs() > tolerance_pt
-    {
-        out.push(format!(
-            "page {} is now {} by {} points (the record states {} by {})",
-            observed.page,
-            observed.width_pt,
-            observed.height_pt,
-            recorded.width_pt,
-            recorded.height_pt
-        ));
-    }
-    if recorded.faces != observed.faces {
-        out.push(format!(
-            "page {} is now drawn in {} (the record states {})",
-            observed.page,
-            faces_text(&observed.faces),
-            faces_text(&recorded.faces)
-        ));
-    }
-    if recorded.lines != observed.lines {
-        out.push(format!(
-            "page {}'s text or its position has changed",
-            observed.page
-        ));
-    }
-    if recorded.pictures != observed.pictures {
-        out.push(format!("page {}'s pictures have changed", observed.page));
-    }
-    if recorded.fills != observed.fills {
-        out.push(format!("page {}'s fills have changed", observed.page));
-    }
-    if recorded.paths != observed.paths {
-        out.push(format!("page {}'s paths have changed", observed.page));
-    }
-    out
-}
-
-/// A list of faces as a sentence names it.
-fn faces_text(faces: &[String]) -> String {
-    if faces.is_empty() {
-        "no face".to_string()
-    } else {
-        faces.join(", ")
-    }
-}
-
-/// Every difference between the pages a record states carry no ink and the pages a run found empty:
-/// which pages they are, or — when they are the same pages — why one of them is empty.
-fn blank_differences(recorded: &[BlankPageRecord], observed: &[BlankPageRecord]) -> Vec<String> {
-    let was: Vec<u32> = recorded.iter().map(|blank| blank.page).collect();
-    let now: Vec<u32> = observed.iter().map(|blank| blank.page).collect();
-    if was != now {
-        return vec![format!(
-            "the pages that carry no ink are now {} (the record states {})",
-            numbers(&now),
-            numbers(&was)
-        )];
-    }
-    recorded
-        .iter()
-        .zip(observed)
-        .filter(|(was, now)| was.reason != now.reason)
-        .map(|(was, now)| {
-            format!(
-                "page {} is empty for another reason now: {} (the record states {})",
-                now.page, now.reason, was.reason
-            )
-        })
-        .collect()
-}
-
-/// Every face a set of pages drew a glyph in, sorted.
-#[must_use]
-pub fn used_faces(pages: &[PageRecord]) -> Vec<String> {
-    pages
-        .iter()
-        .flat_map(|page| page.faces.iter().cloned())
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect()
-}
-
-/// The identity parts that do not depend on any document having laid out: everything except the
-/// paper a document that states no page setup is printed on and the faces the pages drew in.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Ambient {
-    /// The tool that recorded it, with its version.
-    pub recorded_by: String,
-    /// The reading of a produced PDF's text and positions, as the record names it. A run by another
-    /// reading refuses rather than judging the pages with one the record does not state.
-    pub page_text_extractor: String,
-    /// How far apart two baselines the reading groups into one line may be, in points.
-    pub line_band_pt: f64,
-    /// How wide a gap between two runs the reading joins with a space, in points.
-    pub line_gap_pt: f64,
-    /// The smallest box the reading records as a picture, in points.
-    pub min_picture_pt: f64,
-    /// How the reference was invoked.
-    pub invocation: Invocation,
-    /// The locale it was pinned to.
-    pub locale: String,
-    /// How far a page's size may move between two surveys of the same document and still be the same
-    /// page.
-    pub re_record_tolerance_pt: f64,
-}
-
-impl Identity {
-    /// The parts of this identity that do not depend on any document.
-    #[must_use]
-    pub(crate) fn ambient(&self) -> Ambient {
-        Ambient {
-            recorded_by: self.recorded_by.clone(),
-            page_text_extractor: self.page_text_extractor.clone(),
-            line_band_pt: self.line_band_pt,
-            line_gap_pt: self.line_gap_pt,
-            min_picture_pt: self.min_picture_pt,
-            invocation: self.invocation.clone(),
-            locale: self.locale.clone(),
-            re_record_tolerance_pt: self.re_record_tolerance_pt,
-        }
-    }
-
-    /// Every difference in the ambient state, as sentences.
-    ///
-    /// A difference here is a **refusal whatever the documents did**: it means the record was
-    /// produced on another machine, not that a document failed to lay out, so it is never hidden
-    /// behind a document's own verdict. The reference's version and build, the record's shape and
-    /// the font configuration are answered before a survey starts and are not repeated here.
-    #[must_use]
-    pub(crate) fn ambient_differences(&self, current: &Ambient) -> Vec<String> {
-        let mut out = Vec::new();
-        if self.recorded_by != current.recorded_by {
-            out.push(format!(
-                "the record was written by {} and this run is {}",
-                self.recorded_by, current.recorded_by
-            ));
-        }
-        if self.page_text_extractor != current.page_text_extractor {
-            out.push(format!(
-                "the page text was read by {} and the record states {}",
-                current.page_text_extractor, self.page_text_extractor
-            ));
-        }
-        for (recorded, current, what) in [
-            (self.line_gap_pt, current.line_gap_pt, "line gap"),
-            (self.min_picture_pt, current.min_picture_pt, "picture floor"),
-        ] {
-            if (recorded - current).abs() > f64::EPSILON {
-                out.push(format!(
-                    "the {what} is {current} pt and the record states {recorded} pt"
-                ));
-            }
-        }
-        if (self.line_band_pt - current.line_band_pt).abs() > f64::EPSILON {
-            out.push(format!(
-                "the line band is {} points and the record states {}",
-                current.line_band_pt, self.line_band_pt
-            ));
-        }
-        if self.invocation.recalculation != current.invocation.recalculation {
-            out.push(format!(
-                "the reference recalculates a workbook {} and the record states {}",
-                current.invocation.recalculation, self.invocation.recalculation
-            ));
-        }
-        if self.invocation != current.invocation {
-            out.push("the invocation has changed".to_string());
-        }
-        if self.locale != current.locale {
-            out.push(format!(
-                "the locale is {} and the record states {}",
-                current.locale, self.locale
-            ));
-        }
-        if (self.re_record_tolerance_pt - current.re_record_tolerance_pt).abs() > f64::EPSILON {
-            out.push(format!(
-                "the re-record tolerance is {} points and the record states {}",
-                current.re_record_tolerance_pt, self.re_record_tolerance_pt
-            ));
-        }
-        out
-    }
-
-    /// Every difference that depends on a document having laid out: the paper a document that states
-    /// no page setup is printed on, and the faces the pages drew in.
-    #[must_use]
-    pub(crate) fn document_differences(&self, current: &Self) -> Vec<String> {
-        let mut out = Vec::new();
-        if (self.paper.width_pt - current.paper.width_pt).abs() > self.re_record_tolerance_pt
-            || (self.paper.height_pt - current.paper.height_pt).abs() > self.re_record_tolerance_pt
-        {
-            out.push(format!(
-                "the default paper is {} by {} points and the record states {} by {}",
-                current.paper.width_pt,
-                current.paper.height_pt,
-                self.paper.width_pt,
-                self.paper.height_pt
-            ));
-        }
-        if self.fonts.visibility != current.fonts.visibility {
-            out.push(format!(
-                "the visibility probe is now {} in {} and the record states {} in {}",
-                current.fonts.visibility.probe_face,
-                faces_text(&current.fonts.visibility.used_families),
-                self.fonts.visibility.probe_face,
-                faces_text(&self.fonts.visibility.used_families)
-            ));
-        }
-        for face in &current.fonts.faces {
-            match self
-                .fonts
-                .faces
-                .iter()
-                .find(|recorded| recorded.face == face.face)
-            {
-                // Every field the record states is compared, not only the digest: a face whose
-                // family or file moved alongside its digest is named for each of them.
-                Some(recorded) => {
-                    if recorded.digest != face.digest {
-                        out.push(format!(
-                            "the face {} is now {} and the record states {}",
-                            face.face, face.digest, recorded.digest
-                        ));
-                    }
-                    if recorded.family != face.family {
-                        out.push(format!(
-                            "the face {} is now the family {} and the record states {}",
-                            face.face, face.family, recorded.family
-                        ));
-                    }
-                    if recorded.file != face.file {
-                        out.push(format!(
-                            "the face {} is now read from {} and the record states {}",
-                            face.face, face.file, recorded.file
-                        ));
-                    }
-                }
-                None => out.push(format!("the face {} is not the one recorded", face.face)),
-            }
-        }
-        for recorded in &self.fonts.faces {
-            if !current
-                .fonts
-                .faces
-                .iter()
-                .any(|face| face.face == recorded.face)
-            {
-                out.push(format!(
-                    "the record states the face {}, which no page draws in now",
-                    recorded.face
-                ));
-            }
-        }
-        // The engine's half: the set it drew with and the files that decided its pages. A picture
-        // is only comparable under the set it was drawn with, so another set is another record.
-        if self.engine_fonts.digest != current.engine_fonts.digest {
-            out.push(format!(
-                "the engine's face set is now {} and the record states {}",
-                current.engine_fonts.digest, self.engine_fonts.digest
-            ));
-        }
-        for face in &current.engine_fonts.faces {
-            match self
-                .engine_fonts
-                .faces
-                .iter()
-                .find(|recorded| recorded.face == face.face)
-            {
-                Some(recorded) if recorded.digest != face.digest => out.push(format!(
-                    "the face {} is now {} and the record states {}",
-                    face.face, face.digest, recorded.digest
-                )),
-                Some(_) => {}
-                None => out.push(format!(
-                    "the engine's pages draw in {}, which the record does not state",
-                    face.face
-                )),
-            }
-        }
-        for recorded in &self.engine_fonts.faces {
-            if !current
-                .engine_fonts
-                .faces
-                .iter()
-                .any(|face| face.face == recorded.face)
-            {
-                out.push(format!(
-                    "the record states the engine face {}, which no page draws in now",
-                    recorded.face
-                ));
-            }
-        }
-        out
-    }
-
-    /// Every difference that means the record cannot be verified on this machine, as sentences.
-    ///
-    /// A difference here is a **refusal**, not a verdict: a record produced under another locale,
-    /// paper, tolerance, extractor or font set means nothing on this one.
-    #[must_use]
-    pub fn differences(&self, current: &Self) -> Vec<String> {
-        let mut out = self.ambient_differences(&current.ambient());
-        out.extend(self.document_differences(current));
-        out
-    }
 }
 
 /// A record read from disk.
@@ -945,6 +576,8 @@ pub struct Record {
     pub identity: Identity,
     /// Its documents, by id.
     pub documents: BTreeMap<String, DocumentRecord>,
+    /// The documents the record could not use, by directory id, with the reason each was refused.
+    pub refused: BTreeMap<String, String>,
 }
 
 impl Record {
@@ -1005,71 +638,132 @@ impl Record {
     /// Reading checks the record's own integrity: the font configuration must be the one the
     /// identity digests, an entry must sit in the directory its id names, every kept document must
     /// be the one its entry describes — the same object graph, and the same pages, blank pages and
-    /// drawn faces — and every face a page drew in must be one the identity states. A record that
-    /// passes is one whose kept pages a later rasteriser may trust.
+    /// drawn faces — and every face a page drew in must be one the identity states. An entry that
+    /// fails its check is collected in [`Record::refused`] rather than failing the read.
     ///
     /// # Errors
     ///
-    /// The record does not exist, or a file it holds cannot be read or parsed, is not the one the
-    /// record states, or is missing.
+    /// The record does not exist, or its identity or font configuration cannot be read or parsed,
+    /// is not the one the record states, or is missing.
     pub fn load(root: &Path) -> Result<Self, String> {
         let (identity, _) = Self::identity(root)?;
         Self::read(root, identity)
     }
 
-    /// The record's documents, given the identity already read. A run that compares the ambient
-    /// state first reads the identity once and then reads this.
+    /// [`Record::load`] re-checking the kept document only for the entries `recheck` names: an
+    /// entry the caller already validated is read without re-describing its kept PDF.
     ///
     /// # Errors
     ///
-    /// An entry cannot be read, is not the one its directory names, or its kept document is not the
-    /// one the entry describes.
+    /// As [`Record::load`].
+    pub(crate) fn load_rechecking(root: &Path, recheck: &BTreeSet<String>) -> Result<Self, String> {
+        let (identity, _) = Self::identity(root)?;
+        Self::read_rechecking(root, identity, recheck)
+    }
+
+    /// [`Record::read`] re-checking the kept document only for the entries `recheck` names.
+    pub(crate) fn read_rechecking(
+        root: &Path,
+        identity: Identity,
+        recheck: &BTreeSet<String>,
+    ) -> Result<Self, String> {
+        Self::read_with(root, identity, Some(recheck))
+    }
+
+    /// The record's documents, given the identity already read. A run that compares the ambient
+    /// state first reads the identity once and then reads this.
+    ///
+    /// An entry that cannot be used — its shape, id, kept document or faces are not what the record
+    /// states — is collected in [`Record::refused`] and does not stop the rest being read.
+    ///
+    /// # Errors
+    ///
+    /// The documents directory cannot be read.
     pub(crate) fn read(root: &Path, identity: Identity) -> Result<Self, String> {
+        Self::read_with(root, identity, None)
+    }
+
+    /// [`Record::read`] re-checking the kept document only for the entries `recheck` names, when
+    /// `Some`: the caller already validated every other kept document.
+    fn read_with(
+        root: &Path,
+        identity: Identity,
+        recheck: Option<&BTreeSet<String>>,
+    ) -> Result<Self, String> {
         let directory = root.join("documents");
         let mut documents = BTreeMap::new();
+        let mut refused = BTreeMap::new();
         for path in document_directories(&directory)? {
-            let document: DocumentRecord = read_json(&path.join("document.json"))?;
             let stated = path
                 .strip_prefix(&directory)
                 .map(|relative| relative.to_string_lossy().replace('\\', "/"))
                 .unwrap_or_default();
+            let document = match read_document(&path) {
+                Ok(document) => document,
+                Err(reason) => {
+                    refused.insert(stated, reason);
+                    continue;
+                }
+            };
             if document.id != stated {
-                return Err(format!(
-                    "the entry at {} states the id {}, and its directory states {stated}",
-                    path.display(),
-                    document.id
-                ));
+                refused.insert(
+                    stated.clone(),
+                    format!(
+                        "the entry at {} states the id {}, and its directory states {stated}",
+                        path.display(),
+                        document.id
+                    ),
+                );
+                continue;
             }
-            kept_document(&document, &path.join("produced.pdf"))?;
-            for face in &document.faces.used {
-                if !identity
+            if recheck.is_none_or(|only| only.contains(&document.id))
+                && let Err(reason) = kept_document(&document, &path.join("produced.pdf"))
+            {
+                refused.insert(stated, reason);
+                continue;
+            }
+            if let Some(face) = document.faces.used.iter().find(|face| {
+                !identity
                     .fonts
                     .faces
                     .iter()
-                    .any(|stated| stated.face == *face)
-                {
-                    return Err(format!(
+                    .any(|stated| stated.face == **face)
+            }) {
+                refused.insert(
+                    stated,
+                    format!(
                         "the entry {} draws in {face}, which identity.json does not state",
                         document.id
-                    ));
-                }
+                    ),
+                );
+                continue;
             }
             documents.insert(document.id.clone(), document);
         }
         Ok(Self {
             identity,
             documents,
+            refused,
         })
     }
 
-    /// The ids the record holds that the corpus no longer declares: stale entries, which fail the
-    /// run rather than being silently kept or dropped.
+    /// The reason a document was refused when the record was read, if it was.
+    #[must_use]
+    pub fn refused(&self, id: &str) -> Option<&str> {
+        self.refused.get(id).map(String::as_str)
+    }
+
+    /// The ids the record holds — as entries or as refused directories — that the corpus no longer
+    /// declares: stale entries, which fail the run rather than being silently kept or dropped.
     #[must_use]
     pub fn stale(&self, declared: &[&str]) -> Vec<String> {
         self.documents
             .keys()
+            .chain(self.refused.keys())
             .filter(|id| !declared.contains(&id.as_str()))
             .cloned()
+            .collect::<BTreeSet<_>>()
+            .into_iter()
             .collect()
     }
 
@@ -1102,10 +796,38 @@ impl Record {
         fonts: &str,
         documents: &[(DocumentRecord, Vec<u8>)],
     ) -> Result<Vec<String>, String> {
-        let directory = root.join("documents");
-        std::fs::create_dir_all(&directory)
-            .map_err(|error| format!("cannot create {}: {error}", directory.display()))?;
-        let mut removed = Vec::new();
+        write_documents(root, identity, fonts, documents, true)
+    }
+
+    /// Write only `documents` under `root`, leaving every other document directory alone.
+    ///
+    /// # Errors
+    ///
+    /// A directory or a file cannot be written.
+    pub fn write_partial(
+        root: &Path,
+        identity: &Identity,
+        fonts: &str,
+        documents: &[(DocumentRecord, Vec<u8>)],
+    ) -> Result<(), String> {
+        write_documents(root, identity, fonts, documents, false).map(|_| ())
+    }
+}
+
+/// Write a record's documents, removing stale entries only when `remove_stale` is set, and the font
+/// configuration and identity last.
+fn write_documents(
+    root: &Path,
+    identity: &Identity,
+    fonts: &str,
+    documents: &[(DocumentRecord, Vec<u8>)],
+    remove_stale: bool,
+) -> Result<Vec<String>, String> {
+    let directory = root.join("documents");
+    std::fs::create_dir_all(&directory)
+        .map_err(|error| format!("cannot create {}: {error}", directory.display()))?;
+    let mut removed = Vec::new();
+    if remove_stale {
         for entry in document_directories(&directory)? {
             let name = entry
                 .strip_prefix(&directory)
@@ -1119,32 +841,143 @@ impl Record {
                 removed.push(name);
             }
         }
-        for (document, pdf) in documents {
-            let target = root.join(document.directory());
-            std::fs::create_dir_all(&target)
-                .map_err(|error| format!("cannot create {}: {error}", target.display()))?;
-            let kept = target.join("produced.pdf");
-            // A kept document that no longer matches its entry is not kept: its digest and its pages
-            // are both re-checked, so a corrupted file is repaired by the next recording instead of
-            // surviving because its description did not change.
-            let unchanged = read_json::<DocumentRecord>(&target.join("document.json"))
-                .is_ok_and(|previous| previous == *document)
-                && kept_document(document, &kept).is_ok();
-            write_json(&target.join("document.json"), document)?;
-            if !unchanged {
-                std::fs::write(&kept, pdf)
-                    .map_err(|error| format!("cannot write {}: {error}", kept.display()))?;
+    }
+    for (document, pdf) in documents {
+        let document = document.with_shape();
+        let target = root.join(document.directory());
+        std::fs::create_dir_all(&target)
+            .map_err(|error| format!("cannot create {}: {error}", target.display()))?;
+        let kept = target.join("produced.pdf");
+        // A kept document that no longer matches its entry is not kept: its digest and its pages
+        // are both re-checked, so a corrupted file is repaired by the next recording instead of
+        // surviving because its description did not change.
+        let unchanged = read_json::<DocumentRecord>(&target.join("document.json"))
+            .is_ok_and(|previous| same_document(&previous, &document))
+            && kept_document(&document, &kept).is_ok();
+        write_json(&target.join("document.json"), &document)?;
+        if !unchanged {
+            std::fs::write(&kept, pdf)
+                .map_err(|error| format!("cannot write {}: {error}", kept.display()))?;
+        }
+    }
+    std::fs::write(root.join("fonts.conf"), fonts).map_err(|error| {
+        format!(
+            "cannot write {}: {error}",
+            root.join("fonts.conf").display()
+        )
+    })?;
+    write_json(&root.join("identity.json"), identity)?;
+    Ok(removed)
+}
+
+/// The digest of a serialized document record's JSON type skeleton, its own `shape` key excluded.
+///
+/// Object keys are sorted and nested, scalar kinds are kept, and an array is the sorted set of its
+/// distinct element skeletons (an empty array is a plain array).
+#[must_use]
+pub fn shape_digest(value: &serde_json::Value) -> String {
+    let skeleton = match value {
+        serde_json::Value::Object(object) => object_skeleton(object, Some("shape")),
+        other => skeleton(other),
+    };
+    crate::oracle::canonical::digest(skeleton.as_bytes())
+}
+
+/// The JSON type skeleton of one value.
+fn skeleton(value: &serde_json::Value) -> String {
+    match value {
+        serde_json::Value::Null => "null".to_string(),
+        serde_json::Value::Bool(_) => "bool".to_string(),
+        serde_json::Value::Number(_) => "number".to_string(),
+        serde_json::Value::String(_) => "string".to_string(),
+        serde_json::Value::Array(items) => {
+            let kinds: BTreeSet<String> = items.iter().map(skeleton).collect();
+            if kinds.is_empty() {
+                "array".to_string()
+            } else {
+                format!("array[{}]", kinds.into_iter().collect::<Vec<_>>().join(","))
             }
         }
-        std::fs::write(root.join("fonts.conf"), fonts).map_err(|error| {
-            format!(
-                "cannot write {}: {error}",
-                root.join("fonts.conf").display()
-            )
-        })?;
-        write_json(&root.join("identity.json"), identity)?;
-        Ok(removed)
+        serde_json::Value::Object(object) => object_skeleton(object, None),
     }
+}
+
+/// The skeleton of an object, keys sorted, optionally omitting one key.
+fn object_skeleton(
+    object: &serde_json::Map<String, serde_json::Value>,
+    omit: Option<&str>,
+) -> String {
+    let mut keys: Vec<&String> = object
+        .keys()
+        .filter(|key| Some(key.as_str()) != omit)
+        .collect();
+    keys.sort();
+    let fields: Vec<String> = keys
+        .into_iter()
+        .map(|key| {
+            let name = serde_json::to_string(key).unwrap_or_default();
+            let value = object.get(key).expect("a key from the object");
+            format!("{name}:{}", skeleton(value))
+        })
+        .collect();
+    format!("object{{{}}}", fields.join(","))
+}
+
+/// Whether two records state the same description, ignoring the shape digest they both stamp and
+/// the engine faces the kept PDF does not bind.
+fn same_document(one: &DocumentRecord, other: &DocumentRecord) -> bool {
+    let mut one = one.clone();
+    let mut other = other.clone();
+    one.shape.clear();
+    other.shape.clear();
+    one.engine_faces.clear();
+    other.engine_faces.clear();
+    one == other
+}
+
+/// Read a document entry, refusing one whose shape is absent or no longer the one it states.
+fn read_document(path: &Path) -> Result<DocumentRecord, String> {
+    let document_path = path.join("document.json");
+    let text = read_text(&document_path)?;
+    let raw: serde_json::Value = serde_json::from_str(&text).map_err(|error| {
+        format!(
+            "cannot parse {}: {error}\nthe record's shape is not this tool's: run the oracle's `record` mode to produce one",
+            document_path.display()
+        )
+    })?;
+    let stored = raw
+        .get("shape")
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_string);
+    let Some(stored) = stored else {
+        return Err(format!(
+            "{} states no shape: run the oracle's `record` mode to produce one",
+            document_path.display()
+        ));
+    };
+    let raw_shape = shape_digest(&raw);
+    if raw_shape != stored {
+        return Err(format!(
+            "{} states shape {stored} and its content's shape is {raw_shape}: the entry was written by another shape or edited by hand; run the oracle's `record` mode to produce one",
+            document_path.display()
+        ));
+    }
+    let document: DocumentRecord = serde_json::from_value(raw).map_err(|error| {
+        format!(
+            "cannot parse {}: {error}\nthe record's shape is not this tool's: run the oracle's `record` mode to produce one",
+            document_path.display()
+        )
+    })?;
+    let current = shape_digest(
+        &serde_json::to_value(&document).expect("a document record serialises as JSON"),
+    );
+    if current != stored {
+        return Err(format!(
+            "{} states shape {stored} and it reads as shape {current}: the entry was written by another shape or edited by hand; run the oracle's `record` mode to produce one",
+            document_path.display()
+        ));
+    }
+    Ok(document)
 }
 
 /// Read a kept document and refuse it unless it is the one its entry describes.

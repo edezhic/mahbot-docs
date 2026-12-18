@@ -1,4 +1,5 @@
 {
+  "shape": "sha256-33755d8e077f2cadaa884fa931aa5d9cd0ac24e0499c3326a3f46a3305edc9b0",
   "id": "docx/lao",
   "format": "docx",
   "direct": false,
@@ -993,6 +994,16 @@
     ],
     "without_metric_substitute": []
   },
+  "engine_faces": [
+    {
+      "face": "Lao MN",
+      "digest": "1d8c50b54f1e63a5f8d68f84db85972398abcd9e0a0f1b88b2c166867c3cd3cf"
+    },
+    {
+      "face": "Times New Roman",
+      "digest": "906157e8294fdf168d83002eaabde01c2d30fc3f44977be89e33fa22f262002a"
+    }
+  ],
   "engine_computed": [
     "the page numbers a table of contents prints"
   ],

@@ -92,6 +92,10 @@ use crate::font::order::{self, Direction};
 use crate::font::set::{Embedded, Faces, Metrics, Named, Run};
 use crate::font::unicode::Slot;
 use crate::operation::Failure;
+use crate::package::family::{
+    DOCX_BASE, DOCX_BODY_PART, DOCX_FONT_TABLE_PART, DOCX_FOOTNOTES_PART, DOCX_NUMBERING_PART,
+    DOCX_SETTINGS_PART, DOCX_STYLES_PART, DOCX_THEME_PART,
+};
 use crate::unshown::UnshownKind;
 use crate::vocabulary::vocabulary;
 use crate::writing::docx::layout::read::{self, attribute_any, on, twips};
@@ -135,7 +139,7 @@ pub(crate) fn render(
     // a file that could not be read; only a package holding no such part is unreadable. A body that
     // nests past the depth bound is read down to it, and the block that names a part a render could
     // not read whole states the bound.
-    let Some(document) = package.tree("word/document.xml") else {
+    let Some(document) = package.tree(DOCX_BODY_PART) else {
         return Err(match package.refused() {
             Some((part, bound)) => bound.failure(&part),
             None => super::refusal("render_unreadable"),
@@ -145,8 +149,8 @@ pub(crate) fn render(
     // unreadable, so it answers the sentence a document with no page answers — unless the part was
     // cut before its own element, which the reading of the same bytes names with the part too.
     let Some(body) = document.child("w:body") else {
-        return match package.refused_for("word/document.xml") {
-            Some(bound @ super::PartBound::CutShort) => Err(bound.failure("word/document.xml")),
+        return match package.refused_for(DOCX_BODY_PART) {
+            Some(bound @ super::PartBound::CutShort) => Err(bound.failure(DOCX_BODY_PART)),
             _ => Ok(Laid::default()),
         };
     };
@@ -161,8 +165,8 @@ pub(crate) fn render(
     // is not also a drawing, whether or not a page draws the part that holds it. An object states
     // that the `v:imagedata` or `a:blip` inside it is its preview, in any of the three elements this
     // arm classifies frames by (`w:drawing`, `w:pict` and `w:object` alike).
-    let previews = super::package::object_previews(&package, ROOT, &OBJECTS);
-    let body_rels = package.targets("word/document.xml");
+    let previews = super::package::object_previews(&package, DOCX_BASE, &OBJECTS);
+    let body_rels = package.targets(DOCX_BODY_PART);
     let context = Context {
         rels: &body_rels,
         package: &package,
@@ -227,7 +231,7 @@ pub(crate) fn render(
     // from the parts themselves, as a reading counts them, rather than from where the body references
     // them: one part is one loss however many drawings name it, and an object's preview is skipped
     // where the census counts the object's own part.
-    for line in super::package::unopened(&package, ROOT, &previews).drawn() {
+    for line in super::package::unopened(&package, DOCX_BASE, &previews).drawn() {
         unshown.push(line);
     }
     Ok(Laid {
@@ -255,10 +259,10 @@ fn embedded(package: &Package<'_>) -> Vec<Embedded> {
         ("w:embedItalic", false, true),
         ("w:embedBoldItalic", true, true),
     ];
-    let Some(table) = package.tree("word/fontTable.xml") else {
+    let Some(table) = package.tree(DOCX_FONT_TABLE_PART) else {
         return Vec::new();
     };
-    let relationships = package.targets("word/fontTable.xml");
+    let relationships = package.targets(DOCX_FONT_TABLE_PART);
     let mut faces = Vec::new();
     for font in table.children_named("w:font") {
         let Some(family) = font.attribute("w:name").filter(|name| !name.is_empty()) else {
@@ -302,7 +306,7 @@ struct Settings {
 
 /// Read the settings part once for every setting the renderer reads from it.
 fn read_settings(package: &Package<'_>) -> Settings {
-    let Some(settings) = package.tree("word/settings.xml") else {
+    let Some(settings) = package.tree(DOCX_SETTINGS_PART) else {
         return Settings {
             ideographs: true,
             even_and_odd: false,
@@ -420,10 +424,10 @@ fn read_footnotes(
     styles: &Styles,
     faces: &Faces,
 ) -> Vec<(usize, Vec<Block>)> {
-    let Some(root) = package.tree("word/footnotes.xml") else {
+    let Some(root) = package.tree(DOCX_FOOTNOTES_PART) else {
         return Vec::new();
     };
-    let rels = package.targets("word/footnotes.xml");
+    let rels = package.targets(DOCX_FOOTNOTES_PART);
     let mut notes = Vec::new();
     for note in root.children_named("w:footnote") {
         if note.attribute("w:type").is_some() {
@@ -569,9 +573,6 @@ fn placement(
 /// The share of the column one unit of a table's stated percentage is: `w:w` counts fiftieths of a
 /// percent, so the whole column is `5000` of them.
 const SHARE_OF_COLUMN: f64 = 0.0002;
-
-/// Where a Word package keeps its media, diagrams, charts and embedded parts.
-const ROOT: &str = "word";
 
 /// The namespace URI Word binds `wps` to.
 const WPS_URI: &str = "http://schemas.microsoft.com/office/word/2010/wordprocessingShape";
@@ -753,7 +754,7 @@ struct Styles {
 impl Styles {
     /// Read the style table and the numbering definitions a package states.
     fn read(package: &Package<'_>, scheme_map: &BTreeMap<String, String>) -> Self {
-        let (theme, formats) = match package.tree(THEME_PART) {
+        let (theme, formats) = match package.tree(DOCX_THEME_PART) {
             Some(root) => (Theme::from_root(&root), paint::ThemeScheme::read(&root)),
             None => (Theme::default(), paint::ThemeScheme::default()),
         };
@@ -763,7 +764,7 @@ impl Styles {
             scheme_map: scheme_map.clone(),
             ..Self::default()
         };
-        if let Some(root) = package.tree("word/styles.xml") {
+        if let Some(root) = package.tree(DOCX_STYLES_PART) {
             if let Some(defaults) = root.child("w:docDefaults") {
                 if let Some(run) = defaults
                     .child("w:rPrDefault")
@@ -1123,14 +1124,7 @@ impl Look {
     /// The pieces `text` is drawn as, each with the source it reports and the scale its size is
     /// drawn at.
     fn drawn<'a>(&self, text: &'a str) -> Rendered<'a> {
-        let case = if self.caps {
-            Case::All
-        } else if self.small_caps {
-            Case::Small
-        } else {
-            Case::None
-        };
-        case.render(text)
+        Case::of(self.caps, self.small_caps).render(text)
     }
 
     /// Whether this look maps the characters it draws.
@@ -1188,28 +1182,10 @@ impl Look {
             return page.measure_prefixes(faces, &self.run(text, direction), self.size());
         }
         let pieces = self.drawn(text).into_pieces();
-        let count = text.chars().count();
-        let mut widths = vec![0.0; count + 1];
-        let mut offset = 0.0;
-        let mut consumed = 0usize;
-        for piece in &pieces {
+        text::piece_prefixes(text, &pieces, |piece| {
             let look = self.plain(piece.scale);
-            let measured =
-                page.measure_prefixes(faces, &look.run(&piece.text, direction), look.size());
-            let local = piece.boundaries.len() - 1;
-            for (k, boundary) in piece.boundaries.iter().enumerate() {
-                if consumed + k <= count {
-                    widths[consumed + k] = offset
-                        + measured
-                            .get(*boundary)
-                            .copied()
-                            .unwrap_or_else(|| measured.last().copied().unwrap_or(0.0));
-                }
-            }
-            offset += measured.last().copied().unwrap_or(0.0);
-            consumed += local;
-        }
-        widths
+            page.measure_prefixes(faces, &look.run(&piece.text, direction), look.size())
+        })
     }
 }
 
@@ -1423,9 +1399,6 @@ fn face(fonts: Option<&Node>, name: &str, themed: &str, theme: &Theme) -> Option
     theme.resolve(fonts.attribute(name).filter(|value| !value.is_empty())?)
 }
 
-/// The part a Word package states its theme in: the font scheme its runs' references resolve through.
-const THEME_PART: &str = "word/theme/theme1.xml";
-
 /// The faces a run's text is drawn in: the run's own `w:rPr` resolved through the theme, with the
 /// theme's face for the run's script filling the slot the run left to the theme.
 ///
@@ -1610,7 +1583,7 @@ struct LevelOverride {
 impl Numbering {
     /// Read the numbering a package states.
     fn read(package: &Package<'_>, theme: &Theme) -> Self {
-        let Some(root) = package.tree("word/numbering.xml") else {
+        let Some(root) = package.tree(DOCX_NUMBERING_PART) else {
             return Self::default();
         };
         let mut numbering = Self::default();
@@ -2682,19 +2655,21 @@ fn drawing_of(node: &Node, styles: &Styles, look: &Look, context: &Context<'_>) 
             .and_then(|object| object.attribute("r:id"))
             .map(|id| context.rels.get(id).map_or(id, String::as_str)),
     };
-    with_style(match stated.holds(context.package, ROOT, context.rels) {
-        // The document's report counts the frame — from the object's own part, or from the part the
-        // frame names — so nothing of it is the page's.
-        Holds::Counted | Holds::Object => Vec::new(),
-        // A video or an audio link is not played, so the page names it; the still picture the same
-        // frame carries is a part of its own, drawn as the picture it is.
-        Holds::Link => vec![
-            Piece::Unshown(UnshownKind::Link),
-            placed_picture(node, vml_size, part),
-        ],
-        Holds::Unshown(kind) => vec![Piece::Unshown(kind)],
-        Holds::Picture => vec![placed_picture(node, vml_size, part)],
-    })
+    with_style(
+        match stated.holds(context.package, DOCX_BASE, context.rels) {
+            // The document's report counts the frame — from the object's own part, or from the part the
+            // frame names — so nothing of it is the page's.
+            Holds::Counted | Holds::Object => Vec::new(),
+            // A video or an audio link is not played, so the page names it; the still picture the same
+            // frame carries is a part of its own, drawn as the picture it is.
+            Holds::Link => vec![
+                Piece::Unshown(UnshownKind::Link),
+                placed_picture(node, vml_size, part),
+            ],
+            Holds::Unshown(kind) => vec![Piece::Unshown(kind)],
+            Holds::Picture => vec![placed_picture(node, vml_size, part)],
+        },
+    )
 }
 
 /// A drawing's picture at its own size, or the kind the page names when this arm cannot place it: a
@@ -4441,7 +4416,7 @@ struct Line<'a> {
     direction: Direction,
     /// The visual line id this line will carry, allocated when the line starts so a text box met on
     /// it is ordered after it.
-    visual: u64,
+    visual: Option<page::LineId>,
 }
 
 impl<'a> Line<'a> {
@@ -4476,7 +4451,7 @@ impl<'a> Line<'a> {
             end: start,
             faces,
             direction,
-            visual: 0,
+            visual: None,
         }
     }
 
@@ -4655,25 +4630,15 @@ impl<'a> Line<'a> {
 }
 
 /// How far a line's alignment moves its runs inside its column, given the column's `right` edge,
-/// the line's own `end` and the direction the paragraph runs in.
+/// the line's own `end` and the direction the paragraph runs in. Word's alignment names the
+/// paragraph's own edges, so right is its trailing edge in a right-to-left paragraph.
 fn alignment_shift(alignment: Alignment, direction: Direction, right: f64, end: f64) -> f64 {
-    match alignment {
-        Alignment::Left | Alignment::Justified | Alignment::Distributed => 0.0,
-        Alignment::Right => {
-            if direction == Direction::Rtl {
-                end - right
-            } else {
-                right - end
-            }
-        }
-        Alignment::Center => {
-            if direction == Direction::Rtl {
-                (end - right) / 2.0
-            } else {
-                (right - end) / 2.0
-            }
-        }
-    }
+    let place = match alignment {
+        Alignment::Left | Alignment::Justified | Alignment::Distributed => text::Place::Start,
+        Alignment::Center => text::Place::Middle,
+        Alignment::Right => text::Place::End,
+    };
+    text::alignment_offset(place, right - end, direction == Direction::Rtl)
 }
 
 /// Where a run stands on a line: its column base, the inter-word slack before it, the line's
@@ -4694,8 +4659,8 @@ fn run_x(
     width: f64,
 ) -> f64 {
     let shift = if seen_spaces > 0 && slack > 0.0 && total_spaces > 0 {
-        let part = f64::from(u32::try_from(seen_spaces).unwrap_or(u32::MAX));
-        let whole = f64::from(u32::try_from(total_spaces).unwrap_or(u32::MAX));
+        let part = page::spaces_f64(seen_spaces);
+        let whole = page::spaces_f64(total_spaces);
         slack * part / whole
     } else {
         0.0
@@ -4730,8 +4695,8 @@ impl RunPaint {
         Band {
             start,
             end,
-            baseline: self.item.baseline_pt,
-            size: self.item.size_pt,
+            baseline: self.item.geometry.baseline_pt,
+            size: self.item.geometry.size_pt,
             colour,
             clip: self.item.clip_x,
             seen_spaces: self.seen_spaces,
@@ -4739,7 +4704,11 @@ impl RunPaint {
             end_spaces: self.seen_spaces,
             start_order: self.order,
             end_order: self.order,
-            count: self.item.count.is_some(),
+            count: self
+                .item
+                .word
+                .as_ref()
+                .is_some_and(|word| word.count.is_some()),
         }
     }
 }
@@ -4786,7 +4755,7 @@ impl Band {
     }
 
     /// Add this band to `bands`, joining the last when it continues the same decoration.
-    fn push(self, bands: &mut Vec<Band>) {
+    fn push(self, bands: &mut Vec<Self>) {
         if let Some(last) = bands.last_mut()
             && last.joins(&self)
         {
@@ -4805,16 +4774,16 @@ impl Band {
 fn rule_restate(
     band: &Band,
     rule: &page::Rule,
-    line_id: u64,
+    line_id: page::LineId,
     rtl: bool,
     dash: Option<(f64, f64)>,
 ) -> page::RuleRestate {
     let mut restate = page::RuleRestate {
         id: line_id,
-        start_order: band.start_order,
-        end_order: band.end_order,
-        start_spaces: u32::try_from(band.start_spaces).unwrap_or(u32::MAX),
-        end_spaces: u32::try_from(band.end_spaces).unwrap_or(u32::MAX),
+        start_order: Some(band.start_order),
+        end_order: Some(band.end_order),
+        start_spaces: band.start_spaces,
+        end_spaces: band.end_spaces,
         clip: band.clip,
         dash: None,
     };
@@ -4841,8 +4810,8 @@ fn rule_restate(
     }
     // A dash is placed by where it stands against the field, not by the band it was tiled in: a
     // single dash covering a narrow band beside a count must not widen over the count's placeholder.
-    restate.start_order = 0;
-    restate.end_order = 0;
+    restate.start_order = None;
+    restate.end_order = None;
     restate
 }
 
@@ -4862,7 +4831,7 @@ impl UnderlineBand {
             && last.band.joins(&self.band)
         {
             last.band.merge(&self.band);
-            last.counts.extend(self.counts);
+            last.counts.extend(self.counts.iter().copied());
         } else {
             bands.push(self);
         }
@@ -4946,8 +4915,6 @@ struct TableRow<'a, 'b> {
     below: Edge,
     /// The left edge of the column the row was laid out in.
     left: f64,
-    /// The width of the column the row was laid out in.
-    width: f64,
     /// The page's face-choice bound the row spent, taken once: given back when the row is laid
     /// again, or charged to the page the row is placed on.
     face_choice: Option<page::FaceChoiceSpent>,
@@ -5066,6 +5033,8 @@ impl<'a> Layout<'a> {
         faces: &'a Faces,
         ideographs: bool,
     ) -> Self {
+        let mut page = page;
+        page.ensure_word();
         Self {
             styles,
             package,
@@ -5527,7 +5496,7 @@ impl<'a> Layout<'a> {
         items.extend(std::mem::take(&mut front_items.items));
         let max = vocabulary().render.items_max_per_page;
         if items.len() > max {
-            self.page.dropped = self.page.dropped.saturating_add(items.len() - max);
+            self.page.report.dropped = self.page.report.dropped.saturating_add(items.len() - max);
             items.truncate(max);
         }
         self.page.items = items;
@@ -5667,7 +5636,7 @@ impl<'a> Layout<'a> {
         let bottom = flow.y;
         // A footnote a box's text references belongs to the page that carries the box.
         self.footnotes.append(&mut flow.footnotes);
-        Self::carry(&mut self.page, self.faces, flow, 0.0, page::FLOW_BODY);
+        Self::carry(&mut self.page, self.faces, flow, 0.0, page::Flow::Body);
         if anchored.is_none() {
             self.y = self.y.max(bottom);
         }
@@ -6157,7 +6126,7 @@ impl<'a> Layout<'a> {
         let mut x = left + format.first_line;
         let mut line = Line::new(self.y, left, &paragraph.mark, self.faces, direction);
         line.start = x;
-        line.visual = self.page.next_line_id();
+        line.visual = Some(self.page.next_line_id());
         let mut pending: Option<(f64, usize)> = None;
         // Whether the paragraph's last atom has already drawn what it stands for, so its end draws
         // no line of its own: a display equation draws lines of its own, and a page break with
@@ -6622,7 +6591,7 @@ impl<'a> Layout<'a> {
     fn place_word(
         &mut self,
         line: &mut Line<'_>,
-        mut x: f64,
+        x: f64,
         text: &str,
         look: &Look,
         space: f64,
@@ -6631,96 +6600,20 @@ impl<'a> Layout<'a> {
         format: &ParagraphFormat,
         mark: &Look,
     ) -> f64 {
-        let mut rest = text;
-        let mut space = space;
-        let mut spaces = spaces;
-        let mut hint = Some(advance_hint);
-        let (mut left, mut right) = self.bounds(format, line.direction);
-        loop {
-            let has_soft = rest.contains('\u{AD}');
-            let rendered: String = if has_soft {
-                rest.chars()
-                    .filter(|character| *character != '\u{AD}')
-                    .map(|character| {
-                        if character == NO_BREAK_HYPHEN {
-                            '-'
-                        } else {
-                            character
-                        }
-                    })
-                    .collect()
-            } else {
-                drawn_text(rest).into_owned()
-            };
-            let hinted = hint.take();
-            let (width, widths) = if !has_soft
-                && !rest.contains(NO_BREAK_HYPHEN)
-                && let Some(width) = hinted
-            {
-                (width, None)
-            } else {
-                let widths = line.measure_prefixes(&self.page, look, &rendered);
-                (widths[widths.len() - 1], Some(widths))
-            };
-            let advance = space + width;
-            if x + advance <= right + page::FIT {
-                x += space;
-                line.text_measured(x, &rendered, look, space > 0.0, spaces, None, width);
-                return x + advance - space;
-            }
-            let widths =
-                widths.unwrap_or_else(|| line.measure_prefixes(&self.page, look, &rendered));
-            let breaks = page::WordBreaks::new(rest, self.ideographs);
-            let hyphen = if has_soft {
-                line.measure(&self.page, look, "-")
-            } else {
-                0.0
-            };
-            let room = right + page::FIT - x - space;
-            if let Some((at, width)) = breaks.fit(&widths, 0, hyphen, room, |width| {
-                x + space + width <= right + page::FIT
-            }) {
-                let prefix = drawn_text(&breaks.prefix(at)).into_owned();
-                x += space;
-                line.text_measured(x, &prefix, look, space > 0.0, spaces, None, width);
-                self.flush(line, format, mark, left, right);
-                (left, right) = self.bounds(format, line.direction);
-                let bytes = breaks.bytes(at);
-                rest = &rest[bytes..];
-                space = 0.0;
-                spaces = 0;
-                x = left;
-                continue;
-            }
-            if !line.empty() {
-                self.flush(line, format, mark, left, right);
-                (left, right) = self.bounds(format, line.direction);
-                x = left;
-                space = 0.0;
-                spaces = 0;
-                continue;
-            }
-            // The word stands alone on its line and is still too wide: it is clipped at the column's
-            // edge, and a script whose words this engine cannot find the boundaries of is named.
-            if let Some(script) = crate::font::r#break::unsegmented(&breaks.characters) {
-                self.page.state(
-                    vocabulary()
-                        .marks
-                        .format("render_script_unsegmented", &[("script", script)]),
-                );
-            }
-            x += space;
-            line.text_measured(
-                x,
-                &rendered,
-                look,
-                space > 0.0,
-                spaces,
-                Some((left, right)),
-                width,
-            );
-            return x + advance - space;
-        }
+        let (left, right) = self.bounds(format, line.direction);
+        let mut placement = WordPlacement {
+            layout: self,
+            line,
+            format,
+            mark,
+            look,
+            x,
+            space,
+            spaces,
+            column: text::Column { left, right },
+            hint: Some(advance_hint),
+        };
+        text::break_word(&mut placement, text)
     }
 
     /// The next tab stop after `x`: the paragraph's own stops first, then the automatic grid.
@@ -6814,6 +6707,7 @@ impl<'a> Layout<'a> {
         tabs: &[TabStop],
         direction: Direction,
     ) -> Vec<(Vec<Segment>, f64)> {
+        let column = text::Column { left, right };
         let mut groups: Vec<(Vec<Segment>, f64)> = Vec::new();
         let mut current: Vec<Segment> = Vec::new();
         let mut end = left + indent;
@@ -6835,9 +6729,7 @@ impl<'a> Layout<'a> {
                 copy.spaces = current
                     .last()
                     .map_or(0, |last| last.spaces + copy.spaces_before);
-                if copy.clip.is_some() || width > right - left + page::FIT {
-                    copy.clip = Some((left, right));
-                }
+                copy.clip = column.clip(width, copy.clip);
                 x = left;
                 end = end.max(start + width);
                 current.push(copy);
@@ -6869,22 +6761,18 @@ impl<'a> Layout<'a> {
             } else {
                 x + gap
             };
-            if !current.is_empty() && start + width > right + page::FIT {
+            let placed = column.place(start, width, current.is_empty());
+            let mut copy = segment.clone();
+            copy.x = placed.x;
+            copy.clip = column.clip(width, segment.clip);
+            if placed.new_line {
                 groups.push((std::mem::take(&mut current), end));
-                let mut copy = segment.clone();
-                copy.x = left;
                 copy.spaced = false;
                 copy.spaces_before = 0;
                 copy.spaces = 0;
-                if copy.clip.is_some() || width > right - left + page::FIT {
-                    copy.clip = Some((left, right));
-                }
-                x = left + width;
+                x = placed.x + width;
                 end = x;
-                current.push(copy);
             } else {
-                let mut copy = segment.clone();
-                copy.x = start;
                 if current.is_empty() && !groups.is_empty() {
                     copy.spaced = false;
                     copy.spaces_before = 0;
@@ -6892,13 +6780,10 @@ impl<'a> Layout<'a> {
                 copy.spaces = current
                     .last()
                     .map_or(0, |last| last.spaces + copy.spaces_before);
-                if copy.clip.is_some() || width > right - left + page::FIT {
-                    copy.clip = Some((left, right));
-                }
-                x = start + width;
+                x = placed.x + width;
                 end = end.max(x);
-                current.push(copy);
             }
+            current.push(copy);
             previous = Some((segment.x, width));
         }
         if !current.is_empty() {
@@ -6913,7 +6798,7 @@ impl<'a> Layout<'a> {
         &mut self,
         before: usize,
         band: &Band,
-        line_id: u64,
+        line_id: page::LineId,
         rtl: bool,
         dash: Option<(f64, f64)>,
     ) {
@@ -6944,7 +6829,7 @@ impl<'a> Layout<'a> {
             self.at_top = false;
             let (faces, direction) = (line.faces, line.direction);
             *line = Line::new(self.y, left, mark, faces, direction);
-            line.visual = self.page.next_line_id();
+            line.visual = Some(self.page.next_line_id());
             return;
         }
         let right_to_left = line.direction == Direction::Rtl;
@@ -6978,7 +6863,7 @@ impl<'a> Layout<'a> {
             .filter(|segment| segment.count.is_some())
             .map(|segment| {
                 let look = &segment.look;
-                let size = look.size().min(self.page.height_pt);
+                let size = look.size().min(self.page.geometry.height_pt);
                 let (metrics, family) = self.faces.metrics_face(
                     &look.named,
                     "",
@@ -7004,7 +6889,7 @@ impl<'a> Layout<'a> {
                     total_spaces,
                     0.0,
                 );
-                let size = look.size().min(self.page.height_pt);
+                let size = look.size().min(self.page.geometry.height_pt);
                 if size < look.size() {
                     clamped.push(
                         vocabulary()
@@ -7014,31 +6899,34 @@ impl<'a> Layout<'a> {
                 }
                 let mut item = Text {
                     text: String::new(),
-                    x_pt: x,
-                    baseline_pt: 0.0,
-                    size_pt: size,
-                    bold: look.font.bold,
-                    italic: look.font.italic,
-                    colour: look.colour,
-                    width_pt: None,
-                    spaced: segment.spaced,
-                    named: look.named.clone(),
-                    direction: line.direction,
-                    kerning: look.kerns(size),
-                    ligatures: look.ligatures,
-                    letter_spacing_pt: look.font.character_spacing,
-                    line_id: 0,
-                    restate_id: 0,
-                    restate_spaces: u32::try_from(seen_spaces).unwrap_or(u32::MAX),
-                    restate_order: segment.order,
-                    flow_rank: page::FLOW_BODY,
-                    count: Some(field),
+                    geometry: page::TextGeometry {
+                        x_pt: x,
+                        baseline_pt: 0.0,
+                        size_pt: size,
+                        transform: None,
+                    },
+                    style: page::TextStyle {
+                        bold: look.font.bold,
+                        italic: look.font.italic,
+                        colour: look.colour,
+                        spaced: segment.spaced,
+                        named: look.named.clone(),
+                        direction: line.direction,
+                        kerning: look.kerns(size),
+                        ligatures: look.ligatures,
+                        letter_spacing_pt: look.font.character_spacing,
+                    },
+                    shape: None,
                     reported: None,
                     clip_x: None,
-                    drawn: None,
-                    ascent_pt: 0.0,
-                    descent_pt: 0.0,
-                    transform: None,
+                    word: Some(page::WordText {
+                        line_id: None,
+                        restate_id: None,
+                        restate_spaces: seen_spaces,
+                        restate_order: Some(segment.order),
+                        flow: page::Flow::Body,
+                        count: Some(field),
+                    }),
                 };
                 self.page.shape_text(self.faces, &mut item);
                 runs.push(RunPaint {
@@ -7090,7 +6978,7 @@ impl<'a> Layout<'a> {
                 // A run taller than the page it stands on is drawn at the page's height: the text
                 // stays on the page, and the size the document states is named rather than drawn
                 // off it.
-                let size = look.size().min(self.page.height_pt);
+                let size = look.size().min(self.page.geometry.height_pt);
                 if size < look.size() {
                     clamped.push(
                         vocabulary()
@@ -7100,34 +6988,37 @@ impl<'a> Layout<'a> {
                 }
                 let mut item = Text {
                     text: piece.text.to_owned(),
-                    x_pt: x,
-                    baseline_pt: 0.0,
-                    size_pt: size,
-                    bold: look.font.bold,
-                    italic: look.font.italic,
-                    colour: look.colour,
-                    width_pt: None,
-                    spaced: segment.spaced && first,
-                    named: look.named.clone(),
-                    direction: line.direction,
-                    kerning: look.kerns(size),
-                    ligatures: look.ligatures,
-                    letter_spacing_pt: look.font.character_spacing,
-                    line_id: 0,
-                    restate_id: 0,
-                    restate_spaces: u32::try_from(seen_spaces).unwrap_or(u32::MAX),
-                    restate_order: segment.order,
-                    flow_rank: page::FLOW_BODY,
-                    count: None,
+                    geometry: page::TextGeometry {
+                        x_pt: x,
+                        baseline_pt: 0.0,
+                        size_pt: size,
+                        transform: None,
+                    },
+                    style: page::TextStyle {
+                        bold: look.font.bold,
+                        italic: look.font.italic,
+                        colour: look.colour,
+                        spaced: segment.spaced && first,
+                        named: look.named.clone(),
+                        direction: line.direction,
+                        kerning: look.kerns(size),
+                        ligatures: look.ligatures,
+                        letter_spacing_pt: look.font.character_spacing,
+                    },
+                    shape: None,
                     reported: segment
                         .look
                         .maps_case()
                         .then(|| piece.reported.unwrap_or(piece.text).to_owned()),
                     clip_x: segment.clip,
-                    drawn: None,
-                    ascent_pt: 0.0,
-                    descent_pt: 0.0,
-                    transform: None,
+                    word: Some(page::WordText {
+                        line_id: None,
+                        restate_id: None,
+                        restate_spaces: seen_spaces,
+                        restate_order: Some(segment.order),
+                        flow: page::Flow::Body,
+                        count: None,
+                    }),
                 };
                 self.page.shape_text(self.faces, &mut item);
                 runs.push(RunPaint {
@@ -7202,7 +7093,7 @@ impl<'a> Layout<'a> {
                         next.visual = if index == 0 {
                             line.visual
                         } else {
-                            self.page.next_line_id()
+                            Some(self.page.next_line_id())
                         };
                         next.start = start;
                         next.seen_spaces = group.last().map_or(0, |segment| segment.spaces);
@@ -7255,7 +7146,7 @@ impl<'a> Layout<'a> {
                     slack = new_slack;
                     for run in &mut runs {
                         let base_x = run.base_x + delta;
-                        run.item.x_pt = run_x(
+                        run.item.geometry.x_pt = run_x(
                             new_left,
                             new_right,
                             right_to_left,
@@ -7264,7 +7155,7 @@ impl<'a> Layout<'a> {
                             run.seen_spaces,
                             new_slack,
                             total_spaces,
-                            run.item.width_pt.unwrap_or_default(),
+                            run.item.width(),
                         );
                         run.base_x = base_x;
                         if run.item.clip_x.is_some() {
@@ -7296,14 +7187,11 @@ impl<'a> Layout<'a> {
                 }
             }
         }
-        let line_id = if line.visual != 0 {
-            line.visual
-        } else {
-            self.page.next_line_id()
-        };
+        let line_id = line.visual.unwrap_or_else(|| self.page.next_line_id());
         for run in &mut runs {
-            run.item.line_id = line_id;
-            run.item.restate_id = line_id;
+            let word = run.item.word_mut();
+            word.line_id = Some(line_id);
+            word.restate_id = Some(line_id);
         }
         let restate_align = match format.alignment {
             Alignment::Justified | Alignment::Distributed if justify => {
@@ -7317,7 +7205,7 @@ impl<'a> Layout<'a> {
             // The room the line's spaces have to shrink into before any of them closes up: each
             // space shrinks by the same share of the line's slack, so the narrowest space bounds it.
             let space_room = if line.min_space.is_finite() {
-                line.min_space * f64::from(u32::try_from(total_spaces).unwrap_or(u32::MAX))
+                line.min_space * page::spaces_f64(total_spaces)
             } else {
                 0.0
             };
@@ -7375,24 +7263,35 @@ impl<'a> Layout<'a> {
         // mirrored across the column, and each run's own characters are ordered by the face that
         // shaped them.
         for run in &mut runs {
-            run.item.baseline_pt = baseline - run.rise;
+            run.item.geometry.baseline_pt = baseline - run.rise;
         }
         let mut order: Vec<usize> = (0..runs.len()).collect();
-        order.sort_by(|one, other| runs[*one].item.x_pt.total_cmp(&runs[*other].item.x_pt));
+        order.sort_by(|one, other| {
+            runs[*one]
+                .item
+                .geometry
+                .x_pt
+                .total_cmp(&runs[*other].item.geometry.x_pt)
+        });
         let mut highlights: Vec<Band> = Vec::new();
         let mut underlines: Vec<UnderlineBand> = Vec::new();
         let mut strikes: Vec<StrikeBand> = Vec::new();
         for &index in &order {
             let run = &runs[index];
-            let x = run.item.x_pt;
-            let end = x + run.item.width_pt.unwrap_or_default();
+            let x = run.item.geometry.x_pt;
+            let end = x + run.item.width();
             if let Some(colour) = run.highlight {
                 run.band(x, end, colour).push(&mut highlights);
             }
             if run.underline != page::UnderlineStyle::None {
-                let colour = run.underline_colour.unwrap_or(run.item.colour);
+                let colour = run.underline_colour.unwrap_or(run.item.style.colour);
                 let band = run.band(x, end, colour);
-                let counts = if run.item.count.is_some() {
+                let counts = if run
+                    .item
+                    .word
+                    .as_ref()
+                    .is_some_and(|word| word.count.is_some())
+                {
                     vec![band]
                 } else {
                     Vec::new()
@@ -7406,7 +7305,7 @@ impl<'a> Layout<'a> {
             }
             if run.strike != page::StrikeStyle::None {
                 StrikeBand {
-                    band: run.band(x, end, run.item.colour),
+                    band: run.band(x, end, run.item.style.colour),
                     style: run.strike,
                 }
                 .push(&mut strikes);
@@ -7432,11 +7331,16 @@ impl<'a> Layout<'a> {
         // decoration needs none.
         let count_places: Vec<f64> = if runs
             .iter()
-            .any(|run| page::dash_pattern(run.underline, run.item.size_pt).is_some())
+            .any(|run| page::dash_pattern(run.underline, run.item.geometry.size_pt).is_some())
         {
             runs.iter()
-                .filter(|run| run.item.count.is_some())
-                .map(|run| run.item.x_pt)
+                .filter(|run| {
+                    run.item
+                        .word
+                        .as_ref()
+                        .is_some_and(|word| word.count.is_some())
+                })
+                .map(|run| run.item.geometry.x_pt)
                 .collect()
         } else {
             Vec::new()
@@ -7535,15 +7439,15 @@ impl<'a> Layout<'a> {
             let at = math.place(&mut self.page, self.faces, x, baseline, 1.0);
             for item in &mut self.page.items[first..] {
                 if let Item::Text(text) = item {
-                    if text.line_id == 0 {
-                        text.line_id = line_id;
-                        text.restate_id = line_id;
+                    let word = text.word_mut();
+                    if word.line_id.is_none() {
+                        word.line_id = Some(line_id);
+                        word.restate_id = Some(line_id);
                     }
-                    text.restate_order = order;
+                    word.restate_order = Some(order);
                 }
             }
-            let spaces = u32::try_from(spaces).unwrap_or(u32::MAX);
-            self.page.inline_line(at, line_id, order, spaces);
+            self.page.inline_line(at, line_id, Some(order), spaces);
         }
         for (x, drawing, order, spaces) in std::mem::take(&mut line.pictures) {
             let x = run_x(
@@ -7579,8 +7483,7 @@ impl<'a> Layout<'a> {
             }
             if self.page.items.len() > first {
                 let at = self.page.inline(first, baseline);
-                let spaces = u32::try_from(spaces).unwrap_or(u32::MAX);
-                self.page.inline_line(at, line_id, order, spaces);
+                self.page.inline_line(at, line_id, Some(order), spaces);
             }
         }
         for (x, shape, order, spaces) in std::mem::take(&mut line.shapes) {
@@ -7602,8 +7505,7 @@ impl<'a> Layout<'a> {
             }
             if self.page.items.len() > offset {
                 let at = self.page.inline(offset, baseline);
-                let spaces = u32::try_from(spaces).unwrap_or(u32::MAX);
-                self.page.inline_line(at, line_id, order, spaces);
+                self.page.inline_line(at, line_id, Some(order), spaces);
             }
             self.page.add_inlines(items.inlines, offset);
         }
@@ -7613,7 +7515,7 @@ impl<'a> Layout<'a> {
         self.line_index += 1;
         let (faces, direction) = (line.faces, line.direction);
         *line = Line::new(self.y, left, mark, faces, direction);
-        line.visual = self.page.next_line_id();
+        line.visual = Some(self.page.next_line_id());
     }
 
     /// Lay one row's cells out at `left` onto `onto`, answering them and the tallest content.
@@ -7654,7 +7556,8 @@ impl<'a> Layout<'a> {
         if table.rows.is_empty() {
             return 0.0;
         }
-        let measure = Page::measurement(self.section.page.width, self.section.page.height);
+        let mut measure = Page::measurement(self.section.page.width, self.section.page.height);
+        measure.ensure_word();
         self.lay_row(table, 0, width, &measure).height
     }
 
@@ -7696,9 +7599,39 @@ impl<'a> Layout<'a> {
             above,
             below,
             left,
-            width,
             face_choice,
         }
+    }
+
+    /// Move to the next column and, when its width changed, lay `rows` again for it, giving back
+    /// what their discarded layout spent and answering their new total height. `None` when the flow
+    /// stopped.
+    fn reflow_rows<'b>(
+        &mut self,
+        table: &'b Table,
+        rows: &mut [TableRow<'a, 'b>],
+        total: &mut f64,
+    ) -> Option<bool> {
+        let column_width = self.column_width;
+        self.next_column();
+        if self.stopped {
+            return None;
+        }
+        let changed = (self.column_width - column_width).abs() > page::FIT;
+        if changed {
+            for row in rows.iter_mut() {
+                if let Some(spent) = row.face_choice.take() {
+                    spent.restore();
+                }
+            }
+            *total = 0.0;
+            for row in rows.iter_mut() {
+                let index = row.index;
+                *row = self.lay_row(table, index, self.column_width, &self.page);
+                *total += row.height;
+            }
+        }
+        Some(changed)
     }
 
     /// Lay one table out: its rows' cells, then the borders each row draws. In a section of several
@@ -7740,33 +7673,16 @@ impl<'a> Layout<'a> {
                 if self.y + total <= limit + page::FIT || self.stopped {
                     break;
                 }
-                let column_width = self.column_width;
-                self.next_column();
-                if self.stopped {
+                let Some(changed) = self.reflow_rows(table, &mut buffered, &mut total) else {
                     return;
-                }
-                if (self.column_width - column_width).abs() > page::FIT {
-                    // The rows were laid out for the column the flow left: lay them again for the
-                    // one it reached, each giving back what its discarded layout spent.
-                    for row in &mut buffered {
-                        if let Some(spent) = row.face_choice.take() {
-                            spent.restore();
-                        }
+                };
+                if changed && total > room + page::FIT {
+                    // The rows no longer fit one column of the narrower width: the table flows
+                    // row by row from here rather than looking for a wider column.
+                    for row in buffered.drain(..) {
+                        self.place_row(table, row, true);
                     }
-                    total = 0.0;
-                    for row in &mut buffered {
-                        let index = row.index;
-                        *row = self.lay_row(table, index, self.column_width, &self.page);
-                        total += row.height;
-                    }
-                    if total > room + page::FIT {
-                        // The rows no longer fit one column of the narrower width: the table flows
-                        // row by row from here rather than looking for a wider column.
-                        for row in buffered.drain(..) {
-                            self.place_row(table, row, true);
-                        }
-                        return;
-                    }
+                    return;
                 }
             }
             for row in buffered {
@@ -7785,18 +7701,12 @@ impl<'a> Layout<'a> {
         if split {
             let limit = self.bottom + self.balance_slack * row.height;
             if self.paginates && !self.at_top && self.y + row.height > limit + page::FIT {
-                self.next_column();
-                if self.stopped {
+                let mut total = row.height;
+                if self
+                    .reflow_rows(table, std::slice::from_mut(&mut row), &mut total)
+                    .is_none()
+                {
                     return;
-                }
-                if (self.column_width - row.width).abs() > page::FIT {
-                    // The row was laid out for the column the flow left: lay it again for the one
-                    // it reached, giving back what the discarded layout spent.
-                    let index = row.index;
-                    if let Some(spent) = row.face_choice.take() {
-                        spent.restore();
-                    }
-                    row = self.lay_row(table, index, self.column_width, &self.page);
                 }
             }
         }
@@ -7835,7 +7745,7 @@ impl<'a> Layout<'a> {
                 }
                 page::translate(&mut item, 0.0, shift);
                 if first && let Item::Text(text) = &mut item {
-                    text.spaced = true;
+                    text.style.spaced = true;
                     first = false;
                 }
                 row_items.push(item);
@@ -7849,7 +7759,14 @@ impl<'a> Layout<'a> {
         let mut baselines: Vec<f64> = row_items
             .iter()
             .filter_map(|item| match item {
-                Item::Text(text) if text.line_id != 0 => Some(text.baseline_pt),
+                Item::Text(text)
+                    if text
+                        .word
+                        .as_ref()
+                        .is_some_and(|word| word.line_id.is_some()) =>
+                {
+                    Some(text.geometry.baseline_pt)
+                }
                 _ => None,
             })
             .collect();
@@ -7863,18 +7780,19 @@ impl<'a> Layout<'a> {
                 groups.push(baseline);
             }
         }
-        let ids: Vec<u64> = groups.iter().map(|_| self.page.next_line_id()).collect();
+        let ids: Vec<page::LineId> = groups.iter().map(|_| self.page.next_line_id()).collect();
         for item in &mut row_items {
             if let Item::Text(text) = item
-                && text.line_id != 0
+                && let Some(line_id) = text.word.as_ref().and_then(|word| word.line_id)
                 && let Some(at) = groups
                     .iter()
-                    .position(|baseline| (text.baseline_pt - baseline).abs() <= band)
+                    .position(|baseline| (text.geometry.baseline_pt - baseline).abs() <= band)
             {
-                if text.restate_id == 0 {
-                    text.restate_id = text.line_id;
+                let word = text.word_mut();
+                if word.restate_id.is_none() {
+                    word.restate_id = Some(line_id);
                 }
-                text.line_id = ids[at];
+                word.line_id = Some(ids[at]);
             }
         }
         let page_offset = self.page.items.len();
@@ -7971,15 +7889,15 @@ impl<'a> Layout<'a> {
             // A restated count is found again after each restatement: settling a dotted or dashed
             // decoration replaces its placeholder with several rules and moves the runs after it.
             let mut from = 0;
-            while let Some(offset) = self.pages[index].items[from..]
-                .iter()
-                .position(|item| matches!(item, Item::Text(text) if text.count.is_some()))
-            {
+            while let Some(offset) = self.pages[index].items[from..].iter().position(|item| {
+                matches!(item, Item::Text(text)
+                        if text.word.as_ref().is_some_and(|word| word.count.is_some()))
+            }) {
                 let position = from + offset;
                 let Some(Item::Text(text)) = self.pages[index].items.get(position) else {
                     break;
                 };
-                let characters = match text.count {
+                let characters = match text.word.as_ref().and_then(|word| word.count) {
                     Some(Count::SectionPages) => section_pages.to_string(),
                     Some(Count::Pages) => total.to_string(),
                     None => break,
@@ -8026,12 +7944,12 @@ impl<'a> Layout<'a> {
 
     /// Move a box's own items onto `page`, shifted by `shift` and ordered in its flow `rank`, and
     /// fold its report into the page's.
-    fn carry(page: &mut Page, faces: &Faces, mut flow: Layout<'_>, shift: f64, rank: u8) {
+    fn carry(page: &mut Page, faces: &Faces, mut flow: Layout<'_>, shift: f64, rank: page::Flow) {
         flow.flush_anchored();
         let offset = page.items.len();
         for mut item in std::mem::take(&mut flow.page.items) {
             if let Item::Text(text) = &mut item {
-                text.flow_rank = rank;
+                text.word_mut().flow = rank;
             }
             page::translate(&mut item, 0.0, shift);
             page.push(item);
@@ -8089,7 +8007,7 @@ impl<'a> Layout<'a> {
                     ideographs,
                     page,
                 );
-                Self::carry(page, faces, flow, 0.0, page::FLOW_HEADER);
+                Self::carry(page, faces, flow, 0.0, page::Flow::Header);
             }
             let carried = self.carried.get(index).cloned().unwrap_or_default();
             let mut items = Vec::new();
@@ -8125,7 +8043,7 @@ impl<'a> Layout<'a> {
                 let rule = shift - NOTE_GAP;
                 for mut item in items {
                     if let Item::Text(text) = &mut item {
-                        text.flow_rank = page::FLOW_NOTES;
+                        text.word_mut().flow = page::Flow::Notes;
                     }
                     page::translate(&mut item, 0.0, shift);
                     page.push(item);
@@ -8159,9 +8077,132 @@ impl<'a> Layout<'a> {
                     page,
                 );
                 let shift = (section.page.height - section.page.footer) - flow.y;
-                Self::carry(page, faces, flow, shift, page::FLOW_FOOTER);
+                Self::carry(page, faces, flow, shift, page::Flow::Footer);
             }
         }
+    }
+}
+
+/// One word being placed in a paragraph's line, under the shared word-breaking driver.
+struct WordPlacement<'a, 'b, 'c> {
+    layout: &'a mut Layout<'b>,
+    line: &'a mut Line<'c>,
+    format: &'a ParagraphFormat,
+    mark: &'a Look,
+    look: &'a Look,
+    x: f64,
+    space: f64,
+    spaces: usize,
+    column: text::Column,
+    hint: Option<f64>,
+}
+
+impl text::WordBreak for WordPlacement<'_, '_, '_> {
+    fn displayed(&self, rest: &str, has_soft: bool) -> String {
+        if has_soft {
+            rest.chars()
+                .filter(|character| *character != '\u{AD}')
+                .map(|character| {
+                    if character == NO_BREAK_HYPHEN {
+                        '-'
+                    } else {
+                        character
+                    }
+                })
+                .collect()
+        } else {
+            drawn_text(rest).into_owned()
+        }
+    }
+
+    fn measured(&mut self, rest: &str, displayed: &str, has_soft: bool) -> text::Measured {
+        let base = self.x + self.space;
+        let hinted = self.hint.take();
+        if !has_soft
+            && !rest.contains(NO_BREAK_HYPHEN)
+            && let Some(width) = hinted
+        {
+            return text::Measured {
+                base,
+                whole: width,
+                widths: None,
+                leading: 0,
+            };
+        }
+        let widths = self.prefix_widths(rest, displayed, has_soft);
+        let whole = widths.last().copied().unwrap_or(0.0);
+        text::Measured {
+            base,
+            whole,
+            widths: Some(widths),
+            leading: 0,
+        }
+    }
+
+    fn prefix_widths(&mut self, _rest: &str, displayed: &str, _has_soft: bool) -> Vec<f64> {
+        self.line
+            .measure_prefixes(&self.layout.page, self.look, displayed)
+    }
+
+    fn column(&self) -> text::Column {
+        self.column
+    }
+
+    fn ideographs(&self) -> bool {
+        self.layout.ideographs
+    }
+
+    fn hyphen(&self, has_soft: bool) -> f64 {
+        if has_soft {
+            self.line.measure(&self.layout.page, self.look, "-")
+        } else {
+            0.0
+        }
+    }
+
+    fn place(&mut self, x: f64, width: f64, text: &str, clip: Option<(f64, f64)>) {
+        self.line.text_measured(
+            x,
+            text,
+            self.look,
+            self.space > 0.0,
+            self.spaces,
+            clip,
+            width,
+        );
+    }
+
+    fn line_empty(&self) -> bool {
+        self.line.empty()
+    }
+
+    fn next_line(&mut self) {
+        self.layout.flush(
+            self.line,
+            self.format,
+            self.mark,
+            self.column.left,
+            self.column.right,
+        );
+        let (left, right) = self.layout.bounds(self.format, self.line.direction);
+        self.column = text::Column { left, right };
+        self.x = left;
+        self.space = 0.0;
+        self.spaces = 0;
+    }
+
+    fn unsegmented(&mut self, characters: &[char]) {
+        if let Some(script) = crate::font::r#break::unsegmented(characters) {
+            self.layout.page.state(
+                vocabulary()
+                    .marks
+                    .format("render_script_unsegmented", &[("script", script)]),
+            );
+        }
+    }
+
+    fn cut(&self, prefix: &str) -> String {
+        drawn_text(prefix).into_owned()
     }
 }
 
@@ -8258,12 +8299,19 @@ fn union_faces(
     let mut union = Union::new(mark);
     for run in runs {
         let item = &run.item;
-        for segment in item.drawn.iter().flat_map(|drawn| &drawn.segments) {
+        for segment in item.drawn().into_iter().flat_map(|drawn| &drawn.segments) {
             union.raise(
                 segment.ascent_pt,
                 segment.descent_pt,
                 segment.line_gap_pt,
-                || faces.unnamed(&item.named, item.bold, item.italic, segment.face),
+                || {
+                    faces.unnamed(
+                        &item.style.named,
+                        item.style.bold,
+                        item.style.italic,
+                        segment.face,
+                    )
+                },
             );
         }
     }
@@ -8737,7 +8785,11 @@ mod tests {
         // is drawn in the face it names, so the page says nothing about the line.
         assert_eq!(lines[0].y_pt, 92.0);
         assert_eq!(lines[1].y_pt, 114.0);
-        assert!(laid.pages[0].notes.is_empty(), "{:?}", laid.pages[0].notes);
+        assert!(
+            laid.pages[0].report.notes.is_empty(),
+            "{:?}",
+            laid.pages[0].report.notes
+        );
     }
 
     #[test]
@@ -8841,11 +8893,11 @@ mod tests {
         };
         // At ten points the run's face reaches twenty points above the baseline and the mark's face
         // eight: the line stands on the face the run is drawn in, from the top of the new page.
-        assert_eq!(text.baseline_pt, section.page.top + 20.0);
+        assert_eq!(text.geometry.baseline_pt, section.page.top + 20.0);
         assert!(
-            layout.page.notes.is_empty(),
+            layout.page.report.notes.is_empty(),
             "the run is drawn in the face it names: {:?}",
-            layout.page.notes
+            layout.page.report.notes
         );
     }
 
@@ -8946,10 +8998,10 @@ mod tests {
         .expect("it renders");
         let page = &laid.pages[0];
         assert_eq!(
-            page.unshown.count(UnshownKind::Equation),
+            page.report.unshown.count(UnshownKind::Equation),
             1,
             "the equation that draws nothing is counted, and the one that states nothing is not: {:?}",
-            page.unshown.drawn()
+            page.report.unshown.drawn()
         );
         assert_eq!(
             lines_of(&page.items),
@@ -8967,8 +9019,16 @@ mod tests {
         .expect("it renders");
         assert_eq!(laid.pages.len(), 1);
         let page = &laid.pages[0];
-        assert!((page.width_pt - 595.3).abs() < 0.01, "{}", page.width_pt);
-        assert!((page.height_pt - 841.9).abs() < 0.01, "{}", page.height_pt);
+        assert!(
+            (page.geometry.width_pt - 595.3).abs() < 0.01,
+            "{}",
+            page.geometry.width_pt
+        );
+        assert!(
+            (page.geometry.height_pt - 841.9).abs() < 0.01,
+            "{}",
+            page.geometry.height_pt
+        );
         let lines = lines_of(&page.items);
         assert_eq!(lines.len(), 1, "{lines:?}");
         assert_eq!(lines[0].text, "Hello");
@@ -9086,7 +9146,10 @@ mod tests {
             ("word/theme/theme1.xml", THEME.as_bytes()),
         ]);
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
-        assert_eq!(laid.pages[0].faces, vec!["DejaVu Sans".to_string()]);
+        assert_eq!(
+            laid.pages[0].faces.families,
+            vec!["DejaVu Sans".to_string()]
+        );
     }
 
     #[test]
@@ -9119,7 +9182,10 @@ mod tests {
                 .build(),
         ]);
         let laid = laid_out(&parts, &faces).expect("it renders");
-        assert_eq!(laid.pages[0].faces, vec!["Fixture Han".to_string()]);
+        assert_eq!(
+            laid.pages[0].faces.families,
+            vec!["Fixture Han".to_string()]
+        );
     }
 
     #[test]
@@ -9132,9 +9198,7 @@ mod tests {
                 r#"<w:p><w:r><w:rPr><w:sz w:val="{size}"/>{kern}</w:rPr><w:t>AVATAR</w:t></w:r></w:p>"#
             );
             let laid = laid_out(&alone(&blocks), Faces::carried()).expect("it renders");
-            first_run(&laid.pages[0])
-                .width_pt
-                .expect("the run is shaped")
+            first_run(&laid.pages[0]).width()
         };
         let small = width("20", r#"<w:kern w:val="24"/>"#);
         let small_plain = width("20", "");
@@ -9243,7 +9307,7 @@ mod tests {
             "the face the line stands on is the taller one: {arabic:?} against {mark:?}"
         );
         assert_eq!(
-            laid.pages[0].notes,
+            laid.pages[0].report.notes,
             ["a line stands on Noto Sans Arabic's height, which the run does not name"]
         );
         let lines = lines_of(&laid.pages[0].items);
@@ -9269,7 +9333,11 @@ mod tests {
             ("word/styles.xml", MARK_STYLES.as_bytes()),
         ]);
         let laid = laid_out(&own, Faces::carried()).expect("it renders");
-        assert!(laid.pages[0].notes.is_empty(), "{:?}", laid.pages[0].notes);
+        assert!(
+            laid.pages[0].report.notes.is_empty(),
+            "{:?}",
+            laid.pages[0].report.notes
+        );
     }
 
     #[test]
@@ -9300,12 +9368,12 @@ mod tests {
             );
             let laid = laid_out(&alone(&blocks), &faces).expect("it renders");
             assert_eq!(
-                laid.pages[0].notes,
+                laid.pages[0].report.notes,
                 [format!(
                     "a line stands on {height}'s height, which the run does not name"
                 )],
                 "the face that raised the line is named: {:?}",
-                laid.pages[0].notes
+                laid.pages[0].report.notes
             );
         }
     }
@@ -9336,9 +9404,9 @@ mod tests {
         );
         let laid = laid_out(&alone(blocks), &faces).expect("it renders");
         assert!(
-            laid.pages[0].notes.is_empty(),
+            laid.pages[0].report.notes.is_empty(),
             "no face the run does not name sets the line's height: {:?}",
-            laid.pages[0].notes
+            laid.pages[0].report.notes
         );
         let lines = lines_of(&laid.pages[0].items);
         assert_eq!(lines.len(), 1, "{lines:?}");
@@ -9374,10 +9442,10 @@ mod tests {
         );
         let laid = laid_out(&alone(blocks), &faces).expect("it renders");
         assert_eq!(
-            laid.pages[0].notes,
+            laid.pages[0].report.notes,
             ["a line stands on Wide Face's height, which the run does not name"],
             "the face whose gap raised the line is named: {:?}",
-            laid.pages[0].notes
+            laid.pages[0].report.notes
         );
     }
 
@@ -9406,10 +9474,10 @@ mod tests {
         );
         let laid = laid_out(&alone(blocks), &faces).expect("it renders");
         assert_eq!(
-            laid.pages[0].notes,
+            laid.pages[0].report.notes,
             ["a line stands on Fallback Face's height, which the run does not name"],
             "the unnamed face setting the ascent is still named: {:?}",
-            laid.pages[0].notes
+            laid.pages[0].report.notes
         );
     }
 
@@ -9467,18 +9535,18 @@ mod tests {
             .iter()
             .find(|text| text.text.contains("of"))
             .unwrap_or_else(|| panic!("the word after the count is drawn: {runs:?}"));
-        let width = count.width_pt.expect("the count is shaped");
+        let width = count.shape.as_ref().expect("the count is shaped").width_pt;
         assert!(
-            after.x_pt >= count.x_pt + width - 1e-9,
+            after.geometry.x_pt >= count.geometry.x_pt + width - 1e-9,
             "the word after the count starts past it: {} against {}",
-            after.x_pt,
-            count.x_pt + width
+            after.geometry.x_pt,
+            count.geometry.x_pt + width
         );
         assert!(
-            (count.baseline_pt - after.baseline_pt).abs() < 1e-9,
+            (count.geometry.baseline_pt - after.geometry.baseline_pt).abs() < 1e-9,
             "the count stands on the line's own baseline: {} against {}",
-            count.baseline_pt,
-            after.baseline_pt
+            count.geometry.baseline_pt,
+            after.geometry.baseline_pt
         );
     }
 
@@ -9498,7 +9566,7 @@ mod tests {
         let right = column_right(page);
         let end = text_items(page)
             .into_iter()
-            .map(|item| item.x_pt + item.width_pt.unwrap_or_default())
+            .map(|item| item.geometry.x_pt + item.width())
             .fold(f64::NEG_INFINITY, f64::max);
         assert!(
             (end - right).abs() < 0.5,
@@ -9530,12 +9598,12 @@ mod tests {
             let items = text_items(page);
             let top = items
                 .iter()
-                .map(|item| item.baseline_pt)
+                .map(|item| item.geometry.baseline_pt)
                 .fold(f64::INFINITY, f64::min);
             let end = items
                 .iter()
-                .filter(|item| (item.baseline_pt - top).abs() < 0.5)
-                .map(|item| item.x_pt + item.width_pt.unwrap_or_default())
+                .filter(|item| (item.geometry.baseline_pt - top).abs() < 0.5)
+                .map(|item| item.geometry.x_pt + item.width())
                 .fold(f64::NEG_INFINITY, f64::max);
             let right = column_right(page);
             assert!(
@@ -9573,7 +9641,7 @@ mod tests {
             let items = text_items(page);
             let first_line: Vec<&&Text> = items
                 .iter()
-                .filter(|item| item.baseline_pt < 120.0)
+                .filter(|item| item.geometry.baseline_pt < 120.0)
                 .collect();
             let before = first_line
                 .iter()
@@ -9588,20 +9656,20 @@ mod tests {
                 .find(|item| item.text.contains("of"))
                 .expect("the words after the count");
             assert!(
-                before.x_pt + before.width_pt.unwrap_or_default() <= count.x_pt + 0.01,
+                before.geometry.x_pt + before.width() <= count.geometry.x_pt + 0.01,
                 "{alignment}: the count does not overlap the word before it: {before:?} {count:?}"
             );
             assert!(
-                count.x_pt + count.width_pt.unwrap_or_default() <= after.x_pt + 0.01,
+                count.geometry.x_pt + count.width() <= after.geometry.x_pt + 0.01,
                 "{alignment}: the words after the count start past it: {count:?} {after:?}"
             );
             let min_x = first_line
                 .iter()
-                .map(|item| item.x_pt)
+                .map(|item| item.geometry.x_pt)
                 .fold(f64::INFINITY, f64::min);
             let max_x = first_line
                 .iter()
-                .map(|item| item.x_pt + item.width_pt.unwrap_or_default())
+                .map(|item| item.geometry.x_pt + item.width())
                 .fold(f64::NEG_INFINITY, f64::max);
             match alignment {
                 "left" => assert!((min_x - left).abs() < 0.5, "{alignment}: {min_x}"),
@@ -9641,11 +9709,11 @@ mod tests {
             let items = text_items(page);
             let min_x = items
                 .iter()
-                .map(|item| item.x_pt)
+                .map(|item| item.geometry.x_pt)
                 .fold(f64::INFINITY, f64::min);
             let max_x = items
                 .iter()
-                .map(|item| item.x_pt + item.width_pt.unwrap_or_default())
+                .map(|item| item.geometry.x_pt + item.width())
                 .fold(f64::NEG_INFINITY, f64::max);
             let left = 72.0;
             let right = column_right(page);
@@ -9678,7 +9746,7 @@ mod tests {
         let items = text_items(&right.pages[0]);
         let min_x = items
             .iter()
-            .map(|item| item.x_pt)
+            .map(|item| item.geometry.x_pt)
             .fold(f64::INFINITY, f64::min);
         assert!(
             (min_x - 72.0).abs() < 0.5,
@@ -9696,7 +9764,7 @@ mod tests {
         let page = &indented.pages[0];
         let max_x = text_items(page)
             .iter()
-            .map(|item| item.x_pt + item.width_pt.unwrap_or_default())
+            .map(|item| item.geometry.x_pt + item.width())
             .fold(f64::NEG_INFINITY, f64::max);
         let right_edge = column_right(page);
         assert!(
@@ -9717,9 +9785,9 @@ mod tests {
         let mut edges: std::collections::BTreeMap<i64, f64> = std::collections::BTreeMap::new();
         for item in text_items(page) {
             let entry = edges
-                .entry(line_key(item.baseline_pt))
+                .entry(line_key(item.geometry.baseline_pt))
                 .or_insert(f64::NEG_INFINITY);
-            *entry = entry.max(item.x_pt + item.width_pt.unwrap_or_default());
+            *entry = entry.max(item.geometry.x_pt + item.width());
         }
         let edges: Vec<f64> = edges.into_values().collect();
         assert!(edges.len() >= 2, "the hanging paragraph wraps: {edges:?}");
@@ -9751,7 +9819,7 @@ mod tests {
         let items = text_items(&laid.pages[0]);
         let min_x = items
             .iter()
-            .map(|item| item.x_pt)
+            .map(|item| item.geometry.x_pt)
             .fold(f64::INFINITY, f64::min);
         assert!(
             (min_x - 72.0).abs() < 0.5,
@@ -9770,11 +9838,11 @@ mod tests {
             let items = text_items(page);
             let min_x = items
                 .iter()
-                .map(|item| item.x_pt)
+                .map(|item| item.geometry.x_pt)
                 .fold(f64::INFINITY, f64::min);
             let max_x = items
                 .iter()
-                .map(|item| item.x_pt + item.width_pt.unwrap_or_default())
+                .map(|item| item.geometry.x_pt + item.width())
                 .fold(f64::NEG_INFINITY, f64::max);
             let right = column_right(page);
             let expected = if bidi.is_empty() {
@@ -9811,7 +9879,7 @@ mod tests {
         let items = text_items(&laid.pages[0]);
         let min_x = items
             .iter()
-            .map(|item| item.x_pt)
+            .map(|item| item.geometry.x_pt)
             .fold(f64::INFINITY, f64::min);
         assert!(
             (min_x - 72.0).abs() < 0.5,
@@ -9886,20 +9954,21 @@ mod tests {
             transform: None,
             restate: None,
         };
-        let solid = rule_restate(&band, &rule, 7, false, None);
+        let id = page::LineId::new(7).expect("a line id is not zero");
+        let solid = rule_restate(&band, &rule, id, false, None);
         assert_eq!((solid.start_spaces, solid.end_spaces), (1, 4));
-        assert_eq!((solid.start_order, solid.end_order), (2, 5));
+        assert_eq!((solid.start_order, solid.end_order), (Some(2), Some(5)));
         assert_eq!(solid.clip, Some((10.0, 60.0)));
         assert!(solid.dash.is_none());
 
-        let dashed = rule_restate(&band, &rule, 7, false, Some((2.0, 2.0)));
-        assert_eq!((dashed.start_order, dashed.end_order), (0, 0));
+        let dashed = rule_restate(&band, &rule, id, false, Some((2.0, 2.0)));
+        assert_eq!((dashed.start_order, dashed.end_order), (None, None));
         assert_eq!(dashed.start_spaces, dashed.end_spaces);
         assert!((1..4).contains(&dashed.start_spaces));
         assert!(dashed.dash.is_none());
 
         rule.width_pt = 0.0;
-        let zero = rule_restate(&band, &rule, 7, false, Some((2.0, 2.0)));
+        let zero = rule_restate(&band, &rule, id, false, Some((2.0, 2.0)));
         assert_eq!(zero.dash, Some((2.0, 2.0)));
     }
 
@@ -9927,12 +9996,12 @@ mod tests {
                 .into_iter()
                 .find(|text| text.text == "1")
                 .expect("the count is drawn");
-            let width = count.width_pt.unwrap_or_default();
+            let width = count.width();
             let rules = rule_items(page);
             assert!(
                 rules.iter().any(|rule| {
-                    rule.x_pt <= count.x_pt + 0.5
-                        && rule.x_pt + rule.width_pt >= count.x_pt + width - 0.5
+                    rule.x_pt <= count.geometry.x_pt + 0.5
+                        && rule.x_pt + rule.width_pt >= count.geometry.x_pt + width - 0.5
                         && rule.width_pt > 1.0
                 }),
                 "{decoration}: the count's own decoration is drawn: {rules:?}"
@@ -10002,11 +10071,11 @@ mod tests {
                     .into_iter()
                     .find(|text| text.text == "1")
                     .expect("the count is drawn");
-                let width = count.width_pt.unwrap_or_default();
+                let width = count.width();
                 assert!(
                     rule_items(page).iter().any(|rule| {
-                        rule.x_pt <= count.x_pt + 0.5
-                            && rule.x_pt + rule.width_pt >= count.x_pt + width - 0.5
+                        rule.x_pt <= count.geometry.x_pt + 0.5
+                            && rule.x_pt + rule.width_pt >= count.geometry.x_pt + width - 0.5
                     }),
                     "{decoration} (before={before}): the merged decoration widens over the \
                      count: {:?}",
@@ -10045,14 +10114,14 @@ mod tests {
             let items = text_items(page);
             let left = items
                 .iter()
-                .map(|text| text.x_pt)
+                .map(|text| text.geometry.x_pt)
                 .fold(f64::INFINITY, f64::min);
             let right = items
                 .iter()
-                .map(|text| text.x_pt + text.width_pt.unwrap_or_default())
+                .map(|text| text.geometry.x_pt + text.width())
                 .fold(f64::NEG_INFINITY, f64::max);
-            let gap =
-                page::dash_pattern(underline, items[0].size_pt).map_or(0.5, |(_, gap)| gap + 0.5);
+            let gap = page::dash_pattern(underline, items[0].geometry.size_pt)
+                .map_or(0.5, |(_, gap)| gap + 0.5);
             assert_covers(&rule_spans(page), left, right, gap, decoration);
         }
     }
@@ -10093,13 +10162,15 @@ mod tests {
                     .iter()
                     .find(|text| text.text == "1")
                     .expect("the count is drawn");
-                let width = count.width_pt.unwrap_or_default();
-                let (dash, gap) = page::dash_pattern(kind, count.size_pt).expect("a dash pattern");
+                let width = count.width();
+                let (dash, gap) =
+                    page::dash_pattern(kind, count.geometry.size_pt).expect("a dash pattern");
                 let rules = rule_items(page);
                 assert!(
                     rules.iter().any(|rule| {
                         let middle = rule.x_pt + rule.width_pt / 2.0;
-                        middle >= count.x_pt - 0.5 && middle <= count.x_pt + width + 0.5
+                        middle >= count.geometry.x_pt - 0.5
+                            && middle <= count.geometry.x_pt + width + 0.5
                     }),
                     "{style} ({sides}): a dash stands over the count: {rules:?}"
                 );
@@ -10110,19 +10181,19 @@ mod tests {
                 let spans = rule_spans(page);
                 assert_disjoint(&spans, &format!("{style} ({sides})"));
                 let left = if sides == "trail" {
-                    count.x_pt
+                    count.geometry.x_pt
                 } else {
                     items
                         .iter()
-                        .map(|text| text.x_pt)
+                        .map(|text| text.geometry.x_pt)
                         .fold(f64::INFINITY, f64::min)
                 };
                 let right = if sides == "lead" {
-                    count.x_pt + width
+                    count.geometry.x_pt + width
                 } else {
                     items
                         .iter()
-                        .map(|text| text.x_pt + text.width_pt.unwrap_or_default())
+                        .map(|text| text.geometry.x_pt + text.width())
                         .fold(f64::NEG_INFINITY, f64::max)
                 };
                 assert_covers(
@@ -10156,8 +10227,8 @@ mod tests {
             .iter()
             .find(|text| text.text == "1")
             .expect("the count is drawn");
-        let width = count.width_pt.unwrap_or_default();
-        let (dash, gap) = page::dash_pattern(page::UnderlineStyle::Dotted, count.size_pt)
+        let width = count.width();
+        let (dash, gap) = page::dash_pattern(page::UnderlineStyle::Dotted, count.geometry.size_pt)
             .expect("a dash pattern");
         let rules = rule_items(page);
         assert!(
@@ -10167,7 +10238,7 @@ mod tests {
         assert!(
             rules.iter().all(|rule| {
                 let middle = rule.x_pt + rule.width_pt / 2.0;
-                middle <= count.x_pt + 0.5 || middle >= count.x_pt + width - 0.5
+                middle <= count.geometry.x_pt + 0.5 || middle >= count.geometry.x_pt + width - 0.5
             }),
             "the count is not underlined: {rules:?}"
         );
@@ -10175,26 +10246,32 @@ mod tests {
         assert_disjoint(&spans, "the dotted underline");
         let left = items
             .iter()
-            .map(|text| text.x_pt)
+            .map(|text| text.geometry.x_pt)
             .fold(f64::INFINITY, f64::min);
         let right = items
             .iter()
-            .map(|text| text.x_pt + text.width_pt.unwrap_or_default())
+            .map(|text| text.geometry.x_pt + text.width())
             .fold(f64::NEG_INFINITY, f64::max);
         let lead: Vec<(f64, f64)> = spans
             .iter()
             .copied()
-            .filter(|&(start, _)| start < count.x_pt)
+            .filter(|&(start, _)| start < count.geometry.x_pt)
             .collect();
-        assert_covers(&lead, left, count.x_pt, gap + 0.5, "the lead dashes");
+        assert_covers(
+            &lead,
+            left,
+            count.geometry.x_pt,
+            gap + 0.5,
+            "the lead dashes",
+        );
         let trail: Vec<(f64, f64)> = spans
             .iter()
             .copied()
-            .filter(|&(start, _)| start > count.x_pt)
+            .filter(|&(start, _)| start > count.geometry.x_pt)
             .collect();
         assert_covers(
             &trail,
-            count.x_pt + width,
+            count.geometry.x_pt + width,
             right,
             gap + 0.5,
             "the trail dashes",
@@ -10220,14 +10297,14 @@ mod tests {
             .iter()
             .find(|text| text.text == "1")
             .expect("the count is drawn");
-        let width = count.width_pt.unwrap_or_default();
-        let (dash, _) = page::dash_pattern(page::UnderlineStyle::Dotted, count.size_pt)
+        let width = count.width();
+        let (dash, _) = page::dash_pattern(page::UnderlineStyle::Dotted, count.geometry.size_pt)
             .expect("a dash pattern");
         let rules = rule_items(page);
         assert!(
             rules.iter().any(|rule| {
                 let middle = rule.x_pt + rule.width_pt / 2.0;
-                middle >= count.x_pt - 0.5 && middle <= count.x_pt + width + 0.5
+                middle >= count.geometry.x_pt - 0.5 && middle <= count.geometry.x_pt + width + 0.5
             }),
             "the count's placeholder covers the count: {rules:?}"
         );
@@ -10281,7 +10358,7 @@ mod tests {
                 .into_iter()
                 .find(|text| text.text == "1")
                 .expect("the count is drawn");
-            let width = count.width_pt.unwrap_or_default();
+            let width = count.width();
             let rules = rule_items(page);
             assert!(
                 rules.len() > 1,
@@ -10296,10 +10373,10 @@ mod tests {
                 .map(|rule| rule.x_pt + rule.width_pt)
                 .fold(f64::NEG_INFINITY, f64::max);
             assert!(
-                left <= count.x_pt + 0.5 && right >= count.x_pt + width - 0.5,
+                left <= count.geometry.x_pt + 0.5 && right >= count.geometry.x_pt + width - 0.5,
                 "{style}: the dashes span the count: {left}..{right} against {}..{}",
-                count.x_pt,
-                count.x_pt + width
+                count.geometry.x_pt,
+                count.geometry.x_pt + width
             );
             assert!(
                 rules.iter().all(|rule| rule.width_pt < width),
@@ -10346,7 +10423,7 @@ mod tests {
         let items = text_items(page);
         let max_x = items
             .iter()
-            .map(|item| item.x_pt + item.width_pt.unwrap_or_default())
+            .map(|item| item.geometry.x_pt + item.width())
             .fold(f64::NEG_INFINITY, f64::max);
         assert!(
             max_x <= right + 0.5,
@@ -10357,7 +10434,7 @@ mod tests {
             .find(|item| !item.text.is_empty() && item.text.chars().all(|c| c.is_ascii_digit()))
             .expect("the count is drawn");
         assert!(
-            count.x_pt + count.width_pt.unwrap_or_default() <= right + 0.5,
+            count.geometry.x_pt + count.width() <= right + 0.5,
             "the grown count stands inside the column"
         );
     }
@@ -10393,13 +10470,13 @@ mod tests {
         let mut on_line: Vec<&Text> = items
             .iter()
             .copied()
-            .filter(|item| (item.baseline_pt - count.baseline_pt).abs() < 0.5)
+            .filter(|item| (item.geometry.baseline_pt - count.geometry.baseline_pt).abs() < 0.5)
             .collect();
-        on_line.sort_by(|one, other| one.x_pt.total_cmp(&other.x_pt));
+        on_line.sort_by(|one, other| one.geometry.x_pt.total_cmp(&other.geometry.x_pt));
         let mut closed = false;
         for pair in on_line.windows(2) {
             let (one, other) = (pair[0], pair[1]);
-            let gap = other.x_pt - (one.x_pt + one.width_pt.unwrap_or_default());
+            let gap = other.geometry.x_pt - (one.geometry.x_pt + one.width());
             assert!(
                 gap >= -0.5,
                 "the line's spaces close no further than their own width: {:?} against {:?}",
@@ -10411,7 +10488,7 @@ mod tests {
         assert!(closed, "the line's spaces close: {on_line:?}");
         let end = on_line
             .iter()
-            .map(|item| item.x_pt + item.width_pt.unwrap_or_default())
+            .map(|item| item.geometry.x_pt + item.width())
             .fold(f64::NEG_INFINITY, f64::max);
         assert!(
             end <= right + 0.5,
@@ -10460,7 +10537,7 @@ mod tests {
             .into_iter()
             .find(|text| text.text.starts_with('b'))
             .expect("the word is drawn");
-        let gap = word.x_pt - (picture.x_pt + picture.width_pt);
+        let gap = word.geometry.x_pt - (picture.x_pt + picture.width_pt);
         assert!(
             gap >= -0.5,
             "the space after the picture does not close past zero: {gap}"
@@ -10502,8 +10579,8 @@ mod tests {
             .into_iter()
             .find(|text| text.text == "gamma")
             .expect("the word after the picture is drawn");
-        let before = picture.x_pt - (beta.x_pt + beta.width_pt.unwrap_or_default());
-        let after = gamma.x_pt - (picture.x_pt + picture.width_pt);
+        let before = picture.x_pt - (beta.geometry.x_pt + beta.width());
+        let after = gamma.geometry.x_pt - (picture.x_pt + picture.width_pt);
         assert!(
             (before - after).abs() < 0.5,
             "the spaces either side of the picture stretch alike: {before} against {after}"
@@ -10537,8 +10614,8 @@ mod tests {
             .into_iter()
             .find(|text| text.text == "gamma")
             .expect("the word after the shape is drawn");
-        let before = left - (beta.x_pt + beta.width_pt.unwrap_or_default());
-        let after = gamma.x_pt - right;
+        let before = left - (beta.geometry.x_pt + beta.width());
+        let after = gamma.geometry.x_pt - right;
         assert!(
             (before - after).abs() < 0.5,
             "the spaces either side of the shape stretch alike: {before} against {after}"
@@ -10584,10 +10661,10 @@ mod tests {
             .next()
             .expect("the picture is drawn");
         assert!(
-            picture.x_pt >= count.x_pt + count.width_pt.unwrap_or_default() - 0.5,
+            picture.x_pt >= count.geometry.x_pt + count.width() - 0.5,
             "the picture moves past the grown count: {} against {}",
             picture.x_pt,
-            count.x_pt + count.width_pt.unwrap_or_default()
+            count.geometry.x_pt + count.width()
         );
         let shape_blocks = concat!(
             r#"<w:p><w:r><w:t xml:space="preserve">Page </w:t></w:r>"#,
@@ -10609,9 +10686,9 @@ mod tests {
         let shape = shapes_of(&page.items).into_iter().next().expect("drawn");
         let (left, _) = shape_span(shape);
         assert!(
-            left >= count.x_pt + count.width_pt.unwrap_or_default() - 0.5,
+            left >= count.geometry.x_pt + count.width() - 0.5,
             "the shape moves past the grown count: {left} against {}",
-            count.x_pt + count.width_pt.unwrap_or_default()
+            count.geometry.x_pt + count.width()
         );
     }
 
@@ -10640,9 +10717,9 @@ mod tests {
             .find(|item| !item.text.is_empty() && item.text.chars().all(|c| c.is_ascii_digit()))
             .expect("the count is drawn");
         assert!(
-            count.x_pt >= 72.0 - 0.5,
+            count.geometry.x_pt >= 72.0 - 0.5,
             "the count keeps the column's left edge: {}",
-            count.x_pt
+            count.geometry.x_pt
         );
     }
 
@@ -10684,7 +10761,7 @@ mod tests {
                 .iter()
                 .find(|text| text.text.starts_with('b'))
                 .expect("the word before the equation is drawn");
-            let gap = equation.x_pt - (before.x_pt + before.width_pt.unwrap_or_default());
+            let gap = equation.geometry.x_pt - (before.geometry.x_pt + before.width());
             assert!(
                 gap >= -0.5,
                 "the equation does not draw over the word before it: {gap}"
@@ -10695,7 +10772,7 @@ mod tests {
                     "the space before the equation closes to nothing: {gap}"
                 );
             }
-            let end = equation.x_pt + equation.width_pt.unwrap_or_default();
+            let end = equation.geometry.x_pt + equation.width();
             assert!(
                 end <= right + 0.5,
                 "the equation stays inside the column: {end} against {right}"
@@ -10726,7 +10803,7 @@ mod tests {
         let items = text_items(page);
         let max_x = items
             .iter()
-            .map(|item| item.x_pt + item.width_pt.unwrap_or_default())
+            .map(|item| item.geometry.x_pt + item.width())
             .fold(f64::NEG_INFINITY, f64::max);
         assert!(
             max_x <= right + 0.5,
@@ -10737,7 +10814,7 @@ mod tests {
             .find(|item| !item.text.is_empty() && item.text.chars().all(|c| c.is_ascii_digit()))
             .expect("the count is drawn");
         assert!(
-            count.x_pt + count.width_pt.unwrap_or_default() <= right + 0.5,
+            count.geometry.x_pt + count.width() <= right + 0.5,
             "the grown count stands inside the column"
         );
     }
@@ -10763,11 +10840,11 @@ mod tests {
         let items = text_items(page);
         let min_x = items
             .iter()
-            .map(|item| item.x_pt)
+            .map(|item| item.geometry.x_pt)
             .fold(f64::INFINITY, f64::min);
         let max_x = items
             .iter()
-            .map(|item| item.x_pt + item.width_pt.unwrap_or_default())
+            .map(|item| item.geometry.x_pt + item.width())
             .fold(f64::NEG_INFINITY, f64::max);
         let right = column_right(page);
         assert!(
@@ -10798,11 +10875,11 @@ mod tests {
         let items = text_items(page);
         let min_x = items
             .iter()
-            .map(|item| item.x_pt)
+            .map(|item| item.geometry.x_pt)
             .fold(f64::INFINITY, f64::min);
         let max_x = items
             .iter()
-            .map(|item| item.x_pt + item.width_pt.unwrap_or_default())
+            .map(|item| item.geometry.x_pt + item.width())
             .fold(f64::NEG_INFINITY, f64::max);
         let left = rules
             .iter()
@@ -10861,7 +10938,7 @@ mod tests {
             .items
             .iter()
             .find_map(|item| match item {
-                Item::Text(text) if text.text == "Right" => Some(text.x_pt),
+                Item::Text(text) if text.text == "Right" => Some(text.geometry.x_pt),
                 _ => None,
             })
             .expect("the second cell's word is drawn");
@@ -10911,7 +10988,7 @@ mod tests {
             .items
             .iter()
             .find_map(|item| match item {
-                Item::Text(text) if text.text == "Third" => Some(text.x_pt),
+                Item::Text(text) if text.text == "Third" => Some(text.geometry.x_pt),
                 _ => None,
             })
             .expect("the third cell's word is drawn");
@@ -11005,7 +11082,7 @@ mod tests {
             pictures[0].height_pt
         );
         assert_eq!(lines_of(&page.items), Vec::new());
-        assert_eq!(page.unshown.drawn(), Vec::<String>::new());
+        assert_eq!(page.report.unshown.drawn(), Vec::<String>::new());
     }
 
     /// A drawing anchored at `horizontal` and `vertical` EMU from the stated reference.
@@ -11098,9 +11175,9 @@ mod tests {
             pictures[0].y_pt
         );
         assert!(
-            laid.pages[0].stated.is_empty(),
+            laid.pages[0].report.stated.is_empty(),
             "{:?}",
-            laid.pages[0].stated
+            laid.pages[0].report.stated
         );
     }
 
@@ -11158,13 +11235,14 @@ mod tests {
         // note, and the page's report of what was not drawn stays empty.
         assert!(
             laid.pages[0]
+                .report
                 .notes
                 .iter()
                 .any(|line| line.contains("anchor")),
             "{:?}",
-            laid.pages[0].notes
+            laid.pages[0].report.notes
         );
-        assert_eq!(laid.pages[0].unshown.drawn(), Vec::<String>::new());
+        assert_eq!(laid.pages[0].report.unshown.drawn(), Vec::<String>::new());
     }
 
     #[test]
@@ -11186,8 +11264,8 @@ mod tests {
             if let Item::Text(run) = item
                 && !run.text.trim().is_empty()
             {
-                let key = line_key(run.baseline_pt);
-                if run.x_pt > column_two - 1.0 {
+                let key = line_key(run.geometry.baseline_pt);
+                if run.geometry.x_pt > column_two - 1.0 {
                     right_lines.insert(key);
                 } else {
                     left_lines.insert(key);
@@ -11266,7 +11344,7 @@ mod tests {
             .items
             .iter()
             .find_map(|item| match item {
-                Item::Text(run) if run.text == "Left" => Some(run.x_pt),
+                Item::Text(run) if run.text == "Left" => Some(run.geometry.x_pt),
                 _ => None,
             })
             .expect("the text before the break");
@@ -11274,7 +11352,7 @@ mod tests {
             .items
             .iter()
             .find_map(|item| match item {
-                Item::Text(run) if run.text == "Right" => Some(run.x_pt),
+                Item::Text(run) if run.text == "Right" => Some(run.geometry.x_pt),
                 _ => None,
             })
             .expect("the text after the break");
@@ -11308,7 +11386,7 @@ mod tests {
             .items
             .iter()
             .find_map(|item| match item {
-                Item::Text(run) if run.text == "First" => Some(run.baseline_pt),
+                Item::Text(run) if run.text == "First" => Some(run.geometry.baseline_pt),
                 _ => None,
             })
             .expect("the first paragraph");
@@ -11316,7 +11394,7 @@ mod tests {
             .items
             .iter()
             .find_map(|item| match item {
-                Item::Text(run) if run.text == "Second" => Some(run.baseline_pt),
+                Item::Text(run) if run.text == "Second" => Some(run.geometry.baseline_pt),
                 _ => None,
             })
             .expect("the second paragraph");
@@ -11340,8 +11418,8 @@ mod tests {
         let parts = package(&[("word/document.xml", body(&blocks, &landscape).as_bytes())]);
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         assert_eq!(laid.pages.len(), 2);
-        assert!((laid.pages[0].width_pt - 595.3).abs() < 0.1);
-        assert!((laid.pages[1].width_pt - 841.9).abs() < 0.1);
+        assert!((laid.pages[0].geometry.width_pt - 595.3).abs() < 0.1);
+        assert!((laid.pages[1].geometry.width_pt - 841.9).abs() < 0.1);
     }
 
     #[test]
@@ -11457,8 +11535,8 @@ mod tests {
                 && !run.text.trim().is_empty()
                 && run.text != "After"
             {
-                let key = line_key(run.baseline_pt);
-                if run.x_pt > column_two - 1.0 {
+                let key = line_key(run.geometry.baseline_pt);
+                if run.geometry.x_pt > column_two - 1.0 {
                     right_lines.insert(key);
                 } else {
                     left_lines.insert(key);
@@ -11482,7 +11560,7 @@ mod tests {
             .copied()
             .expect("column lines");
         assert!(
-            after.baseline_pt * 2.0 > key_baseline(columns_bottom) - 1.0,
+            after.geometry.baseline_pt * 2.0 > key_baseline(columns_bottom) - 1.0,
             "the next section starts below the balanced columns"
         );
     }
@@ -11513,6 +11591,7 @@ mod tests {
                     .into_iter()
                     .find(|text| text.text == *label)
                     .unwrap_or_else(|| panic!("the row {label} is drawn"))
+                    .geometry
                     .x_pt
             })
             .collect();
@@ -11550,13 +11629,12 @@ mod tests {
             .collect();
         assert!(!rows.is_empty(), "the table's text is drawn");
         assert!(
-            rows.iter().all(|text| text.x_pt >= second - 0.5),
+            rows.iter().all(|text| text.geometry.x_pt >= second - 0.5),
             "the table stands in the second column: {rows:?}"
         );
         assert!(
-            rows.iter().all(|text| {
-                text.x_pt + text.width_pt.unwrap_or_default() <= second + 150.0 + 0.5
-            }),
+            rows.iter()
+                .all(|text| { text.geometry.x_pt + text.width() <= second + 150.0 + 0.5 }),
             "the table's cells stay inside the narrower column"
         );
     }
@@ -11592,7 +11670,7 @@ mod tests {
         for (index, page) in laid.pages.iter().enumerate() {
             for text in text_items(page) {
                 if text.text.starts_with("row-") {
-                    placed.push((index, text.x_pt));
+                    placed.push((index, text.geometry.x_pt));
                 }
             }
         }
@@ -11640,13 +11718,13 @@ mod tests {
             .collect();
         assert!(!moved.is_empty(), "the tall row is drawn");
         assert!(
-            moved.iter().all(|text| text.x_pt >= second - 0.5),
+            moved.iter().all(|text| text.geometry.x_pt >= second - 0.5),
             "the row moved to the second column: {moved:?}"
         );
         assert!(
-            moved.iter().all(|text| {
-                text.x_pt + text.width_pt.unwrap_or_default() <= second + 150.0 + 0.5
-            }),
+            moved
+                .iter()
+                .all(|text| { text.geometry.x_pt + text.width() <= second + 150.0 + 0.5 }),
             "the moved row is laid out at the narrower column's width: {moved:?}"
         );
     }
@@ -11681,7 +11759,7 @@ mod tests {
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         let page = &laid.pages[0];
         assert!(
-            page.notes.iter().any(|note| {
+            page.report.notes.iter().any(|note| {
                 *note
                     == vocabulary().marks.format(
                         "render_page_number_fallback",
@@ -11689,7 +11767,7 @@ mod tests {
                     )
             }),
             "the page names the format it could not write: {:?}",
-            page.notes
+            page.report.notes
         );
         assert!(
             lines_of(&page.items)
@@ -11718,7 +11796,7 @@ mod tests {
         let page = &laid.pages[0];
         assert_eq!(pictures_of(&page.items), Vec::new());
         assert_eq!(
-            page.unshown.drawn(),
+            page.report.unshown.drawn(),
             vec!["1 picture not drawn".to_string()]
         );
     }
@@ -11735,9 +11813,15 @@ mod tests {
             Faces::carried(),
         )
         .expect("it renders");
-        assert_eq!(laid.pages[0].unshown.count(UnshownKind::ShapeGeometry), 1);
-        assert_eq!(laid.pages[0].unshown.count(UnshownKind::Shape), 0);
-        assert_eq!(laid.pages[0].unshown.count(UnshownKind::Picture), 0);
+        assert_eq!(
+            laid.pages[0]
+                .report
+                .unshown
+                .count(UnshownKind::ShapeGeometry),
+            1
+        );
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Shape), 0);
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Picture), 0);
     }
 
     #[test]
@@ -11818,6 +11902,7 @@ mod tests {
             })
             .expect("the shape's text is drawn");
         let transform = text
+            .geometry
             .transform
             .expect("the text carries the shape's transform");
         assert!(
@@ -11913,9 +11998,9 @@ mod tests {
             })
             .expect("the shape's text is drawn");
         assert!(
-            (text.size_pt - 20.0).abs() < 0.01,
+            (text.geometry.size_pt - 20.0).abs() < 0.01,
             "the group scales the shape's text: {}",
-            text.size_pt
+            text.geometry.size_pt
         );
     }
     #[test]
@@ -11942,7 +12027,7 @@ mod tests {
         let blocks = format!(r"<w:p><w:r>{drawing}</w:r></w:p>");
         let laid = laid_out(&alone(&blocks), Faces::carried()).expect("it renders");
         let page = &laid.pages[0];
-        assert_eq!(page.unshown.count(UnshownKind::ShapeProperty), 0);
+        assert_eq!(page.report.unshown.count(UnshownKind::ShapeProperty), 0);
         let shapes = shapes_of(&page.items);
         assert_eq!(shapes.len(), 1, "{shapes:?}");
         let segments = &shapes[0].paths[0].segments;
@@ -12082,7 +12167,7 @@ mod tests {
         );
         let laid = laid_out(&alone(blocks), Faces::carried()).expect("it renders");
         let page = &laid.pages[0];
-        assert_eq!(page.unshown.count(UnshownKind::ShapeProperty), 0);
+        assert_eq!(page.report.unshown.count(UnshownKind::ShapeProperty), 0);
         let shapes = shapes_of(&page.items);
         assert_eq!(shapes.len(), 1, "{shapes:?}");
         let segments = &shapes[0].paths[0].segments;
@@ -12111,7 +12196,7 @@ mod tests {
         );
         let laid = laid_out(&alone(blocks), Faces::carried()).expect("it renders");
         let page = &laid.pages[0];
-        assert_eq!(page.unshown.count(UnshownKind::ShapeGeometry), 0);
+        assert_eq!(page.report.unshown.count(UnshownKind::ShapeGeometry), 0);
         let shapes = shapes_of(&page.items);
         assert_eq!(shapes.len(), 1, "{shapes:?}");
         let segments = &shapes[0].paths[0].segments;
@@ -12154,7 +12239,7 @@ mod tests {
         );
         let laid = laid_out(&alone(blocks), Faces::carried()).expect("it renders");
         let page = &laid.pages[0];
-        assert_eq!(page.unshown.count(UnshownKind::ShapeGeometry), 0);
+        assert_eq!(page.report.unshown.count(UnshownKind::ShapeGeometry), 0);
         let shapes = shapes_of(&page.items);
         assert_eq!(shapes.len(), 1, "{shapes:?}");
         let mut previous: Option<(f64, f64)> = None;
@@ -12183,7 +12268,7 @@ mod tests {
         );
         let laid = laid_out(&alone(blocks), Faces::carried()).expect("it renders");
         let page = &laid.pages[0];
-        assert_eq!(page.unshown.count(UnshownKind::ShapeOutline), 0);
+        assert_eq!(page.report.unshown.count(UnshownKind::ShapeOutline), 0);
         let shapes = shapes_of(&page.items);
         let stroke = shapes[0].paths[0].stroke.as_ref().expect("a stroke");
         assert!(stroke.dash.is_some());
@@ -12202,8 +12287,8 @@ mod tests {
         );
         let laid = laid_out(&alone(blocks), Faces::carried()).expect("it renders");
         let page = &laid.pages[0];
-        assert_eq!(page.unshown.count(UnshownKind::ShapeFill), 0);
-        assert_eq!(page.unshown.count(UnshownKind::ShapeOutline), 0);
+        assert_eq!(page.report.unshown.count(UnshownKind::ShapeFill), 0);
+        assert_eq!(page.report.unshown.count(UnshownKind::ShapeOutline), 0);
         assert!(shapes_of(&page.items).is_empty());
     }
 
@@ -12217,8 +12302,8 @@ mod tests {
         );
         let laid = laid_out(&alone(blocks), Faces::carried()).expect("it renders");
         let page = &laid.pages[0];
-        assert_eq!(page.unshown.count(UnshownKind::ShapeFill), 0);
-        assert_eq!(page.unshown.count(UnshownKind::ShapeOutline), 0);
+        assert_eq!(page.report.unshown.count(UnshownKind::ShapeFill), 0);
+        assert_eq!(page.report.unshown.count(UnshownKind::ShapeOutline), 0);
         let shapes = shapes_of(&page.items);
         assert!(
             matches!(&shapes[0].paths[0].fill, Fill::Solid(ink)
@@ -12239,8 +12324,8 @@ mod tests {
         );
         let laid = laid_out(&alone(blocks), Faces::carried()).expect("it renders");
         let page = &laid.pages[0];
-        assert_eq!(page.unshown.count(UnshownKind::ShapeFill), 0);
-        assert_eq!(page.unshown.count(UnshownKind::ShapeOutline), 0);
+        assert_eq!(page.report.unshown.count(UnshownKind::ShapeFill), 0);
+        assert_eq!(page.report.unshown.count(UnshownKind::ShapeOutline), 0);
         assert!(shapes_of(&page.items).is_empty());
     }
 
@@ -12253,8 +12338,8 @@ mod tests {
         );
         let laid = laid_out(&alone(blocks), Faces::carried()).expect("it renders");
         let page = &laid.pages[0];
-        assert_eq!(page.unshown.count(UnshownKind::ShapeFill), 1);
-        assert_eq!(page.unshown.count(UnshownKind::ShapeOutline), 1);
+        assert_eq!(page.report.unshown.count(UnshownKind::ShapeFill), 1);
+        assert_eq!(page.report.unshown.count(UnshownKind::ShapeOutline), 1);
     }
 
     #[test]
@@ -12266,8 +12351,8 @@ mod tests {
         );
         let laid = laid_out(&alone(blocks), Faces::carried()).expect("it renders");
         let page = &laid.pages[0];
-        assert_eq!(page.unshown.count(UnshownKind::ShapeProperty), 1);
-        assert_eq!(page.unshown.count(UnshownKind::ShapeFill), 0);
+        assert_eq!(page.report.unshown.count(UnshownKind::ShapeProperty), 1);
+        assert_eq!(page.report.unshown.count(UnshownKind::ShapeFill), 0);
         assert!(!shapes_of(&page.items).is_empty());
     }
 
@@ -12280,8 +12365,8 @@ mod tests {
         );
         let laid = laid_out(&alone(blocks), Faces::carried()).expect("it renders");
         let page = &laid.pages[0];
-        assert_eq!(page.unshown.count(UnshownKind::ShapeProperty), 1);
-        assert_eq!(page.unshown.count(UnshownKind::ShapeFill), 0);
+        assert_eq!(page.report.unshown.count(UnshownKind::ShapeProperty), 1);
+        assert_eq!(page.report.unshown.count(UnshownKind::ShapeFill), 0);
         assert!(!shapes_of(&page.items).is_empty());
     }
 
@@ -12294,7 +12379,7 @@ mod tests {
         );
         let laid = laid_out(&alone(blocks), Faces::carried()).expect("it renders");
         let page = &laid.pages[0];
-        assert_eq!(page.unshown.count(UnshownKind::ShapeOutline), 0);
+        assert_eq!(page.report.unshown.count(UnshownKind::ShapeOutline), 0);
     }
 
     #[test]
@@ -12325,7 +12410,7 @@ mod tests {
         )
         .expect("it renders");
         let page = &laid.pages[0];
-        assert_eq!(page.unshown.count(UnshownKind::ShapeEffect), 0);
+        assert_eq!(page.report.unshown.count(UnshownKind::ShapeEffect), 0);
         let shapes = shapes_of(&page.items);
         assert_eq!(shapes.len(), 1, "{shapes:?}");
         assert!(matches!(
@@ -12349,7 +12434,7 @@ mod tests {
         )
         .expect("it renders");
         let page = &laid.pages[0];
-        assert_eq!(page.unshown.count(UnshownKind::ShapeOutline), 0);
+        assert_eq!(page.report.unshown.count(UnshownKind::ShapeOutline), 0);
         let shapes = shapes_of(&page.items);
         assert!(
             shapes[0].paths[0]
@@ -12372,7 +12457,13 @@ mod tests {
             Faces::carried(),
         )
         .expect("it renders");
-        assert!(laid.pages[0].unshown.count(UnshownKind::ShapeOutline) > 0);
+        assert!(
+            laid.pages[0]
+                .report
+                .unshown
+                .count(UnshownKind::ShapeOutline)
+                > 0
+        );
     }
 
     #[test]
@@ -12456,7 +12547,7 @@ mod tests {
         )
         .expect("it renders");
         let page = &laid.pages[0];
-        assert_eq!(page.unshown.count(UnshownKind::ShapeProperty), 0);
+        assert_eq!(page.report.unshown.count(UnshownKind::ShapeProperty), 0);
         assert_eq!(shapes_of(&page.items).len(), 1);
     }
 
@@ -12538,7 +12629,7 @@ mod tests {
         );
         let laid = laid_out(&alone(blocks), Faces::carried()).expect("it renders");
         let page = &laid.pages[0];
-        assert_eq!(page.unshown.count(UnshownKind::ShapeEffect), 0);
+        assert_eq!(page.report.unshown.count(UnshownKind::ShapeEffect), 0);
         let shapes = shapes_of(&page.items);
         let Effect::Shadow {
             offset_x_pt,
@@ -12577,10 +12668,10 @@ mod tests {
             let laid = laid_out(&alone(&blocks), Faces::carried()).expect("it renders");
             let page = &laid.pages[0];
             assert_eq!(
-                page.unshown.count(UnshownKind::ShapeEffect),
+                page.report.unshown.count(UnshownKind::ShapeEffect),
                 1,
                 "{shadow}: {:?}",
-                page.unshown
+                page.report.unshown
             );
             let shapes = shapes_of(&page.items);
             let Effect::Shadow {
@@ -12698,7 +12789,7 @@ mod tests {
         let blocks = format!(r"<w:p><w:r>{drawing}</w:r></w:p>");
         let laid = laid_out(&alone(&blocks), Faces::carried()).expect("it renders");
         let page = &laid.pages[0];
-        assert_eq!(page.unshown.count(UnshownKind::ShapeGeometry), 1);
+        assert_eq!(page.report.unshown.count(UnshownKind::ShapeGeometry), 1);
         let shapes = shapes_of(&page.items);
         assert_eq!(shapes.len(), 1, "{shapes:?}");
         let move_point = match shapes[0].paths[0].segments[0] {
@@ -12716,7 +12807,7 @@ mod tests {
         );
         let laid = laid_out(&alone(blocks), Faces::carried()).expect("it renders");
         let page = &laid.pages[0];
-        assert_eq!(page.unshown.count(UnshownKind::ShapeGeometry), 1);
+        assert_eq!(page.report.unshown.count(UnshownKind::ShapeGeometry), 1);
         assert_eq!(shapes_of(&page.items).len(), 1);
     }
 
@@ -12732,9 +12823,9 @@ mod tests {
         );
         let laid = laid_out(&alone(blocks), Faces::carried()).expect("it renders");
         let page = &laid.pages[0];
-        assert_eq!(page.unshown.count(UnshownKind::ShapeProperty), 1);
-        assert_eq!(page.unshown.count(UnshownKind::ShapeFill), 1);
-        assert_eq!(page.unshown.count(UnshownKind::ShapeGeometry), 0);
+        assert_eq!(page.report.unshown.count(UnshownKind::ShapeProperty), 1);
+        assert_eq!(page.report.unshown.count(UnshownKind::ShapeFill), 1);
+        assert_eq!(page.report.unshown.count(UnshownKind::ShapeGeometry), 0);
     }
 
     #[test]
@@ -12821,7 +12912,7 @@ mod tests {
         ));
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         let page = &laid.pages[0];
-        assert_eq!(page.unshown.drawn(), Vec::<String>::new());
+        assert_eq!(page.report.unshown.drawn(), Vec::<String>::new());
         assert_eq!(
             laid.unshown,
             vec![
@@ -12840,7 +12931,10 @@ mod tests {
         let mut parts = alone(&chart("rIdChart"));
         parts.push(chart_rels("charts/gone.xml"));
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
-        assert_eq!(laid.pages[0].unshown.count(UnshownKind::MissingPart), 1);
+        assert_eq!(
+            laid.pages[0].report.unshown.count(UnshownKind::MissingPart),
+            1
+        );
         assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
     }
 
@@ -12856,7 +12950,7 @@ mod tests {
             b"<c:chartSpace/>".to_vec(),
         ));
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
-        assert_eq!(laid.pages[0].unshown.drawn(), Vec::<String>::new());
+        assert_eq!(laid.pages[0].report.unshown.drawn(), Vec::<String>::new());
         assert_eq!(
             laid.unshown,
             vec![
@@ -13228,7 +13322,7 @@ mod tests {
             "the preview is drawn"
         );
         assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
-        assert_eq!(laid.pages[0].unshown.drawn(), Vec::<String>::new());
+        assert_eq!(laid.pages[0].report.unshown.drawn(), Vec::<String>::new());
     }
 
     #[test]
@@ -13249,8 +13343,11 @@ mod tests {
             ),
         ]);
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
-        assert_eq!(laid.pages[0].unshown.count(UnshownKind::MissingPart), 1);
-        assert_eq!(laid.pages[0].unshown.count(UnshownKind::Shape), 0);
+        assert_eq!(
+            laid.pages[0].report.unshown.count(UnshownKind::MissingPart),
+            1
+        );
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Shape), 0);
         assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
     }
 
@@ -13312,7 +13409,10 @@ mod tests {
                 .any(|line| line.contains("1 embedded drawing not drawn")),
             "the nested frame's picture is counted: {lines:?}"
         );
-        assert_eq!(dropped.pages[0].unshown.count(UnshownKind::Drawing), 0);
+        assert_eq!(
+            dropped.pages[0].report.unshown.count(UnshownKind::Drawing),
+            0
+        );
 
         // The same frame with the object's preview a vector: the enclosing preview is the object's and
         // is skipped, and the nested raster is no part of the census. A census that clears its state
@@ -13332,7 +13432,7 @@ mod tests {
                 .any(|line| line.contains("embedded drawing not drawn")),
             "the enclosing preview is the object's: {lines:?}"
         );
-        assert_eq!(taken.pages[0].unshown.count(UnshownKind::Drawing), 0);
+        assert_eq!(taken.pages[0].report.unshown.count(UnshownKind::Drawing), 0);
     }
 
     #[test]
@@ -13480,7 +13580,7 @@ mod tests {
         parts.push(("word/media/drawing.emf".to_string(), b"EMF bytes".to_vec()));
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         assert_eq!(
-            laid.pages[0].unshown.drawn(),
+            laid.pages[0].report.unshown.drawn(),
             Vec::<String>::new(),
             "the page names no part the census counts"
         );
@@ -13513,7 +13613,7 @@ mod tests {
         ]);
         parts.push(("word/media/drawing.emf".to_string(), b"EMF bytes".to_vec()));
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
-        assert_eq!(laid.pages[0].unshown.drawn(), Vec::<String>::new());
+        assert_eq!(laid.pages[0].report.unshown.drawn(), Vec::<String>::new());
         assert_eq!(
             laid.unshown,
             vec![
@@ -13541,7 +13641,7 @@ mod tests {
         ]);
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         assert_eq!(
-            laid.pages[0].unshown.drawn(),
+            laid.pages[0].report.unshown.drawn(),
             vec![
                 vocabulary()
                     .marks
@@ -13579,7 +13679,7 @@ mod tests {
                     .format("render_unshown_video", &[("count", "1"), ("s", "")])
             ]
         );
-        assert_eq!(laid.pages[0].unshown.drawn(), Vec::<String>::new());
+        assert_eq!(laid.pages[0].report.unshown.drawn(), Vec::<String>::new());
     }
 
     #[test]
@@ -13603,7 +13703,7 @@ mod tests {
             ("word/_rels/document.xml.rels", rels.as_bytes()),
         ]);
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
-        assert_eq!(laid.pages[0].unshown.count(UnshownKind::Link), 1);
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Link), 1);
         assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
     }
 
@@ -13641,7 +13741,7 @@ mod tests {
             ],
             "one object, and its preview is not a drawing of its own"
         );
-        assert_eq!(laid.pages[0].unshown.drawn(), Vec::<String>::new());
+        assert_eq!(laid.pages[0].report.unshown.drawn(), Vec::<String>::new());
     }
 
     #[test]
@@ -13667,8 +13767,8 @@ mod tests {
             ("word/media/image1.png", &crate::test_support::build::png()),
         ]);
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
-        assert_eq!(laid.pages[0].unshown.count(UnshownKind::Picture), 1);
-        assert_eq!(laid.pages[0].unshown.count(UnshownKind::Shape), 0);
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Picture), 1);
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Shape), 0);
     }
 
     #[test]
@@ -13697,7 +13797,7 @@ mod tests {
             ("word/media/image1.png", &crate::test_support::build::png()),
         ]);
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
-        assert_eq!(laid.pages[0].unshown.count(UnshownKind::Link), 1);
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Link), 1);
         assert_eq!(pictures_of(&laid.pages[0].items).len(), 1);
         assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
     }
@@ -13729,7 +13829,7 @@ mod tests {
             ("word/media/movie.mp4", b"MP4 bytes"),
         ]);
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
-        assert_eq!(laid.pages[0].unshown.count(UnshownKind::Link), 0);
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Link), 0);
         assert_eq!(pictures_of(&laid.pages[0].items).len(), 1);
         assert_eq!(laid.unshown.len(), 1, "{:?}", laid.unshown);
     }
@@ -13754,7 +13854,7 @@ mod tests {
             ("word/media/image1.png", &crate::test_support::build::png()),
         ]);
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
-        assert_eq!(laid.pages[0].unshown.count(UnshownKind::Link), 1);
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Link), 1);
         assert_eq!(pictures_of(&laid.pages[0].items).len(), 1);
     }
 
@@ -13893,7 +13993,7 @@ mod tests {
 
     /// The right edge of the text column on the standard section.
     fn column_right(page: &Page) -> f64 {
-        page.width_pt - 72.0
+        page.geometry.width_pt - 72.0
     }
 
     #[test]
@@ -13913,7 +14013,7 @@ mod tests {
         let runs = text_items(&justified.pages[0]);
         let last = runs.last().expect("the line holds its last word");
         assert!(
-            last.x_pt + last.width_pt.unwrap() < column_right(&justified.pages[0]) - 10.0,
+            last.geometry.x_pt + last.width() < column_right(&justified.pages[0]) - 10.0,
             "the last line of a justified paragraph stays at its natural width"
         );
         assert!(
@@ -13935,9 +14035,9 @@ mod tests {
         let runs = text_items(&distributed.pages[0]);
         let last = runs.last().expect("the line holds its last word");
         assert!(
-            (last.x_pt + last.width_pt.unwrap() - column_right(&distributed.pages[0])).abs() < 0.02,
+            (last.geometry.x_pt + last.width() - column_right(&distributed.pages[0])).abs() < 0.02,
             "a distributed last line reaches the column's right edge: {}",
-            last.x_pt + last.width_pt.unwrap()
+            last.geometry.x_pt + last.width()
         );
     }
 
@@ -13958,9 +14058,9 @@ mod tests {
         for item in text_items(page) {
             if !baselines
                 .iter()
-                .any(|b| (b - item.baseline_pt).abs() < 0.01)
+                .any(|b| (b - item.geometry.baseline_pt).abs() < 0.01)
             {
-                baselines.push(item.baseline_pt);
+                baselines.push(item.geometry.baseline_pt);
             }
         }
         baselines.sort_by(f64::total_cmp);
@@ -13970,8 +14070,8 @@ mod tests {
             .map(|baseline| {
                 text_items(page)
                     .into_iter()
-                    .filter(|item| (item.baseline_pt - baseline).abs() < 0.01)
-                    .map(|item| item.x_pt + item.width_pt.unwrap())
+                    .filter(|item| (item.geometry.baseline_pt - baseline).abs() < 0.01)
+                    .map(|item| item.geometry.x_pt + item.width())
                     .fold(f64::MIN, f64::max)
             })
             .collect();
@@ -14002,7 +14102,7 @@ mod tests {
         let items = text_items(&right.pages[0]);
         let end = items
             .iter()
-            .map(|item| item.x_pt + item.width_pt.unwrap())
+            .map(|item| item.geometry.x_pt + item.width())
             .fold(f64::MIN, f64::max);
         assert!(
             (end - column_right(&right.pages[0])).abs() < 0.02,
@@ -14016,10 +14116,13 @@ mod tests {
         )
         .expect("it renders");
         let items = text_items(&centred.pages[0]);
-        let left = items.iter().map(|item| item.x_pt).fold(f64::MAX, f64::min);
+        let left = items
+            .iter()
+            .map(|item| item.geometry.x_pt)
+            .fold(f64::MAX, f64::min);
         let right_edge = items
             .iter()
-            .map(|item| item.x_pt + item.width_pt.unwrap())
+            .map(|item| item.geometry.x_pt + item.width())
             .fold(f64::MIN, f64::max);
         let page = &centred.pages[0];
         let middle = left + right_edge;
@@ -14272,17 +14375,25 @@ mod tests {
         let sup = at("2", 0);
         let sub_origin = at("x", 1);
         let sub = at("3", 0);
-        assert!((sup.size_pt - 6.5).abs() < 0.01, "{}", sup.size_pt);
-        assert!((sub.size_pt - 6.5).abs() < 0.01, "{}", sub.size_pt);
         assert!(
-            (sup.baseline_pt - (sup_base.baseline_pt - 3.0)).abs() < 0.01,
-            "superscript rises 0.3 of the size: {}",
-            sup_base.baseline_pt - sup.baseline_pt
+            (sup.geometry.size_pt - 6.5).abs() < 0.01,
+            "{}",
+            sup.geometry.size_pt
         );
         assert!(
-            (sub.baseline_pt - (sub_origin.baseline_pt + 1.5)).abs() < 0.01,
+            (sub.geometry.size_pt - 6.5).abs() < 0.01,
+            "{}",
+            sub.geometry.size_pt
+        );
+        assert!(
+            (sup.geometry.baseline_pt - (sup_base.geometry.baseline_pt - 3.0)).abs() < 0.01,
+            "superscript rises 0.3 of the size: {}",
+            sup_base.geometry.baseline_pt - sup.geometry.baseline_pt
+        );
+        assert!(
+            (sub.geometry.baseline_pt - (sub_origin.geometry.baseline_pt + 1.5)).abs() < 0.01,
             "subscript lowers 0.15 of the size: {}",
-            sub.baseline_pt - sub_origin.baseline_pt
+            sub.geometry.baseline_pt - sub_origin.geometry.baseline_pt
         );
     }
 
@@ -14391,7 +14502,7 @@ mod tests {
         let (clip_left, clip_right) = run.clip_x.unwrap();
         assert!(clip_right > clip_left);
         assert!(
-            run.width_pt.unwrap() > clip_right - clip_left,
+            run.width() > clip_right - clip_left,
             "the word keeps its full width"
         );
         assert!(
@@ -14426,7 +14537,13 @@ mod tests {
         let runs = text_items(&small.pages[0]);
         let drawn: Vec<(&str, Option<&str>, f64)> = runs
             .iter()
-            .map(|item| (item.text.as_str(), item.reported.as_deref(), item.size_pt))
+            .map(|item| {
+                (
+                    item.text.as_str(),
+                    item.reported.as_deref(),
+                    item.geometry.size_pt,
+                )
+            })
             .collect();
         assert_eq!(
             drawn,
@@ -14447,13 +14564,13 @@ mod tests {
         .expect("it renders");
         assert_eq!(rule_items(&laid.pages[0]).len(), 1);
         assert!(
-            laid.pages[0].notes.contains(
+            laid.pages[0].report.notes.contains(
                 &vocabulary()
                     .marks
                     .format("render_underline_style", &[("style", "wave")])
             ),
             "{:?}",
-            laid.pages[0].notes
+            laid.pages[0].report.notes
         );
     }
 
@@ -14510,11 +14627,11 @@ mod tests {
             Faces::carried(),
         )
         .expect("it renders");
-        let plain_width = text_items(&plain.pages[0])[0].width_pt.unwrap();
+        let plain_width = text_items(&plain.pages[0])[0].width();
         let spaced_item = text_items(&spaced.pages[0])[0];
-        assert!((spaced_item.letter_spacing_pt - 10.0).abs() < 0.01);
+        assert!((spaced_item.style.letter_spacing_pt - 10.0).abs() < 0.01);
         assert!(
-            (spaced_item.width_pt.unwrap() - plain_width - 20.0).abs() < 0.01,
+            (spaced_item.width() - plain_width - 20.0).abs() < 0.01,
             "letter spacing adds to every character's advance"
         );
     }
@@ -14650,20 +14767,24 @@ mod tests {
             .collect();
         assert_eq!(markers.len(), 2);
         let marker = markers[0];
-        assert!(marker.bold, "the level's bold applies to the marker");
-        assert!((marker.size_pt - 14.0).abs() < 0.01, "{}", marker.size_pt);
-        assert!(marker.colour[0] > 0.99 && marker.colour[1] < 0.01);
+        assert!(marker.style.bold, "the level's bold applies to the marker");
+        assert!(
+            (marker.geometry.size_pt - 14.0).abs() < 0.01,
+            "{}",
+            marker.geometry.size_pt
+        );
+        assert!(marker.style.colour[0] > 0.99 && marker.style.colour[1] < 0.01);
         let bodies: Vec<&&Text> = items.iter().filter(|item| item.text == "Body").collect();
         assert_eq!(bodies.len(), 2);
         assert!(
-            (bodies[0].x_pt - (72.0 + 36.0)).abs() < 0.01,
+            (bodies[0].geometry.x_pt - (72.0 + 36.0)).abs() < 0.01,
             "the level's left indent outranks the style chain: {}",
-            bodies[0].x_pt
+            bodies[0].geometry.x_pt
         );
         assert!(
-            (bodies[1].x_pt - (72.0 + 60.0)).abs() < 0.01,
+            (bodies[1].geometry.x_pt - (72.0 + 60.0)).abs() < 0.01,
             "the paragraph's own indent outranks the level: {}",
-            bodies[1].x_pt
+            bodies[1].geometry.x_pt
         );
     }
 
@@ -14722,24 +14843,24 @@ mod tests {
         assert_eq!(bodies.len(), 4);
         let long = marker("LONGLABEL 1");
         assert!(
-            bodies[0].x_pt >= long.x_pt + long.width_pt.unwrap() - 0.01,
+            bodies[0].geometry.x_pt >= long.geometry.x_pt + long.width() - 0.01,
             "a marker wider than the hanging indent pushes the text after it"
         );
         let b = marker("B");
         assert!(
-            bodies[1].x_pt > b.x_pt + b.width_pt.unwrap() && bodies[1].x_pt < left,
+            bodies[1].geometry.x_pt > b.geometry.x_pt + b.width() && bodies[1].geometry.x_pt < left,
             "a space suffix puts the text after the label"
         );
         let c = marker("C");
         assert!(
-            (bodies[2].x_pt - (c.x_pt + c.width_pt.unwrap())).abs() < 0.01,
+            (bodies[2].geometry.x_pt - (c.geometry.x_pt + c.width())).abs() < 0.01,
             "no suffix puts the text immediately after the label"
         );
         let d = marker("D");
         assert!(
-            (d.x_pt + d.width_pt.unwrap() - left).abs() < 0.01,
+            (d.geometry.x_pt + d.width() - left).abs() < 0.01,
             "a right-justified marker ends at the text margin: {}",
-            d.x_pt + d.width_pt.unwrap()
+            d.geometry.x_pt + d.width()
         );
     }
 
@@ -14766,10 +14887,14 @@ mod tests {
             .format("render_numbering_fallback", &[("format", "cardinalText")]);
         for page in &laid.pages {
             assert_eq!(
-                page.notes.iter().filter(|line| **line == note).count(),
+                page.report
+                    .notes
+                    .iter()
+                    .filter(|line| **line == note)
+                    .count(),
                 1,
                 "one fallback note per format per page: {:?}",
-                page.notes
+                page.report.notes
             );
         }
     }
@@ -14814,7 +14939,7 @@ mod tests {
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         assert_eq!(laid.pages.len(), 2);
         assert!(
-            (laid.pages[0].width_pt - 841.9).abs() < 0.1,
+            (laid.pages[0].geometry.width_pt - 841.9).abs() < 0.1,
             "the first section keeps its landscape page"
         );
         assert!(
@@ -14824,7 +14949,7 @@ mod tests {
             "the first section keeps its own footer"
         );
         assert!(
-            (laid.pages[1].width_pt - 595.3).abs() < 0.1,
+            (laid.pages[1].geometry.width_pt - 595.3).abs() < 0.1,
             "the second section keeps its portrait page"
         );
         assert!(
@@ -14951,7 +15076,7 @@ mod tests {
             .items
             .iter()
             .find_map(|item| match item {
-                Item::Text(run) if run.text == "Intro" => Some(run.baseline_pt),
+                Item::Text(run) if run.text == "Intro" => Some(run.geometry.baseline_pt),
                 _ => None,
             })
             .expect("the section before the break");
@@ -14963,8 +15088,8 @@ mod tests {
                 && !run.text.trim().is_empty()
                 && run.text != "Intro"
             {
-                let key = line_key(run.baseline_pt);
-                if run.x_pt > column_two - 1.0 {
+                let key = line_key(run.geometry.baseline_pt);
+                if run.geometry.x_pt > column_two - 1.0 {
                     right_lines.insert(key);
                 } else {
                     left_lines.insert(key);
@@ -15056,7 +15181,7 @@ mod tests {
             page.items
                 .iter()
                 .find_map(|item| match item {
-                    Item::Text(run) if run.text == word => Some(run.x_pt),
+                    Item::Text(run) if run.text == word => Some(run.geometry.x_pt),
                     _ => None,
                 })
                 .expect("the word is drawn")
@@ -15197,7 +15322,7 @@ mod tests {
             text_items(page)
                 .into_iter()
                 .find(|item| item.text == word)
-                .map(|item| (item.x_pt, item.width_pt.unwrap_or_default()))
+                .map(|item| (item.geometry.x_pt, item.width()))
                 .expect("the word is drawn")
         };
         let left = 72.0;
@@ -15319,24 +15444,24 @@ mod tests {
         let page = &laid.pages[0];
         let right_column: Vec<&Text> = text_items(page)
             .into_iter()
-            .filter(|item| item.x_pt >= 250.0)
+            .filter(|item| item.geometry.x_pt >= 250.0)
             .collect();
         assert!(!right_column.is_empty(), "lines moved to the second column");
         let top = right_column
             .iter()
-            .map(|item| item.baseline_pt)
+            .map(|item| item.geometry.baseline_pt)
             .fold(f64::INFINITY, f64::min);
         let first_line: Vec<&&Text> = right_column
             .iter()
-            .filter(|item| (item.baseline_pt - top).abs() < 0.1)
+            .filter(|item| (item.geometry.baseline_pt - top).abs() < 0.1)
             .collect();
         let left = first_line
             .iter()
-            .map(|item| item.x_pt)
+            .map(|item| item.geometry.x_pt)
             .fold(f64::INFINITY, f64::min);
         let right = first_line
             .iter()
-            .map(|item| item.x_pt + item.width_pt.unwrap_or_default())
+            .map(|item| item.geometry.x_pt + item.width())
             .fold(f64::NEG_INFINITY, f64::max);
         assert!(
             (left - 258.0).abs() < 0.5,
@@ -15364,12 +15489,12 @@ mod tests {
         let page = &laid.pages[0];
         let second: Vec<&Text> = text_items(page)
             .into_iter()
-            .filter(|item| item.x_pt >= 373.0)
+            .filter(|item| item.geometry.x_pt >= 373.0)
             .collect();
         assert!(!second.is_empty(), "lines moved to the second column");
         let right = second
             .iter()
-            .map(|item| item.x_pt + item.width_pt.unwrap_or_default())
+            .map(|item| item.geometry.x_pt + item.width())
             .fold(f64::NEG_INFINITY, f64::max);
         assert!(
             (right - 523.0).abs() < 0.5,
@@ -15393,12 +15518,12 @@ mod tests {
         let mut lines: std::collections::BTreeMap<i64, (f64, f64)> =
             std::collections::BTreeMap::new();
         for item in text_items(page) {
-            if item.x_pt >= 373.0 && item.text == "aaaaa" {
+            if item.geometry.x_pt >= 373.0 && item.text == "aaaaa" {
                 let entry = lines
-                    .entry(line_key(item.baseline_pt))
+                    .entry(line_key(item.geometry.baseline_pt))
                     .or_insert((f64::INFINITY, f64::NEG_INFINITY));
-                entry.0 = entry.0.min(item.x_pt);
-                entry.1 = entry.1.max(item.x_pt + item.width_pt.unwrap_or_default());
+                entry.0 = entry.0.min(item.geometry.x_pt);
+                entry.1 = entry.1.max(item.geometry.x_pt + item.width());
             }
         }
         assert!(!lines.is_empty(), "lines moved to the second column");
@@ -15426,11 +15551,11 @@ mod tests {
         let items = text_items(page);
         let left = items
             .iter()
-            .map(|item| item.x_pt)
+            .map(|item| item.geometry.x_pt)
             .fold(f64::INFINITY, f64::min);
         let right = items
             .iter()
-            .map(|item| item.x_pt + item.width_pt.unwrap_or_default())
+            .map(|item| item.geometry.x_pt + item.width())
             .fold(f64::NEG_INFINITY, f64::max);
         let middle = f64::midpoint(left, right);
         let column = f64::midpoint(72.0 + 36.0, column_right(page));
@@ -15456,12 +15581,12 @@ mod tests {
         let mut lines: std::collections::BTreeMap<i64, (f64, f64)> =
             std::collections::BTreeMap::new();
         for item in text_items(page) {
-            if item.x_pt >= 373.0 && item.text == "aaaaa" {
+            if item.geometry.x_pt >= 373.0 && item.text == "aaaaa" {
                 let entry = lines
-                    .entry(line_key(item.baseline_pt))
+                    .entry(line_key(item.geometry.baseline_pt))
                     .or_insert((f64::INFINITY, f64::NEG_INFINITY));
-                entry.0 = entry.0.min(item.x_pt);
-                entry.1 = entry.1.max(item.x_pt + item.width_pt.unwrap_or_default());
+                entry.0 = entry.0.min(item.geometry.x_pt);
+                entry.1 = entry.1.max(item.geometry.x_pt + item.width());
             }
         }
         assert!(lines.len() >= 2, "the moved line rewrapped: {lines:?}");
@@ -15491,9 +15616,11 @@ mod tests {
         let laid = laid_out(&parts, &faces).expect("it renders");
         let mut lines: std::collections::BTreeMap<i64, f64> = std::collections::BTreeMap::new();
         for item in text_items(&laid.pages[0]) {
-            if item.x_pt >= 373.0 && item.text == "aaaaa" {
-                let right = item.x_pt + item.width_pt.unwrap_or_default();
-                let entry = lines.entry(line_key(item.baseline_pt)).or_insert(right);
+            if item.geometry.x_pt >= 373.0 && item.text == "aaaaa" {
+                let right = item.geometry.x_pt + item.width();
+                let entry = lines
+                    .entry(line_key(item.geometry.baseline_pt))
+                    .or_insert(right);
                 *entry = entry.max(right);
             }
         }
@@ -15582,19 +15709,20 @@ mod tests {
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         let page = &laid.pages[0];
         assert!(
-            page.notes
+            page.report
+                .notes
                 .iter()
                 .all(|note| !note.chars().any(char::is_control)),
             "no note carries a control character: {:?}",
-            page.notes
+            page.report.notes
         );
         let escaped = "bad\\nfmt";
         for key in ["render_page_number_fallback", "render_numbering_fallback"] {
             let expected = vocabulary().marks.format(key, &[("format", escaped)]);
             assert!(
-                page.notes.contains(&expected),
+                page.report.notes.contains(&expected),
                 "the {key} note escapes its format: {:?}",
-                page.notes
+                page.report.notes
             );
         }
     }
@@ -15799,7 +15927,7 @@ mod tests {
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         assert_eq!(laid.pages.len(), 2);
         let page = &laid.pages[1];
-        let middle = 72.0 + (page.width_pt - 144.0 - 36.0) / 2.0 + 18.0;
+        let middle = 72.0 + (page.geometry.width_pt - 144.0 - 36.0) / 2.0 + 18.0;
         let lines = lines_of(&page.items);
         let left = lines.iter().filter(|line| line.x_pt < middle).count();
         let right = lines.len() - left;
@@ -15835,10 +15963,10 @@ mod tests {
             .find(|item| item.text == "alpha")
             .expect("the word after the marker");
         assert!(
-            alpha.x_pt >= marker.x_pt + marker.width_pt.unwrap_or_default() - 0.01,
+            alpha.geometry.x_pt >= marker.geometry.x_pt + marker.width() - 0.01,
             "the text starts after the marker: {} against {}",
-            alpha.x_pt,
-            marker.x_pt + marker.width_pt.unwrap_or_default()
+            alpha.geometry.x_pt,
+            marker.geometry.x_pt + marker.width()
         );
         let line = lines_of(&laid.pages[0].items)
             .into_iter()
@@ -15869,7 +15997,7 @@ mod tests {
         assert!(left > 0 && right > 0, "{left} against {right}");
         assert!(
             text_items(&laid.pages[0]).iter().all(|item| {
-                item.x_pt + item.width_pt.unwrap_or_default() <= laid.pages[0].width_pt + 0.5
+                item.geometry.x_pt + item.width() <= laid.pages[0].geometry.width_pt + 0.5
             }),
             "no run runs past the page"
         );

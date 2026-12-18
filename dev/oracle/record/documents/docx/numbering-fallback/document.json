@@ -1,4 +1,5 @@
 {
+  "shape": "sha256-29afb3c3b0088bba13856f22b21902a9b15026c706cc7a3cb5aefe92e47bba98",
   "id": "docx/numbering-fallback",
   "format": "docx",
   "direct": true,
@@ -66,6 +67,12 @@
     ],
     "without_metric_substitute": []
   },
+  "engine_faces": [
+    {
+      "face": "Times New Roman",
+      "digest": "906157e8294fdf168d83002eaabde01c2d30fc3f44977be89e33fa22f262002a"
+    }
+  ],
   "engine_computed": [],
   "not_shown": []
 }

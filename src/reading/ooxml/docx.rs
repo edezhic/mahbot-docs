@@ -31,22 +31,22 @@
 
 use super::chart;
 use super::{
-    DocOutcome, Family, Relationship, SkippedImages, ZipEntry, append_entity, ensure_out_dir,
-    malformed, part_malformed_note, part_note, read_zip_entry, related_part, relationship_targets,
-    relationships_noted, resolve_part, scan_names_in, unopened_parts, unreadable,
-    write_media_parts,
+    DocOutcome, Family, Relationship, SkippedImages, ZipEntry, append_entity, bound_unreadable,
+    discard_artifacts, ensure_out_dir, malformed, part_malformed_note, part_note, read_zip_entry,
+    related_part, relationship_targets, relationships_noted, resolve_part, scan_names_in,
+    unopened_parts, unreadable, write_media_parts,
 };
 use crate::names::Scopes;
+use crate::package::Package;
 use crate::reading::output::{labeled_block, lines_of, note, text_lines};
 use crate::support::{attr, counted, mark, one_line, part_directory, rels_part_for, truncate};
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
-use std::io::{Cursor, Read, Seek};
+use std::io::{Read, Seek};
 use std::path::Path;
 use std::rc::Rc;
-use zip::ZipArchive;
 
 /// A cell annotation without the parentheses the shared mark carries: a cell line wraps every
 /// annotation in one pair, so the mark's own outer pair is dropped here.
@@ -74,25 +74,11 @@ fn max_table_columns() -> usize {
         .docx_table_columns_max
 }
 
-pub(crate) const DOCX_BODY_PART: &str = "word/document.xml";
-const DOCX_MEDIA_PREFIX: &str = "word/media/";
-const DOCX_CHARTS_PREFIX: &str = "word/charts/";
-/// SmartArt data parts. Word's reading does not reach them, where the PowerPoint one
-/// reads a slide's diagram through its data.
-const DOCX_DIAGRAMS_PREFIX: &str = "word/diagrams/";
-/// The objects a Word package embeds — an object's own bytes, never opened.
-const DOCX_EMBEDDINGS_PREFIX: &str = "word/embeddings/";
-
-/// The body's relationships: the notes and header/footer parts are named there.
-const DOCX_RELS_PART: &str = "word/_rels/document.xml.rels";
-
-/// The conventional styles part, used when the relationships name none.
-const DOCX_STYLES_PART: &str = "word/styles.xml";
-
-/// The conventional numbering part, used when the relationships name none.
-const DOCX_NUMBERING_PART: &str = "word/numbering.xml";
-
-const DOCX_BASE: &str = "word/";
+pub(crate) use crate::package::family::DOCX_BODY_PART;
+use crate::package::family::{
+    DOCX_BASE, DOCX_CHARTS_PREFIX, DOCX_DIAGRAMS_PREFIX, DOCX_EMBEDDINGS_PREFIX, DOCX_MEDIA_PREFIX,
+    DOCX_NUMBERING_PART, DOCX_RELS_PART, DOCX_STYLES_PART, REL_NUMBERING, REL_STYLES,
+};
 
 /// The most `w:basedOn` links followed: a document-controlled chain must not decide
 /// how long the walk looks.
@@ -365,7 +351,7 @@ impl Word {
     /// relationship list — so every part a reading could not read is named in one list.
     fn new<R: Read + Seek>(
         rels: &[Relationship],
-        archive: &mut ZipArchive<R>,
+        archive: &mut Package<R>,
         charts: HashMap<String, chart::ChartRead>,
         mut notes: Vec<String>,
     ) -> Self {
@@ -381,7 +367,7 @@ impl Word {
         let numbering = related_part(
             rels,
             DOCX_BASE,
-            |kind| kind.ends_with("/numbering"),
+            |kind| kind.ends_with(REL_NUMBERING),
             DOCX_NUMBERING_PART,
         );
         if let Some(xml) = read_zip_entry(archive, &numbering).bytes()
@@ -547,7 +533,7 @@ impl Word {
 
     /// Enter the story part `part`: its directory and relationship lookup are set together,
     /// so a reference in it resolves the way that part's own relationships spell it.
-    fn enter_story_part<R: Read + Seek>(&mut self, archive: &mut ZipArchive<R>, part: &str) {
+    fn enter_story_part<R: Read + Seek>(&mut self, archive: &mut Package<R>, part: &str) {
         // The part names its own notes, comments and charts nowhere else: a list that cannot be read
         // is named rather than left to the conventional names.
         let rels = relationships_noted(archive, &rels_part_for(part), &mut self.notes).or_default();
@@ -1627,7 +1613,7 @@ impl Word {
 
     /// Render the parts the body's section properties reference, then read and
     /// render the notes parts: the blocks that follow the body text.
-    fn extra_sections<R: Read + Seek>(&mut self, archive: &mut ZipArchive<R>) -> Vec<String> {
+    fn extra_sections<R: Read + Seek>(&mut self, archive: &mut Package<R>) -> Vec<String> {
         let headers = std::mem::take(&mut self.headers);
         let footers = std::mem::take(&mut self.footers);
         let mut blocks = self.part_blocks(archive, &headers.parts, true);
@@ -1644,7 +1630,7 @@ impl Word {
     /// appears only when more than one block is emitted.
     fn part_blocks<R: Read + Seek>(
         &mut self,
-        archive: &mut ZipArchive<R>,
+        archive: &mut Package<R>,
         refs: &[PartRef],
         header: bool,
     ) -> Vec<String> {
@@ -1719,7 +1705,7 @@ impl Word {
     /// Walk a notes part, rendering every definition it holds into its own
     /// buffer. A part that is missing is skipped, and so is whatever the part before it left open;
     /// a part that is present but not readable XML is named with its own name and the fault.
-    fn read_definitions<R: Read + Seek>(&mut self, kind: NoteKind, archive: &mut ZipArchive<R>) {
+    fn read_definitions<R: Read + Seek>(&mut self, kind: NoteKind, archive: &mut Package<R>) {
         // The part is read here rather than held since the body was walked: one
         // notes part at a time is resident, like every other part.
         let part = self.notes(kind).part.clone();
@@ -2143,7 +2129,7 @@ struct Notes {
 impl Notes {
     /// Note the ids `part` defines, so a reference in the body can say `?` and
     /// be numbered; the definitions themselves are read after the body.
-    fn load<R: Read + Seek>(kind: NoteKind, part: &str, archive: &mut ZipArchive<R>) -> Self {
+    fn load<R: Read + Seek>(kind: NoteKind, part: &str, archive: &mut Package<R>) -> Self {
         let mut notes = Self {
             part: part.to_owned(),
             ..Self::default()
@@ -2276,13 +2262,13 @@ impl Styles {
     /// present but not readable XML is named with what stopped its walk; a missing part is not named.
     fn load<R: Read + Seek>(
         rels: &[Relationship],
-        archive: &mut ZipArchive<R>,
+        archive: &mut Package<R>,
         notes: &mut Vec<String>,
     ) -> Self {
         let part = related_part(
             rels,
             DOCX_BASE,
-            |kind| kind.ends_with("/styles"),
+            |kind| kind.ends_with(REL_STYLES),
             DOCX_STYLES_PART,
         );
         match read_zip_entry(archive, &part) {
@@ -2707,20 +2693,31 @@ fn numeric_attr(elem: &Elem, max: usize) -> usize {
 /// ZIP package.
 #[must_use]
 pub(crate) fn convert_docx(bytes: &[u8], out_dir: &Path) -> DocOutcome {
-    let Ok(mut archive) = ZipArchive::new(Cursor::new(bytes)) else {
+    let Ok(mut archive) = Package::open(bytes) else {
         return unreadable(Family::Docx);
     };
-    let Some(body_xml) = read_zip_entry(&mut archive, DOCX_BODY_PART).bytes() else {
+    let out_dir_existed = out_dir.exists();
+    let outcome = convert_docx_package(&mut archive, out_dir);
+    if let Some(error) = archive.fault() {
+        discard_artifacts(&outcome, out_dir, out_dir_existed);
+        return bound_unreadable(Family::Docx, error);
+    }
+    outcome
+}
+
+/// [`convert_docx`] over a package already opened under both bounds.
+fn convert_docx_package<R: Read + Seek>(archive: &mut Package<R>, out_dir: &Path) -> DocOutcome {
+    let Some(body_xml) = read_zip_entry(archive, DOCX_BODY_PART).bytes() else {
         return unreadable(Family::Docx);
     };
     // A package that names no parts conventionally has no headers and no notes, so a relationship
     // list that declares nothing costs nothing but those; one whose walk stopped on a fault is named
     // with the part and the fault rather than passed off as a list that names nothing.
     let mut notes = Vec::new();
-    let rels = relationships_noted(&mut archive, DOCX_RELS_PART, &mut notes).or_default();
+    let rels = relationships_noted(archive, DOCX_RELS_PART, &mut notes).or_default();
 
-    let charts = chart::read_charts(&mut archive, DOCX_CHARTS_PREFIX, false);
-    let mut word = Word::new(&rels, &mut archive, charts, notes);
+    let charts = chart::read_charts(archive, DOCX_CHARTS_PREFIX, false);
+    let mut word = Word::new(&rels, archive, charts, notes);
     let Some(body) = word.body(&body_xml) else {
         return match word.fault() {
             Some(reason) => malformed(DOCX_BODY_PART, reason),
@@ -2732,7 +2729,7 @@ pub(crate) fn convert_docx(bytes: &[u8], out_dir: &Path) -> DocOutcome {
     drop(body_xml);
     // The peripheral parts are read before the summary is built: a revision in a
     // header or a footnote is a revision of the document too.
-    let blocks = word.extra_sections(&mut archive);
+    let blocks = word.extra_sections(archive);
 
     let mut sections: Vec<String> = Vec::new();
     if let Some(summary) = word.revision_summary() {
@@ -2749,7 +2746,7 @@ pub(crate) fn convert_docx(bytes: &[u8], out_dir: &Path) -> DocOutcome {
     ensure_out_dir(out_dir);
 
     let mut unshown = unopened_parts(
-        &mut archive,
+        archive,
         DOCX_CHARTS_PREFIX,
         Some(DOCX_DIAGRAMS_PREFIX),
         DOCX_EMBEDDINGS_PREFIX,
@@ -2758,7 +2755,7 @@ pub(crate) fn convert_docx(bytes: &[u8], out_dir: &Path) -> DocOutcome {
     );
     let mut skipped = SkippedImages::default();
     let images = write_media_parts(
-        &mut archive,
+        archive,
         DOCX_MEDIA_PREFIX,
         out_dir,
         &mut skipped,

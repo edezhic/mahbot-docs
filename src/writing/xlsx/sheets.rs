@@ -22,8 +22,8 @@ use serde_json::Value;
 use super::super::image::{PX_TO_EMU, Pixels, image_size, read_image};
 use super::super::js_round;
 use super::super::opc::{
-    IMAGE_REL_TYPE, add_relationship, drawing_ns, next_media_part, rel_ns, relationship_map,
-    remove_override, with_namespace, with_override, with_relationship_namespace,
+    IMAGE_REL_TYPE, add_relationship, drawing_ns, next_media_part, rel_ns, relationship_id,
+    relationship_map, remove_override, with_namespace, with_override, with_relationship_namespace,
     without_relationship,
 };
 use super::super::package::CONTENT_TYPES;
@@ -705,18 +705,6 @@ fn sheet_reference_kinds(
     Ok(kinds)
 }
 
-/// The relationship id of an element that refers to a part (`r:id="rId1"`): the prefixed `id`,
-/// never the element's own unprefixed one, the way the reader's own scan picks it out.
-fn relationship_id(tag: &str) -> Option<String> {
-    static PATTERN: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r#"\b[A-Za-z0-9_]+:id="([^"]*)""#).expect("a relationship id must be a pattern")
-    });
-    PATTERN
-        .captures(tag)
-        .and_then(|captures| captures.get(1))
-        .map(|found| found.as_str().to_string())
-}
-
 /// `add_image`: the picture becomes a media part, declared in the content types, and is anchored at
 /// the cell the caller names by the SHEET'S OWN drawing — the one the sheet already declares, or a
 /// new part the sheet gains a relationship and a `<drawing>` element for.
@@ -761,7 +749,7 @@ pub(super) fn add_image(editor: &mut Editor, edit: &Value) -> Result<(), Failure
                 let rels = editor
                     .read(&rels_part_for(&sheet.part))?
                     .unwrap_or_default();
-                relationship_map(&rels).get(&id).cloned()
+                relationship_map(&rels).get(id).cloned()
             }
             None => None,
         };

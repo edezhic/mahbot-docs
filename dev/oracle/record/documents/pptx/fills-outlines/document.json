@@ -1,4 +1,5 @@
 {
+  "shape": "sha256-01ec2997949e0200928e800ca57fbd089cec9c371a75821291d9b511a67da9f5",
   "id": "pptx/fills-outlines",
   "format": "pptx",
   "direct": true,
@@ -205,6 +206,7 @@
       }
     ]
   },
+  "engine_faces": [],
   "engine_computed": [],
   "not_shown": []
 }

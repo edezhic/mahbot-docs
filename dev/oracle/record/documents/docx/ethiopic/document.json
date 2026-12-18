@@ -1,4 +1,5 @@
 {
+  "shape": "sha256-33755d8e077f2cadaa884fa931aa5d9cd0ac24e0499c3326a3f46a3305edc9b0",
   "id": "docx/ethiopic",
   "format": "docx",
   "direct": false,
@@ -1065,6 +1066,20 @@
     ],
     "without_metric_substitute": []
   },
+  "engine_faces": [
+    {
+      "face": "Kefa III",
+      "digest": "f89effe0ab7261b828835cde58c794e753d214ddc381d523225a1d66779f9a8c"
+    },
+    {
+      "face": "Noto Sans Ethiopic",
+      "digest": "f6f7fc379db9438959a2b0527e7a2cf36ea9c84626d56ec444fff37fc24c3c10"
+    },
+    {
+      "face": "Times New Roman",
+      "digest": "906157e8294fdf168d83002eaabde01c2d30fc3f44977be89e33fa22f262002a"
+    }
+  ],
   "engine_computed": [
     "the page numbers a table of contents prints"
   ],

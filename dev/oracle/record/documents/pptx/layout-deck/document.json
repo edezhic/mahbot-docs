@@ -1,4 +1,5 @@
 {
+  "shape": "sha256-6cf2db918f1180f1ee73eaa16301406787e1077d7c5c54ae921ece50150128e0",
   "id": "pptx/layout-deck",
   "format": "pptx",
   "direct": false,
@@ -267,6 +268,12 @@
       }
     ]
   },
+  "engine_faces": [
+    {
+      "face": "Helvetica",
+      "digest": "25eceb458d4baf628ee0b6a135a9f8ac5ec7b2826646720834bd2bf00dfc825a"
+    }
+  ],
   "engine_computed": [],
   "not_shown": [
     "speaker notes: the export asks for slides, not notes pages, so no notes page is drawn",

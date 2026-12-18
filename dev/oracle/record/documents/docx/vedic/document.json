@@ -1,4 +1,5 @@
 {
+  "shape": "sha256-33755d8e077f2cadaa884fa931aa5d9cd0ac24e0499c3326a3f46a3305edc9b0",
   "id": "docx/vedic",
   "format": "docx",
   "direct": false,
@@ -985,6 +986,24 @@
     ],
     "without_metric_substitute": []
   },
+  "engine_faces": [
+    {
+      "face": "Grantha Sangam MN",
+      "digest": "8a3606d50f768d1a0418906026f9665c6b6abadd9cdf700d86b08e0e085abbdf"
+    },
+    {
+      "face": "Noto Sans Devanagari",
+      "digest": "4e3c66638958c3e2ab5d37f47a8deb89fffeb7be9985c665a519bbc7ba762313"
+    },
+    {
+      "face": "Noto Sans Kannada",
+      "digest": "165162cd71aebb8172df78a1371dd47f3d630eb195db8dae871fff73e1c8f45b"
+    },
+    {
+      "face": "Times New Roman",
+      "digest": "906157e8294fdf168d83002eaabde01c2d30fc3f44977be89e33fa22f262002a"
+    }
+  ],
   "engine_computed": [
     "the page numbers a table of contents prints"
   ],

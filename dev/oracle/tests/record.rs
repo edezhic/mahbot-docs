@@ -11,14 +11,15 @@ use crate::oracle::RE_RECORD_TOLERANCE_PT;
 use crate::oracle::canonical;
 use crate::oracle::corpus;
 use crate::oracle::record::{
-    BlankPageRecord, DocumentRecord, EngineFontIdentity, FaceReport, FontIdentity, Identity,
-    Invocation, LineRecord, PageRecord, Pages, Paper, PictureRecord, Produced, Record,
+    BlankPageRecord, DocumentRecord, DrawnFace, EngineFontIdentity, FaceReport, FontIdentity,
+    Identity, Invocation, LineRecord, PageRecord, Pages, Paper, PictureRecord, Produced, Record,
     ReferenceIdentity, Source, Visibility,
 };
 
 /// A document record holding one page of the stated size and text.
 fn document(size: (f64, f64), lines: &[&str], source: &str) -> DocumentRecord {
     DocumentRecord {
+        shape: String::new(),
         id: "docx/sample".to_string(),
         format: "docx".to_string(),
         direct: false,
@@ -66,6 +67,7 @@ fn document(size: (f64, f64), lines: &[&str], source: &str) -> DocumentRecord {
             not_metric_compatible: Vec::new(),
             without_metric_substitute: Vec::new(),
         },
+        engine_faces: Vec::new(),
         engine_computed: Vec::new(),
         not_shown: Vec::new(),
     }
@@ -77,6 +79,7 @@ fn identity(version: &str, locale: &str, paper: (f64, f64), face: &str) -> Ident
         schema: crate::oracle::record::SCHEMA,
         recorded_by: "page-oracle 0.1.0".to_string(),
         page_text_extractor: crate::oracle::page_text_extractor(),
+        comparison: crate::oracle::comparison(),
         line_band_pt: document_engine::vocabulary::vocabulary()
             .render
             .line_band_pt,
@@ -226,11 +229,24 @@ fn an_entry_the_corpus_no_longer_declares_is_stale() {
         )]
         .into_iter()
         .collect(),
+        refused: [(
+            "docx/refused".to_string(),
+            "the entry is not usable".to_string(),
+        )]
+        .into_iter()
+        .collect(),
     };
-    assert_eq!(record.stale(&["docx/sample"]), Vec::<String>::new());
+    assert_eq!(
+        record.stale(&["docx/sample"]),
+        ["docx/refused".to_string()].to_vec()
+    );
     assert_eq!(
         record.stale(&["docx/other"]),
-        ["docx/sample".to_string()].to_vec()
+        ["docx/refused".to_string(), "docx/sample".to_string()].to_vec()
+    );
+    assert_eq!(
+        record.stale(&["docx/sample", "docx/refused"]),
+        Vec::<String>::new()
     );
 }
 
@@ -282,6 +298,20 @@ fn an_identity_that_differs_in_any_compared_part_refuses() {
             "{expected:?} is missing from {differences:?}"
         );
     }
+}
+
+#[test]
+fn an_identity_whose_comparison_digest_differs_refuses() {
+    let recorded = identity("26.8.2.2", "en-US", (612.0, 792.0), "sha256-face");
+    let mut current = recorded.clone();
+    current.comparison = "page-oracle comparison 1 (0000000000000000)".to_string();
+    let differences = recorded.differences(&current);
+    assert!(
+        differences
+            .iter()
+            .any(|line| line.contains("the comparison was made by")),
+        "{differences:?}"
+    );
 }
 
 #[test]
@@ -481,10 +511,20 @@ fn area(name: &str) -> crate::oracle::TempArea {
 fn write_record(root: &std::path::Path, pdf: &[u8]) -> DocumentRecord {
     // The committed record's own font set, so a synthetic record states one without repeating how
     // the configuration is generated from the directories.
-    let (committed, fonts) =
-        Record::identity(&crate::oracle::run::record_root()).expect("a committed identity");
+    let committed = crate::oracle::run::record_root();
+    let identity_json: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(committed.join("identity.json")).expect("a committed identity"),
+    )
+    .expect("a committed identity");
+    let fonts =
+        std::fs::read_to_string(committed.join("fonts.conf")).expect("a committed configuration");
     let mut identity = identity("26.8.2.2", "en-US", (612.0, 792.0), "sha256-face");
-    identity.fonts.directories = committed.fonts.directories;
+    identity.fonts.directories = identity_json["fonts"]["directories"]
+        .as_array()
+        .expect("the committed directories")
+        .iter()
+        .map(|directory| directory.as_str().expect("a directory").to_string())
+        .collect();
     identity.fonts.config_digest = canonical::digest(fonts.as_bytes());
     let described = crate::oracle::pages::describe(pdf).expect("a sample PDF's pages");
     let mut document = document((595.0, 842.0), &["text"], "sha256-source");
@@ -497,7 +537,7 @@ fn write_record(root: &std::path::Path, pdf: &[u8]) -> DocumentRecord {
             reason: "declared by the test".to_string(),
         })
         .collect();
-    document.faces.used = crate::oracle::record::used_faces(&document.pages.pages);
+    document.faces.used = crate::oracle::equivalence::used_faces(&document.pages.pages);
     document.produced.digest = canonical::pdf_digest(pdf).expect("a sample PDF's digest");
     identity.fonts.faces = document
         .faces
@@ -510,6 +550,7 @@ fn write_record(root: &std::path::Path, pdf: &[u8]) -> DocumentRecord {
             digest: "sha256-face".to_string(),
         })
         .collect();
+    let document = document.with_shape();
     let entry = root.join(document.directory());
     std::fs::create_dir_all(&entry).expect("an entry directory");
     std::fs::write(
@@ -528,7 +569,7 @@ fn write_record(root: &std::path::Path, pdf: &[u8]) -> DocumentRecord {
 }
 
 #[test]
-fn a_record_whose_kept_document_is_not_the_one_it_states_refuses() {
+fn a_record_whose_kept_document_is_not_the_one_it_states_refuses_that_document() {
     let area = area("kept");
     write_record(area.path(), &pdf("first"));
     assert!(
@@ -540,7 +581,14 @@ fn a_record_whose_kept_document_is_not_the_one_it_states_refuses() {
         pdf("replaced"),
     )
     .expect("a replaced document");
-    let message = Record::load(area.path()).expect_err("a replaced kept document must be refused");
+    let record = Record::load(area.path()).expect("a per-document problem must not fail the read");
+    assert!(
+        record.documents.is_empty(),
+        "the refused entry is not usable"
+    );
+    let message = record
+        .refused("docx/sample")
+        .expect("a replaced kept document must be refused");
     assert!(message.contains("is now"), "{message}");
     assert!(message.contains("produced.pdf"), "{message}");
 }
@@ -589,7 +637,14 @@ fn a_record_entry_whose_directory_is_not_its_id_refuses() {
         serde_json::to_vec_pretty(&document).expect("an entry"),
     )
     .expect("an entry");
-    let message = Record::load(area.path()).expect_err("a misplaced entry must be refused");
+    let record = Record::load(area.path()).expect("a per-document problem must not fail the read");
+    assert!(
+        record.documents.is_empty(),
+        "the refused entry is not usable"
+    );
+    let message = record
+        .refused("docx/sample")
+        .expect("a misplaced entry must be refused");
     assert!(message.contains("docx/other"), "{message}");
     assert!(message.contains("docx/sample"), "{message}");
 }
@@ -778,8 +833,14 @@ fn a_record_entry_that_does_not_describe_its_kept_document_refuses() {
         serde_json::to_vec_pretty(&document).expect("an entry"),
     )
     .expect("an entry");
-    let message = Record::load(area.path())
-        .expect_err("an entry that is not what the file shows must be refused");
+    let record = Record::load(area.path()).expect("a per-document problem must not fail the read");
+    assert!(
+        record.documents.is_empty(),
+        "the refused entry is not usable"
+    );
+    let message = record
+        .refused("docx/sample")
+        .expect("an entry that is not what the file shows must be refused");
     assert!(
         message.contains("does not describe the kept document"),
         "{message}"
@@ -918,4 +979,478 @@ fn the_recorder_refuses_without_the_opt_in() {
     );
     // Verification needs no opt-in.
     assert!(crate::oracle::modes::record::start(&[], false).is_ok());
+}
+
+#[test]
+fn a_shape_mismatch_refuses_only_that_document_and_the_rest_load() {
+    let area = area("shape-one");
+    let first = write_record(area.path(), &pdf("first"));
+    let (identity, fonts) = Record::identity(area.path()).expect("a synthetic record's identity");
+    let mut second = first.clone();
+    second.id = "docx/other".to_string();
+    let second = second.with_shape();
+    Record::write(
+        area.path(),
+        &identity,
+        &fonts,
+        &[
+            (first.clone(), pdf("first")),
+            (second.clone(), pdf("first")),
+        ],
+    )
+    .expect("a two-document record");
+
+    let path = area.path().join("documents/docx/sample/document.json");
+    let mut value: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).expect("an entry")).expect("an entry");
+    value["unexpected"] = serde_json::json!(1);
+    std::fs::write(&path, serde_json::to_vec_pretty(&value).expect("an entry")).expect("an entry");
+
+    let record =
+        Record::load(area.path()).expect("a per-document shape mismatch must not fail the read");
+    assert_eq!(
+        record.documents.get("docx/other"),
+        Some(&second),
+        "the other document still loads"
+    );
+    assert!(!record.documents.contains_key("docx/sample"));
+    let message = record
+        .refused("docx/sample")
+        .expect("the changed document is refused");
+    assert!(message.contains("states shape"), "{message}");
+    assert!(message.contains("shape is"), "{message}");
+    assert!(
+        record.stale(&["docx/sample", "docx/other"]).is_empty(),
+        "a refused entry is not stale"
+    );
+}
+
+#[test]
+fn a_document_whose_fields_were_added_or_removed_is_refused() {
+    let area = area("fields");
+    write_record(area.path(), &pdf("first"));
+    let path = area.path().join("documents/docx/sample/document.json");
+    let original = std::fs::read_to_string(&path).expect("an entry");
+
+    let added = {
+        let mut value: serde_json::Value = serde_json::from_str(&original).expect("an entry");
+        value["unexpected"] = serde_json::json!(1);
+        value
+    };
+    std::fs::write(&path, serde_json::to_vec_pretty(&added).expect("an entry")).expect("an entry");
+    let record = Record::load(area.path()).expect("the rest of the record reads");
+    let message = record
+        .refused("docx/sample")
+        .expect("an added field is refused");
+    assert!(message.contains("states shape"), "{message}");
+    assert!(message.contains("its content's shape is"), "{message}");
+
+    let mut reserialised = added.clone();
+    let shape = crate::oracle::record::shape_digest(&reserialised);
+    reserialised["shape"] = serde_json::json!(shape);
+    std::fs::write(
+        &path,
+        serde_json::to_vec_pretty(&reserialised).expect("an entry"),
+    )
+    .expect("an entry");
+    let record = Record::load(area.path()).expect("the rest of the record reads");
+    let message = record
+        .refused("docx/sample")
+        .expect("a field serde ignores is refused");
+    assert!(message.contains(&shape), "{message}");
+    assert!(message.contains("reads as shape"), "{message}");
+
+    let mut removed: serde_json::Value = serde_json::from_str(&original).expect("an entry");
+    removed
+        .as_object_mut()
+        .expect("an object")
+        .remove("not_shown");
+    std::fs::write(
+        &path,
+        serde_json::to_vec_pretty(&removed).expect("an entry"),
+    )
+    .expect("an entry");
+    let record = Record::load(area.path()).expect("the rest of the record reads");
+    let message = record
+        .refused("docx/sample")
+        .expect("a removed field is refused");
+    assert!(message.contains("states shape"), "{message}");
+    assert!(message.contains("its content's shape is"), "{message}");
+}
+
+#[test]
+fn a_written_record_stamps_a_shape_that_reads_back() {
+    let area = area("shape-write");
+    let first = write_record(area.path(), &pdf("first"));
+    let (identity, fonts) = Record::identity(area.path()).expect("a synthetic record's identity");
+    let mut unshaped = first.clone();
+    unshaped.shape.clear();
+    Record::write(area.path(), &identity, &fonts, &[(unshaped, pdf("first"))]).expect("a write");
+    let record = Record::load(area.path()).expect("the written shape reads back");
+    let entry = record
+        .documents
+        .get("docx/sample")
+        .expect("the written entry loads");
+    assert!(!entry.shape.is_empty());
+    assert_eq!(entry.shape, entry.with_shape().shape);
+}
+
+#[test]
+fn the_recorder_accepts_repeated_documents_and_refuses_an_unknown_one() {
+    let arguments: Vec<String> = [
+        "--record",
+        "--document",
+        "docx/report",
+        "--document",
+        "xlsx/workbook",
+    ]
+    .into_iter()
+    .map(String::from)
+    .collect();
+    let (recording, _, documents) = crate::oracle::modes::record::start(&arguments, true)
+        .expect("the arguments are valid")
+        .expect("not help");
+    assert!(recording);
+    assert_eq!(documents, ["docx/report", "xlsx/workbook"]);
+
+    let unknown: Vec<String> = ["--record", "--document", "docx/missing"]
+        .into_iter()
+        .map(String::from)
+        .collect();
+    let message = crate::oracle::modes::record::start(&unknown, true)
+        .expect_err("an unknown document is refused");
+    assert!(message.contains("docx/missing"), "{message}");
+    let without_record: Vec<String> = ["--document", "docx/report"]
+        .into_iter()
+        .map(String::from)
+        .collect();
+    let message = crate::oracle::modes::record::start(&without_record, true)
+        .expect_err("--document without --record is refused");
+    assert!(message.contains("--record"), "{message}");
+}
+
+#[test]
+fn a_partial_record_refuses_an_ambient_difference_before_surveying() {
+    let area = area("partial-ambient");
+    write_record(area.path(), &pdf("first"));
+    let path = area.path().join("identity.json");
+    let mut identity: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).expect("an identity"))
+            .expect("an identity");
+    identity["comparison"] = serde_json::json!("page-oracle comparison 1 (0000000000000000)");
+    std::fs::write(
+        &path,
+        serde_json::to_vec_pretty(&identity).expect("an identity"),
+    )
+    .expect("an identity");
+    let mut out = Vec::new();
+    let error = match crate::oracle::run::record_subset(
+        area.path(),
+        &["docx/report".to_string()],
+        &mut out,
+    ) {
+        Err(error) => error,
+        Ok(_) => panic!("a changed comparison must refuse a partial record"),
+    };
+    assert!(error.contains("the comparison was made by"), "{error}");
+    assert!(error.contains("full re-record"), "{error}");
+}
+
+#[test]
+fn a_partial_record_refuses_a_stale_record_before_surveying() {
+    let area = area("partial-stale");
+    write_record(area.path(), &pdf("first"));
+    let path = area.path().join("identity.json");
+    let mut identity: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).expect("an identity"))
+            .expect("an identity");
+    let ambient = crate::oracle::run::ambient();
+    identity["recorded_by"] = serde_json::json!(ambient.recorded_by);
+    identity["page_text_extractor"] = serde_json::json!(ambient.page_text_extractor);
+    identity["comparison"] = serde_json::json!(ambient.comparison);
+    identity["line_band_pt"] = serde_json::json!(ambient.line_band_pt);
+    identity["line_gap_pt"] = serde_json::json!(ambient.line_gap_pt);
+    identity["min_picture_pt"] = serde_json::json!(ambient.min_picture_pt);
+    identity["invocation"] = serde_json::to_value(&ambient.invocation).expect("an invocation");
+    identity["locale"] = serde_json::json!(ambient.locale);
+    identity["re_record_tolerance_pt"] = serde_json::json!(ambient.re_record_tolerance_pt);
+    std::fs::write(
+        &path,
+        serde_json::to_vec_pretty(&identity).expect("an identity"),
+    )
+    .expect("an identity");
+    let mut out = Vec::new();
+    let error = match crate::oracle::run::record_subset(
+        area.path(),
+        &["docx/report".to_string()],
+        &mut out,
+    ) {
+        Err(error) => error,
+        Ok(_) => panic!("a stale entry must refuse a partial record"),
+    };
+    assert!(error.contains("docx/sample"), "{error}");
+    assert!(error.contains("full re-record"), "{error}");
+}
+
+#[test]
+fn aggregate_recomputation_uses_new_and_old_records() {
+    let recorded = identity("26.8.2.2", "en-US", (612.0, 792.0), "sha256-face");
+    let visibility = recorded.fonts.visibility.clone();
+    let mut workbook = document((595.0, 842.0), &["text"], "sha256-old");
+    workbook.id = corpus::WORKBOOK.id.to_string();
+    workbook.faces.used = vec!["OldFace".to_string()];
+    workbook.engine_faces = vec![DrawnFace {
+        face: "Engine".to_string(),
+        digest: "sha256-engine".to_string(),
+    }];
+    let mut fresh = document((595.0, 842.0), &["text"], "sha256-new");
+    fresh.id = "docx/report".to_string();
+    fresh.faces.used = vec!["NewFace".to_string()];
+    fresh.engine_faces = vec![
+        DrawnFace {
+            face: "Engine".to_string(),
+            digest: "sha256-engine".to_string(),
+        },
+        DrawnFace {
+            face: "Other".to_string(),
+            digest: "sha256-other".to_string(),
+        },
+    ];
+    let documents: std::collections::BTreeMap<String, DocumentRecord> = [
+        (workbook.id.clone(), workbook.clone()),
+        (fresh.id.clone(), fresh.clone()),
+    ]
+    .into_iter()
+    .collect();
+    let aggregates = crate::oracle::run::aggregates(&documents).expect("a mixed record aggregates");
+    assert_eq!(aggregates.paper.width_pt, 595.0);
+    assert_eq!(aggregates.paper.height_pt, 842.0);
+    assert_eq!(aggregates.used_faces, ["NewFace", "OldFace"]);
+    assert_eq!(
+        aggregates.engine_faces,
+        [
+            DrawnFace {
+                face: "Engine".to_string(),
+                digest: "sha256-engine".to_string(),
+            },
+            DrawnFace {
+                face: "Other".to_string(),
+                digest: "sha256-other".to_string(),
+            },
+        ]
+    );
+
+    let mut without_workbook = documents.clone();
+    without_workbook.remove(corpus::WORKBOOK.id);
+    let error = crate::oracle::run::aggregates(&without_workbook)
+        .expect_err("the workbook is needed for the paper");
+    assert!(error.contains(corpus::WORKBOOK.id), "{error}");
+
+    let mut without_engine = documents.clone();
+    without_engine
+        .get_mut("docx/report")
+        .expect("the fresh document")
+        .engine_faces
+        .clear();
+    let aggregates = crate::oracle::run::aggregates(&without_engine)
+        .expect("an empty engine face list is a real value");
+    assert_eq!(
+        aggregates.engine_faces,
+        [DrawnFace {
+            face: "Engine".to_string(),
+            digest: "sha256-engine".to_string(),
+        }]
+    );
+
+    let mut changed_visibility = visibility;
+    changed_visibility.used_families = vec!["Other".to_string()];
+    let differences =
+        crate::oracle::run::visibility_differences(&recorded.fonts.visibility, &changed_visibility);
+    assert!(
+        differences
+            .iter()
+            .any(|difference| difference.contains("the visibility probe changed")),
+        "{differences:?}"
+    );
+}
+
+#[test]
+fn comparison_sources_walks_every_compare_module() {
+    let area = area("comparison-sources");
+    let src = area.path().join("dev/oracle/src");
+    std::fs::create_dir_all(src.join("compare")).expect("a compare directory");
+    for name in [
+        "canonical.rs",
+        "workbook.rs",
+        "equivalence.rs",
+        "equivalence_extra.rs",
+        "record.rs",
+        "compare/one.rs",
+        "compare/report.rs",
+        "compare/generate.rs",
+    ] {
+        std::fs::write(src.join(name), "// a source").expect("a source");
+    }
+    let relative = |root: &std::path::Path| -> std::collections::BTreeSet<String> {
+        crate::oracle::comparison_sources(root)
+            .expect("the comparison sources")
+            .into_iter()
+            .map(|path| {
+                path.strip_prefix(root)
+                    .unwrap_or(&path)
+                    .to_string_lossy()
+                    .replace('\\', "/")
+            })
+            .collect()
+    };
+    let synthetic = relative(area.path());
+    for name in [
+        "dev/oracle/src/canonical.rs",
+        "dev/oracle/src/workbook.rs",
+        "dev/oracle/src/equivalence.rs",
+        "dev/oracle/src/equivalence_extra.rs",
+        "dev/oracle/src/compare/one.rs",
+    ] {
+        assert!(
+            synthetic.contains(name),
+            "{name} is part of the comparison identity"
+        );
+    }
+    for name in [
+        "dev/oracle/src/record.rs",
+        "dev/oracle/src/compare/report.rs",
+        "dev/oracle/src/compare/generate.rs",
+    ] {
+        assert!(
+            !synthetic.contains(name),
+            "{name} does not decide equivalence"
+        );
+    }
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let actual = relative(root);
+    for name in [
+        "dev/oracle/src/canonical.rs",
+        "dev/oracle/src/workbook.rs",
+        "dev/oracle/src/equivalence.rs",
+    ] {
+        assert!(
+            actual.contains(name),
+            "{name} is part of the comparison identity"
+        );
+    }
+}
+
+#[test]
+fn a_partial_write_preserves_untouched_documents_and_pixel_fractions() {
+    let area = area("partial-write");
+    let first = write_record(area.path(), &pdf("first"));
+    let (identity, fonts) = Record::identity(area.path()).expect("a synthetic record's identity");
+    let mut second = first.clone();
+    second.id = "docx/other".to_string();
+    let second = second.with_shape();
+    Record::write(
+        area.path(),
+        &identity,
+        &fonts,
+        &[
+            (first.clone(), pdf("first")),
+            (second.clone(), pdf("first")),
+        ],
+    )
+    .expect("a two-document record");
+    let other_entry = area.path().join("documents/docx/other");
+    let other_document = std::fs::read(other_entry.join("document.json")).expect("an entry");
+    let other_pdf = std::fs::read(other_entry.join("produced.pdf")).expect("a kept document");
+    let stale = area.path().join("documents/docx/stale");
+    std::fs::create_dir_all(&stale).expect("a stale directory");
+
+    let mut changed = first.clone();
+    changed.pages.pages[0].lines[0].text = "changed".to_string();
+    Record::write_partial(area.path(), &identity, &fonts, &[(changed, pdf("second"))])
+        .expect("a partial write");
+    assert_eq!(
+        std::fs::read(other_entry.join("document.json")).expect("an entry"),
+        other_document,
+        "an untouched entry is not rewritten"
+    );
+    assert_eq!(
+        std::fs::read(other_entry.join("produced.pdf")).expect("a kept document"),
+        other_pdf,
+        "an untouched kept document is not rewritten"
+    );
+    assert!(stale.is_dir(), "a partial write removes no stale entry");
+
+    let removed = Record::write(
+        area.path(),
+        &identity,
+        &fonts,
+        &[
+            (first.clone(), pdf("first")),
+            (second.clone(), pdf("first")),
+        ],
+    )
+    .expect("a full write");
+    assert_eq!(removed, ["docx/stale"]);
+    assert!(!stale.exists(), "a full write removes stale entries");
+
+    use crate::oracle::compare::fractions::{FractionRecord, Fractions, fraction_string};
+    use crate::oracle::compare::paint::OfficePixelClass;
+    let entry = |document: &str, changed_pixels: u64| FractionRecord {
+        document: document.to_string(),
+        page: 1,
+        class: OfficePixelClass::Text,
+        changed_pixels,
+        total_pixels: 1000,
+        fraction: fraction_string(changed_pixels, 1000),
+    };
+    let existing = Fractions {
+        schema: crate::oracle::compare::fractions::SCHEMA,
+        pages: vec![entry("docx/other", 200), entry("docx/sample", 100)],
+    };
+    let measured = Fractions {
+        schema: crate::oracle::compare::fractions::SCHEMA,
+        pages: vec![entry("docx/sample", 300)],
+    };
+    let replaced: std::collections::BTreeSet<String> =
+        ["docx/sample".to_string()].into_iter().collect();
+    let merged = crate::oracle::compare::fractions::merge(&existing, &measured, &replaced);
+    assert_eq!(
+        merged.pages,
+        vec![entry("docx/other", 200), entry("docx/sample", 300)],
+        "untouched fractions stay and re-surveyed ones are replaced and sorted"
+    );
+}
+
+#[test]
+fn a_rechecking_load_does_not_re_describe_an_untouched_kept_document() {
+    let area = area("rechecking-load");
+    let first = write_record(area.path(), &pdf("first"));
+    let (identity, fonts) = Record::identity(area.path()).expect("a synthetic record's identity");
+    let mut second = first.clone();
+    second.id = "docx/other".to_string();
+    let second = second.with_shape();
+    Record::write(
+        area.path(),
+        &identity,
+        &fonts,
+        &[(first.clone(), pdf("first")), (second, pdf("first"))],
+    )
+    .expect("a two-document record");
+    std::fs::write(
+        area.path().join("documents/docx/other/produced.pdf"),
+        b"not a pdf",
+    )
+    .expect("a corrupted kept document");
+    let recheck: std::collections::BTreeSet<String> =
+        ["docx/sample".to_string()].into_iter().collect();
+    let record =
+        Record::load_rechecking(area.path(), &recheck).expect("the untouched entry is not re-read");
+    assert!(record.refused("docx/other").is_none());
+    assert!(
+        Record::load(area.path())
+            .expect("the record still reads")
+            .refused("docx/other")
+            .is_some(),
+        "a whole load refuses the corrupted entry"
+    );
 }

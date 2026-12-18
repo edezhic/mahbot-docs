@@ -168,7 +168,7 @@ pub(crate) fn render(path: &Path, faces: &Faces) -> Rendered {
             Some(index) => {
                 let (width, height) = opened.size(*index);
                 let mut page = Page::new(width, height);
-                page.number = Some(*number);
+                page.identity.number = Some(*number);
                 laid.pages.push(page);
                 delivered.push(*index);
             }
@@ -255,7 +255,7 @@ fn every_page(
                 page.state(line);
             }
             // A box is counted where the picture the page is drawn in lays its ink.
-            page.boxed = if picture.is_some() { boxed } else { 0 };
+            page.report.boxed = if picture.is_some() { boxed } else { 0 };
         }
         if within {
             pictures.push(match picture {

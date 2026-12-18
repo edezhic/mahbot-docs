@@ -58,7 +58,30 @@ use crate::oracle::compare::decisions::Decisions;
 use crate::oracle::compare::metric::{Calibration, DocumentOutcome, compare_document, controls};
 use crate::oracle::compare::render::{SideDocument, render_engine, render_outside, widget_pages};
 use crate::oracle::compare::report::{Identity, Report, Scope, Summary};
+use crate::oracle::record::{DocumentRecord, Record};
 use crate::oracle::{TempArea, pdfium};
+
+/// What the record holds for a corpus document: its entry, the reason it was refused, or nothing.
+pub enum RecordEntry<'a> {
+    /// The record holds a usable entry.
+    Entry(&'a DocumentRecord),
+    /// The record refused the document's directory, with the reason.
+    Refused(&'a str),
+    /// The record holds no entry for the document.
+    Missing,
+}
+
+/// What the record holds for `id`.
+#[must_use]
+pub fn record_entry<'a>(record: &'a Record, id: &str) -> RecordEntry<'a> {
+    if let Some(entry) = record.documents.get(id) {
+        RecordEntry::Entry(entry)
+    } else if let Some(reason) = record.refused(id) {
+        RecordEntry::Refused(reason)
+    } else {
+        RecordEntry::Missing
+    }
+}
 
 /// What the PDF comparison covers, and what it deliberately does not. The report states this itself,
 /// so a reader of a report never has to find the oracle's prose to know what it proves.

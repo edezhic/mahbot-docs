@@ -28,6 +28,8 @@ identity states. `../README.md` shows the tree.
 
 `document.json` is meant to be read top to bottom.
 
+- `shape` is the digest of the entry's own JSON type skeleton, so a field added or removed is
+  refused rather than silently defaulted or ignored.
 - `chain` is what produced the document, with `"$previous"` standing for the file the previous
   operation wrote and `"$asset:picture"` for the generated picture. It is path-free, so the entry
   reads the same on any machine.
@@ -78,6 +80,8 @@ identity states. `../README.md` shows the tree.
   `face` of a named, substitute or fallback entry is a family name. `identity.json`'s
   `fonts.faces` states both spellings for every face a page drew in, with the digest of its file;
   `engine_fonts.faces` states every face the engine's pages drew text in, with the digest of its file.
+- `engine_faces` is every face the engine's own pages drew text in, so the identity's engine face
+  union can be recomputed from the recorded documents.
 - `engine_computed` names the numbers the document prints from the engine's own layout pass rather
   than from the reference. A table of contents' page numbers are ours, not the reference's, so a
   recorded document that looks self-inconsistent about them is showing exactly that and nothing
@@ -125,7 +129,9 @@ strokes and the band it grouped them by — the reading's own source digest and 
 digest covers every module the extraction uses: `../src/positions.rs`, the walk, `../src/pages.rs`,
 the page box and content streams it walks, and `../src/ink.rs`, its ink rule and drawn faces. A
 change to any of them changes what the recorded pages mean, so verification refuses the record
-until it is re-recorded.
+until it is re-recorded. `comparison` names the canonical comparison model and the comparison
+harness that decide what counts as the same document, by the digest of their sources; a change to
+any of them moves that digest and makes the record stale until it is re-recorded.
 
 `pixel-fractions.json` is the ratchet beside the entry: each compared Office page's pixel class and
 pixel counts, with the fraction they state, recorded for the comparison to compare against. It is
@@ -150,6 +156,11 @@ every hidden mode. It surveys twice, refuses unless the second run reproduces th
 its workbook cells (the declared volatile ones compared as markers), writes this directory and
 prints what it removed because the corpus no longer declares it. Review the
 diff: every changed page is a line of `document.json`.
+
+Passing one or more `--document <id>` re-records only those entries: the rest of the record and its
+pixel-fraction entries stay untouched, the union aggregates are recomputed from all recorded
+documents, and the run refuses unless the recorded ambient identity, reference, font set and every
+other declared document are current.
 
 An entry the corpus no longer declares is **stale and fails the run**: it is never silently kept or
 dropped.

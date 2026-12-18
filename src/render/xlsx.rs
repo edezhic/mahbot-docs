@@ -94,7 +94,11 @@ use crate::font::set::{Faces, Named, Run};
 use crate::formula;
 use crate::names::Scopes;
 use crate::operation::Failure;
-use crate::reading::ooxml::{SHARED_STRINGS_PART, WORKBOOK_PART, is_true};
+use crate::package::family::{
+    SHARED_STRINGS_PART, WORKBOOK_PART, XLSX_BASE, XLSX_STYLES_PART as STYLES_PART,
+    XLSX_THEME_PART, XLSX_WORKSHEETS_PREFIX,
+};
+use crate::reading::ooxml::is_true;
 use crate::support::{
     attr, column_index, fault_text, folded_lines, mark, next_event, rel_id, sentence_value,
     unescaped_x_string, xml_cut_short,
@@ -181,14 +185,6 @@ fn default_column_width() -> f64 {
 fn default_row_height() -> f64 {
     vocabulary().page.row_height_twips / TWIPS_PER_POINT
 }
-
-/// The part holding a workbook's cell formats.
-const STYLES_PART: &str = "xl/styles.xml";
-/// The part holding a workbook's theme.
-const THEME_PART: &str = "xl/theme/theme1.xml";
-
-/// The folder a worksheet's part stands in, for a package that states no relationships.
-const SHEET_DIR: &str = "xl/worksheets";
 
 /// The name of a `<row>` element, as the part writes it.
 const ROW: &str = "row";
@@ -316,7 +312,7 @@ fn sheet_part(
     index: usize,
 ) -> String {
     relationships.get(&sheet.id).map_or_else(
-        || format!("{SHEET_DIR}/sheet{}.xml", index + 1),
+        || format!("{XLSX_WORKSHEETS_PREFIX}sheet{}.xml", index + 1),
         |relationship| relationship.target.clone(),
     )
 }
@@ -1808,16 +1804,32 @@ fn merge_of(reference: &str) -> Option<Merge> {
 /// One cell reference as its zero-based column and one-based row, held inside the grid a part is
 /// written for.
 fn cell_address(reference: &str) -> Option<(u32, u32)> {
-    let column = column_index(reference)?;
-    let row = reference
-        .trim_start_matches(|character: char| character.is_ascii_alphabetic() || character == '$')
-        .trim_start_matches('$')
-        .parse::<u32>()
-        .ok()?;
+    let (column, row) = match crate::package::address::parse_cell(reference) {
+        Some(address) if !address.column.as_ref().is_some_and(|part| part.absolute) => {
+            let column = crate::package::address::column_index(address.column?.text)?;
+            let row = crate::package::address::row_number(address.row?.text)?;
+            (column, row)
+        }
+        _ => tolerated_address(reference)?,
+    };
     Some((
         column.min(crate::support::GRID_COLUMNS - 1),
         row.clamp(1, crate::support::GRID_ROWS),
     ))
+}
+
+/// The address a reference spells with the marker and sign shapes this arm has always tolerated:
+/// `$` and letters between the column and the row, and a leading `+` on the row.
+fn tolerated_address(reference: &str) -> Option<(u32, u32)> {
+    let letters = reference
+        .bytes()
+        .take_while(u8::is_ascii_alphabetic)
+        .count();
+    let column = crate::package::address::column_index(reference.get(..letters)?)?;
+    let digits = reference[letters..]
+        .trim_start_matches(|character: char| character.is_ascii_alphabetic() || character == '$');
+    let digits = digits.strip_prefix('+').unwrap_or(digits);
+    Some((column, crate::package::address::row_number(digits)?))
 }
 
 /// A sheet's page geometry: the paper its `pageSetup` names, or the vocabulary's own page for one
@@ -1982,10 +1994,10 @@ struct Drawings<'a> {
 impl<'a> Drawings<'a> {
     /// Every worksheet part the package holds, as its frames.
     fn read(package: &Package<'a>) -> Self {
-        let prefix = format!("{SHEET_DIR}/");
+        let prefix = XLSX_WORKSHEETS_PREFIX;
         let mut frames = BTreeMap::new();
         for name in package.names() {
-            if !name.starts_with(&prefix)
+            if !name.starts_with(prefix)
                 || name.contains("/_rels/")
                 || !crate::support::is_xml(name)
             {
@@ -1994,7 +2006,7 @@ impl<'a> Drawings<'a> {
             frames.insert(name, sheet_frames(package, name));
         }
         let theme = package
-            .tree(THEME_PART)
+            .tree(XLSX_THEME_PART)
             .map(|root| paint::ThemeScheme::read(&root))
             .unwrap_or_default();
         Self {
@@ -2032,7 +2044,10 @@ fn sheet_frames(package: &Package<'_>, target: &str) -> Vec<Frame> {
     let objects = object_frames(package, target);
     let mut frames = Vec::new();
     for relationship in package.relationships(target).values() {
-        if !relationship.kind.ends_with("/drawing") {
+        if !relationship
+            .kind
+            .ends_with(crate::package::family::REL_DRAWING)
+        {
             continue;
         }
         let Some(xml) = package.part(&relationship.target) else {
@@ -2089,7 +2104,7 @@ fn sheet_frames(package: &Package<'_>, target: &str) -> Vec<Frame> {
                     .and_then(|id| objects.get(&id))
                     .map(String::as_str),
             };
-            let holds = stated.holds(package, ROOT, &drawing);
+            let holds = stated.holds(package, XLSX_BASE, &drawing);
             frames.push(Frame {
                 anchor,
                 part,
@@ -2255,11 +2270,22 @@ fn push_shapes(placements: &mut Vec<Placement>, shape: &ShapeAnchor) {
 fn chart_sheet_charts(package: &Package<'_>, sheet: &str) -> Vec<String> {
     let mut charts = Vec::new();
     for relationship in package.relationships(sheet).values() {
-        if relationship.kind.ends_with("/chart") || relationship.kind.ends_with("/chartEx") {
+        if relationship
+            .kind
+            .ends_with(crate::package::family::REL_CHART)
+            || relationship
+                .kind
+                .ends_with(crate::package::family::REL_CHART_EX)
+        {
             charts.push(relationship.target.clone());
-        } else if relationship.kind.ends_with("/drawing") {
+        } else if relationship
+            .kind
+            .ends_with(crate::package::family::REL_DRAWING)
+        {
             for chart in package.relationships(&relationship.target).values() {
-                if chart.kind.ends_with("/chart") || chart.kind.ends_with("/chartEx") {
+                if chart.kind.ends_with(crate::package::family::REL_CHART)
+                    || chart.kind.ends_with(crate::package::family::REL_CHART_EX)
+                {
                     charts.push(chart.target.clone());
                 }
             }
@@ -2762,6 +2788,11 @@ pub(crate) fn render(
     // engine has none.
     let computed = formula::compute(&mut formula::MemoryPackage::new(parts), formula);
     laid.notes.extend(computed.notes());
+    for note in computed.part_notes() {
+        if !laid.unshown.contains(note) && !laid.notes.contains(note) {
+            laid.unshown.push(note.clone());
+        }
+    }
     if workbook.titles {
         laid.unshown.push(
             crate::vocabulary::vocabulary()
@@ -2813,10 +2844,11 @@ pub(crate) fn render(
             ));
             continue;
         }
-        if relationships
-            .get(&entry.id)
-            .is_some_and(|relationship| relationship.kind.ends_with("/chartsheet"))
-        {
+        if relationships.get(&entry.id).is_some_and(|relationship| {
+            relationship
+                .kind
+                .ends_with(crate::package::family::REL_CHARTSHEET)
+        }) {
             // The chart sheet's own chart is its content: the chart sheet's line names it, so the
             // chart part is not counted a second time.
             accounted.extend(chart_sheet_charts(&package, &target));
@@ -2896,20 +2928,23 @@ pub(crate) fn render(
     }
     // An auxiliary part refused for reaching one of its bounds is named, not passed off as absent —
     // each one, as the reading half names each.
-    laid.unshown.extend(package.refused_lines());
+    let named: BTreeSet<String> = laid.unshown.iter().cloned().collect();
+    laid.unshown.extend(
+        package
+            .refused_lines()
+            .into_iter()
+            .filter(|line| !named.contains(line)),
+    );
     // The media, diagram, chart and embedded-object parts the package holds and no page draws are
     // counted from the parts themselves, as a reading of the same package counts them; an embedded
     // object's own preview is the object where the census counts the object's own part, so the parts
     // its frames name are skipped here.
-    for line in super::package::unopened(&package, ROOT, &accounted).drawn() {
+    for line in super::package::unopened(&package, XLSX_BASE, &accounted).drawn() {
         laid.unshown.push(line);
     }
     laid.faces = Some(faces.clone());
     Ok(laid)
 }
-
-/// Where a workbook package keeps its media, diagrams, charts and embedded parts.
-const ROOT: &str = "xl";
 
 /// One sheet's pages, and whether every page it states was drawn.
 fn draw(
@@ -2947,7 +2982,7 @@ fn draw(
             let mut page = Page::new(sheet.geometry.size.width, sheet.geometry.size.height);
             // What the picture is a picture of: a sheet's pages are numbered within the sheet, so a
             // page of a workbook says which sheet it belongs to.
-            page.source = Some(vocabulary().marks.format(
+            page.identity.source = Some(vocabulary().marks.format(
                 "render_sheet_source",
                 &[
                     ("name", &sentence_value(name.to_string())),
@@ -3313,31 +3348,27 @@ impl Band<'_> {
             self.faces,
             Text {
                 text: cell.text.clone(),
-                x_pt: self.x(x),
-                baseline_pt: self.y(baseline),
-                size_pt: face.size_pt * scale,
-                bold: face.bold,
-                italic: face.italic,
-                colour: face.colour,
-                width_pt: None,
-                spaced: true,
-                named,
-                direction,
-                kerning: false,
-                ligatures: false,
-                letter_spacing_pt: 0.0,
-                line_id: 0,
-                restate_id: 0,
-                restate_spaces: 0,
-                restate_order: 0,
-                flow_rank: page::FLOW_BODY,
-                count: None,
+                geometry: page::TextGeometry {
+                    x_pt: self.x(x),
+                    baseline_pt: self.y(baseline),
+                    size_pt: face.size_pt * scale,
+                    transform: None,
+                },
+                style: page::TextStyle {
+                    bold: face.bold,
+                    italic: face.italic,
+                    colour: face.colour,
+                    spaced: true,
+                    named,
+                    direction,
+                    kerning: false,
+                    ligatures: false,
+                    letter_spacing_pt: 0.0,
+                },
+                shape: None,
                 reported: None,
                 clip_x: None,
-                drawn: None,
-                ascent_pt: 0.0,
-                descent_pt: 0.0,
-                transform: None,
+                word: None,
             },
         );
         // A column the sheet states wider than the printable area cannot be banded any narrower, so
@@ -3349,7 +3380,7 @@ impl Band<'_> {
         if overwide
             && let Some(Item::Text(text)) = page.items.get(held)
             && Page::drawable(text)
-            && Page::past_side(text, page.width_pt)
+            && Page::past_side(text, page.geometry.width_pt)
         {
             page.name_outside();
         }
@@ -3813,14 +3844,14 @@ mod tests {
         let size = Canvas::default().size;
         let (width, height) = (size.width, size.height);
         assert!(
-            (laid.pages[0].width_pt - width).abs() < 0.01,
+            (laid.pages[0].geometry.width_pt - width).abs() < 0.01,
             "{}",
-            laid.pages[0].width_pt
+            laid.pages[0].geometry.width_pt
         );
         assert!(
-            (laid.pages[0].height_pt - height).abs() < 0.01,
+            (laid.pages[0].geometry.height_pt - height).abs() < 0.01,
             "{}",
-            laid.pages[0].height_pt
+            laid.pages[0].geometry.height_pt
         );
         assert_eq!(lines_of(&laid.pages[0].items)[0].text, "Hello");
     }
@@ -3858,6 +3889,45 @@ mod tests {
         let lines = lines_of(&laid.pages[0].items);
         assert_eq!(lines[0].text, "a b c", "{lines:?}");
         assert_eq!(lines[1].text, "d e", "{lines:?}");
+    }
+
+    #[test]
+    fn a_cell_address_keeps_its_markers_and_holds_inside_the_grid() {
+        assert_eq!(cell_address("B12"), Some((1, 12)));
+        assert_eq!(cell_address("b12"), Some((1, 12)), "lowercase is a column");
+        assert_eq!(
+            cell_address("B$12"),
+            Some((1, 12)),
+            "a row marker is allowed"
+        );
+        assert_eq!(cell_address("$B12"), None, "a column marker is refused");
+        assert_eq!(
+            cell_address("B+12"),
+            Some((1, 12)),
+            "a leading plus is a row"
+        );
+        assert_eq!(
+            cell_address("B$$12"),
+            Some((1, 12)),
+            "repeated row markers are tolerated"
+        );
+        assert_eq!(
+            cell_address("ZZZZZZ1"),
+            Some((crate::support::GRID_COLUMNS - 1, 1)),
+            "a column past the grid is clamped"
+        );
+        assert_eq!(
+            cell_address("B0"),
+            Some((1, 1)),
+            "a row before the grid is clamped"
+        );
+        assert_eq!(
+            cell_address("B1048577"),
+            Some((1, crate::support::GRID_ROWS)),
+            "a row past the grid is clamped"
+        );
+        assert_eq!(cell_address("B"), None, "a column is not a cell");
+        assert_eq!(cell_address("12"), None, "a row is not a cell");
     }
 
     #[test]
@@ -3926,11 +3996,12 @@ mod tests {
         let laid = laid_out(&book(&[("Data", &data, None)]), Faces::carried()).expect("it renders");
         assert!(
             laid.pages[0]
+                .report
                 .stated
                 .iter()
                 .any(|line| line.contains("wider than the printable area")),
             "{:?}",
-            laid.pages[0].stated
+            laid.pages[0].report.stated
         );
     }
 
@@ -3953,11 +4024,12 @@ mod tests {
         assert_eq!(laid.pages.len(), 1, "one page across");
         assert!(
             !laid.pages[0]
+                .report
                 .stated
                 .iter()
                 .any(|line| line.contains("wider than the printable area")),
             "the wide column's own text fits: {:?}",
-            laid.pages[0].stated
+            laid.pages[0].report.stated
         );
         let rendered = finish::finish(Family::Xlsx, laid, |pages, _| {
             Ok(Drawn {
@@ -4114,7 +4186,7 @@ mod tests {
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         assert_eq!(lines_of(&laid.pages[0].items)[0].text, "2");
         assert_eq!(
-            laid.pages[0].source.as_deref(),
+            laid.pages[0].identity.source.as_deref(),
             Some("sheet \"a_b\", page 1")
         );
     }
@@ -4128,7 +4200,7 @@ mod tests {
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         assert_eq!(lines_of(&laid.pages[0].items)[0].text, "2");
         assert_eq!(
-            laid.pages[0].source.as_deref(),
+            laid.pages[0].identity.source.as_deref(),
             Some("sheet \"Data\\nSheet\", page 1")
         );
     }
@@ -4156,11 +4228,11 @@ mod tests {
         assert!(
             laid.pages
                 .iter()
-                .any(|page| page.source.as_deref() == Some("sheet \"Data\", page 1")),
+                .any(|page| page.identity.source.as_deref() == Some("sheet \"Data\", page 1")),
             "{:?}",
             laid.pages
                 .iter()
-                .map(|page| &page.source)
+                .map(|page| &page.identity.source)
                 .collect::<Vec<_>>()
         );
     }
@@ -4194,7 +4266,7 @@ mod tests {
         assert!(
             laid.pages
                 .iter()
-                .all(|page| page.unshown.count(UnshownKind::Chart) == 0),
+                .all(|page| page.report.unshown.count(UnshownKind::Chart) == 0),
             "a chart is never a page's own loss"
         );
     }
@@ -4297,7 +4369,7 @@ mod tests {
         assert!(
             laid.pages
                 .iter()
-                .all(|page| page.unshown.count(UnshownKind::Object) == 0),
+                .all(|page| page.report.unshown.count(UnshownKind::Object) == 0),
             "the object is the document's loss, not a page's"
         );
     }
@@ -4318,7 +4390,7 @@ mod tests {
             "{:?}",
             laid.notes
         );
-        assert_eq!(laid.pages[0].unshown.count(UnshownKind::Formula), 1);
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Formula), 1);
     }
 
     #[test]
@@ -4329,7 +4401,7 @@ mod tests {
         ));
         let laid = laid_out(&book(&[("Data", &data, None)]), Faces::carried()).expect("it renders");
         assert_eq!(lines_of(&laid.pages[0].items)[0].text, "2");
-        assert_eq!(laid.pages[0].unshown.count(UnshownKind::Formula), 0);
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Formula), 0);
         assert!(laid.notes.is_empty(), "{:?}", laid.notes);
     }
 
@@ -4344,7 +4416,7 @@ mod tests {
         ));
         let laid = laid_out(&book(&[("Data", &data, None)]), Faces::carried()).expect("it renders");
         assert_eq!(lines_of(&laid.pages[0].items)[0].text, "46000");
-        assert_eq!(laid.pages[0].unshown.count(UnshownKind::Formula), 0);
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Formula), 0);
         assert!(
             laid.notes
                 .iter()
@@ -4362,15 +4434,16 @@ mod tests {
         ));
         let laid = laid_out(&book(&[("Data", &data, None)]), Faces::carried()).expect("it renders");
         assert_eq!(lines_of(&laid.pages[0].items), []);
-        assert_eq!(laid.pages[0].unshown.count(UnshownKind::Formula), 1);
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Formula), 1);
         assert!(
             laid.pages[0]
+                .report
                 .unshown
                 .drawn()
                 .iter()
                 .any(|line| line.contains("1 formula value not drawn")),
             "{:?}",
-            laid.pages[0].unshown.drawn()
+            laid.pages[0].report.unshown.drawn()
         );
     }
 
@@ -4382,7 +4455,7 @@ mod tests {
         ));
         let laid = laid_out(&book(&[("Data", &data, None)]), Faces::carried()).expect("it renders");
         assert_eq!(lines_of(&laid.pages[0].items), []);
-        assert_eq!(laid.pages[0].unshown.count(UnshownKind::Formula), 0);
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Formula), 0);
     }
 
     #[test]
@@ -4393,7 +4466,7 @@ mod tests {
         ));
         let laid = laid_out(&book(&[("Data", &data, None)]), Faces::carried()).expect("it renders");
         assert_eq!(lines_of(&laid.pages[0].items)[0].text, "#DIV/0!");
-        assert_eq!(laid.pages[0].unshown.count(UnshownKind::Formula), 0);
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Formula), 0);
     }
 
     #[test]
@@ -4410,7 +4483,7 @@ mod tests {
             .map(|line| line.text)
             .collect();
         assert_eq!(texts, ["1", "2", "3"]);
-        assert_eq!(laid.pages[0].unshown.count(UnshownKind::Formula), 0);
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Formula), 0);
     }
 
     #[test]
@@ -4478,8 +4551,8 @@ mod tests {
                 .any(|line| line.contains("1 embedded drawing not drawn")),
             "the preview is a part of its own: {lines:?}"
         );
-        assert_eq!(laid.pages[0].unshown.count(UnshownKind::Picture), 0);
-        assert_eq!(laid.pages[0].unshown.count(UnshownKind::Drawing), 0);
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Picture), 0);
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Drawing), 0);
 
         let png = drawing_book(
             &object_stating("progId=\"Package\""),
@@ -4503,7 +4576,7 @@ mod tests {
             "a raster preview is a picture, not a drawing: {lines:?}"
         );
         assert_eq!(
-            laid.pages[0].unshown.count(UnshownKind::Picture),
+            laid.pages[0].report.unshown.count(UnshownKind::Picture),
             1,
             "the page names the picture it could not embed"
         );
@@ -4520,7 +4593,7 @@ mod tests {
             &[],
         );
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
-        assert_eq!(laid.pages[0].unshown.count(UnshownKind::Shape), 0);
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Shape), 0);
         assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
     }
 
@@ -4605,7 +4678,7 @@ mod tests {
                 .all(|(one, other)| (one - other).abs() < 0.01),
             "the outline keeps its colour"
         );
-        assert_eq!(laid.pages[0].unshown.count(UnshownKind::Shape), 0);
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Shape), 0);
     }
 
     #[test]
@@ -4629,7 +4702,7 @@ mod tests {
             panic!("the fill is a gradient");
         };
         assert_eq!(gradient.stops.len(), 2, "both stops are kept");
-        assert_eq!(laid.pages[0].unshown.count(UnshownKind::Shape), 0);
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Shape), 0);
     }
 
     #[test]
@@ -4654,7 +4727,7 @@ mod tests {
             matches!(shape.paths[0].fill, Fill::Picture { .. }),
             "the shape is filled with the referenced picture"
         );
-        assert_eq!(laid.pages[0].unshown.count(UnshownKind::Picture), 0);
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Picture), 0);
     }
 
     #[test]
@@ -4674,7 +4747,13 @@ mod tests {
         let bounds = |rot: &str| {
             let parts = drawing_book("", &[format!("{ANCHOR_BOX}{}", shape(rot))], &[], &[]);
             let laid = laid_out(&parts, Faces::carried()).expect("it renders");
-            assert_eq!(laid.pages[0].unshown.count(UnshownKind::ShapeProperty), 0);
+            assert_eq!(
+                laid.pages[0]
+                    .report
+                    .unshown
+                    .count(UnshownKind::ShapeProperty),
+                0
+            );
             let (left, top, right, bottom) = bounds_of(&laid.pages[0]);
             (right - left, bottom - top)
         };
@@ -4704,7 +4783,13 @@ mod tests {
         let bounds = |rot: &str| {
             let parts = drawing_book("", &[format!("{ANCHOR_BOX}{}", shape(rot))], &[], &[]);
             let laid = laid_out(&parts, Faces::carried()).expect("it renders");
-            assert_eq!(laid.pages[0].unshown.count(UnshownKind::ShapeProperty), 0);
+            assert_eq!(
+                laid.pages[0]
+                    .report
+                    .unshown
+                    .count(UnshownKind::ShapeProperty),
+                0
+            );
             let (left, top, right, bottom) = bounds_of(&laid.pages[0]);
             (right - left, bottom - top)
         };
@@ -4724,7 +4809,13 @@ mod tests {
              <a:solidFill><a:srgbClr val=\"FF0000\"/></a:solidFill></spPr></sp></grpSp>";
         let parts = drawing_book("", &[format!("{ANCHOR_BOX}{group}")], &[], &[]);
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
-        assert_eq!(laid.pages[0].unshown.count(UnshownKind::ShapeProperty), 1);
+        assert_eq!(
+            laid.pages[0]
+                .report
+                .unshown
+                .count(UnshownKind::ShapeProperty),
+            1
+        );
         let shape = "<sp><nvSpPr><cNvPr id=\"2\" name=\"Child\"/></nvSpPr>\
              <spPr><a:xfrm rot=\"bad\"><a:off x=\"0\" y=\"0\"/>\
              <a:ext cx=\"1270000\" cy=\"635000\"/></a:xfrm>\
@@ -4732,7 +4823,13 @@ mod tests {
              <a:solidFill><a:srgbClr val=\"FF0000\"/></a:solidFill></spPr></sp>";
         let parts = drawing_book("", &[format!("{ANCHOR_BOX}{shape}")], &[], &[]);
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
-        assert_eq!(laid.pages[0].unshown.count(UnshownKind::ShapeProperty), 1);
+        assert_eq!(
+            laid.pages[0]
+                .report
+                .unshown
+                .count(UnshownKind::ShapeProperty),
+            1
+        );
     }
 
     #[test]
@@ -4747,10 +4844,22 @@ mod tests {
         };
         let parts = drawing_book("", &[format!("{ANCHOR_BOX}{}", shape("5400000"))], &[], &[]);
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
-        assert_eq!(laid.pages[0].unshown.count(UnshownKind::ShapeProperty), 0);
+        assert_eq!(
+            laid.pages[0]
+                .report
+                .unshown
+                .count(UnshownKind::ShapeProperty),
+            0
+        );
         let parts = drawing_book("", &[format!("{ANCHOR_BOX}{}", shape("bad"))], &[], &[]);
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
-        assert_eq!(laid.pages[0].unshown.count(UnshownKind::ShapeProperty), 1);
+        assert_eq!(
+            laid.pages[0]
+                .report
+                .unshown
+                .count(UnshownKind::ShapeProperty),
+            1
+        );
     }
 
     #[test]
@@ -4758,7 +4867,13 @@ mod tests {
         let bounds = |shape: String| {
             let parts = drawing_book("", &[format!("{ANCHOR_BOX}{shape}")], &[], &[]);
             let laid = laid_out(&parts, Faces::carried()).expect("it renders");
-            assert_eq!(laid.pages[0].unshown.count(UnshownKind::ShapeProperty), 0);
+            assert_eq!(
+                laid.pages[0]
+                    .report
+                    .unshown
+                    .count(UnshownKind::ShapeProperty),
+                0
+            );
             let (left, top, right, bottom) = bounds_of(&laid.pages[0]);
             (right - left, bottom - top)
         };
@@ -4806,17 +4921,23 @@ mod tests {
              <a:solidFill><a:srgbClr val=\"FF0000\"/></a:solidFill></spPr></sp></grpSp></grpSp>";
         let parts = drawing_book("", &[format!("{ANCHOR_BOX}{shape}")], &[], &[]);
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
-        assert_eq!(laid.pages[0].unshown.count(UnshownKind::ShapeProperty), 0);
+        assert_eq!(
+            laid.pages[0]
+                .report
+                .unshown
+                .count(UnshownKind::ShapeProperty),
+            0
+        );
         let page = &laid.pages[0];
         for segment in &shape_of(page).paths[0].segments {
             match *segment {
                 page::PathSegment::Move(x, y) | page::PathSegment::Line(x, y) => {
                     assert!(x.is_finite() && y.is_finite());
-                    assert!(x.abs() < page.width_pt && y.abs() < page.height_pt);
+                    assert!(x.abs() < page.geometry.width_pt && y.abs() < page.geometry.height_pt);
                 }
                 page::PathSegment::Curve(x1, y1, x2, y2, x, y) => {
                     assert!([x1, y1, x2, y2, x, y].iter().all(|value| value.is_finite()));
-                    assert!(x.abs() < page.width_pt && y.abs() < page.height_pt);
+                    assert!(x.abs() < page.geometry.width_pt && y.abs() < page.geometry.height_pt);
                 }
             }
         }
@@ -4835,7 +4956,13 @@ mod tests {
             &[],
         );
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
-        assert_eq!(laid.pages[0].unshown.count(UnshownKind::ShapeGeometry), 1);
+        assert_eq!(
+            laid.pages[0]
+                .report
+                .unshown
+                .count(UnshownKind::ShapeGeometry),
+            1
+        );
         assert!(
             matches!(shape_of(&laid.pages[0]).paths[0].fill, Fill::Solid(_)),
             "the fallback rectangle is filled"
@@ -4858,7 +4985,10 @@ mod tests {
             &[],
         );
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
-        assert_eq!(laid.pages[0].unshown.count(UnshownKind::ShapeFill), 1);
+        assert_eq!(
+            laid.pages[0].report.unshown.count(UnshownKind::ShapeFill),
+            1
+        );
         assert!(shape_of(&laid.pages[0]).paths[0].stroke.is_some());
     }
 
@@ -4887,8 +5017,8 @@ mod tests {
             "{:?}",
             laid.unshown
         );
-        assert_eq!(laid.pages[0].unshown.count(UnshownKind::Drawing), 0);
-        assert_eq!(laid.pages[0].unshown.count(UnshownKind::Shape), 0);
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Drawing), 0);
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Shape), 0);
     }
 
     #[test]
@@ -4983,7 +5113,7 @@ mod tests {
             UnshownKind::Picture,
         ] {
             assert_eq!(
-                laid.pages[0].unshown.count(kind),
+                laid.pages[0].report.unshown.count(kind),
                 0,
                 "the object's frame is not a page's loss"
             );
@@ -5010,7 +5140,7 @@ mod tests {
             "{:?}",
             laid.unshown
         );
-        assert_eq!(laid.pages[0].unshown.count(UnshownKind::Drawing), 0);
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Drawing), 0);
     }
 
     #[test]
@@ -5026,8 +5156,8 @@ mod tests {
             &[],
         );
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
-        assert_eq!(laid.pages[0].unshown.count(UnshownKind::Picture), 1);
-        assert_eq!(laid.pages[0].unshown.count(UnshownKind::Drawing), 0);
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Picture), 1);
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Drawing), 0);
         assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
     }
 
@@ -5044,7 +5174,7 @@ mod tests {
             &[],
         );
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
-        assert_eq!(laid.pages[0].unshown.count(UnshownKind::Picture), 1);
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Picture), 1);
         assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
     }
 
@@ -5061,9 +5191,12 @@ mod tests {
             &[],
         );
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
-        assert_eq!(laid.pages[0].unshown.count(UnshownKind::MissingPart), 1);
-        assert_eq!(laid.pages[0].unshown.count(UnshownKind::Drawing), 0);
-        assert_eq!(laid.pages[0].unshown.count(UnshownKind::Picture), 0);
+        assert_eq!(
+            laid.pages[0].report.unshown.count(UnshownKind::MissingPart),
+            1
+        );
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Drawing), 0);
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Picture), 0);
         assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
     }
 
@@ -5087,8 +5220,11 @@ mod tests {
             )),
         ));
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
-        assert_eq!(laid.pages[0].unshown.count(UnshownKind::MissingPart), 1);
-        assert_eq!(laid.pages[0].unshown.count(UnshownKind::Shape), 0);
+        assert_eq!(
+            laid.pages[0].report.unshown.count(UnshownKind::MissingPart),
+            1
+        );
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Shape), 0);
         assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
     }
 
@@ -5172,7 +5308,7 @@ mod tests {
             1,
             "the page the render draws keeps its picture"
         );
-        assert_eq!(laid.pages[0].unshown.count(UnshownKind::Picture), 0);
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Picture), 0);
     }
 
     #[test]
@@ -5195,7 +5331,7 @@ mod tests {
                 .marks
                 .format("render_unshown_drawing", &[("count", "1"), ("s", "")])]
         );
-        assert_eq!(laid.pages[0].unshown.count(UnshownKind::Picture), 0);
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Picture), 0);
     }
 
     #[test]
@@ -5222,8 +5358,8 @@ mod tests {
                 .marks
                 .format("render_unshown_drawing", &[("count", "1"), ("s", "")])]
         );
-        assert_eq!(laid.pages[0].unshown.count(UnshownKind::Object), 0);
-        assert_eq!(laid.pages[0].unshown.count(UnshownKind::Drawing), 0);
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Object), 0);
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Drawing), 0);
     }
 
     #[test]
@@ -5245,7 +5381,7 @@ mod tests {
                 .marks
                 .format("render_unshown_media", &[("count", "1"), ("s", "")])]
         );
-        assert_eq!(laid.pages[0].unshown.count(UnshownKind::Picture), 0);
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Picture), 0);
     }
 
     #[test]
@@ -5275,7 +5411,7 @@ mod tests {
             "the object's preview is not a drawing of its own: {lines:?}"
         );
         assert_eq!(
-            laid.pages[0].unshown.count(UnshownKind::Picture),
+            laid.pages[0].report.unshown.count(UnshownKind::Picture),
             0,
             "the object's frame is not the page's picture"
         );
@@ -5456,7 +5592,7 @@ mod tests {
             !lines.iter().any(|line| line.contains("embedded drawing")),
             "the part is counted once, as the object: {lines:?}"
         );
-        assert_eq!(laid.pages[0].unshown.count(UnshownKind::Drawing), 0);
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Drawing), 0);
     }
 
     #[test]
@@ -5483,7 +5619,7 @@ mod tests {
             "{:?}",
             laid.notes
         );
-        assert_eq!(laid.pages[0].unshown.drawn(), Vec::<String>::new());
+        assert_eq!(laid.pages[0].report.unshown.drawn(), Vec::<String>::new());
     }
 
     #[test]
@@ -5546,7 +5682,7 @@ mod tests {
             "render_sheet_hidden_rows",
             &[("count", "1"), ("s", ""), ("are", "is"), ("rows", "2")],
         );
-        assert_eq!(laid.pages[0].stated, vec![stated]);
+        assert_eq!(laid.pages[0].report.stated, vec![stated]);
     }
 
     #[test]
@@ -5570,7 +5706,7 @@ mod tests {
                 ("columns", &crate::support::column_letters(1)),
             ],
         );
-        assert_eq!(laid.pages[0].stated, vec![stated]);
+        assert_eq!(laid.pages[0].report.stated, vec![stated]);
     }
 
     #[test]
@@ -5692,7 +5828,7 @@ mod tests {
             crate::test_support::build::png(),
         ));
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
-        assert_eq!(laid.pages[0].unshown.count(UnshownKind::Link), 1);
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Link), 1);
         assert_eq!(pictures_of(&laid.pages[0].items).len(), 1);
         assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
     }
@@ -5727,7 +5863,7 @@ mod tests {
         ));
         parts.push(("xl/media/clip.mp4".to_string(), b"MP4".to_vec()));
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
-        assert_eq!(laid.pages[0].unshown.count(UnshownKind::Link), 0);
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Link), 0);
         assert_eq!(pictures_of(&laid.pages[0].items).len(), 1);
         assert_eq!(laid.unshown.len(), 1, "{:?}", laid.unshown);
     }
@@ -5759,7 +5895,7 @@ mod tests {
             crate::test_support::build::png(),
         ));
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
-        assert_eq!(laid.pages[0].unshown.count(UnshownKind::Link), 1);
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Link), 1);
         assert_eq!(pictures_of(&laid.pages[0].items).len(), 1);
         assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
     }

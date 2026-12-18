@@ -2,9 +2,9 @@
 //! shares between reading and producing, and the font its producing half draws with.
 //!
 //! The data lives in one file, `vocabulary.json`, embedded at build time. It is the one home of a
-//! bound or a mark, and no reading bound or printed mark is restated in code: a limit is read
-//! through [`Vocabulary`], a mark through [`Marks::get`], and the crate's own test suite scans the
-//! sources for a literal that repeats one (see `tests/vocabulary.rs` and `VOCABULARY.md`). Its
+//! bound or a mark: a limit is read through [`Vocabulary`], a mark through [`Marks::get`], the
+//! crate's tests hold every enforced bound to the identifier that reads it and catch a restated
+//! printed mark (see `tests/vocabulary.rs` and `VOCABULARY.md`). Its
 //! sections are `rules`, `reading`, `limits`, `engine`, `reading_order`, `render`, `page`, `create`,
 //! `namespaces`, `enforced`, `marks` and `derived_marks`. The font is `assets/NotoSans-Regular.ttf`,
 //! embedded as [`FONT`].

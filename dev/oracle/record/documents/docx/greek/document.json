@@ -1,4 +1,5 @@
 {
+  "shape": "sha256-1bf912fe7247175afb1f59cb811bfbe01ac391e7bface91d4d131fc919d5b8a1",
   "id": "docx/greek",
   "format": "docx",
   "direct": false,
@@ -985,6 +986,12 @@
     "not_metric_compatible": [],
     "without_metric_substitute": []
   },
+  "engine_faces": [
+    {
+      "face": "Times New Roman",
+      "digest": "906157e8294fdf168d83002eaabde01c2d30fc3f44977be89e33fa22f262002a"
+    }
+  ],
   "engine_computed": [
     "the page numbers a table of contents prints"
   ],

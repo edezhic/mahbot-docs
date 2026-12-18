@@ -139,7 +139,7 @@ impl<'a> Package<'a> {
         self.parts.get(name).copied()
     }
 
-    /// Every part's archive name, in the package's own order.
+    /// Every part's archive name, in name order.
     pub(crate) fn names(&self) -> impl Iterator<Item = &'a str> {
         self.parts.keys().copied()
     }
@@ -279,31 +279,41 @@ impl<'a> Package<'a> {
         }
         let mut relationships = BTreeMap::new();
         let rels_part = rels_part_for(part);
-        if let Some(root) = self.tree(&rels_part) {
-            let base = part_directory(part);
-            for relationship in root.children_named("Relationship") {
-                let (Some(id), Some(target)) = (
-                    relationship.attribute("Id"),
-                    relationship.attribute("Target"),
-                ) else {
-                    continue;
-                };
-                // An external target — a link's own URL — is not a part name and is carried as stated.
-                let target = if target.contains("://") {
-                    target.to_string()
-                } else {
-                    resolve_part(base, target)
-                };
-                relationships.insert(
-                    id.to_string(),
-                    Relationship {
-                        target,
-                        kind: relationship
-                            .attribute("Type")
-                            .unwrap_or_default()
-                            .to_string(),
-                    },
-                );
+        if let Some(xml) = self.part(&rels_part) {
+            match crate::package::rels::parse_any_within(
+                xml,
+                Some(vocabulary().render.part_elements_max),
+            ) {
+                Ok(declared) => {
+                    if declared.cut {
+                        self.reach(&rels_part, super::PartBound::CutShort);
+                    }
+                    if declared.lost_chunk {
+                        self.reach(&rels_part, super::PartBound::LostChunk);
+                    }
+                    let base = part_directory(part);
+                    for relationship in declared.entries.unwrap_or_default() {
+                        // An external target — a link's own URL — is not a part name and is carried as stated.
+                        let target = if relationship.target.contains("://") {
+                            relationship.target
+                        } else {
+                            resolve_part(base, &relationship.target)
+                        };
+                        relationships.insert(
+                            relationship.id,
+                            Relationship {
+                                target,
+                                kind: relationship.kind,
+                            },
+                        );
+                    }
+                }
+                Err(crate::package::rels::ParseFault::Scope(fault)) => {
+                    self.faulted(&rels_part, &fault);
+                }
+                Err(crate::package::rels::ParseFault::TooMany) => {
+                    self.reach(&rels_part, super::PartBound::Elements);
+                }
             }
         }
         let relationships = Rc::new(relationships);
@@ -358,7 +368,8 @@ pub(crate) struct Relationship {
 
 /// Whether a relationship names a part a package embeds as an object.
 pub(crate) fn is_object_part(kind: &str) -> bool {
-    kind.ends_with("/oleObject") || kind.ends_with("/package")
+    kind.ends_with(crate::package::family::REL_OLE_OBJECT)
+        || kind.ends_with(crate::package::family::REL_PACKAGE)
 }
 
 /// The elements a package states an embedded object by, and where its own part and its preview stand.
@@ -438,10 +449,9 @@ pub(crate) fn object_previews(
         }
     }
 
-    let prefix = format!("{root}/");
     let mut previews = BTreeSet::new();
     for name in package.names() {
-        if !name.starts_with(&prefix) || name.contains("/_rels/") || !crate::support::is_xml(name) {
+        if !name.starts_with(root) || name.contains("/_rels/") || !crate::support::is_xml(name) {
             continue;
         }
         if !package
@@ -539,10 +549,10 @@ pub(crate) struct Folders {
 impl Folders {
     fn new(root: &str) -> Self {
         Self {
-            media: format!("{root}/media/"),
-            diagrams: format!("{root}/diagrams/"),
-            charts: format!("{root}/charts/"),
-            embeddings: format!("{root}/embeddings/"),
+            media: format!("{root}media/"),
+            diagrams: format!("{root}diagrams/"),
+            charts: format!("{root}charts/"),
+            embeddings: format!("{root}embeddings/"),
         }
     }
 

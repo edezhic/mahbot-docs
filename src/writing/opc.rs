@@ -55,19 +55,14 @@ static TYPES_CLOSE: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 /// One `<Relationship>` of a `.rels` part: the open tag this writer states, and the one a package
-/// read back from elsewhere may carry. Shared by [`relationships`] and [`without_relationship`], so
-/// both read the same element by the same rule.
+/// read back from elsewhere may carry. Shared by [`without_relationship`] and
+/// [`with_relationship_target`], so both read the same element by the same rule.
 static RELATIONSHIP_ELEMENT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"<Relationship\b[^>]*>").expect("a relationship element must be a pattern")
 });
 
-/// One `<Relationship>` of a `.rels` part.
-#[derive(Clone, Debug)]
-pub(super) struct Relationship {
-    pub(super) id: String,
-    pub(super) target: String,
-    pub(super) rel_type: String,
-}
+/// One `<Relationship>` of a `.rels` part, read by the shared relationship reader.
+pub(super) use crate::package::rels::Relationship;
 
 /// Whether `value` is digits and only digits.
 pub(super) fn is_digits(value: &str) -> bool {
@@ -75,36 +70,12 @@ pub(super) fn is_digits(value: &str) -> bool {
 }
 
 /// One `.rels` part's relationships; an element without an id or a target names no part and is
-/// dropped, the way the reader's own scan keeps only complete ones.
-///
-/// Only a double-quoted attribute is read.
+/// dropped, the way the shared relationship reader drops one.
 pub(super) fn relationships(xml_text: &str) -> Vec<Relationship> {
-    relationships_in(xml_text, xml::attribute_value)
-}
-
-/// [`relationships`] accepting either quote style, for the fill's target selection: docxtemplater
-/// parses a `.rels` part as XML, where both quotes are attribute quotes.
-pub(super) fn relationships_any_quote(xml_text: &str) -> Vec<Relationship> {
-    relationships_in(xml_text, xml::attribute_value_any_quote)
-}
-
-fn relationships_in(
-    xml_text: &str,
-    attribute: for<'a> fn(&'a str, &str) -> Option<&'a str>,
-) -> Vec<Relationship> {
-    RELATIONSHIP_ELEMENT
-        .find_iter(xml_text)
-        .filter_map(|found| {
-            let tag = found.as_str();
-            let id = attribute(tag, "Id")?;
-            let target = attribute(tag, "Target")?;
-            Some(Relationship {
-                id: id.to_string(),
-                target: target.to_string(),
-                rel_type: attribute(tag, "Type").unwrap_or_default().to_string(),
-            })
-        })
-        .collect()
+    let Ok(declared) = crate::package::rels::parse_any(xml_text.as_bytes()) else {
+        return Vec::new();
+    };
+    declared.entries.unwrap_or_default()
 }
 
 /// Each relationship of a `.rels` part by its id.
@@ -124,7 +95,7 @@ pub(super) fn relationship_map(rels: &str) -> HashMap<String, String> {
 pub(super) fn without_relationship(rels: &str, id: &str) -> String {
     let Some(found) = RELATIONSHIP_ELEMENT
         .find_iter(rels)
-        .find(|found| xml::attribute_value(found.as_str(), "Id") == Some(id))
+        .find(|found| xml::attribute_value_any_quote(found.as_str(), "Id") == Some(id))
     else {
         return rels.to_string();
     };
@@ -192,7 +163,7 @@ pub(super) fn with_relationship_target(
     for found in RELATIONSHIP_ELEMENT.find_iter(rels) {
         out.push_str(&rels[cursor..found.start()]);
         let element = found.as_str();
-        let rel_type = xml::attribute_value(element, "Type").unwrap_or_default();
+        let rel_type = xml::attribute_value_any_quote(element, "Type").unwrap_or_default();
         if matches(rel_type) {
             out.push_str(&replace_attribute(element, "Target", target));
         } else {
@@ -205,17 +176,26 @@ pub(super) fn with_relationship_target(
 }
 
 /// `element` with the FIRST `name="…"` attribute replaced by `name="value"`, or `element` unchanged
-/// when it states none. The `replace` rule: an ASCII word boundary wherever the attribute starts —
-/// with no space before it, and past a `>` in the element's own text — one occurrence, and the
-/// character before it left alone. `xml::set_xml_attribute` is the writer for a tag this engine
-/// states, not a transliteration of that rule.
+/// when it states none; a single-quoted attribute is replaced in its own quote style. The
+/// `replace` rule: an ASCII word boundary wherever the attribute starts — with no space before it,
+/// and past a `>` in the element's own text — one occurrence, and the character before it left
+/// alone. `xml::set_xml_attribute` is the writer for a tag this engine states, not a
+/// transliteration of that rule.
 fn replace_attribute(element: &str, name: &str, value: &str) -> String {
-    let pattern = xml::pattern(format!(r#"(?-u:\b){}="[^"]*""#, regex::escape(name)));
+    let pattern = xml::pattern(format!(
+        r#"(?-u:\b){}=(?:"[^"]*"|'[^']*')"#,
+        regex::escape(name)
+    ));
     let Some(found) = pattern.find(element) else {
         return element.to_string();
     };
+    let quote = found
+        .as_str()
+        .split_once('=')
+        .and_then(|(_, rest)| rest.chars().next())
+        .unwrap_or('"');
     format!(
-        "{}{name}=\"{value}\"{}",
+        "{}{name}={quote}{value}{quote}{}",
         &element[..found.start()],
         &element[found.end()..]
     )
@@ -293,19 +273,7 @@ pub(super) fn add_relationship(
 
 /// The `<Override>` a package already declares for `part`, as the span it sits at: OPC gives a
 /// part one content type, so this is the declaration no caller may add a second of.
-pub(super) fn override_for(xml_text: &str, part: &str) -> Option<(usize, usize)> {
-    static ELEMENT: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"<Override\b[^>]*>").expect("an override element must be a pattern")
-    });
-    let wanted = format!("/{part}");
-    ELEMENT
-        .find_iter(xml_text)
-        .find(|found| {
-            xml::attribute_value(found.as_str(), "PartName")
-                .is_some_and(|value| value.eq_ignore_ascii_case(&wanted))
-        })
-        .map(|found| (found.start(), found.end()))
-}
+pub(super) use crate::package::content_types::override_span as override_for;
 
 /// `[Content_Types].xml` declaring `part`'s `content_type`, through the `<Override>` written
 /// before the closing `</Types>`. A package that already declares the part has that declaration
@@ -439,6 +407,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_single_quoted_relationship_is_found_and_removed() {
+        let rels = "<Relationships xmlns=\"urn:x\"><Relationship Id='rId1' Target='a.xml'/><Relationship Id=\"rId2\" Target=\"b.xml\"/></Relationships>";
+        assert_eq!(
+            relationship_map(rels).get("rId1").map(String::as_str),
+            Some("a.xml")
+        );
+        assert_eq!(
+            without_relationship(rels, "rId1"),
+            "<Relationships xmlns=\"urn:x\"><Relationship Id=\"rId2\" Target=\"b.xml\"/></Relationships>"
+        );
+    }
+
+    #[test]
     fn a_relationship_target_is_replaced_once() {
         // The first occurrence only, and the character before it kept as it was written.
         assert_eq!(
@@ -468,6 +449,10 @@ mod tests {
         assert_eq!(
             replace_attribute("<Relationship Id=\"rId1\"/>", "Target", "c.xml"),
             "<Relationship Id=\"rId1\"/>"
+        );
+        assert_eq!(
+            replace_attribute("<Relationship Target='a.xml'/>", "Target", "c.xml"),
+            "<Relationship Target='c.xml'/>"
         );
     }
 }

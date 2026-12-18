@@ -1,4 +1,5 @@
 {
+  "shape": "sha256-33755d8e077f2cadaa884fa931aa5d9cd0ac24e0499c3326a3f46a3305edc9b0",
   "id": "docx/georgian",
   "format": "docx",
   "direct": false,
@@ -1012,6 +1013,24 @@
     ],
     "without_metric_substitute": []
   },
+  "engine_faces": [
+    {
+      "face": ".SF Georgian",
+      "digest": "2883559d4abaa31d7cc89a5864652c5c5a08037bd4bb7814c45c1270d15d673a"
+    },
+    {
+      "face": "Arial Unicode MS",
+      "digest": "876af2cd4854644e7f3e7feb2f688997fdb3343c6df6693611209c9dfb47ccec"
+    },
+    {
+      "face": "Noto Sans Georgian",
+      "digest": "89207521ae620f9988e85f0afc26070af34fffd454c3f0cb0655e494f3f3364d"
+    },
+    {
+      "face": "Times New Roman",
+      "digest": "906157e8294fdf168d83002eaabde01c2d30fc3f44977be89e33fa22f262002a"
+    }
+  ],
   "engine_computed": [
     "the page numbers a table of contents prints"
   ],

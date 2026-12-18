@@ -93,6 +93,9 @@ use crate::font::order::{self, Direction};
 use crate::font::set::{Embedded, Faces, Named, Run as Asked};
 use crate::font::unicode::Slot;
 use crate::operation::Failure;
+use crate::package::family::{
+    PPT_BASE, PPTX_SLIDES_PREFIX as SLIDES_PREFIX, PPTX_THEME_PART as THEME_PART,
+};
 use crate::unshown::UnshownKind;
 use crate::vocabulary::vocabulary;
 use crate::writing::docx::layout::read::on;
@@ -201,7 +204,7 @@ pub(crate) fn render(
     // every part that embeds an object, so a hidden slide and one the deck's list does not name are
     // counted as a drawn slide is, and no preview is decoded on the way. A `p:oleObj` is the
     // document's statement that the `a:blip` it holds is an object's preview.
-    let previews = super::package::object_previews(&package, ROOT, &OBJECTS);
+    let previews = super::package::object_previews(&package, PPT_BASE, &OBJECTS);
     for (index, part) in slides.iter().enumerate() {
         let number = index + 1;
         // A slide the deck names no part for, or one whose part the package does not hold, has no
@@ -235,7 +238,7 @@ pub(crate) fn render(
         let mut page = Page::new(width, height);
         // What the picture is a picture of: a deck's pages are its slides, and a slide the deck
         // hides or does not resolve leaves the pages after it numbered as their own slides.
-        page.source = Some(
+        page.identity.source = Some(
             vocabulary()
                 .marks
                 .format("render_slide_source", &[("n", &number.to_string())]),
@@ -279,19 +282,11 @@ pub(crate) fn render(
     // counted from the parts themselves, as a reading of the same package counts them; an object's
     // preview image is the object, not a drawing of its own, where the census counts the object's
     // own part.
-    for line in super::package::unopened(&package, ROOT, &previews).drawn() {
+    for line in super::package::unopened(&package, PPT_BASE, &previews).drawn() {
         laid.unshown.push(line);
     }
     Ok(laid)
 }
-
-/// Where a presentation package keeps its media, diagrams, charts and embedded parts.
-const ROOT: &str = "ppt";
-
-/// The part a deck states its own theme in, which answers a slide whose layout and master name no
-/// theme of their own: the font scheme a run's `+mn-lt`-style reference resolves through, and the
-/// script-keyed faces its text is drawn in.
-const THEME_PART: &str = "ppt/theme/theme1.xml";
 
 /// What a slide package states an embedded object by: the `p:oleObj` element, the `r:id` on it that
 /// names the object's own part, and the `a:blip` inside it that names the preview.
@@ -307,9 +302,6 @@ fn missing_slide(number: usize) -> String {
         .marks
         .format("render_slide_missing", &[("n", &number.to_string())])
 }
-
-/// Where a presentation package keeps its slide parts.
-const SLIDES_PREFIX: &str = "ppt/slides/";
 
 /// The faces a deck embeds: `p:embeddedFontLst` names each typeface and, beside it, the relationship
 /// of each member the package carries under `ppt/fonts/`.
@@ -661,7 +653,11 @@ impl Placeholders {
         let rels = package.relationships(slide);
         let layout = rels
             .values()
-            .find(|relationship| relationship.kind.ends_with("/slideLayout"))
+            .find(|relationship| {
+                relationship
+                    .kind
+                    .ends_with(crate::package::family::REL_SLIDE_LAYOUT)
+            })
             .map(|relationship| relationship.target.clone());
         if let Some((placeholders, scheme)) =
             layout.as_ref().and_then(|layout| cache.layouts.get(layout))
@@ -682,7 +678,11 @@ impl Placeholders {
                 package
                     .relationships(layout)
                     .values()
-                    .find(|relationship| relationship.kind.ends_with("/slideMaster"))
+                    .find(|relationship| {
+                        relationship
+                            .kind
+                            .ends_with(crate::package::family::REL_SLIDE_MASTER)
+                    })
                     .map(|relationship| relationship.target.clone())
             })
         });
@@ -703,7 +703,11 @@ impl Placeholders {
                 package
                     .relationships(master)
                     .values()
-                    .find(|relationship| relationship.kind.ends_with("/theme"))
+                    .find(|relationship| {
+                        relationship
+                            .kind
+                            .ends_with(crate::package::family::REL_THEME)
+                    })
                     .map(|relationship| relationship.target.clone())
             })
             .unwrap_or_else(|| THEME_PART.to_string());
@@ -841,10 +845,10 @@ fn default_frame(page: &Page, kind: Kind) -> Frame {
         Kind::Body | Kind::Other => crate::deck::CONTENT_PLACE,
     };
     Frame {
-        x: page.width_pt * x,
-        y: page.height_pt * y,
-        width: page.width_pt * width,
-        height: page.height_pt * height,
+        x: page.geometry.width_pt * x,
+        y: page.geometry.height_pt * y,
+        width: page.geometry.width_pt * width,
+        height: page.geometry.height_pt * height,
     }
 }
 
@@ -865,8 +869,8 @@ fn background(page: &mut Page, slide: &Node) {
             page.push(Item::Rule(Rule {
                 x_pt: 0.0,
                 y_pt: 0.0,
-                width_pt: page.width_pt,
-                height_pt: page.height_pt,
+                width_pt: page.geometry.width_pt,
+                height_pt: page.geometry.height_pt,
                 colour,
                 transform: None,
                 restate: None,
@@ -1597,7 +1601,11 @@ impl Defaults {
         let master = package
             .relationships(PRESENTATION)
             .values()
-            .find(|relationship| relationship.kind.ends_with("/slideMaster"))
+            .find(|relationship| {
+                relationship
+                    .kind
+                    .ends_with(crate::package::family::REL_SLIDE_MASTER)
+            })
             .map(|relationship| relationship.target.clone())
             .and_then(|master| package.tree(&master));
         Self {
@@ -1949,28 +1957,15 @@ impl Style {
         scale: f64,
     ) -> Vec<f64> {
         let pieces = self.rendered(text).into_pieces();
-        let count = text.chars().count();
-        let mut widths = vec![0.0; count + 1];
-        let mut offset = 0.0;
-        let mut consumed = 0usize;
-        for piece in &pieces {
+        text::piece_prefixes(text, &pieces, |piece| {
             let factor = self.piece_factor(piece.scale);
             let named = self.named(theme, &piece.text);
-            let measured = page.measure_prefixes(
+            page.measure_prefixes(
                 faces,
                 &self.asked(&named, &piece.text, direction, scale, factor),
                 scaled(self.size * factor, scale),
-            );
-            let local = piece.boundaries.len() - 1;
-            for (k, boundary) in piece.boundaries.iter().enumerate() {
-                if consumed + k <= count {
-                    widths[consumed + k] = offset + measured[*boundary];
-                }
-            }
-            offset += measured.last().copied().unwrap_or(0.0);
-            consumed += local;
-        }
-        widths
+            )
+        })
     }
 
     /// What a run of `text` in this style, drawn at the size `scale` gives it, asks the set for.
@@ -2322,8 +2317,8 @@ fn paragraph(node: &Node, own: &Levels, inherited: &Inherited<'_>, colours: &Col
 }
 
 /// The letters of the one `wrap` value that states a body's text does not wrap. They are spelled
-/// one by one because the word is also a vocabulary mark's own text, and the scan that keeps the
-/// vocabulary one home would read a literal here as a second statement of it.
+/// one by one because the word is also a vocabulary mark's own text, and the mark check would read
+/// a literal here as a second statement of it.
 const NO_WRAP: &[char] = &['n', 'o', 'n', 'e'];
 
 /// Whether a `wrap` attribute states that a body's text does not wrap.
@@ -2626,6 +2621,94 @@ fn with_space(spaced: bool, rest: &str) -> String {
     }
 }
 
+/// One word being placed in a paragraph's line, under the shared word-breaking driver.
+struct WordWrap<'a, 'b> {
+    wrapping: &'a mut Wrapping<'b>,
+    style: &'a Style,
+    spaced: bool,
+}
+
+impl text::WordBreak for WordWrap<'_, '_> {
+    fn displayed(&self, rest: &str, has_soft: bool) -> String {
+        if has_soft {
+            rest.chars()
+                .filter(|character| *character != '\u{AD}')
+                .collect()
+        } else {
+            rest.to_owned()
+        }
+    }
+
+    fn measured(&mut self, _rest: &str, displayed: &str, _has_soft: bool) -> text::Measured {
+        let text = with_space(self.spaced, displayed);
+        let whole = self.wrapping.measure(self.style, &text);
+        text::Measured {
+            base: self.wrapping.line.width,
+            whole,
+            widths: None,
+            leading: usize::from(self.spaced),
+        }
+    }
+
+    fn prefix_widths(&mut self, _rest: &str, displayed: &str, _has_soft: bool) -> Vec<f64> {
+        let text = with_space(self.spaced, displayed);
+        self.wrapping.measure_prefixes(self.style, &text)
+    }
+
+    fn column(&self) -> text::Column {
+        text::Column {
+            left: 0.0,
+            right: self.wrapping.width,
+        }
+    }
+
+    fn ideographs(&self) -> bool {
+        true
+    }
+
+    fn hyphen(&self, has_soft: bool) -> f64 {
+        if has_soft {
+            self.wrapping.measure(self.style, "-")
+        } else {
+            0.0
+        }
+    }
+
+    fn place(&mut self, x: f64, width: f64, text: &str, clip: Option<(f64, f64)>) {
+        let text = with_space(self.spaced, text);
+        self.wrapping.line.push(
+            x,
+            width,
+            text,
+            self.style.clone(),
+            clip,
+            self.wrapping.faces,
+            self.wrapping.theme,
+        );
+    }
+
+    fn line_empty(&self) -> bool {
+        self.wrapping.line.empty()
+    }
+
+    fn next_line(&mut self) {
+        self.wrapping.next_line();
+        self.spaced = false;
+    }
+
+    fn unsegmented(&mut self, characters: &[char]) {
+        if let Some(script) = crate::font::r#break::unsegmented(characters)
+            && !self.wrapping.unsegmented.contains(&script)
+        {
+            self.wrapping.unsegmented.push(script);
+        }
+    }
+
+    fn cut(&self, prefix: &str) -> String {
+        prefix.to_owned()
+    }
+}
+
 impl<'a> Wrapping<'a> {
     /// A paragraph wrapped at `width`, with nothing laid down yet.
     fn new(
@@ -2750,87 +2833,16 @@ impl<'a> Wrapping<'a> {
 
     /// Place one word of `run`, broken where [`wrap`] states when the line cannot hold it.
     fn word(&mut self, run: &Run, word: &str) {
-        let mut rest = word;
-        let mut spaced = self.space && !self.line.empty();
-        loop {
-            let leading = usize::from(spaced);
-            let has_soft = rest.contains('\u{AD}');
-            let displayed: String = if has_soft {
-                rest.chars()
-                    .filter(|character| *character != '\u{AD}')
-                    .collect()
-            } else {
-                rest.to_string()
+        let spaced = self.space && !self.line.empty();
+        {
+            let mut wrapping = WordWrap {
+                wrapping: self,
+                style: &run.style,
+                spaced,
             };
-            let text = with_space(spaced, &displayed);
-            let widths = self.measure_prefixes(&run.style, &text);
-            let advance = widths[widths.len() - 1];
-            if self.line.width + advance <= self.width + page::FIT {
-                let x = self.line.width;
-                self.line.push(
-                    x,
-                    advance,
-                    text,
-                    run.style.clone(),
-                    None,
-                    self.faces,
-                    self.theme,
-                );
-                self.space = false;
-                break;
-            }
-            let breaks = page::WordBreaks::new(rest, true);
-            let hyphen = if has_soft {
-                self.measure(&run.style, "-")
-            } else {
-                0.0
-            };
-            let room = self.width + page::FIT - self.line.width;
-            if let Some((at, width)) = breaks.fit(&widths, leading, hyphen, room, |width| {
-                self.line.width + width <= self.width + page::FIT
-            }) {
-                let prefix = breaks.prefix(at);
-                let text = with_space(spaced, &prefix);
-                let x = self.line.width;
-                self.line.push(
-                    x,
-                    width,
-                    text,
-                    run.style.clone(),
-                    None,
-                    self.faces,
-                    self.theme,
-                );
-                self.next_line();
-                let bytes = breaks.bytes(at);
-                rest = &rest[bytes..];
-                spaced = false;
-                continue;
-            }
-            if !self.line.empty() {
-                self.next_line();
-                spaced = false;
-                continue;
-            }
-            if let Some(script) = crate::font::r#break::unsegmented(&breaks.characters)
-                && !self.unsegmented.contains(&script)
-            {
-                self.unsegmented.push(script);
-            }
-            let x = self.line.width;
-            let clip = Some((0.0, self.width));
-            self.line.push(
-                x,
-                advance,
-                text,
-                run.style.clone(),
-                clip,
-                self.faces,
-                self.theme,
-            );
-            self.space = false;
-            break;
+            text::break_word(&mut wrapping, word);
         }
+        self.space = false;
     }
     fn next_line(&mut self) {
         next_line(
@@ -3036,7 +3048,7 @@ fn draw_body(
     if separate {
         for item in &mut page.items[first..] {
             if let Item::Text(text) = item {
-                text.spaced = true;
+                text.style.spaced = true;
                 break;
             }
         }
@@ -3128,21 +3140,22 @@ impl Drawing<'_> {
                 paragraph.align
             });
         // A right-to-left paragraph mirrors its runs across the column, but its alignment still
-        // places the line at the frame's left, centre or right edge, as the reference does.
+        // names the frame's physical edge, as the reference does: unlike Word's, right is the
+        // start edge in a right-to-left paragraph.
         let column = (self.across - paragraph.margin).max(0.0);
-        let shift = if right_to_left {
-            match align {
-                Align::Left => line.width - column,
-                Align::Centre => (line.width - column) / 2.0,
-                Align::Right | Align::Justify | Align::Distributed => 0.0,
-            }
-        } else {
-            match align {
-                Align::Left | Align::Justify | Align::Distributed => 0.0,
-                Align::Centre => (self.across - line.width) / 2.0,
-                Align::Right => self.across - line.width,
-            }
+        let place = match align {
+            Align::Centre => text::Place::Middle,
+            Align::Left if right_to_left => text::Place::End,
+            Align::Right if right_to_left => text::Place::Start,
+            Align::Right => text::Place::End,
+            Align::Left | Align::Justify | Align::Distributed => text::Place::Start,
         };
+        let slack = if right_to_left {
+            column - line.width
+        } else {
+            self.across - line.width
+        };
+        let shift = text::alignment_offset(place, slack, right_to_left);
         let justify = match align {
             Align::Justify => !last,
             Align::Distributed => true,
@@ -3246,7 +3259,7 @@ impl Drawing<'_> {
                     if after_space {
                         for item in &mut self.page.items[first..] {
                             if let Item::Text(text) = item {
-                                text.spaced = true;
+                                text.style.spaced = true;
                                 break;
                             }
                         }
@@ -3494,37 +3507,33 @@ fn draw_text(
             faces,
             Text {
                 text: piece.text.to_owned(),
-                x_pt: cursor,
-                baseline_pt: baseline,
-                size_pt: size,
-                bold: style.bold,
-                italic: style.italic,
-                colour: style.colour,
-                width_pt: None,
-                spaced: false,
-                named,
-                direction,
-                kerning: style.kerns(size),
-                ligatures: style.ligatures,
-                letter_spacing_pt: style.character_spacing * scale,
-                line_id: 0,
-                restate_id: 0,
-                restate_spaces: 0,
-                restate_order: 0,
-                flow_rank: page::FLOW_BODY,
-                count: None,
+                geometry: page::TextGeometry {
+                    x_pt: cursor,
+                    baseline_pt: baseline,
+                    size_pt: size,
+                    transform: None,
+                },
+                style: page::TextStyle {
+                    bold: style.bold,
+                    italic: style.italic,
+                    colour: style.colour,
+                    spaced: false,
+                    named,
+                    direction,
+                    kerning: style.kerns(size),
+                    ligatures: style.ligatures,
+                    letter_spacing_pt: style.character_spacing * scale,
+                },
+                shape: None,
                 reported: piece.reported.map(str::to_owned),
                 clip_x: clip,
-                drawn: None,
-                ascent_pt: 0.0,
-                descent_pt: 0.0,
-                transform: None,
+                word: None,
             },
         );
         let Some(Item::Text(drawn)) = page.items.get(before) else {
             return;
         };
-        let width = drawn.width_pt.unwrap_or(0.0);
+        let width = drawn.width();
         if style.underline != Underline::None {
             page::underline(
                 page,
@@ -3869,7 +3878,7 @@ fn picture(
         },
         object: None,
     };
-    match stated.holds(package, ROOT, rels) {
+    match stated.holds(package, PPT_BASE, rels) {
         // A video or an audio link is not played, so the page names it; the still picture the same
         // frame carries is a part of its own, drawn as the picture it is.
         Holds::Link => page.add_unshown(UnshownKind::Link, 1),
@@ -3963,7 +3972,7 @@ fn graphic_frame(
             .and_then(|object| object.attribute("r:id"))
             .map(|id| rels.get(id).map_or(id, String::as_str)),
     };
-    let holds = stated.holds(package, ROOT, rels);
+    let holds = stated.holds(package, PPT_BASE, rels);
     // The document names the frame as an object's and the census counts the object: its preview is
     // the object, not a picture of its own.
     if matches!(holds, Holds::Object) {
@@ -4602,9 +4611,9 @@ mod tests {
             .marks
             .format("render_unshown_equation", &[("count", "1"), ("s", "")]);
         assert!(
-            page.unshown.drawn().contains(&named),
+            page.report.unshown.drawn().contains(&named),
             "the page says an equation was not drawn: {:?}",
-            page.unshown.drawn()
+            page.report.unshown.drawn()
         );
     }
 
@@ -4641,14 +4650,14 @@ mod tests {
             .marks
             .format("render_unshown_equation", &[("count", "1"), ("s", "")]);
         assert!(
-            with.pages[0].unshown.drawn().contains(&named),
+            with.pages[0].report.unshown.drawn().contains(&named),
             "the page says an equation was not drawn: {:?}",
-            with.pages[0].unshown.drawn()
+            with.pages[0].report.unshown.drawn()
         );
         assert!(
-            without.pages[0].unshown.drawn().is_empty(),
+            without.pages[0].report.unshown.drawn().is_empty(),
             "a display paragraph whose equations all draw names nothing: {:?}",
-            without.pages[0].unshown.drawn()
+            without.pages[0].report.unshown.drawn()
         );
     }
 
@@ -4683,14 +4692,14 @@ mod tests {
             .marks
             .format("render_unshown_equation", &[("count", "1"), ("s", "")]);
         assert!(
-            with.pages[0].unshown.drawn().contains(&named),
+            with.pages[0].report.unshown.drawn().contains(&named),
             "the page says an equation was not drawn: {:?}",
-            with.pages[0].unshown.drawn()
+            with.pages[0].report.unshown.drawn()
         );
         assert!(
-            without.pages[0].unshown.drawn().is_empty(),
+            without.pages[0].report.unshown.drawn().is_empty(),
             "a paragraph that draws nothing and counts nothing names nothing: {:?}",
-            without.pages[0].unshown.drawn()
+            without.pages[0].report.unshown.drawn()
         );
     }
 
@@ -4701,8 +4710,16 @@ mod tests {
         let laid = laid_out(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders");
         assert_eq!(laid.pages.len(), 1);
         let page = &laid.pages[0];
-        assert!((page.width_pt - 960.0).abs() < 0.01, "{}", page.width_pt);
-        assert!((page.height_pt - 540.0).abs() < 0.01, "{}", page.height_pt);
+        assert!(
+            (page.geometry.width_pt - 960.0).abs() < 0.01,
+            "{}",
+            page.geometry.width_pt
+        );
+        assert!(
+            (page.geometry.height_pt - 540.0).abs() < 0.01,
+            "{}",
+            page.geometry.height_pt
+        );
         let lines = lines_of(&page.items);
         assert_eq!(lines.len(), 1, "{lines:?}");
         assert_eq!(lines[0].text, "Quarterly review");
@@ -4849,7 +4866,7 @@ mod tests {
         );
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         let page = &laid.pages[0];
-        assert_eq!(page.unshown.count(UnshownKind::ShapeProperty), 0);
+        assert_eq!(page.report.unshown.count(UnshownKind::ShapeProperty), 0);
         let image = page
             .items
             .iter()
@@ -4893,7 +4910,7 @@ mod tests {
             ],
         );
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
-        assert_eq!(laid.pages[0].unshown.count(UnshownKind::Link), 1);
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Link), 1);
         assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
         assert_eq!(pictures_of(&laid.pages[0].items).len(), 1);
     }
@@ -4927,7 +4944,7 @@ mod tests {
             ],
         );
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
-        assert_eq!(laid.pages[0].unshown.count(UnshownKind::Link), 0);
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Link), 0);
         assert_eq!(pictures_of(&laid.pages[0].items).len(), 1);
         assert_eq!(laid.unshown.len(), 1, "{:?}", laid.unshown);
     }
@@ -4959,8 +4976,8 @@ mod tests {
             ],
         );
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
-        assert_eq!(laid.pages[0].unshown.count(UnshownKind::Link), 1);
-        assert_eq!(laid.pages[0].unshown.count(UnshownKind::Picture), 0);
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Link), 1);
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Picture), 0);
         assert_eq!(laid.unshown.len(), 1, "{:?}", laid.unshown);
     }
 
@@ -4987,12 +5004,12 @@ mod tests {
         );
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         assert_eq!(pictures_of(&laid.pages[0].items).len(), 1);
-        assert_eq!(laid.pages[0].unshown.count(UnshownKind::Crop), 1);
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Crop), 1);
         assert_eq!(
-            laid.pages[0].unshown.drawn(),
+            laid.pages[0].report.unshown.drawn(),
             ["1 picture crop not applied"],
             "{:?}",
-            laid.pages[0].unshown
+            laid.pages[0].report.unshown
         );
     }
 
@@ -5020,8 +5037,8 @@ mod tests {
             ],
         );
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
-        assert_eq!(laid.pages[0].unshown.count(UnshownKind::Drawing), 0);
-        assert_eq!(laid.pages[0].unshown.count(UnshownKind::Picture), 0);
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Drawing), 0);
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Picture), 0);
         assert_eq!(laid.unshown, ["1 embedded drawing not drawn"]);
     }
 
@@ -5046,12 +5063,15 @@ mod tests {
             )],
         );
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
-        assert_eq!(laid.pages[0].unshown.count(UnshownKind::MissingPart), 1);
         assert_eq!(
-            laid.pages[0].unshown.drawn(),
+            laid.pages[0].report.unshown.count(UnshownKind::MissingPart),
+            1
+        );
+        assert_eq!(
+            laid.pages[0].report.unshown.drawn(),
             ["1 frame whose part is not drawn"],
             "{:?}",
-            laid.pages[0].unshown
+            laid.pages[0].report.unshown
         );
         assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
     }
@@ -5075,7 +5095,7 @@ mod tests {
             )],
         );
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
-        assert_eq!(laid.pages[0].unshown.count(UnshownKind::Picture), 1);
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Picture), 1);
     }
 
     #[test]
@@ -5207,7 +5227,7 @@ mod tests {
             "the preview is drawn"
         );
         assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
-        assert_eq!(laid.pages[0].unshown.drawn(), Vec::<String>::new());
+        assert_eq!(laid.pages[0].report.unshown.drawn(), Vec::<String>::new());
     }
 
     #[test]
@@ -5241,7 +5261,7 @@ mod tests {
         );
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         assert_eq!(pictures_of(&laid.pages[0].items).len(), 1);
-        assert_eq!(laid.pages[0].unshown.drawn(), Vec::<String>::new());
+        assert_eq!(laid.pages[0].report.unshown.drawn(), Vec::<String>::new());
         assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
     }
 
@@ -5300,8 +5320,8 @@ mod tests {
             ],
         );
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
-        assert_eq!(laid.pages[0].unshown.count(UnshownKind::Object), 0);
-        assert_eq!(laid.pages[0].unshown.count(UnshownKind::Drawing), 0);
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Object), 0);
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Drawing), 0);
         assert_eq!(
             laid.unshown,
             ["1 embedded object part not drawn"],
@@ -5384,8 +5404,8 @@ mod tests {
             lines.iter().all(|line| !line.contains("embedded drawing")),
             "the object's preview is not a drawing of its own: {lines:?}"
         );
-        assert_eq!(laid.pages[0].unshown.count(UnshownKind::Drawing), 0);
-        assert_eq!(laid.pages[0].unshown.count(UnshownKind::Object), 0);
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Drawing), 0);
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Object), 0);
     }
 
     #[test]
@@ -5394,11 +5414,15 @@ mod tests {
         // the deck did not state rather than saying it stated a size that is no number.
         let laid = laid_out(&sized_deck("cx=\"12192000\""), Faces::carried()).expect("it renders");
         let page = &laid.pages[0];
-        assert!((page.width_pt - 960.0).abs() < 0.01, "{}", page.width_pt);
         assert!(
-            (page.height_pt - Canvas::default().size.height).abs() < 0.01,
+            (page.geometry.width_pt - 960.0).abs() < 0.01,
             "{}",
-            page.height_pt
+            page.geometry.width_pt
+        );
+        assert!(
+            (page.geometry.height_pt - Canvas::default().size.height).abs() < 0.01,
+            "{}",
+            page.geometry.height_pt
         );
         assert_eq!(
             laid.notes,
@@ -5419,11 +5443,15 @@ mod tests {
             .expect("it renders");
         let page = &laid.pages[0];
         assert!(
-            (page.width_pt - Canvas::default().size.width).abs() < 0.01,
+            (page.geometry.width_pt - Canvas::default().size.width).abs() < 0.01,
             "{}",
-            page.width_pt
+            page.geometry.width_pt
         );
-        assert!((page.height_pt - 540.0).abs() < 0.01, "{}", page.height_pt);
+        assert!(
+            (page.geometry.height_pt - 540.0).abs() < 0.01,
+            "{}",
+            page.geometry.height_pt
+        );
         assert_eq!(
             laid.notes,
             [format!(
@@ -5440,8 +5468,16 @@ mod tests {
         let laid = laid_out(&deck(WIDESCREEN, "", &[]), Faces::carried()).expect("it renders");
         assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
         let page = &laid.pages[0];
-        assert!((page.width_pt - 960.0).abs() < 0.01, "{}", page.width_pt);
-        assert!((page.height_pt - 540.0).abs() < 0.01, "{}", page.height_pt);
+        assert!(
+            (page.geometry.width_pt - 960.0).abs() < 0.01,
+            "{}",
+            page.geometry.width_pt
+        );
+        assert!(
+            (page.geometry.height_pt - 540.0).abs() < 0.01,
+            "{}",
+            page.geometry.height_pt
+        );
     }
 
     #[test]
@@ -5471,7 +5507,11 @@ mod tests {
         let lines = lines_of(&page.items);
         assert_eq!(lines.len(), 1);
         assert_eq!(page.defaulted(), 1);
-        assert!(page.unshown.drawn().is_empty(), "{:?}", page.unshown);
+        assert!(
+            page.report.unshown.drawn().is_empty(),
+            "{:?}",
+            page.report.unshown
+        );
         // The engine places an unframed title in `TITLE_PLACE`'s band of the page, which the writer
         // states in EMU: a regression to another frame would put the line outside it.
         let (x, y, width, height) = crate::deck::TITLE_PLACE;
@@ -5508,9 +5548,9 @@ mod tests {
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         let subtitle = text_of(&laid.pages[0], "Subtitle");
         assert!(
-            (subtitle.size_pt - 12.0).abs() < 0.01,
+            (subtitle.geometry.size_pt - 12.0).abs() < 0.01,
             "{}",
-            subtitle.size_pt
+            subtitle.geometry.size_pt
         );
     }
 
@@ -5561,8 +5601,8 @@ mod tests {
         let laid = laid_out(&deck(WIDESCREEN, shapes, &[]), Faces::carried()).expect("it renders");
         let page = &laid.pages[0];
         assert_eq!(page.defaulted(), 0);
-        assert_eq!(page.unshown.count(UnshownKind::ShapeFill), 1);
-        assert_eq!(page.unshown.count(UnshownKind::Shape), 0);
+        assert_eq!(page.report.unshown.count(UnshownKind::ShapeFill), 1);
+        assert_eq!(page.report.unshown.count(UnshownKind::Shape), 0);
         assert!(laid.notes.is_empty(), "{:?}", laid.notes);
     }
 
@@ -5575,7 +5615,7 @@ mod tests {
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         let page = &laid.pages[0];
         assert!(page.items.is_empty(), "{} items", page.items.len());
-        assert_eq!(page.unshown.count(UnshownKind::Shape), 0);
+        assert_eq!(page.report.unshown.count(UnshownKind::Shape), 0);
         assert_eq!(page.defaulted(), 0);
     }
 
@@ -5640,9 +5680,9 @@ mod tests {
             })
             .expect("the second cell's text is drawn");
         assert!(
-            (revenue.x_pt - (240.0 + DEFAULT_SIDE_INSET_PT)).abs() < 0.01,
+            (revenue.geometry.x_pt - (240.0 + DEFAULT_SIDE_INSET_PT)).abs() < 0.01,
             "{}",
-            revenue.x_pt
+            revenue.geometry.x_pt
         );
     }
 
@@ -5682,10 +5722,10 @@ mod tests {
         )
         .expect("it renders");
         let page = &laid.pages[0];
-        assert_eq!(page.unshown.count(UnshownKind::Chart), 0);
-        assert_eq!(page.unshown.count(UnshownKind::Shape), 0);
+        assert_eq!(page.report.unshown.count(UnshownKind::Chart), 0);
+        assert_eq!(page.report.unshown.count(UnshownKind::Shape), 0);
         assert_eq!(
-            page.unshown.count(UnshownKind::MissingPart),
+            page.report.unshown.count(UnshownKind::MissingPart),
             1,
             "the frame naming no relationship is the page's own loss"
         );
@@ -5725,7 +5765,10 @@ mod tests {
             )],
         );
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
-        assert_eq!(laid.pages[0].unshown.count(UnshownKind::MissingPart), 1);
+        assert_eq!(
+            laid.pages[0].report.unshown.count(UnshownKind::MissingPart),
+            1
+        );
         assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
     }
 
@@ -5757,7 +5800,10 @@ mod tests {
             ],
         );
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
-        assert_eq!(laid.pages[0].unshown.count(UnshownKind::MissingPart), 1);
+        assert_eq!(
+            laid.pages[0].report.unshown.count(UnshownKind::MissingPart),
+            1
+        );
         assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
     }
 
@@ -5783,8 +5829,8 @@ mod tests {
             ],
         );
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
-        assert_eq!(laid.pages[0].unshown.count(UnshownKind::Picture), 1);
-        assert_eq!(laid.pages[0].unshown.count(UnshownKind::Shape), 0);
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Picture), 1);
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Shape), 0);
     }
 
     #[test]
@@ -5811,8 +5857,11 @@ mod tests {
             )],
         );
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
-        assert_eq!(laid.pages[0].unshown.count(UnshownKind::MissingPart), 1);
-        assert_eq!(laid.pages[0].unshown.count(UnshownKind::Shape), 0);
+        assert_eq!(
+            laid.pages[0].report.unshown.count(UnshownKind::MissingPart),
+            1
+        );
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Shape), 0);
         assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
     }
 
@@ -5828,8 +5877,11 @@ mod tests {
              </a:graphicData></a:graphic></p:graphicFrame>"
         );
         let laid = laid_out(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders");
-        assert_eq!(laid.pages[0].unshown.count(UnshownKind::MissingPart), 1);
-        assert_eq!(laid.pages[0].unshown.count(UnshownKind::Shape), 0);
+        assert_eq!(
+            laid.pages[0].report.unshown.count(UnshownKind::MissingPart),
+            1
+        );
+        assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Shape), 0);
         assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
     }
 
@@ -5880,10 +5932,10 @@ mod tests {
         assert_eq!(laid.pages.len(), 2);
         for page in &laid.pages {
             assert_eq!(
-                page.unshown.count(UnshownKind::Chart),
+                page.report.unshown.count(UnshownKind::Chart),
                 0,
                 "{:?}",
-                page.unshown
+                page.report.unshown
             );
         }
         let named: Vec<&str> = laid.unshown.iter().map(String::as_str).collect();
@@ -6030,7 +6082,7 @@ mod tests {
                 .items
                 .iter()
                 .find_map(|item| match item {
-                    Item::Text(text) => text.width_pt,
+                    Item::Text(text) => text.shape.as_ref().map(|shape| shape.width_pt),
                     _ => None,
                 })
                 .expect("the run is shaped")
@@ -6110,21 +6162,29 @@ mod tests {
         let parts = layout_deck(&layout(TITLE_STATES, CONTENT_STATES), &slide(&shapes));
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         let title = text_of(&laid.pages[0], "Deck title");
-        assert!((title.size_pt - 40.0).abs() < 0.01, "{}", title.size_pt);
-        assert!(title.bold, "the layout states it bold");
+        assert!(
+            (title.geometry.size_pt - 40.0).abs() < 0.01,
+            "{}",
+            title.geometry.size_pt
+        );
+        assert!(title.style.bold, "the layout states it bold");
         assert_eq!(
-            title.colour,
+            title.style.colour,
             page::BLACK,
             "the deck's text colour is the scheme's dk1"
         );
         // The layout's frame: 66 pt from the page's left edge and 28.75 from its top, with the left
         // inset the body states none of. The bottom anchor puts the line's descent at the frame's
         // bottom inset, 129.525 pt down the page.
-        assert!((title.x_pt - 73.2).abs() < 0.01, "{}", title.x_pt);
         assert!(
-            (title.baseline_pt + title.descent_pt - 129.525).abs() < 0.05,
+            (title.geometry.x_pt - 73.2).abs() < 0.01,
             "{}",
-            title.baseline_pt + title.descent_pt
+            title.geometry.x_pt
+        );
+        assert!(
+            (title.geometry.baseline_pt + title.descent() - 129.525).abs() < 0.05,
+            "{}",
+            title.geometry.baseline_pt + title.descent()
         );
     }
 
@@ -6135,17 +6195,29 @@ mod tests {
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         let page = &laid.pages[0];
         let content = text_of(page, "Content");
-        assert!((content.size_pt - 20.0).abs() < 0.01, "{}", content.size_pt);
+        assert!(
+            (content.geometry.size_pt - 20.0).abs() < 0.01,
+            "{}",
+            content.geometry.size_pt
+        );
         assert_eq!(
-            content.colour,
+            content.style.colour,
             page::colour(Some("4472C4")).expect("the scheme's first accent"),
             "the layout states the scheme's accent1"
         );
         // The bullet stands at the frame's left edge plus the left inset, and the text a hanging
         // margin further in.
         let marker = text_of(page, "\u{2022}");
-        assert!((marker.x_pt - 73.2).abs() < 0.01, "{}", marker.x_pt);
-        assert!((content.x_pt - 95.7).abs() < 0.01, "{}", content.x_pt);
+        assert!(
+            (marker.geometry.x_pt - 73.2).abs() < 0.01,
+            "{}",
+            marker.geometry.x_pt
+        );
+        assert!(
+            (content.geometry.x_pt - 95.7).abs() < 0.01,
+            "{}",
+            content.geometry.x_pt
+        );
     }
 
     #[test]
@@ -6223,7 +6295,7 @@ mod tests {
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         let content = text_of(&laid.pages[0], "Themed");
         assert_eq!(
-            content.colour,
+            content.style.colour,
             page::colour(Some("FF0000")).expect("a colour"),
             "the second master's theme states the accent, not the first's"
         );
@@ -6239,10 +6311,14 @@ mod tests {
         let parts = layout_deck(&layout(TITLE_STATES, CONTENT_STATES), &slide(&shapes));
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         let stated = text_of(&laid.pages[0], "Stated");
-        assert!((stated.size_pt - 12.0).abs() < 0.01, "{}", stated.size_pt);
-        assert!(stated.bold);
+        assert!(
+            (stated.geometry.size_pt - 12.0).abs() < 0.01,
+            "{}",
+            stated.geometry.size_pt
+        );
+        assert!(stated.style.bold);
         assert_eq!(
-            stated.colour,
+            stated.style.colour,
             page::colour(Some("FF0000")).expect("a colour")
         );
     }
@@ -6257,7 +6333,11 @@ mod tests {
         let shapes = text_box((0, 0, 6_096_000, 914_400), body);
         let laid = laid_out(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders");
         let marked = text_of(&laid.pages[0], "Marked");
-        assert!((marked.size_pt - 40.0).abs() < 0.01, "{}", marked.size_pt);
+        assert!(
+            (marked.geometry.size_pt - 40.0).abs() < 0.01,
+            "{}",
+            marked.geometry.size_pt
+        );
     }
 
     #[test]
@@ -6273,10 +6353,18 @@ mod tests {
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         let page = &laid.pages[0];
         let title = text_of(page, "Deck title");
-        assert!((title.size_pt - 44.0).abs() < 0.01, "{}", title.size_pt);
-        assert!(title.bold, "the master's title style states it bold");
+        assert!(
+            (title.geometry.size_pt - 44.0).abs() < 0.01,
+            "{}",
+            title.geometry.size_pt
+        );
+        assert!(title.style.bold, "the master's title style states it bold");
         let content = text_of(page, "Content");
-        assert!((content.size_pt - 22.0).abs() < 0.01, "{}", content.size_pt);
+        assert!(
+            (content.geometry.size_pt - 22.0).abs() < 0.01,
+            "{}",
+            content.geometry.size_pt
+        );
     }
 
     #[test]
@@ -6295,7 +6383,7 @@ mod tests {
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         let title = text_of(&laid.pages[0], "Deck title");
         assert_eq!(
-            title.colour,
+            title.style.colour,
             page::colour(Some("ED7D31")).expect("the scheme's second accent")
         );
     }
@@ -6315,7 +6403,7 @@ mod tests {
             let shapes = text_box((0, 0, 6_096_000, 914_400), &body(properties));
             let laid =
                 laid_out(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders");
-            text_of(&laid.pages[0], "Level").size_pt
+            text_of(&laid.pages[0], "Level").geometry.size_pt
         };
         assert!((size("") - 40.0).abs() < 0.01, "{}", size(""));
         let second = size(r#"<a:pPr lvl="1"/>"#);
@@ -6333,7 +6421,11 @@ mod tests {
         let shapes = text_box((0, 0, 6_096_000, 914_400), body);
         let laid = laid_out(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders");
         let deep = text_of(&laid.pages[0], "Deep");
-        assert!((deep.size_pt - 20.0).abs() < 0.01, "{}", deep.size_pt);
+        assert!(
+            (deep.geometry.size_pt - 20.0).abs() < 0.01,
+            "{}",
+            deep.geometry.size_pt
+        );
     }
 
     #[test]
@@ -6344,11 +6436,11 @@ mod tests {
         let laid = laid_out(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders");
         let text = text_of(&laid.pages[0], "Text box");
         assert!(
-            (text.size_pt - DECK_SIZE_PT).abs() < 0.01,
+            (text.geometry.size_pt - DECK_SIZE_PT).abs() < 0.01,
             "{}",
-            text.size_pt
+            text.geometry.size_pt
         );
-        assert_eq!(text.colour, page::BLACK);
+        assert_eq!(text.style.colour, page::BLACK);
     }
 
     #[test]
@@ -6370,7 +6462,7 @@ mod tests {
         );
         assert!((left - 100.0).abs() < 0.01, "{left}");
         assert!((right - 300.0).abs() < 0.01, "{right}");
-        assert_eq!(page.unshown.count(UnshownKind::Shape), 0);
+        assert_eq!(page.report.unshown.count(UnshownKind::Shape), 0);
     }
 
     #[test]
@@ -6537,7 +6629,7 @@ mod tests {
             (right - 100.0).abs() < 0.01 && (bottom - 50.0).abs() < 0.01,
             "{right} {bottom}"
         );
-        assert_eq!(page.unshown.count(UnshownKind::ShapeGeometry), 0);
+        assert_eq!(page.report.unshown.count(UnshownKind::ShapeGeometry), 0);
     }
 
     #[test]
@@ -6597,7 +6689,7 @@ mod tests {
             "{:?}",
             shape.effects
         );
-        assert_eq!(page.unshown.count(UnshownKind::ShapeEffect), 0);
+        assert_eq!(page.report.unshown.count(UnshownKind::ShapeEffect), 0);
     }
 
     #[test]
@@ -6695,7 +6787,7 @@ mod tests {
         let laid = laid_out(&deck(WIDESCREEN, shapes, &[]), Faces::carried()).expect("it renders");
         let page = &laid.pages[0];
         assert!(!shape_of(page).paths.is_empty());
-        assert_eq!(page.unshown.count(UnshownKind::ShapeProperty), 1);
+        assert_eq!(page.report.unshown.count(UnshownKind::ShapeProperty), 1);
     }
 
     #[test]
@@ -6706,7 +6798,7 @@ mod tests {
              <a:bgClr><a:srgbClr val=\"FFFFFF\"/></a:bgClr></a:pattFill></p:spPr></p:sp>";
         let laid = laid_out(&deck(WIDESCREEN, shapes, &[]), Faces::carried()).expect("it renders");
         let page = &laid.pages[0];
-        assert_eq!(page.unshown.count(UnshownKind::ShapeFill), 1);
+        assert_eq!(page.report.unshown.count(UnshownKind::ShapeFill), 1);
         assert!(
             page.items
                 .iter()
@@ -6737,6 +6829,7 @@ mod tests {
             shape.paths[0].segments[0]
         );
         let transform = text_of(page, "Turned")
+            .geometry
             .transform
             .expect("the text carries its shape's transform");
         assert!((transform.rotation_deg - 90.0).abs() < 0.01);
@@ -6744,12 +6837,12 @@ mod tests {
         assert!((transform.centre_x - 200.0).abs() < 0.01);
         assert!((transform.centre_y - 100.0).abs() < 0.01);
         let text = text_of(page, "Turned");
-        let (x_pt, y_pt) = transform.apply(text.x_pt, text.baseline_pt);
+        let (x_pt, y_pt) = transform.apply(text.geometry.x_pt, text.geometry.baseline_pt);
         let line = &lines_of(&page.items)[0];
         assert!((line.x_pt - x_pt).abs() < 0.01 && (line.y_pt - y_pt).abs() < 0.01);
         assert!(
-            (line.x_pt - text.x_pt).abs() > page::FIT
-                || (line.y_pt - text.baseline_pt).abs() > page::FIT
+            (line.x_pt - text.geometry.x_pt).abs() > page::FIT
+                || (line.y_pt - text.geometry.baseline_pt).abs() > page::FIT
         );
     }
 
@@ -6774,9 +6867,10 @@ mod tests {
             })
             .expect("the first run is drawn");
         let transform = first
+            .geometry
             .transform
             .expect("the text carries its shape's transform");
-        let (x_pt, y_pt) = transform.apply(first.x_pt, first.baseline_pt);
+        let (x_pt, y_pt) = transform.apply(first.geometry.x_pt, first.geometry.baseline_pt);
         let line = &lines_of(&page.items)[0];
         assert!((line.x_pt - x_pt).abs() < 0.01 && (line.y_pt - y_pt).abs() < 0.01);
     }
@@ -6791,7 +6885,7 @@ mod tests {
              <a:tailEnd type=\"triangle\"/></a:ln></p:spPr></p:cxnSp>";
         let laid = laid_out(&deck(WIDESCREEN, shapes, &[]), Faces::carried()).expect("it renders");
         let page = &laid.pages[0];
-        assert_eq!(page.unshown.count(UnshownKind::Shape), 0);
+        assert_eq!(page.report.unshown.count(UnshownKind::Shape), 0);
         let shape = shape_of(page);
         assert!(
             matches!(&shape.paths[0].stroke, Some(stroke) if stroke.tail.kind == crate::render::shape::ArrowType::Triangle),
@@ -6809,7 +6903,7 @@ mod tests {
              <a:tailEnd type=\"none\" w=\"bogus\" len=\"bogus\"/></a:ln></p:spPr></p:cxnSp>";
         let laid = laid_out(&deck(WIDESCREEN, shapes, &[]), Faces::carried()).expect("it renders");
         let page = &laid.pages[0];
-        assert_eq!(page.unshown.count(UnshownKind::ShapeOutline), 0);
+        assert_eq!(page.report.unshown.count(UnshownKind::ShapeOutline), 0);
         let shape = shape_of(page);
         assert_eq!(
             shape.paths[0]
@@ -6834,7 +6928,7 @@ mod tests {
         );
         let laid = laid_out(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders");
         let page = &laid.pages[0];
-        assert_eq!(page.unshown.count(UnshownKind::ShapeProperty), 0);
+        assert_eq!(page.report.unshown.count(UnshownKind::ShapeProperty), 0);
         let (left, top, right, bottom) = bounds(&shape_of(page).paths[0].segments);
         assert!((right - left - 50.0).abs() < 0.01, "{left}..{right}");
         assert!((bottom - top - 100.0).abs() < 0.01, "{top}..{bottom}");
@@ -6877,7 +6971,13 @@ mod tests {
         ] {
             let laid = laid_out(&deck(WIDESCREEN, &table(&xfrm), &[]), Faces::carried())
                 .expect("it renders");
-            assert_eq!(laid.pages[0].unshown.count(UnshownKind::ShapeProperty), 1);
+            assert_eq!(
+                laid.pages[0]
+                    .report
+                    .unshown
+                    .count(UnshownKind::ShapeProperty),
+                1
+            );
             assert!(
                 lines_of(&laid.pages[0].items).is_empty(),
                 "the table drew text"
@@ -6897,8 +6997,8 @@ mod tests {
              <a:reflection dist=\"bad\" dir=\"bad\"/></a:effectLst></p:spPr></p:sp>";
         let laid = laid_out(&deck(WIDESCREEN, shapes, &[]), Faces::carried()).expect("it renders");
         let page = &laid.pages[0];
-        assert_eq!(page.unshown.count(UnshownKind::ShapeFill), 1);
-        assert_eq!(page.unshown.count(UnshownKind::ShapeEffect), 1);
+        assert_eq!(page.report.unshown.count(UnshownKind::ShapeFill), 1);
+        assert_eq!(page.report.unshown.count(UnshownKind::ShapeEffect), 1);
     }
 
     #[test]
@@ -6908,7 +7008,13 @@ mod tests {
              <a:ln w=\"bad\"><a:solidFill><a:srgbClr val=\"000000\"/></a:solidFill>\
              <a:miter lim=\"bad\"/></a:ln></p:spPr></p:sp>";
         let laid = laid_out(&deck(WIDESCREEN, outline, &[]), Faces::carried()).expect("it renders");
-        assert_eq!(laid.pages[0].unshown.count(UnshownKind::ShapeOutline), 1);
+        assert_eq!(
+            laid.pages[0]
+                .report
+                .unshown
+                .count(UnshownKind::ShapeOutline),
+            1
+        );
 
         let references = "<p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"Bad refs\"/></p:nvSpPr>\
              <p:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"1270000\" cy=\"635000\"/></a:xfrm>\
@@ -6917,9 +7023,9 @@ mod tests {
         let laid =
             laid_out(&deck(WIDESCREEN, references, &[]), Faces::carried()).expect("it renders");
         let page = &laid.pages[0];
-        assert_eq!(page.unshown.count(UnshownKind::ShapeFill), 1);
-        assert_eq!(page.unshown.count(UnshownKind::ShapeOutline), 1);
-        assert_eq!(page.unshown.count(UnshownKind::ShapeEffect), 1);
+        assert_eq!(page.report.unshown.count(UnshownKind::ShapeFill), 1);
+        assert_eq!(page.report.unshown.count(UnshownKind::ShapeOutline), 1);
+        assert_eq!(page.report.unshown.count(UnshownKind::ShapeEffect), 1);
     }
 
     #[test]
@@ -6932,7 +7038,7 @@ mod tests {
         let page = &laid.pages[0];
         let shape = shape_of(page);
         assert!(shape.paths[0].stroke.is_some(), "the outline is drawn");
-        assert_eq!(page.unshown.count(UnshownKind::ShapeOutline), 1);
+        assert_eq!(page.report.unshown.count(UnshownKind::ShapeOutline), 1);
     }
 
     #[test]
@@ -6958,7 +7064,7 @@ mod tests {
         );
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         let page = &laid.pages[0];
-        assert_eq!(page.unshown.count(UnshownKind::ShapeFill), 1);
+        assert_eq!(page.report.unshown.count(UnshownKind::ShapeFill), 1);
         assert!(
             matches!(fill_of(page), Fill::Picture { alpha, .. } if (*alpha - 1.0).abs() < 1e-9),
             "{:?}",
@@ -6997,7 +7103,7 @@ mod tests {
             let laid = laid_out(&parts, Faces::carried()).expect("it renders");
             let page = &laid.pages[0];
             assert_eq!(
-                page.unshown.count(UnshownKind::ShapeFill),
+                page.report.unshown.count(UnshownKind::ShapeFill),
                 expected,
                 "{rect}"
             );
@@ -7023,7 +7129,11 @@ mod tests {
         let scaled = render("<a:normAutofit fontScale=\"75000\" lnSpcReduction=\"20000\"/>");
         let plain = render("");
         let one = text_of(&scaled.pages[0], "One");
-        assert!((one.size_pt - 15.0).abs() < 0.01, "{}", one.size_pt);
+        assert!(
+            (one.geometry.size_pt - 15.0).abs() < 0.01,
+            "{}",
+            one.geometry.size_pt
+        );
         let gap = |laid: &Laid| {
             let lines = lines_of(&laid.pages[0].items);
             lines[1].y_pt - lines[0].y_pt
@@ -7046,12 +7156,16 @@ mod tests {
         let laid = laid_out(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders");
         let page = &laid.pages[0];
         let text = text_of(page, "Stated");
-        assert!((text.size_pt - 20.0).abs() < 0.01, "{}", text.size_pt);
+        assert!(
+            (text.geometry.size_pt - 20.0).abs() < 0.01,
+            "{}",
+            text.geometry.size_pt
+        );
         let named = vocabulary().marks.get("render_autofit_unscaled");
         assert!(
-            page.notes.iter().any(|note| note.as_str() == named),
+            page.report.notes.iter().any(|note| note.as_str() == named),
             "the page names the unscaled autofit: {:?}",
-            page.notes
+            page.report.notes
         );
         let shape = format!(
             "<a:bodyPr><a:spAutoFit/></a:bodyPr><a:p>{}</a:p>",
@@ -7061,11 +7175,12 @@ mod tests {
         let laid = laid_out(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders");
         assert!(
             !laid.pages[0]
+                .report
                 .notes
                 .iter()
                 .any(|note| note.as_str() == named),
             "spAutoFit resizes the shape rather than naming an unscaled shrink: {:?}",
-            laid.pages[0].notes
+            laid.pages[0].report.notes
         );
     }
 
@@ -7082,7 +7197,16 @@ mod tests {
         let laid = laid_out(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders");
         let page = &laid.pages[0];
         let text = text_of(page, "Under");
-        assert!((text.transform.expect("text transform").rotation_deg - 90.0).abs() < 0.01);
+        assert!(
+            (text
+                .geometry
+                .transform
+                .expect("text transform")
+                .rotation_deg
+                - 90.0)
+                .abs()
+                < 0.01
+        );
         assert!(
             page.items.iter().any(|item| matches!(
                 item,
@@ -7160,6 +7284,7 @@ mod tests {
             let laid = render(&format!("vert=\"{mode}\""));
             let page = &laid.pages[0];
             let transform = text_of(page, text)
+                .geometry
                 .transform
                 .expect("vertical text carries a transform");
             assert!(
@@ -7176,15 +7301,16 @@ mod tests {
         let stacked = render("vert=\"eaVert\"");
         let page = &stacked.pages[0];
         assert!(
-            page.notes
+            page.report
+                .notes
                 .iter()
                 .any(|note| { note.as_str() == vocabulary().marks.get("render_vertical_stacked") }),
             "a stacked mode is named: {:?}",
-            page.notes
+            page.report.notes
         );
         assert!(
             page.items.iter().all(|item| match item {
-                Item::Text(text) => text.transform.is_none(),
+                Item::Text(text) => text.geometry.transform.is_none(),
                 _ => true,
             }),
             "stacked text draws horizontally"
@@ -7215,7 +7341,7 @@ mod tests {
             let page = &laid.pages[0];
             let text = text_of(&laid, "one");
             assert!(
-                !Page::outside(&text, page.width_pt, page.height_pt),
+                !Page::outside(&text, page.geometry.width_pt, page.geometry.height_pt),
                 "{mode}: the rotated text lies inside the page"
             );
         }
@@ -7229,7 +7355,7 @@ mod tests {
         let page = &laid.pages[0];
         let text = text_of(&laid, "one");
         assert!(
-            Page::outside(&text, page.width_pt, page.height_pt),
+            Page::outside(&text, page.geometry.width_pt, page.geometry.height_pt),
             "the rotated box reaches above the page and is named"
         );
     }
@@ -7248,7 +7374,7 @@ mod tests {
         assert_eq!(lines.len(), 2, "{lines:?}");
         assert_eq!(lines[0].text, "First", "{lines:?}");
         assert_eq!(lines[1].text, "Seven", "{lines:?}");
-        assert!(text_of(page, "Seven").size_pt > 17.0);
+        assert!(text_of(page, "Seven").geometry.size_pt > 17.0);
     }
 
     #[test]
@@ -7298,14 +7424,14 @@ mod tests {
         let laid = laid_out(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders");
         let page = &laid.pages[0];
         assert!(
-            page.notes.iter().any(|note| {
+            page.report.notes.iter().any(|note| {
                 note.as_str()
                     == vocabulary()
                         .marks
                         .format("render_underline_style", &[("style", "dashLong")])
             }),
             "the fallback is named: {:?}",
-            page.notes
+            page.report.notes
         );
         assert_eq!(
             page.items
@@ -7326,7 +7452,11 @@ mod tests {
         let page = &laid.pages[0];
         let drawn = text_of(page, "MIXED CASE");
         assert_eq!(drawn.reported.as_deref(), Some("Mixed Case"));
-        assert!((drawn.size_pt - 18.0).abs() < 0.01, "{}", drawn.size_pt);
+        assert!(
+            (drawn.geometry.size_pt - 18.0).abs() < 0.01,
+            "{}",
+            drawn.geometry.size_pt
+        );
         assert_eq!(lines_of(&page.items)[0].text, "Mixed Case");
     }
 
@@ -7338,9 +7468,17 @@ mod tests {
         let laid = laid_out(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders");
         let page = &laid.pages[0];
         let capital = text_of(page, "H");
-        assert!((capital.size_pt - 20.0).abs() < 0.01, "{}", capital.size_pt);
+        assert!(
+            (capital.geometry.size_pt - 20.0).abs() < 0.01,
+            "{}",
+            capital.geometry.size_pt
+        );
         let small = text_of(page, "ELLO");
-        assert!((small.size_pt - 16.0).abs() < 0.01, "{}", small.size_pt);
+        assert!(
+            (small.geometry.size_pt - 16.0).abs() < 0.01,
+            "{}",
+            small.geometry.size_pt
+        );
         assert_eq!(small.reported.as_deref(), Some("ello"));
         assert_eq!(lines_of(&page.items)[0].text, "Hello");
     }
@@ -7356,18 +7494,22 @@ mod tests {
         let page = &laid.pages[0];
         let base = text_of(page, "A");
         let raised = text_of(page, "B");
-        assert!((raised.size_pt - 13.0).abs() < 0.01, "{}", raised.size_pt);
         assert!(
-            (base.baseline_pt - raised.baseline_pt - 6.0).abs() < 0.01,
+            (raised.geometry.size_pt - 13.0).abs() < 0.01,
+            "{}",
+            raised.geometry.size_pt
+        );
+        assert!(
+            (base.geometry.baseline_pt - raised.geometry.baseline_pt - 6.0).abs() < 0.01,
             "a 30% baseline rises six points at 20 pt: {} against {}",
-            base.baseline_pt,
-            raised.baseline_pt
+            base.geometry.baseline_pt,
+            raised.geometry.baseline_pt
         );
         let spaced = "<a:bodyPr/><a:p><a:r><a:rPr lang=\"en-US\" sz=\"1000\" spc=\"600\"/>\
              <a:t>ab</a:t></a:r></a:p>";
         let shapes = text_box((0, 0, 6_096_000, 914_400), spaced);
         let laid = laid_out(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders");
-        assert!((text_of(&laid.pages[0], "ab").letter_spacing_pt - 6.0).abs() < 0.01);
+        assert!((text_of(&laid.pages[0], "ab").style.letter_spacing_pt - 6.0).abs() < 0.01);
     }
 
     #[test]
@@ -7485,7 +7627,7 @@ mod tests {
             .items
             .iter()
             .find_map(|item| match item {
-                Item::Text(text) if text.text == "one" => Some(text.x_pt),
+                Item::Text(text) if text.text == "one" => Some(text.geometry.x_pt),
                 _ => None,
             })
             .expect("the paragraph is drawn");

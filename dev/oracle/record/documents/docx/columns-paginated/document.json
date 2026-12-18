@@ -1,4 +1,5 @@
 {
+  "shape": "sha256-64f628d39ff509d3ff28650f427aeda720380d4e75b9f19b1adb10cea986dd52",
   "id": "docx/columns-paginated",
   "format": "docx",
   "direct": true,
@@ -2896,6 +2897,12 @@
     ],
     "without_metric_substitute": []
   },
+  "engine_faces": [
+    {
+      "face": "Carlito",
+      "digest": "b4ff23ba370cc95a3c349336b73f9c28514a1371210f89832efc85c4b1ea7131"
+    }
+  ],
   "engine_computed": [],
   "not_shown": []
 }

@@ -1,4 +1,5 @@
 {
+  "shape": "sha256-33755d8e077f2cadaa884fa931aa5d9cd0ac24e0499c3326a3f46a3305edc9b0",
   "id": "docx/latin",
   "format": "docx",
   "direct": false,
@@ -1043,6 +1044,48 @@
     ],
     "without_metric_substitute": []
   },
+  "engine_faces": [
+    {
+      "face": "Arial Unicode MS",
+      "digest": "876af2cd4854644e7f3e7feb2f688997fdb3343c6df6693611209c9dfb47ccec"
+    },
+    {
+      "face": "Baskerville",
+      "digest": "11f63e492099fbcfb50ad4f2ac373485af16c049fd6c975ef4ea79ae53222ef9"
+    },
+    {
+      "face": "Big Caslon",
+      "digest": "a422ba6e8853c4b199cf9b3a20f0e52549ea18f0cb66b83342780f12611a360a"
+    },
+    {
+      "face": "Geneva",
+      "digest": "b33d76749bbe41ebdffbdfc0330ace133f231d845539063bb2499d6681681a2a"
+    },
+    {
+      "face": "Helvetica",
+      "digest": "25eceb458d4baf628ee0b6a135a9f8ac5ec7b2826646720834bd2bf00dfc825a"
+    },
+    {
+      "face": "Helvetica Neue",
+      "digest": "a43317500f5c8086ebbe479b32e86f53ce7c075c14283aa9894cc23be5bfd8e2"
+    },
+    {
+      "face": "Hiragino Kaku Gothic ProN W3",
+      "digest": "833776a6fd68e2c71c0c52fd8041195bd3d0a336cdb278170b7ad71c7e1b3475"
+    },
+    {
+      "face": "Noto Sans",
+      "digest": "b85c38ecea8a7cfb39c24e395a4007474fa5a4fc864f6ee33309eb4948d232d5"
+    },
+    {
+      "face": "System Font",
+      "digest": "2bfd40dc72e6759e248f82a52a40d551338979fffc9b5c070e685b4b7ad19e66"
+    },
+    {
+      "face": "Times New Roman",
+      "digest": "906157e8294fdf168d83002eaabde01c2d30fc3f44977be89e33fa22f262002a"
+    }
+  ],
   "engine_computed": [
     "the page numbers a table of contents prints"
   ],

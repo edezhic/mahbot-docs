@@ -111,9 +111,9 @@ mod xml;
 use std::path::Path;
 
 use crate::operation::Failure;
+use crate::package::Package;
 use crate::reading::Picture;
 use crate::vocabulary::{Family, vocabulary};
-use crate::writing::package::PackageError;
 
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use page::Colour;
@@ -452,37 +452,16 @@ fn office_laid(
     let Ok(bytes) = crate::reading::read_whole(path) else {
         return Err(refused_mark("render_unreadable"));
     };
-    let limits = &vocabulary().limits;
-    let bound = vocabulary().render.package_bytes_max;
-    let parts = match crate::writing::package::read_package_within(
-        &bytes,
-        Some(limits.zip_entry_max_bytes),
-        Some(bound),
-    ) {
+    let parts = match Package::open(&bytes).and_then(|mut package| package.read_all()) {
         Ok(parts) => parts,
-        // A package past a bound is not a corrupt one: the renderer states the sentence for the
-        // bound that was reached and the part that reached it, so a caller can tell a file to fix
-        // from a document too big.
-        Err(PackageError::Unreadable) => {
-            return Err(refused_mark("render_unreadable"));
-        }
-        Err(PackageError::Part { name, max }) => {
-            return Err(Rendered::Refused(Failure::usage(
-                vocabulary().marks.format(
-                    "render_part_too_large",
-                    &[
-                        ("name", &crate::support::sentence_value(name)),
-                        ("max", &max.to_string()),
-                    ],
-                ),
-            )));
-        }
-        Err(PackageError::Whole { max }) => {
-            return Err(Rendered::Refused(Failure::usage(
-                vocabulary()
-                    .marks
-                    .format("render_package_too_large", &[("max", &max.to_string())]),
-            )));
+        // A package past a bound is not a corrupt one: the renderer states the package layer's
+        // sentence for the bound that was reached, so a caller can tell a file to fix from a
+        // document too big.
+        Err(error) => {
+            let Some(note) = error.bound_note() else {
+                return Err(refused_mark("render_unreadable"));
+            };
+            return Err(Rendered::Refused(Failure::usage(note)));
         }
     };
     match arm(&parts, faces, formula) {
@@ -565,24 +544,27 @@ fn text_of(item: &Item) -> Option<&Text> {
 /// Where a run is reported on the page: its baseline start, mapped through the shape transform it is
 /// drawn under when it has one.
 fn reported_place(text: &Text) -> (f64, f64) {
-    match &text.transform {
-        Some(transform) => transform.apply(text.x_pt, text.baseline_pt),
-        None => (text.x_pt, text.baseline_pt),
+    let (x, baseline) = (text.geometry.x_pt, text.geometry.baseline_pt);
+    match &text.geometry.transform {
+        Some(transform) => transform.apply(x, baseline),
+        None => (x, baseline),
     }
 }
 
 fn by_position(one: &Run<'_>, other: &Run<'_>) -> std::cmp::Ordering {
     one.text
+        .geometry
         .baseline_pt
-        .total_cmp(&other.text.baseline_pt)
-        .then(one.text.x_pt.total_cmp(&other.text.x_pt))
+        .total_cmp(&other.text.geometry.baseline_pt)
+        .then(one.text.geometry.x_pt.total_cmp(&other.text.geometry.x_pt))
         .then(one.order.cmp(&other.order))
 }
 
 fn by_x(one: &Run<'_>, other: &Run<'_>) -> std::cmp::Ordering {
     one.text
+        .geometry
         .x_pt
-        .total_cmp(&other.text.x_pt)
+        .total_cmp(&other.text.geometry.x_pt)
         .then(one.order.cmp(&other.order))
 }
 
@@ -594,7 +576,9 @@ fn baseline_bands(mut runs: Vec<Run<'_>>, band: f64) -> Vec<Vec<Run<'_>>> {
         let joins = bands
             .last()
             .and_then(|part| part.first())
-            .is_some_and(|first| (first.text.baseline_pt - run.text.baseline_pt).abs() <= band);
+            .is_some_and(|first| {
+                (first.text.geometry.baseline_pt - run.text.geometry.baseline_pt).abs() <= band
+            });
         if joins && let Some(last) = bands.last_mut() {
             last.push(run);
         } else {
@@ -639,28 +623,31 @@ fn banded<T>(
         .enumerate()
         .filter_map(|(index, item)| {
             text_of(item).map(|text| Run {
-                width: text.width_pt.unwrap_or_default(),
+                width: text.width(),
                 text,
                 order: u32::try_from(index).unwrap_or(u32::MAX),
             })
         })
         .collect();
     let band = vocabulary().render.line_band_pt;
-    let lines_stated = runs.iter().any(|run| run.text.line_id != 0);
+    let flow = |text: &Text| {
+        text.word
+            .as_ref()
+            .map_or(page::Flow::Body, |word| word.flow)
+    };
+    let line = |text: &Text| text.word.as_ref().and_then(|word| word.line_id);
+    let lines_stated = runs.iter().any(|run| line(run.text).is_some());
     let mut bands: Vec<Vec<Run<'_>>> = Vec::new();
     if lines_stated {
-        let mut by_line: std::collections::BTreeMap<(u8, u64), Vec<Run<'_>>> =
+        let mut by_line: std::collections::BTreeMap<(page::Flow, page::LineId), Vec<Run<'_>>> =
             std::collections::BTreeMap::new();
-        let mut unstated: std::collections::BTreeMap<u8, Vec<Run<'_>>> =
+        let mut unstated: std::collections::BTreeMap<page::Flow, Vec<Run<'_>>> =
             std::collections::BTreeMap::new();
         for run in runs {
-            if run.text.line_id == 0 {
-                unstated.entry(run.text.flow_rank).or_default().push(run);
+            if let Some(line) = line(run.text) {
+                by_line.entry((flow(run.text), line)).or_default().push(run);
             } else {
-                by_line
-                    .entry((run.text.flow_rank, run.text.line_id))
-                    .or_default()
-                    .push(run);
+                unstated.entry(flow(run.text)).or_default().push(run);
             }
         }
         for (_, group) in by_line {
@@ -671,10 +658,10 @@ fn banded<T>(
         }
         for (rank, group) in unstated {
             for mut part in baseline_bands(group, band) {
-                let baseline = part[0].text.baseline_pt;
+                let baseline = part[0].text.geometry.baseline_pt;
                 if let Some(existing) = bands.iter_mut().find(|existing| {
-                    existing[0].text.flow_rank == rank
-                        && (existing[0].text.baseline_pt - baseline).abs() <= band
+                    flow(existing[0].text) == rank
+                        && (existing[0].text.geometry.baseline_pt - baseline).abs() <= band
                 }) {
                     existing.append(&mut part);
                     existing.sort_by(by_x);
@@ -682,7 +669,7 @@ fn banded<T>(
                     part.sort_by(by_x);
                     let at = bands
                         .iter()
-                        .rposition(|existing| existing[0].text.flow_rank <= rank)
+                        .rposition(|existing| flow(existing[0].text) <= rank)
                         .map_or(0, |index| index + 1);
                     bands.insert(at, part);
                 }
@@ -700,7 +687,7 @@ fn banded<T>(
         else {
             continue;
         };
-        let right_to_left = band[0].text.direction == crate::font::order::Direction::Rtl;
+        let right_to_left = band[0].text.style.direction == crate::font::order::Direction::Rtl;
         let Some(first) = (if right_to_left {
             band.last()
         } else {
@@ -708,10 +695,10 @@ fn banded<T>(
         }) else {
             continue;
         };
-        let (line_x, line_y) = if band.iter().any(|run| run.text.transform.is_some()) {
+        let (line_x, line_y) = if band.iter().any(|run| run.text.geometry.transform.is_some()) {
             reported_place(first.text)
         } else {
-            (band[0].text.x_pt, anchor.text.baseline_pt)
+            (band[0].text.geometry.x_pt, anchor.text.geometry.baseline_pt)
         };
         let mut line = PlacedLine {
             text: String::new(),
@@ -724,9 +711,9 @@ fn banded<T>(
         // right-to-left one.
         let mut end = if right_to_left {
             let last = &band[band.len() - 1];
-            last.text.x_pt + last.width
+            last.text.geometry.x_pt + last.width
         } else {
-            band[0].text.x_pt
+            band[0].text.geometry.x_pt
         };
         let ordered: Vec<&Run<'_>> = if right_to_left {
             band.iter().rev().collect()
@@ -736,21 +723,21 @@ fn banded<T>(
         for run in ordered {
             if !line.text.is_empty() {
                 let space = if right_to_left {
-                    end - (run.text.x_pt + run.width)
+                    end - (run.text.geometry.x_pt + run.width)
                 } else {
-                    run.text.x_pt - end
+                    run.text.geometry.x_pt - end
                 };
-                if run.text.spaced || space > gap {
+                if run.text.style.spaced || space > gap {
                     line.text.push(' ');
                 }
             }
             line.text
                 .push_str(run.text.reported.as_deref().unwrap_or(&run.text.text));
-            line.size_pt = line.size_pt.max(run.text.size_pt);
+            line.size_pt = line.size_pt.max(run.text.geometry.size_pt);
             end = if right_to_left {
-                run.text.x_pt
+                run.text.geometry.x_pt
             } else {
-                run.text.x_pt + run.width
+                run.text.geometry.x_pt + run.width
             };
         }
         lines.push(finish(&band, anchor, line));
@@ -780,16 +767,16 @@ pub(crate) fn detail_lines(items: &[Item]) -> Vec<DetailLine> {
     banded(items, |band, anchor, line| {
         let min_x = band
             .iter()
-            .map(|run| run.text.x_pt)
+            .map(|run| run.text.geometry.x_pt)
             .fold(f64::INFINITY, f64::min);
         let max_x = band
             .iter()
-            .map(|run| run.text.x_pt + run.width)
+            .map(|run| run.text.geometry.x_pt + run.width)
             .fold(f64::NEG_INFINITY, f64::max);
         DetailLine {
             line,
             width_pt: (max_x - min_x).max(0.0),
-            colour: anchor.text.colour,
+            colour: anchor.text.style.colour,
             order: band.iter().map(|run| run.order).min().unwrap_or(0),
         }
     })

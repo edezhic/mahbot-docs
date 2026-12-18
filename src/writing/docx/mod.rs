@@ -68,10 +68,11 @@ use crate::vocabulary::vocabulary;
 
 /// The body part every Word edit rewrites, and the parts a package that saved one of the
 /// conventional files elsewhere names through its own relationships.
-const DOCX_DOCUMENT: &str = "word/document.xml";
+use crate::package::family::DOCX_BODY_PART as DOCX_DOCUMENT;
 const DOCX_SETTINGS: &str = "word/settings.xml";
-const DOCX_STYLES: &str = "word/styles.xml";
-const DOCX_NUMBERING: &str = "word/numbering.xml";
+use crate::package::family::{
+    DOCX_NUMBERING_PART as DOCX_NUMBERING, DOCX_STYLES_PART as DOCX_STYLES,
+};
 
 /// The package directory a docx picture lives in.
 const DOCX_MEDIA: &str = "word/media/";

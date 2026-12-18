@@ -227,22 +227,33 @@ fn scanned<T>(
 /// names none, or names a part the package lacks, belongs to the master whose list names it.
 fn layout_master(parts: &mut impl Parts, layout: &str) -> Option<String> {
     let rels = rels_part_for(layout);
-    let target = scanned(
-        parts,
-        &rels,
-        &["package-relationships"],
-        "Relationship",
-        |scopes, event| {
-            let kind = attr(scopes, event, "Type")?;
-            kind.ends_with("/slideMaster")
-                .then(|| attr(scopes, event, "Target"))
-                .flatten()
-        },
-    )?
-    .into_iter()
-    .next()?;
-    let master = resolve_part(part_directory(layout), &target);
+    let entries = relationship_entries(parts, &rels)?;
+    let master = crate::package::rels::target_where(&entries, part_directory(layout), |kind| {
+        kind.ends_with(crate::package::family::REL_SLIDE_MASTER)
+    })?;
     parts.holds(&master).then_some(master)
+}
+
+/// The relationships `rels` states, naming the part on any fault or loss.
+fn relationship_entries(
+    parts: &mut impl Parts,
+    rels: &str,
+) -> Option<Vec<crate::package::rels::Relationship>> {
+    let bytes = parts.part(rels)?;
+    match crate::package::rels::parse(&bytes) {
+        Ok(declared) => {
+            let mut lines = Vec::new();
+            crate::support::note_ending(&mut lines, rels, declared.cut, declared.lost_chunk);
+            for line in lines {
+                parts.unreadable(line);
+            }
+            Some(declared.entries.unwrap_or_default())
+        }
+        Err(fault) => {
+            parts.unreadable(crate::support::part_note(rels, &fault));
+            None
+        }
+    }
 }
 
 /// The family a placeholder belongs to for a master lookup.
@@ -292,16 +303,9 @@ fn ids(parts: &mut impl Parts, part: &str, element: &str) -> Vec<String> {
 /// Each relationship a `.rels` part states, by its id: the elements are the package-relationships
 /// namespace's, which the vocabulary spells with the default declaration.
 fn relationships(parts: &mut impl Parts, rels: &str) -> HashMap<String, String> {
-    scanned(
-        parts,
-        rels,
-        &["package-relationships"],
-        "Relationship",
-        |scopes, event| Some((attr(scopes, event, "Id")?, attr(scopes, event, "Target")?)),
-    )
-    .unwrap_or_default()
-    .into_iter()
-    .collect()
+    relationship_entries(parts, rels)
+        .map(|entries| crate::package::rels::targets(&entries))
+        .unwrap_or_default()
 }
 
 /// The name `p:sldLayout/p:cSld/@name` gives a layout, or `None` when it states none or a blank one.

@@ -69,7 +69,6 @@ use document_engine::test_support::drawn::{MarkedLine, MarkedPicture, PageMarks}
 use document_engine::vocabulary::Family;
 
 use crate::oracle::chain::Assets;
-use crate::oracle::compare::Error;
 use crate::oracle::compare::cases::Class;
 use crate::oracle::compare::cells::{self, CellOutcome};
 use crate::oracle::compare::fractions::{
@@ -82,6 +81,7 @@ use crate::oracle::compare::metric::{
 };
 use crate::oracle::compare::paint::{self, Area, Box as PaintBox, OfficePixelClass, PathMark};
 use crate::oracle::compare::statements;
+use crate::oracle::compare::{Error, RecordEntry, record_entry};
 use crate::oracle::corpus::{self, Document};
 use crate::oracle::record::{DocumentRecord, LineRecord, PageRecord, PictureRecord, Record};
 use crate::oracle::{Format, TempArea, engine, run};
@@ -372,9 +372,10 @@ pub struct Judged {
 /// so a reader sees that the outside opinion is missing rather than that the engine disagreed with
 /// it.
 ///
-/// A record written under another ambient state — another reading of the pages, another line band,
-/// gap or picture floor — is **refused**: the record's lines, pictures and paints were grouped by
-/// those numbers, so judging with different ones would report the difference as a drawing defect.
+/// A record written under another ambient state — another reading of the pages, another comparison,
+/// another line band, gap or picture floor — is **refused**: the record's lines, pictures and paints
+/// were grouped by those numbers, so judging with different ones would report the difference as a
+/// drawing defect.
 /// The refusal is the same one `verify` answers, and it is answered before a page is judged.
 ///
 /// The Office half runs on a machine whose faces match the record's, and says so when they do not:
@@ -432,7 +433,7 @@ pub fn run(
         Err(reason) => (Err(reason), None),
     };
     let fractions = match (&record, &pages_absence) {
-        (Ok(record), None) => match Fractions::read(root, &record.documents) {
+        (Ok(record), None) => match Fractions::read_for(root, record) {
             Ok(fractions) => Some(fractions),
             Err(reason) => return Err(Error::Refused(reason)),
         },
@@ -466,7 +467,7 @@ pub fn run(
             let mut outcome = match &record {
                 Ok(record) => compare_entry_with_marks(
                     document,
-                    record.documents.get(document.id),
+                    record_entry(record, document.id),
                     &rendered,
                     &marks,
                     tolerances,
@@ -499,7 +500,7 @@ pub fn run(
         }
         if document.format == Format::Xlsx {
             let mut outcome = match &record {
-                Ok(record) => cells::compare(document, &built, record.documents.get(document.id)),
+                Ok(record) => cells::compare(document, &built, record_entry(record, document.id)),
                 Err(reason) => CellOutcome::uncovered(
                     document.id,
                     format!("the record cannot be read: {reason}"),
@@ -531,25 +532,35 @@ pub fn run(
 /// by the test-support surface: the painted areas, paths, line colours and paint order the public
 /// answer does not carry.
 ///
-/// `entry` is `None` when the record covers no such document, which is reported as not compared
-/// rather than as a divergence: the comparison has no outside opinion to judge against.
+/// A document the record does not cover — refused or absent — is reported as not compared rather
+/// than as a divergence: the comparison has no outside opinion to judge against.
 #[must_use]
 pub fn compare_entry_with_marks(
     document: &Document,
-    entry: Option<&DocumentRecord>,
+    entry: RecordEntry<'_>,
     rendered: &Rendered,
     marks: &[PageMarks],
     tolerances: &OfficeTolerances,
 ) -> DocumentOutcome {
-    let Some(entry) = entry else {
-        return uncovered(
-            document,
-            rendered,
-            &format!(
-                "the record holds no entry for {}: run the oracle's `record` mode to cover it",
-                document.id
-            ),
-        );
+    let entry = match entry {
+        RecordEntry::Entry(entry) => entry,
+        RecordEntry::Refused(reason) => {
+            return uncovered(
+                document,
+                rendered,
+                &format!("the record refused {}: {reason}", document.id),
+            );
+        }
+        RecordEntry::Missing => {
+            return uncovered(
+                document,
+                rendered,
+                &format!(
+                    "the record holds no entry for {}: run the oracle's `record` mode to cover it",
+                    document.id
+                ),
+            );
+        }
     };
     let family = family_of(document.format);
     let mut outcome = DocumentOutcome {
@@ -2595,8 +2606,13 @@ mod tests {
             document_engine::render::Faces::system(),
         );
         let tolerances = tolerances();
-        let mut outcome =
-            compare_entry_with_marks(document, Some(entry), &rendered, &marks, &tolerances);
+        let mut outcome = compare_entry_with_marks(
+            document,
+            RecordEntry::Entry(entry),
+            &rendered,
+            &marks,
+            &tolerances,
+        );
         // The structure stays byte for byte the same; only the drawn picture changes.
         let document_engine::render::Rendered::Pages { pages, .. } = &mut rendered else {
             panic!("the engine renders the fills-and-outlines deck");
@@ -2658,8 +2674,13 @@ mod tests {
         };
         pages[0].width_pt += 10.0;
         let tolerances = tolerances();
-        let mut outcome =
-            compare_entry_with_marks(document, Some(entry), &rendered, &marks, &tolerances);
+        let mut outcome = compare_entry_with_marks(
+            document,
+            RecordEntry::Entry(entry),
+            &rendered,
+            &marks,
+            &tolerances,
+        );
         let mut controls = Vec::new();
         let mut controls_done = false;
         compare_pixels(

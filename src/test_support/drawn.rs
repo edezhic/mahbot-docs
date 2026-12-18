@@ -162,7 +162,7 @@ fn marks_of(page: &Page, index: usize, picture_over_budget: bool) -> PageMarks {
         });
     }
     PageMarks {
-        number: page.number.unwrap_or(index + 1),
+        number: page.identity.number.unwrap_or(index + 1),
         lines,
         pictures,
         fills,

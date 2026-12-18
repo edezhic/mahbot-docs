@@ -87,14 +87,6 @@ static EXTENDED_FORMULA: LazyLock<Regex> = LazyLock::new(|| {
     .expect("an extended formula must be a pattern")
 });
 
-/// The two ends a whole-line reference names: `$B` as a column and `$7` as a row. A cell's own
-/// token states both in one pattern, in [`cell_token`].
-static COLUMN_TOKEN: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^(\$?)([A-Za-z]{1,3})$").expect("a column token must be a pattern")
-});
-static ROW_TOKEN: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^(\$?)(\d+)$").expect("a row token must be a pattern"));
-
 /// A conditional format's `<formula>`: the open tag, the formula's own text, and the close.
 static RULE_FORMULA: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(&format!(
@@ -199,36 +191,36 @@ struct CellToken<'a> {
 
 /// `$A$1` split into its markers, its column and its row.
 fn cell_token(token: &str) -> Option<CellToken<'_>> {
-    static PATTERN: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"^(\$?)([A-Za-z]{1,3})(\$?)(\d+)$").expect("a cell token must be a pattern")
-    });
-    let captures = PATTERN.captures(token)?;
+    let address = crate::package::address::parse_cell(token)?;
+    let column_part = address.column.as_ref()?;
+    let row_part = address.row.as_ref()?;
+    if !(1..=3).contains(&column_part.text.len()) {
+        return None;
+    }
     Some(CellToken {
-        column_marker: captures.get(1).map_or("", |found| found.as_str()),
-        column: xml::column_of(captures.get(2).map_or("", |found| found.as_str()))?,
-        row_marker: captures.get(3).map_or("", |found| found.as_str()),
-        row: captures
-            .get(4)
-            .and_then(|found| found.as_str().parse().ok())?,
+        column_marker: if column_part.absolute { "$" } else { "" },
+        column: crate::package::address::column_value(column_part.text)?,
+        row_marker: if row_part.absolute { "$" } else { "" },
+        row: row_part.text.parse().ok()?,
     })
 }
 
 /// `$B` split into its marker and its letters.
 fn column_token(token: &str) -> Option<(&str, &str)> {
-    let captures = COLUMN_TOKEN.captures(token)?;
-    Some((
-        captures.get(1).map_or("", |found| found.as_str()),
-        captures.get(2).map_or("", |found| found.as_str()),
-    ))
+    let address = crate::package::address::parse(token)?;
+    address.row.is_none().then_some(())?;
+    let part = address.column?;
+    (1..=3)
+        .contains(&part.text.len())
+        .then_some((if part.absolute { "$" } else { "" }, part.text))
 }
 
 /// `$7` split into its marker and its digits.
 fn row_token(token: &str) -> Option<(&str, &str)> {
-    let captures = ROW_TOKEN.captures(token)?;
-    Some((
-        captures.get(1).map_or("", |found| found.as_str()),
-        captures.get(2).map_or("", |found| found.as_str()),
-    ))
+    let address = crate::package::address::parse(token)?;
+    address.column.is_none().then_some(())?;
+    let part = address.row?;
+    Some((if part.absolute { "$" } else { "" }, part.text))
 }
 
 /// A range or an address (`A1:C5`, `$A$1:$B$2`, `B:D`, `3:7`), both ends moved; a value in another
@@ -275,30 +267,26 @@ fn delete_range(low: u64, high: u64, at: u64) -> Option<(u64, u64)> {
     reason = "a tri-state: the outer `None` is a token that names no line, the inner one a range the delete emptied"
 )]
 fn delete_line_ref(reference: &str, kind: &str, at: u64) -> Option<Option<String>> {
-    let pattern: &Regex = if kind == COLUMN {
-        &COLUMN_TOKEN
-    } else {
-        &ROW_TOKEN
-    };
     let parts: Vec<&str> = reference.split(':').collect();
-    let lines: Vec<Option<regex::Captures<'_>>> =
-        parts.iter().map(|part| pattern.captures(part)).collect();
-    if parts.len() > 2 || lines.iter().any(Option::is_none) {
+    if parts.len() > 2 {
         return None;
     }
-    let numbers: Vec<u64> = lines
+    let tokens: Vec<(&str, u64)> = parts
         .iter()
-        .flatten()
-        .map(|captures| {
-            let body = captures.get(2).map_or("", |found| found.as_str());
+        .map(|part| {
             if kind == COLUMN {
-                u64::try_from(xml::column_of(body).unwrap_or(0).saturating_add(1))
-                    .unwrap_or(u64::MAX)
+                let (marker, letters) = column_token(part)?;
+                let number = u64::try_from(crate::package::address::column_value(letters)?)
+                    .ok()?
+                    .saturating_add(1);
+                Some((marker, number))
             } else {
-                body.parse().unwrap_or(0)
+                let (marker, digits) = row_token(part)?;
+                Some((marker, digits.parse().ok()?))
             }
         })
-        .collect();
+        .collect::<Option<Vec<_>>>()?;
+    let numbers: Vec<u64> = tokens.iter().map(|(_, number)| *number).collect();
     let low = numbers.iter().copied().min().unwrap_or(0);
     let high = numbers.iter().copied().max().unwrap_or(0);
     let Some((span_low, span_high)) = delete_range(low, high, at) else {
@@ -311,14 +299,10 @@ fn delete_line_ref(reference: &str, kind: &str, at: u64) -> Option<Option<String
         .iter()
         .position(|number| *number == high)
         .unwrap_or(0);
-    let rebuilt: Vec<String> = lines
+    let rebuilt: Vec<String> = tokens
         .iter()
         .enumerate()
-        .map(|(index, line)| {
-            let marker = line
-                .as_ref()
-                .and_then(|captures| captures.get(1))
-                .map_or("", |found| found.as_str());
+        .map(|(index, (marker, _))| {
             let number = if index == highest {
                 span_high
             } else {
@@ -1398,7 +1382,7 @@ fn stale_refs(
     let declares = |what: &str| {
         relations
             .iter()
-            .any(|rel| rel.rel_type.ends_with(&format!("/{what}")))
+            .any(|rel| rel.kind.ends_with(&format!("/{what}")))
     };
     let moved_part = |what: &str,
                       addresses: fn(&str) -> Vec<String>,
@@ -1406,7 +1390,7 @@ fn stale_refs(
      -> Result<bool, Failure> {
         for relation in relations
             .iter()
-            .filter(|rel| rel.rel_type.ends_with(&format!("/{what}")))
+            .filter(|rel| rel.kind.ends_with(&format!("/{what}")))
         {
             let target = resolve_part(base, &relation.target);
             match editor.read(&target)? {
@@ -2112,5 +2096,18 @@ mod tests {
         assert_eq!(kept, r#"<hyperlinks><hyperlink ref="A2"/></hyperlinks>"#);
         let gone = counted_container(block, &xml::element_pattern("hyperlink"), |_| None);
         assert_eq!(gone, "");
+    }
+
+    #[test]
+    fn a_shift_token_keeps_its_own_acceptance() {
+        assert!(cell_token("$a$1").is_some());
+        assert!(
+            cell_token("ABCD1").is_none(),
+            "more than three letters is no token"
+        );
+        assert!(cell_token("A1B").is_none());
+        assert_eq!(column_token("$b"), Some(("$", "b")));
+        assert_eq!(row_token("$7"), Some(("$", "7")));
+        assert!(row_token("0").is_some(), "no grid bound here");
     }
 }

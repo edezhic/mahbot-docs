@@ -1,4 +1,5 @@
 {
+  "shape": "sha256-fbde6679db2bd1e350dacd5b7ee03b9817479d912f2c53399bcce8e2377d461a",
   "id": "pptx/deck",
   "format": "pptx",
   "direct": false,
@@ -601,6 +602,12 @@
       }
     ]
   },
+  "engine_faces": [
+    {
+      "face": "Carlito",
+      "digest": "b4ff23ba370cc95a3c349336b73f9c28514a1371210f89832efc85c4b1ea7131"
+    }
+  ],
   "engine_computed": [],
   "not_shown": [
     "speaker notes: the export asks for slides, not notes pages, so no notes page is drawn",

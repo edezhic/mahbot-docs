@@ -722,7 +722,7 @@ pub(super) fn styles_part(editor: &mut Editor) -> Result<String, Failure> {
     let rels = editor.read(WORKBOOK_RELS)?.unwrap_or_default();
     Ok(relationships(&rels)
         .into_iter()
-        .find(|rel| rel.rel_type == STYLES_REL_TYPE)
+        .find(|rel| rel.kind == STYLES_REL_TYPE)
         .map_or_else(
             || super::STYLES.to_string(),
             |rel| resolve_part(part_directory(WORKBOOK), &rel.target),
@@ -763,7 +763,7 @@ pub(super) fn name_styles_part(editor: &mut Editor, name: &str) -> Result<bool, 
     let rels = rels.unwrap_or_default();
     if relationships(&rels)
         .iter()
-        .any(|rel| rel.rel_type == STYLES_REL_TYPE)
+        .any(|rel| rel.kind == STYLES_REL_TYPE)
     {
         return Ok(true);
     }

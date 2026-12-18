@@ -34,12 +34,14 @@
 
 use super::chart;
 use super::{
-    Declared, Family, Part, Relationship, Rels, ZipEntry, append_entity, flatten, malformed,
-    part_malformed_note, read_relationships, read_zip_entry, relationship_targets,
-    relationships_noted, resolve_part, scan_names, unopened_parts, unreadable, write_media_parts,
+    Declared, Family, Part, Relationship, Rels, ZipEntry, append_entity, bound_unreadable,
+    discard_artifacts, flatten, malformed, part_malformed_note, part_note, read_relationships,
+    read_zip_entry, related_part, relationship_targets, relationships_noted, resolve_part,
+    scan_names, unopened_parts, unreadable, write_media_parts,
 };
 use crate::names::Scopes;
 use crate::numfmt;
+use crate::package::Package;
 use crate::reading::output::{column_letters, note, sheet_header, text_block, text_lines};
 use crate::reading::{DocOutcome, SkippedImages, ensure_out_dir};
 use crate::support::{
@@ -52,32 +54,20 @@ use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap, HashSet};
-use std::io::{Cursor, Read, Seek};
+use std::io::{Read, Seek};
 use std::path::Path;
-use zip::ZipArchive;
 
-/// Part holding the workbook's sheet names and their relationship ids.
-pub(crate) const WORKBOOK_PART: &str = "xl/workbook.xml";
-/// Relationships of the workbook part: sheet relationship id -> sheet part.
-const WORKBOOK_RELS_PART: &str = "xl/_rels/workbook.xml.rels";
-/// Part holding the strings the `t="s"` cells index into.
-pub(crate) const SHARED_STRINGS_PART: &str = "xl/sharedStrings.xml";
-/// Part holding the workbook's cell formats.
-const STYLES_PART: &str = "xl/styles.xml";
+use crate::package::family::{
+    REL_CHART, REL_CHART_EX, REL_CHARTSHEET, REL_COMMENTS, REL_DRAWING, REL_PERSON,
+    REL_SHARED_STRINGS, REL_STYLES, REL_THREADED_COMMENT, WORKBOOK_RELS_PART, XLSX_CHARTS_PREFIX,
+    XLSX_CHARTSHEETS_PREFIX, XLSX_DIAGRAMS_PREFIX, XLSX_EMBEDDINGS_PREFIX, XLSX_MEDIA_PREFIX,
+    XLSX_STYLES_PART as STYLES_PART,
+};
+pub(crate) use crate::package::family::{SHARED_STRINGS_PART, WORKBOOK_PART};
 /// Base a worksheet's relationships resolve against: a comment target is relative to it.
-const SHEET_BASE: &str = "xl/worksheets/";
-/// Prefix of the embedded-media parts in an Excel package.
-const XLSX_MEDIA_PREFIX: &str = "xl/media/";
-/// Charts in an Excel package: `xl/charts/chart<N>.xml`.
-const XLSX_CHARTS_PREFIX: &str = "xl/charts/";
-/// The data part of each SmartArt diagram (`xl/diagrams/data<N>.xml`), never read.
-const XLSX_DIAGRAMS_PREFIX: &str = "xl/diagrams/";
-/// The objects a workbook embeds (`xl/embeddings/`), whose bytes are never opened.
-const XLSX_EMBEDDINGS_PREFIX: &str = "xl/embeddings/";
-/// The directory chart sheets live in: such a sheet is one chart over its whole tab.
-const XLSX_CHARTSHEETS_PREFIX: &str = "xl/chartsheets/";
+const SHEET_BASE: &str = crate::package::family::XLSX_WORKSHEETS_PREFIX;
 /// The tail of the relationship kind naming a chart sheet (`…/relationships/chartsheet`).
-const CHART_SHEET_REL: &str = "/chartsheet";
+const CHART_SHEET_REL: &str = REL_CHARTSHEET;
 
 /// Extract sheet text and embedded images from an `.xlsx`/`.xlsm` package: every sheet in
 /// workbook order as `Sheet "<name>":` plus one indented line per valued cell, with hidden
@@ -91,14 +81,29 @@ pub(crate) fn convert_xlsx(
     out_dir: &Path,
     formula: &crate::FormulaInput,
 ) -> DocOutcome {
-    let Ok(mut archive) = ZipArchive::new(Cursor::new(bytes)) else {
+    let Ok(mut archive) = Package::open(bytes) else {
         return unreadable(Family::Xlsx);
     };
+    let out_dir_existed = out_dir.exists();
+    let outcome = convert_xlsx_package(&mut archive, out_dir, formula);
+    if let Some(error) = archive.fault() {
+        discard_artifacts(&outcome, out_dir, out_dir_existed);
+        return bound_unreadable(Family::Xlsx, error);
+    }
+    outcome
+}
+
+/// [`convert_xlsx`] over a package already opened under both bounds.
+fn convert_xlsx_package<R: Read + Seek>(
+    archive: &mut Package<R>,
+    out_dir: &Path,
+    formula: &crate::FormulaInput,
+) -> DocOutcome {
     let mut notes = Vec::new();
     // The workbook part is read in one walk: sheets, date system and defined names come out
     // of it, along with whether the part was cut short.
     let mut scopes = Scopes::new();
-    let workbook = match read_zip_entry(&mut archive, WORKBOOK_PART).bytes() {
+    let workbook = match read_zip_entry(archive, WORKBOOK_PART).bytes() {
         Some(xml) => match workbook(&xml, &mut scopes) {
             Ok(workbook) => {
                 crate::support::note_depth(&mut notes, &scopes, WORKBOOK_PART);
@@ -118,14 +123,18 @@ pub(crate) fn convert_xlsx(
     // read back — leaves every part at its conventional name, which `rels_lost` says once; one whose
     // walk stopped on a fault is named with the part and the fault, and no generic note is added
     // beside it.
-    let workbook_rels = relationships_noted(&mut archive, WORKBOOK_RELS_PART, &mut notes);
+    let workbook_rels = relationships_noted(archive, WORKBOOK_RELS_PART, &mut notes);
     let rels_lost = matches!(&workbook_rels, Rels::Absent);
     let rels = workbook_rels.or_default();
 
     // Named by kind like the styles part, so a producer laying it out elsewhere is read.
-    let shared_part = related_part(&rels, "/sharedStrings", "xl/")
-        .unwrap_or_else(|| SHARED_STRINGS_PART.to_owned());
-    let shared = read_shared_strings(&mut archive, &shared_part, &mut notes);
+    let shared_part = related_part(
+        &rels,
+        "xl/",
+        |kind| kind.ends_with(REL_SHARED_STRINGS),
+        SHARED_STRINGS_PART,
+    );
+    let shared = read_shared_strings(archive, &shared_part, &mut notes);
     let shared = shared.as_slice();
 
     ensure_out_dir(out_dir);
@@ -144,14 +153,14 @@ pub(crate) fn convert_xlsx(
     // The formulas are computed once, over the package this reader already holds: a cell's line
     // shows the value the engine computed beside the formula, and the file's own value where the
     // two differ.
-    let computed = formula::compute(&mut formula::ZipPackage(&mut archive), formula);
+    let computed = formula::compute(&mut formula::ZipPackage(archive), formula);
     notes.extend(computed.notes());
-    let persons = read_persons(&mut archive, &rels, &mut notes);
-    let styles = read_styles(&mut archive, &rels, &mut notes);
+    let persons = read_persons(archive, &rels, &mut notes);
+    let styles = read_styles(archive, &rels, &mut notes);
     let mut unshown = Unshown::default();
     let mut skipped = SkippedImages::default();
     let images = write_media_parts(
-        &mut archive,
+        archive,
         XLSX_MEDIA_PREFIX,
         out_dir,
         &mut skipped,
@@ -163,9 +172,9 @@ pub(crate) fn convert_xlsx(
         styles: &styles,
         date1904: workbook.date1904,
     };
-    let charts = chart::read_charts(&mut archive, XLSX_CHARTS_PREFIX, workbook.date1904);
+    let charts = chart::read_charts(archive, XLSX_CHARTS_PREFIX, workbook.date1904);
     let (mut blocks, lost, chart_sheets, described) = sheet_blocks(
-        &mut archive,
+        archive,
         &workbook,
         &rels,
         &book,
@@ -178,7 +187,7 @@ pub(crate) fn convert_xlsx(
     // Census after the sheets: a chart sheet draws one of its charts, and a chart printed
     // where it sits is not a loss.
     unshown.merge(&unopened_parts(
-        &mut archive,
+        archive,
         XLSX_CHARTS_PREFIX,
         Some(XLSX_DIAGRAMS_PREFIX),
         XLSX_EMBEDDINGS_PREFIX,
@@ -201,6 +210,13 @@ pub(crate) fn convert_xlsx(
         ));
     }
     notes.extend(skipped.notes());
+    // The parts the formula reader could not read are named last, once the reading's own walks
+    // have named the parts they share with it.
+    for note in computed.part_notes() {
+        if !notes.contains(note) {
+            notes.push(note.clone());
+        }
+    }
     let text = blocks.join("\n\n").trim_end().to_string();
     DocOutcome::text(text, images, notes, unshown)
 }
@@ -210,7 +226,7 @@ pub(crate) fn convert_xlsx(
 /// caller's census so no chart is named twice — and those printed where they sit.
 #[expect(clippy::too_many_arguments)] // one parameter per part the walk threads through
 fn sheet_blocks<R: Read + Seek>(
-    archive: &mut ZipArchive<R>,
+    archive: &mut Package<R>,
     workbook: &Workbook,
     rels: &[Relationship],
     book: &Book<'_>,
@@ -707,7 +723,7 @@ fn shared_strings(xml: &[u8], scopes: &mut Scopes) -> Result<(Vec<String>, bool)
 /// reader found. A chunk that is not valid UTF-8 is named with the part beside the strings around it.
 /// A missing table keeps the loss its cells already state.
 fn read_shared_strings<R: Read + Seek>(
-    archive: &mut ZipArchive<R>,
+    archive: &mut Package<R>,
     part: &str,
     notes: &mut Vec<String>,
 ) -> Vec<String> {
@@ -959,7 +975,7 @@ fn xf_base_id(scopes: &Scopes, event: &BytesStart<'_>) -> Base {
 /// The workbook's styles part: the first relationship whose kind names a styles
 /// part, else the conventional name.
 fn styles_part(rels: &[Relationship]) -> String {
-    related_part(rels, "/styles", "xl/").unwrap_or_else(|| STYLES_PART.to_owned())
+    related_part(rels, "xl/", |kind| kind.ends_with(REL_STYLES), STYLES_PART)
 }
 
 /// The workbook's cell formats, read from the part its `/styles` relationship names (the
@@ -972,11 +988,11 @@ fn styles_part(rels: &[Relationship]) -> String {
 /// formats-lost note, and a chunk that is not valid UTF-8 is named with the part beside the formats
 /// around it.
 fn read_styles<R: Read + Seek>(
-    archive: &mut ZipArchive<R>,
+    archive: &mut Package<R>,
     rels: &[Relationship],
     notes: &mut Vec<String>,
 ) -> Styles {
-    let declared = relationship_target(rels, "/styles").is_some();
+    let declared = rels.iter().any(|rel| rel.kind.ends_with(REL_STYLES));
     let part = styles_part(rels);
     let mut scopes = Scopes::new();
     let read = match read_zip_entry(archive, &part) {
@@ -1018,7 +1034,7 @@ fn read_styles<R: Read + Seek>(
 /// delivers the relationships it reached — the entries before the cut are what the
 /// sheet's pictures and charts are named by — and the loss is named with the part.
 fn sheet_relationships<R: Read + Seek>(
-    archive: &mut ZipArchive<R>,
+    archive: &mut Package<R>,
     part: &str,
     name: &str,
     notes: &mut Vec<String>,
@@ -1044,27 +1060,13 @@ fn sheet_relationships<R: Read + Seek>(
     }
 }
 
-/// The first relationship of `rels` whose kind names `suffix`, as the raw
-/// `Target` it points at.
-fn relationship_target<'a>(rels: &'a [Relationship], suffix: &str) -> Option<&'a str> {
-    rels.iter()
-        .find(|rel| rel.kind.ends_with(suffix))
-        .map(|rel| rel.target.as_str())
-}
-
-/// The package part of `base` the first relationship whose kind names `suffix` points at: a
-/// relative target is resolved against `base`, an absolute one is already a package path.
-fn related_part(rels: &[Relationship], suffix: &str, base: &str) -> Option<String> {
-    relationship_target(rels, suffix).map(|target| resolve_part(base, target))
-}
-
 /// The chart parts a sheet draws, in order: a chart sheet's own chart, named by its
 /// relationships or by the drawing it references (what Excel writes), and a worksheet's
 /// charts, named by its drawing — which may hold several. A drawing this reader cannot follow names
 /// no chart, and the census names the chart part it would have described; a drawing whose own
 /// relationships cannot be read is named in `notes` with the part and the fault.
 fn sheet_charts<R: Read + Seek>(
-    archive: &mut ZipArchive<R>,
+    archive: &mut Package<R>,
     part: &str,
     rels: &[Relationship],
     notes: &mut Vec<String>,
@@ -1073,14 +1075,14 @@ fn sheet_charts<R: Read + Seek>(
     let mut charts: Vec<String> = Vec::new();
     for rel in rels
         .iter()
-        .filter(|rel| rel.kind.ends_with("/chart") || rel.kind.ends_with("/chartEx"))
+        .filter(|rel| rel.kind.ends_with(REL_CHART) || rel.kind.ends_with(REL_CHART_EX))
     {
         let chart = resolve_part(base, &rel.target);
         if !charts.contains(&chart) {
             charts.push(chart);
         }
     }
-    for rel in rels.iter().filter(|rel| rel.kind.ends_with("/drawing")) {
+    for rel in rels.iter().filter(|rel| rel.kind.ends_with(REL_DRAWING)) {
         let drawing = resolve_part(base, &rel.target);
         let Some(xml) = read_zip_entry(archive, &drawing).bytes() else {
             continue;
@@ -1104,23 +1106,28 @@ fn sheet_charts<R: Read + Seek>(
 /// thread's author unresolved, which its sheet says. A part holding a chunk that is not valid UTF-8
 /// is read around it, and the part is named with the hole.
 fn read_persons<R: Read + Seek>(
-    archive: &mut ZipArchive<R>,
+    archive: &mut Package<R>,
     rels: &[Relationship],
     notes: &mut Vec<String>,
 ) -> HashMap<String, String> {
-    let Some(part) = related_part(rels, "/person", "xl/") else {
+    let Some(part) =
+        crate::package::rels::target_where(rels, "xl/", |kind| kind.ends_with(REL_PERSON))
+    else {
         return HashMap::new();
     };
     let Some(xml) = read_zip_entry(archive, &part).bytes() else {
         return HashMap::new();
     };
-    let Some((persons, lost_chunk)) = scan_names(&xml, &["person"], person_entry) else {
-        return HashMap::new();
-    };
-    if lost_chunk {
-        notes.push(crate::support::part_lost_chunk_note(&part));
+    match scan_names(&xml, &["person"], person_entry) {
+        Ok((persons, cut, lost_chunk)) => {
+            crate::support::note_ending(notes, &part, cut, lost_chunk);
+            persons.into_iter().collect()
+        }
+        Err(fault) => {
+            notes.push(part_note(&part, &fault));
+            HashMap::new()
+        }
     }
-    persons.into_iter().collect()
 }
 
 /// One `<person id displayName/>` entry, or `None` when either attribute is absent. The display name
@@ -1419,7 +1426,7 @@ fn threaded_comments(xml: &[u8], persons: &HashMap<String, String>) -> Option<Co
 /// the legacy stub of its own discussion. Each unreadable part gets a note of its own, and one cut
 /// short or holding a chunk that is not valid UTF-8 is named with its own name.
 fn cell_comments<R: Read + Seek>(
-    archive: &mut ZipArchive<R>,
+    archive: &mut Package<R>,
     rels: &[Relationship],
     name: &str,
     persons: &HashMap<String, String>,
@@ -1428,8 +1435,9 @@ fn cell_comments<R: Read + Seek>(
     // Every comment of a cell is kept, in the order the parts read: a threaded
     // discussion is a thread, so its entries are all shown.
     let mut by_cell: BTreeMap<String, Vec<Comment>> = BTreeMap::new();
-    if let Some(target) = relationship_target(rels, "/comments") {
-        let part = resolve_part(SHEET_BASE, target);
+    if let Some(part) =
+        crate::package::rels::target_where(rels, SHEET_BASE, |kind| kind.ends_with(REL_COMMENTS))
+    {
         match read_zip_entry(archive, &part)
             .bytes()
             .and_then(|xml| legacy_comments(&xml))
@@ -1450,8 +1458,9 @@ fn cell_comments<R: Read + Seek>(
             None => notes.push(note("note_xlsx_comments_unreadable", &[("name", name)])),
         }
     }
-    if let Some(target) = relationship_target(rels, "/threadedComment") {
-        let part = resolve_part(SHEET_BASE, target);
+    if let Some(part) = crate::package::rels::target_where(rels, SHEET_BASE, |kind| {
+        kind.ends_with(REL_THREADED_COMMENT)
+    }) {
         match read_zip_entry(archive, &part)
             .bytes()
             .and_then(|xml| threaded_comments(&xml, persons))
@@ -2322,11 +2331,24 @@ impl CellLine {
 /// The position of a cell address as `(column, row)`: a zero-based column and a
 /// one-based row (`B12` -> `(1, 12)`), or `None` when the address is not one.
 fn cell_position(reference: &str) -> Option<(u32, u32)> {
-    let column = column_index(reference)?;
-    let row = reference
-        .trim_start_matches(|character: char| character.is_ascii_alphabetic())
-        .parse()
-        .ok()?;
+    if let Some(address) = crate::package::address::parse_cell(reference) {
+        if address.absolute() {
+            return None;
+        }
+        let column = crate::package::address::column_index(address.column?.text)?;
+        let row = address.row?.text.parse().ok()?;
+        return Some((column, row));
+    }
+    // Rust's `u32` parser accepts a leading `+`, which this reader has always read as a row.
+    let letters = reference
+        .bytes()
+        .take_while(u8::is_ascii_alphabetic)
+        .count();
+    if letters == 0 || reference.as_bytes().get(letters) != Some(&b'+') {
+        return None;
+    }
+    let column = crate::package::address::column_index(&reference[..letters])?;
+    let row = reference[letters..].parse().ok()?;
     Some((column, row))
 }
 
@@ -5066,7 +5088,7 @@ two</t></is></c><c r="C1" t="inlineStr"><is><t>cr&#13;&#10;lf</t></is></c><c r="
             b"<personList><person id=\"1\" displayName=\"Ann\"/><person id=\"2\" displayName=\"bad \xff\"/></personList>"
                 as &[u8],
         )]);
-        let mut archive = ZipArchive::new(std::io::Cursor::new(bytes)).expect("a package");
+        let mut archive = Package::open(&bytes).expect("a package");
         let rels = [Relationship {
             id: "rId1".to_owned(),
             kind: "http://schemas.openxmlformats.org/officeDocument/2017/10/relationships/person"
@@ -5082,5 +5104,21 @@ two</t></is></c><c r="C1" t="inlineStr"><is><t>cr&#13;&#10;lf</t></is></c><c r="
             )),
             "the part names its hole: {notes:?}"
         );
+    }
+
+    #[test]
+    fn a_cell_position_keeps_its_own_acceptance() {
+        assert_eq!(cell_position("A1"), Some((0, 1)));
+        assert_eq!(cell_position("b12"), Some((1, 12)));
+        assert_eq!(cell_position("$A$1"), None, "a pin is not read here");
+        assert_eq!(cell_position("ZZZZ1"), Some((475_253, 1)), "no grid bound");
+        assert_eq!(
+            cell_position("A0"),
+            Some((0, 0)),
+            "a row is parsed as a u32"
+        );
+        assert_eq!(cell_position("A4294967296"), None);
+        assert_eq!(cell_position("A1B2"), None);
+        assert_eq!(cell_position("A+1"), Some((0, 1)));
     }
 }

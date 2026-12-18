@@ -6,7 +6,6 @@
 
 use crate::vocabulary::Family;
 use crate::writing::opc;
-use crate::writing::xml;
 
 use super::errors::{self, TemplateError};
 
@@ -261,53 +260,25 @@ pub(super) struct Selection {
     pub templated: Vec<(String, String)>,
 }
 
-const CONTENT_TYPES: &str = "[Content_Types].xml";
-const ROOT_RELS: &str = "_rels/.rels";
-
-/// The Word family's main document part.
-const DOCX_DOCUMENT: &str =
-    "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml";
-/// The Word family's macro-enabled main document part.
-const DOCX_MACRO_DOCUMENT: &str = "application/vnd.ms-word.document.macroEnabled.main+xml";
-/// The Word family's template main part.
-const DOCX_TEMPLATE: &str =
-    "application/vnd.openxmlformats-officedocument.wordprocessingml.template.main+xml";
-/// The Word family's macro-enabled template main part.
-const DOCX_MACRO_TEMPLATE: &str = "application/vnd.ms-word.template.macroEnabledTemplate.main+xml";
-
-const DOCX_HEADER: &str =
-    "application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml";
-const DOCX_FOOTER: &str =
-    "application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml";
-const DOCX_FOOTNOTES: &str =
-    "application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml";
-const DOCX_COMMENTS: &str =
-    "application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml";
-const PPTX_SLIDE: &str = "application/vnd.openxmlformats-officedocument.presentationml.slide+xml";
-const PPTX_MASTER: &str =
-    "application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml";
-const PPTX_LAYOUT: &str =
-    "application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml";
-const PPTX_PRESENTATION: &str =
-    "application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml";
-const XLSX_MAIN: &str =
-    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml";
-const XLSX_MACRO: &str = "application/vnd.ms-excel.sheet.macroEnabled.main+xml";
-const XLSX_SHEET: &str =
-    "application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml";
-
-/// The settings part, and the core, app and custom document properties: the four parts the
-/// reference renders without line breaks.
-const SETTINGS_TYPE: &str =
-    "application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml";
-const CORE_PROPERTIES_TYPE: &str = "application/vnd.openxmlformats-package.core-properties+xml";
-const APP_PROPERTIES_TYPE: &str =
-    "application/vnd.openxmlformats-officedocument.extended-properties+xml";
-const CUSTOM_PROPERTIES_TYPE: &str =
-    "application/vnd.openxmlformats-officedocument.custom-properties+xml";
-const DIAGRAM_DATA_TYPE: &str =
-    "application/vnd.openxmlformats-officedocument.drawingml.diagramData+xml";
-const DIAGRAM_DRAWING_TYPE: &str = "application/vnd.ms-office.drawingml.diagramDrawing+xml";
+use crate::package::content_types::{ContentTypes, set_type};
+use crate::package::family::{
+    APP_PROPERTIES_CONTENT_TYPE as APP_PROPERTIES_TYPE, CONTENT_TYPES,
+    CORE_PROPERTIES_CONTENT_TYPE as CORE_PROPERTIES_TYPE,
+    CUSTOM_PROPERTIES_CONTENT_TYPE as CUSTOM_PROPERTIES_TYPE,
+    DIAGRAM_DATA_CONTENT_TYPE as DIAGRAM_DATA_TYPE,
+    DIAGRAM_DRAWING_CONTENT_TYPE as DIAGRAM_DRAWING_TYPE,
+    DOCX_COMMENTS_CONTENT_TYPE as DOCX_COMMENTS, DOCX_FOOTER_CONTENT_TYPE as DOCX_FOOTER,
+    DOCX_FOOTNOTES_CONTENT_TYPE as DOCX_FOOTNOTES, DOCX_HEADER_CONTENT_TYPE as DOCX_HEADER,
+    DOCX_MACRO_MAIN_CONTENT_TYPE as DOCX_MACRO_DOCUMENT,
+    DOCX_MACRO_TEMPLATE_CONTENT_TYPE as DOCX_MACRO_TEMPLATE,
+    DOCX_MAIN_CONTENT_TYPE as DOCX_DOCUMENT, DOCX_SETTINGS_CONTENT_TYPE as SETTINGS_TYPE,
+    DOCX_TEMPLATE_CONTENT_TYPE as DOCX_TEMPLATE,
+    OFFICE_DOCUMENT_REL_TYPES as OFFICE_DOCUMENT_RELATIONSHIPS,
+    PPTX_LAYOUT_CONTENT_TYPE as PPTX_LAYOUT, PPTX_MASTER_CONTENT_TYPE as PPTX_MASTER,
+    PPTX_PRESENTATION_CONTENT_TYPE as PPTX_PRESENTATION, PPTX_SLIDE_CONTENT_TYPE as PPTX_SLIDE,
+    ROOT_RELS, XLSX_MACRO_CONTENT_TYPE as XLSX_MACRO, XLSX_MAIN_CONTENT_TYPE as XLSX_MAIN,
+    XLSX_SHEET_CONTENT_TYPE as XLSX_SHEET,
+};
 
 /// The six document-property parts every family renders first.
 const COMMON_TYPES: &[&str] = &[
@@ -345,11 +316,6 @@ const FAMILIES: &[(Family, &[&str])] = &[
     (Family::Xlsx, XLSX_PART_TYPES),
 ];
 
-const OFFICE_DOCUMENT_RELATIONSHIPS: &[&str] = &[
-    "http://purl.oclc.org/ooxml/officeDocument/relationships/officeDocument",
-    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument",
-];
-
 /// The cover-page namespace a Word custom-XML item must declare to be rendered.
 const COVER_PAGE_NAMESPACE: &str = "http://schemas.microsoft.com/office/2006/coverPageProps";
 
@@ -368,39 +334,7 @@ fn declared_types(
     let Some((_, content_types)) = parts.iter().find(|(name, _)| name == CONTENT_TYPES) else {
         return Err(errors::filetype_not_identified(names));
     };
-    let content_types = String::from_utf8_lossy(content_types);
-    let mut files: Vec<(String, String)> = Vec::new();
-    for tag in &elements(&content_types, "Override") {
-        let (Some(part_name), Some(content_type)) = (
-            xml::attribute_value_any_quote(tag, "PartName"),
-            xml::attribute_value_any_quote(tag, "ContentType"),
-        ) else {
-            continue;
-        };
-        set(
-            &mut files,
-            part_name.strip_prefix('/').unwrap_or(part_name),
-            content_type,
-        );
-    }
-    let defaults = elements(&content_types, "Default");
-    for name in names {
-        for tag in &defaults {
-            let (Some(extension), Some(content_type)) = (
-                xml::attribute_value_any_quote(tag, "Extension"),
-                xml::attribute_value_any_quote(tag, "ContentType"),
-            ) else {
-                continue;
-            };
-            if name.ends_with(extension) && !holds(&files, name) && name != CONTENT_TYPES {
-                set(&mut files, name, content_type);
-            }
-        }
-        if !holds(&files, name) {
-            set(&mut files, name, "");
-        }
-    }
-    Ok(files)
+    Ok(ContentTypes::parse(content_types).declared_types(names))
 }
 
 /// What `parts` declares, or the reference's sentence for a package it cannot identify.
@@ -414,7 +348,7 @@ pub(super) fn select(parts: &[(String, Vec<u8>)]) -> Result<Selection, TemplateE
             None => inverted.push((content_type.clone(), vec![name.clone()])),
         }
     }
-    let relationship_types = relationship_types(parts);
+    let relationship_types = relationship_types(parts)?;
     let mut targets: Vec<String> = Vec::new();
     for content_type in COMMON_TYPES {
         if let Some((_, members)) = inverted.iter().find(|(kind, _)| kind == content_type) {
@@ -503,39 +437,21 @@ pub(super) fn select(parts: &[(String, Vec<u8>)]) -> Result<Selection, TemplateE
     Ok(Selection { config, templated })
 }
 
-/// Every `element` of `xml`, in document order. A content-type part states each `Override` and
-/// `Default` in the self-closing shape, which the crate's own element pattern reads.
-fn elements(xml: &str, element: &str) -> Vec<String> {
-    xml::element_pattern(element)
-        .find_iter(xml)
-        .map(|found| found.as_str().to_string())
-        .collect()
-}
-
-/// Set `name`'s content type, keeping the position it first held.
-fn set(files: &mut Vec<(String, String)>, name: &str, content_type: &str) {
-    match files.iter_mut().find(|(held, _)| held == name) {
-        Some((_, held)) => *held = content_type.to_string(),
-        None => files.push((name.to_string(), content_type.to_string())),
-    }
-}
-
-fn holds(files: &[(String, String)], name: &str) -> bool {
-    files.iter().any(|(held, _)| held == name)
-}
-
 /// The root relationships' targets and types, in document order, the last statement of a target
 /// winning.
-fn relationship_types(parts: &[(String, Vec<u8>)]) -> Vec<(String, String)> {
+fn relationship_types(parts: &[(String, Vec<u8>)]) -> Result<Vec<(String, String)>, TemplateError> {
     let Some((_, bytes)) = parts.iter().find(|(name, _)| name == ROOT_RELS) else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
-    let text = String::from_utf8_lossy(bytes);
-    let mut found: Vec<(String, String)> = Vec::new();
-    for relationship in opc::relationships_any_quote(&text) {
-        set(&mut found, &relationship.target, &relationship.rel_type);
+    let declared = crate::package::rels::parse_any(bytes).map_err(|_| errors::invalid_xml())?;
+    if declared.cut || declared.lost_chunk {
+        return Err(errors::invalid_xml());
     }
-    found
+    let mut found: Vec<(String, String)> = Vec::new();
+    for relationship in declared.entries.unwrap_or_default() {
+        set_type(&mut found, &relationship.target, &relationship.kind);
+    }
+    Ok(found)
 }
 
 /// Whether a part's content type is one of the Word types the reference renders, which is also the
@@ -559,10 +475,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_element_is_found_by_its_own_name_not_a_prefix() {
-        let xml = r#"<Types><Default Extension="xml" ContentType="a"/><Override PartName="/b" ContentType="c"/></Types>"#;
-        assert_eq!(elements(xml, "Override").len(), 1);
-        assert_eq!(elements(xml, "Default").len(), 1);
-        assert_eq!(elements(xml, "Over").len(), 0);
+    fn the_shared_content_type_reader_keeps_the_fill_acceptance() {
+        let types = ContentTypes::parse(
+            br#"<Types><Default Extension="xml" ContentType="a"/><Override PartName="/b" ContentType="c"/></Types>"#,
+        );
+        let declared = types.declared_types(&["b".to_owned(), "d.xml".to_owned()]);
+        assert_eq!(declared[0], ("b".to_owned(), "c".to_owned()));
+        assert_eq!(declared[1], ("d.xml".to_owned(), "a".to_owned()));
+    }
+
+    #[test]
+    fn a_malformed_root_relationships_part_is_refused() {
+        let parts = vec![(
+            ROOT_RELS.to_owned(),
+            b"<Relationships><Relationship></Relationships>".to_vec(),
+        )];
+        let error = relationship_types(&parts).expect_err("malformed root relationships");
+        assert_eq!(error.explanation, errors::invalid_xml().explanation);
     }
 }

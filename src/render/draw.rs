@@ -88,7 +88,7 @@ pub(crate) fn draw_pages(
     for page in &*pages {
         for item in &page.items {
             let Item::Text(text) = item else { continue };
-            for character in text.drawn.iter().flat_map(|drawn| &drawn.undrawn) {
+            for character in text.drawn().into_iter().flat_map(|drawn| &drawn.undrawn) {
                 unsupported.insert(*character);
             }
         }
@@ -126,7 +126,8 @@ pub(crate) fn draw_pages(
 fn build(pages: &mut [Page], pictures_for: usize, faces: &Faces) -> Result<Vec<u8>, Failure> {
     let mut document = page::fresh();
     for page in pages.iter_mut().take(pictures_for) {
-        let id = page::blank_page_sized(&mut document, page.width_pt, page.height_pt);
+        let geometry = page.geometry;
+        let id = page::blank_page_sized(&mut document, geometry.width_pt, geometry.height_pt);
         page::add_page(&mut document, id)?;
         let mut states: BTreeMap<(u32, u32), String> = BTreeMap::new();
         let mut shape_preps: Vec<Option<ShapePrep>> = Vec::with_capacity(page.items.len());
@@ -219,7 +220,7 @@ fn build(pages: &mut [Page], pictures_for: usize, faces: &Faces) -> Result<Vec<u
             }
         }
         page.add_unshown(UnshownKind::ShapeFill, missing_fills);
-        page.boxed = boxed;
+        page.report.boxed = boxed;
         draw::push_content(&mut document, id, content.as_bytes())?;
         page.add_unshown(UnshownKind::Picture, missed);
         // A picture no decoder here could read is not one of the pictures the page drew: the page's
@@ -247,7 +248,7 @@ fn glyphs_by_face(page: &Page) -> BTreeMap<usize, Vec<(u16, Option<String>)>> {
     let mut faces: BTreeMap<usize, Vec<(u16, Option<String>)>> = BTreeMap::new();
     for item in &page.items {
         let Item::Text(text) = item else { continue };
-        let Some(drawn) = &text.drawn else { continue };
+        let Some(drawn) = text.drawn() else { continue };
         for (face, id, cluster) in drawn.glyphs(&text.text) {
             faces.entry(face).or_default().push((id, cluster));
         }
@@ -271,11 +272,11 @@ fn draw_text(
     if !Page::drawable(text) {
         return 0;
     }
-    let Some(drawn) = &text.drawn else {
+    let Some(drawn) = text.drawn() else {
         return 0;
     };
-    if let Some(transform) = text.transform {
-        let (a, b, c, d, e, f) = text_matrix(&transform, page.height_pt);
+    if let Some(transform) = text.geometry.transform {
+        let (a, b, c, d, e, f) = text_matrix(&transform, page.geometry.height_pt);
         let _ = write!(
             content,
             "q {} {} {} {} {} {} cm ",
@@ -288,11 +289,11 @@ fn draw_text(
         );
     }
     let clipped = if let Some((left, right)) = text.clip_x {
-        let top = text.baseline_pt - text.ascent_pt.max(text.size_pt);
-        let bottom = text.baseline_pt + text.descent_pt.max(text.size_pt * 0.3);
+        let top = text.geometry.baseline_pt - text.ascent().max(text.geometry.size_pt);
+        let bottom = text.geometry.baseline_pt + text.descent().max(text.geometry.size_pt * 0.3);
         let width = (right - left).max(0.0);
         if width <= 0.0 {
-            if text.transform.is_some() {
+            if text.geometry.transform.is_some() {
                 let _ = writeln!(content, "Q");
             }
             return 0;
@@ -301,7 +302,7 @@ fn draw_text(
             content,
             "q {} {} {} {} re W n ",
             draw::number(left),
-            draw::number(page.height_pt - bottom),
+            draw::number(page.geometry.height_pt - bottom),
             draw::number(width),
             draw::number((bottom - top).max(0.0))
         );
@@ -320,7 +321,7 @@ fn draw_text(
     if clipped {
         let _ = writeln!(content, "Q");
     }
-    if text.transform.is_some() {
+    if text.geometry.transform.is_some() {
         let _ = writeln!(content, "Q");
     }
     boxes
@@ -365,7 +366,7 @@ fn draw_segment(
     characters: &[char],
     segment: &Segment,
 ) {
-    let [red, green, blue] = text.colour;
+    let [red, green, blue] = text.style.colour;
     let colour = format!(
         "{} {} {}",
         draw::number(red),
@@ -376,7 +377,7 @@ fn draw_segment(
         content,
         "q {colour} rg BT /{} {} Tf ",
         font.key,
-        draw::number(text.size_pt)
+        draw::number(text.geometry.size_pt)
     );
     // The weight and the lean are the segment's own: a face that states bold is drawn with its own
     // bold member, and one that does not is stroked.
@@ -384,7 +385,7 @@ fn draw_segment(
         let _ = write!(
             content,
             "{colour} RG 2 Tr {} w ",
-            draw::number(text.size_pt * BOLD_STROKE)
+            draw::number(text.geometry.size_pt * BOLD_STROKE)
         );
     }
     let shear = if segment.synthetic_italic {
@@ -408,9 +409,9 @@ fn draw_segment(
         {
             continue;
         }
-        let x = text.x_pt + glyph.x_pt;
-        let y = page.height_pt - (text.baseline_pt - glyph.y_pt);
-        let advance = f64::from(font.face.advance(glyph.id)) * text.size_pt / units;
+        let x = text.geometry.x_pt + glyph.x_pt;
+        let y = page.geometry.height_pt - (text.geometry.baseline_pt - glyph.y_pt);
+        let advance = f64::from(font.face.advance(glyph.id)) * text.geometry.size_pt / units;
         // A `Tj` advances the pen to the right, so only a left-to-right stretch of glyphs that stand
         // exactly where the pen left them can be one run; a right-to-left glyph stands to the left of
         // the one before it and gets its own matrix.
@@ -483,7 +484,7 @@ fn draw_page_ink(
     text: &Text,
     characters: &[char],
 ) -> usize {
-    let Some(drawn) = &text.drawn else { return 0 };
+    let Some(drawn) = text.drawn() else { return 0 };
     let mut boxes = 0;
     for segment in &drawn.segments {
         let Some(font) = fonts.get(&segment.face) else {
@@ -501,12 +502,13 @@ fn draw_page_ink(
                 continue;
             }
             if let Some(shape) = Shape::of(*character) {
-                let advance = f64::from(font.face.advance(glyph.id)) * text.size_pt / units;
+                let advance =
+                    f64::from(font.face.advance(glyph.id)) * text.geometry.size_pt / units;
                 draw_shape(
                     content,
                     page,
                     text,
-                    text.x_pt + glyph.x_pt + advance / 2.0,
+                    text.geometry.x_pt + glyph.x_pt + advance / 2.0,
                     shape,
                 );
                 continue;
@@ -551,16 +553,17 @@ const MARK_RISE: f64 = 0.3;
 
 /// Draw one mark as the shape it names, in the run's own colour.
 fn draw_shape(content: &mut String, page: &Page, text: &Text, x: f64, shape: Shape) {
-    let [red, green, blue] = text.colour;
+    let [red, green, blue] = text.style.colour;
     let colour = format!(
         "{} {} {}",
         draw::number(red),
         draw::number(green),
         draw::number(blue)
     );
-    let radius = text.size_pt * MARK_FRACTION;
+    let radius = text.geometry.size_pt * MARK_FRACTION;
     let centre = x;
-    let y = page.height_pt - (text.baseline_pt - text.size_pt * MARK_RISE);
+    let y =
+        page.geometry.height_pt - (text.geometry.baseline_pt - text.geometry.size_pt * MARK_RISE);
     let _ = write!(content, "q {colour} rg ");
     match shape {
         Shape::Circle => {
@@ -618,7 +621,7 @@ fn draw_image(content: &mut String, page: &Page, image: &Image, key: &str) {
     let (width, height) = (image.width_pt, image.height_pt);
     let (centre_x, centre_y) = (
         image.x_pt + width / 2.0,
-        page.height_pt - image.y_pt - height / 2.0,
+        page.geometry.height_pt - image.y_pt - height / 2.0,
     );
     let (sin, cos) = image.rotation_deg.to_radians().sin_cos();
     let sx = if image.flip_h { -1.0 } else { 1.0 };
@@ -650,7 +653,7 @@ fn draw_path(content: &mut String, page: &Page, path: &Path) {
         format!(
             "{} {}",
             draw::number(path.x_pt + x),
-            draw::number(page.height_pt - path.y_pt - y)
+            draw::number(page.geometry.height_pt - path.y_pt - y)
         )
     };
     let _ = write!(
@@ -684,7 +687,7 @@ fn draw_rule(content: &mut String, page: &Page, rule: &Rule) {
         .transform
         .as_ref()
         .map_or_else(String::new, |transform| {
-            let (xx, xy, yx, yy, tx, ty) = text_matrix(transform, page.height_pt);
+            let (xx, xy, yx, yy, tx, ty) = text_matrix(transform, page.geometry.height_pt);
             format!(
                 " {} {} {} {} {} {} cm",
                 draw::number(xx),
@@ -703,7 +706,7 @@ fn draw_rule(content: &mut String, page: &Page, rule: &Rule) {
         draw::number(green),
         draw::number(blue),
         draw::number(rule.x_pt),
-        draw::number(page.height_pt - rule.y_pt - rule.height_pt),
+        draw::number(page.geometry.height_pt - rule.y_pt - rule.height_pt),
         draw::number(rule.width_pt),
         draw::number(rule.height_pt),
     );
@@ -1217,7 +1220,7 @@ fn draw_silhouette(
     );
     if !matches!(path.fill, Fill::None) {
         let _ = write!(content, "q /{state} gs {colour} rg ");
-        emit_segments(content, page.height_pt, segments);
+        emit_segments(content, page.geometry.height_pt, segments);
         let _ = writeln!(content, "f Q");
     } else if let Some(stroke) = &path.stroke {
         let _ = write!(
@@ -1225,7 +1228,7 @@ fn draw_silhouette(
             "q /{state} gs {colour} RG {} w ",
             draw::number(stroke.width_pt)
         );
-        emit_segments(content, page.height_pt, segments);
+        emit_segments(content, page.geometry.height_pt, segments);
         let _ = writeln!(content, "S Q");
     }
 }
@@ -1323,14 +1326,14 @@ fn draw_fill(content: &mut String, page: &Page, path: &ShapePath, prep: &PathPre
                 draw::number(g),
                 draw::number(b)
             );
-            emit_segments(content, page.height_pt, &path.segments);
+            emit_segments(content, page.geometry.height_pt, &path.segments);
             let _ = writeln!(content, "f Q");
         }
         (Fill::Gradient(_), FillPrep::Gradient(key, state)) => {
             let _ = write!(content, "q /{state} gs ");
-            emit_segments(content, page.height_pt, &path.segments);
+            emit_segments(content, page.geometry.height_pt, &path.segments);
             let _ = write!(content, "W n ");
-            write_fill_space(content, path.space, page.height_pt);
+            write_fill_space(content, path.space, page.geometry.height_pt);
             let _ = writeln!(content, "/{key} sh Q");
         }
         (
@@ -1342,9 +1345,9 @@ fn draw_fill(content: &mut String, page: &Page, path: &ShapePath, prep: &PathPre
             let width = path.space.frame.width;
             let height = path.space.frame.height;
             let _ = write!(content, "q /{state} gs ");
-            emit_segments(content, page.height_pt, &path.segments);
+            emit_segments(content, page.geometry.height_pt, &path.segments);
             let _ = write!(content, "W n ");
-            write_fill_space(content, path.space, page.height_pt);
+            write_fill_space(content, path.space, page.geometry.height_pt);
             let [left, top, right, below] = crop.unwrap_or([0.0; 4]);
             let across = (1.0 - left - right).max(0.001);
             let down = (1.0 - top - below).max(0.001);
@@ -1446,7 +1449,7 @@ fn draw_stroke(
     write_stroke_state(content, stroke);
     match stroke.compound {
         Compound::Single => {
-            emit_segments(content, page.height_pt, segments);
+            emit_segments(content, page.geometry.height_pt, segments);
             let _ = writeln!(content, "S Q");
         }
         compound => {
@@ -1455,7 +1458,7 @@ fn draw_stroke(
                 let _ = write!(content, "{} w ", draw::number(width));
                 let offset_paths = offset_paths(&flattened, offset);
                 for path in &offset_paths {
-                    emit_polyline(content, page.height_pt, path);
+                    emit_polyline(content, page.geometry.height_pt, path);
                 }
                 let _ = writeln!(content, "S");
             }
@@ -1629,7 +1632,7 @@ fn draw_arrow(
             content,
             "{} {} ",
             draw::number(p.0),
-            draw::number(page.height_pt - p.1)
+            draw::number(page.geometry.height_pt - p.1)
         );
     };
     match arrow.kind {
@@ -1800,7 +1803,7 @@ fn draw_reflection(
             content,
             "q {} {} {} {} re W n /{state} gs ",
             draw::number(x + dx),
-            draw::number(page.height_pt - band_bottom),
+            draw::number(page.geometry.height_pt - band_bottom),
             draw::number(width),
             draw::number(step)
         );
@@ -1814,7 +1817,7 @@ fn draw_reflection(
                     draw::number(green),
                     draw::number(blue)
                 );
-                emit_segments(content, page.height_pt, segments);
+                emit_segments(content, page.geometry.height_pt, segments);
                 let _ = write!(content, "f ");
             }
             if let Some(stroke) = &path.stroke {
@@ -1827,7 +1830,7 @@ fn draw_reflection(
                     draw::number(blue),
                     draw::number(stroke.width_pt)
                 );
-                emit_segments(content, page.height_pt, segments);
+                emit_segments(content, page.geometry.height_pt, segments);
                 let _ = write!(content, "S ");
             }
         }
@@ -1920,34 +1923,30 @@ mod tests {
     fn run(text: &str, family: &str) -> Item {
         Item::Text(Text {
             text: text.to_string(),
-            x_pt: 20.0,
-            baseline_pt: 40.0,
-            size_pt: 10.0,
-            bold: false,
-            italic: false,
-            colour: [0.0, 0.0, 0.0],
-            width_pt: None,
-            spaced: false,
-            named: crate::font::set::Named {
-                latin: Some(family.to_string()),
-                ..crate::font::set::Named::default()
+            geometry: crate::render::page::TextGeometry {
+                x_pt: 20.0,
+                baseline_pt: 40.0,
+                size_pt: 10.0,
+                transform: None,
             },
-            direction: crate::font::order::Direction::Ltr,
-            kerning: false,
-            ligatures: false,
-            letter_spacing_pt: 0.0,
-            line_id: 0,
-            restate_id: 0,
-            restate_spaces: 0,
-            restate_order: 0,
-            flow_rank: crate::render::page::FLOW_BODY,
-            count: None,
+            style: crate::render::page::TextStyle {
+                bold: false,
+                italic: false,
+                colour: [0.0, 0.0, 0.0],
+                spaced: false,
+                named: crate::font::set::Named {
+                    latin: Some(family.to_string()),
+                    ..crate::font::set::Named::default()
+                },
+                direction: crate::font::order::Direction::Ltr,
+                kerning: false,
+                ligatures: false,
+                letter_spacing_pt: 0.0,
+            },
+            shape: None,
             reported: None,
             clip_x: None,
-            drawn: None,
-            ascent_pt: 0.0,
-            descent_pt: 0.0,
-            transform: None,
+            word: None,
         })
     }
 
@@ -1959,31 +1958,27 @@ mod tests {
             faces,
             Text {
                 text: "Hello".to_string(),
-                x_pt: 20.0,
-                baseline_pt: 40.0,
-                size_pt: 18.0,
-                bold: false,
-                italic: false,
-                colour: [0.0, 0.0, 0.0],
-                width_pt: None,
-                spaced: false,
-                named: crate::font::set::Named::default(),
-                direction: crate::font::order::Direction::Ltr,
-                kerning: false,
-                ligatures: false,
-                letter_spacing_pt: 0.0,
-                line_id: 0,
-                restate_id: 0,
-                restate_spaces: 0,
-                restate_order: 0,
-                flow_rank: crate::render::page::FLOW_BODY,
-                count: None,
+                geometry: crate::render::page::TextGeometry {
+                    x_pt: 20.0,
+                    baseline_pt: 40.0,
+                    size_pt: 18.0,
+                    transform: None,
+                },
+                style: crate::render::page::TextStyle {
+                    bold: false,
+                    italic: false,
+                    colour: [0.0, 0.0, 0.0],
+                    spaced: false,
+                    named: crate::font::set::Named::default(),
+                    direction: crate::font::order::Direction::Ltr,
+                    kerning: false,
+                    ligatures: false,
+                    letter_spacing_pt: 0.0,
+                },
+                shape: None,
                 reported: None,
                 clip_x: None,
-                drawn: None,
-                ascent_pt: 0.0,
-                descent_pt: 0.0,
-                transform: None,
+                word: None,
             },
         );
         page.push(Item::Rule(Rule {

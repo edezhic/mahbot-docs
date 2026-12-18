@@ -1,4 +1,5 @@
 {
+  "shape": "sha256-33755d8e077f2cadaa884fa931aa5d9cd0ac24e0499c3326a3f46a3305edc9b0",
   "id": "docx/cyrillic",
   "format": "docx",
   "direct": false,
@@ -1011,6 +1012,24 @@
     ],
     "without_metric_substitute": []
   },
+  "engine_faces": [
+    {
+      "face": "Charter",
+      "digest": "6ab86ae2c687f80652a8afdc851b3e3234c5ae702e307c0593adfcc63079e19f"
+    },
+    {
+      "face": "DIN Condensed",
+      "digest": "36958182a424e1e8a1307b2636a615a6323ce1bbfadda136735ab4fb3bd26ceb"
+    },
+    {
+      "face": "Noto Sans",
+      "digest": "b85c38ecea8a7cfb39c24e395a4007474fa5a4fc864f6ee33309eb4948d232d5"
+    },
+    {
+      "face": "Times New Roman",
+      "digest": "906157e8294fdf168d83002eaabde01c2d30fc3f44977be89e33fa22f262002a"
+    }
+  ],
   "engine_computed": [
     "the page numbers a table of contents prints"
   ],

@@ -1,4 +1,5 @@
 {
+  "shape": "sha256-33755d8e077f2cadaa884fa931aa5d9cd0ac24e0499c3326a3f46a3305edc9b0",
   "id": "docx/arabic",
   "format": "docx",
   "direct": false,
@@ -1140,6 +1141,44 @@
     ],
     "without_metric_substitute": []
   },
+  "engine_faces": [
+    {
+      "face": ".SF Arabic",
+      "digest": "ba98313de36d7e3b3bcfe0b9a8bfee0eff99460d7e2d3097a6dfd05d5d15b01e"
+    },
+    {
+      "face": "Arial Unicode MS",
+      "digest": "876af2cd4854644e7f3e7feb2f688997fdb3343c6df6693611209c9dfb47ccec"
+    },
+    {
+      "face": "DejaVu Sans",
+      "digest": "7da195a74c55bef988d0d48f9508bd5d849425c1770dba5d7bfc6ce9ed848954"
+    },
+    {
+      "face": "KufiStandardGK",
+      "digest": "24a96bb1c10565d50e29d6c974ad4d17e697773e86a79159bccc762b0829c2c0"
+    },
+    {
+      "face": "Noto Nastaliq Urdu",
+      "digest": "c6b75b3b3ca434c69e4a1d44205c35de0c57f314cb14c3fc33f1ef0cf0455aa7"
+    },
+    {
+      "face": "Noto Sans Math",
+      "digest": "3f495fe933c06786e4d5f6d86b8ee70b6753a68ee3b9d87528726de0f6e2c47d"
+    },
+    {
+      "face": "STIX Two Math",
+      "digest": "3a5f3f26f40d5698b3c62dd085d48d6663696a3f80825aab8b553d5097518e8c"
+    },
+    {
+      "face": "Times New Roman",
+      "digest": "906157e8294fdf168d83002eaabde01c2d30fc3f44977be89e33fa22f262002a"
+    },
+    {
+      "face": "ڈیمسکس",
+      "digest": "7a7eb40a90e4adec2e02c6bb4936bdf5cb08db434612596f557a965b126d9e3b"
+    }
+  ],
   "engine_computed": [
     "the page numbers a table of contents prints"
   ],

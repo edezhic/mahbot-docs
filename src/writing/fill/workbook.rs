@@ -124,7 +124,14 @@ fn fill_sheet(
             );
             column = address.map_or_else(
                 || column.saturating_add(1),
-                |address| xml::column_of(address).unwrap_or_default() + 1,
+                |address| {
+                    crate::package::address::parse_cell(address)
+                        .and_then(|parsed| {
+                            crate::package::address::column_value(parsed.column?.text)
+                        })
+                        .unwrap_or_default()
+                        + 1
+                },
             );
             fill_cell(part, &reference, scope, answer, shared, failures)
         })

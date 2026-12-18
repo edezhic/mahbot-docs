@@ -256,7 +256,7 @@ pub(super) fn document_parts(
         .unwrap_or_default();
     let named: Vec<String> = super::super::opc::relationships(&rels)
         .into_iter()
-        .filter(|rel| rel.rel_type.ends_with(suffix))
+        .filter(|rel| rel.kind.ends_with(suffix))
         .map(|rel| {
             crate::support::resolve_part(
                 crate::support::part_directory(super::DOCX_DOCUMENT),

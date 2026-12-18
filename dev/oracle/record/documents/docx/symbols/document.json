@@ -1,4 +1,5 @@
 {
+  "shape": "sha256-27cf5ca698e0bc1624dfb71b4fe540e3d056044ffbdcebf457c280be06823c23",
   "id": "docx/symbols",
   "format": "docx",
   "direct": false,
@@ -1255,6 +1256,72 @@
     ],
     "without_metric_substitute": []
   },
+  "engine_faces": [
+    {
+      "face": "Apple SD Gothic Neo",
+      "digest": "e33989af92c53dd2b80efd88f50c404094a046658d0e7a7692619587570e616c"
+    },
+    {
+      "face": "Apple Symbols",
+      "digest": "99b1a177669c568bcb157c107ea4ba0f1f60c77021df990cc5c1d7afa3863b92"
+    },
+    {
+      "face": "Arial Unicode MS",
+      "digest": "876af2cd4854644e7f3e7feb2f688997fdb3343c6df6693611209c9dfb47ccec"
+    },
+    {
+      "face": "DejaVu Sans",
+      "digest": "7da195a74c55bef988d0d48f9508bd5d849425c1770dba5d7bfc6ce9ed848954"
+    },
+    {
+      "face": "Geneva",
+      "digest": "b33d76749bbe41ebdffbdfc0330ace133f231d845539063bb2499d6681681a2a"
+    },
+    {
+      "face": "Helvetica",
+      "digest": "25eceb458d4baf628ee0b6a135a9f8ac5ec7b2826646720834bd2bf00dfc825a"
+    },
+    {
+      "face": "Helvetica Neue",
+      "digest": "a43317500f5c8086ebbe479b32e86f53ce7c075c14283aa9894cc23be5bfd8e2"
+    },
+    {
+      "face": "Hiragino Kaku Gothic Pro W3",
+      "digest": "833776a6fd68e2c71c0c52fd8041195bd3d0a336cdb278170b7ad71c7e1b3475"
+    },
+    {
+      "face": "Hiragino Kaku Gothic ProN W3",
+      "digest": "833776a6fd68e2c71c0c52fd8041195bd3d0a336cdb278170b7ad71c7e1b3475"
+    },
+    {
+      "face": "Noto Sans",
+      "digest": "b85c38ecea8a7cfb39c24e395a4007474fa5a4fc864f6ee33309eb4948d232d5"
+    },
+    {
+      "face": "Noto Sans Adlam",
+      "digest": "4ca58c4f467db4ca8df06ce40f7cc8b27ded41963984f8a4d441285335626dab"
+    },
+    {
+      "face": "Noto Sans Avestan",
+      "digest": "2a7dc1aba3bc403fa830c90d5755583ae6bdec8284ad6b5309001f16e00a4bbc"
+    },
+    {
+      "face": "Noto Sans Syriac",
+      "digest": "d75500075158475aa8d9c5d586196945a0d92d1c27c5d66ecfb0c4f4af35ffe8"
+    },
+    {
+      "face": "STIX Two Math",
+      "digest": "3a5f3f26f40d5698b3c62dd085d48d6663696a3f80825aab8b553d5097518e8c"
+    },
+    {
+      "face": "System Font",
+      "digest": "2bfd40dc72e6759e248f82a52a40d551338979fffc9b5c070e685b4b7ad19e66"
+    },
+    {
+      "face": "Times New Roman",
+      "digest": "906157e8294fdf168d83002eaabde01c2d30fc3f44977be89e33fa22f262002a"
+    }
+  ],
   "engine_computed": [
     "the page numbers a table of contents prints"
   ],

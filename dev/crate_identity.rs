@@ -1,5 +1,5 @@
-//! The engine's build identity: every byte that decides what the crate reads or writes, digested
-//! under one rule.
+//! The engine's build identity: every byte that decides what the crate reads or writes, or what
+//! counts as the same document, digested under one rule.
 //!
 //! It is computed when a development-only target runs, from the working tree, so it names the bytes
 //! that ran rather than whatever a build script saw. Nothing in the library reads it and no ordinary
@@ -16,7 +16,8 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 /// What a build of the engine is: one digest over its sources, its vocabulary, its font, the parts
-/// its writer produces, and the codecs it resolves, plus the named digest of each.
+/// its writer produces, the canonical comparison model and the comparison harness, and the codecs
+/// it resolves, plus the named digest of each.
 pub struct Identity {
     /// The digest of every byte below, in the rule's order.
     pub build: String,
@@ -29,8 +30,70 @@ fn crate_root() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR"))
 }
 
+/// The development files that are instrument drivers or corpus data rather than comparison
+/// harness, relative to `dev/`. Every other Rust file directly under `dev/` or `dev/corpus/` is
+/// part of the comparison harness, so a newly added harness module moves the identity by default.
+pub(crate) const NOT_HARNESS: &[&str] = &[
+    "cli.rs",
+    "codecs.rs",
+    "contained.rs",
+    "crate_identity.rs",
+    "docx_capture.rs",
+    "gate.rs",
+    "helper.rs",
+    "measure.rs",
+    "modes.rs",
+    "notices.rs",
+    "oracle_target.rs",
+    "pptx_capture.rs",
+    "record.rs",
+    "supervisor.rs",
+    "corpus/cases.rs",
+    "corpus/ledger.rs",
+    "corpus/mod.rs",
+];
+
+/// Every comparison-harness source under `dev/` and `dev/corpus/`, as its name relative to `dev/`
+/// and its path, sorted by name.
+pub(crate) fn harness_sources(root: &Path) -> Vec<(String, PathBuf)> {
+    let dev = root.join("dev");
+    let mut candidates = Vec::new();
+    for directory in [dev.clone(), dev.join("corpus")] {
+        let entries = std::fs::read_dir(&directory)
+            .unwrap_or_else(|error| panic!("cannot read {}: {error}", directory.display()));
+        for entry in entries {
+            let path = entry
+                .unwrap_or_else(|error| panic!("cannot read {}: {error}", directory.display()))
+                .path();
+            if path.is_file() && path.extension().is_some_and(|extension| extension == "rs") {
+                candidates.push(path);
+            }
+        }
+    }
+    candidates.sort();
+    candidates
+        .into_iter()
+        .filter(|path| !NOT_HARNESS.contains(&relative(&dev, path).as_str()))
+        .map(|path| (relative(&dev, &path), path))
+        .collect()
+}
+
+/// Every Rust source under `dev/canonical`, as its name relative to that directory and its path,
+/// sorted by name.
+pub(crate) fn canonical_sources(root: &Path) -> Vec<(String, PathBuf)> {
+    let canonical_root = root.join("dev/canonical");
+    let mut canonical = Vec::new();
+    collect(&canonical_root, Some("rs"), &mut canonical);
+    canonical.sort();
+    canonical
+        .into_iter()
+        .map(|path| (relative(&canonical_root, &path), path))
+        .collect()
+}
+
 /// The engine's own build identity: every Rust source under `src`, its vocabulary and the font it
-/// rasterises with, the parts its writer produces, and the codecs it resolves.
+/// rasterises with, the parts its writer produces, the canonical comparison model and the
+/// comparison harness, and the codecs it resolves.
 ///
 /// Computed once per process: a case's child asks for it too, and re-digesting every source there
 /// would cost more than the case.
@@ -84,6 +147,18 @@ pub fn crate_identity() -> &'static Identity {
                 combined.update(&bytes);
                 components.push_str(&format!("{prefix}:{name}={:x};", Sha256::digest(&bytes)));
             }
+        }
+        // The canonical comparison model and the comparison harness decide what counts as the same
+        // document, so a change to either is a change to what the gate judges.
+        for (name, path) in canonical_sources(root) {
+            let bytes = read(&path);
+            combined.update(&bytes);
+            components.push_str(&format!("canonical:{name}={:x};", Sha256::digest(&bytes)));
+        }
+        for (name, path) in harness_sources(root) {
+            let bytes = read(&path);
+            combined.update(&bytes);
+            components.push_str(&format!("harness:{name}={:x};", Sha256::digest(&bytes)));
         }
         components.push_str(&format!("codecs={:x};", Sha256::digest(codecs.as_bytes())));
         combined.update(codecs.as_bytes());

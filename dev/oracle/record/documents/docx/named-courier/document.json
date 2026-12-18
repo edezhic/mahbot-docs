@@ -1,4 +1,5 @@
 {
+  "shape": "sha256-c27e41d15b2b8cb6ac3f469f9d9837c258df5c2d8e3327180fd5827356d59456",
   "id": "docx/named-courier",
   "format": "docx",
   "direct": true,
@@ -249,6 +250,12 @@
     "not_metric_compatible": [],
     "without_metric_substitute": []
   },
+  "engine_faces": [
+    {
+      "face": "Courier New",
+      "digest": "60e4c514200985d3f8405af039ffb89cd24b45fef5005b019825a4937b96135d"
+    }
+  ],
   "engine_computed": [],
   "not_shown": []
 }

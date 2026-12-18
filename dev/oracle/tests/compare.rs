@@ -829,6 +829,10 @@ fn compare_with(
     entry: Option<&crate::oracle::record::DocumentRecord>,
 ) -> crate::oracle::compare::metric::DocumentOutcome {
     let (rendered, marks) = rendered(id);
+    let entry = entry.map_or(
+        crate::oracle::compare::RecordEntry::Missing,
+        crate::oracle::compare::RecordEntry::Entry,
+    );
     crate::oracle::compare::office::compare_entry_with_marks(
         corpus_document(id),
         entry,
@@ -1158,7 +1162,7 @@ fn an_engine_that_refuses_a_recorded_document_fails_the_mechanism() {
     });
     let outcome = crate::oracle::compare::office::compare_entry_with_marks(
         corpus_document("docx/picture"),
-        Some(&entry),
+        crate::oracle::compare::RecordEntry::Entry(&entry),
         &refused,
         &[],
         &tolerances(),
@@ -1328,6 +1332,8 @@ fn a_record_grouped_by_another_line_band_is_refused_before_a_page_is_judged() {
     let identity: serde_json::Value =
         serde_json::from_slice(&std::fs::read(committed.join("identity.json")).unwrap()).unwrap();
     let mut identity = identity;
+    identity["schema"] = serde_json::json!(crate::oracle::record::SCHEMA);
+    identity["comparison"] = serde_json::json!(crate::oracle::comparison());
     identity["line_band_pt"] = serde_json::json!(identity["line_band_pt"].as_f64().unwrap() + 1.0);
     std::fs::write(
         root.join("identity.json"),
@@ -1355,6 +1361,8 @@ fn a_record_drawn_under_another_face_set_is_not_compared() {
     std::fs::copy(committed.join("fonts.conf"), root.join("fonts.conf")).unwrap();
     let mut identity: serde_json::Value =
         serde_json::from_slice(&std::fs::read(committed.join("identity.json")).unwrap()).unwrap();
+    identity["schema"] = serde_json::json!(crate::oracle::record::SCHEMA);
+    identity["comparison"] = serde_json::json!(crate::oracle::comparison());
     identity["engine_fonts"]["digest"] = serde_json::json!("another machine's set");
     std::fs::write(
         root.join("identity.json"),
