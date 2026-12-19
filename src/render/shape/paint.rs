@@ -330,6 +330,20 @@ pub(crate) fn fill_element(
     fill_of(node, context, None, issues)
 }
 
+/// Read one `a:ln` element as a stroke, naming the parts it cannot draw as an outline issue.
+pub(crate) fn stroke_element(
+    node: &Node,
+    context: &Context<'_>,
+    issues: &mut Vec<Issue>,
+) -> Option<Stroke> {
+    let mut parts = Vec::new();
+    let stroke = stroke_of(node, None, None, context, &mut parts);
+    if !parts.is_empty() {
+        issues.push(Issue::Outline);
+    }
+    stroke
+}
+
 /// Read one fill element.
 fn fill_of(
     node: &Node,

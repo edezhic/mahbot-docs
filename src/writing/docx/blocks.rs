@@ -17,11 +17,12 @@ use super::super::image;
 use super::super::opc;
 use super::super::package::CONTENT_TYPES;
 use super::super::xml;
-use super::super::{edit_text, js_number, js_round, quoted, scalar_text};
+use super::super::{edit_text, js_number, js_round, quoted, table_cell};
 use super::DOCX_DOCUMENT;
 use super::DOCX_MEDIA_PREFIX;
 use super::DOCX_TABLE;
 use super::Dialect;
+use super::create::cell_properties_xml;
 use super::find::docx_find_refusal;
 use super::text;
 use crate::operation::Failure;
@@ -486,7 +487,7 @@ pub(super) fn add_table(
 /// # Errors
 ///
 /// The table names more columns than the writing action's own bound allows, or a cell is not a
-/// scalar.
+/// scalar or a cell object with valid text, fill and vertical alignment.
 fn docx_table(headers: &[Value], rows: &[Vec<Value>], usable: f64) -> Result<String, Failure> {
     let columns = rows
         .iter()
@@ -542,14 +543,14 @@ fn docx_table(headers: &[Value], rows: &[Vec<Value>], usable: f64) -> Result<Str
 ///
 /// # Errors
 ///
-/// The value is not text, a number or a boolean.
+/// The value is not a scalar or a cell object with valid text, fill and vertical alignment.
 fn docx_table_cell(value: &Value, header: bool) -> Result<String, Failure> {
     let bold = if header {
         "<w:rPr><w:b/><w:bCs/></w:rPr>"
     } else {
         ""
     };
-    let text = scalar_text(
+    let cell = table_cell(
         value,
         if header {
             "a table heading"
@@ -557,9 +558,10 @@ fn docx_table_cell(value: &Value, header: bool) -> Result<String, Failure> {
             "a table cell"
         },
     )?;
+    let properties = cell_properties_xml(cell.fill.as_deref(), cell.vertical.as_deref());
     Ok(format!(
-        "<w:tc><w:p><w:r>{bold}<w:t xml:space=\"preserve\">{}</w:t></w:r></w:p></w:tc>",
-        xml::xml_escape(&text)
+        "<w:tc>{properties}<w:p><w:r>{bold}<w:t xml:space=\"preserve\">{}</w:t></w:r></w:p></w:tc>",
+        xml::xml_escape(&cell.text)
     ))
 }
 

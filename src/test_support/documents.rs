@@ -2077,6 +2077,22 @@ pub const PPTX_SHAPE_UNSHOWN: Document = Document {
     name: "shape-unshown.pptx",
     build: build::pptx_shape_unshown,
 };
+/// A Word document carrying styled tables, row height rules, a vertical merge and repeated heading
+/// rows.
+pub const DOCX_TABLES: Document = Document {
+    name: "tables.docx",
+    build: build::docx_tables_styled,
+};
+/// A deck whose table is styled by a carried table style and carries fills, anchors and merges.
+pub const PPTX_TABLES: Document = Document {
+    name: "tables.pptx",
+    build: build::pptx_tables_styled,
+};
+/// A workbook whose cell paint, wrapping, rotation, hashes and conditional formats are drawn.
+pub const XLSX_CELL_PAINT: Document = Document {
+    name: "cell-paint.xlsx",
+    build: build::xlsx_cell_paint,
+};
 
 /// The corpus document with this name, when the corpus declares one: a reading document, one the
 /// writing half's own cases build, or one the renderer's own tests render.
@@ -2643,6 +2659,9 @@ pub fn render_documents() -> Vec<Document> {
         PPTX_METAFILE_PICTURE,
         PPTX_GIF_PICTURE,
         DOCX_FLOATING_PICTURE_WRAP,
+        DOCX_TABLES,
+        PPTX_TABLES,
+        XLSX_CELL_PAINT,
     ]
 }
 

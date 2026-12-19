@@ -2353,6 +2353,11 @@ pub const WRITING_WITNESSES: &[WritingWitness] = &[
         witness: "a bullet must be text, a number or a boolean",
     },
     WritingWitness {
+        mark: "edit_table_cell_kind",
+        case: "pdf/create@cell_null",
+        witness: "a table cell must be text, a number, a boolean, or an object carrying text, fill or vertical",
+    },
+    WritingWitness {
         mark: "edit_image_extension",
         case: "pdf/create@image_extension",
         witness: "only PNG, JPEG or WebP images can be embedded, got: picture.bmp",
@@ -2915,7 +2920,7 @@ pub const WRITING_UNREACHED: &[Unreached] = &[
         marks: &["edit_pptx_cell_no_body"],
     },
     Unreached {
-        reason: "the cap that stops a deeply nested part is the crate's own (`engine.paragraph_nesting_max`). The create path cannot reach it either: a create request is flat, and the two probes — a table cell holding a block, then a list item holding one — are refused as `a table cell must be text, a number or a boolean` and `a bullet must be text, a number or a boolean`, so a created body's deepest paragraph is one against the cap",
+        reason: "the cap that stops a deeply nested part is the crate's own (`engine.paragraph_nesting_max`). The create path cannot reach it either: a create request is flat, and the two probes — a table cell holding a block, then a list item holding one — are refused as a malformed table cell and `a bullet must be text, a number or a boolean`, so a created body's deepest paragraph is one against the cap",
         marks: &["edit_docx_nested"],
     },
     Unreached {
@@ -3540,6 +3545,51 @@ pub const RENDER_WITNESSES: &[Witness] = &[
         document: "autofit-without-scale.pptx",
         witness: "asks to shrink on overflow without a stored scale",
     },
+    Witness {
+        mark: "render_table_style_missing",
+        document: "tables.docx",
+        witness: "the table style NoSuchStyle is not in the package",
+    },
+    Witness {
+        mark: "render_table_border_form",
+        document: "tables.docx",
+        witness: "the wave form this renderer cannot draw",
+    },
+    Witness {
+        mark: "render_table_merge_split",
+        document: "tables.docx",
+        witness: "a merged cell crosses a page or column boundary",
+    },
+    Witness {
+        mark: "render_table_row_split",
+        document: "tables.docx",
+        witness: "splits anyway",
+    },
+    Witness {
+        mark: "render_table_clipped",
+        document: "tables.docx",
+        witness: "clipped by its height",
+    },
+    Witness {
+        mark: "render_table_fill_form",
+        document: "cell-paint.xlsx",
+        witness: "lightGrid fill this renderer cannot draw",
+    },
+    Witness {
+        mark: "render_conditional_format",
+        document: "cell-paint.xlsx",
+        witness: "cellIs conditional format on A9:A9",
+    },
+    Witness {
+        mark: "render_icon_missing",
+        document: "cell-paint.xlsx",
+        witness: "5Boxes icon has no glyph",
+    },
+    Witness {
+        mark: "render_sparkline_unreadable",
+        document: "cell-paint.xlsx",
+        witness: "sparkline's data is missing or unreadable",
+    },
 ];
 
 /// The rendering marks no corpus document raises, and why.
@@ -3617,8 +3667,12 @@ pub const UNRENDERED: &[Unproducible] = &[
         marks: &["render_page_empty"],
     },
     Unproducible {
-        reason: "a workbook would have to state more merged ranges than the probe budget covers before any cell is drawn; no generated document comes near it, and one that did would cost the whole `limits.xlsx_range_probes_max` budget",
+        reason: "a workbook would have to state more ranges than the shared probe budget covers before any cell is drawn; no generated document comes near it, and one that did would cost the whole `limits.xlsx_range_probes_max` budget",
         marks: &["render_merges_truncated"],
+    },
+    Unproducible {
+        reason: "a workbook would have to state more ranges than the shared probe budget covers before any cell is drawn; no generated document comes near it, and one that did would cost the whole `limits.xlsx_range_probes_max` budget",
+        marks: &["render_conditional_truncated"],
     },
     Unproducible {
         reason: "the Word arm's own test states a tight wrap; no corpus document states one",
@@ -3707,5 +3761,17 @@ pub const UNRENDERED: &[Unproducible] = &[
     Unproducible {
         reason: "a document would have to hold more than eight characters no face draws; the carried set draws every character of every generated document that names one, and the render arm's own test builds one that holds ten",
         marks: &["render_unsupported_more"],
+    },
+    Unproducible {
+        reason: "no corpus document nests tables past render.table_depth_max; the Word arm's own test builds one",
+        marks: &["render_table_depth"],
+    },
+    Unproducible {
+        reason: "no corpus document states overlapping vertical merges; the Word arm's own test builds one",
+        marks: &["render_table_merged_overlap"],
+    },
+    Unproducible {
+        reason: "no corpus document splits a table row across a column of a different width; the Word arm's own test builds one",
+        marks: &["render_table_line_split"],
     },
 ];

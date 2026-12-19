@@ -87,7 +87,7 @@ use serde_json::Value;
 use super::super::image::{
     DEFAULT_IMAGE_WIDTH, Picture as PictureFile, Pixels, image_size, read_create_image,
 };
-use super::super::{create, js_round, js_trim, js_truthy, package, scalar_text};
+use super::super::{create, js_round, js_trim, js_truthy, package, scalar_text, table_cell};
 use super::draw::{TITLE_POINTS, TITLE_SHAPE};
 use super::{EMU_PER_INCH, FIRST_SLIDE_ID};
 use crate::deck::{BODY_WIDTH_INCHES, TITLE_INCHES};
@@ -513,9 +513,12 @@ impl Walk {
         if let Some(headers) = listed(block.get("headers"))? {
             let mut row = Vec::with_capacity(headers.len());
             for header in headers {
+                let cell = table_cell(header, "a table heading")?;
                 row.push(shapes::Cell {
-                    text: scalar_text(header, "a table heading")?,
+                    text: cell.text,
                     bold: true,
+                    fill: cell.fill,
+                    vertical: cell.vertical,
                 });
             }
             all.push(row);
@@ -528,9 +531,12 @@ impl Walk {
             // row of one bad cell is refused rather than dropped.
             let mut parsed = Vec::with_capacity(cells.len());
             for cell in cells {
+                let read = table_cell(cell, "a table cell")?;
                 parsed.push(shapes::Cell {
-                    text: scalar_text(cell, "a table cell")?,
+                    text: read.text,
                     bold: false,
+                    fill: read.fill,
+                    vertical: read.vertical,
                 });
             }
             if !parsed.is_empty() {

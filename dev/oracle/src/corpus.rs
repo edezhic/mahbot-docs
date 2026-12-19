@@ -357,6 +357,9 @@ pub fn documents() -> &'static [Document] {
         METAFILE_PICTURE,
         GIF_PICTURE,
         FLOATING_PICTURE_WRAP,
+        DOCX_TABLES,
+        PPTX_TABLES,
+        XLSX_CELL_PAINT,
         WORKBOOK,
         FORMULAS,
         FORMULAS_DATES,
@@ -1292,6 +1295,54 @@ pub const FLOATING_PICTURE_WRAP: Document = Document {
     id: "docx/floating-picture-wrap",
     format: Format::Docx,
     source: Source::Direct(document_engine::test_support::build::docx_floating_picture_wrap),
+    formula: NO_INPUT,
+    volatile_cells: &[],
+    steps: &[],
+    layout: Layout::PagesClaimed,
+    blank: &[],
+    not_shown: &[],
+    engine_computed: &[],
+};
+
+/// A Word document with styled tables: a table style with conditional shading and a vertical
+/// merge, a direct cell shading, row height rules with a clipped row, a wave border, and a long
+/// table whose heading row repeats across pages and whose unsplittable row is taller than a page.
+pub const DOCX_TABLES: Document = Document {
+    id: "docx/tables",
+    format: Format::Docx,
+    source: Source::Direct(document_engine::test_support::build::docx_tables_styled),
+    formula: NO_INPUT,
+    volatile_cells: &[],
+    steps: &[],
+    layout: Layout::PagesClaimed,
+    blank: &[],
+    not_shown: &[],
+    engine_computed: &[],
+};
+
+/// A deck whose table is styled by a carried table style and carries a direct cell fill, anchors,
+/// a horizontal and a vertical merge, and a theme-coloured dashed border.
+pub const PPTX_TABLES: Document = Document {
+    id: "pptx/tables",
+    format: Format::Pptx,
+    source: Source::Direct(document_engine::test_support::build::pptx_tables_styled),
+    formula: NO_INPUT,
+    volatile_cells: &[],
+    steps: &[],
+    layout: Layout::PagesClaimed,
+    blank: &[],
+    not_shown: &[],
+    engine_computed: &[],
+};
+
+/// A workbook whose cell paint, wrapping, rotation, hashes and conditional formats the record
+/// compares: a solid and theme fill, borders of several forms, a wrapped cell, a rotated cell, a
+/// number too wide for its column, a merged range, a data bar, a colour scale, an icon set, a
+/// conditional rule the renderer does not draw and a sparkline.
+pub const XLSX_CELL_PAINT: Document = Document {
+    id: "xlsx/cell-paint",
+    format: Format::Xlsx,
+    source: Source::Direct(document_engine::test_support::build::xlsx_cell_paint),
     formula: NO_INPUT,
     volatile_cells: &[],
     steps: &[],

@@ -18598,6 +18598,441 @@ fn pptx_radical(character: char) -> String {
     )
 }
 
+/// A Word document carrying a styled table — its style, look flags, conditional shading, a direct
+/// cell shading, a vertical merge, row height rules, a clipped row and a wave border — and a long
+/// table whose heading row repeats across pages and whose unsplittable row is taller than a page.
+#[must_use]
+pub fn docx_tables_styled() -> Vec<u8> {
+    const STYLES: &str = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">"#,
+        r#"<w:docDefaults><w:rPrDefault/><w:pPrDefault/></w:docDefaults>"#,
+        r#"<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/></w:style>"#,
+        r#"<w:style w:type="table" w:styleId="BaseGrid"><w:name w:val="Base Grid"/>"#,
+        r#"<w:tblPr><w:tblBorders>"#,
+        r#"<w:top w:val="single" w:sz="4" w:color="808080"/>"#,
+        r#"<w:left w:val="single" w:sz="4" w:color="808080"/>"#,
+        r#"<w:bottom w:val="single" w:sz="4" w:color="808080"/>"#,
+        r#"<w:right w:val="single" w:sz="4" w:color="808080"/>"#,
+        r#"<w:insideH w:val="single" w:sz="4" w:color="BFBFBF"/>"#,
+        r#"<w:insideV w:val="single" w:sz="4" w:color="BFBFBF"/>"#,
+        r#"</w:tblBorders><w:tblCellMar>"#,
+        r#"<w:top w:w="40" w:type="dxa"/><w:left w:w="108" w:type="dxa"/>"#,
+        r#"<w:bottom w:w="40" w:type="dxa"/><w:right w:w="108" w:type="dxa"/>"#,
+        r#"</w:tblCellMar></w:tblPr></w:style>"#,
+        r#"<w:style w:type="table" w:styleId="FancyTable"><w:name w:val="Fancy Table"/>"#,
+        r#"<w:basedOn w:val="BaseGrid"/><w:tblPr><w:jc w:val="center"/></w:tblPr>"#,
+        r#"<w:tblStylePr w:type="firstRow"><w:rPr><w:b/><w:color w:val="FFFFFF"/></w:rPr>"#,
+        r#"<w:tcPr><w:shd w:val="clear" w:color="auto" w:fill="1F4E79"/>"#,
+        r#"<w:tcBorders><w:bottom w:val="single" w:sz="12" w:color="1F4E79"/></w:tcBorders>"#,
+        r#"</w:tcPr></w:tblStylePr>"#,
+        r#"<w:tblStylePr w:type="band1Horz"><w:tcPr>"#,
+        r#"<w:shd w:val="clear" w:color="auto" w:fill="DEEAF6"/>"#,
+        r#"</w:tcPr></w:tblStylePr>"#,
+        r#"<w:tblStylePr w:type="firstCol"><w:rPr><w:b/></w:rPr></w:tblStylePr>"#,
+        r#"<w:tblStylePr w:type="nwCell"><w:tcPr>"#,
+        r#"<w:shd w:val="clear" w:color="auto" w:fill="BDD7EE"/>"#,
+        r#"</w:tcPr></w:tblStylePr>"#,
+        r#"</w:style>"#,
+        r#"<w:style w:type="table" w:default="1" w:styleId="TableNormal"><w:name w:val="Normal Table"/>"#,
+        r#"<w:tblPr><w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="108" w:type="dxa"/>"#,
+        r#"<w:bottom w:w="0" w:type="dxa"/><w:right w:w="108" w:type="dxa"/>"#,
+        r#"</w:tblCellMar></w:tblPr></w:style></w:styles>"#,
+    );
+    let cell = |text: &str, properties: &str| {
+        format!(
+            "<w:tc><w:tcPr>{properties}</w:tcPr><w:p><w:r><w:t xml:space=\"preserve\">{text}</w:t></w:r></w:p></w:tc>"
+        )
+    };
+    let clipped = "This row states an exact height, so every line past its bottom edge is clipped and named on the page rather than drawn.";
+    let styled = format!(
+        concat!(
+            r#"<w:p><w:r><w:t>Styled tables</w:t></w:r></w:p>"#,
+            r#"<w:tbl><w:tblPr><w:tblStyle w:val="FancyTable"/>"#,
+            r#"<w:tblW w:type="pct" w:w="5000"/><w:jc w:val="center"/>"#,
+            r#"<w:tblLook w:val="04A0" w:firstRow="1" w:lastRow="0" w:firstColumn="1" w:lastColumn="0" w:noHBand="0" w:noVBand="1"/>"#,
+            r#"</w:tblPr><w:tblGrid><w:gridCol w:w="3008"/><w:gridCol w:w="3008"/><w:gridCol w:w="3008"/></w:tblGrid>"#,
+            r#"<w:tr><w:trPr><w:tblHeader/></w:trPr>{head_a}{head_b}{head_c}</w:tr>"#,
+            r#"<w:tr>"#,
+            r#"<w:tc><w:tcPr><w:vMerge w:val="restart"/><w:vAlign w:val="center"/></w:tcPr><w:p><w:r><w:t>Merged down</w:t></w:r></w:p></w:tc>"#,
+            r#"<w:tc><w:tcPr><w:tcBorders><w:bottom w:val="double" w:sz="6" w:color="C00000"/></w:tcBorders></w:tcPr><w:p><w:r><w:t>Double below</w:t></w:r></w:p></w:tc>"#,
+            r#"<w:tc><w:tcPr><w:shd w:val="clear" w:color="auto" w:fill="FFF2CC"/><w:tcBorders><w:top w:val="wave" w:sz="8" w:color="2E74B5"/></w:tcBorders></w:tcPr><w:p><w:r><w:t>Wave top</w:t></w:r></w:p></w:tc>"#,
+            r#"</w:tr>"#,
+            r#"<w:tr>"#,
+            r#"<w:tc><w:tcPr><w:vMerge/></w:tcPr><w:p/></w:tc>"#,
+            r#"<w:tc><w:tcPr><w:tcBorders><w:top w:val="dashed" w:sz="8" w:color="00B050"/></w:tcBorders></w:tcPr><w:p><w:r><w:t>Dashed above</w:t></w:r></w:p></w:tc>"#,
+            r#"<w:tc><w:tcPr><w:tcBorders><w:top w:val="wave" w:sz="8" w:color="2E74B5"/></w:tcBorders></w:tcPr><w:p><w:r><w:t>Second row</w:t></w:r></w:p></w:tc>"#,
+            r#"</w:tr>"#,
+            r#"<w:tr><w:trPr><w:trHeight w:val="200" w:hRule="atLeast"/></w:trPr>"#,
+            r#"<w:tc><w:p><w:r><w:t>A row stated at least as tall as its content grows to fit the wrapped lines its text needs</w:t></w:r></w:p></w:tc>"#,
+            r#"<w:tc><w:p><w:r><w:t>Grows</w:t></w:r></w:p></w:tc>"#,
+            r#"<w:tc><w:p><w:r><w:t>Tall</w:t></w:r></w:p></w:tc>"#,
+            r#"</w:tr>"#,
+            r#"<w:tr><w:trPr><w:trHeight w:val="600" w:hRule="exact"/></w:trPr>"#,
+            r#"<w:tc><w:p><w:r><w:t>{clipped}</w:t></w:r></w:p></w:tc>"#,
+            r#"<w:tc><w:tcPr><w:tcMar><w:left w:w="200" w:type="dxa"/></w:tcMar></w:tcPr><w:p><w:r><w:t>Cell margin</w:t></w:r></w:p></w:tc>"#,
+            r#"<w:tc><w:tcPr><w:vAlign w:val="bottom"/></w:tcPr><w:p><w:r><w:t>Bottom aligned</w:t></w:r></w:p></w:tc>"#,
+            r#"</w:tr></w:tbl>"#,
+        ),
+        clipped = clipped,
+        head_a = cell("Head A", ""),
+        head_b = cell("Head B", ""),
+        head_c = cell("Head C", ""),
+    );
+    let mut rows = String::new();
+    for index in 1..=45 {
+        let first = if index == 1 {
+            "<w:tc><w:tcPr><w:vMerge w:val=\"restart\"/></w:tcPr><w:p><w:r><w:t>Merged across pages</w:t></w:r></w:p></w:tc>".to_string()
+        } else {
+            "<w:tc><w:tcPr><w:vMerge/></w:tcPr><w:p/></w:tc>".to_string()
+        };
+        let _ = write!(
+            rows,
+            concat!(
+                "<w:tr>",
+                "{first}",
+                "<w:tc><w:p><w:r><w:t>{index}</w:t></w:r></w:p></w:tc>",
+                "<w:tc><w:p><w:r><w:t>Value {index}</w:t></w:r></w:p></w:tc></w:tr>",
+            ),
+            first = first,
+            index = index,
+        );
+    }
+    let mut tall = String::new();
+    for line in 1..=90 {
+        let _ = write!(tall, "<w:p><w:r><w:t>Tall line {line}</w:t></w:r></w:p>");
+    }
+    let _ = write!(
+        rows,
+        "<w:tr><w:trPr><w:cantSplit/></w:trPr><w:tc><w:tcPr><w:vMerge/></w:tcPr><w:p/></w:tc><w:tc><w:tcPr><w:gridSpan w:val=\"2\"/></w:tcPr>{tall}</w:tc></w:tr>"
+    );
+    let flowing = format!(
+        concat!(
+            r#"<w:p><w:r><w:t>Tables across pages</w:t></w:r></w:p>"#,
+            r#"<w:tbl><w:tblPr><w:tblW w:type="pct" w:w="5000"/><w:tblBorders>"#,
+            r#"<w:top w:val="single" w:sz="4" w:color="808080"/>"#,
+            r#"<w:left w:val="single" w:sz="4" w:color="808080"/>"#,
+            r#"<w:bottom w:val="single" w:sz="4" w:color="808080"/>"#,
+            r#"<w:right w:val="single" w:sz="4" w:color="808080"/>"#,
+            r#"<w:insideH w:val="single" w:sz="4" w:color="BFBFBF"/>"#,
+            r#"<w:insideV w:val="single" w:sz="4" w:color="BFBFBF"/>"#,
+            r#"</w:tblBorders></w:tblPr><w:tblGrid><w:gridCol w:w="3008"/><w:gridCol w:w="3008"/><w:gridCol w:w="3008"/></w:tblGrid>"#,
+            r#"<w:tr><w:trPr><w:tblHeader/></w:trPr><w:tc><w:p><w:r><w:t>Row</w:t></w:r></w:p></w:tc>"#,
+            r#"<w:tc><w:p><w:r><w:t>Number</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Value</w:t></w:r></w:p></w:tc></w:tr>"#,
+            r#"{rows}</w:tbl>"#,
+            r#"<w:p><w:r><w:t>A table naming a style the package does not carry</w:t></w:r></w:p>"#,
+            r#"<w:tbl><w:tblPr><w:tblStyle w:val="NoSuchStyle"/><w:tblW w:type="pct" w:w="5000"/>"#,
+            r#"<w:tblBorders><w:top w:val="single" w:sz="4" w:color="FF0000"/>"#,
+            r#"<w:bottom w:val="single" w:sz="4" w:color="FF0000"/></w:tblBorders></w:tblPr>"#,
+            r#"<w:tblGrid><w:gridCol w:w="9024"/></w:tblGrid>"#,
+            r#"<w:tr><w:tc><w:p><w:r><w:t>Missing style</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#,
+            r#"<w:sectPr><w:pgSz w:w="11906" w:h="16838"/>"#,
+            r#"<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="708" w:footer="708"/></w:sectPr>"#,
+        ),
+        rows = rows,
+    );
+    let body = format!("{styled}{flowing}");
+    let rels = docx_rels(&[("rId1", "styles", "styles.xml")]);
+    let types = docx_content_types(&[], &[("/word/styles.xml", DOCX_STYLES_TYPE)]);
+    docx_package_around(
+        &body,
+        &docx_rich_namespaces(),
+        &rels,
+        &types,
+        &[("word/styles.xml", STYLES.as_bytes())],
+    )
+}
+
+/// A deck whose one slide holds a table styled by a carried table style: a header row, banded
+/// rows, a direct cell fill and anchor, a horizontal and a vertical merge, and a theme-coloured
+/// dashed border.
+#[must_use]
+pub fn pptx_tables_styled() -> Vec<u8> {
+    const STYLE: &str = "{7B5A9D1E-2C4F-4A61-9E3B-5D8C1F2A4B6E}";
+    const TABLE_STYLES: &str = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<a:tblStyleLst xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" def="{7B5A9D1E-2C4F-4A61-9E3B-5D8C1F2A4B6E}">"#,
+        r#"<a:tblStyle styleId="{7B5A9D1E-2C4F-4A61-9E3B-5D8C1F2A4B6E}" styleName="Deck Table Style">"#,
+        r#"<a:wholeTbl><a:tcTxStyle><a:fontRef idx="minor"><a:schemeClr val="tx1"/></a:fontRef></a:tcTxStyle>"#,
+        r#"<a:tcStyle><a:tcBdr>"#,
+        r#"<a:left><a:ln w="12700" cmpd="sng"><a:solidFill><a:schemeClr val="accent1"/></a:solidFill><a:prstDash val="dash"/></a:ln></a:left>"#,
+        r#"<a:right><a:ln w="12700" cmpd="sng"><a:solidFill><a:schemeClr val="accent1"/></a:solidFill><a:prstDash val="dash"/></a:ln></a:right>"#,
+        r#"<a:top><a:ln w="12700" cmpd="sng"><a:solidFill><a:schemeClr val="accent1"/></a:solidFill></a:ln></a:top>"#,
+        r#"<a:bottom><a:ln w="12700" cmpd="sng"><a:solidFill><a:schemeClr val="accent1"/></a:solidFill></a:ln></a:bottom>"#,
+        r#"</a:tcBdr><a:fill><a:solidFill><a:schemeClr val="lt1"/></a:solidFill></a:fill></a:tcStyle></a:wholeTbl>"#,
+        r#"<a:band1Horz><a:tcStyle><a:fill><a:solidFill><a:srgbClr val="D9E2F3"/></a:solidFill></a:fill></a:tcStyle></a:band1Horz>"#,
+        r#"<a:firstRow><a:tcTxStyle b="1"><a:fontRef idx="minor"><a:schemeClr val="lt1"/></a:fontRef></a:tcTxStyle>"#,
+        r#"<a:tcStyle><a:tcBdr><a:bottom><a:ln w="25400"><a:solidFill><a:schemeClr val="accent2"/></a:solidFill></a:ln></a:bottom></a:tcBdr>"#,
+        r#"<a:fill><a:solidFill><a:schemeClr val="accent1"/></a:solidFill></a:fill></a:tcStyle></a:firstRow>"#,
+        r#"</a:tblStyle></a:tblStyleLst>"#,
+    );
+    let cell = |text: &str, attributes: &str, anchor: &str, fill: &str| {
+        let run = if text.is_empty() {
+            String::new()
+        } else {
+            format!("<a:r><a:rPr lang=\"en-US\" sz=\"1400\"/><a:t>{text}</a:t></a:r>")
+        };
+        let properties = if anchor.is_empty() && fill.is_empty() {
+            "<a:tcPr/>".to_string()
+        } else {
+            format!("<a:tcPr{anchor}>{fill}</a:tcPr>")
+        };
+        format!(
+            "<a:tc{attributes}><a:txBody><a:bodyPr/><a:lstStyle/><a:p>{run}<a:endParaRPr lang=\"en-US\" sz=\"1400\"/></a:p></a:txBody>{properties}</a:tc>"
+        )
+    };
+    let header = format!(
+        "<a:tr h=\"457200\">{}{}{}</a:tr>",
+        cell("Item", "", "", ""),
+        cell("Qty", "", "", ""),
+        cell("Total", "", "", ""),
+    );
+    let second = format!(
+        "<a:tr h=\"457200\">{}{}{}</a:tr>",
+        cell("Merged across", " gridSpan=\"2\"", "", ""),
+        cell("", " hMerge=\"1\"", "", ""),
+        cell(
+            "One",
+            "",
+            " anchor=\"b\"",
+            "<a:solidFill><a:srgbClr val=\"FFC000\"/></a:solidFill>"
+        ),
+    );
+    let third = format!(
+        "<a:tr h=\"457200\">{}{}{}</a:tr>",
+        cell("Merged down", " rowSpan=\"2\"", "", ""),
+        cell(
+            "Dashed",
+            "",
+            "",
+            "<a:lnL w=\"19050\" cmpd=\"dbl\"><a:solidFill><a:schemeClr val=\"accent2\"/></a:solidFill><a:prstDash val=\"dash\"/></a:lnL>"
+        ),
+        cell(
+            "Centred",
+            "",
+            " anchor=\"ctr\"",
+            "<a:solidFill><a:srgbClr val=\"E2EFDA\"/></a:solidFill>"
+        ),
+    );
+    let fourth = format!(
+        "<a:tr h=\"457200\">{}{}{}</a:tr>",
+        cell("", " vMerge=\"1\"", "", ""),
+        cell("Plain", "", "", ""),
+        cell("Plain two", "", "", ""),
+    );
+    let table = format!(
+        concat!(
+            r#"<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="4" name="Table 4"/>"#,
+            r#"<p:cNvGraphicFramePr><a:graphicFrameLocks noGrp="1"/></p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr>"#,
+            r#"<p:xfrm><a:off x="914400" y="914400"/><a:ext cx="7315200" cy="2743200"/></p:xfrm>"#,
+            r#"<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table">"#,
+            r#"<a:tbl><a:tblPr firstRow="1" bandRow="1"><a:tableStyleId>{style}</a:tableStyleId></a:tblPr>"#,
+            r#"<a:tblGrid><a:gridCol w="2438400"/><a:gridCol w="2438400"/><a:gridCol w="2438400"/></a:tblGrid>"#,
+            r#"{header}{second}{third}{fourth}</a:tbl></a:graphicData></a:graphic></p:graphicFrame>"#,
+        ),
+        style = STYLE,
+        header = header,
+        second = second,
+        third = third,
+        fourth = fourth,
+    );
+    let slide = pptx_slide(&table);
+    let presentation_extra = r#"<Relationship Id="rId20" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/tableStyles" Target="tableStyles.xml"/>"#;
+    let content_extra = r#"<Override PartName="/ppt/tableStyles.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.tableStyles+xml"/>"#;
+    pptx_deck(
+        &[PptxSlide::new(slide)],
+        presentation_extra,
+        content_extra,
+        &[("ppt/tableStyles.xml", TABLE_STYLES.as_bytes())],
+    )
+}
+
+/// A workbook whose one sheet carries a cell fill, borders of several forms, a wrapped cell, a
+/// rotated cell, a number too wide for its column, overflow, clipping, a merged range, conditional
+/// formats (data bar, colour scale, icon set, a rule this renderer does not draw and an icon set
+/// whose glyph the carried face may lack) and a sparkline.
+#[must_use]
+pub fn xlsx_cell_paint() -> Vec<u8> {
+    const STYLES: &str = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">"#,
+        r#"<fonts count="2"><font><sz val="11"/><name val="Calibri"/><family val="2"/><scheme val="minor"/></font>"#,
+        r#"<font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/><family val="2"/><scheme val="minor"/></font></fonts>"#,
+        r#"<fills count="6">"#,
+        r#"<fill><patternFill patternType="none"/></fill>"#,
+        r#"<fill><patternFill patternType="gray125"/></fill>"#,
+        r#"<fill><patternFill patternType="solid"><fgColor rgb="FFFFFF00"/><bgColor indexed="64"/></patternFill></fill>"#,
+        r#"<fill><patternFill patternType="solid"><fgColor theme="4" tint="0.4"/><bgColor indexed="64"/></patternFill></fill>"#,
+        r#"<fill><patternFill patternType="solid"><fgColor indexed="10"/><bgColor indexed="64"/></patternFill></fill>"#,
+        r#"<fill><patternFill patternType="lightGrid"/></fill>"#,
+        r#"</fills>"#,
+        r#"<borders count="6">"#,
+        r#"<border><left/><right/><top/><bottom/><diagonal/></border>"#,
+        r#"<border><left style="thin"><color rgb="FF000000"/></left><right style="thin"><color rgb="FF000000"/></right>"#,
+        r#"<top style="thin"><color rgb="FF000000"/></top><bottom style="thin"><color rgb="FF000000"/></bottom><diagonal/></border>"#,
+        r#"<border><left/><right/><top/><bottom style="medium"><color rgb="FFFF0000"/></bottom><diagonal/></border>"#,
+        r#"<border><left/><right/><top style="double"><color theme="4"/></top><bottom/><diagonal/></border>"#,
+        r#"<border diagonalUp="1"><left/><right/><top/><bottom/><diagonal style="thin"><color rgb="FF00B050"/></diagonal></border>"#,
+        r#"<border><left style="dashed"><color indexed="5"/></left><right/><top/><bottom/><diagonal/></border>"#,
+        r#"</borders>"#,
+        r#"<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>"#,
+        r#"<cellXfs count="14">"#,
+        r#"<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>"#,
+        r#"<xf numFmtId="0" fontId="0" fillId="2" borderId="0" xfId="0" applyFill="1"><alignment vertical="center"/></xf>"#,
+        r#"<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"><alignment vertical="bottom"/></xf>"#,
+        r#"<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1"/>"#,
+        r#"<xf numFmtId="0" fontId="0" fillId="0" borderId="2" xfId="0" applyBorder="1"><alignment vertical="top"/></xf>"#,
+        r#"<xf numFmtId="0" fontId="0" fillId="0" borderId="3" xfId="0" applyBorder="1"/>"#,
+        r#"<xf numFmtId="0" fontId="0" fillId="0" borderId="4" xfId="0" applyBorder="1"/>"#,
+        r#"<xf numFmtId="0" fontId="0" fillId="0" borderId="5" xfId="0" applyBorder="1"/>"#,
+        r#"<xf numFmtId="0" fontId="0" fillId="3" borderId="0" xfId="0" applyFill="1"><alignment wrapText="1" vertical="top"/></xf>"#,
+        r#"<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"><alignment textRotation="45"/></xf>"#,
+        r#"<xf numFmtId="0" fontId="0" fillId="4" borderId="0" xfId="0" applyFill="1"/>"#,
+        r#"<xf numFmtId="0" fontId="0" fillId="5" borderId="0" xfId="0" applyFill="1"/>"#,
+        r#"<xf numFmtId="0" fontId="0" fillId="3" borderId="0" xfId="0" applyFill="1"/>"#,
+        r#"<xf numFmtId="1" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>"#,
+        r#"</cellXfs>"#,
+        r#"<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>"#,
+        r#"<dxfs count="1"><dxf><font><b/><color rgb="FF9C0006"/></font>"#,
+        r#"<fill><patternFill><bgColor rgb="FFFFC7CE"/></patternFill></fill></dxf></dxfs>"#,
+        r#"<colors><indexedColors><rgbColor rgb="FF00FFFF"/><rgbColor rgb="FFFFFFFF"/>"#,
+        r#"<rgbColor rgb="FFFF0000"/><rgbColor rgb="FF00FF00"/><rgbColor rgb="FF0000FF"/>"#,
+        r#"<rgbColor rgb="FFFFFF00"/><rgbColor rgb="FFFF00FF"/><rgbColor rgb="FF00FFFF"/>"#,
+        r#"<rgbColor rgb="FF000000"/><rgbColor rgb="FFFFFFFF"/><rgbColor rgb="FF00FFFF"/>"#,
+        r#"</indexedColors></colors>"#,
+        r#"</styleSheet>"#,
+    );
+    let sheet = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" "#,
+        r#"xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main" "#,
+        r#"xmlns:xm="http://schemas.microsoft.com/office/excel/2006/main">"#,
+        r#"<sheetFormatPr defaultRowHeight="15"/>"#,
+        r#"<cols>"#,
+        r#"<col min="1" max="7" width="12" customWidth="1"/>"#,
+        r#"<col min="8" max="8" width="6" customWidth="1"/>"#,
+        r#"<col min="9" max="9" width="12" customWidth="1"/>"#,
+        r#"</cols><sheetData>"#,
+        r#"<row r="1" ht="20" customHeight="1">"#,
+        r#"<c r="A1" t="inlineStr"><is><t>Paint</t></is></c>"#,
+        r#"<c r="B1" t="inlineStr"><is><t>Bar</t></is></c>"#,
+        r#"<c r="C1" t="inlineStr"><is><t>Scale</t></is></c>"#,
+        r#"<c r="D1" t="inlineStr"><is><t>Icon</t></is></c>"#,
+        r#"<c r="E1" t="inlineStr"><is><t>Wrap</t></is></c>"#,
+        r#"<c r="F1" t="inlineStr"><is><t>Spark</t></is></c>"#,
+        r#"<c r="G1" t="inlineStr"><is><t>Overflow</t></is></c>"#,
+        r#"<c r="H1" t="inlineStr"><is><t>Hashes</t></is></c>"#,
+        r#"<c r="I1" t="inlineStr"><is><t>Rotated</t></is></c>"#,
+        r#"</row>"#,
+        r#"<row r="2">"#,
+        r#"<c r="A2" s="1" t="inlineStr"><is><t>Filled</t></is></c>"#,
+        r#"<c r="B2"><v>10</v></c><c r="C2"><v>5</v></c><c r="D2"><v>10</v></c>"#,
+        r#"<c r="E2" s="8" t="inlineStr"><is><t>Alpha beta gamma</t></is></c>"#,
+        r#"<c r="F2"/>"#,
+        r#"<c r="G2" t="inlineStr"><is><t>Overflowing text</t></is></c>"#,
+        r#"<c r="H2" s="13"><v>123456789012345</v></c>"#,
+        r#"<c r="I2" s="9" t="inlineStr"><is><t>Rot</t></is></c>"#,
+        r#"</row>"#,
+        r#"<row r="3">"#,
+        r#"<c r="A3" t="inlineStr"><is><t>Row three</t></is></c>"#,
+        r#"<c r="B3"><v>30</v></c><c r="C3"><v>15</v></c><c r="D3"><v>50</v></c>"#,
+        r#"<c r="E3" s="8" t="inlineStr"><is><t>Delta epsilon zeta</t></is></c>"#,
+        r#"<c r="F3"/>"#,
+        r#"<c r="G3" t="inlineStr"><is><t>Overflowing text</t></is></c>"#,
+        r#"<c r="H3"/><c r="I3"/>"#,
+        r#"</row>"#,
+        r#"<row r="4" ht="18" customHeight="1">"#,
+        r#"<c r="A4" s="3" t="inlineStr"><is><t>Bordered</t></is></c>"#,
+        r#"<c r="B4"><v>60</v></c><c r="C4"><v>25</v></c><c r="D4"><v>90</v></c>"#,
+        r#"<c r="E4" t="inlineStr"><is><t>Clip me at the edge of the cell</t></is></c>"#,
+        r#"<c r="F4"/><c r="G4"/><c r="H4"/><c r="I4"/>"#,
+        r#"</row>"#,
+        r#"<row r="5" ht="22" customHeight="1">"#,
+        r#"<c r="A5" s="6" t="inlineStr"><is><t>Diagonal</t></is></c>"#,
+        r#"<c r="B5" s="7" t="inlineStr"><is><t>Dashed</t></is></c>"#,
+        r#"<c r="C5" s="10" t="inlineStr"><is><t>Indexed</t></is></c>"#,
+        r#"<c r="D5" s="11" t="inlineStr"><is><t>Pattern</t></is></c>"#,
+        r#"<c r="E5" s="5" t="inlineStr"><is><t>Double top</t></is></c>"#,
+        r#"<c r="F5" s="4" t="inlineStr"><is><t>Medium bottom</t></is></c>"#,
+        r#"<c r="G5" s="12" t="inlineStr"><is><t>Theme fill</t></is></c>"#,
+        r#"<c r="H5"/><c r="I5"/>"#,
+        r#"</row>"#,
+        r#"<row r="6" ht="18" customHeight="1">"#,
+        r#"<c r="A6" s="1" t="inlineStr"><is><t>Merged</t></is></c>"#,
+        r#"<c r="B6"/><c r="C6"/><c r="D6"/>"#,
+        r#"</row>"#,
+        r#"<row r="7" ht="18" customHeight="1"><c r="A7"/><c r="B7"/></row>"#,
+        r#"<row r="8" ht="18" customHeight="1"><c r="A8" t="inlineStr"><is><t>Rule below</t></is></c></row>"#,
+        r#"<row r="9" ht="18" customHeight="1"/>"#,
+        r#"<row r="10" ht="18" customHeight="1"><c r="A10"><v>50</v></c></row>"#,
+        r#"<row r="12" ht="18" customHeight="1"><c r="A12"><f>SUM(B2:B4)</f><v>100</v></c><c r="B12" t="inlineStr"><is><t>Total</t></is></c></row>"#,
+        r#"</sheetData>"#,
+        r#"<mergeCells count="1"><mergeCell ref="A6:B7"/></mergeCells>"#,
+        r#"<conditionalFormatting sqref="B2:B4"><cfRule type="dataBar" priority="1">"#,
+        r#"<dataBar><cfvo type="min"/><cfvo type="max"/><color rgb="FF638EC6"/></dataBar>"#,
+        r#"</cfRule></conditionalFormatting>"#,
+        r#"<conditionalFormatting sqref="C2:C4"><cfRule type="colorScale" priority="2">"#,
+        r#"<colorScale><cfvo type="min"/><cfvo type="percentile" val="50"/><cfvo type="max"/>"#,
+        r#"<color rgb="FFF8696B"/><color rgb="FFFFEB84"/><color rgb="FF63BE7B"/></colorScale>"#,
+        r#"</cfRule></conditionalFormatting>"#,
+        r#"<conditionalFormatting sqref="D2:D4"><cfRule type="iconSet" priority="3">"#,
+        r#"<iconSet iconSet="3Arrows"><cfvo type="percent" val="0"/><cfvo type="percent" val="33"/>"#,
+        r#"<cfvo type="percent" val="67"/></iconSet></cfRule></conditionalFormatting>"#,
+        r#"<conditionalFormatting sqref="D5:D5"><cfRule type="iconSet" priority="4">"#,
+        r#"<iconSet iconSet="3Flags"><cfvo type="percent" val="0"/><cfvo type="percent" val="33"/>"#,
+        r#"<cfvo type="percent" val="67"/></iconSet></cfRule></conditionalFormatting>"#,
+        r#"<conditionalFormatting sqref="A9:A9"><cfRule type="cellIs" operator="greaterThan" priority="5" dxfId="0">"#,
+        r#"<formula>0</formula></cfRule></conditionalFormatting>"#,
+        r#"<conditionalFormatting sqref="A10:A10"><cfRule type="iconSet" priority="6">"#,
+        r#"<iconSet iconSet="5Boxes"><cfvo type="percent" val="0"/><cfvo type="percent" val="20"/>"#,
+        r#"<cfvo type="percent" val="40"/><cfvo type="percent" val="60"/><cfvo type="percent" val="80"/>"#,
+        r#"</iconSet></cfRule></conditionalFormatting>"#,
+        r#"<pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/>"#,
+        r#"<pageSetup paperSize="1" orientation="portrait"/>"#,
+        r#"<extLst><ext uri="{05C60535-1F16-4fd2-B633-F4F36F0B64E0}">"#,
+        r#"<x14:sparklineGroups><x14:sparklineGroup displayEmptyCellsAs="gap" minAxisType="min" maxAxisType="max">"#,
+        r#"<x14:colorSeries rgb="FF4472C4"/>"#,
+        r#"<x14:sparklines>"#,
+        r#"<x14:sparkline><xm:f>Paint!B2:B4</xm:f><xm:sqref>F2</xm:sqref></x14:sparkline>"#,
+        r#"<x14:sparkline><xm:f>Paint!C2:C4</xm:f><xm:sqref>F3</xm:sqref></x14:sparkline>"#,
+        r#"<x14:sparkline><xm:f>Paint!D2:D4</xm:f><xm:sqref>F4</xm:sqref></x14:sparkline>"#,
+        r#"<x14:sparkline><xm:f>Paint!Z1:Z3</xm:f><xm:sqref>F5</xm:sqref></x14:sparkline>"#,
+        r#"</x14:sparklines></x14:sparklineGroup></x14:sparklineGroups>"#,
+        r#"</ext></extLst>"#,
+        r#"</worksheet>"#,
+    );
+    let workbook = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+        r#"<sheets><sheet name="Paint" sheetId="1" r:id="rId1"/></sheets></workbook>"#,
+    );
+    let workbook_rels = xlsx_rels(&[
+        ("rId1", "worksheet", "worksheets/sheet1.xml"),
+        ("rId2", "styles", "styles.xml"),
+        ("rId3", "theme", "theme/theme1.xml"),
+    ]);
+    let content_types = xlsx_content_types(&[
+        ("/xl/worksheets/sheet1.xml", XLSX_WORKSHEET_TYPE),
+        ("/xl/styles.xml", XLSX_STYLES_TYPE),
+        (
+            "/xl/theme/theme1.xml",
+            "application/vnd.openxmlformats-officedocument.theme+xml",
+        ),
+    ]);
+    xlsx_package_around(
+        workbook,
+        &workbook_rels,
+        &content_types,
+        &[
+            ("xl/worksheets/sheet1.xml", sheet.as_bytes()),
+            ("xl/styles.xml", STYLES.as_bytes()),
+            ("xl/theme/theme1.xml", PPTX_THEME.as_bytes()),
+        ],
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::deflate_fixed;

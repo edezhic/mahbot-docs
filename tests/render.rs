@@ -1488,7 +1488,7 @@ fn render_parts(
 /// notes, never losses (`document_engine::render`'s module doc states the rule). The list is kept by
 /// hand, so the test below also checks the other direction — every line a corpus render puts in its
 /// notes is one of these — and a new mark of this kind therefore cannot slip in unlisted.
-const NOTES: [&str; 32] = [
+const NOTES: [&str; 37] = [
     "formula_not_computed",
     "formula_seed_derived",
     "render_anchor_unresolved",
@@ -1519,6 +1519,11 @@ const NOTES: [&str; 32] = [
     "render_size_clamped",
     "render_slide_size_ignored",
     "render_slide_size_partial",
+    "render_table_border_form",
+    "render_table_merge_split",
+    "render_table_merged_overlap",
+    "render_table_row_split",
+    "render_table_style_missing",
     "render_underline_style",
     "render_vertical_stacked",
 ];
@@ -2339,10 +2344,53 @@ fn every_word_a_document_holds_is_drawn_or_named() {
             .flat_map(|page| page.lines.iter())
             .map(|line| line.text.as_str())
             .collect();
-        let missing: Vec<&String> = held
+        let mut missing: Vec<&String> = held
             .iter()
             .filter(|word| !drawn.contains(*word) && !drawn_across(word, &lines))
             .collect();
+        // A number too wide for its column is drawn as the hashes an editor shows: the numeric
+        // tokens of a hashed cell are excused only when they belong to a numeric cell line of the
+        // reading and the count of such lines does not exceed the page's hash runs. A decimal value
+        // splits into two tokens, so the missing numeric words are bounded by twice those lines.
+        let hash_runs = lines
+            .iter()
+            .flat_map(|line| line.split_whitespace())
+            .filter(|token| token.len() >= 2 && token.chars().all(|c| c == '#'))
+            .count();
+        let numeric = |word: &String| {
+            word.chars().any(|c| c.is_ascii_digit())
+                && word.chars().all(|c| {
+                    c.is_ascii_digit() || matches!(c, '.' | ',' | '-' | '+' | '%' | '/' | ':')
+                })
+        };
+        if hash_runs > 0 {
+            let reading = cleaned(&text);
+            let reading_lines: Vec<&str> = reading.lines().collect();
+            let hidden = hidden_cells(&reading_lines);
+            let mut hashed_cells = 0_usize;
+            let mut hashed_numeric: std::collections::BTreeSet<String> =
+                std::collections::BTreeSet::new();
+            for line in &reading_lines {
+                let words = line_words(line.trim(), &hidden);
+                if words.is_empty()
+                    || words
+                        .iter()
+                        .any(|word| word.chars().any(char::is_alphabetic))
+                    || !words.iter().any(&numeric)
+                {
+                    continue;
+                }
+                if words.iter().any(|word| missing.contains(&word)) {
+                    hashed_cells += 1;
+                    hashed_numeric.extend(words.into_iter().filter(|word| numeric(word)));
+                }
+            }
+            let missing_numeric = missing.iter().filter(|word| numeric(word)).count();
+            if hashed_cells > 0 && hashed_cells <= hash_runs && missing_numeric <= hashed_cells * 2
+            {
+                missing.retain(|word| !(numeric(word) && hashed_numeric.contains(word.as_str())));
+            }
+        }
         assert!(
             missing.is_empty(),
             "{}: the reading gives {missing:?}, which no page draws and no line of either report \
@@ -6531,4 +6579,524 @@ fn an_engine_created_webp_picture_renders() {
         !(centre[0] > 240 && centre[1] > 240 && centre[2] > 240),
         "the WebP picture draws its ink: {centre:?}"
     );
+}
+
+#[test]
+fn a_word_table_is_drawn_as_its_style_and_cells_state() {
+    let directory = scratch();
+    let pages = rendered(&directory, "tables.docx");
+    assert_eq!(pages.len(), 3, "the long table spans three pages");
+    let first = &pages[0];
+    let text: Vec<&str> = first.lines.iter().map(|line| line.text.as_str()).collect();
+    assert!(
+        text.iter().any(|line| line.contains("Head A")
+            && line.contains("Head B")
+            && line.contains("Head C")),
+        "all three header cells are drawn: {text:?}"
+    );
+    assert_eq!(
+        text.iter()
+            .filter(|line| line.contains("Merged down"))
+            .count(),
+        1,
+        "the vertically merged cell is drawn once: {text:?}"
+    );
+    assert!(
+        text.iter().any(|line| line.contains("Merged across pages")),
+        "the merged cell starts on the first page: {text:?}"
+    );
+    // The header row carries its style's dark shading with white text on top.
+    let picture = first.picture.as_ref().expect("the page is drawn");
+    let width = picture.width as usize;
+    let mut box_ = (usize::MAX, usize::MAX, 0_usize, 0_usize);
+    for (index, px) in picture.rgba.chunks(4).enumerate() {
+        if px[0].abs_diff(31) <= 6 && px[1].abs_diff(78) <= 6 && px[2].abs_diff(121) <= 6 {
+            let (x, y) = (index % width, index / width);
+            box_.0 = box_.0.min(x);
+            box_.1 = box_.1.min(y);
+            box_.2 = box_.2.max(x);
+            box_.3 = box_.3.max(y);
+        }
+    }
+    assert!(box_.2 > box_.0, "the header row's style shading is drawn");
+    let white = (box_.1..=box_.3)
+        .flat_map(|y| (box_.0..=box_.2).map(move |x| (x, y)))
+        .filter(|&(x, y)| {
+            let at = (y * width + x) * 4;
+            picture.rgba[at] > 230 && picture.rgba[at + 1] > 230 && picture.rgba[at + 2] > 230
+        })
+        .count();
+    assert!(
+        white > 20,
+        "the white header text is visible on its shading"
+    );
+    assert!(
+        first
+            .unshown
+            .iter()
+            .any(|line| line.contains("clipped by its height")),
+        "the clipped lines are named: {:?}",
+        first.unshown
+    );
+    assert!(
+        first.notes.iter().any(|line| line.contains("wave form")),
+        "the wave border's fallback is named: {:?}",
+        first.notes
+    );
+    assert!(
+        first
+            .notes
+            .iter()
+            .any(|line| line.contains("merged cell crosses a page or column boundary")),
+        "the split merge is named: {:?}",
+        first.notes
+    );
+    let second = &pages[1];
+    assert!(
+        second
+            .lines
+            .iter()
+            .any(|line| line.text.starts_with("Row Number Value")),
+        "the heading row repeats on the next page: {:?}",
+        second
+            .lines
+            .iter()
+            .map(|line| &line.text)
+            .collect::<Vec<_>>()
+    );
+    assert!(
+        second
+            .notes
+            .iter()
+            .any(|line| line.contains("splits anyway")),
+        "the forced row split is named: {:?}",
+        second.notes
+    );
+    let third = &pages[2];
+    assert!(
+        third.notes.iter().any(|line| line.contains("NoSuchStyle")),
+        "the missing table style is named on its page: {:?}",
+        third.notes
+    );
+}
+
+#[test]
+fn a_deck_table_is_drawn_with_its_style_fill_and_merges() {
+    let directory = scratch();
+    let pages = rendered(&directory, "tables.pptx");
+    assert_eq!(pages.len(), 1);
+    let page = &pages[0];
+    let text: Vec<&str> = page.lines.iter().map(|line| line.text.as_str()).collect();
+    assert!(
+        text.iter()
+            .any(|line| line.contains("Item") && line.contains("Total")),
+        "the header row's top-anchored cells are one line: {text:?}"
+    );
+    assert!(
+        text.iter().any(|line| line.contains("Item Qty Total")),
+        "the header row's top-anchored cells are one line: {text:?}"
+    );
+    assert!(
+        text.iter().any(|line| line.contains("Merged across")),
+        "the horizontal merge is drawn across its columns: {text:?}"
+    );
+    assert!(text.iter().any(|line| line.contains("One")), "{text:?}");
+    assert!(
+        text.iter()
+            .any(|line| line.contains("Merged down") && line.contains("Dashed")),
+        "the vertical merge is drawn once across its rows: {text:?}"
+    );
+    assert_eq!(
+        text.iter()
+            .filter(|line| line.contains("Merged down"))
+            .count(),
+        1,
+        "the merged cell is drawn once: {text:?}"
+    );
+    let picture = page.picture.as_ref().expect("the page is drawn");
+    let has = |target: [u8; 3]| {
+        picture.rgba.chunks(4).any(|px| {
+            px[0].abs_diff(target[0]) <= 8
+                && px[1].abs_diff(target[1]) <= 8
+                && px[2].abs_diff(target[2]) <= 8
+        })
+    };
+    assert!(
+        has([0x44, 0x72, 0xC4]),
+        "the style's first-row fill is drawn"
+    );
+    assert!(has([0xFF, 0xC0, 0x00]), "the direct cell fill is drawn");
+    assert!(has([0xE2, 0xEF, 0xDA]), "the centred cell's fill is drawn");
+    assert!(
+        has([0xED, 0x7D, 0x31]),
+        "the theme-coloured border is drawn"
+    );
+    let merged = page
+        .lines
+        .iter()
+        .find(|line| line.text.contains("Merged across"))
+        .expect("the top-anchored cell");
+    let one = page
+        .lines
+        .iter()
+        .find(|line| line.text.contains("One"))
+        .expect("the bottom-anchored cell");
+    assert!(
+        one.y_pt > merged.y_pt + 1.0,
+        "the cell's bottom anchor moves its text down: {} vs {}",
+        one.y_pt,
+        merged.y_pt
+    );
+}
+
+#[test]
+fn a_workbook_cell_paint_and_conditional_formats_are_drawn() {
+    let directory = scratch();
+    let pages = rendered(&directory, "cell-paint.xlsx");
+    assert_eq!(pages.len(), 2);
+    let first = &pages[0];
+    let lines: Vec<&str> = first.lines.iter().map(|line| line.text.as_str()).collect();
+    assert!(
+        lines.iter().any(|line| line.contains("Alpha beta")),
+        "the wrapped cell breaks: {lines:?}"
+    );
+    assert!(
+        lines.iter().any(|line| line.contains("gamma")),
+        "the wrapped cell's next line is drawn: {lines:?}"
+    );
+    assert!(
+        lines.iter().any(|line| line.contains("Overflowing text")),
+        "the overflow text is drawn: {lines:?}"
+    );
+    assert!(lines.iter().any(|line| line.contains('↓')), "{lines:?}");
+    assert!(lines.iter().any(|line| line.contains('→')), "{lines:?}");
+    assert!(lines.iter().any(|line| line.contains('↑')), "{lines:?}");
+    let second = &pages[1];
+    assert!(
+        pages
+            .iter()
+            .flat_map(|page| page.lines.iter())
+            .any(|line| line.text.contains("###")),
+        "the wide number draws hashes: {:?}",
+        pages
+            .iter()
+            .flat_map(|page| page.lines.iter())
+            .map(|line| &line.text)
+            .collect::<Vec<_>>()
+    );
+    assert!(
+        second.lines.iter().any(|line| line.text.contains("Rot")),
+        "the rotated cell's text is drawn"
+    );
+    let unshown: Vec<&str> = first.unshown.iter().map(String::as_str).collect();
+    assert!(
+        unshown
+            .iter()
+            .any(|line| line.contains("cellIs conditional format")),
+        "{unshown:?}"
+    );
+    assert!(
+        unshown.iter().any(|line| line.contains("lightGrid fill")),
+        "{unshown:?}"
+    );
+    assert!(
+        unshown.iter().any(|line| line.contains("5Boxes")),
+        "{unshown:?}"
+    );
+    assert!(
+        unshown.iter().any(|line| line.contains("sparkline")),
+        "{unshown:?}"
+    );
+    let picture = first.picture.as_ref().expect("the page is drawn");
+    let has = |target: [u8; 3]| {
+        picture.rgba.chunks(4).any(|px| {
+            px[0].abs_diff(target[0]) <= 8
+                && px[1].abs_diff(target[1]) <= 8
+                && px[2].abs_diff(target[2]) <= 8
+        })
+    };
+    assert!(has([0xFF, 0xFF, 0x00]), "the solid yellow fill is drawn");
+    assert!(has([0x63, 0x8E, 0xC6]), "the data bar's colour is drawn");
+    assert!(
+        has([0xF8, 0x69, 0x6B]),
+        "the colour scale's low stop is drawn"
+    );
+    assert!(
+        has([0x63, 0xBE, 0x7B]),
+        "the colour scale's high stop is drawn"
+    );
+}
+
+#[test]
+fn an_engine_written_table_draws_its_cell_fill_and_vertical_alignment() {
+    use document_engine::test_support::part;
+    let directory = scratch();
+    for format in ["docx", "pptx"] {
+        let request = Request {
+            operation: "create".to_string(),
+            values: serde_json::json!({
+                "format": format,
+                "content": [{
+                    "type": "table",
+                    "rows": [[
+                        {"text": "Bottom", "fill": "FF0000", "vertical": "bottom"},
+                        "A long second cell whose text wraps over several lines so the row is tall"
+                    ]]
+                }]
+            })
+            .as_object()
+            .expect("an object")
+            .clone(),
+            destination: Destination {
+                directory: directory.path().to_path_buf(),
+                base_name: format!("styled-{format}"),
+            },
+        };
+        let outcome = execute(&request);
+        assert!(outcome.failure.is_none(), "{format}: {:?}", outcome.failure);
+        let path = outcome.outputs.first().expect("one file").clone();
+        let name = format!("styled-{format}.{format}");
+        let (_, pages) = pages(&path, &name);
+        let page = &pages[0];
+        let picture = page.picture.as_ref().expect("the page is drawn");
+        assert!(
+            picture
+                .rgba
+                .chunks(4)
+                .any(|px| px[0] > 230 && px[1] < 30 && px[2] < 30),
+            "{format}: the cell's red fill is drawn"
+        );
+        let bottom = page
+            .lines
+            .iter()
+            .find(|line| line.text.contains("Bottom"))
+            .expect("the bottom cell's text");
+        let other = page
+            .lines
+            .iter()
+            .find(|line| line.text.contains("A long second cell"))
+            .expect("the other cell's first line");
+        assert!(
+            bottom.y_pt > other.y_pt + 1.0,
+            "{format}: the bottom-aligned cell sits below the row's first line: {} vs {}",
+            bottom.y_pt,
+            other.y_pt
+        );
+        if format == "docx" {
+            let xml = part(&path, "word/document.xml");
+            assert!(
+                xml.contains("<w:shd"),
+                "the created cell states its shading: {xml}"
+            );
+            assert!(xml.contains("<w:vAlign w:val=\"bottom\"/>"), "{xml}");
+        } else {
+            let xml = part(&path, "ppt/slides/slide1.xml");
+            assert!(xml.contains("anchor=\"b\""), "{xml}");
+            assert!(xml.contains("<a:srgbClr val=\"FF0000\"/>"), "{xml}");
+        }
+    }
+}
+
+#[test]
+fn a_created_cell_vertical_justification_round_trips() {
+    use document_engine::test_support::part;
+    let directory = scratch();
+    for format in ["docx", "pptx"] {
+        let request = Request {
+            operation: "create".to_string(),
+            values: serde_json::json!({
+                "format": format,
+                "content": [{
+                    "type": "table",
+                    "rows": [[
+                        {"text": "Just one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty", "vertical": "distributed"},
+                        "A long second cell whose text wraps over several lines so the row is tall"
+                    ]]
+                }]
+            })
+            .as_object()
+            .expect("an object")
+            .clone(),
+            destination: Destination {
+                directory: directory.path().to_path_buf(),
+                base_name: format!("justified-{format}"),
+            },
+        };
+        let outcome = execute(&request);
+        assert!(outcome.failure.is_none(), "{format}: {:?}", outcome.failure);
+        let path = outcome.outputs.first().expect("one file").clone();
+        let name = format!("justified-{format}.{format}");
+        let (_, pages) = pages(&path, &name);
+        let page = &pages[0];
+        let just = page
+            .lines
+            .iter()
+            .find(|line| line.text.contains("Just"))
+            .expect("the justified cell's text");
+        let other = page
+            .lines
+            .iter()
+            .find(|line| line.text.contains("A long second cell"))
+            .expect("the other cell's first line");
+        assert!(
+            (just.y_pt - other.y_pt).abs() < 1.0,
+            "{format}: the justified cell starts at the top: {} vs {}",
+            just.y_pt,
+            other.y_pt
+        );
+        let last = page
+            .lines
+            .iter()
+            .find(|line| line.text.contains("twenty"))
+            .expect("the justified cell's last line");
+        assert!(
+            last.y_pt - just.y_pt > 20.0,
+            "{format}: the justified lines are distributed: {} vs {}",
+            last.y_pt,
+            just.y_pt
+        );
+        if format == "docx" {
+            assert!(
+                part(&path, "word/document.xml").contains("<w:vAlign w:val=\"both\"/>"),
+                "the Word cell states both"
+            );
+        } else {
+            assert!(
+                part(&path, "ppt/slides/slide1.xml").contains("anchor=\"dist\""),
+                "the deck cell states dist"
+            );
+        }
+    }
+}
+
+#[test]
+fn nested_tables_stop_at_the_depth_bound() {
+    let directory = scratch();
+    let mut body = String::new();
+    for level in 1..=12 {
+        body.push_str(&format!(
+            "<w:tbl><w:tblGrid><w:gridCol w:w=\"4000\"/></w:tblGrid><w:tr><w:tc>\
+             <w:p><w:r><w:t>Level {level}</w:t></w:r></w:p>"
+        ));
+    }
+    for _ in 1..=12 {
+        body.push_str("</w:tc></w:tr></w:tbl>");
+    }
+    body.push_str(
+        "<w:sectPr><w:pgSz w:w=\"11906\" w:h=\"16838\"/>\
+         <w:pgMar w:top=\"1440\" w:right=\"1440\" w:bottom=\"1440\" w:left=\"1440\"/></w:sectPr>",
+    );
+    let document = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+         <w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">\
+         <w:body>{body}</w:body></w:document>"
+    );
+    let bytes = zip_parts(&[("word/document.xml", document.as_bytes())]);
+    let path = write(directory.path(), "nested.docx", &bytes);
+    let (_, pages) = pages(&path, "nested.docx");
+    let text: Vec<String> = pages[0]
+        .lines
+        .iter()
+        .map(|line| line.text.clone())
+        .collect();
+    let bound = vocabulary().render.table_depth_max;
+    assert!(
+        text.iter()
+            .any(|line| line.contains(&format!("Level {bound}"))),
+        "the table at the bound is drawn: {text:?}"
+    );
+    assert!(
+        !text
+            .iter()
+            .any(|line| line.contains(&format!("Level {}", bound + 1))),
+        "the table past the bound is not drawn: {text:?}"
+    );
+}
+
+#[test]
+fn an_engine_edited_table_carries_a_cell_fill_and_vertical_alignment() {
+    use document_engine::test_support::part;
+    let directory = scratch();
+    for (family, document, part_name) in [
+        ("docx", documents::BASIC_DOCX, "word/document.xml"),
+        ("pptx", documents::BASIC_PPTX, "ppt/slides/slide1.xml"),
+    ] {
+        let input = write(directory.path(), document.name, &(document.build)());
+        let edit = if family == "docx" {
+            serde_json::json!({
+                "op": "add_table",
+                "after": "Alpha paragraph one",
+                "rows": [[{"text": "Cell", "fill": "00FF00", "vertical": "center"}, "Other"]]
+            })
+        } else {
+            serde_json::json!({
+                "op": "add_table",
+                "slide": 1,
+                "rows": [[{"text": "Cell", "fill": "00FF00", "vertical": "center"}, "Other"]]
+            })
+        };
+        let request = Request {
+            operation: format!("{family}_edit"),
+            values: serde_json::json!({
+                "input": input.to_string_lossy(),
+                "edits": [edit]
+            })
+            .as_object()
+            .expect("an object")
+            .clone(),
+            destination: Destination {
+                directory: directory.path().to_path_buf(),
+                base_name: format!("edited-{family}"),
+            },
+        };
+        let outcome = execute(&request);
+        assert!(outcome.failure.is_none(), "{family}: {:?}", outcome.failure);
+        let path = outcome.outputs.first().expect("one file").clone();
+        let xml = part(&path, part_name);
+        if family == "docx" {
+            assert!(
+                xml.contains("<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"00FF00\"/>"),
+                "{xml}"
+            );
+            assert!(xml.contains("<w:vAlign w:val=\"center\"/>"), "{xml}");
+        } else {
+            assert!(xml.contains("anchor=\"ctr\""), "{xml}");
+            assert!(xml.contains("<a:srgbClr val=\"00FF00\"/>"), "{xml}");
+        }
+    }
+    // A cell fill that is not six hex digits and a vertical alignment the rules do not list are
+    // refused as the caller's own.
+    for (cell, expected) in [
+        (
+            serde_json::json!({"text": "Cell", "fill": "zz"}),
+            "hex digits",
+        ),
+        (
+            serde_json::json!({"text": "Cell", "vertical": "middle"}),
+            "vertical must be",
+        ),
+    ] {
+        let request = Request {
+            operation: "create".to_string(),
+            values: serde_json::json!({
+                "format": "docx",
+                "content": [{"type": "table", "rows": [[cell]]}]
+            })
+            .as_object()
+            .expect("an object")
+            .clone(),
+            destination: Destination {
+                directory: directory.path().to_path_buf(),
+                base_name: "bad-cell".to_string(),
+            },
+        };
+        let outcome = execute(&request);
+        let failure = outcome.failure.expect("the cell is refused");
+        assert_eq!(failure.class, "usage");
+        assert!(
+            failure.reason.contains(expected),
+            "{} does not name {expected:?}",
+            failure.reason
+        );
+    }
 }

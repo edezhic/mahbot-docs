@@ -3,18 +3,22 @@
 //!
 //! These are the library's own shapes rather than a transcription of what they should look like: a
 //! created table states its width as a percentage and its own six border sides, its header row's runs
-//! are bold and its body rows' state `w:val="false"`; a picture is a `wp:inline` drawing whose
-//! namespaces it declares itself, so it does not rely on what the part's root carries; a link's run
-//! carries its own colour and underline. The canonical model compares these as written, which is why
-//! they are reproduced element for element.
+//! are bold and its body rows' state `w:val="false"`; a cell may state its own shading and vertical
+//! alignment, which are written into its `w:tcPr` only when stated; a picture is a `wp:inline`
+//! drawing whose namespaces it declares itself, so it does not rely on what the part's root carries;
+//! a link's run carries its own colour and underline. The canonical model compares these as written,
+//! which is why they are reproduced element for element.
 
 use crate::package::family::DOCX_MEDIA_PREFIX;
 use crate::vocabulary::vocabulary;
 use crate::writing::image::{PX_TO_EMU, Picture, Pixels};
-use crate::writing::{js_number, js_round};
+use crate::writing::{TableCell, js_number, js_round};
 
 use super::super::blocks::CREATED_PAGE;
-use super::xml::{Element, Node};
+use super::{
+    cell_properties,
+    xml::{Element, Node},
+};
 
 /// The twips a created page's text column is wide: the page's own width less its two margins. The
 /// table's grid and the table of contents' tab stop are both stated against it.
@@ -26,7 +30,7 @@ pub(super) const IMAGE_PARAGRAPH_SPACING: f64 = 200.0;
 
 /// One row of a table, and whether it is the heading.
 pub(super) struct Row {
-    pub(super) cells: Vec<String>,
+    pub(super) cells: Vec<TableCell>,
     pub(super) header: bool,
 }
 
@@ -117,8 +121,15 @@ pub(super) fn table(rows: &[Row], columns: usize) -> Node {
                     .child(Element::new("w:b").attr("w:val", "false"))
                     .child(Element::new("w:bCs").attr("w:val", "false"))
             });
-            run = run.child(Element::text("w:t", cell.as_str()).attr("xml:space", "preserve"));
-            tr = tr.child(Element::new("w:tc").child(Element::new("w:p").child(run)));
+            run = run.child(Element::text("w:t", cell.text.as_str()).attr("xml:space", "preserve"));
+            let mut tc = Element::new("w:tc");
+            if let Some(properties) =
+                cell_properties(cell.fill.as_deref(), cell.vertical.as_deref())
+            {
+                tc = tc.child(properties);
+            }
+            tc = tc.child(Element::new("w:p").child(run));
+            tr = tr.child(tc);
         }
         table = table.child(tr);
     }

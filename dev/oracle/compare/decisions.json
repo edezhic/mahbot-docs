@@ -62,32 +62,32 @@
       "reason": "a list level format that needs a language rule is a deliberate departure: the engine writes the counter in decimal and names the fallback, where the reference spells the cardinal text"
     },
     {
-      "key": "docx/report/1/fill/extra",
-      "count": 22,
+      "key": "docx/report/1/fill/resized",
+      "count": 5,
       "cause": "unexplained",
       "category": "engine-defect",
-      "reason": "the comparison shows: the engine paints an area at (222.200, 257.384) pt, 0.500 by 11.499 pt, #000000, which the record does not hold. Recorded as a known gap until the drawing work closes it."
+      "reason": "The engine merges contiguous collinear table borders into one line whose endpoints span the table's own grid width, where the reference's border line extends half a border width past the outer edges; the border's colour and width agree, while its extent differs by under a point. The footnote separator's 0.1 pt rules are not drawn and remain a known gap."
     },
     {
-      "key": "docx/report/1/fill/resized",
+      "key": "docx/report/1/order",
       "count": 9,
       "cause": "unexplained",
       "category": "engine-defect",
-      "reason": "the comparison shows: the recorded painted area at (72.050, 257.801) pt is 451.800 by 0.500 pt and the engine paints it 150.450 by 0.500 pt. Recorded as a known gap until the drawing work closes it."
+      "reason": "The engine paints a merged table border in cell order, so a border line overlaps the cell fills and the other borders in another order than the reference's per-side path order."
     },
     {
       "key": "docx/report/2/fill/missing",
       "count": 4,
       "cause": "unexplained",
       "category": "engine-defect",
-      "reason": "the comparison shows: the recorded painted area at (72.000, 754.151) pt, 144.000 by 0.100 pt, #000000 is missing from the engine's page. Recorded as a known gap until the drawing work closes it."
+      "reason": "The engine merges contiguous collinear table borders into one line whose endpoints span the table's own grid width, where the reference's border line extends half a border width past the outer edges; the border's colour and width agree, while its extent differs by under a point. The footnote separator's 0.1 pt rules are not drawn and remain a known gap."
     },
     {
       "key": "docx/report/2/fill/resized",
       "count": 1,
       "cause": "unexplained",
       "category": "engine-defect",
-      "reason": "the comparison shows: the recorded painted area at (72.000, 753.701) pt is 144.000 by 0.500 pt and the engine paints it 112.825 by 0.500 pt. Recorded as a known gap until the drawing work closes it."
+      "reason": "The engine merges contiguous collinear table borders into one line whose endpoints span the table's own grid width, where the reference's border line extends half a border width past the outer edges; the border's colour and width agree, while its extent differs by under a point. The footnote separator's 0.1 pt rules are not drawn and remain a known gap."
     },
     {
       "key": "docx/report/2/text/extra",
@@ -109,6 +109,198 @@
       "cause": "unexplained",
       "category": "engine-defect",
       "reason": "the comparison shows: the recorded painted area at (72.050, 233.701) pt, 0.500 by 12.600 pt, #000000 is missing from the engine's page. Recorded as a known gap until the drawing work closes it."
+    },
+    {
+      "key": "docx/tables/1/fill/colour",
+      "count": 6,
+      "cause": "declared-departure",
+      "observed_cause": "unexplained",
+      "category": "outside-quirk",
+      "reason": "The engine's own measured line height (11.499 pt at 10 pt) is the rule for an unstated row height; the reference measures the same text at 11.55 pt, which pairs its header shading (#BDD7EE/#1F4E79) with the nearest engine border rule. The shading colours agree wherever the boxes align."
+    },
+    {
+      "key": "docx/tables/1/fill/extra",
+      "count": 8,
+      "cause": "declared-departure",
+      "observed_cause": "unexplained",
+      "category": "outside-quirk",
+      "reason": "The engine's own measured line height is the rule for an unstated row height, and the engine draws half-border extents where the reference export holds a border path or a fractionally different extent; the border colour, width and form agree to tolerance."
+    },
+    {
+      "key": "docx/tables/1/fill/missing",
+      "count": 17,
+      "cause": "declared-departure",
+      "observed_cause": "unexplained",
+      "category": "outside-quirk",
+      "reason": "The engine's own measured line height is the rule for an unstated row height; the reference's row positions differ by a fraction of a point per row, moving its band shading past the comparison's pairing window. The engine draws the same style fills at its own row positions."
+    },
+    {
+      "key": "docx/tables/1/fill/moved",
+      "count": 44,
+      "cause": "declared-departure",
+      "observed_cause": "unexplained",
+      "category": "outside-quirk",
+      "reason": "The engine's own measured line height is the rule for an unstated row height; the reference's own metrics move the same fill colour by a fraction of a point per row. Its colour and size otherwise agree."
+    },
+    {
+      "key": "docx/tables/1/fill/resized",
+      "count": 12,
+      "cause": "declared-departure",
+      "observed_cause": "unexplained",
+      "category": "outside-quirk",
+      "reason": "The engine's own measured line height is the rule for an unstated row height, and the engine draws half-border extents where the reference export differs by a fraction of a point; the fill colour agrees."
+    },
+    {
+      "key": "docx/tables/1/order",
+      "count": 5,
+      "cause": "declared-departure",
+      "observed_cause": "unexplained",
+      "category": "outside-quirk",
+      "reason": "The engine paints cell fills before text and table borders after it, as the format states; the reference paints some borders before the text they overlap, so overlapping elements are ordered differently."
+    },
+    {
+      "key": "docx/tables/1/text/extra",
+      "count": 2,
+      "cause": "declared-departure",
+      "observed_cause": "unexplained",
+      "category": "outside-quirk",
+      "reason": "The engine's own measured line height is the rule for an unstated row height; the reference's 11.55 pt line height places its lines differently, so the comparison reports a combined line extra where the reference holds two lines separately. The words agree."
+    },
+    {
+      "key": "docx/tables/1/text/missing",
+      "count": 3,
+      "cause": "declared-departure",
+      "observed_cause": "unexplained",
+      "category": "outside-quirk",
+      "reason": "The table's row states an exact height, so the engine clips the lines past its bottom edge and names them on the page, where the reference draws them; the words and order agree."
+    },
+    {
+      "key": "docx/tables/1/text/moved",
+      "count": 46,
+      "cause": "declared-departure",
+      "observed_cause": "unexplained",
+      "category": "outside-quirk",
+      "reason": "The engine's own measured line height (11.499 pt at 10 pt) is the rule for an unstated row height, where the reference measures the same text at 11.55 pt; baselines move by a fraction of a point per row beyond the position tolerance. The words and their order agree."
+    },
+    {
+      "key": "docx/tables/2/fill/extra",
+      "count": 3,
+      "cause": "declared-departure",
+      "observed_cause": "unexplained",
+      "category": "outside-quirk",
+      "reason": "The engine's own measured line height is the rule for an unstated row height, and the engine draws half-border extents where the reference export holds a border path or a fractionally different extent; the border colour, width and form agree to tolerance."
+    },
+    {
+      "key": "docx/tables/2/fill/missing",
+      "count": 4,
+      "cause": "declared-departure",
+      "observed_cause": "unexplained",
+      "category": "outside-quirk",
+      "reason": "The engine's own measured line height is the rule for an unstated row height; the reference's row positions differ by a fraction of a point per row, moving its band shading past the comparison's pairing window. The engine draws the same style fills at its own row positions."
+    },
+    {
+      "key": "docx/tables/2/fill/resized",
+      "count": 4,
+      "cause": "declared-departure",
+      "observed_cause": "unexplained",
+      "category": "outside-quirk",
+      "reason": "The engine's own measured line height is the rule for an unstated row height, and the engine draws half-border extents where the reference export differs by a fraction of a point; the fill colour agrees."
+    },
+    {
+      "key": "docx/tables/2/text/extra",
+      "count": 1,
+      "cause": "declared-departure",
+      "observed_cause": "unexplained",
+      "category": "outside-quirk",
+      "reason": "The engine's own measured line height is the rule for an unstated row height; the reference's 11.55 pt line height places its lines differently, so the comparison reports a combined line extra where the reference holds two lines separately. The words agree."
+    },
+    {
+      "key": "docx/tables/2/text/missing",
+      "count": 1,
+      "cause": "declared-departure",
+      "observed_cause": "unexplained",
+      "category": "outside-quirk",
+      "reason": "The engine's own measured line height is the rule for an unstated row height; the reference's row positions differ by a fraction of a point per row, moving a reference line past the position tolerance or pairing it with another line. The words and order agree."
+    },
+    {
+      "key": "docx/tables/2/text/moved",
+      "count": 58,
+      "cause": "declared-departure",
+      "observed_cause": "unexplained",
+      "category": "outside-quirk",
+      "reason": "The engine's own measured line height (11.499 pt at 10 pt) is the rule for an unstated row height, where the reference measures the same text at 11.55 pt; baselines move by a fraction of a point per row beyond the position tolerance. The words and their order agree."
+    },
+    {
+      "key": "docx/tables/3/fill/colour",
+      "count": 2,
+      "cause": "declared-departure",
+      "observed_cause": "unexplained",
+      "category": "outside-quirk",
+      "reason": "The engine paints the repeated heading row's top rule with the table's outer top colour (#808080), where the reference paints it with the inside-horizontal colour (#BFBFBF); the border width and form agree."
+    },
+    {
+      "key": "docx/tables/3/fill/extra",
+      "count": 4,
+      "cause": "declared-departure",
+      "observed_cause": "unexplained",
+      "category": "outside-quirk",
+      "reason": "The engine's own measured line height is the rule for an unstated row height, and the engine draws half-border extents where the reference export holds a border path or a fractionally different extent; the border colour, width and form agree to tolerance."
+    },
+    {
+      "key": "docx/tables/3/fill/missing",
+      "count": 2,
+      "cause": "declared-departure",
+      "observed_cause": "unexplained",
+      "category": "outside-quirk",
+      "reason": "The engine's own measured line height is the rule for an unstated row height; the reference's row positions differ by a fraction of a point per row, moving its band shading past the comparison's pairing window. The engine draws the same style fills at its own row positions."
+    },
+    {
+      "key": "docx/tables/3/fill/moved",
+      "count": 3,
+      "cause": "declared-departure",
+      "observed_cause": "unexplained",
+      "category": "outside-quirk",
+      "reason": "The engine's own measured line height is the rule for an unstated row height; the reference's own metrics move the same fill colour by a fraction of a point per row. Its colour and size otherwise agree."
+    },
+    {
+      "key": "docx/tables/3/fill/resized",
+      "count": 3,
+      "cause": "declared-departure",
+      "observed_cause": "unexplained",
+      "category": "outside-quirk",
+      "reason": "The engine's own measured line height is the rule for an unstated row height, and the engine draws half-border extents where the reference export differs by a fraction of a point; the fill colour agrees."
+    },
+    {
+      "key": "docx/tables/3/text/missing",
+      "count": 1,
+      "cause": "declared-departure",
+      "observed_cause": "unexplained",
+      "category": "outside-quirk",
+      "reason": "The engine's own measured line height is the rule for an unstated row height; the reference's row positions differ by a fraction of a point per row, moving a reference line past the position tolerance or pairing it with another line. The words and order agree."
+    },
+    {
+      "key": "docx/tables/3/text/moved",
+      "count": 33,
+      "cause": "declared-departure",
+      "observed_cause": "unexplained",
+      "category": "outside-quirk",
+      "reason": "The engine's own measured line height (11.499 pt at 10 pt) is the rule for an unstated row height, where the reference measures the same text at 11.55 pt; baselines move by a fraction of a point per row beyond the position tolerance. The words and their order agree."
+    },
+    {
+      "key": "docx/tables/2/fill/colour",
+      "count": 1,
+      "cause": "declared-departure",
+      "observed_cause": "unexplained",
+      "category": "outside-quirk",
+      "reason": "The engine paints the repeated heading row's top rule with the table's outer top colour (#808080), where the reference paints it with the inside-horizontal colour (#BFBFBF); the border width and form agree."
+    },
+    {
+      "key": "docx/tables/2/fill/moved",
+      "count": 1,
+      "cause": "declared-departure",
+      "observed_cause": "unexplained",
+      "category": "outside-quirk",
+      "reason": "The engine's own measured line height is the rule for an unstated row height; the reference's own metrics move the same fill colour by a fraction of a point per row. Its colour and size otherwise agree."
     },
     {
       "key": "pptx/autofit-without-scale/1/text/extra",
@@ -162,6 +354,158 @@
       "reason": "the reference bakes a picture's turn into the raster it exports, so its recorded placement states no turn while the engine draws the document's turn in the page transform; the page's pixels judge the turned picture"
     },
     {
+      "key": "pptx/tables/1/fill/colour",
+      "count": 3,
+      "cause": "declared-departure",
+      "observed_cause": "unexplained",
+      "category": "outside-quirk",
+      "reason": "The reference does not apply the table style's banded row fill (a:band1Horz); the engine draws the style's #D9E2F3 fill where the reference stays white."
+    },
+    {
+      "key": "pptx/tables/1/fill/resized",
+      "count": 6,
+      "cause": "declared-departure",
+      "observed_cause": "unexplained",
+      "category": "outside-quirk",
+      "reason": "The reference exports each table border with its own 0.85 pt width and half-width endpoint extension; the engine draws the stated 1.0 pt width, so the border areas differ by a fraction of a point while their colours and forms agree."
+    },
+    {
+      "key": "pptx/tables/1/order",
+      "count": 6,
+      "cause": "declared-departure",
+      "observed_cause": "unexplained",
+      "category": "outside-quirk",
+      "reason": "The engine paints a table's borders after its fills and text, as the format states; the reference paints the outer border before some cell text, so overlapping elements are ordered differently."
+    },
+    {
+      "key": "pptx/tables/1/fill/missing",
+      "count": 1,
+      "cause": "declared-departure",
+      "observed_cause": "unexplained",
+      "category": "outside-quirk",
+      "reason": "The reference exports the double theme-coloured border beside the dashed cell as a 1.304 pt painted area (#ED7D31); the engine draws the shared edge as its compound stroked path at the stated width."
+    },
+    {
+      "key": "xlsx/cell-paint/1/fill/colour",
+      "count": 4,
+      "cause": "declared-departure",
+      "observed_cause": "unexplained",
+      "category": "outside-quirk",
+      "reason": "The reference does not draw the legacy indexed fill the cell states, and the reference's data-bar gradient strips differ in colour from the engine's solid bar; the engine resolves the indexed palette and draws the rule's stated colour."
+    },
+    {
+      "key": "xlsx/cell-paint/1/fill/extra",
+      "count": 1,
+      "cause": "declared-departure",
+      "observed_cause": "unexplained",
+      "category": "outside-quirk",
+      "reason": "The reference exports a data bar as a gradient of narrow strips and sets column widths and row heights from its own metrics, while the engine draws one solid bar and uses its own column and row conversion; the fills carry the stated colours but their extents differ by a fraction of a point."
+    },
+    {
+      "key": "xlsx/cell-paint/1/fill/missing",
+      "count": 468,
+      "cause": "declared-departure",
+      "observed_cause": "unexplained",
+      "category": "outside-quirk",
+      "reason": "The reference exports a data bar as a gradient of narrow strips and sets column widths and row heights from its own metrics, while the engine draws one solid bar and uses its own column and row conversion; the fills carry the stated colours but their extents differ by a fraction of a point."
+    },
+    {
+      "key": "xlsx/cell-paint/1/fill/moved",
+      "count": 1,
+      "cause": "declared-departure",
+      "observed_cause": "unexplained",
+      "category": "outside-quirk",
+      "reason": "The reference exports a data bar as a gradient of narrow strips and sets column widths and row heights from its own metrics, while the engine draws one solid bar and uses its own column and row conversion; the fills carry the stated colours but their extents differ by a fraction of a point."
+    },
+    {
+      "key": "xlsx/cell-paint/1/fill/resized",
+      "count": 4,
+      "cause": "declared-departure",
+      "observed_cause": "unexplained",
+      "category": "outside-quirk",
+      "reason": "The reference exports a data bar as a gradient of narrow strips and sets column widths and row heights from its own metrics, while the engine draws one solid bar and uses its own column and row conversion; the fills carry the stated colours but their extents differ by a fraction of a point."
+    },
+    {
+      "key": "xlsx/cell-paint/1/order",
+      "count": 3,
+      "cause": "declared-departure",
+      "observed_cause": "unexplained",
+      "category": "outside-quirk",
+      "reason": "The engine paints cell fills and text, then borders and sparklines; the reference paints borders, diagonal borders and sparklines in another order, so overlapping elements are ordered differently."
+    },
+    {
+      "key": "xlsx/cell-paint/1/path/extra",
+      "count": 1,
+      "cause": "declared-departure",
+      "observed_cause": "unexplained",
+      "category": "outside-quirk",
+      "reason": "The reference exports sparkline strokes in a form's local coordinates as hairlines of 0.021 pt and draws a diagonal cell border as a hairline path; the engine draws the sparkline as a page-coordinate polyline at the stated width and the diagonal border at the border's stated thin width."
+    },
+    {
+      "key": "xlsx/cell-paint/1/path/geometry",
+      "count": 2,
+      "cause": "declared-departure",
+      "observed_cause": "unexplained",
+      "category": "outside-quirk",
+      "reason": "The reference exports sparkline strokes in a form's local coordinates as hairlines of 0.021 pt and draws a diagonal cell border as a hairline path; the engine draws the sparkline as a page-coordinate polyline at the stated width and the diagonal border at the border's stated thin width."
+    },
+    {
+      "key": "xlsx/cell-paint/1/path/missing",
+      "count": 1,
+      "cause": "declared-departure",
+      "observed_cause": "unexplained",
+      "category": "outside-quirk",
+      "reason": "The reference exports sparkline strokes in a form's local coordinates as hairlines of 0.021 pt and draws a diagonal cell border as a hairline path; the engine draws the sparkline as a page-coordinate polyline at the stated width and the diagonal border at the border's stated thin width."
+    },
+    {
+      "key": "xlsx/cell-paint/1/path/width",
+      "count": 2,
+      "cause": "declared-departure",
+      "observed_cause": "unexplained",
+      "category": "outside-quirk",
+      "reason": "The reference exports sparkline strokes in a form's local coordinates as hairlines of 0.021 pt and draws a diagonal cell border as a hairline path; the engine draws the sparkline as a page-coordinate polyline at the stated width and the diagonal border at the border's stated thin width."
+    },
+    {
+      "key": "xlsx/cell-paint/1/picture/missing",
+      "count": 4,
+      "cause": "declared-departure",
+      "observed_cause": "unexplained",
+      "category": "outside-quirk",
+      "reason": "The reference exports an icon set's icons as small pictures; the engine draws the carried symbols face's glyphs as text, and the cell's text line therefore includes the glyphs the reference draws as pictures."
+    },
+    {
+      "key": "xlsx/cell-paint/1/text/extra",
+      "count": 4,
+      "cause": "declared-departure",
+      "observed_cause": "unexplained",
+      "category": "outside-quirk",
+      "reason": "The reference exports icon-set icons as pictures, truncates the glyphs it clips at a cell edge, reports each glyph of a rotated run on its own baseline and draws its own count of hashes for a wide number; the engine draws the icons as text, clips the whole run at the cell edge, draws the rotated run as one line and fills the cell with its own hashes. The words the page holds otherwise agree."
+    },
+    {
+      "key": "xlsx/cell-paint/1/text/missing",
+      "count": 4,
+      "cause": "declared-departure",
+      "observed_cause": "unexplained",
+      "category": "outside-quirk",
+      "reason": "The reference exports icon-set icons as pictures, truncates the glyphs it clips at a cell edge, reports each glyph of a rotated run on its own baseline and draws its own count of hashes for a wide number; the engine draws the icons as text, clips the whole run at the cell edge, draws the rotated run as one line and fills the cell with its own hashes. The words the page holds otherwise agree."
+    },
+    {
+      "key": "xlsx/cell-paint/2/text/extra",
+      "count": 1,
+      "cause": "declared-departure",
+      "observed_cause": "unexplained",
+      "category": "outside-quirk",
+      "reason": "The reference exports icon-set icons as pictures, truncates the glyphs it clips at a cell edge, reports each glyph of a rotated run on its own baseline and draws its own count of hashes for a wide number; the engine draws the icons as text, clips the whole run at the cell edge, draws the rotated run as one line and fills the cell with its own hashes. The words the page holds otherwise agree."
+    },
+    {
+      "key": "xlsx/cell-paint/2/text/missing",
+      "count": 3,
+      "cause": "declared-departure",
+      "observed_cause": "unexplained",
+      "category": "outside-quirk",
+      "reason": "The reference exports icon-set icons as pictures, truncates the glyphs it clips at a cell edge, reports each glyph of a rotated run on its own baseline and draws its own count of hashes for a wide number; the engine draws the icons as text, clips the whole run at the cell edge, draws the rotated run as one line and fills the cell with its own hashes. The words the page holds otherwise agree."
+    },
+    {
       "key": "xlsx/workbook/1/page-size",
       "count": 1,
       "cause": "default-paper",
@@ -173,7 +517,7 @@
       "count": 7,
       "cause": "words-agree",
       "category": "out-of-scope",
-      "reason": "The workbook states no column widths, no row heights and no margins, so each side lays its cells out on its own defaults: the record's text starts at 54.822 pt on a 13.776 pt row pitch, the outside suite's defaults for a workbook that states none, and the engine's starts at 79.2 pt on a 15 pt pitch, the vocabulary's stated defaults. Every word agrees, the date cell included: both sides draw the stated dd/mm/yy, so only where each line sits differs."
+      "reason": "The workbook states no column widths, no row heights and no margins, so each side lays its cells out on its own defaults: the record's text starts at 54.822 pt on a 13.776 pt row pitch, the outside suite's defaults for a workbook that states none, and the engine's starts at 73.5 pt on a 15 pt pitch, its 1.5 pt cell inset inside the vocabulary's stated default column and its bottom vertical alignment. Every word agrees, the date cell included: both sides draw the stated dd/mm/yy, so only where each line sits differs."
     },
     {
       "key": "xlsx/workbook/2/page-size",
@@ -187,7 +531,7 @@
       "count": 6,
       "cause": "words-agree",
       "category": "out-of-scope",
-      "reason": "The workbook states no column widths, no row heights and no margins, so each side lays its cells out on its own defaults: the record's text starts at 54.822 pt on a 13.776 pt row pitch, the outside suite's defaults for a workbook that states none, and the engine's starts at 79.2 pt on a 15 pt pitch, the vocabulary's stated defaults. Every word agrees, the formula value included: the profile makes the reference recompute the cell, so both sides now draw 3,720.00, and only where each line sits differs."
+      "reason": "The workbook states no column widths, no row heights and no margins, so each side lays its cells out on its own defaults: the record's text starts at 54.822 pt on a 13.776 pt row pitch, the outside suite's defaults for a workbook that states none, and the engine's starts at 73.5 pt on a 15 pt pitch, its 1.5 pt cell inset inside the vocabulary's stated default column and its bottom vertical alignment. Every word agrees, the formula value included: the profile makes the reference recompute the cell, so both sides now draw 3,720.00, and only where each line sits differs."
     },
     {
       "key": "xlsx/workbook/3/page-size",
@@ -201,7 +545,7 @@
       "count": 1,
       "cause": "words-agree",
       "category": "out-of-scope",
-      "reason": "The workbook states no column widths, no row heights and no margins, so each side lays its cells out on its own defaults: the record's text starts at 54.822 pt on a 13.776 pt row pitch, the outside suite's defaults for a workbook that states none, and the engine's starts at 79.2 pt on a 15 pt pitch, the vocabulary's stated defaults. The words and their order agree; only where they sit differs."
+      "reason": "The workbook states no column widths, no row heights and no margins, so each side lays its cells out on its own defaults: the record's text starts at 54.822 pt on a 13.776 pt row pitch, the outside suite's defaults for a workbook that states none, and the engine's starts at 73.5 pt on a 15 pt pitch, its 1.5 pt cell inset inside the vocabulary's stated default column and its bottom vertical alignment. The words and their order agree; only where they sit differs."
     }
   ]
 }

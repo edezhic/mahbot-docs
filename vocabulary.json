@@ -563,6 +563,7 @@
     "face_composite_depth_max": 8,
     "faces_per_page_max": 16,
     "shape_glyphs_max": 2048,
+    "hash_chars_max": 2048,
     "shape_context_depth_max": 8,
     "shape_work_max": 65536,
     "faces_retained_max": 32,
@@ -577,7 +578,8 @@
     "shape_reflection_strips_max": 16,
     "shape_alpha_steps_max": 255,
     "shape_gradient_stops_max": 256,
-    "shape_effects_max": 64
+    "shape_effects_max": 64,
+    "table_depth_max": 8
   },
   "page": {
     "width_pt": 595.28,
@@ -2736,6 +2738,12 @@
     },
     "edit_value_kind": {
       "text": "{what} must be text, a number or a boolean",
+      "printed_by": [
+        "writing"
+      ]
+    },
+    "edit_table_cell_kind": {
+      "text": "{what} must be text, a number, a boolean, or an object carrying text, fill or vertical",
       "printed_by": [
         "writing"
       ]
@@ -5169,7 +5177,7 @@
       ]
     },
     "render_merges_truncated": {
-      "text": "the sheet states more merged ranges than its drawing can check; the remaining ranges are not merged",
+      "text": "the sheet states more ranges than its drawing can check; some merged ranges are not merged",
       "printed_by": [
         "rendering"
       ]
@@ -5327,6 +5335,84 @@
     },
     "render_shape_cut_short": {
       "text": "{face}'s layout asked for more work than the engine does; the text in it is drawn as it stands",
+      "printed_by": [
+        "rendering"
+      ]
+    },
+    "render_table_style_missing": {
+      "text": "the table style {style} is not in the package; the table is drawn as its own formatting states",
+      "printed_by": [
+        "rendering"
+      ]
+    },
+    "render_table_border_form": {
+      "text": "a border states the {form} form this renderer cannot draw; it is drawn as a {drawn} border",
+      "printed_by": [
+        "rendering"
+      ]
+    },
+    "render_table_fill_form": {
+      "text": "a cell states the {form} fill this renderer cannot draw; it is drawn without it",
+      "printed_by": [
+        "rendering"
+      ]
+    },
+    "render_table_clipped": {
+      "text": "{count} line{s} of a row are clipped by its height and not drawn: {lines}",
+      "printed_by": [
+        "rendering"
+      ]
+    },
+    "render_table_line_split": {
+      "text": "a table line split across a column boundary is not continued: {lines}",
+      "printed_by": [
+        "rendering"
+      ]
+    },
+    "render_table_row_split": {
+      "text": "a row that states it may not split is taller than the page and splits anyway",
+      "printed_by": [
+        "rendering"
+      ]
+    },
+    "render_table_merge_split": {
+      "text": "a merged cell crosses a page or column boundary and is drawn in parts",
+      "printed_by": [
+        "rendering"
+      ]
+    },
+    "render_table_depth": {
+      "text": "a table nested deeper than {max} levels is not drawn",
+      "printed_by": [
+        "rendering"
+      ]
+    },
+    "render_table_merged_overlap": {
+      "text": "a vertically merged cell overlaps another and is drawn as separate cells",
+      "printed_by": [
+        "rendering"
+      ]
+    },
+    "render_conditional_format": {
+      "text": "the sheet states a {kind} conditional format on {range} that this renderer does not draw",
+      "printed_by": [
+        "rendering"
+      ]
+    },
+    "render_conditional_truncated": {
+      "text": "the sheet states more ranges than its drawing can check; some cells' conditional formats are not drawn",
+      "printed_by": [
+        "rendering"
+      ]
+    },
+    "render_icon_missing": {
+      "text": "the icon set's {icon} icon has no glyph in the carried face and is not drawn",
+      "printed_by": [
+        "rendering"
+      ]
+    },
+    "render_sparkline_unreadable": {
+      "text": "a sparkline's data is missing or unreadable and is not drawn",
       "printed_by": [
         "rendering"
       ]
@@ -5509,14 +5595,17 @@
       "writing"
     ],
     "docx_table_columns_max": [
-      "reading"
+      "reading",
+      "rendering"
     ],
     "pptx_table_columns_max": [
       "reading",
-      "writing"
+      "writing",
+      "rendering"
     ],
     "docx_style_chain_max": [
-      "reading"
+      "reading",
+      "rendering"
     ],
     "docx_field_instruction_chars_max": [
       "reading"
@@ -5796,6 +5885,9 @@
     "shape_effects_max": [
       "rendering"
     ],
+    "table_depth_max": [
+      "rendering"
+    ],
     "formula_depth_max": [
       "reading",
       "writing",
@@ -5854,6 +5946,9 @@
     "formula_text_output_max": [
       "reading",
       "writing",
+      "rendering"
+    ],
+    "hash_chars_max": [
       "rendering"
     ]
   }

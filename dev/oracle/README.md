@@ -166,6 +166,7 @@ empty chain for a direct document, so its provenance is never mistaken for the w
 | Document | What it carries |
 |---|---|
 | `docx/report` | headings at all three levels, paragraphs, a bulleted and an ordered list, a table with headers and rows, an embedded picture, a link, a page break, a table of contents, a running header and footer with a page-number and a page-count token, a paragraph footnote |
+| `docx/tables` | a styled table (a carried table style with conditional header, banding and corner regions, a direct cell shading, a vertical merge, row height rules with a clipped row, a wave border and cell margins, alignment and vertical alignment) and a long table whose heading row repeats across pages, whose merged column crosses a page break and whose unsplittable row is taller than a page, plus a table naming a style the package does not carry |
 | `docx/picture` | one embedded picture between two paragraphs, on a single page |
 | `docx/blank-page` | two consecutive page breaks, which leave a page with no ink at all |
 | `docx/header-only-page` | the same page breaks under a running header and footer: the page between them carries only that ink and is therefore not blank |
@@ -194,6 +195,7 @@ empty chain for a direct document, so its provenance is never mistaken for the w
 | `docx/tifinagh` | the same shape in Tifinagh: the witness for the Tifinagh widths |
 | `docx/vedic` | the same shape in the Vedic extensions: the witness for the Vedic widths |
 | `pptx/deck` | a widescreen deck with title and body frames, a table, a placed picture, speaker notes and three slides |
+| `pptx/tables` | one slide whose table is styled by a carried table style (header row, banded rows, a theme-coloured dashed border) and carries a direct cell fill and anchor, a horizontal merge, a vertical merge and a theme-coloured double border |
 | `pptx/layout-deck` | a slide added to a deck that carries a real template: the deck states five layouts and a master whose own title and body styles state another size, and the slide is built on a named layout, so the page shows the layout's frame and the layout's size rather than the engine's |
 | `pptx/fills-outlines` | a direct deck with one plain rectangle shape: a solid fill and a solid outline, so the record holds a painted area and stroked edges the writer's `create` cannot produce |
 | `docx/shape` | a direct Word document with a filled, outlined and rotated ellipse shape |
@@ -204,6 +206,7 @@ empty chain for a direct document, so its provenance is never mistaken for the w
 | `pptx/custom-outline` | a direct deck with a shape drawn from a custom outline |
 | `pptx/cropped-picture` | a direct deck with one picture cropped on its left side: the box and the page's pixels are recorded and compared, and the crop itself is stated rather than recorded |
 | `xlsx/workbook` | three sheets, values of several kinds, a merged range, and number formats set by a second operation — the chain a created workbook needs, because a created workbook states one plain cell style |
+| `xlsx/cell-paint` | one sheet carrying a solid, theme and indexed fill, borders of several weights and forms including a double top and a diagonal, a wrapped cell, a rotated cell, a number too wide for its column, overflow, clipping, a merged range, a data bar, a colour scale, an icon set, a conditional rule the renderer does not draw, an icon set the carried face cannot draw and a sparkline |
 | `xlsx/formulas` | the formula reading's whole surface in one direct workbook: arithmetic, a shared formula, a spill, a cross-sheet reference, a converging circular reference, a lookup, two defined names, a stale cached value and the errors a formula can compute |
 | `xlsx/formulas-dates` | the 1904 date system: a date's serial, the year, month and day read back from it, and the system's own first day |
 | `xlsx/formulas-tables` | a what-if data table, a legacy array formula, a spill that fits and one that does not, the six errors a formula computes from its values, the two it can only read from the file's cache, and the reasons the engine leaves one uncomputed |

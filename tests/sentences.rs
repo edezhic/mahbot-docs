@@ -888,6 +888,10 @@ const SENTENCES: &[(&str, &str)] = &[
         "the range {label} is not a merge in sheet {sheet}: it has {refs}",
     ),
     (
+        "edit_table_cell_kind",
+        "{what} must be text, a number, a boolean, or an object carrying text, fill or vertical",
+    ),
+    (
         "edit_value_kind",
         "{what} must be text, a number or a boolean",
     ),

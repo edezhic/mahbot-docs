@@ -397,9 +397,9 @@
       "document": "docx/report",
       "page": 1,
       "class": "shapes",
-      "changed_pixels": 39633,
+      "changed_pixels": 39181,
       "total_pixels": 1809600,
-      "fraction": "0.021902"
+      "fraction": "0.021652"
     },
     {
       "document": "docx/report",
@@ -424,6 +424,30 @@
       "changed_pixels": 76901,
       "total_pixels": 1809600,
       "fraction": "0.042496"
+    },
+    {
+      "document": "docx/tables",
+      "page": 1,
+      "class": "shapes",
+      "changed_pixels": 160191,
+      "total_pixels": 1809600,
+      "fraction": "0.088523"
+    },
+    {
+      "document": "docx/tables",
+      "page": 2,
+      "class": "shapes",
+      "changed_pixels": 54174,
+      "total_pixels": 1809600,
+      "fraction": "0.029937"
+    },
+    {
+      "document": "docx/tables",
+      "page": 3,
+      "class": "shapes",
+      "changed_pixels": 39103,
+      "total_pixels": 1809600,
+      "fraction": "0.021609"
     },
     {
       "document": "docx/thai",
@@ -618,12 +642,36 @@
       "fraction": "0.001138"
     },
     {
+      "document": "pptx/tables",
+      "page": 1,
+      "class": "shapes",
+      "changed_pixels": 146360,
+      "total_pixels": 1440000,
+      "fraction": "0.101639"
+    },
+    {
       "document": "pptx/transparent-picture",
       "page": 1,
       "class": "shapes",
       "changed_pixels": 0,
       "total_pixels": 1440000,
       "fraction": "0.000000"
+    },
+    {
+      "document": "xlsx/cell-paint",
+      "page": 1,
+      "class": "shapes",
+      "changed_pixels": 53201,
+      "total_pixels": 1976364,
+      "fraction": "0.026919"
+    },
+    {
+      "document": "xlsx/cell-paint",
+      "page": 2,
+      "class": "text",
+      "changed_pixels": 1104,
+      "total_pixels": 1976364,
+      "fraction": "0.000559"
     },
     {
       "document": "xlsx/shape",

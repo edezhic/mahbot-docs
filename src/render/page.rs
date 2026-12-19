@@ -12,6 +12,7 @@
 //! again. A run moved from the box a header, a footer or a footnote was laid out in carries the
 //! answer it was given there, so one run is shaped once however many pages it is drawn on.
 
+use std::cmp::Ordering;
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
@@ -149,9 +150,14 @@ impl WordBreaks {
         &self.opportunities
     }
 
+    /// Whether the cut at `at` follows a soft hyphen and draws its hyphen.
+    pub(crate) fn soft_hyphen_at(&self, at: usize) -> bool {
+        at > 0 && self.characters.get(at - 1) == Some(&'\u{AD}')
+    }
+
     /// The characters before `at`, with a soft hyphen at the cut replaced by its drawn hyphen.
     pub(crate) fn prefix(&self, at: usize) -> String {
-        let hyphen = at > 0 && self.characters[at - 1] == '\u{AD}';
+        let hyphen = self.soft_hyphen_at(at);
         let end = if hyphen { at - 1 } else { at };
         let mut prefix: String = self.characters[..end]
             .iter()
@@ -434,7 +440,7 @@ impl Ink {
 }
 
 /// How a stroke ends.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum LineCap {
     Flat,
     Round,
@@ -442,7 +448,7 @@ pub(crate) enum LineCap {
 }
 
 /// How a stroke joins two segments.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum LineJoin {
     Miter,
     Round,
@@ -450,7 +456,7 @@ pub(crate) enum LineJoin {
 }
 
 /// The compound line forms DrawingML states: one line, two, or three.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Compound {
     Single,
     Double,
@@ -460,7 +466,7 @@ pub(crate) enum Compound {
 }
 
 /// The arrowhead forms a line or a connector states, at either end.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum ArrowType {
     None,
     Triangle,
@@ -471,7 +477,7 @@ pub(crate) enum ArrowType {
 }
 
 /// How large an arrowhead is drawn along its axis and across it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum ArrowSize {
     Small,
     Medium,
@@ -479,7 +485,7 @@ pub(crate) enum ArrowSize {
 }
 
 /// One arrowhead.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Arrow {
     pub(crate) kind: ArrowType,
     pub(crate) width: ArrowSize,
@@ -498,7 +504,7 @@ impl Arrow {
 }
 
 /// One outline: its width, colour, dash, ends and compound form, in points.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Stroke {
     pub(crate) ink: Ink,
     pub(crate) width_pt: f64,
@@ -526,6 +532,62 @@ impl Stroke {
             head: Arrow::none(),
             tail: Arrow::none(),
         }
+    }
+
+    /// A total order over every field, for grouping equal strokes; the destructuring makes a new
+    /// field a compile error until it is ordered here.
+    pub(crate) fn total_order(&self, other: &Self) -> Ordering {
+        let Self {
+            ink,
+            width_pt,
+            cap,
+            join,
+            miter,
+            dash,
+            compound,
+            head,
+            tail,
+        } = self;
+        let Self {
+            ink: other_ink,
+            width_pt: other_width_pt,
+            cap: other_cap,
+            join: other_join,
+            miter: other_miter,
+            dash: other_dash,
+            compound: other_compound,
+            head: other_head,
+            tail: other_tail,
+        } = other;
+        width_pt
+            .total_cmp(other_width_pt)
+            .then_with(|| ink.alpha.total_cmp(&other_ink.alpha))
+            .then_with(|| ink.colour[0].total_cmp(&other_ink.colour[0]))
+            .then_with(|| ink.colour[1].total_cmp(&other_ink.colour[1]))
+            .then_with(|| ink.colour[2].total_cmp(&other_ink.colour[2]))
+            .then_with(|| cap.cmp(other_cap))
+            .then_with(|| join.cmp(other_join))
+            .then_with(|| miter.total_cmp(other_miter))
+            .then_with(|| compound.cmp(other_compound))
+            .then_with(|| head.cmp(other_head))
+            .then_with(|| tail.cmp(other_tail))
+            .then_with(|| match (dash, other_dash) {
+                (None, None) => Ordering::Equal,
+                (None, Some(_)) => Ordering::Less,
+                (Some(_), None) => Ordering::Greater,
+                (Some(one), Some(two)) => {
+                    for (one, two) in one.iter().zip(two) {
+                        let order = one
+                            .0
+                            .total_cmp(&two.0)
+                            .then_with(|| one.1.total_cmp(&two.1));
+                        if order != Ordering::Equal {
+                            return order;
+                        }
+                    }
+                    one.len().cmp(&two.len())
+                }
+            })
     }
 }
 
@@ -705,6 +767,7 @@ impl Transform {
 }
 
 /// One thing drawn on a page.
+#[derive(Clone)]
 #[expect(
     clippy::large_enum_variant,
     reason = "a text run carries the most state because every item is one of these and boxing it would ripple through every match"

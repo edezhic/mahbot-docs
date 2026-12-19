@@ -4020,7 +4020,7 @@ fn create_cases() -> Vec<Case> {
             }),
             vec!["refused.pdf"],
             Expect::Refused(Reason::contains(
-                "a table cell must be text, a number or a boolean",
+                "a table cell must be text, a number, a boolean, or an object carrying text, fill or vertical",
             )),
         )
         .named("cell_null"),
@@ -4037,7 +4037,7 @@ fn create_cases() -> Vec<Case> {
             }),
             vec!["refused.pdf"],
             Expect::Refused(Reason::contains(
-                "a table cell must be text, a number or a boolean",
+                "a table cell must be text, a number, a boolean, or an object carrying text, fill or vertical",
             )),
         )
         .named("cell_structure"),
@@ -5522,7 +5522,7 @@ fn create_cases() -> Vec<Case> {
             }),
             vec!["refused.pptx"],
             Expect::Refused(Reason::contains(
-                "a table heading must be text, a number or a boolean",
+                "a table heading must be text, a number, a boolean, or an object carrying text, fill or vertical",
             )),
         )
         .named("table_headers_not_scalar"),
@@ -5541,7 +5541,7 @@ fn create_cases() -> Vec<Case> {
             }),
             vec!["refused.pptx"],
             Expect::Refused(Reason::contains(
-                "a table cell must be text, a number or a boolean",
+                "a table cell must be text, a number, a boolean, or an object carrying text, fill or vertical",
             )),
         )
         .named("table_cell_not_scalar"),
@@ -6738,7 +6738,7 @@ fn create_cases() -> Vec<Case> {
             }),
             vec!["refused.pptx"],
             Expect::Refused(Reason::contains(
-                "a table heading must be text, a number or a boolean",
+                "a table heading must be text, a number, a boolean, or an object carrying text, fill or vertical",
             )),
         )
         .named("table_headers_before_rows"),

@@ -712,6 +712,10 @@ pub struct RenderBounds {
     /// stands in from growing without end. A substitution that would pass it is refused, and the
     /// glyphs it would have replaced stay as they are.
     pub shape_glyphs_max: usize,
+    /// The most characters one hashed workbook cell may draw: 2048. A tiny stated font can make a
+    /// hash run wider than any column, so the count is held to a character bound rather than the
+    /// page's item count.
+    pub hash_chars_max: usize,
     /// How deep a context lookup's nested lookups may go: 8. A context lookup names lookups to apply
     /// where its input matched, and those may be context lookups themselves; a real font nests one
     /// or two, and a table that nests deeper is a ring. Past this the nested lookups are not
@@ -776,6 +780,9 @@ pub struct RenderBounds {
     /// The most effects a shape may state and be drawn with: 64. An effect list stating more keeps
     /// the first entries and names the effect.
     pub shape_effects_max: usize,
+    /// How deeply a table may nest inside another table or a text box: 8. A table past this depth
+    /// is not descended into.
+    pub table_depth_max: usize,
 }
 
 /// The page a document that states none is drawn on, and the paper sizes a page setup names.

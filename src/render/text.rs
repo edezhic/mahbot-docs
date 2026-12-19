@@ -292,8 +292,9 @@ pub(crate) trait WordBreak {
     fn ideographs(&self) -> bool;
     /// The width of a drawn soft hyphen, when the word states one.
     fn hyphen(&self, has_soft: bool) -> f64;
-    /// Place `text` `width` points wide at `x`, clipped when `clip` is set.
-    fn place(&mut self, x: f64, width: f64, text: &str, clip: Option<(f64, f64)>);
+    /// Place `text` `width` points wide at `x`, clipped when `clip` is set. `soft_break` is true
+    /// when the text ends with a hyphen inserted at a soft-hyphen break.
+    fn place(&mut self, x: f64, width: f64, text: &str, clip: Option<(f64, f64)>, soft_break: bool);
     /// Whether the line holds nothing yet.
     fn line_empty(&self) -> bool;
     /// Move the word's rest to the next line, clearing the space before it.
@@ -315,7 +316,7 @@ pub(crate) fn break_word(policy: &mut impl WordBreak, word: &str) -> f64 {
         let empty = policy.line_empty();
         if column.fits(measured.base, measured.whole) {
             let placed = column.place(measured.base, measured.whole, empty);
-            policy.place(placed.x, measured.whole, &displayed, None);
+            policy.place(placed.x, measured.whole, &displayed, None, false);
             return placed.x + measured.whole;
         }
         let widths = measured
@@ -328,8 +329,9 @@ pub(crate) fn break_word(policy: &mut impl WordBreak, word: &str) -> f64 {
             column.fits(measured.base, width)
         }) {
             let prefix = policy.cut(&breaks.prefix(at));
+            let soft_break = breaks.soft_hyphen_at(at);
             let placed = column.place(measured.base, width, empty);
-            policy.place(placed.x, width, &prefix, None);
+            policy.place(placed.x, width, &prefix, None, soft_break);
             policy.next_line();
             rest = &rest[breaks.bytes(at)..];
             continue;
@@ -345,6 +347,7 @@ pub(crate) fn break_word(policy: &mut impl WordBreak, word: &str) -> f64 {
             measured.whole,
             &displayed,
             Some((column.left, column.right)),
+            false,
         );
         return placed.x + measured.whole;
     }

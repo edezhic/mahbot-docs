@@ -104,6 +104,7 @@ mod pdf;
 mod picture;
 mod pptx;
 pub(crate) mod shape;
+mod table;
 mod text;
 mod theme;
 mod xlsx;

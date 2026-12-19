@@ -24,7 +24,7 @@ use crate::operation::{Failure, Request};
 use crate::vocabulary::vocabulary;
 use crate::writing::create::{block_text, heading_level, present, rows_of};
 use crate::writing::image::{DEFAULT_IMAGE_WIDTH, Pixels, image_size, read_create_image};
-use crate::writing::{interpolated, js_truthy, scalar_text};
+use crate::writing::{TableCell, interpolated, js_truthy, scalar_text, table_cell};
 
 use super::super::blocks::{CREATED_PAGE, TWIPS_PER_PIXEL, reaches_past_page};
 use super::fields::toc_entries;
@@ -379,16 +379,16 @@ impl Blocks {
     }
 }
 
-/// One row's cells, each a scalar stringified.
+/// One row's cells, each a scalar or a cell object carrying a fill and vertical alignment.
 ///
 /// # Errors
 ///
 /// A cell is a structure or a null, which is refused with the vocabulary's own sentence.
-fn cells(cells: &[Value], header: bool) -> Result<Vec<String>, Failure> {
+fn cells(cells: &[Value], header: bool) -> Result<Vec<TableCell>, Failure> {
     cells
         .iter()
         .map(|cell| {
-            scalar_text(
+            table_cell(
                 cell,
                 if header {
                     "a table heading"

@@ -114,6 +114,8 @@ pub(crate) mod parts;
 mod serialise;
 mod xml;
 
+pub(crate) use xml::{cell_properties, cell_properties_xml};
+
 use std::path::Path;
 
 use crate::operation::{Failure, Outcome, Request};

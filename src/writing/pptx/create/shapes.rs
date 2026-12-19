@@ -15,7 +15,7 @@
 
 use std::fmt::Write as _;
 
-use super::super::super::{js_number, js_round, xml};
+use super::super::super::{js_number, js_round, pptx_anchor_attr, pptx_solid_fill, xml};
 use super::super::{EMU_PER_INCH, SLIDE_LANG, TABLE_TEXT_POINTS};
 use super::text::{self, TextBody};
 use crate::vocabulary::vocabulary;
@@ -52,6 +52,10 @@ pub(super) struct Cell {
     pub(super) text: String,
     /// A heading cell, which the library writes bold.
     pub(super) bold: bool,
+    /// The solid fill the cell states, as six hex digits.
+    pub(super) fill: Option<String>,
+    /// The vertical anchor the cell states.
+    pub(super) vertical: Option<String>,
 }
 
 /// A table a slide holds.
@@ -147,9 +151,11 @@ fn table_row(cells: &[Cell]) -> String {
     let mut xml_text = String::from("<a:tr h=\"0\">");
     for cell in cells {
         let body = text::cell_body(&cell.text, TABLE_TEXT_POINTS, cell.bold);
+        let anchor = pptx_anchor_attr(cell.vertical.as_deref());
+        let fill = pptx_solid_fill(cell.fill.as_deref());
         write!(
             xml_text,
-            "<a:tc>{body}<a:tcPr marL=\"{CELL_MARGIN_SIDES}\" marR=\"{CELL_MARGIN_SIDES}\" marT=\"{CELL_MARGIN_ENDS}\" marB=\"{CELL_MARGIN_ENDS}\">{}  </a:tcPr> </a:tc>",
+            "<a:tc>{body}<a:tcPr marL=\"{CELL_MARGIN_SIDES}\" marR=\"{CELL_MARGIN_SIDES}\" marT=\"{CELL_MARGIN_ENDS}\" marB=\"{CELL_MARGIN_ENDS}\"{anchor}>{}{fill}  </a:tcPr> </a:tc>",
             cell_borders(),
         )
         .expect("writing to a string cannot fail");

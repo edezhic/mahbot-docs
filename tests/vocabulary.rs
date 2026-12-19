@@ -172,9 +172,22 @@ const FORMAT_NAMES: &[(&str, &[(&str, &str)])] = &[
     ),
     (
         "src/render/xlsx.rs",
+        &[
+            (
+                "row",
+                "the `<row>` element's local name, format knowledge rather than a printed word",
+            ),
+            (
+                "none",
+                "the `ST_PatternType` value that states no fill, format knowledge rather than a printed word",
+            ),
+        ],
+    ),
+    (
+        "src/writing/mod.rs",
         &[(
-            "row",
-            "the `<row>` element's local name, format knowledge rather than a printed word",
+            "text",
+            "the `text` key a table cell object names, format knowledge rather than a printed word",
         )],
     ),
     (

@@ -24,7 +24,8 @@ use super::super::image::{PX_TO_EMU, Picture, read_image};
 use super::super::package::CONTENT_TYPES;
 use super::super::text::{Markup, TagSpan, tag_spans};
 use super::super::{
-    Editor, in_span, js_number, js_round, js_trim, opc, scalar_text, span_bounds, stringified, xml,
+    Editor, TableCell, in_span, js_number, js_round, js_trim, opc, pptx_anchor_attr,
+    pptx_solid_fill, span_bounds, stringified, table_cell, xml,
 };
 use super::layout::Placeholder;
 use super::{
@@ -575,7 +576,7 @@ pub(super) fn add_slide_image(editor: &mut Editor, edit: &Value) -> Result<(), F
     clippy::cast_possible_wrap,
     reason = "an EMU length and a table's column count are far below 2^53"
 )]
-fn table_rows_xml(headers: &[String], rows: &[Vec<String>], placement: Placement) -> String {
+fn table_rows_xml(headers: &[TableCell], rows: &[Vec<TableCell>], placement: Placement) -> String {
     let columns = rows
         .iter()
         .map(Vec::len)
@@ -593,7 +594,8 @@ fn table_rows_xml(headers: &[String], rows: &[Vec<String>], placement: Placement
             total / parts
         }
     };
-    let cell = |text: Option<&String>, bold: bool| {
+    let cell = |cell: Option<&TableCell>, bold: bool| {
+        let text = cell.map(|cell| &cell.text);
         let run = match text.filter(|text| !text.is_empty()) {
             None => String::new(),
             Some(text) => format!(
@@ -607,11 +609,19 @@ fn table_rows_xml(headers: &[String], rows: &[Vec<String>], placement: Placement
             "<a:endParaRPr lang=\"{SLIDE_LANG}\" sz=\"{}\"/>",
             TABLE_TEXT_POINTS * HUNDREDTHS
         );
+        let properties = match cell {
+            Some(cell) if cell.fill.is_some() || cell.vertical.is_some() => {
+                let anchor = pptx_anchor_attr(cell.vertical.as_deref());
+                let fill = pptx_solid_fill(cell.fill.as_deref());
+                format!("<a:tcPr{anchor}>{fill}</a:tcPr>")
+            }
+            _ => "<a:tcPr/>".to_string(),
+        };
         format!(
-            "<a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p>{run}{end}</a:p></a:txBody><a:tcPr/></a:tc>"
+            "<a:tc><a:txBody><a:bodyPr/><a:lstStyle/><a:p>{run}{end}</a:p></a:txBody>{properties}</a:tc>"
         )
     };
-    let line = |cells: &[String], bold: bool, index: usize| {
+    let line = |cells: &[TableCell], bold: bool, index: usize| {
         let mut texts = String::new();
         for at in 0..columns {
             texts.push_str(&cell(cells.get(at), bold));
@@ -672,9 +682,9 @@ pub(super) fn add_slide_table(editor: &mut Editor, edit: &Value) -> Result<(), F
     let (_, part) = addressed_slide(editor, edit.get("slide"))?;
     let mut headers = Vec::new();
     for cell in table_list(edit.get("headers"))? {
-        headers.push(scalar_text(cell, "a table heading")?);
+        headers.push(table_cell(cell, "a table heading")?);
     }
-    let mut rows: Vec<Vec<String>> = Vec::new();
+    let mut rows: Vec<Vec<TableCell>> = Vec::new();
     for row in table_list(edit.get("rows"))? {
         let Some(cells) = row.as_array() else {
             return Err(Failure::usage(
@@ -683,7 +693,7 @@ pub(super) fn add_slide_table(editor: &mut Editor, edit: &Value) -> Result<(), F
         };
         let mut line = Vec::new();
         for cell in cells {
-            line.push(scalar_text(cell, "a table cell")?);
+            line.push(table_cell(cell, "a table cell")?);
         }
         if !line.is_empty() {
             rows.push(line);

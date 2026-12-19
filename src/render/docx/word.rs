@@ -186,6 +186,14 @@ pub(crate) struct WordText {
     pub(crate) flow: Flow,
     /// The page count this run stands for, filled in when the document's pages are known.
     pub(crate) count: Option<Count>,
+    /// Whether the run ends with a hyphen inserted at a soft-hyphen line break.
+    pub(crate) soft_break: bool,
+    /// Whether the run stands on a left-aligned line, the only line a column-width reflow may
+    /// continue from a partially drawn prefix.
+    pub(crate) left_aligned: bool,
+    /// Whether the run's line is tabbed or carries a list marker, whose remainder a column-width
+    /// reflow names rather than re-anchoring it to the cell's left edge.
+    pub(crate) tabbed: bool,
 }
 
 /// A decoration rule's span on its line, enough to move and widen it when a count grows.
@@ -331,6 +339,32 @@ impl Page {
         }
     }
 
+    /// Move inline item ranges to the items a cell trim kept, dropping ranges whose items all
+    /// went.
+    pub(crate) fn remap_inlines(&mut self, mapping: &[Option<usize>]) {
+        let Some(word) = &mut self.word else {
+            return;
+        };
+        word.inlines.retain_mut(|inline| {
+            let mut kept: Option<(usize, usize)> = None;
+            for old in inline.range.clone() {
+                if let Some(new) = mapping.get(old).copied().flatten() {
+                    kept = Some(match kept {
+                        Some((start, _)) => (start, new + 1),
+                        None => (new, new + 1),
+                    });
+                }
+            }
+            match kept {
+                Some((start, end)) => {
+                    inline.range = start..end;
+                    true
+                }
+                None => false,
+            }
+        });
+    }
+
     /// A page for a box of text whose runs are carried onto `parent`, sharing its face-choice bound.
     pub(crate) fn within(parent: &Page, width: f64, height: f64) -> Page {
         let mut page = Page::new(width, height);
@@ -463,22 +497,29 @@ impl Page {
                     _ => false,
                 }
         };
-        // The line's items stand together in the page's items — its runs, decorations and inline
-        // items were pushed in one pass — so the scan stays inside its own block rather than walking
-        // the whole page for every count.
         let belongs = |index: usize, item: &Item| -> bool {
             on_line(index, item)
                 || matches!(item, Item::Rule(rule)
                     if rule.restate.is_some_and(|meta| Some(meta.id) == line_id))
         };
-        let mut first = at;
-        while first > 0 && belongs(first - 1, &self.items[first - 1]) {
-            first -= 1;
-        }
-        let mut last = at + 1;
-        while last < self.items.len() && belongs(last, &self.items[last]) {
-            last += 1;
-        }
+        // A kept field's decorations may stand after another kept field, so a line with an id is
+        // gathered across the page; a line without one is identified by its baseline, whose runs
+        // are contiguous.
+        let members: Vec<usize> = if line_id.is_some() {
+            (0..self.items.len())
+                .filter(|&index| belongs(index, &self.items[index]))
+                .collect()
+        } else {
+            let mut first = at;
+            while first > 0 && belongs(first - 1, &self.items[first - 1]) {
+                first -= 1;
+            }
+            let mut last = at + 1;
+            while last < self.items.len() && belongs(last, &self.items[last]) {
+                last += 1;
+            }
+            (first..last).collect()
+        };
         let inline_of = |index: usize| -> Option<(Option<u32>, usize)> {
             inlines
                 .iter()
@@ -585,7 +626,7 @@ impl Page {
                         following
                     }
                 };
-                for index in first..last {
+                for &index in &members {
                     let item = &mut self.items[index];
                     if index == at {
                         translate(item, field * grew, 0.0);
@@ -666,7 +707,7 @@ impl Page {
                 } else {
                     -excess.min(field_room)
                 };
-                for index in first..last {
+                for &index in &members {
                     let item = &mut self.items[index];
                     if let Item::Rule(rule) = item
                         && let Some(meta) = rule.restate
@@ -804,24 +845,24 @@ impl Page {
                 }
             }
         }
-        self.expand_dashes(line_id, rtl_shift, first..last);
+        self.expand_dashes(line_id, rtl_shift);
     }
 
     /// Lay out the dashes of a dotted or dashed decoration whose rule stood in at zero width for a
     /// page-count field, counting dashes past the item bound as dropped.
-    fn expand_dashes(&mut self, line_id: Option<LineId>, rtl: bool, line: std::ops::Range<usize>) {
-        let start = line.start;
-        let mut expansions: Vec<(usize, Rule)> = self.items[line]
+    fn expand_dashes(&mut self, line_id: Option<LineId>, rtl: bool) {
+        let mut expansions: Vec<(usize, Rule)> = self
+            .items
             .iter()
             .enumerate()
-            .filter_map(|(offset, item)| match item {
+            .filter_map(|(index, item)| match item {
                 Item::Rule(rule)
                     if rule.width_pt > FIT
                         && rule.restate.is_some_and(|meta| {
                             Some(meta.id) == line_id && meta.dash.is_some()
                         }) =>
                 {
-                    Some((start + offset, rule.clone()))
+                    Some((index, rule.clone()))
                 }
                 _ => None,
             })

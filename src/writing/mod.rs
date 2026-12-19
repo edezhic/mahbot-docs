@@ -434,6 +434,112 @@ pub(super) fn scalar_text(value: &Value, what: &str) -> Result<String, Failure> 
     }
 }
 
+/// The WordprocessingML `w:vAlign` value a caller's vertical alignment states.
+pub(super) fn docx_vertical(value: &str) -> &str {
+    match value {
+        "justify" | "distributed" => "both",
+        other => other,
+    }
+}
+
+/// The DrawingML `anchor` value a caller's vertical alignment states.
+pub(super) fn pptx_anchor(value: &str) -> &str {
+    match value {
+        "top" => "t",
+        "center" => "ctr",
+        "bottom" => "b",
+        "justify" => "just",
+        "distributed" => "dist",
+        other => other,
+    }
+}
+
+/// The `anchor` attribute a table cell's properties state, when it states one.
+pub(super) fn pptx_anchor_attr(value: Option<&str>) -> String {
+    value.map_or(String::new(), |vertical| {
+        format!(" anchor=\"{}\"", pptx_anchor(vertical))
+    })
+}
+
+/// The `a:solidFill` a table cell's properties state, when it states a fill.
+pub(super) fn pptx_solid_fill(value: Option<&str>) -> String {
+    value.map_or(String::new(), |fill| {
+        format!("<a:solidFill><a:srgbClr val=\"{fill}\"/></a:solidFill>")
+    })
+}
+
+/// One table cell a caller states: its text and the optional fill and vertical alignment.
+pub(super) struct TableCell {
+    pub(super) text: String,
+    pub(super) fill: Option<String>,
+    pub(super) vertical: Option<String>,
+}
+
+/// One table cell, either a scalar (its text) or an object carrying `text`, `fill` and `vertical`.
+///
+/// # Errors
+///
+/// A value that is neither a scalar nor a cell object, a cell whose text is not a scalar, a fill
+/// that is not six hex digits, or a vertical alignment the rules do not list.
+pub(super) fn table_cell(value: &Value, what: &str) -> Result<TableCell, Failure> {
+    let Value::Object(object) = value else {
+        let Ok(text) = scalar_text(value, what) else {
+            return Err(Failure::usage(
+                vocabulary()
+                    .marks
+                    .format("edit_table_cell_kind", &[("what", what)]),
+            ));
+        };
+        return Ok(TableCell {
+            text,
+            fill: None,
+            vertical: None,
+        });
+    };
+    if !object
+        .keys()
+        .any(|key| matches!(key.as_str(), "text" | "fill" | "vertical"))
+    {
+        return Err(Failure::usage(
+            vocabulary()
+                .marks
+                .format("edit_table_cell_kind", &[("what", what)]),
+        ));
+    }
+    let text = match object.get("text") {
+        Some(value) => scalar_text(value, &format!("{what}'s text"))?,
+        None => String::new(),
+    };
+    let fill = match object.get("fill") {
+        None | Some(Value::Null | Value::Bool(false)) => None,
+        Some(value) => Some(hex_digits(Some(value))?.to_uppercase()),
+    };
+    let vertical = match object.get("vertical") {
+        None | Some(Value::Null) => None,
+        Some(value) => {
+            let allowed: Vec<&str> = crate::vocabulary::cell_verticals()
+                .iter()
+                .map(String::as_str)
+                .collect();
+            let Some(vertical) = value.as_str().filter(|text| allowed.contains(text)) else {
+                return Err(Failure::usage(vocabulary().marks.format(
+                    "edit_vertical_value",
+                    &[
+                        ("values", &xml::listed(&allowed, "or")),
+                        ("value", &stringified(Some(value))),
+                    ],
+                )));
+            };
+            Some(vertical.to_string())
+        }
+    };
+    Ok(TableCell {
+        text,
+        fill,
+        vertical,
+    })
+}
+
 /// The digits a colour must have, taken once from the shared rules.
 ///
 /// # Errors

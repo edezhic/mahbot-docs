@@ -18,10 +18,12 @@
 //!   table of contents is one run holding all five parts. The distinction is not a
 //!   choice: the two are built by different producers and the corpus compares them as written.
 
+use crate::writing::docx_vertical;
+
 /// One element: its qualified name, its attributes in the order they are written, and its
 /// children.
 #[derive(Clone)]
-pub(super) struct Element {
+pub(crate) struct Element {
     pub(super) name: &'static str,
     pub(super) attrs: Vec<(&'static str, String)>,
     pub(super) children: Vec<Node>,
@@ -200,6 +202,36 @@ impl From<Field> for Node {
     fn from(field: Field) -> Self {
         Self::Field(field)
     }
+}
+
+/// The `w:tcPr` element a table cell states for `fill` and `vertical`, when either is stated.
+pub(crate) fn cell_properties(fill: Option<&str>, vertical: Option<&str>) -> Option<Element> {
+    if fill.is_none() && vertical.is_none() {
+        return None;
+    }
+    let mut properties = Element::new("w:tcPr");
+    if let Some(fill) = fill {
+        properties = properties.child(
+            Element::new("w:shd")
+                .attr("w:val", "clear")
+                .attr("w:color", "auto")
+                .attr("w:fill", fill),
+        );
+    }
+    if let Some(vertical) = vertical {
+        properties =
+            properties.child(Element::new("w:vAlign").attr("w:val", docx_vertical(vertical)));
+    }
+    Some(properties)
+}
+
+/// The same `w:tcPr` serialised as XML, for the edit path.
+pub(crate) fn cell_properties_xml(fill: Option<&str>, vertical: Option<&str>) -> String {
+    let mut out = String::new();
+    if let Some(properties) = cell_properties(fill, vertical) {
+        properties.write(&mut out);
+    }
+    out
 }
 
 /// Write `value` with the five characters the XML writer escapes.

@@ -3,10 +3,11 @@
 //! A workbook is laid out from the package's own parts: `xl/workbook.xml` states the sheets in the
 //! order the workbook keeps them and which of them it hides, `xl/_rels/workbook.xml.rels` names each
 //! sheet's part, `xl/sharedStrings.xml` holds the text the `t="s"` cells index into, and
-//! `xl/styles.xml` states what a cell's text is drawn in, how its value is formatted and what border
-//! stands around it. A worksheet states its own page setup, the sheet's default column width and row
-//! height and the width and height of each column range and row, its cells, the ranges they merge
-//! and where its pages break.
+//! `xl/styles.xml` states what a cell's text is drawn in, how its value is formatted, what fill and
+//! border stand around it, and the differential formats its conditional rules name. A worksheet
+//! states its own page setup, the sheet's default column width and row height and the width and
+//! height of each column range and row, its cells, the ranges they merge, its conditional formats,
+//! its sparklines and where its pages break.
 //!
 //! # What it lays out
 //!
@@ -14,18 +15,22 @@
 //! or the vocabulary's own default page for a code the table does not know, landscape swapped, the
 //! stated scale applied to everything drawn, and the vocabulary's margin where the sheet states
 //! none. The cells are drawn down the sheet's rows and across its columns, each in its cell format's
-//! font, size, weight, colour and horizontal alignment, its value shown by the number format its
-//! format names; a merged range is drawn once, across the whole box, and the cells it covers are
-//! skipped. A border a cell's format states is drawn as a hairline along that side, and
-//! `printOptions` `gridLines` draws the sheet's grid at a quarter of a point. A row or a column range
-//! the sheet hides takes no room and draws nothing: its cells' text is not drawn, and the rows and
-//! columns it hides are named on the sheet's first page. A row or a column the sheet states no height
-//! or width for is drawn at the sheet's own `sheetFormatPr` default, or at the vocabulary's when the
-//! sheet states none. Pages break where `rowBreaks` and `colBreaks` state — a break's id is a
-//! boundary, the number of rows or columns above it, so a row break naming 5 ends the page after row
-//! 5 and a column break naming 3 ends it after column C — and where the next row or column does not
-//! fit the printable area. They are numbered down the sheet's rows and then across its columns, as
-//! Excel prints them.
+//! font, size, weight, colour, fill, vertical and horizontal alignment, wrapping, rotation and
+//! inset, its value shown by the number format its format names; a merged range is drawn once,
+//! across the whole box, and the cells it covers draw neither text nor fill nor border — only the
+//! anchor's fill and borders are drawn across the box. A border a cell's format states is drawn from
+//! its own style and colour, a shared edge resolved once by weight with a left-over-above tie;
+//! `printOptions` `gridLines` draws the sheet's grid at a quarter of a point. A wrapped row with no
+//! stated height grows to fit its lines; a stated height keeps its height and names the lines it
+//! clips. A row or a column range the sheet hides takes no room and draws nothing: its cells' text
+//! is not drawn, and the rows and columns it hides are named on the sheet's first page. A row or a
+//! column the sheet states no height or width for is drawn at the sheet's own `sheetFormatPr`
+//! default, or at the vocabulary's when the sheet states none, with an unstated row growing to fit
+//! wrapped lines. Pages break where `rowBreaks` and `colBreaks` state — a break's id is a boundary,
+//! the number of rows or columns above it, so a row break naming 5 ends the page after row 5 and a
+//! column break naming 3 ends it after column C — and where the next row or column does not fit the
+//! printable area. They are numbered down the sheet's rows and then across its columns, as Excel
+//! prints them.
 //!
 //! A merged range is consulted per cell, and both the ranges and the cells are the document's own:
 //! the tests are spent from the vocabulary's budget rather than run once per cell over every range,
@@ -57,16 +62,12 @@
 //! * A value is shown by the reading half's own number formatter, so a value reads and renders the
 //!   same way: a date is drawn the way its format code spells it (`dd/mm/yy` as `02/01/26`), as the
 //!   reading spells it too. A format that formatter does not reproduce shows the stored value.
-//! * A cell's text is drawn whole: it is neither clipped to its cell nor truncated by a neighbour
-//!   holding text. Excel clips; the line this arm places is the cell's text as stored, one line per
-//!   cell, its own breaks drawn as spaces.
-//! * A cell's fill is not drawn, and a vertical alignment it states is not honoured: every cell's
-//!   text is centred in its row, and a cell whose text is wider than its box spills to the left when
-//!   it is right-aligned.
 //! * A cell's text is one run in its format's font, which names one family and no slot, so the run
 //!   states its Latin face and leaves the other two to it. A cell's direction is the one its
-//!   alignment states with `readingOrder`, else its first strong character's; a cell's text is never
-//!   wrapped, because a row's height is the sheet's own model of where its text ends.
+//!   alignment states with `readingOrder`, else its first strong character's. Its own breaks are
+//!   drawn as spaces.
+//! * A pattern fill and a conditional rule the page cannot evaluate are named rather than drawn; a
+//!   sparkline reads only ranges in its own sheet and is named unreadable otherwise.
 //! * `fitToWidth`/`fitToHeight` are honoured as a request for one page across or down rather than as
 //!   a scale: the columns or the rows are put on one page, not shrunk to fit it.
 //! * A comment's note is neither drawn nor counted: it is a note about a cell rather than a shape
@@ -89,6 +90,7 @@ use super::frame::{Holds, Media, Stated};
 use super::package::Package;
 use super::package::ResolvedRelationship;
 use super::shape::{Fill, Placement as GroupPlacement, apply_placement, paint};
+use super::table::{self, BorderForm, Edge, VerticalAlign};
 use super::xml::Node;
 use crate::font::order::{self, Direction};
 use crate::font::set::{Faces, Named, Run};
@@ -107,9 +109,7 @@ use crate::support::{
 use crate::unshown::UnshownKind;
 use crate::vocabulary::vocabulary;
 
-use super::page::{
-    self, Canvas, Colour, EMU_PER_POINT, POINTS_PER_PIXEL, ROTATION_UNITS, Size, colour,
-};
+use super::page::{self, Canvas, Colour, EMU_PER_POINT, POINTS_PER_PIXEL, ROTATION_UNITS, Size};
 use super::{Item, Laid, Page, Rule, Text, parsed};
 
 // ── the numbers this arm states ────────────────────────────────────────────────────────────────
@@ -120,8 +120,10 @@ use super::{Item, Laid, Page, Rule, Text, parsed};
 /// The points in an inch: 96 of those pixels.
 const POINTS_PER_INCH: f64 = 96.0 * POINTS_PER_PIXEL;
 
-/// The room a cell leaves on its left and its right: a tenth of an inch, as Excel states it.
-const CELL_MARGIN_PT: f64 = 0.1 * POINTS_PER_INCH;
+/// The room a cell leaves on its left and its right, and at its top and bottom: Excel's own
+/// two-pixel and one-pixel cell inset, inside the box the column model already pads.
+const CELL_INSET_X_PT: f64 = 2.0 * POINTS_PER_PIXEL;
+const CELL_INSET_Y_PT: f64 = POINTS_PER_PIXEL;
 
 /// The twips one point is worth: a worksheet's own lengths are counted in them.
 const TWIPS_PER_POINT: f64 = 20.0;
@@ -132,14 +134,15 @@ const COLUMN_PADDING_PX: f64 = 5.0;
 /// The pixels one character of a column's width is worth at Calibri 11's maximum digit width.
 const COLUMN_CHARACTER_PX: f64 = 7.0;
 
-/// The thickness a cell border is drawn at, in points: a hairline, half a point.
-const BORDER_PT: f64 = 1.0 / 2.0;
-
 /// The thickness a printed gridline is drawn at, in points.
 const GRIDLINE_PT: f64 = 0.25;
 
 /// The grey a printed gridline is drawn in.
 const GRIDLINE_COLOUR: Colour = [0.75, 0.75, 0.75];
+
+/// The blue a data bar or sparkline uses when its rule states no colour.
+const DATA_BAR_BLUE: Colour = [0.388, 0.557, 0.776];
+const SPARKLINE_BLUE: Colour = [0.215, 0.376, 0.573];
 
 /// The size a cell whose format names no face is drawn at: Calibri 11, a workbook's own default.
 const CELL_SIZE_PT: f64 = 11.0;
@@ -396,27 +399,229 @@ fn shared_strings(xml: &[u8]) -> Result<(Vec<String>, bool, bool), super::PartBo
 
 // ── the styles ────────────────────────────────────────────────────────────────────────────────
 
+/// One colour a styles part states: its source, its tint, and whether it is automatic.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum ColourSource {
+    Rgb(Colour, f64),
+    Indexed(u32),
+    Theme(u32),
+    Auto,
+}
+
+/// A colour element as `styles.xml` writes one, resolved through the workbook's theme and palette.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct ColourElement {
+    source: ColourSource,
+    tint: f64,
+}
+
+impl ColourElement {
+    /// The black a colour element that states nothing is drawn in.
+    fn black() -> Self {
+        Self {
+            source: ColourSource::Rgb(page::BLACK, 1.0),
+            tint: 0.0,
+        }
+    }
+
+    /// The ink this element states, or `None` when it resolves to nothing; `auto` is what the
+    /// context draws for an automatic colour (`None` for a fill).
+    fn resolve(
+        &self,
+        styles: &Styles,
+        theme: &paint::ThemeScheme,
+        auto: Option<Colour>,
+    ) -> Option<page::Ink> {
+        let (colour, alpha) = match self.source {
+            ColourSource::Rgb(colour, alpha) => (colour, alpha),
+            ColourSource::Indexed(index) => (*styles.palette.get(index as usize)?, 1.0),
+            ColourSource::Theme(index) => (theme_colour(theme, index)?, 1.0),
+            ColourSource::Auto => (auto?, 1.0),
+        };
+        Some(page::Ink {
+            colour: apply_tint(colour, self.tint),
+            alpha,
+        })
+    }
+}
+
+/// The theme slot a SpreadsheetML theme index names.
+fn theme_colour(theme: &paint::ThemeScheme, index: u32) -> Option<Colour> {
+    let slot = match index {
+        0 => "lt1",
+        1 => "dk1",
+        2 => "lt2",
+        3 => "dk2",
+        4 => "accent1",
+        5 => "accent2",
+        6 => "accent3",
+        7 => "accent4",
+        8 => "accent5",
+        9 => "accent6",
+        10 => "hlink",
+        11 => "folHlink",
+        _ => return None,
+    };
+    theme.colours.get(slot)
+}
+
+/// Excel's tint of a colour: a negative tint darkens toward black, a positive one lightens toward
+/// white, each channel clamped to the colour range.
+fn apply_tint(colour: Colour, tint: f64) -> Colour {
+    if tint == 0.0 {
+        return colour;
+    }
+    let tint = tint.clamp(-1.0, 1.0);
+    let adjust = |channel: f64| {
+        let value = if tint < 0.0 {
+            channel * (1.0 + tint)
+        } else {
+            channel + (1.0 - channel) * tint
+        };
+        value.clamp(0.0, 1.0)
+    };
+    [adjust(colour[0]), adjust(colour[1]), adjust(colour[2])]
+}
+
+/// A colour from `rgb`: six digits are RGB and eight are ARGB with the leading byte as alpha.
+fn argb(value: &str) -> Option<(Colour, f64)> {
+    let digits = value.trim();
+    if !digits.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    let channel = |at: usize| -> Option<f64> {
+        u8::from_str_radix(digits.get(at..at + 2)?, 16)
+            .ok()
+            .map(|value| f64::from(value) / 255.0)
+    };
+    match digits.len() {
+        6 => Some(([channel(0)?, channel(2)?, channel(4)?], 1.0)),
+        8 => Some(([channel(2)?, channel(4)?, channel(6)?], channel(0)?)),
+        _ => None,
+    }
+}
+
+/// The default BIFF8 indexed palette a workbook starts with, in index order.
+fn default_indexed() -> Vec<Colour> {
+    const PALETTE: [u32; 66] = [
+        0x00_00_00, 0xFF_FF_FF, 0xFF_00_00, 0x00_FF_00, 0x00_00_FF, 0xFF_FF_00, 0xFF_00_FF,
+        0x00_FF_FF, 0x00_00_00, 0xFF_FF_FF, 0xFF_00_00, 0x00_FF_00, 0x00_00_FF, 0xFF_FF_00,
+        0xFF_00_FF, 0x00_FF_FF, 0x80_00_00, 0x00_80_00, 0x00_00_80, 0x80_80_00, 0x80_00_80,
+        0x00_80_80, 0xC0_C0_C0, 0x80_80_80, 0x99_99_FF, 0x99_33_66, 0xFF_FF_CC, 0xCC_FF_FF,
+        0x66_00_66, 0xFF_80_80, 0x00_66_CC, 0xCC_CC_FF, 0x00_00_80, 0xFF_00_FF, 0xFF_FF_00,
+        0x00_FF_FF, 0x80_00_80, 0x80_00_00, 0x00_80_80, 0x00_00_FF, 0x00_CC_FF, 0xCC_FF_FF,
+        0xCC_FF_CC, 0xFF_FF_99, 0x99_CC_FF, 0xFF_99_CC, 0xCC_99_FF, 0xFF_CC_99, 0x33_66_FF,
+        0x33_CC_CC, 0x99_CC_00, 0xFF_CC_00, 0xFF_99_00, 0xFF_66_00, 0x66_66_99, 0x96_96_96,
+        0x00_33_66, 0x33_99_66, 0x00_33_00, 0x33_33_00, 0x99_33_00, 0x99_33_66, 0x33_33_99,
+        0x33_33_33, 0x00_00_00, 0xFF_FF_FF,
+    ];
+    PALETTE
+        .iter()
+        .map(|value| {
+            [
+                f64::from((value >> 16) & 0xFF) / 255.0,
+                f64::from((value >> 8) & 0xFF) / 255.0,
+                f64::from(value & 0xFF) / 255.0,
+            ]
+        })
+        .collect()
+}
+
+/// A cell fill as its style states it.
+#[derive(Clone, Debug, Default)]
+enum CellFill {
+    #[default]
+    None,
+    Solid(ColourElement),
+    Pattern {
+        pattern: String,
+    },
+    Gradient {
+        kind: page::GradientKind,
+        stops: Vec<(f64, ColourElement)>,
+    },
+}
+
+/// One side of a border: its stated style and colour.
+#[derive(Clone, Debug)]
+struct BorderSide {
+    style: String,
+    colour: ColourElement,
+}
+
+/// The four sides and diagonals of a cell border.
+#[derive(Clone, Debug, Default)]
+struct Border {
+    left: Option<BorderSide>,
+    right: Option<BorderSide>,
+    top: Option<BorderSide>,
+    bottom: Option<BorderSide>,
+    diagonal: Option<BorderSide>,
+    diagonal_up: bool,
+    diagonal_down: bool,
+}
+
+impl Border {
+    /// Draw one side in `colour`, if its style draws a line.
+    fn set(&mut self, side: Side, style: String, colour: ColourElement) {
+        let line = BorderSide { style, colour };
+        match side {
+            Side::Left => self.left = Some(line),
+            Side::Right => self.right = Some(line),
+            Side::Top => self.top = Some(line),
+            Side::Bottom => self.bottom = Some(line),
+            Side::Diagonal => self.diagonal = Some(line),
+        }
+    }
+}
+
+/// A differential format (`<dxf>`) a conditional rule names by `dxfId`.
+#[derive(Clone, Debug, Default)]
+struct Dxf {
+    fill: Option<CellFill>,
+    font: Option<Face>,
+}
+
 /// A workbook's cell formats, as `xl/styles.xml` states them.
-#[derive(Default)]
 struct Styles {
     /// Declared number-format codes by id.
     num_fmts: HashMap<u32, String>,
     /// The fonts a cell format may name.
     faces: Vec<Face>,
+    /// The fills a cell format may name.
+    fills: Vec<CellFill>,
     /// The borders a cell format may name.
     borders: Vec<Border>,
     /// The cell formats themselves: a cell's `s` indexes this.
     formats: Vec<Format>,
+    /// The differential formats a conditional rule names.
+    dxfs: Vec<Dxf>,
+    /// The indexed colour palette, with the workbook's own overrides applied.
+    palette: Vec<Colour>,
+}
+
+impl Default for Styles {
+    fn default() -> Self {
+        Self {
+            num_fmts: HashMap::new(),
+            faces: Vec::new(),
+            fills: Vec::new(),
+            borders: Vec::new(),
+            formats: Vec::new(),
+            dxfs: Vec::new(),
+            palette: default_indexed(),
+        }
+    }
 }
 
 /// A font a cell format names.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 struct Face {
     name: String,
     size_pt: f64,
     bold: bool,
     italic: bool,
-    colour: Colour,
+    colour: ColourElement,
 }
 
 impl Default for Face {
@@ -426,19 +631,28 @@ impl Default for Face {
             size_pt: CELL_SIZE_PT,
             bold: false,
             italic: false,
-            colour: page::BLACK,
+            colour: ColourElement::black(),
         }
     }
 }
 
 /// One cell format's own statement: the number format its value is shown by, the font it is drawn
-/// in, the border around it, and the horizontal alignment it is placed with.
+/// in, the fill and border around it, and the alignment it is placed with.
 #[derive(Clone, Copy, Default)]
 struct Format {
     num_fmt: u32,
     font: usize,
+    fill: usize,
     border: usize,
     horizontal: Option<Horizontal>,
+    vertical: Option<VerticalAlign>,
+    wrap: bool,
+    /// The text rotation in degrees, positive counter-clockwise and negative clockwise.
+    rotation: Option<f64>,
+    /// Whether the text is drawn vertically stacked, one character per line (`textRotation=255`).
+    stacked: bool,
+    /// How many character widths the format indents the text by.
+    indent: u32,
     /// Whether the format states the cell right-to-left: `readingOrder="2"` in its alignment. A
     /// workbook states no kerning and no ligature setting, so a cell's run states neither.
     right_to_left: Option<bool>,
@@ -452,42 +666,32 @@ enum Horizontal {
     Right,
 }
 
-/// The four sides of a cell border, each with the colour it is drawn in when the format states one.
-#[derive(Clone, Copy, Default)]
-struct Border {
-    left: Option<Colour>,
-    right: Option<Colour>,
-    top: Option<Colour>,
-    bottom: Option<Colour>,
-}
-
-impl Border {
-    /// Draw one side in `colour`.
-    fn set(&mut self, side: Side, colour: Colour) {
-        match side {
-            Side::Left => self.left = Some(colour),
-            Side::Right => self.right = Some(colour),
-            Side::Top => self.top = Some(colour),
-            Side::Bottom => self.bottom = Some(colour),
-        }
-    }
-}
-
 /// The block of the styles part being read.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Block {
     Fonts,
+    Fills,
     Borders,
     Formats,
+    Dxfs,
+    Colors,
+}
+
+/// The part of a `<dxf>` being read.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DxfPart {
+    Font,
+    Fill,
 }
 
 /// One side of a border being read.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Side {
     Left,
     Right,
     Top,
     Bottom,
+    Diagonal,
 }
 
 /// The styles part read in one walk, its entries collected as each closes.
@@ -497,9 +701,19 @@ struct StyleWalk {
     face: Face,
     border: Border,
     format: Format,
+    fill_pattern: Option<String>,
+    fill_fg: Option<ColourElement>,
+    fill_bg: Option<ColourElement>,
+    fill_gradient: Option<page::GradientKind>,
+    fill_stops: Vec<(f64, ColourElement)>,
+    stop_pos: f64,
     side: Option<Side>,
-    side_stated: bool,
-    colour: Option<Colour>,
+    side_style: Option<String>,
+    side_colour: Option<ColourElement>,
+    dxf: Option<Dxf>,
+    dxf_part: Option<DxfPart>,
+    in_indexed: bool,
+    indexed_next: usize,
     /// The prefixes in scope, so an element is read by the namespace the part binds and its local
     /// name together.
     scopes: Scopes,
@@ -523,9 +737,19 @@ impl StyleWalk {
             face: Face::default(),
             border: Border::default(),
             format: Format::default(),
+            fill_pattern: None,
+            fill_fg: None,
+            fill_bg: None,
+            fill_gradient: None,
+            fill_stops: Vec::new(),
+            stop_pos: 0.0,
             side: None,
-            side_stated: false,
-            colour: None,
+            side_style: None,
+            side_colour: None,
+            dxf: None,
+            dxf_part: None,
+            in_indexed: false,
+            indexed_next: 0,
             scopes: Scopes::new(),
         };
         let mut reader = Reader::from_reader(xml);
@@ -560,15 +784,137 @@ impl StyleWalk {
         Ok((walk.styles, walk.scopes.still_open(), lost_chunk))
     }
 
+    /// Whether the walk is inside a `<fonts>` or a `<dxf>`'s `<font>`.
+    fn fonts_active(&self) -> bool {
+        self.block == Some(Block::Fonts)
+            || (self.block == Some(Block::Dxfs) && self.dxf_part == Some(DxfPart::Font))
+    }
+
+    /// Whether the walk is inside a `<fills>` or a `<dxf>`'s `<fill>`.
+    fn fills_active(&self) -> bool {
+        self.block == Some(Block::Fills)
+            || (self.block == Some(Block::Dxfs) && self.dxf_part == Some(DxfPart::Fill))
+    }
+
+    /// Whether the walk is inside a `<borders>`.
+    fn borders_active(&self) -> bool {
+        self.block == Some(Block::Borders)
+    }
+
+    /// Close the font being read.
+    fn finish_font(&mut self) {
+        if self.block == Some(Block::Fonts) {
+            self.styles.faces.push(self.face.clone());
+        } else if self.block == Some(Block::Dxfs)
+            && self.dxf_part == Some(DxfPart::Font)
+            && let Some(dxf) = self.dxf.as_mut()
+        {
+            dxf.font = Some(self.face.clone());
+            self.dxf_part = None;
+        }
+    }
+
+    /// Close the border being read.
+    fn finish_border(&mut self) {
+        if self.block == Some(Block::Borders) {
+            self.styles.borders.push(self.border.clone());
+        }
+    }
+
+    /// Close the fill being read.
+    fn finish_fill(&mut self) {
+        let fill = if let Some(kind) = self.fill_gradient.take() {
+            let stops = std::mem::take(&mut self.fill_stops);
+            if stops.is_empty() {
+                CellFill::None
+            } else {
+                CellFill::Gradient { kind, stops }
+            }
+        } else {
+            match self.fill_pattern.take().as_deref() {
+                None | Some("none") => CellFill::None,
+                Some("solid") => self.fill_fg.take().map_or(CellFill::None, CellFill::Solid),
+                Some(pattern) => CellFill::Pattern {
+                    pattern: pattern.to_string(),
+                },
+            }
+        };
+        self.fill_fg = None;
+        self.fill_bg = None;
+        if self.block == Some(Block::Fills) {
+            self.styles.fills.push(fill);
+        } else if self.block == Some(Block::Dxfs)
+            && self.dxf_part == Some(DxfPart::Fill)
+            && let Some(dxf) = self.dxf.as_mut()
+        {
+            dxf.fill = Some(fill);
+            self.dxf_part = None;
+        }
+    }
+
+    /// Close the border side being read.
+    fn finish_side(&mut self) {
+        if let Some(side) = self.side.take()
+            && let Some(style) = self.side_style.take()
+            && draws(&style)
+        {
+            let colour = self.side_colour.take().unwrap_or(ColourElement::black());
+            self.border.set(side, style, colour);
+        }
+        self.side_style = None;
+        self.side_colour = None;
+    }
+
+    /// Close the cell format being read.
+    fn finish_format(&mut self) {
+        self.styles.formats.push(self.format);
+    }
+
+    /// Close the differential format being read.
+    fn finish_dxf(&mut self) {
+        if let Some(dxf) = self.dxf.take() {
+            self.styles.dxfs.push(dxf);
+        }
+    }
+
     /// One element opening. `empty` says whether it closes at once.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one streaming walk reads every style element's attributes in one match"
+    )]
     fn start(&mut self, event: &BytesStart<'_>, empty: bool) {
         if !stated(&self.scopes, event.name().as_ref(), "spreadsheetml") {
             return;
         }
         match event.local_name().as_ref() {
             "fonts" => self.block = Some(Block::Fonts),
+            "fills" => self.block = Some(Block::Fills),
             "borders" => self.block = Some(Block::Borders),
             "cellXfs" => self.block = Some(Block::Formats),
+            "dxfs" => self.block = Some(Block::Dxfs),
+            "colors" => self.block = Some(Block::Colors),
+            "indexedColors" => {
+                self.in_indexed = true;
+                self.indexed_next = 0;
+            }
+            "rgbColor" if self.in_indexed => {
+                if let Some(rgb) = attr(&self.scopes, event, "rgb")
+                    && let Some((colour, _)) = argb(&rgb)
+                {
+                    if let Some(slot) = self.styles.palette.get_mut(self.indexed_next) {
+                        *slot = colour;
+                    } else {
+                        self.styles.palette.push(colour);
+                    }
+                }
+                self.indexed_next = self.indexed_next.saturating_add(1);
+            }
+            "dxf" if self.block == Some(Block::Dxfs) => {
+                self.dxf = Some(Dxf::default());
+                if empty {
+                    self.finish_dxf();
+                }
+            }
             "numFmt" => {
                 if let (Some(id), Some(code)) = (
                     attr(&self.scopes, event, "numFmtId")
@@ -580,13 +926,16 @@ impl StyleWalk {
                         .insert(id, unescaped_x_string(&code).into_owned());
                 }
             }
-            "font" if self.block == Some(Block::Fonts) => {
+            "font" if self.block == Some(Block::Fonts) || self.block == Some(Block::Dxfs) => {
                 self.face = Face::default();
+                if self.block == Some(Block::Dxfs) {
+                    self.dxf_part = Some(DxfPart::Font);
+                }
                 if empty {
-                    self.styles.faces.push(self.face.clone());
+                    self.finish_font();
                 }
             }
-            "sz" if self.block == Some(Block::Fonts) => {
+            "sz" if self.fonts_active() => {
                 // A stated size is held to the largest page the vocabulary allows, as a stated row
                 // height and column width are, so no size reaches the content stream that a page
                 // cannot hold.
@@ -594,57 +943,140 @@ impl StyleWalk {
                     self.face.size_pt = size.clamp(0.0, vocabulary().render.page_pt_max);
                 }
             }
-            "name" if self.block == Some(Block::Fonts) => {
+            "name" if self.fonts_active() => {
                 if let Some(name) = attr(&self.scopes, event, "val") {
                     self.face.name = unescaped_x_string(&name).into_owned();
                 }
             }
-            "b" if self.block == Some(Block::Fonts) => {
+            "b" if self.fonts_active() => {
                 self.face.bold = attr(&self.scopes, event, "val")
                     .as_deref()
                     .is_none_or(is_true);
             }
-            "i" if self.block == Some(Block::Fonts) => {
+            "i" if self.fonts_active() => {
                 self.face.italic = attr(&self.scopes, event, "val")
                     .as_deref()
                     .is_none_or(is_true);
             }
-            "color" if self.block == Some(Block::Fonts) => {
-                if let Some(colour) = colour(attr(&self.scopes, event, "rgb").as_deref()) {
+            "color" if self.fonts_active() => {
+                if let Some(colour) = colour_element(&self.scopes, event) {
                     self.face.colour = colour;
+                }
+            }
+            "fill" if self.block == Some(Block::Fills) || self.block == Some(Block::Dxfs) => {
+                if self.block == Some(Block::Dxfs) {
+                    self.dxf_part = Some(DxfPart::Fill);
+                }
+                self.fill_pattern = None;
+                self.fill_fg = None;
+                self.fill_bg = None;
+                self.fill_gradient = None;
+                self.fill_stops.clear();
+                if empty {
+                    self.finish_fill();
+                }
+            }
+            "patternFill" if self.fills_active() => {
+                self.fill_pattern = Some(
+                    attr(&self.scopes, event, "patternType").unwrap_or_else(|| "none".to_string()),
+                );
+                self.fill_gradient = None;
+            }
+            "gradientFill" if self.fills_active() => {
+                let kind = if attr(&self.scopes, event, "type").as_deref() == Some("path") {
+                    page::GradientKind::Path { cx: 0.5, cy: 0.5 }
+                } else {
+                    page::GradientKind::Linear {
+                        angle_deg: attr(&self.scopes, event, "degree")
+                            .and_then(|value| parsed(&value))
+                            .unwrap_or(0.0),
+                    }
+                };
+                self.fill_gradient = Some(kind);
+                self.fill_stops.clear();
+                self.fill_pattern = None;
+            }
+            "stop" if self.fills_active() => {
+                self.stop_pos = attr(&self.scopes, event, "position")
+                    .and_then(|value| parsed(&value))
+                    .unwrap_or(0.0)
+                    .clamp(0.0, 1.0);
+            }
+            "fgColor" if self.fills_active() => {
+                self.fill_fg = colour_element(&self.scopes, event);
+            }
+            "bgColor" if self.fills_active() => {
+                self.fill_bg = colour_element(&self.scopes, event);
+            }
+            "color" if self.fills_active() && self.fill_gradient.is_some() => {
+                if let Some(colour) = colour_element(&self.scopes, event) {
+                    self.fill_stops.push((self.stop_pos, colour));
                 }
             }
             "border" if self.block == Some(Block::Borders) => {
                 self.border = Border::default();
+                self.border.diagonal_up = attr(&self.scopes, event, "diagonalUp")
+                    .as_deref()
+                    .is_some_and(is_true);
+                self.border.diagonal_down = attr(&self.scopes, event, "diagonalDown")
+                    .as_deref()
+                    .is_some_and(is_true);
                 if empty {
-                    self.styles.borders.push(self.border);
+                    self.finish_border();
                 }
             }
-            "left" if self.block == Some(Block::Borders) => self.open_side(event, Side::Left),
-            "right" if self.block == Some(Block::Borders) => self.open_side(event, Side::Right),
-            "top" if self.block == Some(Block::Borders) => self.open_side(event, Side::Top),
-            "bottom" if self.block == Some(Block::Borders) => self.open_side(event, Side::Bottom),
-            "color" if self.block == Some(Block::Borders) => {
-                self.colour = colour(attr(&self.scopes, event, "rgb").as_deref());
+            "left" if self.borders_active() => self.open_side(event, Side::Left, empty),
+            "right" if self.borders_active() => self.open_side(event, Side::Right, empty),
+            "top" if self.borders_active() => self.open_side(event, Side::Top, empty),
+            "bottom" if self.borders_active() => self.open_side(event, Side::Bottom, empty),
+            "diagonal" if self.borders_active() => self.open_side(event, Side::Diagonal, empty),
+            "color" if self.borders_active() => {
+                self.side_colour = colour_element(&self.scopes, event);
             }
             "xf" if self.block == Some(Block::Formats) => {
                 self.format = Format {
                     num_fmt: number_attr(&self.scopes, event, "numFmtId"),
                     font: usize::try_from(number_attr(&self.scopes, event, "fontId"))
                         .unwrap_or_default(),
+                    fill: usize::try_from(number_attr(&self.scopes, event, "fillId"))
+                        .unwrap_or_default(),
                     border: usize::try_from(number_attr(&self.scopes, event, "borderId"))
                         .unwrap_or_default(),
                     horizontal: None,
+                    vertical: None,
+                    wrap: false,
+                    rotation: None,
+                    stacked: false,
+                    indent: 0,
                     right_to_left: None,
                 };
                 if empty {
-                    self.styles.formats.push(self.format);
+                    self.finish_format();
                 }
             }
             "alignment" if self.block == Some(Block::Formats) => {
                 self.format.horizontal = attr(&self.scopes, event, "horizontal")
                     .as_deref()
                     .and_then(alignment);
+                self.format.vertical = attr(&self.scopes, event, "vertical")
+                    .as_deref()
+                    .and_then(vertical_alignment);
+                self.format.wrap = attr(&self.scopes, event, "wrapText")
+                    .as_deref()
+                    .is_some_and(is_true);
+                self.format.rotation = attr(&self.scopes, event, "textRotation")
+                    .and_then(|value| value.trim().parse::<i32>().ok())
+                    .and_then(|value| match value {
+                        1..=90 => Some(f64::from(value)),
+                        91..=180 => Some(-f64::from(value - 90)),
+                        _ => None,
+                    });
+                self.format.stacked = attr(&self.scopes, event, "textRotation")
+                    .and_then(|value| value.trim().parse::<i32>().ok())
+                    == Some(255);
+                self.format.indent = attr(&self.scopes, event, "indent")
+                    .and_then(|value| value.trim().parse::<u32>().ok())
+                    .unwrap_or(0);
                 // The reading order a cell states: 1 is left to right and 2 right to left, and any
                 // other value — or none — leaves the direction to the text's own first character.
                 self.format.right_to_left =
@@ -659,10 +1091,13 @@ impl StyleWalk {
     }
 
     /// One border side opening: its style decides whether the side is drawn at all.
-    fn open_side(&mut self, event: &BytesStart<'_>, side: Side) {
+    fn open_side(&mut self, event: &BytesStart<'_>, side: Side, empty: bool) {
         self.side = Some(side);
-        self.side_stated = attr(&self.scopes, event, "style").is_some_and(|style| draws(&style));
-        self.colour = None;
+        self.side_style = attr(&self.scopes, event, "style");
+        self.side_colour = None;
+        if empty {
+            self.finish_side();
+        }
     }
 
     /// One element closing.
@@ -671,28 +1106,46 @@ impl StyleWalk {
             return;
         }
         match event.local_name().as_ref() {
-            "fonts" | "borders" | "cellXfs" => self.block = None,
-            "font" if self.block == Some(Block::Fonts) => {
-                self.styles.faces.push(self.face.clone());
+            "fonts" | "fills" | "borders" | "cellXfs" | "dxfs" | "colors" => self.block = None,
+            "indexedColors" => self.in_indexed = false,
+            "font" if self.fonts_active() => self.finish_font(),
+            "fill" if self.fills_active() => self.finish_fill(),
+            "border" if self.borders_active() => self.finish_border(),
+            "dxf" if self.block == Some(Block::Dxfs) => self.finish_dxf(),
+            "left" | "right" | "top" | "bottom" | "diagonal"
+                if self.borders_active() && self.side.is_some() =>
+            {
+                self.finish_side();
             }
-            "border" if self.block == Some(Block::Borders) => {
-                self.styles.borders.push(self.border);
-            }
-            "left" | "right" | "top" | "bottom" => {
-                if let Some(side) = self.side.take()
-                    && self.side_stated
-                {
-                    self.border.set(side, self.colour.unwrap_or(page::BLACK));
-                }
-                self.side_stated = false;
-                self.colour = None;
-            }
-            "xf" if self.block == Some(Block::Formats) => {
-                self.styles.formats.push(self.format);
-            }
+            "xf" if self.block == Some(Block::Formats) => self.finish_format(),
             _ => {}
         }
     }
+}
+
+/// A colour element as its attributes state it.
+fn colour_element(scopes: &Scopes, event: &BytesStart<'_>) -> Option<ColourElement> {
+    let tint = attr(scopes, event, "tint")
+        .and_then(|value| parsed(&value))
+        .unwrap_or(0.0)
+        .clamp(-1.0, 1.0);
+    let source = if let Some(rgb) = attr(scopes, event, "rgb") {
+        let (colour, alpha) = argb(&rgb)?;
+        ColourSource::Rgb(colour, alpha)
+    } else if let Some(index) =
+        attr(scopes, event, "indexed").and_then(|value| value.trim().parse::<u32>().ok())
+    {
+        ColourSource::Indexed(index)
+    } else if let Some(theme) =
+        attr(scopes, event, "theme").and_then(|value| value.trim().parse::<u32>().ok())
+    {
+        ColourSource::Theme(theme)
+    } else if attr(scopes, event, "auto").is_some_and(|value| value.is_empty() || is_true(&value)) {
+        ColourSource::Auto
+    } else {
+        return None;
+    };
+    Some(ColourElement { source, tint })
 }
 
 /// One numeric attribute as the index it states.
@@ -708,6 +1161,17 @@ fn alignment(value: &str) -> Option<Horizontal> {
         "left" => Some(Horizontal::Left),
         "center" | "centerContinuous" => Some(Horizontal::Center),
         "right" => Some(Horizontal::Right),
+        _ => None,
+    }
+}
+
+/// The vertical alignment a `vertical` attribute names.
+fn vertical_alignment(value: &str) -> Option<VerticalAlign> {
+    match value {
+        "top" => Some(VerticalAlign::Top),
+        "center" => Some(VerticalAlign::Center),
+        "bottom" => Some(VerticalAlign::Bottom),
+        "justify" | "distributed" => Some(VerticalAlign::Distributed),
         _ => None,
     }
 }
@@ -746,12 +1210,43 @@ impl Styles {
 
     /// The border a format's `borderId` names, or none at all.
     fn border(&self, index: usize) -> Border {
-        self.borders.get(index).copied().unwrap_or_default()
+        self.borders.get(index).cloned().unwrap_or_default()
+    }
+
+    /// The fill a format's `fillId` names, or none at all.
+    fn fill(&self, index: usize) -> CellFill {
+        self.fills.get(index).cloned().unwrap_or_default()
+    }
+
+    /// The differential format a conditional rule's `dxfId` names.
+    fn dxf(&self, index: usize) -> Option<Dxf> {
+        self.dxfs.get(index).cloned()
     }
 
     /// The code a number-format id is declared with.
     fn code(&self, id: u32) -> Option<&String> {
         self.num_fmts.get(&id)
+    }
+
+    /// Resolve a colour element against this workbook's palette and `theme`.
+    fn ink(
+        &self,
+        colour: ColourElement,
+        theme: &paint::ThemeScheme,
+        auto: Option<Colour>,
+    ) -> Option<page::Ink> {
+        colour.resolve(self, theme, auto)
+    }
+
+    /// Resolve a colour element to a solid colour, falling back to `auto`.
+    fn solid_colour(
+        &self,
+        colour: ColourElement,
+        theme: &paint::ThemeScheme,
+        auto: Colour,
+    ) -> Colour {
+        self.ink(colour, theme, Some(auto))
+            .map_or(auto, |ink| ink.colour)
     }
 }
 
@@ -821,15 +1316,165 @@ struct Cell {
     text: String,
     /// Whether the cell holds a number, which is right-aligned unless its format states otherwise.
     numeric: bool,
+    /// The numeric value the cell holds, when it holds one, for conditional formats and sparklines.
+    number: Option<f64>,
     /// The cell format its `s` names.
     style: usize,
 }
 
 /// One merged range, as its first and last cell.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct Merge {
     first: (u32, u32),
     last: (u32, u32),
+}
+
+/// One conditional-format threshold (`<cfvo>`).
+#[derive(Clone, Debug, Default)]
+struct Cfvo {
+    kind: String,
+    val: Option<f64>,
+}
+
+/// One conditional-format rule (`<cfRule>`).
+#[derive(Clone, Debug, Default)]
+struct CfRule {
+    kind: String,
+    priority: i32,
+    dxf: Option<usize>,
+    cfvos: Vec<Cfvo>,
+    colours: Vec<ColourElement>,
+    icon_set: Option<String>,
+}
+
+/// One `<conditionalFormatting>` block and the rules it states.
+#[derive(Clone, Debug, Default)]
+struct ConditionalFormat {
+    sqref: String,
+    ranges: Vec<Merge>,
+    rules: Vec<CfRule>,
+}
+
+/// One sparkline, with the range it reads and the range it is drawn over.
+#[derive(Clone, Debug, Default)]
+struct Sparkline {
+    data: String,
+    location: String,
+    location_range: Option<Merge>,
+    values: Option<Vec<f64>>,
+    colour: Option<ColourElement>,
+}
+
+/// A sparkline group being read from a worksheet's extension list.
+#[derive(Clone, Debug, Default)]
+struct SparklineGroup {
+    colour: Option<ColourElement>,
+    sparklines: Vec<Sparkline>,
+}
+
+/// One field of a sparkline being read.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SparklineField {
+    Data,
+    Location,
+}
+
+/// The streaming state for a worksheet's sparkline extension list.
+#[derive(Default)]
+struct SparklineWalk {
+    in_groups: bool,
+    group: Option<SparklineGroup>,
+    sparkline: Option<Sparkline>,
+    capture: Option<SparklineField>,
+    output: Vec<SparklineGroup>,
+}
+
+impl SparklineWalk {
+    /// One opening element in the extension list, answering whether it was a sparkline element.
+    fn start(&mut self, scopes: &Scopes, event: &BytesStart<'_>, empty: bool) -> bool {
+        match event.local_name().as_ref() {
+            "sparklineGroups" => {
+                let _ = empty;
+                self.in_groups = true;
+                true
+            }
+            "sparklineGroup" if self.in_groups => {
+                self.group = Some(SparklineGroup::default());
+                if empty && let Some(group) = self.group.take() {
+                    self.output.push(group);
+                }
+                true
+            }
+            "sparkline" if self.group.is_some() => {
+                self.sparkline = Some(Sparkline::default());
+                if empty
+                    && let Some(sparkline) = self.sparkline.take()
+                    && let Some(group) = self.group.as_mut()
+                {
+                    group.sparklines.push(sparkline);
+                }
+                true
+            }
+            "colorSeries" if self.group.is_some() => {
+                if let Some(colour) = colour_element(scopes, event)
+                    && let Some(group) = self.group.as_mut()
+                {
+                    group.colour = Some(colour);
+                }
+                true
+            }
+            "f" if self.sparkline.is_some() => {
+                self.capture = Some(SparklineField::Data);
+                true
+            }
+            "sqref" if self.sparkline.is_some() => {
+                self.capture = Some(SparklineField::Location);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Append text to the sparkline field being read.
+    fn text(&mut self, text: &str) {
+        if let Some(field) = self.capture
+            && let Some(sparkline) = self.sparkline.as_mut()
+        {
+            match field {
+                SparklineField::Data => sparkline.data.push_str(text),
+                SparklineField::Location => sparkline.location.push_str(text),
+            }
+        }
+    }
+
+    /// Append an entity reference to the sparkline field being read.
+    fn reference(&mut self, reference: &BytesRef<'_>) {
+        let mut chunk = String::new();
+        append_entity(&mut chunk, reference);
+        self.text(&chunk);
+    }
+
+    /// One closing element in the extension list.
+    fn end(&mut self, local: &str) {
+        match local {
+            "f" if self.capture == Some(SparklineField::Data) => self.capture = None,
+            "sqref" if self.capture == Some(SparklineField::Location) => self.capture = None,
+            "sparkline" => {
+                if let Some(sparkline) = self.sparkline.take()
+                    && let Some(group) = self.group.as_mut()
+                {
+                    group.sparklines.push(sparkline);
+                }
+            }
+            "sparklineGroup" => {
+                if let Some(group) = self.group.take() {
+                    self.output.push(group);
+                }
+            }
+            "sparklineGroups" => self.in_groups = false,
+            _ => {}
+        }
+    }
 }
 
 /// What one worksheet states, as this arm lays it out.
@@ -860,17 +1505,23 @@ struct Worksheet {
     max_row: u32,
     max_column: u32,
     placements: Vec<Placement>,
+    /// The conditional formats the sheet states.
+    conditional: Vec<ConditionalFormat>,
+    /// The sparklines the sheet states.
+    sparklines: Vec<Sparkline>,
     formulas: usize,
     /// The formula cells this sheet drew from the value the file stores, because the engine could
     /// not compute one. A note of the document's — the page drew what the file stated — so the
     /// sheets' counts are summed into the document's one line rather than repeated per sheet.
     cached: usize,
-    /// The range-to-cell tests this sheet's drawing may still spend on merged ranges, and whether it
-    /// ran out: a sheet stating millions of ranges over millions of cells is bounded by the
+    /// The range-to-cell tests this sheet's drawing may still spend on merged and conditional
+    /// ranges: a sheet stating millions of ranges over millions of cells is bounded by the
     /// vocabulary's own probe budget, and the ranges it could not check are named.
     probes: std::cell::Cell<usize>,
-    /// Whether the probe budget ran out, so some merged range is not merged.
-    exhausted: std::cell::Cell<bool>,
+    /// Whether the probe budget ran out while checking merged ranges.
+    merges_truncated: std::cell::Cell<bool>,
+    /// Whether the probe budget ran out while checking conditional ranges.
+    conditional_truncated: std::cell::Cell<bool>,
     /// Lines this sheet's pages state in this module's own words, naming a loss.
     stated: Vec<String>,
 }
@@ -899,23 +1550,128 @@ impl Worksheet {
     /// Both the ranges and the cells are document-controlled, so the tests are spent from the
     /// vocabulary's budget rather than run once per cell over every range.
     fn covered(&self, row: u32, column: u32) -> bool {
-        for merge in &self.merges {
-            let left = self.probes.get();
-            if left == 0 {
-                self.exhausted.set(true);
-                return false;
-            }
+        self.merge_at(row, column)
+            .is_some_and(|range| range.first != (column, row))
+    }
+
+    /// Spend one range-to-cell probe, if the sheet's shared budget has one left.
+    fn spend_probe(&self) -> bool {
+        let left = self.probes.get();
+        if left == 0 {
+            false
+        } else {
             self.probes.set(left - 1);
-            if merge.first != (column, row)
-                && merge.first.0 <= column
-                && column <= merge.last.0
-                && merge.first.1 <= row
-                && row <= merge.last.1
-            {
-                return true;
+            true
+        }
+    }
+
+    /// The merged range covering `(row, column)`, if any, spending one probe per range tested.
+    fn merge_at(&self, row: u32, column: u32) -> Option<Merge> {
+        if let Some(&(last_column, last_row)) = self.merged.get(&(column, row)) {
+            return Some(Merge {
+                first: (column, row),
+                last: (last_column, last_row),
+            });
+        }
+        for range in &self.merges {
+            if !self.spend_probe() {
+                self.merges_truncated.set(true);
+                return None;
+            }
+            if range_contains(range, row, column) {
+                return Some(*range);
             }
         }
-        false
+        None
+    }
+
+    /// The conditional formats' thresholds, the formats covering each stored cell, and the rules
+    /// the sheet states that this renderer does not draw.
+    fn conditional_data(&self, styles: &Styles, theme: &paint::ThemeScheme) -> ConditionalData {
+        if self.conditional.is_empty() {
+            return ConditionalData {
+                plans: Vec::new(),
+                membership: HashMap::new(),
+                unsupported: Vec::new(),
+            };
+        }
+        let mut membership: HashMap<(u32, u32), Vec<usize>> = HashMap::new();
+        let mut values: Vec<Vec<f64>> = vec![Vec::new(); self.conditional.len()];
+        let mut cells: Vec<&Cell> = self.cells.values().flatten().collect();
+        cells.sort_by_key(|cell| (cell.row, cell.column));
+        'cells: for cell in cells {
+            let mut matched = Vec::new();
+            for (index, format) in self.conditional.iter().enumerate() {
+                let mut hit = false;
+                for range in &format.ranges {
+                    if !self.spend_probe() {
+                        self.conditional_truncated.set(true);
+                        break 'cells;
+                    }
+                    if range_contains(range, cell.row, cell.column) {
+                        hit = true;
+                        break;
+                    }
+                }
+                if hit {
+                    matched.push(index);
+                    if let Some(number) = cell.number {
+                        values[index].push(number);
+                    }
+                }
+            }
+            if !matched.is_empty() {
+                membership.insert((cell.row, cell.column), matched);
+            }
+        }
+        let plans = self
+            .conditional
+            .iter()
+            .zip(values)
+            .map(|(format, values)| cf_plan(format, values))
+            .collect();
+        let unsupported = self
+            .conditional
+            .iter()
+            .filter_map(|format| {
+                let kinds: Vec<String> = format
+                    .rules
+                    .iter()
+                    .filter_map(|rule| {
+                        let cfvos_ok =
+                            !rule.cfvos.is_empty() && rule.cfvos.iter().all(cfvo_evaluable);
+                        let drawable = match rule.kind.as_str() {
+                            "dataBar" => rule.cfvos.len() >= 2 && cfvos_ok,
+                            "colorScale" => {
+                                rule.cfvos.len() >= 2
+                                    && cfvos_ok
+                                    && rule
+                                        .colours
+                                        .iter()
+                                        .filter(|colour| {
+                                            styles.ink(**colour, theme, None).is_some()
+                                        })
+                                        .count()
+                                        >= 2
+                            }
+                            "iconSet" => cfvos_ok,
+                            _ => false,
+                        };
+                        (!drawable).then(|| rule.kind.clone())
+                    })
+                    .collect();
+                (!kinds.is_empty()).then(|| UnsupportedConditional {
+                    ranges: format.ranges.clone(),
+                    sqref: format.sqref.clone(),
+                    kinds,
+                })
+            })
+            .collect();
+        ConditionalData {
+            plans,
+            membership,
+            unsupported,
+        }
     }
 
     /// The `<col>` range a column falls in, if the sheet states one.
@@ -1001,6 +1757,7 @@ enum Kind {
 struct Pending {
     column: u32,
     style: usize,
+    styled: bool,
     kind: Kind,
     value: String,
     inline: String,
@@ -1021,6 +1778,7 @@ struct Pending {
 fn worksheet(
     package: &Package<'_>,
     target: &str,
+    sheet_name: &str,
     shared: &[String],
     styles: &Styles,
     date1904: bool,
@@ -1035,6 +1793,9 @@ fn worksheet(
     let mut merges = Vec::new();
     let mut row_breaks = Vec::new();
     let mut col_breaks = Vec::new();
+    let mut conditional: Vec<ConditionalFormat> = Vec::new();
+    let mut cf_rule: Option<CfRule> = None;
+    let mut sparkline_walk = SparklineWalk::default();
     let mut settings = Settings::default();
     let mut seen = false;
     let (mut in_columns, mut in_merges) = (false, false);
@@ -1063,6 +1824,7 @@ fn worksheet(
                     break;
                 }
                 if !stated(&scopes, event.name().as_ref(), "spreadsheetml") {
+                    let _ = sparkline_walk.start(&scopes, &event, false);
                     buffer.clear();
                     continue;
                 }
@@ -1090,10 +1852,12 @@ fn worksheet(
                             .unwrap_or(next_column)
                             .min(crate::support::GRID_COLUMNS - 1);
                         next_column = column + 1;
+                        let style =
+                            usize::try_from(number_attr(&scopes, &event, "s")).unwrap_or_default();
                         cell = Some(Pending {
                             column,
-                            style: usize::try_from(number_attr(&scopes, &event, "s"))
-                                .unwrap_or_default(),
+                            style,
+                            styled: attr(&scopes, &event, "s").is_some(),
                             kind: kind_of(attr(&scopes, &event, "t").as_deref()),
                             value: String::new(),
                             inline: String::new(),
@@ -1115,6 +1879,36 @@ fn worksheet(
                             attr(&scopes, &event, "ref").as_deref().and_then(merge_of)
                         {
                             merges.push(range);
+                        }
+                    }
+                    "conditionalFormatting" => {
+                        let sqref = attr(&scopes, &event, "sqref").unwrap_or_default();
+                        conditional.push(ConditionalFormat {
+                            ranges: ranges_of(&sqref),
+                            sqref,
+                            rules: Vec::new(),
+                        });
+                    }
+                    "cfRule" => {
+                        cf_rule = Some(cf_rule_of(&scopes, &event));
+                    }
+                    "cfvo" if cf_rule.is_some() => {
+                        if let Some(rule) = cf_rule.as_mut() {
+                            rule.cfvos.push(cfvo_of(&scopes, &event));
+                        }
+                    }
+                    "color" if cf_rule.is_some() => {
+                        if let Some(colour) = colour_element(&scopes, &event)
+                            && let Some(rule) = cf_rule.as_mut()
+                        {
+                            rule.colours.push(colour);
+                        }
+                    }
+                    "iconSet" if cf_rule.is_some() => {
+                        if let Some(set) = attr(&scopes, &event, "iconSet")
+                            && let Some(rule) = cf_rule.as_mut()
+                        {
+                            rule.icon_set = Some(set);
                         }
                     }
                     "rowBreaks" => in_rows_break = true,
@@ -1143,6 +1937,28 @@ fn worksheet(
                                 cell.formula = true;
                             }
                         }
+                        "c" => {
+                            let column = attr(&scopes, &event, "r")
+                                .as_deref()
+                                .and_then(leading_column)
+                                .unwrap_or(next_column)
+                                .min(crate::support::GRID_COLUMNS - 1);
+                            next_column = column + 1;
+                            if attr(&scopes, &event, "s").is_some() {
+                                let style = usize::try_from(number_attr(&scopes, &event, "s"))
+                                    .unwrap_or_default();
+                                max_row = max_row.max(row);
+                                max_column = max_column.max(column);
+                                cells.entry(row).or_default().push(Cell {
+                                    row,
+                                    column,
+                                    text: String::new(),
+                                    numeric: false,
+                                    number: None,
+                                    style,
+                                });
+                            }
+                        }
                         "col" if in_columns && !data => {
                             if let Some(span) = column_span(&scopes, &event) {
                                 columns.push(span);
@@ -1155,16 +1971,53 @@ fn worksheet(
                                 merges.push(range);
                             }
                         }
+                        "conditionalFormatting" => {
+                            let sqref = attr(&scopes, &event, "sqref").unwrap_or_default();
+                            conditional.push(ConditionalFormat {
+                                ranges: ranges_of(&sqref),
+                                sqref,
+                                rules: Vec::new(),
+                            });
+                        }
+                        "cfRule" => {
+                            let rule = cf_rule_of(&scopes, &event);
+                            if let Some(format) = conditional.last_mut() {
+                                format.rules.push(rule);
+                            }
+                        }
+                        "cfvo" if cf_rule.is_some() => {
+                            if let Some(rule) = cf_rule.as_mut() {
+                                rule.cfvos.push(cfvo_of(&scopes, &event));
+                            }
+                        }
+                        "color" if cf_rule.is_some() => {
+                            if let Some(colour) = colour_element(&scopes, &event)
+                                && let Some(rule) = cf_rule.as_mut()
+                            {
+                                rule.colours.push(colour);
+                            }
+                        }
+                        "iconSet" if cf_rule.is_some() => {
+                            if let Some(set) = attr(&scopes, &event, "iconSet")
+                                && let Some(rule) = cf_rule.as_mut()
+                            {
+                                rule.icon_set = Some(set);
+                            }
+                        }
                         "brk" if in_rows_break => row_breaks.extend(break_of(&scopes, &event)),
                         "brk" if in_columns_break => col_breaks.extend(break_of(&scopes, &event)),
                         _ => {}
                     }
+                } else {
+                    let _ = sparkline_walk.start(&scopes, &event, true);
                 }
                 scopes.close();
             }
             Step::Event(Event::Text(event)) => {
                 let chunk = event.xml10_content();
-                if in_value && let Some(cell) = cell.as_mut() {
+                if sparkline_walk.capture.is_some() {
+                    sparkline_walk.text(&chunk);
+                } else if in_value && let Some(cell) = cell.as_mut() {
                     cell.value.push_str(&chunk);
                 } else if in_text
                     && phonetic == 0
@@ -1174,7 +2027,9 @@ fn worksheet(
                 }
             }
             Step::Event(Event::GeneralRef(event)) => {
-                if let Some(cell) = cell.as_mut() {
+                if sparkline_walk.capture.is_some() {
+                    sparkline_walk.reference(&event);
+                } else if let Some(cell) = cell.as_mut() {
                     if in_value {
                         append_entity(&mut cell.value, &event);
                     } else if in_text && phonetic == 0 {
@@ -1184,6 +2039,7 @@ fn worksheet(
             }
             Step::Event(Event::End(event)) => {
                 if !stated(&scopes, event.name().as_ref(), "spreadsheetml") {
+                    sparkline_walk.end(event.local_name().as_ref());
                     scopes.close();
                     buffer.clear();
                     continue;
@@ -1191,6 +2047,13 @@ fn worksheet(
                 match event.local_name().as_ref() {
                     "cols" => in_columns = false,
                     "mergeCells" => in_merges = false,
+                    "cfRule" if cf_rule.is_some() => {
+                        if let Some(rule) = cf_rule.take()
+                            && let Some(format) = conditional.last_mut()
+                        {
+                            format.rules.push(rule);
+                        }
+                    }
                     "rowBreaks" => in_rows_break = false,
                     "colBreaks" => in_columns_break = false,
                     "v" => in_value = false,
@@ -1209,7 +2072,7 @@ fn worksheet(
                                 (held.formula.is_some() || held.spill)
                                     .then(|| (held, sheet.spill(column, row)))
                             });
-                            let mut shown: Option<(String, bool)> = None;
+                            let mut shown: Option<(String, bool, Option<f64>)> = None;
                             if let Some((held, spill)) = model {
                                 if let Some(value) = &held.value {
                                     let value = formula::Spill::shown(spill, value).scalar();
@@ -1217,7 +2080,8 @@ fn worksheet(
                                     // A value that shows as nothing — an empty cell, an empty string
                                     // — is a blank cell rather than a value not drawn.
                                     if !text.is_empty() {
-                                        shown = Some((text, value.number().is_some()));
+                                        shown =
+                                            Some((text, value.number().is_some(), value.number()));
                                     }
                                 } else if let Some(stated) = &held.stated {
                                     let stated = stated.scalar();
@@ -1225,7 +2089,11 @@ fn worksheet(
                                         format_value(stated, pending.style, styles, date1904);
                                     if !text.is_empty() {
                                         cached = cached.saturating_add(1);
-                                        shown = Some((text, stated.number().is_some()));
+                                        shown = Some((
+                                            text,
+                                            stated.number().is_some(),
+                                            stated.number(),
+                                        ));
                                     }
                                 } else {
                                     // Neither the engine nor the file states a value for the cell: the
@@ -1238,17 +2106,35 @@ fn worksheet(
                                     formulas = formulas.saturating_add(1);
                                 }
                                 if !text.is_empty() {
-                                    shown = Some((text, pending.kind == Kind::Number));
+                                    let number = (pending.kind == Kind::Number)
+                                        .then(|| {
+                                            let stored = unescaped_x_string(pending.value.trim());
+                                            parsed(&stored)
+                                        })
+                                        .flatten();
+                                    shown = Some((text, pending.kind == Kind::Number, number));
                                 }
                             }
-                            if let Some((text, numeric)) = shown {
+                            if let Some((text, numeric, number)) = shown {
                                 max_row = max_row.max(row);
                                 max_column = max_column.max(pending.column);
                                 cells.entry(row).or_default().push(Cell {
                                     row,
                                     column: pending.column,
                                     numeric,
+                                    number,
                                     text,
+                                    style: pending.style,
+                                });
+                            } else if pending.styled {
+                                max_row = max_row.max(row);
+                                max_column = max_column.max(pending.column);
+                                cells.entry(row).or_default().push(Cell {
+                                    row,
+                                    column: pending.column,
+                                    numeric: false,
+                                    number: None,
+                                    text: String::new(),
                                     style: pending.style,
                                 });
                             }
@@ -1296,7 +2182,6 @@ fn worksheet(
     // spilled date or currency column would otherwise draw its raw serials, and a target the part
     // states itself is already a cell the page holds. The walk goes spill by spill over the
     // rectangle the model recorded, so the pass is linear in the cells it adds.
-    let mut spilled_rows: Vec<u32> = Vec::new();
     if let Some(computed) = computed {
         // The columns a row already draws, so a target the part states is not drawn twice.
         let mut drawn: HashMap<u32, HashSet<u32>> = HashMap::new();
@@ -1355,25 +2240,45 @@ fn worksheet(
                         row,
                         column,
                         numeric: value.number().is_some(),
+                        number: value.number(),
                         text,
                         style,
                     });
                     // The row's set holds what it draws, so a cell two spills cover is drawn once.
                     drawn.entry(row).or_default().insert(column);
-                    spilled_rows.push(row);
                     max_row = max_row.max(row);
                     max_column = max_column.max(column);
                 }
             }
         }
     }
-    spilled_rows.sort_unstable();
-    spilled_rows.dedup();
-    for row in spilled_rows {
-        if let Some(held) = cells.get_mut(&row) {
-            // A stable sort, so a row the part states keeps its own order and a spilled cell lands
-            // where its column puts it.
-            held.sort_by_key(|cell| cell.column);
+    for held in cells.values_mut() {
+        // A stable sort, so a row the part states keeps its own order and a spilled cell lands
+        // where its column puts it.
+        held.sort_by_key(|cell| cell.column);
+    }
+    let mut numeric: Vec<(u32, u32, f64)> = Vec::new();
+    for (&row, row_cells) in &cells {
+        for cell in row_cells {
+            if let Some(number) = cell.number {
+                numeric.push((row, cell.column, number));
+            }
+        }
+    }
+    numeric.sort_by_key(|&(row, column, _)| (row, column));
+    numeric.dedup_by_key(|cell| (cell.0, cell.1));
+    let mut sparklines = Vec::new();
+    for group in &sparkline_walk.output {
+        for spark in &group.sparklines {
+            let mut spark = spark.clone();
+            spark.location_range = range_of(&spark.location);
+            spark.colour = group.colour;
+            spark.values = sparkline_values(&spark.data, sheet_name, &numeric);
+            if let Some(location) = spark.location_range {
+                max_row = max_row.max(location.last.1);
+                max_column = max_column.max(location.last.0);
+            }
+            sparklines.push(spark);
         }
     }
     let (canvas, margins_refused) = geometry(settings.paper, settings.landscape, settings.margins);
@@ -1399,10 +2304,13 @@ fn worksheet(
         max_row,
         max_column,
         placements: Vec::new(),
+        conditional,
+        sparklines,
         formulas,
         cached,
         probes: std::cell::Cell::new(vocabulary().limits.xlsx_range_probes_max),
-        exhausted: std::cell::Cell::new(false),
+        merges_truncated: std::cell::Cell::new(false),
+        conditional_truncated: std::cell::Cell::new(false),
         stated: Vec::new(),
     };
     if margins_refused {
@@ -1804,6 +2712,105 @@ fn merge_of(reference: &str) -> Option<Merge> {
 /// written for.
 fn cell_address(reference: &str) -> Option<(u32, u32)> {
     parse_cell(reference, Accept::RENDER)?.cell()
+}
+
+/// One range reference as the first and last cell, accepting the `$` markers a formula writes.
+fn range_of(reference: &str) -> Option<Merge> {
+    let cleaned: String = reference
+        .trim()
+        .chars()
+        .filter(|character| *character != '$')
+        .collect();
+    merge_of(&cleaned)
+}
+
+/// Every range a `sqref` names, separated by whitespace.
+fn ranges_of(sqref: &str) -> Vec<Merge> {
+    sqref.split_whitespace().filter_map(range_of).collect()
+}
+
+/// One conditional-format rule from its opening element.
+fn cf_rule_of(scopes: &Scopes, event: &BytesStart<'_>) -> CfRule {
+    CfRule {
+        kind: attr(scopes, event, "type").unwrap_or_default(),
+        priority: attr(scopes, event, "priority")
+            .and_then(|value| value.trim().parse::<i32>().ok())
+            .unwrap_or(0),
+        dxf: attr(scopes, event, "dxfId").and_then(|value| value.trim().parse::<usize>().ok()),
+        cfvos: Vec::new(),
+        colours: Vec::new(),
+        icon_set: attr(scopes, event, "iconSet"),
+    }
+}
+
+/// One conditional-format value object (`<cfvo>`).
+fn cfvo_of(scopes: &Scopes, event: &BytesStart<'_>) -> Cfvo {
+    Cfvo {
+        kind: attr(scopes, event, "type").unwrap_or_default(),
+        val: attr(scopes, event, "val").and_then(|value| parsed(&value)),
+    }
+}
+
+/// The numeric values a sparkline's data reference names, or `None` when the reference cannot be
+/// read or names no numeric value.
+fn sparkline_values(data: &str, sheet_name: &str, numeric: &[(u32, u32, f64)]) -> Option<Vec<f64>> {
+    let mut values = Vec::new();
+    let text = data.trim().trim_start_matches('=');
+    if text.is_empty() {
+        return None;
+    }
+    let mut seen = false;
+    for token in text
+        .split([',', ' ', '\t', '\n', '\r'])
+        .filter(|part| !part.is_empty())
+    {
+        let reference = if let Some((sheet, range)) = token.rsplit_once('!') {
+            let sheet = sheet.trim().trim_matches('\'');
+            if !sheet.eq_ignore_ascii_case(sheet_name) {
+                return None;
+            }
+            range
+        } else {
+            token
+        };
+        let range = range_of(reference)?;
+        seen = true;
+        let start = numeric.partition_point(|&(row, _, _)| row < range.first.1);
+        let end = numeric.partition_point(|&(row, _, _)| row <= range.last.1);
+        if start >= end {
+            continue;
+        }
+        let slice = &numeric[start..end];
+        let mut index = 0;
+        while index < slice.len() {
+            let row = slice[index].0;
+            let row_end = index + slice[index..].partition_point(|&(r, _, _)| r == row);
+            let row_slice = &slice[index..row_end];
+            let column_start = row_slice.partition_point(|&(_, column, _)| column < range.first.0);
+            let column_end = row_slice.partition_point(|&(_, column, _)| column <= range.last.0);
+            if column_start < column_end {
+                values.extend(
+                    row_slice[column_start..column_end]
+                        .iter()
+                        .map(|&(_, _, number)| number),
+                );
+            }
+            index = row_end;
+        }
+    }
+    (seen && !values.is_empty()).then_some(values)
+}
+
+/// The vertical position of a sparkline value within `top..bottom`, held finite.
+fn sparkline_y(top: f64, bottom: f64, min: f64, max: f64, value: f64) -> f64 {
+    let span = max - min;
+    if span.is_finite() && span.abs() > page::FIT {
+        let fraction = (value - min) / span;
+        if fraction.is_finite() {
+            return bottom - (bottom - top) * fraction.clamp(0.0, 1.0);
+        }
+    }
+    f64::midpoint(top, bottom)
 }
 
 /// A sheet's page geometry: the paper its `pageSetup` names, or the vocabulary's own page for one
@@ -2891,6 +3898,7 @@ pub(crate) fn render(
         let sheet = worksheet(
             &package,
             &target,
+            &entry.name,
             &shared,
             &styles,
             workbook.date1904,
@@ -2930,11 +3938,19 @@ pub(crate) fn render(
             complete = false;
             break;
         }
-        if sheet.exhausted.get() {
+        if sheet.merges_truncated.get() {
             laid.unshown.push(
                 vocabulary()
                     .marks
                     .get("render_merges_truncated")
+                    .to_string(),
+            );
+        }
+        if sheet.conditional_truncated.get() {
+            laid.unshown.push(
+                vocabulary()
+                    .marks
+                    .get("render_conditional_truncated")
                     .to_string(),
             );
         }
@@ -2993,7 +4009,9 @@ fn draw(
     }
     let first = laid.pages.len();
     let columns = column_offsets(sheet);
-    let rows = row_offsets(sheet);
+    let conditional = sheet.conditional_data(styles, &drawings.theme);
+    let wrap = wrap_plan(sheet, styles, faces, &columns);
+    let rows = row_offsets(sheet, &wrap.heights);
     // A scale shrinks everything drawn, so it widens the content the printable area holds.
     let across = sheet.geometry.across() / sheet.scale;
     let down = sheet.geometry.down() / sheet.scale;
@@ -3018,6 +4036,7 @@ fn draw(
                     ("n", &(laid.pages.len() - first + 1).to_string()),
                 ],
             ));
+            let band_opening = opening;
             if opening {
                 for line in &sheet.stated {
                     page.state(line.clone());
@@ -3040,6 +4059,14 @@ fn draw(
                 last_row: *last_row,
                 origin_x: offset(&columns, *first_column),
                 origin_y: offset(&rows, *first_row),
+                wrapped: &wrap.lines,
+                cf_plans: &conditional.plans,
+                cf_membership: &conditional.membership,
+                unsupported_conditional: &conditional.unsupported,
+                merges: band_merges(sheet, *first_column, *last_column, *first_row, *last_row),
+                opening: band_opening,
+                boxes: std::cell::RefCell::new(HashMap::new()),
+                occupied: std::cell::RefCell::new(HashMap::new()),
                 theme: &drawings.theme,
                 map: &drawings.map,
             };
@@ -3100,16 +4127,184 @@ fn column_offsets(sheet: &Worksheet) -> Vec<f64> {
 
 /// The top edge of each row, in the sheet's own points, indexed by the row's own number: the first
 /// entry stands for no row at all.
-fn row_offsets(sheet: &Worksheet) -> Vec<f64> {
+fn row_offsets(sheet: &Worksheet, heights: &[f64]) -> Vec<f64> {
     let mut offsets = Vec::with_capacity(sheet.max_row as usize + 2);
     let mut at = 0.0;
     offsets.push(at);
     for row in 1..=sheet.max_row {
         offsets.push(at);
-        at += sheet.row_height(row);
+        at += heights
+            .get(row as usize)
+            .copied()
+            .unwrap_or_else(|| sheet.row_height(row));
     }
     offsets.push(at);
     offsets
+}
+
+/// The wrapped lines each cell draws and the row heights they need.
+struct WrapPlan {
+    lines: HashMap<(u32, u32), Vec<String>>,
+    heights: Vec<f64>,
+}
+
+/// Break every wrapped cell's text into lines and size each unstated row to the tallest wrapped cell
+/// it holds.
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "a wrapped line count is far below 2^53"
+)]
+fn wrap_plan(sheet: &Worksheet, styles: &Styles, faces: &Faces, columns: &[f64]) -> WrapPlan {
+    let measure_page = Page::measurement(sheet.geometry.size.width, sheet.geometry.size.height);
+    let mut lines_map = HashMap::new();
+    let mut needed: HashMap<u32, f64> = HashMap::new();
+    for (&row, row_cells) in &sheet.cells {
+        if sheet.hidden_row(row) {
+            continue;
+        }
+        for cell in row_cells {
+            if sheet.hidden_column(cell.column) || sheet.covered(row, cell.column) {
+                continue;
+            }
+            let format = styles.format(cell.style);
+            if (!format.wrap && !format.stacked) || cell.text.is_empty() {
+                continue;
+            }
+            let face = styles.face(format.font);
+            let named = Named {
+                latin: Some(face.name.clone()),
+                ..Named::default()
+            };
+            let stated = format
+                .right_to_left
+                .map(|rtl| if rtl { Direction::Rtl } else { Direction::Ltr });
+            let characters: Vec<char> = cell.text.chars().collect();
+            let direction = order::base(&characters, stated);
+            let last_column = sheet
+                .merged
+                .get(&(cell.column, row))
+                .map_or(cell.column, |(last_column, _)| *last_column);
+            let left = offset(columns, cell.column);
+            let right = offset(columns, last_column + 1);
+            let inner_width = ((right - left) - 2.0 * CELL_INSET_X_PT).max(0.0);
+            let lines = if format.stacked {
+                cell.text
+                    .chars()
+                    .map(|character| character.to_string())
+                    .collect()
+            } else {
+                wrap_text(
+                    &measure_page,
+                    faces,
+                    &cell.text,
+                    &named,
+                    &face,
+                    direction,
+                    inner_width,
+                )
+            };
+            let metrics = faces.metrics(&named, &cell.text, face.bold, face.italic, face.size_pt);
+            let height = lines.len() as f64 * metrics.text_height_pt + 2.0 * CELL_INSET_Y_PT;
+            let entry = needed.entry(row).or_insert(0.0);
+            *entry = entry.max(height);
+            lines_map.insert((row, cell.column), lines);
+        }
+    }
+    let mut heights = vec![0.0; sheet.max_row as usize + 2];
+    for row in 1..=sheet.max_row {
+        let base = sheet.row_height(row);
+        let height = if sheet.hidden_row(row) {
+            0.0
+        } else if sheet
+            .rows
+            .get(&row)
+            .is_some_and(|span| span.height_pt.is_some())
+        {
+            base
+        } else {
+            base.max(needed.get(&row).copied().unwrap_or(0.0))
+        };
+        heights[row as usize] = height.clamp(0.0, vocabulary().render.page_pt_max);
+    }
+    WrapPlan {
+        lines: lines_map,
+        heights,
+    }
+}
+
+/// Break `text` into the lines it wraps into in `room` points, at the font's own break opportunities
+/// and at whitespace, falling back to one character where a word has nowhere else to break.
+fn wrap_text(
+    page: &Page,
+    faces: &Faces,
+    text: &str,
+    named: &Named,
+    face: &Face,
+    direction: Direction,
+    room: f64,
+) -> Vec<String> {
+    let breaks = page::WordBreaks::new(text, true);
+    let characters = &breaks.characters;
+    if characters.is_empty() {
+        return Vec::new();
+    }
+    let mut opportunities = breaks.opportunities().clone();
+    for index in 1..characters.len() {
+        if characters[index - 1].is_whitespace() {
+            opportunities.insert(index);
+        }
+    }
+    opportunities.insert(characters.len());
+    let run = Run {
+        text,
+        named,
+        bold: face.bold,
+        italic: face.italic,
+        direction,
+        kerning: false,
+        ligatures: false,
+        letter_spacing_pt: 0.0,
+    };
+    let widths = page.measure_prefixes(faces, &run, face.size_pt);
+    let width_of = |from: usize, to: usize| -> f64 {
+        widths.get(to).copied().unwrap_or(0.0) - widths.get(from).copied().unwrap_or(0.0)
+    };
+    let mut lines = Vec::new();
+    let mut start = 0_usize;
+    while start < characters.len() {
+        while start < characters.len() && characters[start].is_whitespace() {
+            start += 1;
+        }
+        if start >= characters.len() {
+            break;
+        }
+        let mut best = None;
+        for &at in opportunities.range(start + 1..=characters.len()) {
+            if width_of(start, at) <= room + page::FIT {
+                best = Some(at);
+            } else {
+                break;
+            }
+        }
+        let cut = best.unwrap_or_else(|| {
+            let mut fit = start + 1;
+            for at in start + 2..=characters.len() {
+                if width_of(start, at) <= room + page::FIT {
+                    fit = at;
+                } else {
+                    break;
+                }
+            }
+            fit
+        });
+        let line: String = characters[start..cut].iter().collect();
+        lines.push(
+            line.trim_end_matches(|character: char| character.is_whitespace())
+                .to_string(),
+        );
+        start = cut;
+    }
+    lines
 }
 
 /// The row bands a sheet's pages hold, each as the first row and one past its last, and whether the
@@ -3204,6 +4399,352 @@ fn column_bands(sheet: &Worksheet, columns: &[f64], across: f64) -> (Vec<(u32, u
     (bands, true)
 }
 
+/// The edge one border style states in `ink`: its width, dash and compound form.
+fn border_edge(style: &str, ink: page::Ink) -> Edge {
+    let solid = |width: f64, form: BorderForm| {
+        table::stroke(ink, width, None, page::Compound::Single, None, form)
+    };
+    let dash = |width: f64, pattern: &[f64], form: BorderForm| {
+        table::stroke(
+            ink,
+            width,
+            table::scaled_dash(pattern, width),
+            page::Compound::Single,
+            None,
+            form,
+        )
+    };
+    match style {
+        "hair" => solid(0.5, BorderForm::Single),
+        "thin" => solid(0.75, BorderForm::Single),
+        "medium" => solid(1.5, BorderForm::Single),
+        "thick" => solid(2.25, BorderForm::Single),
+        "double" => table::stroke(
+            ink,
+            0.75,
+            None,
+            page::Compound::Double,
+            None,
+            BorderForm::Double,
+        ),
+        "dotted" => dash(0.75, &[1.0, 1.0], BorderForm::Dotted),
+        "dashed" => dash(0.75, &[4.0, 2.0], BorderForm::Dashed),
+        "dashDot" => dash(0.75, &[4.0, 2.0, 1.0, 2.0], BorderForm::DotDash),
+        "dashDotDot" => dash(
+            0.75,
+            &[4.0, 2.0, 1.0, 2.0, 1.0, 2.0],
+            BorderForm::DotDotDash,
+        ),
+        "mediumDashed" => dash(1.5, &[4.0, 2.0], BorderForm::Dashed),
+        "mediumDashDot" => dash(1.5, &[4.0, 2.0, 1.0, 2.0], BorderForm::DotDash),
+        "mediumDashDotDot" => dash(1.5, &[4.0, 2.0, 1.0, 2.0, 1.0, 2.0], BorderForm::DotDotDash),
+        "slantDashDot" => table::stroke(
+            ink,
+            1.5,
+            table::scaled_dash(&[4.0, 2.0, 1.0, 2.0], 1.5),
+            page::Compound::Single,
+            Some(table::FallbackForm::SlantDashDot),
+            BorderForm::DotDash,
+        ),
+        _ => Edge::none(),
+    }
+}
+
+/// How a conditional rule paints a cell.
+enum CfVisual {
+    Bar {
+        fraction: f64,
+        colour: Colour,
+    },
+    Scale(Colour),
+    Icon {
+        set: String,
+        rank: usize,
+        colour: Colour,
+    },
+}
+
+/// Whether `range` contains the zero-based column and one-based row.
+fn range_contains(range: &Merge, row: u32, column: u32) -> bool {
+    range.first.0 <= column && column <= range.last.0 && range.first.1 <= row && row <= range.last.1
+}
+
+/// Whether a `cfvo` names a threshold this renderer can evaluate.
+fn cfvo_evaluable(cfvo: &Cfvo) -> bool {
+    match cfvo.kind.as_str() {
+        "min" | "max" => true,
+        "num" | "percent" | "percentile" => cfvo.val.is_some(),
+        _ => false,
+    }
+}
+
+/// One conditional format's precomputed thresholds, by rule and threshold.
+struct CfPlan {
+    thresholds: Vec<Vec<Option<f64>>>,
+}
+
+/// A sheet's conditional formats, computed once per sheet.
+struct ConditionalData {
+    /// Each format's thresholds, by format index.
+    plans: Vec<CfPlan>,
+    /// The format indices whose ranges cover each stored cell, in format order.
+    membership: HashMap<(u32, u32), Vec<usize>>,
+    /// The rules the sheet states that this renderer does not draw.
+    unsupported: Vec<UnsupportedConditional>,
+}
+
+/// One conditional format with rules the renderer cannot draw.
+struct UnsupportedConditional {
+    /// The format's ranges, for the page intersection test.
+    ranges: Vec<Merge>,
+    /// The format's range text, as its mark prints it.
+    sqref: String,
+    /// The kinds of the rules the page does not draw.
+    kinds: Vec<String>,
+}
+
+/// One conditional format's thresholds from the numeric values its ranges hold.
+fn cf_plan(format: &ConditionalFormat, values: Vec<f64>) -> CfPlan {
+    let min = values.iter().copied().reduce(f64::min).unwrap_or(0.0);
+    let max = values.iter().copied().reduce(f64::max).unwrap_or(0.0);
+    let sorted = if format
+        .rules
+        .iter()
+        .any(|rule| rule.cfvos.iter().any(|cfvo| cfvo.kind == "percentile"))
+    {
+        let mut sorted = values;
+        sorted.sort_by(f64::total_cmp);
+        sorted
+    } else {
+        Vec::new()
+    };
+    let thresholds = format
+        .rules
+        .iter()
+        .map(|rule| {
+            rule.cfvos
+                .iter()
+                .map(|cfvo| cf_threshold(cfvo, min, max, &sorted))
+                .collect()
+        })
+        .collect();
+    CfPlan { thresholds }
+}
+
+/// The numeric threshold a `cfvo` states against a rule range's minimum, maximum and sorted values.
+fn cf_threshold(cfvo: &Cfvo, min: f64, max: f64, sorted: &[f64]) -> Option<f64> {
+    let threshold = match cfvo.kind.as_str() {
+        "min" => min,
+        "max" => max,
+        "num" => cfvo.val?,
+        "percent" => min + (max - min) * cfvo.val? / 100.0,
+        "percentile" => percentile(sorted, cfvo.val?),
+        _ => return None,
+    };
+    threshold.is_finite().then_some(threshold)
+}
+
+/// The percentile `percent` (0..100) of already-sorted `values`, interpolating between the two
+/// nearest values.
+#[expect(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "a rule's value list is far below 2^53 and its position is clamped to the list"
+)]
+fn percentile(sorted: &[f64], percent: f64) -> f64 {
+    if sorted.is_empty() {
+        return 0.0;
+    }
+    let last = sorted.len() - 1;
+    let position = (percent.clamp(0.0, 100.0) / 100.0 * last as f64).clamp(0.0, last as f64);
+    let lower = position.floor() as usize;
+    let upper = position.ceil() as usize;
+    let fraction = position - lower as f64;
+    let spread = sorted[upper] - sorted[lower];
+    let value = if spread.is_finite() {
+        sorted[lower] + spread * fraction
+    } else {
+        sorted[lower] * (1.0 - fraction) + sorted[upper] * fraction
+    };
+    if value.is_finite() {
+        value
+    } else {
+        sorted[lower]
+    }
+}
+
+/// A colour interpolated between two colours at `t` (0..1).
+fn mix_colour(from: Colour, to: Colour, t: f64) -> Colour {
+    let t = if t.is_finite() {
+        t.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    std::array::from_fn(|index| {
+        let spread = to[index] - from[index];
+        let value = if spread.is_finite() {
+            from[index] + spread * t
+        } else {
+            from[index] * (1.0 - t) + to[index] * t
+        };
+        if value.is_finite() {
+            value
+        } else {
+            from[index]
+        }
+    })
+}
+
+/// The colour a colour scale gives `value` between its thresholds and stop colours.
+fn scale_colour(thresholds: &[f64], colours: &[Colour], value: f64) -> Option<Colour> {
+    if thresholds.len() < 2 || colours.len() < 2 {
+        return None;
+    }
+    let last = thresholds.len().min(colours.len()) - 1;
+    let mut segment = last - 1;
+    for index in 0..last {
+        if value <= thresholds[index + 1] {
+            segment = index;
+            break;
+        }
+    }
+    let low = thresholds[segment];
+    let high = thresholds[segment + 1];
+    let span = high - low;
+    let t = if !span.is_finite() || span.abs() <= page::FIT {
+        0.0
+    } else {
+        let t = (value - low) / span;
+        if t.is_finite() { t } else { 0.0 }
+    };
+    Some(mix_colour(colours[segment], colours[segment + 1], t))
+}
+
+/// The glyph an icon set's rank draws, or `None` for a set this renderer does not know.
+fn icon_glyph(set: &str, rank: usize) -> Option<String> {
+    let glyphs: &[&str] = match set {
+        "3Arrows" | "3ArrowsGray" => &["↓", "→", "↑"],
+        "4Arrows" | "4ArrowsGray" => &["↓", "→", "↗", "↑"],
+        "5Arrows" | "5ArrowsGray" => &["↓", "↘", "→", "↗", "↑"],
+        "3Triangles" => &["▼", "▶", "▲"],
+        "3TrafficLights" | "3TrafficLights1" | "3TrafficLights2" | "4TrafficLights" => {
+            &["●", "●", "●", "●"]
+        }
+        "3Symbols" => &["✗", "–", "✓"],
+        "3Symbols2" => &["✗", "!", "✓"],
+        "3Flags" => &["⚐", "⚐", "⚑"],
+        "3Stars" => &["★☆☆", "★★☆", "★★★"],
+        "4Rating" => &["★☆☆☆", "★★☆☆", "★★★☆", "★★★★"],
+        "5Rating" | "5Ratings" => &["★☆☆☆☆", "★★☆☆☆", "★★★☆☆", "★★★★☆", "★★★★★"],
+        "5Quarters" => &["◔", "◑", "◕", "●", "●"],
+        "4RedToBlack" => &["●", "●", "●", "●"],
+        "5Boxes" => &["⬜", "⬛", "⬛", "⬛", "⬛"],
+        _ => return None,
+    };
+    let index = rank.min(glyphs.len() - 1);
+    Some(glyphs[index].to_string())
+}
+
+/// A covered box's bounds: its first column, first row, last column and last row.
+type BoxBounds = (u32, u32, u32, u32);
+
+/// Each cell's covering box on a band, by cell coordinate.
+type BoxCache = std::cell::RefCell<HashMap<(u32, u32), Option<BoxBounds>>>;
+
+/// A row's occupied column intervals, shared across a band's overflow tests.
+type Intervals = Rc<Vec<(u32, u32)>>;
+
+/// The merged ranges intersecting a band, and each band row's merged column intervals.
+struct BandMerges {
+    /// The merged ranges observable on the band.
+    ranges: Vec<Merge>,
+    /// Each band row's merged column intervals, clipped for hidden columns and merged.
+    columns: HashMap<u32, Intervals>,
+}
+
+/// The merged ranges intersecting a band and each row's merged column intervals, built in one sweep
+/// over the sheet's merges.
+fn band_merges(
+    sheet: &Worksheet,
+    first_column: u32,
+    last_column: u32,
+    first_row: u32,
+    last_row: u32,
+) -> BandMerges {
+    let mut ranges = Vec::new();
+    let mut events: Vec<(u32, (u32, u32), bool)> = Vec::new();
+    for range in &sheet.merges {
+        if range.first.1 >= last_row || range.last.1 < first_row {
+            continue;
+        }
+        if range.first.0 < last_column && range.last.0 >= first_column {
+            ranges.push(*range);
+        }
+        let start = range.first.1.max(first_row);
+        let end = range.last.1.saturating_add(1).min(last_row);
+        if start >= end {
+            continue;
+        }
+        let mut first = range.first.0;
+        let mut last = range.last.0;
+        while first <= last && sheet.hidden_column(first) {
+            first += 1;
+        }
+        while last >= first && sheet.hidden_column(last) {
+            last -= 1;
+        }
+        if first <= last {
+            events.push((start, (first, last), true));
+            events.push((end, (first, last), false));
+        }
+    }
+    events.sort_by_key(|(row, _, _)| *row);
+    let mut columns: HashMap<u32, Intervals> = HashMap::new();
+    let mut active: BTreeMap<(u32, u32), usize> = BTreeMap::new();
+    let mut index = 0;
+    let mut dirty = true;
+    let mut current: Option<Intervals> = None;
+    for row in first_row..last_row {
+        while index < events.len() && events[index].0 == row {
+            let (_, interval, add) = events[index];
+            if add {
+                *active.entry(interval).or_default() += 1;
+            } else if let Some(count) = active.get_mut(&interval) {
+                *count = count.saturating_sub(1);
+                if *count == 0 {
+                    active.remove(&interval);
+                }
+            }
+            index += 1;
+            dirty = true;
+        }
+        if active.is_empty() {
+            current = None;
+            dirty = true;
+            continue;
+        }
+        if dirty || current.is_none() {
+            let mut intervals: Vec<(u32, u32)> = Vec::new();
+            for &(first, last) in active.keys() {
+                if let Some(previous) = intervals.last_mut()
+                    && first <= previous.1.saturating_add(1)
+                {
+                    previous.1 = previous.1.max(last);
+                } else {
+                    intervals.push((first, last));
+                }
+            }
+            current = Some(Rc::new(intervals));
+            dirty = false;
+        }
+        if let Some(snapshot) = &current {
+            columns.insert(row, Rc::clone(snapshot));
+        }
+    }
+    BandMerges { ranges, columns }
+}
+
 /// One page's band of the sheet, and everything it needs to draw it.
 struct Band<'a> {
     sheet: &'a Worksheet,
@@ -3220,6 +4761,22 @@ struct Band<'a> {
     last_row: u32,
     origin_x: f64,
     origin_y: f64,
+    /// The wrapped lines each wrapped cell draws.
+    wrapped: &'a HashMap<(u32, u32), Vec<String>>,
+    /// Each conditional format's precomputed thresholds, by format index.
+    cf_plans: &'a [CfPlan],
+    /// The conditional formats covering each stored cell, by cell coordinate.
+    cf_membership: &'a HashMap<(u32, u32), Vec<usize>>,
+    /// Conditional rules the sheet states and this renderer does not draw.
+    unsupported_conditional: &'a [UnsupportedConditional],
+    /// The merged ranges intersecting this band and each row's merged column intervals.
+    merges: BandMerges,
+    /// Whether this is the sheet's opening band, where a sheet-wide loss is named once.
+    opening: bool,
+    /// Each cell's covering merged box on this band, cached across the band's draws.
+    boxes: BoxCache,
+    /// Each row's occupied column intervals on this band, cached across overflow tests.
+    occupied: std::cell::RefCell<HashMap<u32, Intervals>>,
     theme: &'a paint::ThemeScheme,
     map: &'a BTreeMap<String, String>,
 }
@@ -3234,6 +4791,15 @@ struct PictureSource<'a> {
     fallback: Option<&'a str>,
     rotation_deg: Option<f64>,
     rels: Option<&'a BTreeMap<String, String>>,
+}
+
+/// One cell's box on a band, in content coordinates.
+struct CellBox {
+    last_column: u32,
+    left: f64,
+    top: f64,
+    right: f64,
+    bottom: f64,
 }
 
 impl Band<'_> {
@@ -3254,6 +4820,47 @@ impl Band<'_> {
         if self.sheet.gridlines {
             self.gridlines(page, right, bottom);
         }
+        self.name_unsupported_conditional(page);
+        self.name_split_merges(page);
+        // Fills and the fill-shaped conditional formats stand behind every visible cell's text; a
+        // merged range's anchor covers the whole box, and its covered cells paint nothing.
+        for row in self.first_row..self.last_row {
+            let Some(cells) = self.sheet.cells.get(&row) else {
+                continue;
+            };
+            for cell in cells {
+                if cell.column < self.first_column
+                    || cell.column >= self.last_column
+                    || self.sheet.hidden_row(cell.row)
+                    || self.sheet.hidden_column(cell.column)
+                    || self.sheet.covered(cell.row, cell.column)
+                {
+                    continue;
+                }
+                let cell_box = self.cell_box(cell.row, cell.column, right, bottom);
+                let format = self.styles.format(cell.style);
+                let fill = self.styles.fill(format.fill);
+                self.paint_fill(page, &cell_box, &fill);
+                self.draw_conditional_fill(page, cell, &cell_box, cell_box.last_column);
+            }
+        }
+        // A merged range whose anchor states another band continues its fill here.
+        for range in &self.merges.ranges {
+            if range.first.0 >= self.first_column && range.first.1 >= self.first_row {
+                continue;
+            }
+            if self.sheet.hidden_row(range.first.1) || self.sheet.hidden_column(range.first.0) {
+                continue;
+            }
+            let Some(anchor) = self.cell_at(range.first.1, range.first.0) else {
+                continue;
+            };
+            let cell_box = self.merge_box(*range, right, bottom);
+            let format = self.styles.format(anchor.style);
+            let fill = self.styles.fill(format.fill);
+            self.paint_fill(page, &cell_box, &fill);
+            self.draw_conditional_fill(page, anchor, &cell_box, range.last.0);
+        }
         for row in self.first_row..self.last_row {
             let Some(cells) = self.sheet.cells.get(&row) else {
                 continue;
@@ -3262,21 +4869,165 @@ impl Band<'_> {
                 if cell.column < self.first_column || cell.column >= self.last_column {
                     continue;
                 }
-                // A hidden row or column takes no room, so its cell has no box to draw in: its
-                // text would land on its neighbour's. A cell under a merged range's first one is
-                // drawn by that one.
-                if self.sheet.hidden_row(cell.row)
+                if cell.text.is_empty()
+                    || self.sheet.hidden_row(cell.row)
                     || self.sheet.hidden_column(cell.column)
                     || self.sheet.covered(cell.row, cell.column)
                 {
                     continue;
                 }
-                self.cell(page, cell, right, bottom);
+                self.draw_content(page, cell, right, bottom);
             }
         }
+        for sparkline in &self.sheet.sparklines {
+            self.draw_sparkline(page, sparkline, right, bottom);
+        }
+        self.draw_borders(page, right, bottom);
         for placement in placements {
             self.anchored(page, placement);
         }
+    }
+
+    /// A cell's box on the band, content coordinates: a merged range's anchor expands to the whole
+    /// range, clipped to the band.
+    fn cell_box(&self, row: u32, column: u32, right: f64, bottom: f64) -> CellBox {
+        let left = offset(self.columns, column) - self.origin_x;
+        let top = offset(self.rows, row) - self.origin_y;
+        let (last_column, last_row) = self
+            .sheet
+            .merged
+            .get(&(column, row))
+            .copied()
+            .unwrap_or((column, row));
+        let box_right = (offset(self.columns, last_column + 1) - self.origin_x).min(right);
+        let box_bottom = (offset(self.rows, last_row + 1) - self.origin_y).min(bottom);
+        CellBox {
+            last_column,
+            left,
+            top,
+            right: box_right,
+            bottom: box_bottom,
+        }
+    }
+
+    /// The visible part of a merged range on this band, in content coordinates.
+    fn merge_box(&self, range: Merge, right: f64, bottom: f64) -> CellBox {
+        let first_column = range.first.0.max(self.first_column);
+        let last_column = range.last.0.min(self.last_column.saturating_sub(1));
+        let first_row = range.first.1.max(self.first_row);
+        let last_row = range.last.1.min(self.last_row.saturating_sub(1));
+        CellBox {
+            last_column,
+            left: offset(self.columns, first_column) - self.origin_x,
+            top: offset(self.rows, first_row) - self.origin_y,
+            right: (offset(self.columns, last_column + 1) - self.origin_x).min(right),
+            bottom: (offset(self.rows, last_row + 1) - self.origin_y).min(bottom),
+        }
+    }
+
+    /// Name a merged range a band's page break splits.
+    fn name_split_merges(&self, page: &mut Page) {
+        if self.merges.ranges.iter().any(|range| {
+            range.first.0 < self.first_column
+                || range.last.0 >= self.last_column
+                || range.first.1 < self.first_row
+                || range.last.1 >= self.last_row
+        }) {
+            page.note(
+                vocabulary()
+                    .marks
+                    .get("render_table_merge_split")
+                    .to_string(),
+            );
+        }
+    }
+
+    /// The cell stored at `(row, column)`, if the sheet states one.
+    fn cell_at(&self, row: u32, column: u32) -> Option<&Cell> {
+        let cells = self.sheet.cells.get(&row)?;
+        cells
+            .binary_search_by_key(&column, |cell| cell.column)
+            .ok()
+            .map(|index| &cells[index])
+    }
+
+    /// The visible box covering `(row, column)`: a merged range's anchor box, or the cell itself.
+    fn box_at(&self, row: u32, column: u32) -> Option<(u32, u32, u32, u32, &Cell)> {
+        let bounds = {
+            let mut boxes = self.boxes.borrow_mut();
+            *boxes
+                .entry((row, column))
+                .or_insert_with(|| self.box_bounds(row, column))
+        };
+        let (first_column, first_row, last_column, last_row) = bounds?;
+        let cell = self.cell_at(first_row, first_column)?;
+        Some((first_column, first_row, last_column, last_row, cell))
+    }
+
+    /// The box bounds covering `(row, column)`, before its cell is looked up.
+    fn box_bounds(&self, row: u32, column: u32) -> Option<BoxBounds> {
+        if row == 0 || self.sheet.hidden_row(row) || self.sheet.hidden_column(column) {
+            return None;
+        }
+        match self.sheet.merge_at(row, column) {
+            Some(range) => Some((range.first.0, range.first.1, range.last.0, range.last.1)),
+            None => Some((column, row, column, row)),
+        }
+    }
+
+    /// The occupied column intervals of `row`: non-empty text or a merge, cached per band.
+    fn occupied_intervals(&self, row: u32) -> Intervals {
+        if let Some(found) = self.occupied.borrow().get(&row) {
+            return Rc::clone(found);
+        }
+        let mut intervals: Vec<(u32, u32)> = Vec::new();
+        if let Some(cells) = self.sheet.cells.get(&row) {
+            for cell in cells {
+                if self.sheet.hidden_column(cell.column) {
+                    continue;
+                }
+                if !cell.text.is_empty() {
+                    intervals.push((cell.column, cell.column));
+                }
+            }
+        }
+        if let Some(merged) = self.merges.columns.get(&row) {
+            intervals.extend(merged.iter().copied());
+        }
+        intervals.sort_unstable();
+        let mut merged: Vec<(u32, u32)> = Vec::new();
+        for (first, last) in intervals {
+            if let Some(previous) = merged.last_mut()
+                && first <= previous.1.saturating_add(1)
+            {
+                previous.1 = previous.1.max(last);
+            } else {
+                merged.push((first, last));
+            }
+        }
+        let merged = Rc::new(merged);
+        self.occupied.borrow_mut().insert(row, Rc::clone(&merged));
+        merged
+    }
+
+    /// The content x where the nearest occupied cell to the right begins, or `None` when no occupied
+    /// cell lies to the right of the cell's box.
+    fn clip_right(&self, cell: &Cell, cell_box: &CellBox) -> Option<f64> {
+        let intervals = self.occupied_intervals(cell.row);
+        let index = intervals.partition_point(|interval| interval.1 <= cell_box.last_column);
+        let interval = intervals.get(index)?;
+        let first = interval.0.max(cell_box.last_column + 1);
+        Some(offset(self.columns, first) - self.origin_x)
+    }
+
+    /// The content x where the nearest occupied cell to the left ends, or `None` when no occupied
+    /// cell lies to the left of the cell.
+    fn clip_left(&self, cell: &Cell) -> Option<f64> {
+        let intervals = self.occupied_intervals(cell.row);
+        let index = intervals.partition_point(|interval| interval.0 < cell.column);
+        let interval = intervals.get(index.checked_sub(1)?)?;
+        let last = interval.1.min(cell.column.saturating_sub(1));
+        Some(offset(self.columns, last + 1) - self.origin_x)
     }
 
     /// The printed grid: a hairline along every row's top and every column's left, and along the
@@ -3315,36 +5066,345 @@ impl Band<'_> {
         }
     }
 
-    /// Draw one cell's text and the border its format states.
+    /// Paint one cell fill behind the cell's text.
+    fn paint_fill(&self, page: &mut Page, cell_box: &CellBox, fill: &CellFill) {
+        let scale = self.sheet.scale;
+        let width = (cell_box.right - cell_box.left).max(0.0);
+        let height = (cell_box.bottom - cell_box.top).max(0.0);
+        match fill {
+            CellFill::None => {}
+            CellFill::Solid(colour) => {
+                let Some(ink) = self.styles.ink(*colour, self.theme, None) else {
+                    return;
+                };
+                page.push(Item::Rule(Rule {
+                    x_pt: self.x(cell_box.left),
+                    y_pt: self.y(cell_box.top),
+                    width_pt: width * scale,
+                    height_pt: height * scale,
+                    colour: ink.colour,
+                    transform: None,
+                    restate: None,
+                }));
+            }
+            CellFill::Pattern { pattern, .. } => {
+                let form = sentence_value(pattern.clone());
+                page.state(
+                    vocabulary()
+                        .marks
+                        .format("render_table_fill_form", &[("form", &form)]),
+                );
+            }
+            CellFill::Gradient { kind, stops } => {
+                let stops: Vec<(f64, page::Ink)> = stops
+                    .iter()
+                    .filter_map(|(position, colour)| {
+                        self.styles
+                            .ink(*colour, self.theme, None)
+                            .map(|ink| (*position, ink))
+                    })
+                    .collect();
+                if stops.is_empty() {
+                    return;
+                }
+                let x = self.x(cell_box.left);
+                let y = self.y(cell_box.top);
+                let w = width * scale;
+                let h = height * scale;
+                page.push(Item::Shape(page::Shape {
+                    paths: vec![page::ShapePath {
+                        segments: vec![
+                            page::PathSegment::Move(x, y),
+                            page::PathSegment::Line(x + w, y),
+                            page::PathSegment::Line(x + w, y + h),
+                            page::PathSegment::Line(x, y + h),
+                            page::PathSegment::Line(x, y),
+                        ],
+                        fill: Fill::Gradient(page::Gradient { kind: *kind, stops }),
+                        stroke: None,
+                        space: page::FillSpace {
+                            frame: page::Frame {
+                                x,
+                                y,
+                                width: w,
+                                height: h,
+                            },
+                            transform: page::Transform::default(),
+                        },
+                    }],
+                    effects: Vec::new(),
+                }));
+            }
+        }
+    }
+
+    /// The visual a cell's conditional rules give it, by rule priority (lower first).
     #[expect(
         clippy::too_many_lines,
-        reason = "one cell: its box, the face it is drawn in, where its value stands, the run it \
-                  becomes and the borders around it"
+        reason = "one conditional rule's threshold, colour and rank resolved together"
     )]
-    fn cell(&self, page: &mut Page, cell: &Cell, right: f64, bottom: f64) {
+    fn cf_visual(&self, cell: &Cell) -> Option<CfVisual> {
+        let mut rules: Vec<(&CfRule, &[Option<f64>])> = Vec::new();
+        let formats = self.cf_membership.get(&(cell.row, cell.column))?;
+        for &index in formats {
+            let format = &self.sheet.conditional[index];
+            let thresholds = self.cf_plans[index].thresholds.as_slice();
+            for (rule_index, rule) in format.rules.iter().enumerate() {
+                if let Some(thresholds) = thresholds.get(rule_index) {
+                    rules.push((rule, thresholds.as_slice()));
+                }
+            }
+        }
+        rules.sort_by_key(|(rule, _)| rule.priority);
+        for (rule, thresholds) in rules {
+            match rule.kind.as_str() {
+                "dataBar" => {
+                    let Some(value) = cell.number else {
+                        continue;
+                    };
+                    if rule.cfvos.len() < 2 {
+                        continue;
+                    }
+                    let (Some(min), Some(max)) = (
+                        thresholds.first().copied().flatten(),
+                        thresholds.get(1).copied().flatten(),
+                    ) else {
+                        continue;
+                    };
+                    let span = max - min;
+                    let fraction = if max > min && span.is_finite() && span > 0.0 {
+                        let ratio = (value - min) / span;
+                        if ratio.is_finite() {
+                            ratio.clamp(0.0, 1.0)
+                        } else {
+                            0.0
+                        }
+                    } else {
+                        0.0
+                    };
+                    let colour = rule
+                        .colours
+                        .first()
+                        .and_then(|colour| self.styles.ink(*colour, self.theme, None))
+                        .map_or(DATA_BAR_BLUE, |ink| ink.colour);
+                    return Some(CfVisual::Bar { fraction, colour });
+                }
+                "colorScale" => {
+                    let Some(value) = cell.number else {
+                        continue;
+                    };
+                    if rule.cfvos.len() < 2 || rule.colours.len() < 2 {
+                        continue;
+                    }
+                    let Some(thresholds) = thresholds.iter().copied().collect::<Option<Vec<f64>>>()
+                    else {
+                        continue;
+                    };
+                    let colours: Vec<Colour> = rule
+                        .colours
+                        .iter()
+                        .filter_map(|colour| self.styles.ink(*colour, self.theme, None))
+                        .map(|ink| ink.colour)
+                        .collect();
+                    let Some(colour) = scale_colour(&thresholds, &colours, value) else {
+                        continue;
+                    };
+                    return Some(CfVisual::Scale(colour));
+                }
+                "iconSet" => {
+                    let Some(value) = cell.number else {
+                        continue;
+                    };
+                    if rule.cfvos.is_empty() {
+                        continue;
+                    }
+                    let Some(thresholds) = thresholds.iter().copied().collect::<Option<Vec<f64>>>()
+                    else {
+                        continue;
+                    };
+                    let satisfied = thresholds
+                        .iter()
+                        .filter(|threshold| value >= **threshold - page::FIT)
+                        .count();
+                    let rank = satisfied.saturating_sub(1);
+                    let set = rule
+                        .icon_set
+                        .clone()
+                        .unwrap_or_else(|| "3TrafficLights1".to_string());
+                    let colour = rule
+                        .colours
+                        .first()
+                        .map(|colour| self.styles.solid_colour(*colour, self.theme, page::BLACK))
+                        .or_else(|| {
+                            rule.dxf
+                                .and_then(|index| self.styles.dxf(index))
+                                .and_then(|dxf| self.dxf_colour(&dxf))
+                        })
+                        .unwrap_or(page::BLACK);
+                    return Some(CfVisual::Icon { set, rank, colour });
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+
+    /// Name every conditional rule the page does not draw, once per page.
+    fn name_unsupported_conditional(&self, page: &mut Page) {
+        for format in self.unsupported_conditional {
+            if !format.ranges.iter().any(|range| {
+                range.first.0 < self.last_column
+                    && range.last.0 >= self.first_column
+                    && range.first.1 < self.last_row
+                    && range.last.1 >= self.first_row
+            }) {
+                continue;
+            }
+            for kind in &format.kinds {
+                let kind = sentence_value(kind.clone());
+                let range = sentence_value(format.sqref.clone());
+                page.state(vocabulary().marks.format(
+                    "render_conditional_format",
+                    &[("kind", &kind), ("range", &range)],
+                ));
+            }
+        }
+    }
+
+    /// The full content span of a cell range, before a page band clips it.
+    fn conditional_span(&self, first_column: u32, last_column: u32) -> (f64, f64) {
+        (
+            offset(self.columns, first_column) - self.origin_x,
+            offset(self.columns, last_column + 1) - self.origin_x,
+        )
+    }
+
+    /// Draw a cell's conditional data bar or colour-scale fill behind its text. `span_last_column`
+    /// is the cell or merged range's last column, so a data bar keeps its fraction across a page
+    /// split.
+    fn draw_conditional_fill(
+        &self,
+        page: &mut Page,
+        cell: &Cell,
+        cell_box: &CellBox,
+        span_last_column: u32,
+    ) {
         let scale = self.sheet.scale;
-        let left = offset(self.columns, cell.column) - self.origin_x;
-        let top = offset(self.rows, cell.row) - self.origin_y;
-        // A merged range's first cell is drawn across the whole box, so its alignment and its
-        // borders are the box's own rather than the first column's.
-        let (last_column, last_row) = self
-            .sheet
-            .merged
-            .get(&(cell.column, cell.row))
-            .map_or((cell.column + 1, cell.row + 1), |(column, row)| {
-                (column + 1, row + 1)
-            });
-        let box_right = (offset(self.columns, last_column) - self.origin_x).min(right);
-        let box_bottom = (offset(self.rows, last_row) - self.origin_y).min(bottom);
-        let (width, height) = (box_right - left, box_bottom - top);
+        let width = (cell_box.right - cell_box.left).max(0.0);
+        let height = (cell_box.bottom - cell_box.top).max(0.0);
+        match self.cf_visual(cell) {
+            Some(CfVisual::Bar { fraction, colour }) => {
+                let (full_left, full_right) = self.conditional_span(cell.column, span_last_column);
+                let inner = (full_right - full_left - 2.0 * CELL_INSET_X_PT).max(0.0);
+                let bar_right = full_left + inner * fraction;
+                let left = cell_box.left.max(full_left);
+                let right = cell_box.right.min(bar_right);
+                if right > left + page::FIT {
+                    page.push(Item::Rule(Rule {
+                        x_pt: self.x(left),
+                        y_pt: self.y(cell_box.top),
+                        width_pt: (right - left) * scale,
+                        height_pt: height * scale,
+                        colour,
+                        transform: None,
+                        restate: None,
+                    }));
+                }
+            }
+            Some(CfVisual::Scale(colour)) => {
+                page.push(Item::Rule(Rule {
+                    x_pt: self.x(cell_box.left),
+                    y_pt: self.y(cell_box.top),
+                    width_pt: width * scale,
+                    height_pt: height * scale,
+                    colour,
+                    transform: None,
+                    restate: None,
+                }));
+            }
+            Some(CfVisual::Icon { .. }) | None => {}
+        }
+    }
+
+    /// The colour a differential format states through its font or fill.
+    fn dxf_colour(&self, dxf: &Dxf) -> Option<Colour> {
+        if let Some(font) = &dxf.font {
+            return Some(
+                self.styles
+                    .solid_colour(font.colour, self.theme, page::BLACK),
+            );
+        }
+        match &dxf.fill {
+            Some(CellFill::Solid(colour)) => self
+                .styles
+                .ink(*colour, self.theme, None)
+                .map(|ink| ink.colour),
+            Some(CellFill::Gradient { stops, .. }) => stops.first().and_then(|(_, colour)| {
+                self.styles
+                    .ink(*colour, self.theme, None)
+                    .map(|ink| ink.colour)
+            }),
+            _ => None,
+        }
+    }
+
+    /// Resolve one border side to its edge.
+    fn edge_of(&self, side: Option<&BorderSide>) -> Edge {
+        let Some(side) = side else {
+            return Edge::none();
+        };
+        let ink = self
+            .styles
+            .ink(side.colour, self.theme, Some(page::BLACK))
+            .unwrap_or(page::Ink::opaque(page::BLACK));
+        border_edge(&side.style, ink)
+    }
+
+    /// Draw one edge from `from` to `to`, both in page points, naming a fallback form.
+    fn draw_edge(&self, page: &mut Page, edge: &Edge, from: (f64, f64), to: (f64, f64)) {
+        if edge.is_none() {
+            return;
+        }
+        edge.note_fallback(page);
+        edge.scaled(self.sheet.scale).draw(page, from, to);
+    }
+
+    /// Whether the carried DejaVu Sans face places every character of `glyph`.
+    fn glyph_supported(&self, glyph: &str) -> bool {
+        let Some(index) = self.faces.carried_index("DejaVu Sans") else {
+            return false;
+        };
+        let Ok(face) = self.faces.face(index) else {
+            return false;
+        };
+        glyph
+            .chars()
+            .all(|character| crate::font::set::places(&face, character))
+    }
+
+    /// Draw one cell's icon, wrapped or single text, hashes and rotation.
+    #[expect(
+        clippy::too_many_lines,
+        clippy::cast_precision_loss,
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "one cell: its text block, wrapping, clipping, alignment, rotation and icon, \
+                  with glyph counts far below 2^53 and hash counts clamped non-negative"
+    )]
+    fn draw_content(&self, page: &mut Page, cell: &Cell, right: f64, bottom: f64) {
+        let scale = self.sheet.scale;
+        let cell_box = self.cell_box(cell.row, cell.column, right, bottom);
+        let left = cell_box.left;
+        let top = cell_box.top;
         let format = self.styles.format(cell.style);
         let face = self.styles.face(format.font);
-        // A workbook's font record names one family and no slot, so a cell's run states its Latin
-        // face and leaves the other two to it.
         let named = Named {
             latin: Some(face.name.clone()),
             ..Named::default()
         };
+        let text_colour = self
+            .styles
+            .solid_colour(face.colour, self.theme, page::BLACK);
         let stated = format
             .right_to_left
             .map(|rtl| if rtl { Direction::Rtl } else { Direction::Ltr });
@@ -3353,13 +5413,43 @@ impl Band<'_> {
         let metrics = self
             .faces
             .metrics(&named, &cell.text, face.bold, face.italic, face.size_pt);
-        let line = metrics.text_height_pt;
-        let descent = metrics.descent_pt;
-        let baseline = top + f64::midpoint(height, line) - descent;
-        let advance = page.measure(
-            self.faces,
-            &Run {
-                text: &cell.text,
+        let line_height = metrics.text_height_pt;
+        let ascent = metrics.ascent_pt;
+        let inner_left = left + CELL_INSET_X_PT;
+        let inner_right = cell_box.right - CELL_INSET_X_PT;
+        let inner_top = top + CELL_INSET_Y_PT;
+        let inner_bottom = cell_box.bottom - CELL_INSET_Y_PT;
+        let inner_width = (inner_right - inner_left).max(0.0);
+        let inner_height = (inner_bottom - inner_top).max(0.0);
+        let alignment = format.horizontal.unwrap_or(if cell.numeric {
+            Horizontal::Right
+        } else {
+            Horizontal::Left
+        });
+        let overwide = offset(self.columns, cell.column + 1) - offset(self.columns, cell.column)
+            > self.sheet.geometry.across() / scale;
+
+        let mut lines: Vec<String>;
+        let mut clip: Option<(Option<f64>, Option<f64>)> = None;
+        let mut hashed = false;
+        let text_run = Run {
+            text: &cell.text,
+            named: &named,
+            bold: face.bold,
+            italic: face.italic,
+            direction,
+            kerning: false,
+            ligatures: false,
+            letter_spacing_pt: 0.0,
+        };
+        let advance = if format.stacked {
+            0.0
+        } else {
+            page.measure(self.faces, &text_run, face.size_pt)
+        };
+        if cell.numeric && !format.stacked && advance > inner_width + page::FIT {
+            let hash_run = Run {
+                text: "#",
                 named: &named,
                 bold: face.bold,
                 italic: face.italic,
@@ -3367,90 +5457,523 @@ impl Band<'_> {
                 kerning: false,
                 ligatures: false,
                 letter_spacing_pt: 0.0,
-            },
-            face.size_pt,
-        );
-        let alignment = format.horizontal.unwrap_or(if cell.numeric {
-            Horizontal::Right
+            };
+            let hash_advance = page.measure(self.faces, &hash_run, face.size_pt);
+            let count = if hash_advance > 0.0 && inner_width > 0.0 {
+                ((inner_width + page::FIT) / hash_advance)
+                    .floor()
+                    .clamp(1.0, vocabulary().render.hash_chars_max as f64) as usize
+            } else {
+                0
+            };
+            lines = vec!["#".repeat(count)];
+            hashed = true;
+        } else if format.stacked {
+            lines = self
+                .wrapped
+                .get(&(cell.row, cell.column))
+                .cloned()
+                .unwrap_or_else(|| {
+                    cell.text
+                        .chars()
+                        .map(|character| character.to_string())
+                        .collect()
+                });
+        } else if format.wrap {
+            lines = self
+                .wrapped
+                .get(&(cell.row, cell.column))
+                .cloned()
+                .unwrap_or_else(|| vec![cell.text.clone()]);
         } else {
-            Horizontal::Left
-        });
-        let inner = left + CELL_MARGIN_PT;
-        let inner_width = (width - 2.0 * CELL_MARGIN_PT).max(0.0);
-        let x = match alignment {
-            Horizontal::Left => inner,
-            Horizontal::Right => inner + inner_width - advance,
-            Horizontal::Center => inner + (inner_width - advance) / 2.0,
-        };
-        let overwide = offset(self.columns, cell.column + 1) - offset(self.columns, cell.column)
-            > self.sheet.geometry.across() / scale;
-        let held = page.items.len();
-        page.push_text(
-            self.faces,
-            Text {
-                text: cell.text.clone(),
-                geometry: page::TextGeometry {
-                    x_pt: self.x(x),
-                    baseline_pt: self.y(baseline),
-                    size_pt: face.size_pt * scale,
-                    transform: None,
-                },
-                style: page::TextStyle {
-                    bold: face.bold,
-                    italic: face.italic,
-                    colour: face.colour,
-                    spaced: true,
-                    named,
-                    direction,
-                    kerning: false,
-                    ligatures: false,
-                    letter_spacing_pt: 0.0,
-                },
-                shape: None,
-                reported: None,
-                clip_x: None,
-                word: None,
-            },
-        );
-        // A column the sheet states wider than the printable area cannot be banded any narrower, so
-        // a value in it is drawn past the page's side and the page's own line names it: the finishing
-        // pass does not name the same loss twice. The tests are the finishing pass's own, on the run
-        // it holds, so a value that fits or is not drawn at all is not counted and cannot swallow
-        // another column's loss; only a sideways crossing is the column's, so a value that falls
-        // below the page is still named by the finishing pass.
-        if overwide
-            && let Some(Item::Text(text)) = page.items.get(held)
-            && Page::drawable(text)
-            && Page::past_side(text, page.geometry.width_pt)
-        {
-            page.name_outside();
+            if !cell.numeric && advance > inner_width + page::FIT {
+                let (left, right) = match alignment {
+                    Horizontal::Left => (None, self.clip_right(cell, &cell_box)),
+                    Horizontal::Right => (self.clip_left(cell), None),
+                    Horizontal::Center => (self.clip_left(cell), self.clip_right(cell, &cell_box)),
+                };
+                if left.is_some() || right.is_some() {
+                    clip = Some((left, right));
+                }
+            }
+            lines = vec![cell.text.clone()];
         }
-        let border = self.styles.border(format.border);
-        let sides = [
-            (border.left, left, top, BORDER_PT, height),
-            (border.right, box_right - BORDER_PT, top, BORDER_PT, height),
-            (border.top, left, top, width, BORDER_PT),
-            (
-                border.bottom,
-                left,
-                box_bottom - BORDER_PT,
-                width,
-                BORDER_PT,
-            ),
-        ];
-        for (colour, x, y, box_width, box_height) in sides {
-            let Some(colour) = colour else {
+        let fit = if line_height > 0.0 {
+            ((inner_height + page::FIT) / line_height).floor().max(0.0) as usize
+        } else {
+            lines.len()
+        };
+        if (format.wrap || format.stacked) && lines.len() > fit {
+            let hidden = lines.len() - fit;
+            let hidden_lines = crate::support::sentence_value(lines[fit..].join("; "));
+            page.state(vocabulary().marks.format(
+                "render_table_clipped",
+                &[
+                    ("count", &hidden.to_string()),
+                    ("s", crate::support::plural(hidden)),
+                    ("lines", &hidden_lines),
+                ],
+            ));
+            lines.truncate(fit);
+        }
+        let block_height = lines.len() as f64 * line_height;
+        let rotated = format.rotation.filter(|degrees| degrees.abs() > page::FIT);
+        let vertical = format.vertical.unwrap_or(VerticalAlign::Bottom);
+        let block_offset = if rotated.is_some() {
+            ((inner_height - block_height) / 2.0).max(0.0)
+        } else {
+            vertical.offset(block_height, inner_height)
+        };
+        let line_gap = if rotated.is_none() {
+            vertical.line_gap(block_height, inner_height, lines.len())
+        } else {
+            0.0
+        };
+        let transform = rotated.map(|degrees| page::Transform {
+            rotation_deg: -degrees,
+            centre_x: self.x(f64::midpoint(left, cell_box.right)),
+            centre_y: self.y(f64::midpoint(top, cell_box.bottom)),
+            ..page::Transform::default()
+        });
+
+        let mut icon: Option<(String, Colour, f64)> = None;
+        if let Some(CfVisual::Icon { set, rank, colour }) = self.cf_visual(cell) {
+            match icon_glyph(&set, rank) {
+                Some(glyph) if self.glyph_supported(&glyph) => {
+                    let icon_named = Named {
+                        latin: Some("DejaVu Sans".to_string()),
+                        ..Named::default()
+                    };
+                    let run = Run {
+                        text: &glyph,
+                        named: &icon_named,
+                        bold: false,
+                        italic: false,
+                        direction: Direction::Ltr,
+                        kerning: false,
+                        ligatures: false,
+                        letter_spacing_pt: 0.0,
+                    };
+                    let advance = page.measure(self.faces, &run, face.size_pt);
+                    icon = Some((glyph, colour, advance));
+                }
+                _ => {
+                    let icon = sentence_value(set);
+                    page.state(
+                        vocabulary()
+                            .marks
+                            .format("render_icon_missing", &[("icon", &icon)]),
+                    );
+                }
+            }
+        }
+        let first_baseline = inner_top + block_offset + ascent;
+        if let Some((glyph, colour, _)) = &icon {
+            let icon_named = Named {
+                latin: Some("DejaVu Sans".to_string()),
+                ..Named::default()
+            };
+            page.push_text(
+                self.faces,
+                Text {
+                    text: glyph.clone(),
+                    geometry: page::TextGeometry {
+                        x_pt: self.x(inner_left),
+                        baseline_pt: self.y(first_baseline),
+                        size_pt: face.size_pt * scale,
+                        transform: None,
+                    },
+                    style: page::TextStyle {
+                        bold: false,
+                        italic: false,
+                        colour: *colour,
+                        spaced: false,
+                        named: icon_named,
+                        direction: Direction::Ltr,
+                        kerning: false,
+                        ligatures: false,
+                        letter_spacing_pt: 0.0,
+                    },
+                    shape: None,
+                    reported: None,
+                    clip_x: None,
+                    word: None,
+                },
+            );
+        }
+        let icon_shift = icon.as_ref().map_or(0.0, |(_, _, advance)| advance + 2.0);
+        let indent = f64::from(format.indent) * COLUMN_CHARACTER_PX * POINTS_PER_PIXEL;
+        for (index, line) in lines.iter().enumerate() {
+            let run = Run {
+                text: line,
+                named: &named,
+                bold: face.bold,
+                italic: face.italic,
+                direction,
+                kerning: false,
+                ligatures: false,
+                letter_spacing_pt: 0.0,
+            };
+            let advance = page.measure(self.faces, &run, face.size_pt);
+            let align = if rotated.is_some() || format.stacked {
+                Horizontal::Center
+            } else {
+                alignment
+            };
+            let x = match align {
+                Horizontal::Left => inner_left + icon_shift + indent,
+                Horizontal::Right => inner_right - indent - advance,
+                Horizontal::Center => inner_left + (inner_width - advance) / 2.0,
+            };
+            let baseline =
+                inner_top + block_offset + index as f64 * (line_height + line_gap) + ascent;
+            let line_clip = if let Some((left, right)) = clip {
+                Some((left.unwrap_or(x), right.unwrap_or(x + advance)))
+            } else if format.wrap && advance > inner_width + page::FIT {
+                Some((inner_left, inner_right))
+            } else {
+                None
+            };
+            let held = page.items.len();
+            page.push_text(
+                self.faces,
+                Text {
+                    text: line.clone(),
+                    geometry: page::TextGeometry {
+                        x_pt: self.x(x),
+                        baseline_pt: self.y(baseline),
+                        size_pt: face.size_pt * scale,
+                        transform,
+                    },
+                    style: page::TextStyle {
+                        bold: face.bold,
+                        italic: face.italic,
+                        colour: text_colour,
+                        spaced: true,
+                        named: named.clone(),
+                        direction,
+                        kerning: false,
+                        ligatures: false,
+                        letter_spacing_pt: 0.0,
+                    },
+                    shape: None,
+                    reported: None,
+                    clip_x: line_clip.map(|(from, to)| (self.x(from), self.x(to))),
+                    word: None,
+                },
+            );
+            // A column the sheet states wider than the printable area cannot be banded any
+            // narrower, so a value in it is drawn past the page's side and the page's own line
+            // names it; if the run was hashed or clipped it is not the number that crossed.
+            if overwide
+                && !hashed
+                && line_clip.is_none()
+                && let Some(Item::Text(text)) = page.items.get(held)
+                && Page::drawable(text)
+                && Page::past_side(text, page.geometry.width_pt)
+            {
+                page.name_outside();
+            }
+        }
+    }
+
+    /// Draw one sparkline over its anchor range.
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "a sparkline holds a handful of values, far below 2^53"
+    )]
+    fn draw_sparkline(&self, page: &mut Page, sparkline: &Sparkline, right: f64, bottom: f64) {
+        let Some(location) = sparkline.location_range else {
+            if self.opening {
+                page.state(
+                    vocabulary()
+                        .marks
+                        .get("render_sparkline_unreadable")
+                        .to_string(),
+                );
+            }
+            return;
+        };
+        if location.first.0 < self.first_column
+            || location.first.0 >= self.last_column
+            || location.first.1 < self.first_row
+            || location.first.1 >= self.last_row
+        {
+            return;
+        }
+        let Some(values) = &sparkline.values else {
+            page.state(
+                vocabulary()
+                    .marks
+                    .get("render_sparkline_unreadable")
+                    .to_string(),
+            );
+            return;
+        };
+        if values.is_empty() {
+            page.state(
+                vocabulary()
+                    .marks
+                    .get("render_sparkline_unreadable")
+                    .to_string(),
+            );
+            return;
+        }
+        let left = offset(self.columns, location.first.0) - self.origin_x;
+        let top = offset(self.rows, location.first.1) - self.origin_y;
+        let box_right = (offset(self.columns, location.last.0 + 1) - self.origin_x).min(right);
+        let box_bottom = (offset(self.rows, location.last.1 + 1) - self.origin_y).min(bottom);
+        if box_right <= left || box_bottom <= top {
+            return;
+        }
+        let colour = sparkline
+            .colour
+            .and_then(|colour| self.styles.ink(colour, self.theme, None))
+            .map_or(SPARKLINE_BLUE, |ink| ink.colour);
+        let min = values.iter().copied().reduce(f64::min).unwrap_or(0.0);
+        let max = values.iter().copied().reduce(f64::max).unwrap_or(0.0);
+        let mut segments = Vec::new();
+        for (index, value) in values.iter().enumerate() {
+            let t = if values.len() == 1 {
+                0.5
+            } else {
+                index as f64 / (values.len() - 1) as f64
+            };
+            let x = left + (box_right - left) * t;
+            let y = sparkline_y(top, box_bottom, min, max, *value);
+            let point = (self.x(x), self.y(y));
+            if index == 0 {
+                segments.push(page::PathSegment::Move(point.0, point.1));
+            } else {
+                segments.push(page::PathSegment::Line(point.0, point.1));
+            }
+        }
+        if values.len() == 1 {
+            let point = (
+                self.x(f64::midpoint(left, box_right)),
+                self.y(f64::midpoint(top, box_bottom)),
+            );
+            segments = vec![
+                page::PathSegment::Move(point.0, point.1),
+                page::PathSegment::Line(point.0, point.1),
+            ];
+        }
+        let scale = self.sheet.scale;
+        page.push(Item::Shape(page::Shape {
+            paths: vec![page::ShapePath {
+                segments,
+                fill: Fill::None,
+                stroke: Some(page::Stroke::solid(page::Ink::opaque(colour), 0.75 * scale)),
+                space: page::FillSpace {
+                    frame: page::Frame {
+                        x: self.x(left),
+                        y: self.y(top),
+                        width: (box_right - left) * scale,
+                        height: (box_bottom - top) * scale,
+                    },
+                    transform: page::Transform::default(),
+                },
+            }],
+            effects: Vec::new(),
+        }));
+    }
+
+    /// Draw every cell border in the band, resolving each shared edge once, heavier wins, with a
+    /// left-over-above tie.
+    fn draw_borders(&self, page: &mut Page, right: f64, bottom: f64) {
+        let mut segments = Vec::new();
+        for row in self.first_row..self.last_row {
+            let Some(cells) = self.sheet.cells.get(&row) else {
                 continue;
             };
-            page.push(Item::Rule(Rule {
-                x_pt: self.x(x),
-                y_pt: self.y(y),
-                width_pt: box_width * scale,
-                height_pt: box_height * scale,
-                colour,
-                transform: None,
-                restate: None,
-            }));
+            for cell in cells {
+                if cell.column < self.first_column || cell.column >= self.last_column {
+                    continue;
+                }
+                if self.sheet.hidden_row(row)
+                    || self.sheet.hidden_column(cell.column)
+                    || self.sheet.covered(row, cell.column)
+                {
+                    continue;
+                }
+                let Some((first_column, first_row, last_column, last_row, own)) =
+                    self.box_at(row, cell.column)
+                else {
+                    continue;
+                };
+                self.box_segments(
+                    page,
+                    &mut segments,
+                    Merge {
+                        first: (first_column, first_row),
+                        last: (last_column, last_row),
+                    },
+                    own,
+                    right,
+                    bottom,
+                );
+            }
+        }
+        for range in &self.merges.ranges {
+            if range.first.0 >= self.first_column && range.first.1 >= self.first_row {
+                continue;
+            }
+            if self.sheet.hidden_row(range.first.1) || self.sheet.hidden_column(range.first.0) {
+                continue;
+            }
+            let Some(own) = self.cell_at(range.first.1, range.first.0) else {
+                continue;
+            };
+            self.box_segments(page, &mut segments, *range, own, right, bottom);
+        }
+        for segment in table::merge_segments(segments) {
+            if segment.edge.is_none() {
+                continue;
+            }
+            segment.edge.note_fallback(page);
+            segment
+                .edge
+                .scaled(self.sheet.scale)
+                .draw(page, segment.from, segment.to);
+        }
+    }
+
+    /// Push a box's visible border segments, resolving each side against the neighbour of its own
+    /// row or column segment.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one box's four sides resolved per adjacent segment"
+    )]
+    fn box_segments(
+        &self,
+        page: &mut Page,
+        segments: &mut Vec<table::Segment>,
+        range: Merge,
+        own: &Cell,
+        right: f64,
+        bottom: f64,
+    ) {
+        let (first_column, first_row, last_column, last_row) =
+            (range.first.0, range.first.1, range.last.0, range.last.1);
+        let first_visible_column = first_column.max(self.first_column);
+        let last_visible_column = last_column.min(self.last_column.saturating_sub(1));
+        let first_visible_row = first_row.max(self.first_row);
+        let last_visible_row = last_row.min(self.last_row.saturating_sub(1));
+        if first_visible_column > last_visible_column || first_visible_row > last_visible_row {
+            return;
+        }
+        let border = self.styles.border(self.styles.format(own.style).border);
+        let own_left = self.edge_of(border.left.as_ref());
+        let own_right = self.edge_of(border.right.as_ref());
+        let own_top = self.edge_of(border.top.as_ref());
+        let own_bottom = self.edge_of(border.bottom.as_ref());
+        let left = offset(self.columns, first_visible_column) - self.origin_x;
+        let top = offset(self.rows, first_visible_row) - self.origin_y;
+        let right_edge = (offset(self.columns, last_visible_column + 1) - self.origin_x).min(right);
+        let bottom_edge = (offset(self.rows, last_visible_row + 1) - self.origin_y).min(bottom);
+
+        if first_column >= self.first_column {
+            let x = self.x(left);
+            for row in first_visible_row..=last_visible_row {
+                if self.sheet.hidden_row(row) {
+                    continue;
+                }
+                let edge = if first_column > 0
+                    && let Some((_, _, _, _, neighbour)) = self.box_at(row, first_column - 1)
+                {
+                    let other = self.edge_of(
+                        self.styles
+                            .border(self.styles.format(neighbour.style).border)
+                            .right
+                            .as_ref(),
+                    );
+                    Edge::heavier(&other, &own_left)
+                } else {
+                    own_left.clone()
+                };
+                segments.push(table::Segment {
+                    edge,
+                    from: (x, self.y(offset(self.rows, row) - self.origin_y)),
+                    to: (x, self.y(offset(self.rows, row + 1) - self.origin_y)),
+                });
+            }
+        }
+        if last_column < self.last_column {
+            let x = self.x(right_edge);
+            for row in first_visible_row..=last_visible_row {
+                if self.sheet.hidden_row(row) {
+                    continue;
+                }
+                if self.box_at(row, last_column + 1).is_none() {
+                    segments.push(table::Segment {
+                        edge: own_right.clone(),
+                        from: (x, self.y(offset(self.rows, row) - self.origin_y)),
+                        to: (x, self.y(offset(self.rows, row + 1) - self.origin_y)),
+                    });
+                }
+            }
+        }
+        if first_row >= self.first_row {
+            let y = self.y(top);
+            for column in first_visible_column..=last_visible_column {
+                if self.sheet.hidden_column(column) {
+                    continue;
+                }
+                let edge = if first_row > 1
+                    && let Some((_, _, _, _, neighbour)) = self.box_at(first_row - 1, column)
+                {
+                    let other = self.edge_of(
+                        self.styles
+                            .border(self.styles.format(neighbour.style).border)
+                            .bottom
+                            .as_ref(),
+                    );
+                    Edge::heavier(&other, &own_top)
+                } else {
+                    own_top.clone()
+                };
+                segments.push(table::Segment {
+                    edge,
+                    from: (self.x(offset(self.columns, column) - self.origin_x), y),
+                    to: (self.x(offset(self.columns, column + 1) - self.origin_x), y),
+                });
+            }
+        }
+        if last_row < self.last_row {
+            let y = self.y(bottom_edge);
+            for column in first_visible_column..=last_visible_column {
+                if self.sheet.hidden_column(column) {
+                    continue;
+                }
+                if self.box_at(last_row + 1, column).is_none() {
+                    segments.push(table::Segment {
+                        edge: own_bottom.clone(),
+                        from: (self.x(offset(self.columns, column) - self.origin_x), y),
+                        to: (self.x(offset(self.columns, column + 1) - self.origin_x), y),
+                    });
+                }
+            }
+        }
+        if first_column >= self.first_column && first_row >= self.first_row {
+            let diagonal = self.edge_of(border.diagonal.as_ref());
+            if !diagonal.is_none() {
+                if border.diagonal_up {
+                    self.draw_edge(
+                        page,
+                        &diagonal,
+                        (self.x(left), self.y(bottom_edge)),
+                        (self.x(right_edge), self.y(top)),
+                    );
+                }
+                if border.diagonal_down {
+                    self.draw_edge(
+                        page,
+                        &diagonal,
+                        (self.x(left), self.y(top)),
+                        (self.x(right_edge), self.y(bottom_edge)),
+                    );
+                }
+            }
         }
     }
 
@@ -4003,10 +6526,11 @@ mod tests {
         )
     }
 
-    /// The baseline a row of `height` puts a cell's text on: centred, less the face's descent.
-    fn centred_baseline(height: f64) -> f64 {
+    /// The baseline a row of `height` puts a default-aligned cell's text on: its descent reaches
+    /// the inner bottom.
+    fn bottom_baseline(height: f64) -> f64 {
         let margin = Canvas::default().left;
-        margin + f64::midpoint(height, cell_metrics().text_height_pt) - cell_metrics().descent_pt
+        margin + height - CELL_INSET_Y_PT - cell_metrics().descent_pt
     }
 
     #[test]
@@ -4040,7 +6564,7 @@ mod tests {
         let lines = lines_of(&laid.pages[0].items);
         assert_eq!(lines.len(), 1, "{lines:?}");
         assert_eq!(lines[0].text, "Kind Value");
-        let expected = centred_baseline(default_row_height());
+        let expected = bottom_baseline(default_row_height());
         assert!(
             (lines[0].y_pt - expected).abs() < 0.01,
             "{} is not {expected}",
@@ -4243,7 +6767,7 @@ mod tests {
         let stated = lines_of(&stated.pages[0].items).remove(0);
         let margin = Canvas::default().left;
         let column = column_width_pt(20.0);
-        let expected_x = margin + column - CELL_MARGIN_PT - cell_width("42");
+        let expected_x = margin + column - CELL_INSET_X_PT - cell_width("42");
         assert!(
             (stated.x_pt - expected_x).abs() < 0.01,
             "{} is not {expected_x}",
@@ -4254,7 +6778,7 @@ mod tests {
             "{}",
             stated.x_pt - plain.x_pt
         );
-        let expected_y = centred_baseline(30.0);
+        let expected_y = bottom_baseline(30.0);
         assert!(
             (stated.y_pt - expected_y).abs() < 0.01,
             "{} is not {expected_y}",
@@ -5949,13 +8473,13 @@ mod tests {
             laid_out(&book(&[("Data", &stated, None)]), Faces::carried()).expect("it renders");
         let line = lines_of(&laid.pages[0].items).remove(0);
         let margin = Canvas::default().left;
-        let expected_x = margin + column_width_pt(20.0) - CELL_MARGIN_PT - cell_width("42");
+        let expected_x = margin + column_width_pt(20.0) - CELL_INSET_X_PT - cell_width("42");
         assert!(
             (line.x_pt - expected_x).abs() < 0.01,
             "{} is not {expected_x}",
             line.x_pt
         );
-        let expected_y = centred_baseline(30.0);
+        let expected_y = bottom_baseline(30.0);
         assert!(
             (line.y_pt - expected_y).abs() < 0.01,
             "{} is not {expected_y}",
@@ -6178,5 +8702,1176 @@ mod tests {
         assert_eq!(boxed.frame.width, max);
         assert_eq!(boxed.frame.height, max);
         assert!(boxed.frame.x.is_finite() && boxed.frame.y.is_finite());
+    }
+
+    /// A workbook of one sheet with a styles part.
+    fn styled(sheet_xml: &str, styles: &str) -> Vec<(String, Vec<u8>)> {
+        let mut parts = book(&[("Data", sheet_xml, None)]);
+        parts.push((STYLES_PART.to_string(), styles.as_bytes().to_vec()));
+        parts
+    }
+
+    /// The rules on a page's one page, in paint order.
+    fn rules(laid: &Laid) -> Vec<Rule> {
+        laid.pages[0]
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Rule(rule) => Some(rule.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Whether two colours agree to within a channel step.
+    fn near(actual: Colour, expected: Colour) -> bool {
+        (0..3).all(|channel| (actual[channel] - expected[channel]).abs() < 0.002)
+    }
+
+    #[test]
+    fn fills_draw_rgb_indexed_and_theme_colours_behind_cells() {
+        let theme = r#"<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:themeElements><a:clrScheme name="T"><a:dk1><a:srgbClr val="000000"/></a:dk1><a:lt1><a:srgbClr val="FFFFFF"/></a:lt1><a:dk2><a:srgbClr val="111111"/></a:dk2><a:lt2><a:srgbClr val="EEEEEE"/></a:lt2><a:accent1><a:srgbClr val="336699"/></a:accent1><a:accent2><a:srgbClr val="000000"/></a:accent2><a:accent3><a:srgbClr val="000000"/></a:accent3><a:accent4><a:srgbClr val="000000"/></a:accent4><a:accent5><a:srgbClr val="000000"/></a:accent5><a:accent6><a:srgbClr val="000000"/></a:accent6><a:hlink><a:srgbClr val="000000"/></a:hlink><a:folHlink><a:srgbClr val="000000"/></a:folHlink></a:clrScheme><a:fontScheme name="F"><a:majorFont/><a:minorFont/></a:fontScheme><a:fmtScheme name="S"/></a:themeElements></a:theme>"#;
+        let styles = format!(
+            "<styleSheet xmlns=\"{MAIN_NS}\"><colors><indexedColors><rgbColor rgb=\"445566\"/></indexedColors></colors>\
+             <fills count=\"5\"><fill><patternFill patternType=\"none\"/></fill>\
+             <fill><patternFill patternType=\"solid\"><fgColor rgb=\"FF112233\"/></patternFill></fill>\
+             <fill><patternFill patternType=\"solid\"><fgColor indexed=\"0\"/></patternFill></fill>\
+             <fill><patternFill patternType=\"solid\"><fgColor theme=\"4\" tint=\"0.5\"/></patternFill></fill>\
+             <fill><patternFill patternType=\"lightGrid\"/></fill></fills>\
+             <cellXfs count=\"5\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\"/>\
+             <xf numFmtId=\"0\" fontId=\"0\" fillId=\"1\"/><xf numFmtId=\"0\" fontId=\"0\" fillId=\"2\"/>\
+             <xf numFmtId=\"0\" fontId=\"0\" fillId=\"3\"/><xf numFmtId=\"0\" fontId=\"0\" fillId=\"4\"/>\
+             </cellXfs></styleSheet>"
+        );
+        let data = format!(
+            "<worksheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\"><sheetData><row r=\"1\">\
+             <c r=\"A1\" s=\"1\" t=\"inlineStr\"><is><t>A</t></is></c>\
+             <c r=\"B1\" s=\"2\" t=\"inlineStr\"><is><t>B</t></is></c>\
+             <c r=\"C1\" s=\"3\" t=\"inlineStr\"><is><t>C</t></is></c>\
+             <c r=\"D1\" s=\"4\" t=\"inlineStr\"><is><t>D</t></is></c>\
+             </row></sheetData></worksheet>"
+        );
+        let mut parts = styled(&data, &styles);
+        parts.push(("xl/theme/theme1.xml".to_string(), theme.as_bytes().to_vec()));
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let fills = rules(&laid);
+        assert_eq!(fills.len(), 3, "{fills:?}");
+        assert!(
+            near(
+                fills[0].colour,
+                [
+                    f64::from(0x11) / 255.0,
+                    f64::from(0x22) / 255.0,
+                    f64::from(0x33) / 255.0
+                ]
+            ),
+            "{:?}",
+            fills[0].colour
+        );
+        assert!(
+            near(
+                fills[1].colour,
+                [
+                    f64::from(0x44) / 255.0,
+                    f64::from(0x55) / 255.0,
+                    f64::from(0x66) / 255.0
+                ]
+            ),
+            "{:?}",
+            fills[1].colour
+        );
+        let theme = apply_tint(
+            [
+                f64::from(0x33) / 255.0,
+                f64::from(0x66) / 255.0,
+                f64::from(0x99) / 255.0,
+            ],
+            0.5,
+        );
+        assert!(near(fills[2].colour, theme), "{:?}", fills[2].colour);
+        let missing = vocabulary()
+            .marks
+            .format("render_table_fill_form", &[("form", "lightGrid")]);
+        assert!(
+            laid.pages[0].report.stated.contains(&missing),
+            "{:?}",
+            laid.pages[0].report.stated
+        );
+    }
+
+    #[test]
+    fn a_gradient_fill_is_drawn_as_a_gradient_shape() {
+        let styles = format!(
+            "<styleSheet xmlns=\"{MAIN_NS}\"><fills count=\"2\"><fill><patternFill patternType=\"none\"/></fill>\
+             <fill><gradientFill degree=\"90\"><stop position=\"0\"><color rgb=\"FFFF0000\"/></stop>\
+             <stop position=\"1\"><color rgb=\"FF0000FF\"/></stop></gradientFill></fill></fills>\
+             <cellXfs count=\"2\"><xf numFmtId=\"0\" fillId=\"0\"/><xf numFmtId=\"0\" fillId=\"1\"/></cellXfs>\
+             </styleSheet>"
+        );
+        let data = format!(
+            "<worksheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\"><sheetData><row r=\"1\">\
+             <c r=\"A1\" s=\"1\" t=\"inlineStr\"><is><t>A</t></is></c></row></sheetData></worksheet>"
+        );
+        let laid = laid_out(&styled(&data, &styles), Faces::carried()).expect("it renders");
+        let gradient = laid.pages[0].items.iter().any(|item| {
+            matches!(item, Item::Shape(shape) if shape.paths.iter().any(|path| {
+                matches!(&path.fill, Fill::Gradient(gradient) if gradient.stops.len() == 2)
+            }))
+        });
+        assert!(gradient, "{:?}", laid.pages[0].items.len());
+    }
+
+    #[test]
+    fn borders_resolve_weight_colour_dash_double_and_diagonal() {
+        let styles = format!(
+            "<styleSheet xmlns=\"{MAIN_NS}\"><borders count=\"4\">\
+             <border/>\
+             <border><left style=\"thin\"><color rgb=\"FFFF0000\"/></left>\
+             <right style=\"medium\"><color rgb=\"FF0000FF\"/></right>\
+             <top style=\"double\"><color rgb=\"FF00FF00\"/></top>\
+             <bottom style=\"dotted\"><color rgb=\"FF0000FF\"/></bottom></border>\
+             <border diagonalUp=\"1\"><diagonal style=\"thick\"><color rgb=\"FFFF00FF\"/></diagonal></border>\
+             <border><left style=\"slantDashDot\"><color rgb=\"FF000000\"/></left></border>\
+             </borders>\
+             <cellXfs count=\"4\"><xf numFmtId=\"0\" borderId=\"0\"/>\
+             <xf numFmtId=\"0\" borderId=\"1\"/><xf numFmtId=\"0\" borderId=\"2\"/>\
+             <xf numFmtId=\"0\" borderId=\"3\"/></cellXfs></styleSheet>"
+        );
+        let data = format!(
+            "<worksheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\"><sheetData><row r=\"1\">\
+             <c r=\"A1\" s=\"1\" t=\"inlineStr\"><is><t>A</t></is></c>\
+             <c r=\"B1\" s=\"2\" t=\"inlineStr\"><is><t>B</t></is></c>\
+             <c r=\"C1\" s=\"3\" t=\"inlineStr\"><is><t>C</t></is></c>\
+             </row></sheetData></worksheet>"
+        );
+        let laid = laid_out(&styled(&data, &styles), Faces::carried()).expect("it renders");
+        let rules = rules(&laid);
+        assert!(
+            rules
+                .iter()
+                .any(|rule| (rule.width_pt - 0.75).abs() < 0.01
+                    && near(rule.colour, [1.0, 0.0, 0.0])),
+            "{rules:?}"
+        );
+        assert!(
+            rules.iter().any(
+                |rule| (rule.width_pt - 1.5).abs() < 0.01 && near(rule.colour, [0.0, 0.0, 1.0])
+            ),
+            "{rules:?}"
+        );
+        let shapes: Vec<&page::Shape> = laid.pages[0]
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Shape(shape) => Some(shape),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            shapes.iter().any(|shape| shape.paths.iter().any(|path| {
+                path.stroke.as_ref().is_some_and(|stroke| {
+                    stroke.compound == page::Compound::Double
+                        && (stroke.width_pt - 0.75).abs() < 0.01
+                })
+            })),
+            "double border is a compound stroke"
+        );
+        assert!(
+            shapes.iter().any(|shape| shape.paths.iter().any(|path| {
+                path.stroke.as_ref().is_some_and(|stroke| {
+                    stroke.dash.is_some() && (stroke.width_pt - 0.75).abs() < 0.01
+                })
+            })),
+            "dotted border is dashed"
+        );
+        assert!(
+            shapes.iter().any(|shape| shape.paths.iter().any(|path| {
+                path.stroke.as_ref().is_some_and(|stroke| {
+                    (stroke.width_pt - 2.25).abs() < 0.01 && path.segments.len() == 2
+                })
+            })),
+            "diagonal thick border is a line path"
+        );
+        let fallback = vocabulary().marks.format(
+            "render_table_border_form",
+            &[("form", "slantDashDot"), ("drawn", "dashDot")],
+        );
+        assert!(
+            laid.pages[0].report.notes.contains(&fallback),
+            "{:?}",
+            laid.pages[0].report.notes
+        );
+    }
+
+    #[test]
+    fn the_heavier_shared_border_is_drawn_once_and_a_tie_keeps_the_left_edge() {
+        let styles = format!(
+            "<styleSheet xmlns=\"{MAIN_NS}\"><borders count=\"4\"><border/>\
+             <border><right style=\"thin\"><color rgb=\"FFFF0000\"/></right></border>\
+             <border><left style=\"medium\"><color rgb=\"FF0000FF\"/></left></border>\
+             <border><left style=\"thin\"><color rgb=\"FF0000FF\"/></left></border></borders>\
+             <cellXfs count=\"4\"><xf numFmtId=\"0\" borderId=\"0\"/><xf numFmtId=\"0\" borderId=\"1\"/>\
+             <xf numFmtId=\"0\" borderId=\"2\"/><xf numFmtId=\"0\" borderId=\"3\"/></cellXfs></styleSheet>"
+        );
+        let data = format!(
+            "<worksheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\"><sheetData>\
+             <row r=\"1\"><c r=\"A1\" s=\"1\"/><c r=\"B1\" s=\"2\"/></row>\
+             <row r=\"2\"><c r=\"A2\" s=\"1\"/><c r=\"B2\" s=\"3\"/></row>\
+             </sheetData></worksheet>"
+        );
+        let laid = laid_out(&styled(&data, &styles), Faces::carried()).expect("it renders");
+        let rules = rules(&laid);
+        assert_eq!(rules.len(), 2, "{rules:?}");
+        assert!(
+            rules.iter().any(
+                |rule| (rule.width_pt - 1.5).abs() < 0.01 && near(rule.colour, [0.0, 0.0, 1.0])
+            ),
+            "the heavier medium blue edge wins: {rules:?}"
+        );
+        assert!(
+            rules
+                .iter()
+                .any(|rule| (rule.width_pt - 0.75).abs() < 0.01
+                    && near(rule.colour, [1.0, 0.0, 0.0])),
+            "an equal-width tie keeps the left cell's red edge: {rules:?}"
+        );
+    }
+
+    #[test]
+    fn a_wrapped_cell_grows_an_unstated_row_and_a_stated_row_clips_and_names_its_lines() {
+        let styles = format!(
+            "<styleSheet xmlns=\"{MAIN_NS}\"><cellXfs count=\"2\"><xf numFmtId=\"0\"/>\
+             <xf numFmtId=\"0\"><alignment wrapText=\"1\"/></xf></cellXfs></styleSheet>"
+        );
+        let data = format!(
+            "<worksheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\">\
+             <cols><col min=\"1\" max=\"1\" width=\"10\" customWidth=\"1\"/></cols>\
+             <sheetData>\
+             <row r=\"1\"><c r=\"A1\" s=\"1\" t=\"inlineStr\"><is><t>alpha beta gamma</t></is></c></row>\
+             <row r=\"2\" ht=\"16\" customHeight=\"1\"><c r=\"A2\" s=\"1\" t=\"inlineStr\"><is><t>one two three four</t></is></c></row>\
+             <row r=\"3\"><c r=\"A3\" t=\"inlineStr\"><is><t>next</t></is></c></row>\
+             </sheetData></worksheet>"
+        );
+        let laid = laid_out(&styled(&data, &styles), Faces::carried()).expect("it renders");
+        let lines = lines_of(&laid.pages[0].items);
+        let wrapped_y: Vec<f64> = lines
+            .iter()
+            .filter(|line| {
+                line.text.contains("alpha")
+                    || line.text.contains("beta")
+                    || line.text.contains("gamma")
+            })
+            .map(|line| line.y_pt)
+            .collect();
+        assert!(
+            wrapped_y.iter().any(|y| (*y - wrapped_y[0]).abs() > 1.0),
+            "the long text wraps to more than one line: {lines:?}"
+        );
+        let margin = Canvas::default().left;
+        let next = lines
+            .iter()
+            .find(|line| line.text == "next")
+            .expect("row three");
+        assert!(
+            next.y_pt > margin + 2.0 * default_row_height(),
+            "the unstated first row grew: {}",
+            next.y_pt
+        );
+        assert!(
+            laid.pages[0]
+                .report
+                .stated
+                .iter()
+                .any(|line| line.contains("clipped")),
+            "{:?}",
+            laid.pages[0].report.stated
+        );
+    }
+
+    #[test]
+    fn a_non_wrapped_text_clips_at_an_occupied_neighbour_and_overflows_otherwise() {
+        let styles = format!(
+            "<styleSheet xmlns=\"{MAIN_NS}\"><cellXfs count=\"2\"><xf numFmtId=\"0\"/>\
+             <xf numFmtId=\"0\"><alignment horizontal=\"right\"/></xf></cellXfs></styleSheet>"
+        );
+        let long = "a very long line of text";
+        let right = format!("<c r=\"B3\" s=\"1\" t=\"inlineStr\"><is><t>{long}</t></is></c>");
+        let data = format!(
+            "<worksheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\"><sheetData>\
+             <row r=\"1\"><c r=\"A1\" t=\"inlineStr\"><is><t>{long}</t></is></c>{}</row>\
+             <row r=\"2\"><c r=\"A2\" t=\"inlineStr\"><is><t>{long}</t></is></c></row>\
+             <row r=\"3\">{}{}</row>\
+             </sheetData></worksheet>",
+            cell("B1", "x"),
+            cell("A3", "x"),
+            right
+        );
+        let laid = laid_out(&styled(&data, &styles), Faces::carried()).expect("it renders");
+        let runs: Vec<&Text> = laid.pages[0]
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Text(text) if text.text == long => Some(text),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(runs.len(), 3, "{runs:?}");
+        assert!(
+            runs.iter().any(|run| run.clip_x.is_some()),
+            "a blocked run is clipped"
+        );
+        assert!(
+            runs.iter().any(|run| run.clip_x.is_none()),
+            "an unblocked run overflows"
+        );
+    }
+
+    #[test]
+    fn a_non_wrapped_text_over_empty_cells_clips_at_the_first_occupied_cell() {
+        let styles = format!(
+            "<styleSheet xmlns=\"{MAIN_NS}\"><cellXfs count=\"1\"><xf numFmtId=\"0\"/></cellXfs></styleSheet>"
+        );
+        let long = "a very long line of text that passes the empty column";
+        let data = format!(
+            "<worksheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\">\
+             <cols><col min=\"1\" max=\"3\" width=\"10\" customWidth=\"1\"/></cols>\
+             <sheetData><row r=\"1\"><c r=\"A1\" t=\"inlineStr\"><is><t>{long}</t></is></c>{}</row></sheetData>\
+             </worksheet>",
+            cell("C1", "x")
+        );
+        let laid = laid_out(&styled(&data, &styles), Faces::carried()).expect("it renders");
+        let texts: Vec<&Text> = laid.pages[0]
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Text(text) => Some(text),
+                _ => None,
+            })
+            .collect();
+        let overflow = texts
+            .iter()
+            .find(|text| text.text == long)
+            .expect("the long text");
+        let occupied = texts
+            .iter()
+            .find(|text| text.text == "x")
+            .expect("the occupied cell");
+        let (from, to) = overflow
+            .clip_x
+            .expect("the occupied cell clips the overflow");
+        let occupied_left = occupied.geometry.x_pt - CELL_INSET_X_PT;
+        assert!(
+            (to - occupied_left).abs() < 0.01,
+            "clips at the occupied cell's left edge: {to} vs {occupied_left}"
+        );
+        assert!(
+            (from - overflow.geometry.x_pt).abs() < 0.01,
+            "the unoccupied side is not clipped: {from} vs {}",
+            overflow.geometry.x_pt
+        );
+    }
+
+    #[test]
+    fn a_merged_range_crossing_a_page_break_continues_and_is_named() {
+        let styles = format!(
+            "<styleSheet xmlns=\"{MAIN_NS}\">\
+             <fills count=\"2\"><fill><patternFill patternType=\"none\"/></fill>\
+             <fill><patternFill patternType=\"solid\"><fgColor rgb=\"FFFF0000\"/></patternFill></fill></fills>\
+             <borders count=\"2\"><border/><border>\
+             <left style=\"thin\"><color rgb=\"FF0000FF\"/></left>\
+             <right style=\"thin\"><color rgb=\"FF0000FF\"/></right>\
+             <top style=\"thin\"><color rgb=\"FF0000FF\"/></top>\
+             <bottom style=\"thin\"><color rgb=\"FF0000FF\"/></bottom>\
+             </border></borders>\
+             <cellXfs count=\"2\"><xf numFmtId=\"0\" fillId=\"0\" borderId=\"0\"/>\
+             <xf numFmtId=\"0\" fillId=\"1\" borderId=\"1\"/></cellXfs></styleSheet>"
+        );
+        let data = format!(
+            "<worksheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\"><sheetData><row r=\"1\">\
+             <c r=\"A1\" s=\"1\" t=\"inlineStr\"><is><t>Anchor</t></is></c></row></sheetData>\
+             <mergeCells count=\"1\"><mergeCell ref=\"A1:A2\"/></mergeCells>\
+             <rowBreaks count=\"1\"><brk id=\"1\" max=\"1048575\"/></rowBreaks></worksheet>"
+        );
+        let laid = laid_out(&styled(&data, &styles), Faces::carried()).expect("it renders");
+        assert!(laid.pages.len() >= 2, "the row break makes a second page");
+        let split = vocabulary()
+            .marks
+            .get("render_table_merge_split")
+            .to_string();
+        assert!(laid.pages[0].report.notes.contains(&split));
+        assert!(laid.pages[1].report.notes.contains(&split));
+        assert!(
+            lines_of(&laid.pages[0].items)
+                .iter()
+                .any(|line| line.text == "Anchor"),
+            "the anchor text is drawn once on its own page"
+        );
+        assert!(
+            lines_of(&laid.pages[1].items)
+                .iter()
+                .all(|line| line.text != "Anchor"),
+            "the continuation draws no duplicate anchor text"
+        );
+        let red = page::colour(Some("FF0000")).unwrap();
+        let blue = page::colour(Some("0000FF")).unwrap();
+        let row_height = default_row_height();
+        let continuation: Vec<&Rule> = laid.pages[1]
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Rule(rule) => Some(rule),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            continuation
+                .iter()
+                .any(|rule| near(rule.colour, red) && (rule.height_pt - row_height).abs() < 0.01),
+            "the continuation paints the anchor's fill: {continuation:?}"
+        );
+        assert!(
+            continuation.iter().any(|rule| {
+                near(rule.colour, blue)
+                    && (rule.height_pt - row_height).abs() < 0.01
+                    && rule.width_pt < 2.0
+            }),
+            "the continuation draws its clipped vertical border: {continuation:?}"
+        );
+        let margin = vocabulary().page.margin_pt;
+        let horizontal: Vec<&Rule> = continuation
+            .iter()
+            .copied()
+            .filter(|rule| near(rule.colour, blue) && rule.width_pt > rule.height_pt)
+            .collect();
+        assert!(
+            !horizontal.is_empty(),
+            "the merged range's bottom edge is drawn: {continuation:?}"
+        );
+        assert!(
+            horizontal
+                .iter()
+                .all(|rule| rule.y_pt > margin + row_height / 2.0),
+            "no border is invented at the band cut: {horizontal:?}"
+        );
+    }
+
+    #[test]
+    fn a_merged_range_continuation_draws_its_conditional_fill() {
+        let data = format!(
+            "<worksheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\"><sheetData><row r=\"1\">\
+             <c r=\"A1\"><v>10</v></c><c r=\"B1\"><v>0</v></c></row></sheetData>\
+             <mergeCells count=\"1\"><mergeCell ref=\"A1:A2\"/></mergeCells>\
+             <conditionalFormatting sqref=\"A1:B2\"><cfRule type=\"dataBar\" priority=\"1\">\
+             <cfvo type=\"min\"/><cfvo type=\"max\"/><color rgb=\"FF00AA00\"/></cfRule>\
+             </conditionalFormatting>\
+             <rowBreaks count=\"1\"><brk id=\"1\" max=\"1048575\"/></rowBreaks></worksheet>"
+        );
+        let laid = laid_out(&book(&[("Data", &data, None)]), Faces::carried()).expect("it renders");
+        assert!(laid.pages.len() >= 2, "the row break makes a second page");
+        let green = [0.0, f64::from(0xAA) / 255.0, 0.0];
+        let row_height = default_row_height();
+        let continuation: Vec<&Rule> = laid.pages[1]
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Rule(rule) => Some(rule),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            continuation
+                .iter()
+                .any(|rule| near(rule.colour, green) && (rule.height_pt - row_height).abs() < 0.01),
+            "the continuation paints the conditional bar: {continuation:?}"
+        );
+    }
+
+    #[test]
+    fn a_filled_but_text_empty_neighbour_does_not_block_overflow() {
+        let styles = format!(
+            "<styleSheet xmlns=\"{MAIN_NS}\">\
+             <fills count=\"2\"><fill><patternFill patternType=\"none\"/></fill>\
+             <fill><patternFill patternType=\"solid\"><fgColor rgb=\"FFFF0000\"/></patternFill></fill></fills>\
+             <cellXfs count=\"2\"><xf numFmtId=\"0\"/>\
+             <xf numFmtId=\"0\" fillId=\"1\" applyFill=\"1\"/></cellXfs></styleSheet>"
+        );
+        let long = "a very long line of text that passes the filled column";
+        let data = format!(
+            "<worksheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\">\
+             <cols><col min=\"1\" max=\"3\" width=\"10\" customWidth=\"1\"/></cols>\
+             <sheetData><row r=\"1\"><c r=\"A1\" t=\"inlineStr\"><is><t>{long}</t></is></c>\
+             <c r=\"B1\" s=\"1\"/>{}</row></sheetData></worksheet>",
+            cell("C1", "x")
+        );
+        let laid = laid_out(&styled(&data, &styles), Faces::carried()).expect("it renders");
+        let texts: Vec<&Text> = laid.pages[0]
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Text(text) => Some(text),
+                _ => None,
+            })
+            .collect();
+        let overflow = texts
+            .iter()
+            .find(|text| text.text == long)
+            .expect("the long text");
+        let occupied = texts
+            .iter()
+            .find(|text| text.text == "x")
+            .expect("the occupied cell");
+        let (_, to) = overflow
+            .clip_x
+            .expect("the occupied cell clips the overflow");
+        let occupied_left = occupied.geometry.x_pt - CELL_INSET_X_PT;
+        assert!(
+            (to - occupied_left).abs() < 0.01,
+            "the fill-only cell does not block overflow: {to} vs {occupied_left}"
+        );
+    }
+
+    #[test]
+    fn a_data_bar_on_a_merged_range_continues_its_fraction_across_a_column_break() {
+        let data = format!(
+            "<worksheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\">\
+             <cols><col min=\"1\" max=\"2\" width=\"10\" customWidth=\"1\"/></cols>\
+             <sheetData><row r=\"1\"><c r=\"A1\"><v>7.5</v></c></row></sheetData>\
+             <mergeCells count=\"1\"><mergeCell ref=\"A1:B1\"/></mergeCells>\
+             <conditionalFormatting sqref=\"A1:B1\"><cfRule type=\"dataBar\" priority=\"1\">\
+             <cfvo type=\"num\" val=\"0\"/><cfvo type=\"num\" val=\"10\"/>\
+             <color rgb=\"FF00AA00\"/></cfRule></conditionalFormatting>\
+             <colBreaks count=\"1\"><brk id=\"1\" max=\"1048575\"/></colBreaks></worksheet>"
+        );
+        let laid = laid_out(&book(&[("Data", &data, None)]), Faces::carried()).expect("it renders");
+        assert!(
+            laid.pages.len() >= 2,
+            "the column break makes a second page"
+        );
+        let green = [0.0, f64::from(0xAA) / 255.0, 0.0];
+        let column = column_width_pt(10.0);
+        let anchor: Vec<&Rule> = laid.pages[0]
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Rule(rule) if near(rule.colour, green) => Some(rule),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            anchor
+                .iter()
+                .any(|rule| (rule.width_pt - column).abs() < 0.01),
+            "the bar covers the first column: {anchor:?}"
+        );
+        let continuation: Vec<&Rule> = laid.pages[1]
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Rule(rule) if near(rule.colour, green) => Some(rule),
+                _ => None,
+            })
+            .collect();
+        let expected = (column - 3.0 * CELL_INSET_X_PT) / 2.0;
+        assert!(
+            continuation
+                .iter()
+                .any(|rule| (rule.width_pt - expected).abs() < 0.01),
+            "the bar continues with the remaining quarter: {continuation:?} expected {expected}"
+        );
+    }
+
+    #[test]
+    fn a_merged_side_resolves_each_adjacent_row_separately() {
+        let styles = format!(
+            "<styleSheet xmlns=\"{MAIN_NS}\"><borders count=\"3\"><border/>\
+             <border><left style=\"thin\"><color rgb=\"FF0000FF\"/></left></border>\
+             <border><right style=\"medium\"><color rgb=\"FFFF0000\"/></right></border></borders>\
+             <cellXfs count=\"3\"><xf numFmtId=\"0\" borderId=\"0\"/>\
+             <xf numFmtId=\"0\" borderId=\"1\"/><xf numFmtId=\"0\" borderId=\"2\"/></cellXfs></styleSheet>"
+        );
+        let data = format!(
+            "<worksheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\"><sheetData>\
+             <row r=\"2\"><c r=\"A2\" s=\"2\"/><c r=\"B2\" s=\"1\"/></row>\
+             <row r=\"3\"><c r=\"A3\" s=\"0\"/></row>\
+             </sheetData><mergeCells count=\"1\"><mergeCell ref=\"B2:B3\"/></mergeCells></worksheet>"
+        );
+        let laid = laid_out(&styled(&data, &styles), Faces::carried()).expect("it renders");
+        let rules = rules(&laid);
+        let red = page::colour(Some("FF0000")).unwrap();
+        let blue = page::colour(Some("0000FF")).unwrap();
+        let row_height = default_row_height();
+        let red_rule = rules
+            .iter()
+            .find(|rule| near(rule.colour, red))
+            .expect("the heavier neighbour edge is drawn");
+        let blue_rule = rules
+            .iter()
+            .find(|rule| near(rule.colour, blue))
+            .expect("the merged cell's own edge is drawn");
+        assert!(
+            (red_rule.height_pt - row_height).abs() < 0.01,
+            "the red edge stays on the first row: {red_rule:?}"
+        );
+        assert!(
+            (blue_rule.height_pt - row_height).abs() < 0.01,
+            "the blue edge covers the second row: {blue_rule:?}"
+        );
+        assert!(
+            (blue_rule.y_pt - red_rule.y_pt).abs() > row_height / 2.0,
+            "the two segments sit on different rows: {red_rule:?} {blue_rule:?}"
+        );
+    }
+
+    #[test]
+    fn a_numeric_cell_wider_than_its_box_draws_hashes() {
+        let data = format!(
+            "<worksheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\">\
+             <cols><col min=\"1\" max=\"1\" width=\"5\" customWidth=\"1\"/></cols>\
+             <sheetData><row r=\"1\"><c r=\"A1\"><v>123456789</v></c></row></sheetData></worksheet>"
+        );
+        let laid = laid_out(&book(&[("Data", &data, None)]), Faces::carried()).expect("it renders");
+        let line = lines_of(&laid.pages[0].items).remove(0);
+        assert!(!line.text.is_empty(), "hashes fill the cell");
+        assert!(
+            line.text.chars().all(|character| character == '#'),
+            "{}",
+            line.text
+        );
+    }
+
+    #[test]
+    fn a_tiny_font_hashes_no_more_than_the_character_bound() {
+        let styles = format!(
+            "<styleSheet xmlns=\"{MAIN_NS}\"><fonts count=\"2\"><font><sz val=\"11\"/></font>\
+             <font><sz val=\"0.01\"/></font></fonts>\
+             <cellXfs count=\"2\"><xf numFmtId=\"0\" fontId=\"0\"/>\
+             <xf numFmtId=\"0\" fontId=\"1\"/></cellXfs></styleSheet>"
+        );
+        let data = format!(
+            "<worksheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\">\
+             <cols><col min=\"1\" max=\"1\" width=\"100\" customWidth=\"1\"/></cols>\
+             <sheetData><row r=\"1\"><c r=\"A1\" s=\"1\"><v>123456789</v></c></row></sheetData></worksheet>"
+        );
+        let laid = laid_out(&styled(&data, &styles), Faces::carried()).expect("it renders");
+        let line = lines_of(&laid.pages[0].items).remove(0);
+        assert!(
+            line.text.chars().count() <= vocabulary().render.hash_chars_max,
+            "the hash run is bounded: {} characters",
+            line.text.chars().count()
+        );
+    }
+
+    #[test]
+    fn text_rotation_rotates_about_the_cell_centre_and_stacks_vertically() {
+        let styles = format!(
+            "<styleSheet xmlns=\"{MAIN_NS}\"><cellXfs count=\"3\"><xf numFmtId=\"0\"/>\
+             <xf numFmtId=\"0\"><alignment textRotation=\"45\"/></xf>\
+             <xf numFmtId=\"0\"><alignment textRotation=\"255\"/></xf></cellXfs></styleSheet>"
+        );
+        let data = format!(
+            "<worksheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\"><sheetData><row r=\"1\">\
+             <c r=\"A1\" s=\"1\" t=\"inlineStr\"><is><t>Hi</t></is></c>\
+             <c r=\"B1\" s=\"2\" t=\"inlineStr\"><is><t>AB</t></is></c>\
+             </row></sheetData></worksheet>"
+        );
+        let laid = laid_out(&styled(&data, &styles), Faces::carried()).expect("it renders");
+        let texts: Vec<&Text> = laid.pages[0]
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Text(text) => Some(text),
+                _ => None,
+            })
+            .collect();
+        let rotated = texts
+            .iter()
+            .find(|text| text.text == "Hi")
+            .expect("rotated run");
+        let transform = rotated.geometry.transform.expect("rotation transform");
+        assert!(
+            (transform.rotation_deg + 45.0).abs() < 0.01,
+            "{}",
+            transform.rotation_deg
+        );
+        let stacked: Vec<&Text> = texts
+            .iter()
+            .copied()
+            .filter(|text| text.text == "A" || text.text == "B")
+            .collect();
+        assert_eq!(stacked.len(), 2, "{texts:?}");
+        let centre = |text: &&Text| text.geometry.x_pt + text.width() / 2.0;
+        assert!(
+            (centre(&stacked[0]) - centre(&stacked[1])).abs() < 0.01,
+            "stacked characters share the centre"
+        );
+        assert!(
+            (stacked[0].geometry.baseline_pt - stacked[1].geometry.baseline_pt).abs() > 1.0,
+            "stacked characters stand on separate lines"
+        );
+    }
+
+    #[test]
+    fn vertical_alignment_defaults_to_bottom_and_honours_stated_top_and_center() {
+        let styles = format!(
+            "<styleSheet xmlns=\"{MAIN_NS}\"><cellXfs count=\"3\"><xf numFmtId=\"0\"/>\
+             <xf numFmtId=\"0\"><alignment vertical=\"top\"/></xf>\
+             <xf numFmtId=\"0\"><alignment vertical=\"center\"/></xf></cellXfs></styleSheet>"
+        );
+        let data = format!(
+            "<worksheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\"><sheetData>\
+             <row r=\"1\" ht=\"30\" customHeight=\"1\">\
+             <c r=\"A1\" t=\"inlineStr\"><is><t>X</t></is></c>\
+             <c r=\"B1\" s=\"1\" t=\"inlineStr\"><is><t>X</t></is></c>\
+             <c r=\"C1\" s=\"2\" t=\"inlineStr\"><is><t>X</t></is></c>\
+             </row></sheetData></worksheet>"
+        );
+        let laid = laid_out(&styled(&data, &styles), Faces::carried()).expect("it renders");
+        let mut runs: Vec<&Text> = laid.pages[0]
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Text(text) if text.text == "X" => Some(text),
+                _ => None,
+            })
+            .collect();
+        runs.sort_by(|left, right| left.geometry.x_pt.total_cmp(&right.geometry.x_pt));
+        assert_eq!(runs.len(), 3, "{runs:?}");
+        let metrics = cell_metrics();
+        let margin = Canvas::default().top;
+        let top = margin + CELL_INSET_Y_PT + metrics.ascent_pt;
+        let center = margin + (30.0 - metrics.text_height_pt) / 2.0 + metrics.ascent_pt;
+        let bottom = margin + 30.0 - CELL_INSET_Y_PT - metrics.descent_pt;
+        assert!(
+            (runs[0].geometry.baseline_pt - bottom).abs() < 0.01,
+            "{} vs {bottom}",
+            runs[0].geometry.baseline_pt
+        );
+        assert!(
+            (runs[1].geometry.baseline_pt - top).abs() < 0.01,
+            "{} vs {top}",
+            runs[1].geometry.baseline_pt
+        );
+        assert!(
+            (runs[2].geometry.baseline_pt - center).abs() < 0.01,
+            "{} vs {center}",
+            runs[2].geometry.baseline_pt
+        );
+    }
+
+    #[test]
+    fn a_cell_s_text_is_inset_from_its_box() {
+        let data = format!(
+            "<worksheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\"><sheetData>\
+             <row r=\"1\"><c r=\"A1\" t=\"inlineStr\"><is><t>X</t></is></c></row></sheetData></worksheet>"
+        );
+        let laid = laid_out(&book(&[("Data", &data, None)]), Faces::carried()).expect("it renders");
+        let line = lines_of(&laid.pages[0].items).remove(0);
+        let margin = Canvas::default().left;
+        assert!(
+            (line.x_pt - (margin + CELL_INSET_X_PT)).abs() < 0.01,
+            "{}",
+            line.x_pt
+        );
+        assert!(
+            (line.y_pt - bottom_baseline(default_row_height())).abs() < 0.01,
+            "{}",
+            line.y_pt
+        );
+    }
+
+    #[test]
+    fn a_data_bar_is_drawn_across_its_range_fraction() {
+        let data = format!(
+            "<worksheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\"><sheetData><row r=\"1\">\
+             <c r=\"A1\"><v>0</v></c><c r=\"B1\"><v>50</v></c><c r=\"C1\"><v>100</v></c>\
+             </row></sheetData>\
+             <conditionalFormatting sqref=\"A1:C1\"><cfRule type=\"dataBar\" priority=\"1\">\
+             <cfvo type=\"min\"/><cfvo type=\"max\"/><color rgb=\"FF00AA00\"/></cfRule>\
+             </conditionalFormatting></worksheet>"
+        );
+        let laid = laid_out(&book(&[("Data", &data, None)]), Faces::carried()).expect("it renders");
+        let bars = rules(&laid);
+        let green = [0.0, f64::from(0xAA) / 255.0, 0.0];
+        let inner = default_column_width() - 2.0 * CELL_INSET_X_PT;
+        assert!(
+            bars.iter()
+                .any(|rule| near(rule.colour, green) && (rule.width_pt - inner * 0.5).abs() < 0.05),
+            "a half bar: {bars:?}"
+        );
+        assert!(
+            bars.iter()
+                .any(|rule| near(rule.colour, green) && (rule.width_pt - inner).abs() < 0.05),
+            "a full bar: {bars:?}"
+        );
+    }
+
+    #[test]
+    fn a_colour_scale_fills_the_cell_with_its_interpolated_colour() {
+        let data = format!(
+            "<worksheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\"><sheetData><row r=\"1\">\
+             <c r=\"A1\"><v>0</v></c><c r=\"B1\"><v>5</v></c><c r=\"C1\"><v>10</v></c>\
+             </row></sheetData>\
+             <conditionalFormatting sqref=\"A1:C1\"><cfRule type=\"colorScale\" priority=\"1\">\
+             <cfvo type=\"min\"/><cfvo type=\"num\" val=\"5\"/><cfvo type=\"max\"/>\
+             <color rgb=\"FFFF0000\"/><color rgb=\"FF00FF00\"/><color rgb=\"FF0000FF\"/>\
+             </cfRule></conditionalFormatting></worksheet>"
+        );
+        let laid = laid_out(&book(&[("Data", &data, None)]), Faces::carried()).expect("it renders");
+        let fills = rules(&laid);
+        assert_eq!(fills.len(), 3, "{fills:?}");
+        assert!(
+            fills.iter().any(|rule| near(rule.colour, [1.0, 0.0, 0.0])),
+            "{fills:?}"
+        );
+        assert!(
+            fills.iter().any(|rule| near(rule.colour, [0.0, 1.0, 0.0])),
+            "{fills:?}"
+        );
+        assert!(
+            fills.iter().any(|rule| near(rule.colour, [0.0, 0.0, 1.0])),
+            "{fills:?}"
+        );
+    }
+
+    #[test]
+    fn a_higher_priority_conditional_rule_wins_over_a_lower_one() {
+        let data = format!(
+            "<worksheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\"><sheetData>\
+             <row r=\"1\"><c r=\"A1\"><v>5</v></c></row></sheetData>\
+             <conditionalFormatting sqref=\"A1\">\
+             <cfRule type=\"colorScale\" priority=\"1\"><cfvo type=\"num\" val=\"0\"/><cfvo type=\"num\" val=\"10\"/>\
+             <color rgb=\"FF00FF00\"/><color rgb=\"FF00FF00\"/></cfRule>\
+             <cfRule type=\"colorScale\" priority=\"2\"><cfvo type=\"num\" val=\"0\"/><cfvo type=\"num\" val=\"10\"/>\
+             <color rgb=\"FFFF0000\"/><color rgb=\"FFFF0000\"/></cfRule>\
+             </conditionalFormatting></worksheet>"
+        );
+        let laid = laid_out(&book(&[("Data", &data, None)]), Faces::carried()).expect("it renders");
+        let fills = rules(&laid);
+        assert_eq!(fills.len(), 1, "{fills:?}");
+        assert!(
+            near(fills[0].colour, [0.0, 1.0, 0.0]),
+            "{:?}",
+            fills[0].colour
+        );
+    }
+
+    #[test]
+    fn an_icon_set_draws_its_glyph_and_names_a_missing_one() {
+        let data = format!(
+            "<worksheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\"><sheetData>\
+             <row r=\"1\"><c r=\"A1\"><v>10</v></c><c r=\"B1\"><v>1</v></c></row>\
+             <row r=\"2\"><c r=\"A2\"><v>50</v></c><c r=\"B2\"><v>2</v></c></row>\
+             <row r=\"3\"><c r=\"A3\"><v>90</v></c></row>\
+             </sheetData>\
+             <conditionalFormatting sqref=\"A1:A3\"><cfRule type=\"iconSet\" priority=\"1\" iconSet=\"3Arrows\">\
+             <cfvo type=\"percent\" val=\"0\"/><cfvo type=\"percent\" val=\"33\"/><cfvo type=\"percent\" val=\"67\"/>\
+             </cfRule></conditionalFormatting>\
+             <conditionalFormatting sqref=\"B1:B2\"><cfRule type=\"iconSet\" priority=\"2\" iconSet=\"5Boxes\">\
+             <cfvo type=\"percent\" val=\"0\"/><cfvo type=\"percent\" val=\"50\"/>\
+             </cfRule></conditionalFormatting></worksheet>"
+        );
+        let laid = laid_out(&book(&[("Data", &data, None)]), Faces::carried()).expect("it renders");
+        let icons: Vec<&Text> = laid.pages[0]
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Text(text) if matches!(text.text.as_str(), "↑" | "→" | "↓") => {
+                    Some(text)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(icons.len(), 3, "{icons:?}");
+        assert!(
+            icons.iter().any(|text| text.text == "↑")
+                && icons.iter().any(|text| text.text == "→")
+                && icons.iter().any(|text| text.text == "↓"),
+            "all three arrow ranks are drawn"
+        );
+        assert!(
+            icons
+                .iter()
+                .all(|text| text.style.named.latin.as_deref() == Some("DejaVu Sans")),
+            "icons use the carried DejaVu Sans face"
+        );
+        let missing = vocabulary()
+            .marks
+            .format("render_icon_missing", &[("icon", "5Boxes")]);
+        assert!(
+            laid.pages[0].report.stated.contains(&missing),
+            "{:?}",
+            laid.pages[0].report.stated
+        );
+    }
+
+    #[test]
+    fn a_sparkline_draws_its_values_and_names_unreadable_data() {
+        let data = format!(
+            "<worksheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\"><sheetData>\
+             <row r=\"1\"><c r=\"A1\"><v>1</v></c></row>\
+             <row r=\"2\"><c r=\"A2\"><v>4</v></c></row>\
+             <row r=\"3\"><c r=\"A3\"><v>2</v></c></row>\
+             </sheetData><extLst><ext uri=\"{{05C60535-1F16-4fd2-B633-F4F36F0B64E0}}\" \
+             xmlns:x14=\"http://schemas.microsoft.com/office/spreadsheetml/2009/9/main\" \
+             xmlns:xm=\"http://schemas.microsoft.com/office/spreadsheetml/2006/main\">\
+             <x14:sparklineGroups><x14:sparklineGroup>\
+             <x14:colorSeries rgb=\"FFFF0000\"/><x14:sparklines>\
+             <x14:sparkline><xm:f>Data!A1:A3</xm:f><xm:sqref>B1</xm:sqref></x14:sparkline>\
+             <x14:sparkline><xm:f>Data!Z90:Z91</xm:f><xm:sqref>C1</xm:sqref></x14:sparkline>\
+             </x14:sparklines></x14:sparklineGroup></x14:sparklineGroups></ext></extLst></worksheet>"
+        );
+        let laid = laid_out(&book(&[("Data", &data, None)]), Faces::carried()).expect("it renders");
+        let spark = laid.pages[0].items.iter().any(|item| {
+            matches!(item, Item::Shape(shape) if shape.paths.iter().any(|path| {
+                path.stroke.as_ref().is_some_and(|stroke| {
+                    near(stroke.ink.colour, [1.0, 0.0, 0.0]) && path.segments.len() == 3
+                })
+            }))
+        });
+        assert!(spark, "the sparkline is a three-point polyline");
+        let unreadable = vocabulary().marks.get("render_sparkline_unreadable");
+        assert!(
+            laid.pages[0]
+                .report
+                .stated
+                .iter()
+                .any(|line| line == unreadable),
+            "{:?}",
+            laid.pages[0].report.stated
+        );
+    }
+
+    #[test]
+    fn an_unsupported_conditional_format_is_named_on_the_page() {
+        let data = format!(
+            "<worksheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\"><sheetData>\
+             <row r=\"1\"><c r=\"A1\"><v>3</v></c></row></sheetData>\
+             <conditionalFormatting sqref=\"A1:A2\">\
+             <cfRule type=\"cellIs\" priority=\"1\" operator=\"greaterThan\"><formula>5</formula></cfRule>\
+             <cfRule type=\"expression\" priority=\"2\"><formula>TRUE</formula></cfRule>\
+             </conditionalFormatting></worksheet>"
+        );
+        let laid = laid_out(&book(&[("Data", &data, None)]), Faces::carried()).expect("it renders");
+        let cell_is = vocabulary().marks.format(
+            "render_conditional_format",
+            &[("kind", "cellIs"), ("range", "A1:A2")],
+        );
+        let expression = vocabulary().marks.format(
+            "render_conditional_format",
+            &[("kind", "expression"), ("range", "A1:A2")],
+        );
+        let stated = &laid.pages[0].report.stated;
+        assert!(stated.contains(&cell_is), "{stated:?}");
+        assert!(stated.contains(&expression), "{stated:?}");
+    }
+
+    #[test]
+    fn an_unsupported_conditional_format_is_named_only_on_a_page_it_intersects() {
+        let data = format!(
+            "<worksheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\"><sheetData>\
+             <row r=\"1\"><c r=\"I1\"><v>4</v></c></row>\
+             <row r=\"9\"><c r=\"A9\"><v>3</v></c></row></sheetData>\
+             <conditionalFormatting sqref=\"A9:A9\">\
+             <cfRule type=\"cellIs\" priority=\"1\"><formula>5</formula></cfRule>\
+             </conditionalFormatting>\
+             <colBreaks count=\"1\"><brk id=\"8\" max=\"1048575\"/></colBreaks></worksheet>"
+        );
+        let laid = laid_out(&book(&[("Data", &data, None)]), Faces::carried()).expect("it renders");
+        let named = vocabulary().marks.format(
+            "render_conditional_format",
+            &[("kind", "cellIs"), ("range", "A9:A9")],
+        );
+        assert!(
+            laid.pages.len() >= 2,
+            "the column break makes a second page"
+        );
+        assert!(laid.pages[0].report.stated.contains(&named));
+        assert!(!laid.pages[1].report.stated.contains(&named));
+    }
+
+    #[test]
+    fn extreme_finite_values_do_not_make_geometry_or_colour_non_finite() {
+        let max = f64::MAX;
+        assert!(
+            mix_colour([max; 3], [-max; 3], 0.5)
+                .iter()
+                .all(|channel| channel.is_finite())
+        );
+        let scaled = scale_colour(&[-max, max], &[[0.0; 3], [1.0; 3]], 0.0);
+        assert!(scaled.is_some_and(|colour| colour.iter().all(|channel| channel.is_finite())));
+        let percent = Cfvo {
+            kind: "percent".to_string(),
+            val: Some(max),
+        };
+        assert!(cf_threshold(&percent, -max, max, &[]).is_none());
+        assert!(percentile(&[-max, max], 50.0).is_finite());
+        assert!(sparkline_y(0.0, 10.0, -max, max, max).is_finite());
+    }
+
+    #[test]
+    fn a_merged_range_paints_only_its_anchors_fill() {
+        let styles = format!(
+            "<styleSheet xmlns=\"{MAIN_NS}\">\
+             <fills count=\"3\"><fill><patternFill patternType=\"none\"/></fill>\
+             <fill><patternFill patternType=\"solid\"><fgColor rgb=\"FFFF0000\"/></patternFill></fill>\
+             <fill><patternFill patternType=\"solid\"><fgColor rgb=\"FF0000FF\"/></patternFill></fill></fills>\
+             <cellXfs count=\"3\"><xf numFmtId=\"0\" fillId=\"0\"/>\
+             <xf numFmtId=\"0\" fillId=\"1\"/><xf numFmtId=\"0\" fillId=\"2\"/></cellXfs></styleSheet>"
+        );
+        let data = format!(
+            "<worksheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\"><sheetData><row r=\"1\">\
+             <c r=\"A1\" s=\"1\" t=\"inlineStr\"><is><t>Anchor</t></is></c>\
+             <c r=\"B1\" s=\"2\" t=\"inlineStr\"><is><t>Covered</t></is></c>\
+             </row></sheetData><mergeCells count=\"1\"><mergeCell ref=\"A1:B1\"/></mergeCells></worksheet>"
+        );
+        let laid = laid_out(&styled(&data, &styles), Faces::carried()).expect("it renders");
+        let rules = rules(&laid);
+        let red = page::colour(Some("FF0000")).unwrap();
+        let blue = page::colour(Some("0000FF")).unwrap();
+        assert!(
+            rules.iter().any(|rule| near(rule.colour, red)),
+            "the anchor's fill is drawn"
+        );
+        assert!(
+            rules.iter().all(|rule| !near(rule.colour, blue)),
+            "the covered cell's fill is not drawn: {rules:?}"
+        );
+    }
+
+    #[test]
+    fn a_distributed_cell_spreads_its_lines_top_to_bottom() {
+        let styles = format!(
+            "<styleSheet xmlns=\"{MAIN_NS}\"><cellXfs count=\"2\"><xf numFmtId=\"0\"/>\
+             <xf numFmtId=\"0\"><alignment vertical=\"distributed\" wrapText=\"1\"/></xf></cellXfs></styleSheet>"
+        );
+        let data = format!(
+            "<worksheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\">\
+             <cols><col min=\"1\" max=\"1\" width=\"10\" customWidth=\"1\"/></cols>\
+             <sheetData><row r=\"1\" ht=\"40\" customHeight=\"1\">\
+             <c r=\"A1\" s=\"1\" t=\"inlineStr\"><is><t>alpha beta gamma delta</t></is></c>\
+             </row></sheetData></worksheet>"
+        );
+        let laid = laid_out(&styled(&data, &styles), Faces::carried()).expect("it renders");
+        let lines = lines_of(&laid.pages[0].items);
+        assert!(lines.len() >= 2, "the cell wraps: {lines:?}");
+        let gap = lines[1].y_pt - lines[0].y_pt;
+        assert!(
+            gap > cell_metrics().text_height_pt + 1.0,
+            "the distributed lines are spread apart: {gap} vs {:?}",
+            cell_metrics().text_height_pt
+        );
+    }
+
+    #[test]
+    fn a_spent_probe_budget_marks_the_truncated_merge_and_conditional_ranges() {
+        let mut merged = HashMap::new();
+        merged.insert((0, 0), (1, 0));
+        let mut cells = HashMap::new();
+        cells.insert(
+            0,
+            vec![Cell {
+                row: 0,
+                column: 1,
+                text: "x".to_string(),
+                numeric: false,
+                number: None,
+                style: 0,
+            }],
+        );
+        let conditional = vec![ConditionalFormat {
+            sqref: "A1".to_string(),
+            ranges: vec![Merge {
+                first: (0, 0),
+                last: (0, 0),
+            }],
+            rules: vec![CfRule {
+                kind: "dataBar".to_string(),
+                priority: 1,
+                ..CfRule::default()
+            }],
+        }];
+        let sheet = Worksheet {
+            geometry: Canvas::default(),
+            scale: 1.0,
+            fit: (None, None),
+            columns: Vec::new(),
+            column_of: Vec::new(),
+            rows: HashMap::new(),
+            cells,
+            merges: vec![Merge {
+                first: (0, 0),
+                last: (1, 0),
+            }],
+            merged,
+            row_breaks: Vec::new(),
+            col_breaks: Vec::new(),
+            gridlines: false,
+            default_row_height: 15.0,
+            default_column_width: 64.0,
+            max_row: 0,
+            max_column: 1,
+            placements: Vec::new(),
+            conditional,
+            sparklines: Vec::new(),
+            formulas: 0,
+            cached: 0,
+            probes: std::cell::Cell::new(1),
+            merges_truncated: std::cell::Cell::new(false),
+            conditional_truncated: std::cell::Cell::new(false),
+            stated: Vec::new(),
+        };
+        assert!(sheet.merge_at(1, 0).is_none());
+        assert!(!sheet.merges_truncated.get(), "the one probe was spent");
+        assert!(sheet.merge_at(1, 0).is_none());
+        assert!(
+            sheet.merges_truncated.get(),
+            "the second merge check marks the truncation"
+        );
+        sheet.conditional_truncated.set(false);
+        let data = sheet.conditional_data(&Styles::default(), &paint::ThemeScheme::default());
+        assert!(
+            sheet.conditional_truncated.get(),
+            "a conditional membership check with no probe left marks the truncation"
+        );
+        assert!(data.membership.is_empty());
+    }
+
+    #[test]
+    fn an_unreadable_sparkline_location_is_named_once() {
+        let data = format!(
+            "<worksheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\"><sheetData>\
+             <row r=\"1\"><c r=\"A1\"><v>1</v></c><c r=\"B1\"><v>2</v></c></row>\
+             </sheetData><colBreaks count=\"1\"><brk id=\"1\" max=\"1048575\"/></colBreaks>\
+             <extLst><ext uri=\"{{05C60535-1F16-4fd2-B633-F4F36F0B64E0}}\" \
+             xmlns:x14=\"http://schemas.microsoft.com/office/spreadsheetml/2009/9/main\" \
+             xmlns:xm=\"http://schemas.microsoft.com/office/spreadsheetml/2006/main\">\
+             <x14:sparklineGroups><x14:sparklineGroup><x14:sparklines>\
+             <x14:sparkline><xm:f>Data!A1:A1</xm:f></x14:sparkline>\
+             </x14:sparklines></x14:sparklineGroup></x14:sparklineGroups></ext></extLst></worksheet>"
+        );
+        let laid = laid_out(&book(&[("Data", &data, None)]), Faces::carried()).expect("it renders");
+        assert!(
+            laid.pages.len() >= 2,
+            "the column break makes a second page"
+        );
+        let unreadable = vocabulary().marks.get("render_sparkline_unreadable");
+        assert!(
+            laid.pages[0]
+                .report
+                .stated
+                .iter()
+                .any(|line| line == unreadable),
+            "{:?}",
+            laid.pages[0].report.stated
+        );
+        assert!(
+            laid.pages[1]
+                .report
+                .stated
+                .iter()
+                .all(|line| line != unreadable),
+            "the loss is not repeated on the next page: {:?}",
+            laid.pages[1].report.stated
+        );
     }
 }

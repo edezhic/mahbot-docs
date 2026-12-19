@@ -81,8 +81,9 @@ colour is one `colour` divergence. A picture with no counterpart is a `picture` 
 the `picture-moved` cause. A painted area with no counterpart is a `fill` divergence of `missing`,
 `extra`, `moved`, `resized`, `colour` or `alpha`; a path that differs is a `path` divergence of
 `missing`, `extra`, `geometry`, `width`, `colour` or `alpha`; and a page whose overlapping elements
-are painted in another order is an `order` divergence. A page whose size differs, or which drew text on one side and none on the
-other, is a `page-size` or `faces` divergence. A page whose compared quantities all agree is a pass.
+are painted in another order is an `order` divergence. A page whose size differs, or which drew text
+on one side and none on the other, is a `page-size` or `faces` divergence. A page whose compared
+quantities all agree is a pass.
 The sub-quantity is part of the divergence's key, so a decision that accepts lines moving on a page
 does not also accept a line going missing from it. A structural divergence no recorded decision or
 statement covers fails the run.
@@ -118,8 +119,8 @@ chosen to make them pass.
 ## The Office pixel metric
 
 Every compared Office page is rasterised on both sides at the same long side. The record's page is
-rasterised from the record's own committed `produced.pdf` by the engine's own rasteriser (one page at
-a time, so the per-call picture budget is not multiplied), and the engine's page is its own rendered
+rasterised from the record's own committed `produced.pdf` by the engine's own rasteriser (one page
+at a time, so the per-call picture budget is not multiplied), and the engine's page is its own rendered
 picture; both sides therefore share one rasteriser and the fraction measures drawing, not a
 difference between renderers. A one-pixel rounding difference on the short side at the same long
 side is resampled onto the engine's pixel grid rather than suppressing the page. No reference page
@@ -445,6 +446,32 @@ attaches to:
   number differs with them. The footnote's mark is one line more: the engine separates the mark from
   the word it belongs to, so the line reads `footnote. 1` where the record glues the two. The words
   themselves agree.
+- **`docx/tables`** — `outside-quirk`, cause `declared-departure` (observed `unexplained`). The
+  engine's own measured line height is the rule for an unstated row height: it measures the line
+  with its own face metrics (11.499 pt at 10 pt), where the reference measures the same text at
+  11.55 pt and exports its own border extents, while the engine draws half-border extents. The
+  drift moves, resizes or splits areas and baselines against the record's, and a fill whose extent
+  differs is paired with the nearest border area; the repeated heading row's top rule also keeps
+  the table's outer #808080 colour where the reference paints it #BFBFBF. The engine paints cell
+  fills before text and table borders after it, as the format states; the reference paints some
+  borders before the text they overlap. The resolved colours, widths and forms agree to tolerance
+  and the words and their order agree.
+- **`pptx/tables`** — `outside-quirk`, cause `declared-departure` (observed `unexplained`). The
+  reference does not apply the table style's banded row fill (`a:band1Horz`), where the engine
+  draws the style's #D9E2F3 fill; the reference exports each table border with its own 0.85 pt
+  width and half-width endpoint extension, where the engine draws the stated 1.0 pt width; it
+  exports the double theme-coloured border beside the dashed cell as a 1.304 pt painted area, where
+  the engine draws the shared edge as its compound stroked path; and the paint-order entries are
+  the reference's own order. The colours and forms agree to tolerance.
+- **`xlsx/cell-paint`** — `outside-quirk`, cause `declared-departure` (observed `unexplained`). The
+  reference exports a data bar as a gradient of narrow strips fading to white, sets column widths
+  and row heights from its own metrics, exports icon-set icons as small pictures, exports
+  sparkline strokes in a form's local coordinates as hairlines, draws a diagonal border as a
+  hairline and truncates clipped glyphs, reports each glyph of a rotated run on its own baseline
+  and draws its own count of hashes for a wide number. The engine draws one solid data bar in the
+  rule's colour, draws the icon glyphs from the carried symbols face, draws the sparkline and
+  diagonal border at the stated widths in page coordinates, clips the whole run at the cell edge,
+  draws the rotated run as one line and fills the cell with its own hashes.
 Every divergence a decision or statement covers attaches to one of them, and each decision states
 how many of its kind it accounts for. The first run's generated allowance also carries the
 painted-area gaps the drawing work has not closed: the table borders and cell fills on

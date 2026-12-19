@@ -13,8 +13,8 @@
 //! body — its paragraphs, runs, sizes, weights, italics, colours, faces, alignment, margins, bullets
 //! and vertical anchor, wrapped at the shape's own inner width; an equation's own construct, laid
 //! out as its markup states it; a picture at its frame, embedded from the media part its `r:embed`
-//! names; a table's grid, rows, cells, text, margins and stated borders; and a group's children
-//! under the group's own scale and offset.
+//! names; a table's style, grid, rows, cells, text, margins, fills, merges, anchors and stated
+//! borders; and a group's children under the group's own scale and offset.
 //!
 //! A run is measured and drawn in the faces the set holds, which is the caller's set plus the faces
 //! the deck embeds, and the theme a slide's own master names — the deck's own `ppt/theme/theme1.xml`
@@ -68,8 +68,13 @@
 //!   what the deck states. A word that does not fit is
 //!   broken at its own opportunities, and a script whose words need a dictionary this engine has not
 //!   is drawn as it stands and named on the page.
-//! * A table row's stated height is a floor rather than the row's height: a row is drawn at its
-//!   content's height when that is taller, and every cell's text is anchored at the cell's top.
+//! * A table resolves its style from the package's `ppt/tableStyles.xml` — its look flags and
+//!   conditional regions — applying the package's default table style where it names none; a style
+//!   the package does not carry is named and the table draws its own direct formatting. A row's
+//!   stated height is a floor rather than the row's height: a row is drawn at its content's height
+//!   when that is taller, a merged cell contributes its content to the rows it spans, and a cell's
+//!   text is anchored where its `a:tcPr` states. A border resolves per shared edge by weight with a
+//!   left-over-above tie and keeps its dash and compound form.
 //! * A group's scale moves and resizes its children's boxes and their text, and the y factor is the
 //!   one its text is scaled by; a non-uniform group therefore scales its text one way.
 //! * Speaker notes, transitions, animations and handouts are not pages: they are not drawn, and they
@@ -91,7 +96,8 @@ use crate::font::set::{Embedded, Faces, Named, Run as Asked};
 use crate::font::unicode::Slot;
 use crate::operation::Failure;
 use crate::package::family::{
-    PPT_BASE, PPTX_SLIDES_PREFIX as SLIDES_PREFIX, PPTX_THEME_PART as THEME_PART, PRESENTATION,
+    PPT_BASE, PPTX_SLIDES_PREFIX as SLIDES_PREFIX, PPTX_TABLE_STYLES_PART,
+    PPTX_THEME_PART as THEME_PART, PRESENTATION,
 };
 use crate::unshown::UnshownKind;
 use crate::vocabulary::vocabulary;
@@ -100,7 +106,8 @@ use crate::writing::docx::layout::read::on;
 use super::frame::{Holds, Media, Stated};
 use super::package::Package;
 use super::page::{self, Canvas, Colour, Frame, Size, Transform};
-use super::shape::{Fill, Orientation, Placement, apply_placement, paint};
+use super::shape::{Fill, Issue, Orientation, Placement, ShapePaint, apply_placement, paint};
+use super::table::{self as shared_table, BorderForm, Edge, FallbackForm};
 use super::text::{self, Case, Rendered};
 use super::theme::{self, Palette, Set, Theme};
 use super::xml::Node;
@@ -1438,11 +1445,7 @@ impl Boxed {
             top: length(properties, "tIns"),
             right: length(properties, "rIns"),
             bottom: length(properties, "bIns"),
-            anchor: properties.attribute("anchor").map(|anchor| match anchor {
-                "ctr" => Anchor::Middle,
-                "b" => Anchor::Bottom,
-                _ => Anchor::Top,
-            }),
+            anchor: properties.attribute("anchor").map(anchor_of),
             wrap: properties.attribute("wrap").map(|value| !no_wrap(value)),
             autofit: autofit_of(properties),
             vertical: properties.attribute("vert").map(vertical_of),
@@ -1628,6 +1631,8 @@ struct Inherited<'a> {
     default: &'a Levels,
     /// The theme's minor set, which answers a slot no style states.
     minor: &'a Named,
+    /// A table style's text formatting, above the deck's own defaults and below the cell's own.
+    table: Option<Declared>,
 }
 
 impl<'a> Inherited<'a> {
@@ -1650,6 +1655,7 @@ impl<'a> Inherited<'a> {
             style,
             default: &defaults.default,
             minor: &defaults.minor,
+            table: None,
         }
     }
 
@@ -1662,6 +1668,7 @@ impl<'a> Inherited<'a> {
             style: defaults.styles.of(Kind::Other),
             default: &defaults.default,
             minor: &defaults.minor,
+            table: None,
         }
     }
 
@@ -1675,6 +1682,7 @@ impl<'a> Inherited<'a> {
                 .and_then(|placeholder| placeholder.levels.at(level)),
             self.master
                 .and_then(|placeholder| placeholder.levels.at(level)),
+            self.table.as_ref(),
             self.style.at(level),
             self.default.at(level),
         ];
@@ -2141,6 +2149,18 @@ enum Anchor {
     Top,
     Middle,
     Bottom,
+    /// Spreads the lines from the top of the box to its bottom.
+    Distributed,
+}
+
+/// The vertical anchor an anchor attribute names, top when unrecognised.
+fn anchor_of(value: &str) -> Anchor {
+    match value {
+        "ctr" => Anchor::Middle,
+        "b" => Anchor::Bottom,
+        "just" | "dist" => Anchor::Distributed,
+        _ => Anchor::Top,
+    }
 }
 
 /// One text body as the slide states it: its box, where its lines sit, and its paragraphs.
@@ -2672,7 +2692,14 @@ impl text::WordBreak for WordWrap<'_, '_> {
         }
     }
 
-    fn place(&mut self, x: f64, width: f64, text: &str, clip: Option<(f64, f64)>) {
+    fn place(
+        &mut self,
+        x: f64,
+        width: f64,
+        text: &str,
+        clip: Option<(f64, f64)>,
+        _soft_break: bool,
+    ) {
         let text = with_space(self.spaced, text);
         self.wrapping.line.push(
             x,
@@ -3025,6 +3052,12 @@ fn draw_body(
             ascent + descent
         })
         .sum();
+    let line_count: usize = laid.iter().map(|(_, _, lines)| lines.len()).sum();
+    let line_gap = if matches!(body.anchor, Anchor::Distributed) && line_count > 1 {
+        ((down - total) / f64::from(u32::try_from(line_count - 1).unwrap_or(u32::MAX))).max(0.0)
+    } else {
+        0.0
+    };
     let mut drawing = Drawing {
         page: &mut *page,
         faces,
@@ -3034,10 +3067,12 @@ fn draw_body(
         left,
         across,
         y: match body.anchor {
-            Anchor::Top => top,
+            Anchor::Top | Anchor::Distributed => top,
             Anchor::Middle => top + (down - total) / 2.0,
             Anchor::Bottom => top + down - total,
         },
+        line_gap,
+        lines_left: line_count,
         counted: 0,
     };
     for (paragraph, direction, lines) in laid {
@@ -3088,6 +3123,10 @@ struct Drawing<'a> {
     across: f64,
     /// The top of the next line, from the body's top edge.
     y: f64,
+    /// The extra gap between lines when the body distributes them vertically.
+    line_gap: f64,
+    /// How many lines the body still has to draw, including the current one.
+    lines_left: usize,
     /// How many numbered paragraphs the body has drawn before the one being drawn.
     counted: u32,
 }
@@ -3108,6 +3147,10 @@ impl Drawing<'_> {
                 index + 1 == lines.len(),
             );
             self.y += ascent + descent;
+            if self.lines_left > 1 {
+                self.y += self.line_gap;
+            }
+            self.lines_left = self.lines_left.saturating_sub(1);
         }
         if matches!(paragraph.bullet, Some(Bullet::Number(_))) {
             self.counted += 1;
@@ -3997,7 +4040,16 @@ fn graphic_frame(
             issues.push(super::shape::Issue::Property);
         }
         super::shape::note_issues(page, issues);
-        draw_table(page, frame, table, placement.vertical_scale(), faces, deck);
+        draw_table(
+            package,
+            page,
+            frame,
+            table,
+            rels,
+            placement.vertical_scale(),
+            faces,
+            deck,
+        );
         return;
     }
     let stated = Stated {
@@ -4026,22 +4078,117 @@ fn graphic_frame(
     }
 }
 
-/// One side of a cell's border.
-struct Border {
-    /// Its thickness, in points.
-    width: f64,
-    colour: Colour,
+/// The default width of a table line that states none, in points: DrawingML's own.
+const DEFAULT_TABLE_LINE_PT: f64 = 0.75;
+
+/// The four sides and diagonals of a cell's box as the table resolved them.
+#[derive(Clone, Default)]
+struct Edges {
+    left: Edge,
+    right: Edge,
+    top: Edge,
+    bottom: Edge,
+    tl2br: Edge,
+    tr2bl: Edge,
 }
 
-/// The four sides a cell states.
-struct Borders {
-    left: Option<Border>,
-    right: Option<Border>,
-    top: Option<Border>,
-    bottom: Option<Border>,
+/// A rectangle of the table grid, as half-open row and column ranges.
+#[derive(Clone, Copy)]
+struct GridBounds {
+    top: usize,
+    bottom: usize,
+    left: usize,
+    right: usize,
+}
+
+/// The cell's physical borders after its table style regions resolve.
+#[derive(Clone, Default)]
+struct StyleBorders {
+    left: Option<Edge>,
+    right: Option<Edge>,
+    top: Option<Edge>,
+    bottom: Option<Edge>,
+    tl2br: Option<Edge>,
+    tr2bl: Option<Edge>,
+}
+
+/// A table fill as the table resolved it, before a picture fill's part is looked up.
+#[derive(Clone)]
+enum TableFill {
+    None,
+    Drawn(Fill),
+    Picture(Box<paint::PictureFill>),
+    Undrawn(&'static str),
+}
+
+/// What a table style resolves to for one cell.
+#[derive(Clone, Default)]
+struct ResolvedStyle {
+    fill: Option<TableFill>,
+    borders: StyleBorders,
+    bold: Option<bool>,
+    italic: Option<bool>,
+    colour: Option<Colour>,
+}
+
+/// Which look flags a table's `a:tblPr` states.
+#[derive(Clone, Copy, Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each look flag is an independent DrawingML table property"
+)]
+struct Look {
+    first_row: bool,
+    last_row: bool,
+    first_col: bool,
+    last_col: bool,
+    band_row: bool,
+    band_col: bool,
+}
+
+impl Look {
+    /// The look flags `properties` states; an absent flag is false.
+    fn read(properties: Option<&Node>) -> Self {
+        let flag = |name: &str| {
+            properties
+                .and_then(|properties| properties.attribute(name))
+                .and_then(|value| on(Some(value)))
+                .unwrap_or(false)
+        };
+        Self {
+            first_row: flag("firstRow"),
+            last_row: flag("lastRow"),
+            first_col: flag("firstCol"),
+            last_col: flag("lastCol"),
+            band_row: flag("bandRow"),
+            band_col: flag("bandCol"),
+        }
+    }
+}
+
+/// One cell's place in the table grid before its style and text are read.
+struct CellSeed<'a> {
+    node: &'a Node,
+    row: usize,
+    col: usize,
+    row_span: usize,
+    col_span: usize,
+}
+
+/// One cell once its grid box, style, text, fill and borders are resolved.
+struct CellBox {
+    row: usize,
+    col: usize,
+    row_span: usize,
+    col_span: usize,
+    body: Body,
+    margins: Margins,
+    fill: TableFill,
+    edges: Edges,
 }
 
 /// The margins a cell states around its text, in points.
+#[derive(Clone, Copy)]
 struct Margins {
     left: f64,
     top: f64,
@@ -4049,11 +4196,18 @@ struct Margins {
     bottom: f64,
 }
 
-/// A table's grid, rows, cells, text and stated borders.
+/// A table's grid, rows, cells, style, text, fills and borders.
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "one table: its page, frame, parts, relationships, scale, faces and deck"
+)]
 fn draw_table(
+    package: &Package<'_>,
     page: &mut Page,
     frame: Frame,
     table: &Node,
+    rels: &BTreeMap<String, String>,
     scale: f64,
     faces: &Faces,
     deck: &Deck<'_>,
@@ -4062,16 +4216,19 @@ fn draw_table(
     if rows.is_empty() {
         return;
     }
+    let columns_max = vocabulary().engine.pptx_table_columns_max;
     let mut columns: Vec<f64> = table.child("a:tblGrid").map_or_default(|grid| {
         grid.children_named("a:gridCol")
             .filter_map(|column| length(column, "w"))
+            .take(columns_max)
             .collect()
     });
     if columns.is_empty() {
         // A table that states no grid gives its cells equal shares of the frame it stands in.
         let count = rows
             .first()
-            .map_or(0, |row| row.children_named("a:tc").count());
+            .map_or(0, |row| row.children_named("a:tc").count())
+            .min(columns_max);
         if count == 0 {
             return;
         }
@@ -4082,63 +4239,992 @@ fn draw_table(
         let each = frame.width / count as f64;
         columns = vec![each; count];
     }
-    let mut y = frame.y;
-    for row in rows {
-        let cells: Vec<&Node> = row.children_named("a:tc").collect();
-        let stated = scaled(length(row, "h").unwrap_or(0.0), scale);
-        let mut height = stated;
-        for (index, cell) in cells.iter().enumerate() {
-            let column = scaled(columns.get(index).copied().unwrap_or(0.0), scale);
-            let margins = margins(cell);
-            let across = (column - scaled(margins.left + margins.right, scale)).max(page::FIT);
-            let content = body_height(
-                &*page,
-                &cell_body(cell, deck),
-                across,
-                scale,
-                faces,
-                deck.theme,
-            ) + scaled(margins.top + margins.bottom, scale);
-            height = height.max(content);
+    let columns: Vec<f64> = columns
+        .into_iter()
+        .map(|width| scaled(width, scale))
+        .collect();
+    let (seeds, occupancy, overlap) = build_grid(&rows, columns.len());
+    if seeds.is_empty() {
+        return;
+    }
+    if overlap {
+        page.note(
+            vocabulary()
+                .marks
+                .format("render_table_merged_overlap", &[]),
+        );
+    }
+
+    let mut issues = Vec::new();
+    let map = paint::default_map();
+    let context = paint::Context {
+        theme: deck.formats,
+        map: &map,
+        rels: Some(rels),
+        group_fill: None,
+        group_picture: None,
+    };
+    let styles = package.tree(PPTX_TABLE_STYLES_PART);
+    let properties = table.child("a:tblPr");
+    let look = Look::read(properties);
+    let list = styles.as_ref().map(|root| {
+        if root.name == "a:tblStyleLst" {
+            root
+        } else {
+            root.child("a:tblStyleLst").unwrap_or(root)
         }
-        let mut x = frame.x;
-        for (index, cell) in cells.iter().enumerate() {
-            let column = scaled(columns.get(index).copied().unwrap_or(0.0), scale);
-            draw_body(
-                page,
-                Frame {
-                    x,
-                    y,
-                    width: column,
-                    height,
-                },
-                &cell_body(cell, deck),
-                scale,
-                true,
-                faces,
-                deck.theme,
-            );
-            borders(
-                page,
-                cell,
-                Frame {
-                    x,
-                    y,
-                    width: column,
-                    height,
-                },
-                scale,
-            );
-            x += column;
+    });
+    let explicit = properties
+        .and_then(|properties| properties.child("a:tableStyleId"))
+        .and_then(|id| {
+            id.attribute("val")
+                .or_else(|| (!id.text.trim().is_empty()).then_some(id.text.as_str()))
+        })
+        .map(str::trim)
+        .filter(|id| !id.is_empty());
+    let default = list
+        .and_then(|list| list.attribute("def"))
+        .map(str::trim)
+        .filter(|id| !id.is_empty());
+    let requested = explicit.or(default);
+    let mut style: Option<&Node> = None;
+    if let Some(id) = requested {
+        if let Some(list) = list {
+            style = list.children_named("a:tblStyle").find(|candidate| {
+                candidate
+                    .attribute("styleId")
+                    .is_some_and(|value| value.eq_ignore_ascii_case(id))
+                    || candidate
+                        .attribute("styleName")
+                        .is_some_and(|value| value == id)
+            });
         }
-        y += height;
+        if style.is_none() {
+            let named = crate::support::sentence_value(id.to_string());
+            page.note(
+                vocabulary()
+                    .marks
+                    .format("render_table_style_missing", &[("style", &named)]),
+            );
+        }
+    }
+
+    let mut cells: Vec<CellBox> = Vec::with_capacity(seeds.len());
+    for seed in &seeds {
+        let resolved = style.map_or_else(ResolvedStyle::default, |style| {
+            resolve_table_style(
+                style,
+                seed.row,
+                seed.col,
+                seed.row_span,
+                seed.col_span,
+                rows.len(),
+                columns.len(),
+                look,
+                &context,
+                &mut issues,
+            )
+        });
+        let fill = cell_fill_node(seed.node)
+            .map(|node| read_table_fill(node, &context, &mut issues))
+            .or_else(|| resolved.fill.clone())
+            .unwrap_or(TableFill::None);
+        let edges = resolve_edges(seed.node, &resolved, &context, &mut issues);
+        let margins = margins(seed.node);
+        let body = cell_body(seed.node, deck, &resolved);
+        cells.push(CellBox {
+            row: seed.row,
+            col: seed.col,
+            row_span: seed.row_span,
+            col_span: seed.col_span,
+            body,
+            margins,
+            fill,
+            edges,
+        });
+    }
+
+    let mut heights: Vec<f64> = rows
+        .iter()
+        .map(|row| scaled(length(row, "h").unwrap_or(0.0), scale))
+        .collect();
+    for cell in &cells {
+        let across = (columns[cell.col..cell.col + cell.col_span]
+            .iter()
+            .sum::<f64>()
+            - scaled(cell.margins.left + cell.margins.right, scale))
+        .max(page::FIT);
+        let tallest = body_height(&*page, &cell.body, across, scale, faces, deck.theme)
+            + scaled(cell.margins.top + cell.margins.bottom, scale);
+        let start_row = cell.row;
+        let end_row = cell.row + cell.row_span - 1;
+        let total: f64 = heights[start_row..=end_row].iter().sum();
+        let needed = tallest.max(total);
+        if needed > total {
+            heights[end_row] += needed - total;
+        }
+    }
+
+    let mut x_positions = vec![frame.x; columns.len() + 1];
+    for (index, width) in columns.iter().enumerate() {
+        x_positions[index + 1] = x_positions[index] + width;
+    }
+    let mut y_positions = vec![frame.y; heights.len() + 1];
+    for (index, height) in heights.iter().enumerate() {
+        y_positions[index + 1] = y_positions[index] + height;
+    }
+    let frames: Vec<Frame> = cells
+        .iter()
+        .map(|cell| Frame {
+            x: x_positions[cell.col],
+            y: y_positions[cell.row],
+            width: x_positions[cell.col + cell.col_span] - x_positions[cell.col],
+            height: y_positions[cell.row + cell.row_span] - y_positions[cell.row],
+        })
+        .collect();
+
+    for (cell, box_frame) in cells.iter().zip(&frames) {
+        draw_table_fill(page, package, *box_frame, &cell.fill, &mut issues);
+    }
+    for (cell, box_frame) in cells.iter().zip(&frames) {
+        draw_body(page, *box_frame, &cell.body, scale, true, faces, deck.theme);
+    }
+    let mut segments = Vec::new();
+    for (cell, box_frame) in cells.iter().zip(&frames) {
+        let box_frame = *box_frame;
+        for row in cell.row..cell.row + cell.row_span {
+            let top = y_positions[row];
+            let bottom = y_positions[row + 1];
+            if cell.col == 0 || occupancy[row][cell.col - 1].is_none() {
+                segments.push(shared_table::Segment {
+                    edge: cell.edges.left.scaled(scale),
+                    from: (box_frame.x, top),
+                    to: (box_frame.x, bottom),
+                });
+            }
+            let mut right = cell.edges.right.clone();
+            let boundary = cell.col + cell.col_span;
+            if let Some(index) = occupancy[row].get(boundary).copied().flatten() {
+                right = Edge::heavier(&right, &cells[index].edges.left);
+            }
+            segments.push(shared_table::Segment {
+                edge: right.scaled(scale),
+                from: (box_frame.x + box_frame.width, top),
+                to: (box_frame.x + box_frame.width, bottom),
+            });
+        }
+        for col in cell.col..cell.col + cell.col_span {
+            let left = x_positions[col];
+            let right = x_positions[col + 1];
+            if cell.row == 0 || occupancy[cell.row - 1][col].is_none() {
+                segments.push(shared_table::Segment {
+                    edge: cell.edges.top.scaled(scale),
+                    from: (left, box_frame.y),
+                    to: (right, box_frame.y),
+                });
+            }
+            let mut bottom = cell.edges.bottom.clone();
+            let boundary = cell.row + cell.row_span;
+            if let Some(index) = occupancy
+                .get(boundary)
+                .and_then(|slots| slots.get(col))
+                .copied()
+                .flatten()
+            {
+                bottom = Edge::heavier(&bottom, &cells[index].edges.top);
+            }
+            segments.push(shared_table::Segment {
+                edge: bottom.scaled(scale),
+                from: (left, box_frame.y + box_frame.height),
+                to: (right, box_frame.y + box_frame.height),
+            });
+        }
+    }
+    for segment in shared_table::merge_segments(segments) {
+        if segment.edge.is_none() {
+            continue;
+        }
+        segment.edge.note_fallback(page);
+        segment.edge.draw(page, segment.from, segment.to);
+    }
+    for (cell, box_frame) in cells.iter().zip(&frames) {
+        for (edge, from_left) in [(&cell.edges.tl2br, true), (&cell.edges.tr2bl, false)] {
+            let edge = edge.scaled(scale);
+            if edge.is_none() {
+                continue;
+            }
+            let (x0, x1) = if from_left {
+                (box_frame.x, box_frame.x + box_frame.width)
+            } else {
+                (box_frame.x + box_frame.width, box_frame.x)
+            };
+            edge.note_fallback(page);
+            edge.draw(
+                page,
+                (x0, box_frame.y),
+                (x1, box_frame.y + box_frame.height),
+            );
+        }
+    }
+    super::shape::note_issues(page, issues);
+}
+
+/// A cell attribute's span, at least one.
+fn attr_span(cell: &Node, name: &str) -> usize {
+    cell.attribute(name)
+        .and_then(|value| value.trim().parse::<usize>().ok())
+        .filter(|span| *span > 0)
+        .unwrap_or(1)
+}
+
+/// Whether a cell's XML boolean attribute is true.
+fn attr_flag(cell: &Node, name: &str) -> bool {
+    cell.attribute(name)
+        .and_then(|value| on(Some(value)))
+        .unwrap_or(false)
+}
+
+/// Build the grid's anchor cells and the occupancy each grid slot names, naming whether two
+/// anchors claimed the same slot.
+fn build_grid<'a>(
+    rows: &[&'a Node],
+    columns: usize,
+) -> (Vec<CellSeed<'a>>, Vec<Vec<Option<usize>>>, bool) {
+    let mut cells = Vec::new();
+    let mut occupancy = vec![vec![None; columns]; rows.len()];
+    let mut overlap = false;
+    for (row_index, row) in rows.iter().enumerate() {
+        let mut column = 0usize;
+        for cell in row.children_named("a:tc") {
+            if attr_flag(cell, "hMerge") {
+                continue;
+            }
+            if column >= columns {
+                break;
+            }
+            let grid_span = attr_span(cell, "gridSpan").min(columns - column);
+            if attr_flag(cell, "vMerge") {
+                column = column.saturating_add(grid_span);
+                continue;
+            }
+            let col_span = grid_span;
+            let row_span = attr_span(cell, "rowSpan").min(rows.len() - row_index);
+            let collides = occupancy[row_index..row_index + row_span]
+                .iter()
+                .any(|slots| slots[column..column + col_span].iter().any(Option::is_some));
+            let (row_span, col_span) = if collides {
+                overlap = true;
+                (1, 1)
+            } else {
+                (row_span, col_span)
+            };
+            let index = cells.len();
+            cells.push(CellSeed {
+                node: cell,
+                row: row_index,
+                col: column,
+                row_span,
+                col_span,
+            });
+            if !collides {
+                for slots in &mut occupancy[row_index..row_index + row_span] {
+                    for slot in &mut slots[column..column + col_span] {
+                        *slot = Some(index);
+                    }
+                }
+            } else if occupancy[row_index][column].is_none() {
+                occupancy[row_index][column] = Some(index);
+            }
+            column = column.saturating_add(grid_span);
+        }
+    }
+    (cells, occupancy, overlap)
+}
+
+/// The style region named `name`, whether the style states the region directly or inside an
+/// `a:tblStylePr` wrapper.
+fn region_node<'a>(style: &'a Node, name: &str) -> Option<&'a Node> {
+    let element = format!("a:{name}");
+    style.children.iter().find_map(|child| {
+        if child.name == element {
+            return Some(child);
+        }
+        if child.name == "a:tblStylePr" {
+            if child
+                .attribute("type")
+                .is_some_and(|kind| kind == name || kind == element)
+            {
+                return Some(child);
+            }
+            if let Some(inner) = child.child(&element) {
+                return Some(inner);
+            }
+        }
+        None
+    })
+}
+
+/// The band index `0` or `1` of `index` in a table of `total`, after `first` and before `last`.
+fn band(index: usize, total: usize, first: bool, last: bool) -> Option<usize> {
+    let start = usize::from(first);
+    let end = total.saturating_sub(usize::from(last));
+    (index >= start && index < end).then(|| (index - start) % 2)
+}
+
+/// Resolve the table style region applicable to one cell, applying regions from general to
+/// specific.
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "one cell: its style, place, table size, flags, paint context and issues"
+)]
+fn resolve_table_style(
+    style: &Node,
+    row: usize,
+    col: usize,
+    row_span: usize,
+    col_span: usize,
+    rows: usize,
+    columns: usize,
+    look: Look,
+    context: &paint::Context<'_>,
+    issues: &mut Vec<Issue>,
+) -> ResolvedStyle {
+    let mut resolved = ResolvedStyle::default();
+    let table = GridBounds {
+        top: 0,
+        bottom: rows,
+        left: 0,
+        right: columns,
+    };
+    let mut regions = vec![("wholeTbl", table)];
+    if look.band_col
+        && let Some(band) = band(col, columns, look.first_col, look.last_col)
+    {
+        regions.push((
+            if band == 0 { "band1Vert" } else { "band2Vert" },
+            GridBounds {
+                top: 0,
+                bottom: rows,
+                left: col,
+                right: col + 1,
+            },
+        ));
+    }
+    if look.band_row
+        && let Some(band) = band(row, rows, look.first_row, look.last_row)
+    {
+        regions.push((
+            if band == 0 { "band1Horz" } else { "band2Horz" },
+            GridBounds {
+                top: row,
+                bottom: row + 1,
+                left: 0,
+                right: columns,
+            },
+        ));
+    }
+    if look.first_col && col == 0 {
+        regions.push((
+            "firstCol",
+            GridBounds {
+                top: 0,
+                bottom: rows,
+                left: 0,
+                right: 1,
+            },
+        ));
+    }
+    if look.last_col && col + 1 == columns {
+        regions.push((
+            "lastCol",
+            GridBounds {
+                top: 0,
+                bottom: rows,
+                left: columns - 1,
+                right: columns,
+            },
+        ));
+    }
+    if look.first_row && row == 0 {
+        regions.push((
+            "firstRow",
+            GridBounds {
+                top: 0,
+                bottom: 1,
+                left: 0,
+                right: columns,
+            },
+        ));
+    }
+    if look.last_row && row + 1 == rows {
+        regions.push((
+            "lastRow",
+            GridBounds {
+                top: rows - 1,
+                bottom: rows,
+                left: 0,
+                right: columns,
+            },
+        ));
+    }
+    if look.first_row && look.first_col && row == 0 && col == 0 {
+        regions.push((
+            "nwCell",
+            GridBounds {
+                top: row,
+                bottom: row + 1,
+                left: col,
+                right: col + 1,
+            },
+        ));
+    }
+    if look.first_row && look.last_col && row == 0 && col + 1 == columns {
+        regions.push((
+            "neCell",
+            GridBounds {
+                top: row,
+                bottom: row + 1,
+                left: col,
+                right: col + 1,
+            },
+        ));
+    }
+    if look.last_row && look.first_col && row + 1 == rows && col == 0 {
+        regions.push((
+            "swCell",
+            GridBounds {
+                top: row,
+                bottom: row + 1,
+                left: col,
+                right: col + 1,
+            },
+        ));
+    }
+    if look.last_row && look.last_col && row + 1 == rows && col + 1 == columns {
+        regions.push((
+            "seCell",
+            GridBounds {
+                top: row,
+                bottom: row + 1,
+                left: col,
+                right: col + 1,
+            },
+        ));
+    }
+    let cell = GridBounds {
+        top: row,
+        bottom: row + row_span,
+        left: col,
+        right: col + col_span,
+    };
+    for (name, extent) in regions {
+        if let Some(region) = region_node(style, name) {
+            merge_region(region, extent, table, cell, &mut resolved, context, issues);
+        }
+    }
+    resolved
+}
+
+/// Merge one style region's text, fill and border properties into a cell's resolved style.
+fn merge_region(
+    region: &Node,
+    extent: GridBounds,
+    table: GridBounds,
+    cell: GridBounds,
+    resolved: &mut ResolvedStyle,
+    context: &paint::Context<'_>,
+    issues: &mut Vec<Issue>,
+) {
+    if let Some(text) = region.child("a:tcTxStyle") {
+        if let Some(bold) = style_flag(text, "b", "a:b") {
+            resolved.bold = Some(bold);
+        }
+        if let Some(italic) = style_flag(text, "i", "a:i") {
+            resolved.italic = Some(italic);
+        }
+        if let Some(colour) = tx_colour(text, context) {
+            resolved.colour = Some(colour);
+        }
+    }
+    let Some(tc_style) = region.child("a:tcStyle") else {
+        return;
+    };
+    if let Some(fill) = style_fill_node(tc_style) {
+        resolved.fill = Some(read_table_fill(fill, context, issues));
+    }
+    if let Some(borders) = tc_style.child("a:tcBdr") {
+        merge_region_borders(
+            borders,
+            extent,
+            table,
+            cell,
+            &mut resolved.borders,
+            context,
+            issues,
+        );
     }
 }
 
-/// A cell's text body, with the margins its own properties state.
-fn cell_body(cell: &Node, deck: &Deck<'_>) -> Body {
-    let Some(text) = cell.child("a:txBody") else {
-        return Body {
+/// Apply one style region's borders to a cell: outer sides on the region's boundary, inside sides
+/// on edges internal to it.
+fn merge_region_borders(
+    borders: &Node,
+    extent: GridBounds,
+    table: GridBounds,
+    cell: GridBounds,
+    resolved: &mut StyleBorders,
+    context: &paint::Context<'_>,
+    issues: &mut Vec<Issue>,
+) {
+    let left = borders
+        .child("a:left")
+        .and_then(|side| style_side(side, context, issues));
+    let right = borders
+        .child("a:right")
+        .and_then(|side| style_side(side, context, issues));
+    let top = borders
+        .child("a:top")
+        .and_then(|side| style_side(side, context, issues));
+    let bottom = borders
+        .child("a:bottom")
+        .and_then(|side| style_side(side, context, issues));
+    let inside_h = borders
+        .child("a:insideH")
+        .and_then(|side| style_side(side, context, issues));
+    let inside_v = borders
+        .child("a:insideV")
+        .and_then(|side| style_side(side, context, issues));
+    let tl2br = borders
+        .child("a:tlToBr")
+        .and_then(|side| style_side(side, context, issues));
+    let tr2bl = borders
+        .child("a:blToTr")
+        .and_then(|side| style_side(side, context, issues));
+    let left = if cell.left == extent.left {
+        left.or_else(|| {
+            if cell.left > table.left {
+                inside_v.clone()
+            } else {
+                None
+            }
+        })
+    } else {
+        inside_v.clone()
+    };
+    let right = if cell.right == extent.right {
+        right.or_else(|| {
+            if cell.right < table.right {
+                inside_v.clone()
+            } else {
+                None
+            }
+        })
+    } else {
+        inside_v
+    };
+    let top = if cell.top == extent.top {
+        top.or_else(|| {
+            if cell.top > table.top {
+                inside_h.clone()
+            } else {
+                None
+            }
+        })
+    } else {
+        inside_h.clone()
+    };
+    let bottom = if cell.bottom == extent.bottom {
+        bottom.or_else(|| {
+            if cell.bottom < table.bottom {
+                inside_h.clone()
+            } else {
+                None
+            }
+        })
+    } else {
+        inside_h
+    };
+    if let Some(edge) = left {
+        resolved.left = Some(edge);
+    }
+    if let Some(edge) = right {
+        resolved.right = Some(edge);
+    }
+    if let Some(edge) = top {
+        resolved.top = Some(edge);
+    }
+    if let Some(edge) = bottom {
+        resolved.bottom = Some(edge);
+    }
+    if let Some(edge) = tl2br {
+        resolved.tl2br = Some(edge);
+    }
+    if let Some(edge) = tr2bl {
+        resolved.tr2bl = Some(edge);
+    }
+}
+
+/// A boolean a style text property states as an attribute or a `val` child.
+fn style_flag(node: &Node, attribute: &str, child: &str) -> Option<bool> {
+    node.attribute(attribute)
+        .and_then(|value| on(Some(value)))
+        .or_else(|| {
+            node.child(child).map(|child| {
+                child
+                    .attribute("val")
+                    .and_then(|value| on(Some(value)))
+                    .unwrap_or(true)
+            })
+        })
+}
+
+/// Whether an element is one of the DrawingML fill choices a table style may state.
+fn is_fill_node(node: &Node) -> bool {
+    matches!(
+        node.name.as_str(),
+        "a:noFill" | "a:solidFill" | "a:gradFill" | "a:pattFill" | "a:blipFill" | "a:grpFill"
+    )
+}
+
+/// Whether an element is a DrawingML colour choice.
+fn is_colour_choice(node: &Node) -> bool {
+    matches!(
+        node.name.as_str(),
+        "a:srgbClr" | "a:schemeClr" | "a:sysClr" | "a:scrgbClr" | "a:hslClr" | "a:prstClr"
+    )
+}
+
+/// The colour a table style text region states: its font reference's colour or its own.
+fn tx_colour(node: &Node, context: &paint::Context<'_>) -> Option<Colour> {
+    let choice = node
+        .child("a:fontRef")
+        .and_then(|font| font.children.iter().find(|child| is_colour_choice(child)))
+        .or_else(|| node.children.iter().find(|child| is_colour_choice(child)))
+        .or_else(|| {
+            node.child("a:solidFill")
+                .and_then(|fill| fill.children.iter().find(|child| is_colour_choice(child)))
+        })?;
+    super::colour::read(choice, context.theme.colours.scheme(), context.map, None)
+        .map(|ink| ink.colour)
+}
+
+/// The fill element a style's `a:tcStyle` states.
+fn style_fill_node(tc_style: &Node) -> Option<&Node> {
+    if is_fill_node(tc_style) {
+        return Some(tc_style);
+    }
+    if let Some(fill) = tc_style.child("a:fill") {
+        if is_fill_node(fill) {
+            return Some(fill);
+        }
+        if let Some(child) = fill.children.iter().find(|child| is_fill_node(child)) {
+            return Some(child);
+        }
+    }
+    tc_style.children.iter().find(|child| is_fill_node(child))
+}
+
+/// The fill element a cell's `a:tcPr` states, in the format's precedence order.
+fn cell_fill_node(cell: &Node) -> Option<&Node> {
+    let properties = cell.child("a:tcPr")?;
+    [
+        "a:noFill",
+        "a:solidFill",
+        "a:gradFill",
+        "a:pattFill",
+        "a:blipFill",
+    ]
+    .into_iter()
+    .find_map(|name| properties.child(name))
+}
+
+/// Read one fill element as the table draws it, keeping a picture fill's statement for its part
+/// lookup and naming a fill form the page does not draw.
+fn read_table_fill(
+    node: &Node,
+    context: &paint::Context<'_>,
+    issues: &mut Vec<Issue>,
+) -> TableFill {
+    match node.name.as_str() {
+        "a:noFill" => {
+            let _ = paint::fill_element(node, context, issues);
+            TableFill::None
+        }
+        "a:pattFill" => {
+            let _ = paint::fill_element(node, context, issues);
+            TableFill::Undrawn("pattern")
+        }
+        "a:blipFill" => {
+            let read = paint::fill_element(node, context, issues);
+            if let Some(picture) = read.picture {
+                TableFill::Picture(Box::new(picture))
+            } else {
+                issues.push(Issue::Fill);
+                TableFill::Undrawn("picture")
+            }
+        }
+        _ => {
+            let read = paint::fill_element(node, context, issues);
+            if let Some(picture) = read.picture {
+                TableFill::Picture(Box::new(picture))
+            } else if matches!(read.fill, Fill::None) {
+                TableFill::None
+            } else {
+                TableFill::Drawn(read.fill)
+            }
+        }
+    }
+}
+
+/// Read one `a:ln` element as a table edge, with DrawingML's default width when it states none.
+fn read_ln(node: &Node, context: &paint::Context<'_>, issues: &mut Vec<Issue>) -> Edge {
+    let mut stroke_issues = Vec::new();
+    let mut stroke = paint::stroke_element(node, context, &mut stroke_issues);
+    issues.extend(stroke_issues);
+    if stroke.is_none() && node.child("a:noFill").is_some() {
+        return Edge {
+            stroke: None,
+            fallback: None,
+            form: BorderForm::Nil,
+        };
+    }
+    if node.attribute("w").is_none()
+        && let Some(stroke) = &mut stroke
+    {
+        stroke.width_pt = DEFAULT_TABLE_LINE_PT;
+        if let Some(dash) = &mut stroke.dash {
+            for (on, off) in dash {
+                *on *= DEFAULT_TABLE_LINE_PT;
+                *off *= DEFAULT_TABLE_LINE_PT;
+            }
+        }
+    }
+    let fallback = unsupported_dash(node)
+        .filter(|_| stroke.is_some())
+        .map(|stated| {
+            if stated == "wave" {
+                FallbackForm::Wave
+            } else if stroke
+                .as_ref()
+                .is_some_and(|stroke| stroke.compound != page::Compound::Single)
+            {
+                FallbackForm::DrawingCompound(stated)
+            } else {
+                FallbackForm::DrawingDash(stated)
+            }
+        });
+    if fallback.is_some()
+        && let Some(stroke) = &mut stroke
+    {
+        stroke.dash = shared_table::scaled_dash(&[4.0, 3.0], stroke.width_pt);
+    }
+    let form = stroke.as_ref().map_or(BorderForm::None, |stroke| {
+        BorderForm::drawing(stroke.compound, stroke.dash.is_some(), fallback.as_ref())
+    });
+    Edge {
+        stroke,
+        fallback,
+        form,
+    }
+}
+
+/// The stated dash form when this renderer cannot draw it, as the form it replaced.
+fn unsupported_dash(node: &Node) -> Option<String> {
+    let value = node.child("a:prstDash")?.attribute("val")?;
+    if paint::dash_pattern(value).is_some() {
+        return None;
+    }
+    Some(if value.eq_ignore_ascii_case("wave") {
+        "wave".to_string()
+    } else {
+        value.to_string()
+    })
+}
+
+/// One side of a table style border region, which holds an `a:ln` or a style reference.
+fn style_side(side: &Node, context: &paint::Context<'_>, issues: &mut Vec<Issue>) -> Option<Edge> {
+    if let Some(line) = side.child("a:ln") {
+        return Some(read_ln(line, context, issues));
+    }
+    if let Some(reference) = side.child("a:lnRef") {
+        let index = reference
+            .attribute("idx")
+            .and_then(|value| value.trim().parse::<usize>().ok())
+            .unwrap_or(0);
+        if index > 0 {
+            issues.push(Issue::Outline);
+        }
+        return Some(Edge::none());
+    }
+    None
+}
+
+/// The cell's four edges, its direct borders overriding the table style's.
+fn resolve_edges(
+    cell: &Node,
+    style: &ResolvedStyle,
+    context: &paint::Context<'_>,
+    issues: &mut Vec<Issue>,
+) -> Edges {
+    let mut edges = Edges {
+        left: style.borders.left.clone().unwrap_or_else(Edge::none),
+        right: style.borders.right.clone().unwrap_or_else(Edge::none),
+        top: style.borders.top.clone().unwrap_or_else(Edge::none),
+        bottom: style.borders.bottom.clone().unwrap_or_else(Edge::none),
+        tl2br: style.borders.tl2br.clone().unwrap_or_else(Edge::none),
+        tr2bl: style.borders.tr2bl.clone().unwrap_or_else(Edge::none),
+    };
+    if let Some(properties) = cell.child("a:tcPr") {
+        if let Some(line) = properties.child("a:lnL") {
+            edges.left = read_ln(line, context, issues);
+        }
+        if let Some(line) = properties.child("a:lnR") {
+            edges.right = read_ln(line, context, issues);
+        }
+        if let Some(line) = properties.child("a:lnT") {
+            edges.top = read_ln(line, context, issues);
+        }
+        if let Some(line) = properties.child("a:lnB") {
+            edges.bottom = read_ln(line, context, issues);
+        }
+        if let Some(line) = properties.child("a:lnTlToBr") {
+            edges.tl2br = read_ln(line, context, issues);
+        }
+        if let Some(line) = properties.child("a:lnBlToTr") {
+            edges.tr2bl = read_ln(line, context, issues);
+        }
+    }
+    edges
+}
+
+/// Draw a cell's resolved fill behind its text and borders.
+fn draw_table_fill(
+    page: &mut Page,
+    package: &Package<'_>,
+    frame: Frame,
+    fill: &TableFill,
+    issues: &mut Vec<Issue>,
+) {
+    match fill {
+        TableFill::None | TableFill::Drawn(Fill::None) => {}
+        TableFill::Undrawn(form) => {
+            page.state(
+                vocabulary()
+                    .marks
+                    .format("render_table_fill_form", &[("form", form)]),
+            );
+        }
+        TableFill::Drawn(Fill::Solid(ink)) if ink.alpha >= 1.0 => {
+            page.push(Item::Rule(Rule {
+                x_pt: frame.x,
+                y_pt: frame.y,
+                width_pt: frame.width,
+                height_pt: frame.height,
+                colour: ink.colour,
+                transform: None,
+                restate: None,
+            }));
+        }
+        TableFill::Drawn(fill) => {
+            push_shape_fill(page, frame, fill.clone());
+        }
+        TableFill::Picture(picture) => {
+            let resolved = picture
+                .part
+                .as_deref()
+                .and_then(|part| package.picture(part).map(|resolved| (part, resolved)));
+            if resolved.is_some() {
+                let paint = ShapePaint {
+                    geometry: super::shape::geometry::rectangle_geometry(Frame {
+                        x: 0.0,
+                        y: 0.0,
+                        width: frame.width,
+                        height: frame.height,
+                    }),
+                    fill: Fill::None,
+                    stroke: None,
+                    effects: Vec::new(),
+                    transform: identity_transform(frame),
+                };
+                let (item, ..) = super::picture::place(
+                    page,
+                    package,
+                    picture.as_ref(),
+                    None,
+                    paint,
+                    Vec::new(),
+                    |paint| paint::to_item(&paint, frame),
+                );
+                if let Some(item) = item {
+                    page.push(item);
+                }
+            } else {
+                issues.push(Issue::Fill);
+                page.state(
+                    vocabulary()
+                        .marks
+                        .format("render_table_fill_form", &[("form", "picture")]),
+                );
+            }
+        }
+    }
+}
+
+/// The identity transform about a frame's centre.
+fn identity_transform(frame: Frame) -> Transform {
+    Transform {
+        rotation_deg: 0.0,
+        flip_h: false,
+        flip_v: false,
+        centre_x: frame.x + frame.width / 2.0,
+        centre_y: frame.y + frame.height / 2.0,
+        offset_x_pt: 0.0,
+        offset_y_pt: 0.0,
+    }
+}
+
+/// Draw a non-rectangle fill as a shape over `frame`.
+fn push_shape_fill(page: &mut Page, frame: Frame, fill: Fill) {
+    let (left, top) = (frame.x, frame.y);
+    let (right, bottom) = (frame.x + frame.width, frame.y + frame.height);
+    page.push(Item::Shape(page::Shape {
+        paths: vec![page::ShapePath {
+            segments: vec![
+                page::PathSegment::Move(left, top),
+                page::PathSegment::Line(right, top),
+                page::PathSegment::Line(right, bottom),
+                page::PathSegment::Line(left, bottom),
+                page::PathSegment::Line(left, top),
+            ],
+            fill,
+            stroke: None,
+            space: page::FillSpace {
+                frame,
+                transform: identity_transform(frame),
+            },
+        }],
+        effects: Vec::new(),
+    }));
+}
+
+/// A cell's text body, with its own margins, anchor and table style formatting.
+fn cell_body(cell: &Node, deck: &Deck<'_>, style: &ResolvedStyle) -> Body {
+    let mut inherited = Inherited::plain(deck.defaults);
+    if style.bold.is_some() || style.italic.is_some() || style.colour.is_some() {
+        inherited.table = Some(Declared {
+            bold: style.bold,
+            italic: style.italic,
+            colour: style.colour.map(|colour| Paint {
+                base: Base::Rgb(colour),
+                modifiers: Vec::new(),
+            }),
+            ..Declared::default()
+        });
+    }
+    let mut body = match cell.child("a:txBody") {
+        Some(text) => body(text, &inherited, &deck.colours),
+        None => Body {
             left: 0.0,
             top: 0.0,
             right: 0.0,
@@ -4149,17 +5235,23 @@ fn cell_body(cell: &Node, deck: &Deck<'_>) -> Body {
             line_spacing: 1.0,
             vertical: Vertical::Horizontal,
             unscaled_autofit: false,
-        };
+        },
     };
-    let mut body = body(text, &Inherited::plain(deck.defaults), &deck.colours);
     let margins = margins(cell);
     body.left = margins.left;
     body.top = margins.top;
     body.right = margins.right;
     body.bottom = margins.bottom;
-    body.anchor = Anchor::Top;
+    body.anchor = cell_anchor(cell);
     body.wrap = true;
     body
+}
+
+/// The vertical anchor a cell's properties state, top when it states none.
+fn cell_anchor(cell: &Node) -> Anchor {
+    cell.child("a:tcPr")
+        .and_then(|properties| properties.attribute("anchor"))
+        .map_or(Anchor::Top, anchor_of)
 }
 
 /// The margins a cell states, in points: the format's own when it states none.
@@ -4175,91 +5267,6 @@ fn margins(cell: &Node) -> Margins {
         top: margin("marT", DEFAULT_END_INSET_PT),
         right: margin("marR", DEFAULT_SIDE_INSET_PT),
         bottom: margin("marB", DEFAULT_END_INSET_PT),
-    }
-}
-
-/// The four sides a cell states.
-fn borders_of(cell: &Node) -> Borders {
-    let properties = cell.child("a:tcPr");
-    let side = |name: &str| {
-        properties
-            .and_then(|properties| properties.child(name))
-            .and_then(line_of)
-    };
-    Borders {
-        left: side("a:lnL"),
-        right: side("a:lnR"),
-        top: side("a:lnT"),
-        bottom: side("a:lnB"),
-    }
-}
-
-/// One side of a cell's border, when the cell states one with a fill and a width.
-fn line_of(node: &Node) -> Option<Border> {
-    let width = length(node, "w")?;
-    if width <= 0.0 {
-        return None;
-    }
-    let colour = node
-        .child("a:solidFill")?
-        .child("a:srgbClr")
-        .and_then(|fill| page::colour(fill.attribute("val")))?;
-    Some(Border { width, colour })
-}
-
-/// Draw the sides a cell states, centred on the cell's own edges.
-fn borders(page: &mut Page, cell: &Node, frame: Frame, scale: f64) {
-    let borders = borders_of(cell);
-    let mut rule = |x: f64, y: f64, width: f64, height: f64, border: &Border| {
-        page.push(Item::Rule(Rule {
-            x_pt: x,
-            y_pt: y,
-            width_pt: width,
-            height_pt: height,
-            colour: border.colour,
-            transform: None,
-            restate: None,
-        }));
-    };
-    if let Some(border) = &borders.left {
-        let thickness = scaled(border.width, scale);
-        rule(
-            frame.x - thickness / 2.0,
-            frame.y,
-            thickness,
-            frame.height,
-            border,
-        );
-    }
-    if let Some(border) = &borders.right {
-        let thickness = scaled(border.width, scale);
-        rule(
-            frame.x + frame.width - thickness / 2.0,
-            frame.y,
-            thickness,
-            frame.height,
-            border,
-        );
-    }
-    if let Some(border) = &borders.top {
-        let thickness = scaled(border.width, scale);
-        rule(
-            frame.x,
-            frame.y - thickness / 2.0,
-            frame.width,
-            thickness,
-            border,
-        );
-    }
-    if let Some(border) = &borders.bottom {
-        let thickness = scaled(border.width, scale);
-        rule(
-            frame.x,
-            frame.y + frame.height - thickness / 2.0,
-            frame.width,
-            thickness,
-            border,
-        );
     }
 }
 
@@ -7873,5 +8880,785 @@ mod tests {
             vec!["left\u{A0}right"],
             "a non-breaking space is not a break opportunity"
         );
+    }
+
+    /// Whether two colours agree channel by channel.
+    fn same_colour(one: page::Colour, other: page::Colour) -> bool {
+        one.iter()
+            .zip(other.iter())
+            .all(|(left, right)| (left - right).abs() < 1e-9)
+    }
+
+    /// A `p:graphicFrame` table over `columns` EMU widths, with `pr` as its `a:tblPr` and `rows`
+    /// as its `a:tr` elements.
+    fn table_frame(pr: &str, columns: &[i64], rows: &str) -> String {
+        let grid = columns.iter().fold(String::new(), |mut grid, width| {
+            use std::fmt::Write as _;
+            let _ = write!(grid, "<a:gridCol w=\"{width}\"/>");
+            grid
+        });
+        let width: i64 = columns.iter().sum();
+        format!(
+            "<p:graphicFrame><p:xfrm><a:off x=\"0\" y=\"0\"/>\
+             <a:ext cx=\"{width}\" cy=\"914400\"/></p:xfrm><a:graphic>\
+             <a:graphicData uri=\"{A}/table\"><a:tbl>{pr}\
+             <a:tblGrid>{grid}</a:tblGrid>{rows}</a:tbl></a:graphicData></a:graphic></p:graphicFrame>"
+        )
+    }
+
+    /// A table cell holding `text`, with `cell_attributes` on `a:tc`, `tc_attributes` on `a:tcPr`
+    /// and `tc_properties` inside it.
+    fn cell_xml(
+        cell_attributes: &str,
+        text: &str,
+        tc_attributes: &str,
+        tc_properties: &str,
+    ) -> String {
+        format!(
+            "<a:tc{cell_attributes}><a:txBody><a:bodyPr/><a:p>{}</a:p></a:txBody>\
+             <a:tcPr{tc_attributes}>{tc_properties}</a:tcPr></a:tc>",
+            run(text, 1_400)
+        )
+    }
+
+    /// An empty table cell with `cell_attributes` on `a:tc`, `tc_attributes` on `a:tcPr` and
+    /// `tc_properties` inside it.
+    fn empty_cell_xml(cell_attributes: &str, tc_attributes: &str, tc_properties: &str) -> String {
+        format!(
+            "<a:tc{cell_attributes}><a:txBody><a:bodyPr/><a:p/></a:txBody>\
+             <a:tcPr{tc_attributes}>{tc_properties}</a:tcPr></a:tc>"
+        )
+    }
+
+    /// Every `Item::Rule` the page drew.
+    fn rules_of(page: &Page) -> Vec<&Rule> {
+        page.items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Rule(rule) => Some(rule),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The rules that fill a cell's box, rather than draw a thin border.
+    fn cell_fills(page: &Page) -> Vec<&Rule> {
+        rules_of(page)
+            .into_iter()
+            .filter(|rule| rule.height_pt > 20.0 && rule.width_pt > 20.0)
+            .collect()
+    }
+
+    #[test]
+    fn a_table_style_colours_its_header_and_bands() {
+        let styles = format!(
+            "<a:tblStyleLst xmlns:a=\"{A}\" def=\"Style1\">\
+             <a:tblStyle styleId=\"Style1\" styleName=\"Test\">\
+             <a:wholeTbl><a:tcTxStyle><a:fontRef idx=\"minor\">\
+             <a:schemeClr val=\"tx1\"/></a:fontRef></a:tcTxStyle>\
+             <a:tcStyle><a:fill><a:solidFill><a:srgbClr val=\"FFFFFF\"/></a:solidFill></a:fill>\
+             </a:tcStyle></a:wholeTbl>\
+             <a:firstRow><a:tcTxStyle b=\"1\"><a:srgbClr val=\"112233\"/></a:tcTxStyle>\
+             <a:tcStyle><a:fill><a:solidFill><a:schemeClr val=\"accent1\"/></a:solidFill></a:fill>\
+             <a:tcBdr><a:bottom><a:ln w=\"25400\"><a:solidFill>\
+             <a:schemeClr val=\"accent2\"/></a:solidFill></a:ln></a:bottom></a:tcBdr>\
+             </a:tcStyle></a:firstRow>\
+             <a:band1Horz><a:tcStyle><a:fill><a:solidFill>\
+             <a:srgbClr val=\"DDEEFF\"/></a:solidFill></a:fill></a:tcStyle></a:band1Horz>\
+             </a:tblStyle></a:tblStyleLst>"
+        );
+        let pr = "<a:tblPr firstRow=\"1\" bandRow=\"1\">\
+                  <a:tableStyleId val=\"Style1\"/></a:tblPr>";
+        let rows = format!(
+            "<a:tr h=\"914400\">{}{}</a:tr><a:tr h=\"914400\">{}{}</a:tr>",
+            cell_xml("", "Head", "", ""),
+            cell_xml("", "Head2", "", ""),
+            cell_xml("", "Band", "", ""),
+            cell_xml("", "Band2", "", ""),
+        );
+        let shapes = table_frame(pr, &[2_000_000, 2_000_000], &rows);
+        let parts = deck(
+            WIDESCREEN,
+            &shapes,
+            &[
+                ("ppt/theme/theme1.xml", theme_part()),
+                ("ppt/tableStyles.xml", styles.into_bytes()),
+            ],
+        );
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        let accent1 = page::colour(Some("4472C4")).expect("accent1");
+        let accent2 = page::colour(Some("ED7D31")).expect("accent2");
+        let band = page::colour(Some("DDEEFF")).expect("band");
+        let fills = cell_fills(page);
+        assert_eq!(
+            fills
+                .iter()
+                .filter(|rule| same_colour(rule.colour, accent1))
+                .count(),
+            2,
+            "both header cells take firstRow's accent1 fill: {fills:?}"
+        );
+        assert_eq!(
+            fills
+                .iter()
+                .filter(|rule| same_colour(rule.colour, band))
+                .count(),
+            2,
+            "the banded row takes band1Horz's fill: {fills:?}"
+        );
+        assert!(
+            rules_of(page).into_iter().any(
+                |rule| same_colour(rule.colour, accent2) && (rule.height_pt - 2.0).abs() < 0.01
+            ),
+            "firstRow's bottom border is drawn"
+        );
+        let head = text_of(page, "Head");
+        assert!(head.style.bold, "firstRow states bold");
+        assert!(
+            same_colour(
+                head.style.colour,
+                page::colour(Some("112233")).expect("header colour")
+            ),
+            "firstRow states the header colour"
+        );
+    }
+
+    #[test]
+    fn a_missing_table_style_is_named_and_direct_formatting_is_drawn() {
+        let rows = format!(
+            "<a:tr h=\"914400\">{}</a:tr>",
+            cell_xml(
+                "",
+                "Cell",
+                "",
+                "<a:solidFill><a:srgbClr val=\"FF0000\"/></a:solidFill>"
+            )
+        );
+        let shapes = table_frame(
+            "<a:tblPr><a:tableStyleId val=\"Missing\"/></a:tblPr>",
+            &[2_000_000],
+            &rows,
+        );
+        let styles = format!(
+            "<a:tblStyleLst xmlns:a=\"{A}\" def=\"Other\">\
+             <a:tblStyle styleId=\"Other\"/></a:tblStyleLst>"
+        );
+        let parts = deck(
+            WIDESCREEN,
+            &shapes,
+            &[("ppt/tableStyles.xml", styles.into_bytes())],
+        );
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        let fills = cell_fills(page);
+        assert_eq!(fills.len(), 1);
+        assert!(
+            same_colour(fills[0].colour, page::colour(Some("FF0000")).expect("red")),
+            "the direct fill is drawn"
+        );
+        let named = vocabulary()
+            .marks
+            .format("render_table_style_missing", &[("style", "Missing")]);
+        assert!(
+            page.report.notes.iter().any(|line| line == &named),
+            "the page states the missing style: {:?}",
+            page.report.notes
+        );
+    }
+
+    #[test]
+    fn a_cell_fill_draws_its_direct_theme_and_literal_colours() {
+        let rows = format!(
+            "<a:tr h=\"914400\">{}{}</a:tr>",
+            cell_xml(
+                "",
+                "Theme",
+                "",
+                "<a:solidFill><a:schemeClr val=\"accent1\"/></a:solidFill>"
+            ),
+            cell_xml(
+                "",
+                "Literal",
+                "",
+                "<a:solidFill><a:srgbClr val=\"00FF00\"/></a:solidFill>"
+            ),
+        );
+        let shapes = table_frame("<a:tblPr/>", &[2_000_000, 2_000_000], &rows);
+        let parts = deck(
+            WIDESCREEN,
+            &shapes,
+            &[("ppt/theme/theme1.xml", theme_part())],
+        );
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        let fills = cell_fills(page);
+        assert!(
+            fills.iter().any(|rule| same_colour(
+                rule.colour,
+                page::colour(Some("4472C4")).expect("accent1")
+            )),
+            "the theme fill is drawn: {fills:?}"
+        );
+        assert!(
+            fills
+                .iter()
+                .any(|rule| same_colour(rule.colour, page::colour(Some("00FF00")).expect("green"))),
+            "the literal fill is drawn: {fills:?}"
+        );
+    }
+
+    #[test]
+    fn a_theme_coloured_border_keeps_its_dash_and_double_form() {
+        let rows = format!(
+            "<a:tr h=\"914400\">{}</a:tr>",
+            cell_xml(
+                "",
+                "Border",
+                "",
+                "<a:lnT w=\"25400\" cmpd=\"dbl\"><a:solidFill>\
+                 <a:schemeClr val=\"accent2\"/></a:solidFill>\
+                 <a:prstDash val=\"dash\"/></a:lnT>"
+            )
+        );
+        let shapes = table_frame("<a:tblPr/>", &[4_000_000], &rows);
+        let parts = deck(
+            WIDESCREEN,
+            &shapes,
+            &[("ppt/theme/theme1.xml", theme_part())],
+        );
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let shape = shape_of(&laid.pages[0]);
+        let stroke = shape.paths[0]
+            .stroke
+            .as_ref()
+            .expect("the border is stroked");
+        assert!(
+            same_colour(
+                stroke.ink.colour,
+                page::colour(Some("ED7D31")).expect("accent2")
+            ),
+            "the border takes the theme colour"
+        );
+        assert_eq!(stroke.compound, page::Compound::Double);
+        assert!(stroke.dash.is_some(), "the dash pattern is kept");
+        assert!((stroke.width_pt - 2.0).abs() < 0.001, "{}", stroke.width_pt);
+    }
+
+    #[test]
+    fn merged_cells_are_drawn_once_across_their_boxes() {
+        let red = "<a:solidFill><a:srgbClr val=\"FF0000\"/></a:solidFill>";
+        let blue = "<a:solidFill><a:srgbClr val=\"0000FF\"/></a:solidFill>";
+        let rows = format!(
+            "<a:tr h=\"457200\">{}{}</a:tr>\
+             <a:tr h=\"457200\">{}{}</a:tr>\
+             <a:tr h=\"457200\">{}{}</a:tr>",
+            cell_xml(" gridSpan=\"2\"", "Across", "", red),
+            cell_xml(" hMerge=\"1\"", "", "", ""),
+            cell_xml(" rowSpan=\"2\"", "Tall", "", blue),
+            cell_xml("", "TopRight", "", ""),
+            cell_xml(" vMerge=\"1\"", "", "", ""),
+            cell_xml("", "BottomRight", "", ""),
+        );
+        let shapes = table_frame("<a:tblPr/>", &[2_000_000, 2_000_000], &rows);
+        let laid = laid_out(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        let texts: Vec<&str> = page
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Text(text) => Some(text.text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            texts.iter().filter(|text| **text == "Across").count(),
+            1,
+            "the horizontally merged cell draws its text once: {texts:?}"
+        );
+        assert_eq!(
+            texts.iter().filter(|text| **text == "Tall").count(),
+            1,
+            "the vertically merged cell draws its text once: {texts:?}"
+        );
+        let rules = rules_of(page);
+        let across = rules
+            .iter()
+            .find(|rule| same_colour(rule.colour, page::colour(Some("FF0000")).expect("red")))
+            .expect("the merged cell's fill");
+        let tall = rules
+            .iter()
+            .find(|rule| same_colour(rule.colour, page::colour(Some("0000FF")).expect("blue")))
+            .expect("the tall cell's fill");
+        assert!(
+            (across.width_pt - 4_000_000.0 / page::EMU_PER_POINT).abs() < 0.1,
+            "the horizontal merge spans both columns: {}",
+            across.width_pt
+        );
+        assert!(
+            (tall.height_pt - 914_400.0 / page::EMU_PER_POINT).abs() < 0.1,
+            "the vertical merge spans both rows: {}",
+            tall.height_pt
+        );
+        let across_text = text_of(page, "Across");
+        let tall_text = text_of(page, "Tall");
+        assert!(
+            across_text.geometry.baseline_pt < tall_text.geometry.baseline_pt,
+            "the vertical merge's text stands below the first row"
+        );
+    }
+
+    #[test]
+    fn a_cell_anchor_centres_and_bottoms_its_text() {
+        let attrs = " marL=\"91440\" marR=\"91440\" marT=\"45720\" marB=\"45720\"";
+        let rows = format!(
+            "<a:tr h=\"1270000\">{}{}{}</a:tr>",
+            cell_xml("", "Top", &format!("{attrs} anchor=\"t\""), ""),
+            cell_xml("", "Middle", &format!("{attrs} anchor=\"ctr\""), ""),
+            cell_xml("", "Bottom", &format!("{attrs} anchor=\"b\""), ""),
+        );
+        let shapes = table_frame("<a:tblPr/>", &[1_500_000, 1_500_000, 1_500_000], &rows);
+        let laid = laid_out(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        let top = text_of(page, "Top").geometry.baseline_pt;
+        let middle = text_of(page, "Middle").geometry.baseline_pt;
+        let bottom = text_of(page, "Bottom").geometry.baseline_pt;
+        assert!(middle > top + 1.0, "the centre anchor sits below the top");
+        assert!(
+            bottom > middle + 1.0,
+            "the bottom anchor sits below the centre"
+        );
+        assert!(
+            ((bottom - middle) - (middle - top)).abs() < 0.1,
+            "the centre anchor sits halfway: {top} {middle} {bottom}"
+        );
+    }
+
+    #[test]
+    fn a_row_height_is_a_floor_and_merged_content_grows_the_last_row() {
+        let red = "<a:solidFill><a:srgbClr val=\"FF0000\"/></a:solidFill>";
+        let green = "<a:solidFill><a:srgbClr val=\"00FF00\"/></a:solidFill>";
+        let blue = "<a:solidFill><a:srgbClr val=\"0000FF\"/></a:solidFill>";
+        let long = "one two three four five six seven eight nine ten eleven twelve";
+        let rows = format!(
+            "<a:tr h=\"457200\">{}{}</a:tr><a:tr h=\"457200\">{}{}</a:tr>",
+            cell_xml(" rowSpan=\"2\"", long, "", red),
+            empty_cell_xml("", "", green),
+            cell_xml(" vMerge=\"1\"", "", "", ""),
+            empty_cell_xml("", "", blue),
+        );
+        let shapes = table_frame("<a:tblPr/>", &[1_000_000, 1_000_000], &rows);
+        let laid = laid_out(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        let rules = rules_of(page);
+        let fill = |name: &str| {
+            let colour = page::colour(Some(name)).expect("a colour");
+            rules
+                .iter()
+                .find(|rule| same_colour(rule.colour, colour) && rule.height_pt > 20.0)
+                .expect("the cell fill")
+                .height_pt
+        };
+        let green = fill("00FF00");
+        let blue = fill("0000FF");
+        let red = fill("FF0000");
+        let row = 457_200.0 / page::EMU_PER_POINT;
+        assert!(
+            (green - row).abs() < 0.1,
+            "the first row keeps its stated floor: {green}"
+        );
+        assert!(
+            blue > row + 1.0,
+            "the merged cell's shortfall grows the last spanned row: {blue}"
+        );
+        assert!(
+            (red - (green + blue)).abs() < 0.2,
+            "the merged cell's fill spans both rows: {red} against {}",
+            green + blue
+        );
+    }
+
+    #[test]
+    fn a_shared_border_edge_takes_the_heavier_line() {
+        let rows = format!(
+            "<a:tr h=\"914400\">{}{}{}</a:tr>",
+            cell_xml(
+                "",
+                "One",
+                "",
+                "<a:lnR w=\"25400\"><a:solidFill><a:srgbClr val=\"FF0000\"/>\
+                 </a:solidFill></a:lnR>"
+            ),
+            cell_xml(
+                "",
+                "Two",
+                "",
+                "<a:lnL w=\"25400\"><a:solidFill><a:srgbClr val=\"0000FF\"/>\
+                 </a:solidFill></a:lnL>\
+                 <a:lnR w=\"12700\"><a:solidFill><a:srgbClr val=\"00FF00\"/>\
+                 </a:solidFill></a:lnR>"
+            ),
+            cell_xml(
+                "",
+                "Three",
+                "",
+                "<a:lnL w=\"38100\"><a:solidFill><a:srgbClr val=\"FFC000\"/>\
+                 </a:solidFill></a:lnL>"
+            ),
+        );
+        let shapes = table_frame("<a:tblPr/>", &[1_000_000, 1_000_000, 1_000_000], &rows);
+        let laid = laid_out(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        let verticals: Vec<&Rule> = rules_of(page)
+            .into_iter()
+            .filter(|rule| rule.height_pt > 60.0 && rule.width_pt < 10.0)
+            .collect();
+        let red = page::colour(Some("FF0000")).expect("red");
+        let blue = page::colour(Some("0000FF")).expect("blue");
+        let green = page::colour(Some("00FF00")).expect("green");
+        let yellow = page::colour(Some("FFC000")).expect("yellow");
+        assert!(
+            verticals
+                .iter()
+                .any(|rule| same_colour(rule.colour, red) && (rule.width_pt - 2.0).abs() < 0.01),
+            "an equal tie keeps the left cell's line: {verticals:?}"
+        );
+        assert!(
+            verticals
+                .iter()
+                .any(|rule| same_colour(rule.colour, yellow) && (rule.width_pt - 3.0).abs() < 0.01),
+            "the heavier right cell's line wins: {verticals:?}"
+        );
+        assert!(
+            verticals
+                .iter()
+                .all(|rule| !same_colour(rule.colour, blue) && !same_colour(rule.colour, green)),
+            "the lighter and tied-away lines are not drawn: {verticals:?}"
+        );
+    }
+
+    #[test]
+    fn a_nofill_border_suppresses_the_opposing_line() {
+        let rows = format!(
+            "<a:tr h=\"914400\">{}{}</a:tr>",
+            cell_xml(
+                "",
+                "One",
+                "",
+                "<a:lnR w=\"25400\"><a:solidFill><a:srgbClr val=\"FF0000\"/>\
+                 </a:solidFill></a:lnR>"
+            ),
+            cell_xml("", "Two", "", "<a:lnL><a:noFill/></a:lnL>"),
+        );
+        let shapes = table_frame("<a:tblPr/>", &[1_000_000, 1_000_000], &rows);
+        let laid = laid_out(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders");
+        let red = page::colour(Some("FF0000")).expect("red");
+        assert!(
+            rules_of(&laid.pages[0])
+                .iter()
+                .all(|rule| !same_colour(rule.colour, red)),
+            "the explicit noFill suppresses the opposing red line"
+        );
+    }
+
+    #[test]
+    fn a_distributed_cell_spreads_its_paragraphs_top_to_bottom() {
+        let cell = format!(
+            "<a:tc><a:txBody><a:bodyPr/><a:p>{}</a:p><a:p>{}</a:p></a:txBody>\
+             <a:tcPr anchor=\"dist\"/></a:tc>",
+            run("one", 1_400),
+            run("two", 1_400)
+        );
+        let rows = format!("<a:tr h=\"1270000\">{cell}</a:tr>");
+        let shapes = table_frame("<a:tblPr/>", &[4_000_000], &rows);
+        let laid = laid_out(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        let one = text_of(page, "one").geometry.baseline_pt;
+        let two = text_of(page, "two").geometry.baseline_pt;
+        assert!(
+            two - one > 30.0,
+            "the distributed paragraphs are spread apart: {one} {two}"
+        );
+    }
+
+    #[test]
+    fn a_table_style_inside_borders_draw_a_grid() {
+        let line =
+            "<a:ln w=\"12700\"><a:solidFill><a:srgbClr val=\"FF0000\"/></a:solidFill></a:ln>";
+        let styles = format!(
+            "<a:tblStyleLst xmlns:a=\"{A}\" def=\"Style1\">\
+             <a:tblStyle styleId=\"Style1\"><a:wholeTbl><a:tcStyle><a:tcBdr>\
+             <a:insideH>{line}</a:insideH><a:insideV>{line}</a:insideV>\
+             </a:tcBdr></a:tcStyle></a:wholeTbl></a:tblStyle></a:tblStyleLst>"
+        );
+        let rows = format!(
+            "<a:tr h=\"457200\">{}{}</a:tr><a:tr h=\"457200\">{}{}</a:tr>",
+            cell_xml("", "A", "", ""),
+            cell_xml("", "B", "", ""),
+            cell_xml("", "C", "", ""),
+            cell_xml("", "D", "", ""),
+        );
+        let shapes = table_frame(
+            "<a:tblPr><a:tableStyleId val=\"Style1\"/></a:tblPr>",
+            &[2_000_000, 2_000_000],
+            &rows,
+        );
+        let parts = deck(
+            WIDESCREEN,
+            &shapes,
+            &[("ppt/tableStyles.xml", styles.into_bytes())],
+        );
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let rules = rules_of(&laid.pages[0]);
+        let middle_x = 2_000_000.0 / page::EMU_PER_POINT;
+        let middle_y = 457_200.0 / page::EMU_PER_POINT;
+        assert!(
+            rules.iter().any(|rule| rule.width_pt < 2.0
+                && rule.height_pt > 2.0
+                && (rule.x_pt + rule.width_pt / 2.0 - middle_x).abs() < 0.1),
+            "the inner vertical grid line is drawn: {rules:?}"
+        );
+        assert!(
+            rules.iter().any(|rule| rule.height_pt < 2.0
+                && rule.width_pt > 2.0
+                && (rule.y_pt + rule.height_pt / 2.0 - middle_y).abs() < 0.1),
+            "the inner horizontal grid line is drawn: {rules:?}"
+        );
+        assert!(
+            rules.iter().all(|rule| {
+                let vertical = rule.width_pt < 2.0 && rule.height_pt > 2.0;
+                let horizontal = rule.height_pt < 2.0 && rule.width_pt > 2.0;
+                (vertical && (rule.x_pt + rule.width_pt / 2.0 - middle_x).abs() < 0.1)
+                    || (horizontal && (rule.y_pt + rule.height_pt / 2.0 - middle_y).abs() < 0.1)
+            }),
+            "only the inner grid lines are drawn: {rules:?}"
+        );
+    }
+
+    #[test]
+    fn a_table_style_outer_borders_draw_no_interior_lines() {
+        let line =
+            "<a:ln w=\"12700\"><a:solidFill><a:srgbClr val=\"FF0000\"/></a:solidFill></a:ln>";
+        let styles = format!(
+            "<a:tblStyleLst xmlns:a=\"{A}\" def=\"Style1\">\
+             <a:tblStyle styleId=\"Style1\"><a:wholeTbl><a:tcStyle><a:tcBdr>\
+             <a:left>{line}</a:left><a:right>{line}</a:right>\
+             <a:top>{line}</a:top><a:bottom>{line}</a:bottom>\
+             </a:tcBdr></a:tcStyle></a:wholeTbl></a:tblStyle></a:tblStyleLst>"
+        );
+        let rows = format!(
+            "<a:tr h=\"457200\">{}{}</a:tr><a:tr h=\"457200\">{}{}</a:tr>",
+            cell_xml("", "A", "", ""),
+            cell_xml("", "B", "", ""),
+            cell_xml("", "C", "", ""),
+            cell_xml("", "D", "", ""),
+        );
+        let shapes = table_frame(
+            "<a:tblPr><a:tableStyleId val=\"Style1\"/></a:tblPr>",
+            &[2_000_000, 2_000_000],
+            &rows,
+        );
+        let parts = deck(
+            WIDESCREEN,
+            &shapes,
+            &[("ppt/tableStyles.xml", styles.into_bytes())],
+        );
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let rules = rules_of(&laid.pages[0]);
+        let width = 4_000_000.0 / page::EMU_PER_POINT;
+        let height = 914_400.0 / page::EMU_PER_POINT;
+        let on_edge = |value: f64, total: f64| value.abs() < 0.1 || (value - total).abs() < 0.1;
+        assert!(
+            rules.iter().all(|rule| {
+                let vertical = rule.width_pt < 2.0 && rule.height_pt > 2.0;
+                let horizontal = rule.height_pt < 2.0 && rule.width_pt > 2.0;
+                (vertical && on_edge(rule.x_pt + rule.width_pt / 2.0, width))
+                    || (horizontal && on_edge(rule.y_pt + rule.height_pt / 2.0, height))
+            }),
+            "only the outer border is drawn: {rules:?}"
+        );
+        assert!(
+            rules
+                .iter()
+                .any(|rule| rule.width_pt < 2.0 && (rule.x_pt + rule.width_pt / 2.0).abs() < 0.1),
+            "the outer left edge is drawn: {rules:?}"
+        );
+        assert!(
+            rules
+                .iter()
+                .any(|rule| rule.height_pt < 2.0 && (rule.y_pt + rule.height_pt / 2.0).abs() < 0.1),
+            "the outer top edge is drawn: {rules:?}"
+        );
+    }
+
+    #[test]
+    fn a_merged_cell_resolves_its_border_against_each_row_neighbour() {
+        let red =
+            "<a:lnL w=\"25400\"><a:solidFill><a:srgbClr val=\"FF0000\"/></a:solidFill></a:lnL>";
+        let rows = format!(
+            "<a:tr h=\"457200\">{}{}</a:tr><a:tr h=\"457200\">{}{}</a:tr>",
+            cell_xml(" rowSpan=\"2\"", "Tall", "", ""),
+            cell_xml("", "Right", "", red),
+            cell_xml(" vMerge=\"1\"", "", "", ""),
+            cell_xml("", "Below", "", ""),
+        );
+        let shapes = table_frame("<a:tblPr/>", &[2_000_000, 2_000_000], &rows);
+        let laid = laid_out(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        let red = page::colour(Some("FF0000")).expect("red");
+        let drawn: Vec<&Rule> = rules_of(page)
+            .into_iter()
+            .filter(|rule| same_colour(rule.colour, red))
+            .collect();
+        let row_height = 457_200.0 / page::EMU_PER_POINT;
+        assert_eq!(drawn.len(), 1, "the direct border is drawn once: {drawn:?}");
+        assert!(
+            (drawn[0].height_pt - row_height).abs() < 0.1,
+            "the direct border spans only its own row segment: {drawn:?}"
+        );
+    }
+
+    #[test]
+    fn just_and_dist_anchor_bodies_and_cells_alike() {
+        let read = |xml: &str| {
+            crate::render::xml::tree(xml.as_bytes())
+                .expect("the element parses")
+                .0
+        };
+        for anchor in ["just", "dist"] {
+            let body = read(&format!("<a:bodyPr xmlns:a=\"{A}\" anchor=\"{anchor}\"/>"));
+            assert!(
+                matches!(Boxed::read(Some(&body)).anchor, Some(Anchor::Distributed)),
+                "bodyPr anchor {anchor} is distributed"
+            );
+            let cell = read(&format!(
+                "<a:tc xmlns:a=\"{A}\"><a:tcPr anchor=\"{anchor}\"/></a:tc>"
+            ));
+            assert!(
+                matches!(cell_anchor(&cell), Anchor::Distributed),
+                "cell anchor {anchor} is distributed"
+            );
+        }
+    }
+
+    #[test]
+    fn a_huge_grid_span_and_column_count_are_clamped_to_the_bound() {
+        let rows = format!(
+            "<a:tr h=\"457200\">{}</a:tr><a:tr h=\"457200\">{}</a:tr>",
+            cell_xml(&format!(" gridSpan=\"{}\"", usize::MAX), "Wide", "", ""),
+            cell_xml(
+                &format!(" vMerge=\"1\" gridSpan=\"{}\"", usize::MAX),
+                "",
+                "",
+                ""
+            ),
+        );
+        let shapes = table_frame("<a:tblPr/>", &[1_000_000, 1_000_000], &rows);
+        let laid = laid_out(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders");
+        assert!(
+            laid.pages[0]
+                .items
+                .iter()
+                .any(|item| matches!(item, Item::Text(text) if text.text == "Wide")),
+            "the spanned cell is drawn"
+        );
+        let bound = vocabulary().engine.pptx_table_columns_max;
+        let columns = vec![10_000_i64; bound + 1];
+        let mut cells = String::new();
+        for index in 0..=bound {
+            if index == bound {
+                cells.push_str(&cell_xml("", "Beyond", "", ""));
+            } else {
+                cells.push_str(&empty_cell_xml("", "", ""));
+            }
+        }
+        let rows = format!("<a:tr h=\"457200\">{cells}</a:tr>");
+        let shapes = table_frame("<a:tblPr/>", &columns, &rows);
+        let laid = laid_out(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders");
+        assert!(
+            !laid.pages[0]
+                .items
+                .iter()
+                .any(|item| matches!(item, Item::Text(text) if text.text == "Beyond")),
+            "a cell past the column bound is left out"
+        );
+        let shapes = table_frame("<a:tblPr/>", &[], &rows);
+        let laid = laid_out(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders");
+        assert!(
+            !laid.pages[0]
+                .items
+                .iter()
+                .any(|item| matches!(item, Item::Text(text) if text.text == "Beyond")),
+            "a cell past the first-row column bound is left out"
+        );
+    }
+
+    #[test]
+    fn a_vertical_band_style_inside_border_draws() {
+        let line =
+            "<a:ln w=\"12700\"><a:solidFill><a:srgbClr val=\"FF0000\"/></a:solidFill></a:ln>";
+        let styles = format!(
+            "<a:tblStyleLst xmlns:a=\"{A}\" def=\"Style1\">\
+             <a:tblStyle styleId=\"Style1\"><a:band1Vert><a:tcStyle><a:tcBdr>\
+             <a:insideV>{line}</a:insideV></a:tcBdr></a:tcStyle></a:band1Vert>\
+             </a:tblStyle></a:tblStyleLst>"
+        );
+        let rows = format!(
+            "<a:tr h=\"457200\">{}{}</a:tr><a:tr h=\"457200\">{}{}</a:tr>",
+            cell_xml("", "A", "", ""),
+            cell_xml("", "B", "", ""),
+            cell_xml("", "C", "", ""),
+            cell_xml("", "D", "", ""),
+        );
+        let shapes = table_frame(
+            "<a:tblPr bandCol=\"1\"><a:tableStyleId val=\"Style1\"/></a:tblPr>",
+            &[2_000_000, 2_000_000],
+            &rows,
+        );
+        let parts = deck(
+            WIDESCREEN,
+            &shapes,
+            &[("ppt/tableStyles.xml", styles.into_bytes())],
+        );
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let rules = rules_of(&laid.pages[0]);
+        let middle_x = 2_000_000.0 / page::EMU_PER_POINT;
+        assert!(
+            rules.iter().any(|rule| rule.width_pt < 2.0
+                && rule.height_pt > 2.0
+                && (rule.x_pt + rule.width_pt / 2.0 - middle_x).abs() < 0.1),
+            "the band's inside vertical border is drawn: {rules:?}"
+        );
+    }
+
+    #[test]
+    fn a_diagonal_cell_border_draws() {
+        let red = page::colour(Some("FF0000")).unwrap();
+        let properties = "<a:lnTlToBr w=\"12700\"><a:solidFill><a:srgbClr val=\"FF0000\"/>\
+                          </a:solidFill></a:lnTlToBr>";
+        let rows = format!(
+            "<a:tr h=\"457200\">{}</a:tr>",
+            cell_xml("", "Diag", "", properties)
+        );
+        let shapes = table_frame("<a:tblPr/>", &[2_000_000], &rows);
+        let laid = laid_out(&deck(WIDESCREEN, &shapes, &[]), Faces::carried()).expect("it renders");
+        let drawn = laid.pages[0].items.iter().any(|item| match item {
+            Item::Shape(shape) => shape.paths.iter().any(|path| {
+                let stroke = path
+                    .stroke
+                    .as_ref()
+                    .is_some_and(|stroke| same_colour(stroke.ink.colour, red));
+                let diagonal = matches!(
+                    (path.segments.first(), path.segments.get(1)),
+                    (
+                        Some(page::PathSegment::Move(x1, y1)),
+                        Some(page::PathSegment::Line(x2, y2))
+                    ) if (x1 - x2).abs() > 1.0 && (y1 - y2).abs() > 1.0
+                );
+                stroke && diagonal
+            }),
+            _ => false,
+        });
+        assert!(drawn, "the diagonal border is drawn");
     }
 }

@@ -41,7 +41,7 @@ use crate::vocabulary::{self, Family, vocabulary};
 use crate::writing::image::{
     DEFAULT_IMAGE_WIDTH, PX_TO_POINTS, Picture, Pixels, image_size, read_create_image,
 };
-use crate::writing::{create, is_js_whitespace, js_truthy, scalar_text};
+use crate::writing::{create, is_js_whitespace, js_truthy, scalar_text, table_cell};
 
 /// A body line's size, the leading it is drawn on, and the space a body block leaves under itself.
 const BODY_SIZE: f64 = 12.0;
@@ -78,6 +78,14 @@ enum Mark {
     },
     /// A table's rule across the text column at `y`.
     Rule { y: f64 },
+    /// A table cell's fill: a rectangle with its lower-left corner at `(x, y)`.
+    Fill {
+        x: f64,
+        y: f64,
+        width: f64,
+        height: f64,
+        colour: (f64, f64, f64),
+    },
     /// The picture at `picture` in the layout's own list, drawn in this box.
     Picture {
         picture: usize,
@@ -325,7 +333,10 @@ impl Walk {
 
     #[expect(
         clippy::cast_precision_loss,
-        reason = "a column count or index is far below the integers a double states exactly"
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        clippy::too_many_lines,
+        reason = "one table block: its rows, cells, fills and page-split lines, with a column count or index far below the integers a double states exactly"
     )]
     fn table(&mut self, block: &Value) -> Result<(), Failure> {
         // A headers list is a row of its own, and a list row with no cells draws nothing but its
@@ -362,38 +373,87 @@ impl Walk {
             // paid for one column at a time rather than up front.
             let mut cells = Vec::new();
             for column in 0..columns {
-                let text = match row.cell(column) {
-                    None => String::new(),
-                    Some(Cell::Value(value)) => scalar_text(value, "a table cell")?,
-                    Some(Cell::Unit(unit)) => from_units(std::slice::from_ref(&unit)),
+                let (text, fill, vertical) = match row.cell(column) {
+                    None => (String::new(), None, None),
+                    Some(Cell::Value(value)) => {
+                        let cell = table_cell(value, "a table cell")?;
+                        (cell.text, cell.fill, cell.vertical)
+                    }
+                    Some(Cell::Unit(unit)) => (from_units(std::slice::from_ref(&unit)), None, None),
                 };
-                cells.push(wrap_text(
-                    self.faces,
-                    &text,
-                    CELL_SIZE,
-                    CELL_INDENT,
-                    column_width,
+                cells.push((
+                    wrap_text(self.faces, &text, CELL_SIZE, CELL_INDENT, column_width),
+                    fill,
+                    vertical,
                 ));
             }
-            let lines = cells.iter().map(Vec::len).max().unwrap_or(0);
+            let mut lines = cells
+                .iter()
+                .map(|(cell, _, _)| cell.len())
+                .max()
+                .unwrap_or(0);
+            if lines == 0 && cells.iter().any(|(_, fill, _)| fill.is_some()) {
+                lines = 1;
+            }
             if self.y - CELL_BASELINE < draw::MARGIN {
                 self.fresh();
             }
             let y = self.y;
             self.page().push(Mark::Rule { y });
-            for line in 0..lines {
+            let mut line = 0;
+            while line < lines {
                 if self.y - CELL_BASELINE < draw::MARGIN {
                     self.fresh();
                 }
-                let baseline = self.y - CELL_BASELINE;
-                for (column, cell) in cells.iter().enumerate() {
-                    let Some(text) = cell.get(line) else {
+                let start_y = self.y;
+                let capacity = (((start_y - CELL_BASELINE - draw::MARGIN) / CELL_LEADING)
+                    .floor()
+                    .max(0.0) as usize)
+                    + 1;
+                let count = (lines - line).min(capacity);
+                let bottom_y = start_y - count as f64 * CELL_LEADING;
+                for (column, (_, fill, _)) in cells.iter().enumerate() {
+                    let Some(fill) = fill else {
                         continue;
                     };
-                    let x = draw::MARGIN + column as f64 * column_width + CELL_INDENT;
-                    self.place(x, baseline, CELL_SIZE, text);
+                    let Some(colour) = hex_colour(fill) else {
+                        continue;
+                    };
+                    self.page().push(Mark::Fill {
+                        x: draw::MARGIN + column as f64 * column_width,
+                        y: bottom_y,
+                        width: column_width,
+                        height: start_y - bottom_y,
+                        colour,
+                    });
                 }
-                self.y -= CELL_LEADING;
+                for offset in 0..count {
+                    let baseline_y = start_y - offset as f64 * CELL_LEADING;
+                    for (column, (cell, _, vertical)) in cells.iter().enumerate() {
+                        let index = line + offset;
+                        let Some(text) = cell.get(index) else {
+                            continue;
+                        };
+                        let slack = lines.saturating_sub(cell.len()) as f64 * CELL_LEADING;
+                        let align_offset = match vertical.as_deref() {
+                            Some("justify" | "distributed") if cell.len() > 1 => {
+                                slack / (cell.len() - 1) as f64 * index as f64
+                            }
+                            Some("center") => slack / 2.0,
+                            Some("bottom") => slack,
+                            _ => 0.0,
+                        };
+                        let x = draw::MARGIN + column as f64 * column_width + CELL_INDENT;
+                        self.place(
+                            x,
+                            baseline_y - CELL_BASELINE - align_offset,
+                            CELL_SIZE,
+                            text,
+                        );
+                    }
+                }
+                self.y = bottom_y;
+                line += count;
             }
             self.y -= CELL_ROW_GAP;
         }
@@ -443,6 +503,16 @@ impl Walk {
         self.y -= height + BODY_SIZE;
         Ok(())
     }
+}
+
+/// The three channels of a six-digit hex colour, each 0..1.
+fn hex_colour(hex: &str) -> Option<(f64, f64, f64)> {
+    let channel = |range: std::ops::Range<usize>| {
+        u8::from_str_radix(hex.get(range)?, 16)
+            .ok()
+            .map(|value| f64::from(value) / 255.0)
+    };
+    Some((channel(0..2)?, channel(2..4)?, channel(4..6)?))
 }
 
 /// One table row as it is read: an array's own cells, a string's UTF-16 code units — the unit
@@ -623,6 +693,25 @@ fn render(mut document: Document, layout: &Layout) -> Result<(Vec<u8>, Vec<Strin
                         draw::number(*y),
                         draw::number(draw::MARGIN + width),
                         draw::number(*y),
+                    );
+                }
+                Mark::Fill {
+                    x,
+                    y,
+                    width,
+                    height,
+                    colour,
+                } => {
+                    let _ = writeln!(
+                        content,
+                        "q {} {} {} rg {} {} {} {} re f Q",
+                        draw::number(colour.0),
+                        draw::number(colour.1),
+                        draw::number(colour.2),
+                        draw::number(*x),
+                        draw::number(*y),
+                        draw::number(*width),
+                        draw::number(*height),
                     );
                 }
                 Mark::Picture {
@@ -938,6 +1027,94 @@ mod tests {
         assert_eq!(
             failure.reason,
             "a table row's stated length must be at most 1000, got: 1000000000"
+        );
+    }
+
+    #[test]
+    fn a_table_cell_states_its_fill_and_vertical_alignment() {
+        let content = vec![serde_json::json!({
+            "type": "table",
+            "rows": [[
+                { "text": "alpha ".repeat(20), "fill": "FFFF00" },
+                { "text": "Bottom", "vertical": "bottom" },
+            ]],
+        })];
+        let layout = layout_content(&content).expect("the cell objects are accepted");
+        let marks = &layout.pages[0];
+        let fills = marks
+            .iter()
+            .filter(|mark| {
+                matches!(
+                    mark,
+                    Mark::Fill { colour, .. }
+                        if (colour.0 - 1.0).abs() < 0.01
+                            && (colour.1 - 1.0).abs() < 0.01
+                            && colour.2.abs() < 0.01
+                )
+            })
+            .count();
+        assert_eq!(fills, 1, "the wrapped cell's fill is one rectangle");
+        let wrapped: Vec<f64> = marks
+            .iter()
+            .filter_map(|mark| match mark {
+                Mark::Text { line, y, .. } if line.contains("alpha") => Some(*y),
+                _ => None,
+            })
+            .collect();
+        let bottom = marks
+            .iter()
+            .find_map(|mark| match mark {
+                Mark::Text { line, y, .. } if line.contains("Bottom") => Some(*y),
+                _ => None,
+            })
+            .expect("the cell's text is drawn");
+        let last = wrapped.iter().copied().fold(f64::INFINITY, f64::min);
+        assert!(
+            (bottom - last).abs() < 0.01,
+            "the bottom-aligned cell stands on the wrapped cell's last line: {bottom} vs {last}"
+        );
+    }
+
+    #[test]
+    fn an_empty_filled_table_cell_draws_its_fill() {
+        let content = vec![serde_json::json!({
+            "type": "table",
+            "rows": [[{ "fill": "00FF00" }]],
+        })];
+        let layout = layout_content(&content).expect("the cell object is accepted");
+        let fills: Vec<&Mark> = layout.pages[0]
+            .iter()
+            .filter(|mark| matches!(mark, Mark::Fill { .. }))
+            .collect();
+        assert_eq!(fills.len(), 1, "the empty cell's fill is drawn");
+        assert!(matches!(fills[0], Mark::Fill { height, .. } if *height > 0.0));
+    }
+
+    #[test]
+    fn a_distributed_table_cell_spreads_its_lines() {
+        let content = vec![serde_json::json!({
+            "type": "table",
+            "rows": [[
+                { "text": "one\ntwo\nthree\nfour\nfive", "fill": "FFFF00" },
+                { "text": "first\nsecond\nthird", "vertical": "distributed" },
+            ]],
+        })];
+        let layout = layout_content(&content).expect("the cell object is accepted");
+        let ys: Vec<f64> = layout.pages[0]
+            .iter()
+            .filter_map(|mark| match mark {
+                Mark::Text { line, y, .. }
+                    if matches!(line.as_str(), "first" | "second" | "third") =>
+                {
+                    Some(*y)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(ys.len(), 3, "the distributed cell's lines are drawn");
+        assert!(
+            ys[0] - ys[1] > CELL_LEADING + 0.01 && ys[1] - ys[2] > CELL_LEADING + 0.01,
+            "the lines are spread apart: {ys:?}"
         );
     }
 }
