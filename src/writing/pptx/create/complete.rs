@@ -18,7 +18,7 @@ use super::super::super::{js_trim, xml};
 use super::super::PRESENTATION;
 use super::super::draw::{TITLE_FONTS, TITLE_PLACEHOLDER, TITLE_SHAPE};
 use super::super::text as slide_text;
-use super::parts;
+use crate::package::family::APP_PART;
 use crate::writing::package::CONTENT_TYPES;
 
 /// The name the writer gives the group of slide titles in the application properties.
@@ -247,12 +247,12 @@ fn declare_titles(package: &mut Package<'_>) {
 
 /// Set the application properties' note count to the slides that really hold notes.
 fn set_note_count(package: &mut Package<'_>, noted: usize) {
-    let Some(text) = package.text(parts::APP) else {
+    let Some(text) = package.text(APP_PART) else {
         return;
     };
     let counted = NOTE_COUNT.replace(text, format!("<Notes>{noted}</Notes>"));
     if counted != text {
-        package.set_text(parts::APP, counted.into_owned());
+        package.set_text(APP_PART, counted.into_owned());
     }
 }
 
@@ -381,7 +381,7 @@ fn with_slide_titles(xml_text: &str, titles: &[String]) -> String {
 
 /// Set the application properties' slide titles to the titles the slides really declare.
 fn set_slide_titles(package: &mut Package<'_>) {
-    let Some(text) = package.text(parts::APP).map(str::to_string) else {
+    let Some(text) = package.text(APP_PART).map(str::to_string) else {
         return;
     };
     let titles: Vec<String> = slide_parts(package.parts)
@@ -391,7 +391,7 @@ fn set_slide_titles(package: &mut Package<'_>) {
         .collect();
     let rewritten = with_slide_titles(&text, &titles);
     if rewritten != text {
-        package.set_text(parts::APP, rewritten);
+        package.set_text(APP_PART, rewritten);
     }
 }
 

@@ -50,16 +50,20 @@ use super::{
     Editor, code_units, edit_text, interpolated, js_number, number_text, quoted, stringified,
 };
 use crate::operation::Failure;
+use crate::package::address::{Accept, column_value, parse_cell};
 use crate::support::{column_letters, escaped_x_string, resolve_part};
 use crate::vocabulary::vocabulary;
 
 use crate::package::family::{
     DRAWING_CONTENT_TYPE, DRAWING_REL_TYPE, WORKBOOK_PART as WORKBOOK,
-    WORKBOOK_RELS_PART as WORKBOOK_RELS, XLSX_CHARTSHEETS_PREFIX as CHARTSHEETS_DIRECTORY,
+    WORKBOOK_RELS_PART as WORKBOOK_RELS, XLSX_BASE, XLSX_CHARTS_PREFIX,
+    XLSX_CHARTSHEETS_PREFIX as CHARTSHEETS_DIRECTORY,
     XLSX_DRAWINGS_DIRECTORY as DRAWINGS_DIRECTORY, XLSX_MEDIA_PREFIX as MEDIA_DIRECTORY,
+    XLSX_PIVOT_CACHE_PREFIX, XLSX_PIVOT_TABLES_PREFIX,
     XLSX_SHEET_CONTENT_TYPE as WORKSHEET_CONTENT_TYPE,
     XLSX_STYLES_CONTENT_TYPE as STYLES_CONTENT_TYPE, XLSX_STYLES_PART as STYLES,
     XLSX_STYLES_REL_TYPE as STYLES_REL_TYPE, XLSX_WORKSHEET_REL_TYPE as WORKSHEET_REL_TYPE,
+    XLSX_WORKSHEETS_PREFIX,
 };
 
 /// The spreadsheet drawing's own namespace, from the vocabulary, and the directories a workbook
@@ -72,18 +76,23 @@ fn xdr_ns() -> &'static str {
 /// A chart, as the format names its part: a chart's colour or style sidecar
 /// (`xl/charts/colors1.xml`) is not one, and raises no caveat of its own.
 static CHART_PART: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^xl/charts/chart[^/]*\.xml$").expect("the chart part's own name must be a pattern")
+    Regex::new(&format!(r"^{XLSX_CHARTS_PREFIX}chart[^/]*\.xml$"))
+        .expect("the chart part's own name must be a pattern")
 });
 
 /// The pivot table and pivot cache parts a workbook may carry: a pivot's cached values are as
 /// stale as a chart's after a value or an address moves.
 static PIVOT_TABLE_PART: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^xl/pivotTables/pivotTable[^/]*\.xml$")
-        .expect("a pivot table's own part name must be a pattern")
+    Regex::new(&format!(
+        r"^{XLSX_PIVOT_TABLES_PREFIX}pivotTable[^/]*\.xml$"
+    ))
+    .expect("a pivot table's own part name must be a pattern")
 });
 static PIVOT_CACHE_PART: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^xl/pivotCache/pivotCache(?:Definition|Records)[^/]*\.xml$")
-        .expect("a pivot cache's own part name must be a pattern")
+    Regex::new(&format!(
+        r"^{XLSX_PIVOT_CACHE_PREFIX}pivotCache(?:Definition|Records)[^/]*\.xml$"
+    ))
+    .expect("a pivot cache's own part name must be a pattern")
 });
 
 /// An element's own `r` attribute on its open tag, matched without reading the tag's body.
@@ -268,8 +277,12 @@ fn row_cells(row_xml: &str) -> Result<Vec<SheetCell>, Failure> {
     let mut column = 0usize;
     for found in cells.find_iter(row_xml) {
         let text = found.as_str();
-        let address = xml::attribute_value(text, "r").filter(|value| is_cell_reference(value));
-        let index = address.and_then(xml::column_of).unwrap_or(column);
+        let address =
+            xml::attribute_value(text, "r").and_then(|value| parse_cell(value, Accept::EDIT));
+        let index = address
+            .as_ref()
+            .and_then(|address| column_value(address.column.as_ref()?.text))
+            .unwrap_or(column);
         column = index.saturating_add(1);
         out.push(SheetCell {
             start: found.start(),
@@ -298,25 +311,6 @@ fn used_range(sheet: &str) -> Result<(u64, usize), Failure> {
         }
     }
     Ok((row_max, column_max))
-}
-
-/// Whether `value` is a cell reference: letters then digits, the shape a cell's `r` states.
-fn is_cell_reference(value: &str) -> bool {
-    let mut letters = 0usize;
-    let mut digits = 0usize;
-    for character in value.chars() {
-        if character.is_ascii_alphabetic() {
-            if digits > 0 {
-                return false;
-            }
-            letters += 1;
-        } else if character.is_ascii_digit() {
-            digits += 1;
-        } else {
-            return false;
-        }
-    }
-    letters > 0 && digits > 0
 }
 
 // ── the duplicate-address check ────────────────────────────────────────────────────────────────
@@ -386,7 +380,7 @@ fn address_counts(sheet: &str) -> Option<AddressCounts> {
         for cell in row_cells(&row.xml).ok()? {
             counts.bump(
                 xml::attribute_value(&cell.xml, "r")
-                    .filter(|value| is_cell_reference(value))
+                    .filter(|value| parse_cell(value, Accept::EDIT).is_some())
                     .map_or_else(
                         || format!("{}{}", column_letters(cell.column), row.number),
                         str::to_uppercase,
@@ -527,8 +521,13 @@ fn workbook_sheet_list(editor: &mut Editor) -> Result<SheetList, Failure> {
                 id: id.map(str::to_string),
                 rel_type: relation.map(|entry| entry.kind.clone()),
                 part: target.map_or_else(
-                    || format!("xl/worksheets/sheet{}.xml", index.saturating_add(1)),
-                    |target| resolve_part("xl/", target),
+                    || {
+                        format!(
+                            "{XLSX_WORKSHEETS_PREFIX}sheet{}.xml",
+                            index.saturating_add(1)
+                        )
+                    },
+                    |target| resolve_part(XLSX_BASE, target),
                 ),
                 named: target.is_some(),
                 text: text.to_string(),
@@ -665,7 +664,7 @@ fn cell_address(value: Option<&Value>, what: &str) -> Result<Address, Failure> {
             ],
         )));
     }
-    let Some(column) = crate::package::address::column_value(letters) else {
+    let Some(column) = column_value(letters) else {
         return Err(Failure::usage(marks.format(
             "edit_address_column",
             &[
@@ -690,10 +689,7 @@ fn cell_address(value: Option<&Value>, what: &str) -> Result<Address, Failure> {
 
 /// The letters and digits of an A1 reference, `None` for a value in another shape.
 fn split_address(value: &str) -> Option<(&str, &str)> {
-    let address = crate::package::address::parse_cell(value)?;
-    if address.absolute() {
-        return None;
-    }
+    let address = parse_cell(value, Accept::EDIT)?;
     Some((address.column?.text, address.row?.text))
 }
 
@@ -727,7 +723,7 @@ fn column_number(value: Option<&Value>) -> Result<u64, Failure> {
         (1..=COLUMN_LETTERS_MAX).contains(&text.chars().count())
             && text.chars().all(|character| character.is_ascii_uppercase())
     });
-    let column = text.filter(|_| shape).and_then(xml::column_of);
+    let column = text.filter(|_| shape).and_then(column_value);
     match column {
         Some(column) if column.saturating_add(1) <= sheet_column_max() => {
             Ok(u64::try_from(column.saturating_add(1)).unwrap_or(u64::MAX))
@@ -1585,8 +1581,8 @@ fn shift_sheet_data(sheet: &str, kind: &str, at: u64, delta: i64) -> String {
         let row_xml = row.get(0).map_or("", |found| found.as_str());
         let shifted = cells.replace_all(row_xml, |cell: &regex::Captures<'_>| {
             let cell_xml = cell.get(0).map_or("", |found| found.as_str());
-            let Some(reference) =
-                xml::attribute_value(cell_xml, "r").filter(|value| is_cell_reference(value))
+            let Some(reference) = xml::attribute_value(cell_xml, "r")
+                .filter(|value| parse_cell(value, Accept::EDIT).is_some())
             else {
                 return cell_xml.to_string();
             };
@@ -1694,7 +1690,7 @@ fn widen_dimension(sheet: &str, row: u64, column: usize) -> Result<String, Failu
     let mut columns = vec![column.saturating_add(1)];
     let mut rows = vec![row];
     for cell in cells.into_iter().flatten() {
-        columns.push(xml::column_of(cell.0).unwrap_or_default().saturating_add(1));
+        columns.push(column_value(cell.0).unwrap_or_default().saturating_add(1));
         rows.push(cell.1.parse().unwrap_or_default());
     }
     let low = format!(
@@ -2136,7 +2132,7 @@ mod tests {
     fn a_column_name_and_its_index_are_one_reading_of_the_grid() {
         for (index, name) in [(0, "A"), (1, "B"), (25, "Z"), (26, "AA"), (701, "ZZ")] {
             assert_eq!(column_letters(index), name);
-            assert_eq!(xml::column_of(name), Some(index));
+            assert_eq!(column_value(name), Some(index));
         }
     }
 

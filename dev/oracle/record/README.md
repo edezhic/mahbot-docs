@@ -126,12 +126,15 @@ faces moved is refused rather than read as this machine's.
 
 `identity.json` also names the reading that grouped the recorded lines, pictures, painted areas and
 strokes and the band it grouped them by — the reading's own source digest and `line_band_pt`. The
-digest covers every module the extraction uses: `../src/positions.rs`, the walk, `../src/pages.rs`,
-the page box and content streams it walks, and `../src/ink.rs`, its ink rule and drawn faces. A
-change to any of them changes what the recorded pages mean, so verification refuses the record
-until it is re-recorded. `comparison` names the canonical comparison model and the comparison
-harness that decide what counts as the same document, by the digest of their sources; a change to
-any of them moves that digest and makes the record stale until it is re-recorded.
+digest covers every top-level module under `../src` that the extraction uses, discovered by
+directory: `positions.rs` (the walk), `pages.rs` (the page box and content streams it walks),
+`ink.rs` (its ink rule and drawn faces), and `lib.rs` (the form depth and containment). Only the
+non-extractor sources listed in `../src/lib.rs`'s `EXTRACTOR_EXCLUDED` are left out, each with the
+reason stated beside it for deciding no extracted coordinate. A change to any included module
+changes what the recorded pages mean, so verification refuses the record until it is re-recorded.
+`comparison` names the canonical comparison model and the comparison harness that decide what
+counts as the same document, by the digest of their sources; a change to any of them moves that
+digest and makes the record stale until it is re-recorded.
 
 `pixel-fractions.json` is the ratchet beside the entry: each compared Office page's pixel class and
 pixel counts, with the fraction they state, recorded for the comparison to compare against. It is

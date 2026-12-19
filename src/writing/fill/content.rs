@@ -443,7 +443,8 @@ fn relationship_types(parts: &[(String, Vec<u8>)]) -> Result<Vec<(String, String
     let Some((_, bytes)) = parts.iter().find(|(name, _)| name == ROOT_RELS) else {
         return Ok(Vec::new());
     };
-    let declared = crate::package::rels::parse_any(bytes).map_err(|_| errors::invalid_xml())?;
+    let declared =
+        crate::package::rels::parse_any(bytes, None).map_err(|_| errors::invalid_xml())?;
     if declared.cut || declared.lost_chunk {
         return Err(errors::invalid_xml());
     }

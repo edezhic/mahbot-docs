@@ -33,7 +33,7 @@ use std::sync::LazyLock;
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
 
-use crate::support::{append_entity, next_event};
+use crate::support::{Step, append_entity, step};
 use crate::vocabulary::vocabulary;
 
 /// The property containers a construct may state: how it is drawn, never what it says.
@@ -295,8 +295,8 @@ pub(crate) fn read(
     let mut lost_chunk = false;
     let mut buffer = Vec::new();
     loop {
-        match next_event(reader, &mut buffer) {
-            Ok(Some(Event::Start(event))) => {
+        match step(reader, &mut buffer) {
+            Step::Event(Event::Start(event)) => {
                 depth += 1;
                 if depth <= depth_max && elements < elements_max {
                     elements += 1;
@@ -305,7 +305,7 @@ pub(crate) fn read(
                     cut = true;
                 }
             }
-            Ok(Some(Event::Empty(event))) => {
+            Step::Event(Event::Empty(event)) => {
                 if depth < depth_max && elements < elements_max {
                     elements += 1;
                     push_child(&mut root, &mut stack, Element::of_start(&event));
@@ -313,7 +313,7 @@ pub(crate) fn read(
                     cut = true;
                 }
             }
-            Ok(Some(Event::End(_))) => {
+            Step::Event(Event::End(_)) => {
                 if depth == 0 {
                     return Some(Parsed {
                         element: root,
@@ -328,14 +328,14 @@ pub(crate) fn read(
                     push_child(&mut root, &mut stack, done);
                 }
             }
-            Ok(Some(Event::Text(event))) => {
+            Step::Event(Event::Text(event)) => {
                 if stack.len() == depth
                     && let Some(open) = stack.last_mut()
                 {
                     open.text.push_str(&event.xml10_content());
                 }
             }
-            Ok(Some(Event::GeneralRef(reference))) => {
+            Step::Event(Event::GeneralRef(reference)) => {
                 if stack.len() == depth
                     && let Some(open) = stack.last_mut()
                 {
@@ -345,7 +345,7 @@ pub(crate) fn read(
             // A part that ends inside the equation is cut short, as it is anywhere else: the
             // constructs still open are closed where the bytes stop, so the equation says what it
             // read, and the caller is told the rest was not there.
-            Ok(Some(Event::Eof)) => {
+            Step::Event(Event::Eof) => {
                 while let Some(done) = stack.pop() {
                     push_child(&mut root, &mut stack, done);
                 }
@@ -355,9 +355,9 @@ pub(crate) fn read(
                     lost_chunk,
                 });
             }
-            Ok(None) => lost_chunk = true,
-            Ok(Some(_)) => {}
-            Err(_) => return None,
+            Step::LostChunk => lost_chunk = true,
+            Step::Event(_) => {}
+            Step::Cut(_) | Step::Malformed(_) => return None,
         }
         buffer.clear();
     }
@@ -480,8 +480,8 @@ pub(crate) fn part_states(xml: &[u8], find: &str) -> bool {
     let mut reader = Reader::from_reader(xml);
     let mut buffer = Vec::new();
     loop {
-        match next_event(&mut reader, &mut buffer) {
-            Ok(Some(Event::Start(event)))
+        match step(&mut reader, &mut buffer) {
+            Step::Event(Event::Start(event))
                 if matches!(event.local_name().as_ref(), "oMath" | "oMathPara") =>
             {
                 if let Some(parsed) = read(
@@ -494,8 +494,8 @@ pub(crate) fn part_states(xml: &[u8], find: &str) -> bool {
                     return true;
                 }
             }
-            Ok(Some(Event::Eof)) | Err(_) => return false,
-            Ok(Some(_) | None) => {}
+            Step::Event(Event::Eof) | Step::Cut(_) | Step::Malformed(_) => return false,
+            Step::Event(_) | Step::LostChunk => {}
         }
         buffer.clear();
     }

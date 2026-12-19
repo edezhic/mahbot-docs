@@ -90,7 +90,11 @@ use super::super::image::{
 use super::super::{create, js_round, js_trim, js_truthy, package, scalar_text};
 use super::draw::{TITLE_POINTS, TITLE_SHAPE};
 use super::{EMU_PER_INCH, FIRST_SLIDE_ID};
-use crate::deck::{BODY_WIDTH_INCHES, PRESENTATION, TITLE_INCHES};
+use crate::deck::{BODY_WIDTH_INCHES, TITLE_INCHES};
+use crate::package::family::{
+    APP_PART, CORE_PART, PPTX_MEDIA_PREFIX, PPTX_NOTES_SLIDES_PREFIX, PPTX_SLIDES_PREFIX,
+    PRESENTATION,
+};
 use crate::support::rels_part_for;
 
 use crate::operation::{Failure, Outcome, Request};
@@ -139,7 +143,7 @@ pub(super) struct Media {
 impl Media {
     /// The part's name in the archive.
     fn part(&self) -> String {
-        format!("ppt/media/{}", self.name)
+        format!("{PPTX_MEDIA_PREFIX}{}", self.name)
     }
 
     /// The part the slide's relationship targets: the part's name relative to `ppt/slides`.
@@ -662,8 +666,8 @@ fn assemble(deck: Deck) -> Vec<(String, Vec<u8>)> {
         parts::content_types(&slides),
     );
     captured(&mut parts, parts::Group::Root);
-    push(&mut parts, parts::APP, parts::app(&slides));
-    push(&mut parts, parts::CORE, parts::core());
+    push(&mut parts, APP_PART, parts::app(&slides));
+    push(&mut parts, CORE_PART, parts::core());
     push(
         &mut parts,
         &rels_part_for(PRESENTATION),
@@ -675,27 +679,29 @@ fn assemble(deck: Deck) -> Vec<(String, Vec<u8>)> {
     captured(&mut parts, parts::Group::Layouts);
     let mut noted = 0usize;
     for slide in slides {
+        let slide_part = format!("{PPTX_SLIDES_PREFIX}slide{}.xml", slide.number);
         push(
             &mut parts,
-            &format!("ppt/slides/slide{}.xml", slide.number),
+            &slide_part,
             shapes::slide(slide.number, &slide.objects),
         );
         let text = parts::notes_text(&slide);
         push(
             &mut parts,
-            &format!("ppt/slides/_rels/slide{}.xml.rels", slide.number),
+            &rels_part_for(&slide_part),
             parts::slide_rels(&slide, text.is_some()),
         );
         if let Some(text) = &text {
             noted += 1;
+            let notes_part = format!("{PPTX_NOTES_SLIDES_PREFIX}notesSlide{}.xml", slide.number);
             push(
                 &mut parts,
-                &format!("ppt/notesSlides/notesSlide{}.xml", slide.number),
+                &notes_part,
                 shapes::notes_slide(slide.number, text),
             );
             push(
                 &mut parts,
-                &format!("ppt/notesSlides/_rels/notesSlide{}.xml.rels", slide.number),
+                &rels_part_for(&notes_part),
                 parts::notes_slide_rels(slide.number),
             );
         }

@@ -101,9 +101,10 @@ use crate::vocabulary::vocabulary;
 use crate::writing::docx::layout::read::{self, attribute_any, on, twips};
 use crate::writing::docx::layout::text::{Font, tab_stop};
 
+use self::word::Count;
 use super::frame::{Holds, Media, Stated};
 use super::package::Package;
-use super::page::{self, Count};
+use super::page;
 use super::shape::{
     Arrow, ArrowSize, ArrowType, Effect, Fill, Gradient, GradientKind, Ink, Issue, LineCap,
     LineJoin, Orientation, Placement as GroupPlacement, ShapePaint, Stroke, Transform,
@@ -116,6 +117,7 @@ use super::{Item, Laid, Page, Rule, Text, parsed};
 
 mod numbering;
 mod sections;
+pub(crate) mod word;
 
 /// Lay a docx document out as its pages.
 ///
@@ -5471,17 +5473,27 @@ impl Band {
             self.end_spaces = other.end_spaces;
         }
     }
+}
 
-    /// Add this band to `bands`, joining the last when it continues the same decoration.
-    fn push(self, bands: &mut Vec<Self>) {
-        if let Some(last) = bands.last_mut()
-            && last.joins(&self)
-        {
-            last.merge(&self);
-        } else {
-            bands.push(self);
-        }
+/// Add `item` to `bands`, joining the last when `joins` says it continues the same decoration.
+fn push_band<T>(
+    bands: &mut Vec<T>,
+    item: T,
+    joins: impl Fn(&T, &T) -> bool,
+    merge: impl FnOnce(&mut T, T),
+) {
+    if let Some(last) = bands.last_mut()
+        && joins(last, &item)
+    {
+        merge(last, item);
+    } else {
+        bands.push(item);
     }
+}
+
+/// Whether two bands of the same style join into one.
+fn style_joins<S: PartialEq>(last_style: &S, last: &Band, style: &S, band: &Band) -> bool {
+    last_style == style && last.joins(band)
 }
 
 /// How one decoration rule of `band` is restated when a page count on the line grows: the band's
@@ -5495,8 +5507,8 @@ fn rule_restate(
     line_id: page::LineId,
     rtl: bool,
     dash: Option<(f64, f64)>,
-) -> page::RuleRestate {
-    let mut restate = page::RuleRestate {
+) -> word::RuleRestate {
+    let mut restate = word::RuleRestate {
         id: line_id,
         start_order: Some(band.start_order),
         end_order: Some(band.end_order),
@@ -5542,37 +5554,10 @@ struct UnderlineBand {
     counts: Vec<Band>,
 }
 
-impl UnderlineBand {
-    fn push(self, bands: &mut Vec<Self>) {
-        if let Some(last) = bands.last_mut()
-            && last.style == self.style
-            && last.band.joins(&self.band)
-        {
-            last.band.merge(&self.band);
-            last.counts.extend(self.counts.iter().copied());
-        } else {
-            bands.push(self);
-        }
-    }
-}
-
 /// A strikethrough band and its style.
 struct StrikeBand {
     band: Band,
     style: page::StrikeStyle,
-}
-
-impl StrikeBand {
-    fn push(self, bands: &mut Vec<Self>) {
-        if let Some(last) = bands.last_mut()
-            && last.style == self.style
-            && last.band.joins(&self.band)
-        {
-            last.band.merge(&self.band);
-        } else {
-            bands.push(self);
-        }
-    }
 }
 
 /// How a section's columns balance on the last page they fill.
@@ -5606,7 +5591,7 @@ struct Planned {
 #[derive(Default)]
 struct ShapeItems {
     items: Vec<Item>,
-    inlines: Vec<page::Inline>,
+    inlines: Vec<word::Inline>,
 }
 
 impl ShapeItems {
@@ -5614,7 +5599,7 @@ impl ShapeItems {
         let offset = self.items.len();
         self.items.extend(other.items);
         for inline in other.inlines {
-            self.inlines.push(page::Inline {
+            self.inlines.push(word::Inline {
                 range: inline.range.start.saturating_add(offset)
                     ..inline.range.end.saturating_add(offset),
                 ..inline
@@ -6426,7 +6411,10 @@ impl<'a> Layout<'a> {
                     .to_string(),
             );
         }
-        let (x, y) = anchored.unwrap_or((self.column_left, line.top + Self::line_height(line)));
+        let (x, y) = anchored.unwrap_or((
+            self.column_left,
+            line.top + line_height(line.natural(), line, None),
+        ));
         let mut section = self.section.clone();
         section.page.left = x;
         section.page.right = (section.page.width - x - width).max(0.0);
@@ -6451,13 +6439,6 @@ impl<'a> Layout<'a> {
         if anchored.is_none() {
             self.y = self.y.max(bottom);
         }
-    }
-
-    /// The height of the line being built, so a box that states no anchor starts below it.
-    fn line_height(line: &Line<'_>) -> f64 {
-        line.natural()
-            .max(line.tallest)
-            .max(line.math_ascent + line.math_descent)
     }
 
     /// Where an anchored drawing stands on the page, or `None` when its anchor names something this
@@ -6540,7 +6521,7 @@ impl<'a> Layout<'a> {
                 "margin" | "topMargin" => Some(down),
                 "bottomMargin" | "insideMargin" | "outsideMargin" => Some(0.0),
                 "paragraph" => Some((self.bottom - paragraph_top).max(0.0)),
-                "line" => Some(Self::line_height(line)),
+                "line" => Some(line_height(line.natural(), line, None)),
                 _ => None,
             },
             height,
@@ -7768,7 +7749,7 @@ impl<'a> Layout<'a> {
         right: f64,
     ) {
         if self.dry_run {
-            let height = line_height(line.natural(), line, format);
+            let height = line_height(line.natural(), line, Some(format));
             self.planned.push(height);
             self.y += height;
             self.at_top = false;
@@ -7864,7 +7845,7 @@ impl<'a> Layout<'a> {
                     shape: None,
                     reported: None,
                     clip_x: None,
-                    word: Some(page::WordText {
+                    word: Some(word::WordText {
                         line_id: None,
                         restate_id: None,
                         restate_spaces: seen_spaces,
@@ -7956,7 +7937,7 @@ impl<'a> Layout<'a> {
                         .maps_case()
                         .then(|| piece.reported.unwrap_or(piece.text).to_owned()),
                     clip_x: segment.clip,
-                    word: Some(page::WordText {
+                    word: Some(word::WordText {
                         line_id: None,
                         restate_id: None,
                         restate_spaces: seen_spaces,
@@ -8141,11 +8122,11 @@ impl<'a> Layout<'a> {
         }
         let restate_align = match format.alignment {
             Alignment::Justified | Alignment::Distributed if justify => {
-                page::RestateAlign::Justified
+                word::RestateAlign::Justified
             }
-            Alignment::Right => page::RestateAlign::Right,
-            Alignment::Center => page::RestateAlign::Center,
-            _ => page::RestateAlign::Left,
+            Alignment::Right => word::RestateAlign::Right,
+            Alignment::Center => word::RestateAlign::Center,
+            _ => word::RestateAlign::Left,
         };
         if !counts.is_empty() {
             // The room the line's spaces have to shrink into before any of them closes up: each
@@ -8157,7 +8138,7 @@ impl<'a> Layout<'a> {
             };
             self.page.restate_line(
                 line_id,
-                page::RestateLayout::new(
+                word::RestateLayout::new(
                     restate_align,
                     line.direction,
                     left,
@@ -8227,7 +8208,14 @@ impl<'a> Layout<'a> {
             let x = run.item.geometry.x_pt;
             let end = x + run.item.width();
             if let Some(colour) = run.highlight {
-                run.band(x, end, colour).push(&mut highlights);
+                push_band(
+                    &mut highlights,
+                    run.band(x, end, colour),
+                    Band::joins,
+                    |last, band| {
+                        last.merge(&band);
+                    },
+                );
             }
             if run.underline != page::UnderlineStyle::None {
                 let colour = run.underline_colour.unwrap_or(run.item.style.colour);
@@ -8242,19 +8230,30 @@ impl<'a> Layout<'a> {
                 } else {
                     Vec::new()
                 };
-                UnderlineBand {
-                    band,
-                    style: run.underline,
-                    counts,
-                }
-                .push(&mut underlines);
+                push_band(
+                    &mut underlines,
+                    UnderlineBand {
+                        band,
+                        style: run.underline,
+                        counts,
+                    },
+                    |last, item| style_joins(&last.style, &last.band, &item.style, &item.band),
+                    |last, item| {
+                        last.band.merge(&item.band);
+                        last.counts.extend(item.counts);
+                    },
+                );
             }
             if run.strike != page::StrikeStyle::None {
-                StrikeBand {
-                    band: run.band(x, end, run.item.style.colour),
-                    style: run.strike,
-                }
-                .push(&mut strikes);
+                push_band(
+                    &mut strikes,
+                    StrikeBand {
+                        band: run.band(x, end, run.item.style.colour),
+                        style: run.strike,
+                    },
+                    |last, item| style_joins(&last.style, &last.band, &item.style, &item.band),
+                    |last, item| last.band.merge(&item.band),
+                );
             }
         }
         for band in highlights {
@@ -9265,8 +9264,8 @@ fn union_faces(
 
 /// How tall a line is: the height its faces give it under the paragraph's line rule — never less than
 /// the text, the tallest picture or the tallest equation on it.
-fn line_height(natural: f64, line: &Line<'_>, format: &ParagraphFormat) -> f64 {
-    let rule = match format.line_spacing {
+fn line_height(natural: f64, line: &Line<'_>, format: Option<&ParagraphFormat>) -> f64 {
+    let rule = match format.and_then(|format| format.line_spacing) {
         Some(LineSpacing::Exact(points)) => points,
         Some(LineSpacing::AtLeast(points)) => natural.max(points),
         Some(LineSpacing::Multiple(times)) => natural * times,
@@ -9287,7 +9286,7 @@ fn line_reach(
     format: &ParagraphFormat,
 ) -> (f64, f64, Option<String>) {
     let (ascent, descent, gap, standing) = union_faces(faces, runs, counts, mark);
-    let height = line_height(ascent + descent + gap, line, format);
+    let height = line_height(ascent + descent + gap, line, Some(format));
     let (mut ascent, mut descent) = super::math::reach(
         height,
         (ascent, descent),

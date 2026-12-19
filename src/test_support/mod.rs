@@ -156,11 +156,11 @@ fn formula_value(value: &crate::formula::Value) -> FormulaValue {
 }
 
 /// A column's index, counted from zero, from the letters a cell address spells it with — the
-/// crate's own rule ([`crate::support::column_index`]), so a comparison outside the crate reads an
-/// address the way the engine does.
+/// crate's own rule ([`crate::package::address::leading_column`]), so a comparison outside the
+/// crate reads an address the way the engine does.
 #[must_use]
 pub fn column_index(letters: &str) -> Option<u32> {
-    crate::support::column_index(letters)
+    crate::package::address::leading_column(letters)
 }
 
 /// A column's letters from its index, counted from zero — the crate's own rule

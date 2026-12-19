@@ -14,6 +14,10 @@ use quick_xml::events::Event;
 
 use super::text::Font;
 use crate::operation::Failure;
+use crate::package::family::{
+    DOCX_BODY_PART, DOCX_FOOTER_PART, DOCX_FOOTNOTES_PART, DOCX_HEADER_PART, DOCX_NUMBERING_PART,
+    DOCX_SETTINGS_PART, DOCX_STYLES_PART,
+};
 
 /// One page's geometry, in points: the page's own size, its margins, and where its header and footer
 /// stand from the page's top and bottom edges.
@@ -297,19 +301,19 @@ impl Content {
                 .find(|(part, _)| part == name)
                 .map(|(_, bytes)| bytes.as_slice())
         };
-        let styles = Styles::read(part("word/styles.xml"), part("word/numbering.xml"))?;
-        let document = part("word/document.xml").ok_or_else(Failure::engine)?;
+        let styles = Styles::read(part(DOCX_STYLES_PART), part(DOCX_NUMBERING_PART))?;
+        let document = part(DOCX_BODY_PART).ok_or_else(Failure::engine)?;
         let mut counters = Counters::new();
         let (blocks, page) = read_body(document, &styles, &mut counters)?;
-        let header = part("word/header1.xml")
+        let header = part(DOCX_HEADER_PART)
             .map(|bytes| read_blocks(bytes, &styles, &mut counters))
             .transpose()?
             .unwrap_or_default();
-        let footer = part("word/footer1.xml")
+        let footer = part(DOCX_FOOTER_PART)
             .map(|bytes| read_blocks(bytes, &styles, &mut counters))
             .transpose()?
             .unwrap_or_default();
-        let footnotes = part("word/footnotes.xml")
+        let footnotes = part(DOCX_FOOTNOTES_PART)
             .map(|bytes| read_footnotes(bytes, &styles, &mut counters))
             .transpose()?
             .unwrap_or_default();
@@ -319,7 +323,7 @@ impl Content {
             header,
             footer,
             footnotes,
-            compatibility_mode: match part("word/settings.xml") {
+            compatibility_mode: match part(DOCX_SETTINGS_PART) {
                 Some(settings) => compatibility_mode(settings)?,
                 None => word_2007_mode(),
             },

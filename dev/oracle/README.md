@@ -243,8 +243,9 @@ work.
 
 ```
 record/
-  identity.json                  the tool that wrote it, the page reading's source digest (the walk
-                                 and the page it walks) and the line band it grouped by, the
+  identity.json                  the tool that wrote it, the page reading's source digest (every
+                                 extractor module discovered by directory, non-extractor harnesses
+                                 excluded) and the line band it grouped by, the
                                  reference, the invocation, the pinned locale and paper, the font
                                  set the reference was given and the digest of every face a page
                                  drew in, and the engine's own face set with the digest of every

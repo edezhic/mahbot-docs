@@ -1,10 +1,8 @@
 //! The one reader of `[Content_Types].xml`: its `Override` and `Default` declarations and the
 //! content type each part resolves to.
 
+use crate::package::family::CONTENT_TYPES;
 use crate::support::{element_pattern, pattern};
-
-/// The content-type part's own name.
-pub(crate) const CONTENT_TYPES: &str = "[Content_Types].xml";
 
 /// One `Override` or `Default` declaration, in document order.
 pub(crate) struct ContentTypes {

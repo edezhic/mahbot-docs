@@ -25,17 +25,13 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 use crate::names::Scopes;
+use crate::package::family::{
+    PPT_BASE, PPTX_SLIDE_LAYOUTS_PREFIX, PPTX_SLIDES_PREFIX, PRESENTATION,
+};
 use crate::support::{
     attr, mark, numbered_parts, one_line, part_directory, rel_id, rels_part_for, resolve_part,
 };
 use quick_xml::events::BytesStart;
-
-/// The part that lists the deck's masters.
-pub(crate) const PRESENTATION: &str = "ppt/presentation.xml";
-/// The base every presentation relationship target resolves against.
-pub(crate) const PPT_BASE: &str = "ppt/";
-/// The prefix a layout part's own name numbers it by, when no master lists it.
-const LAYOUT_BASE: &str = "ppt/slideLayouts/slideLayout";
 
 /// The title's frame on the 16:9 deck, in inches: the create arm lays a title out at it and a slide
 /// edit writes it as EMU.
@@ -129,7 +125,7 @@ impl Listed {
 /// is the order a deck's slides are numbered in when the presentation's own list names none, and the
 /// same part-number order [`layouts`] lists a deck's layouts in.
 pub(crate) fn numbered_slides(names: &[impl AsRef<str>]) -> Vec<String> {
-    let mut numbered = numbered_parts(names, "ppt/slides/slide");
+    let mut numbered = numbered_parts(names, &format!("{PPTX_SLIDES_PREFIX}slide"));
     numbered.sort();
     numbered.into_iter().map(|(_, name)| name).collect()
 }
@@ -183,7 +179,8 @@ pub(crate) fn layouts(parts: &mut impl Parts) -> Vec<Listed> {
         // `p:sldMasterIdLst` is optional, so a legal deck may name no master while the package
         // still carries its layout parts. They are taken in part-number order.
         let names = parts.names();
-        let mut numbered = numbered_parts(&names, LAYOUT_BASE);
+        let mut numbered =
+            numbered_parts(&names, &format!("{PPTX_SLIDE_LAYOUTS_PREFIX}slideLayout"));
         numbered.sort();
         for (_, part) in numbered {
             let name = layout_name(parts, &part);
@@ -240,20 +237,13 @@ fn relationship_entries(
     rels: &str,
 ) -> Option<Vec<crate::package::rels::Relationship>> {
     let bytes = parts.part(rels)?;
-    match crate::package::rels::parse(&bytes) {
-        Ok(declared) => {
-            let mut lines = Vec::new();
-            crate::support::note_ending(&mut lines, rels, declared.cut, declared.lost_chunk);
-            for line in lines {
-                parts.unreadable(line);
-            }
-            Some(declared.entries.unwrap_or_default())
-        }
-        Err(fault) => {
-            parts.unreadable(crate::support::part_note(rels, &fault));
-            None
-        }
+    let mut lines = Vec::new();
+    let declared =
+        crate::package::rels::reported(crate::package::rels::parse(&bytes), rels, &mut lines);
+    for line in lines {
+        parts.unreadable(line);
     }
+    declared.map(|declared| declared.entries.unwrap_or_default())
 }
 
 /// The family a placeholder belongs to for a master lookup.

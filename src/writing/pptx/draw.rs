@@ -28,11 +28,12 @@ use super::super::{
 };
 use super::layout::Placeholder;
 use super::{
-    EMU_PER_INCH, HUNDREDTHS, MEDIA, REL_BASE, SLIDE_LANG, SLIDES, TABLE_TEXT_POINTS,
-    addressed_slide, slide_size,
+    EMU_PER_INCH, HUNDREDTHS, MEDIA, SLIDE_LANG, SLIDES, TABLE_TEXT_POINTS, addressed_slide,
+    slide_size,
 };
 use crate::deck::{BODY_WIDTH_INCHES, CONTENT_PLACE, TITLE_INCHES};
 use crate::operation::Failure;
+use crate::package::family::{REL_BASE, REL_IMAGE, REL_NOTES_MASTER, REL_SLIDE, REL_SLIDE_LAYOUT};
 use crate::vocabulary::{
     pptx_default_size, slide_position_fraction, slide_size_fraction, vocabulary,
 };
@@ -384,9 +385,8 @@ pub(super) fn new_slide_xml(
 /// a name the deck's own package states, so it is escaped rather than written raw.
 pub(super) fn new_slide_rels_xml(layout: &str) -> String {
     format!(
-        "{}<Relationship Id=\"rId1\" Type=\"{base}slideLayout\" Target=\"{target}\"/></Relationships>",
+        "{}<Relationship Id=\"rId1\" Type=\"{REL_BASE}{REL_SLIDE_LAYOUT}\" Target=\"{target}\"/></Relationships>",
         relationships_open(),
-        base = REL_BASE,
         target = xml::xml_escape(&opc::relative_target(SLIDES, layout)),
     )
 }
@@ -423,9 +423,8 @@ pub(super) fn new_notes_xml(text: &str) -> String {
 /// notes it holds, and to the master it draws through.
 pub(super) fn new_notes_rels_xml(base: &str, slide_part: &str, master: &str) -> String {
     format!(
-        "{}<Relationship Id=\"rId1\" Type=\"{rel_base}slide\" Target=\"{slide}\"/><Relationship Id=\"rId2\" Type=\"{rel_base}notesMaster\" Target=\"{master}\"/></Relationships>",
+        "{}<Relationship Id=\"rId1\" Type=\"{REL_BASE}{REL_SLIDE}\" Target=\"{slide}\"/><Relationship Id=\"rId2\" Type=\"{REL_BASE}{REL_NOTES_MASTER}\" Target=\"{master}\"/></Relationships>",
         relationships_open(),
-        rel_base = REL_BASE,
         slide = opc::relative_target(base, slide_part),
         master = opc::relative_target(base, master),
     )
@@ -530,7 +529,7 @@ pub(super) fn add_slide_image(editor: &mut Editor, edit: &Value) -> Result<(), F
     editor.part_edit(CONTENT_TYPES, |xml_text| {
         opc::with_override(xml_text, &media, image.content_type)
     })?;
-    let id = opc::add_relationship(editor, &part, opc::IMAGE_REL_TYPE, &media)?;
+    let id = opc::add_relationship(editor, &part, &format!("{REL_BASE}{REL_IMAGE}"), &media)?;
     editor.part_edit_with(&part, |xml_text, editor| {
         let namespaced = opc::with_relationship_namespace(xml_text, "p:sld");
         let Some(at) = shape_tree_end(&namespaced) else {

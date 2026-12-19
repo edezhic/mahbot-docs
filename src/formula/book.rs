@@ -30,38 +30,10 @@ use super::refs;
 use super::{Package, Value};
 use crate::package::family::{
     REL_SHARED_STRINGS, REL_SHEET_METADATA, REL_TABLE, REL_XL_MACROSHEET, SHARED_STRINGS_PART,
-    WORKBOOK_PART, XLSX_MACROSHEETS_PREFIX, XLSX_METADATA_PART as METADATA_PART,
+    WORKBOOK_PART, XLSX_BASE, XLSX_MACROSHEETS_PREFIX, XLSX_METADATA_PART as METADATA_PART,
+    XLSX_VBA_PROJECT_PART, XLSX_WORKSHEETS_PREFIX,
 };
-use crate::package::rels::Relationship;
 use crate::package::{Entry, PackageError};
-
-/// How a part's walk ended: cut short, missing a chunk, or stopped on a fault.
-#[derive(Default)]
-struct Ending {
-    cut: bool,
-    lost_chunk: bool,
-    fault: Option<crate::names::Fault>,
-}
-
-impl Ending {
-    /// Fold the walk's open scopes into the cut it states, as [`crate::support::cut_short`] does.
-    fn finish(mut self, scopes: &Scopes) -> Self {
-        self.cut = crate::support::cut_short(self.cut, scopes, self.lost_chunk);
-        self
-    }
-
-    /// Note what the walk lost, or the fault that stopped it, naming `part`; answers whether a
-    /// fault stopped it.
-    fn report(&self, notes: &mut Vec<String>, part: &str) -> bool {
-        if let Some(fault) = &self.fault {
-            notes.push(part_note(part, fault));
-            true
-        } else {
-            note_ending(notes, part, self.cut, self.lost_chunk);
-            false
-        }
-    }
-}
 
 /// Whether an XML boolean attribute states true, as the format spells it.
 fn is_true(value: &str) -> bool {
@@ -70,11 +42,10 @@ fn is_true(value: &str) -> bool {
 
 use crate::names::Scopes;
 use crate::support::{
-    attr, fault_text, next_event, note_ending, part_directory, part_note, part_unreadable_note,
-    rel_id, rels_part_for, resolve_part, unescaped_x_string, xml_cut_short,
+    Ending, attr, events, part_directory, part_unreadable_note, rel_id, rels_part_for,
+    resolve_part, unescaped_x_string,
 };
 use crate::vocabulary::vocabulary;
-use quick_xml::Reader;
 use quick_xml::events::{BytesRef, BytesStart, Event};
 use std::collections::HashMap;
 
@@ -274,7 +245,7 @@ pub(crate) fn read(package: &mut dyn Package) -> Book {
     let mut book = Book {
         has_macros: names
             .iter()
-            .any(|name| name.eq_ignore_ascii_case("xl/vbaProject.bin")),
+            .any(|name| name.eq_ignore_ascii_case(XLSX_VBA_PROJECT_PART)),
         ..Book::default()
     };
     let Some(xml) = read_part(package, WORKBOOK_PART, &mut book) else {
@@ -290,21 +261,9 @@ pub(crate) fn read(package: &mut dyn Package) -> Book {
     }
     let rels_part = rels_part_for(WORKBOOK_PART);
     let rels = match read_part(package, &rels_part, &mut book) {
-        Some(xml) => match crate::package::rels::parse(&xml) {
-            Ok(declared) => {
-                crate::support::note_ending(
-                    &mut book.notes,
-                    &rels_part,
-                    declared.cut,
-                    declared.lost_chunk,
-                );
-                declared.entries.unwrap_or_default()
-            }
-            Err(fault) => {
-                book.notes.push(part_note(&rels_part, &fault));
-                Vec::new()
-            }
-        },
+        Some(xml) => crate::package::rels::read_declared(&xml, &rels_part, &mut book.notes)
+            .and_then(|declared| declared.entries)
+            .unwrap_or_default(),
         None => Vec::new(),
     };
     if book.failed {
@@ -322,8 +281,13 @@ pub(crate) fn read(package: &mut dyn Package) -> Book {
         .map(|(index, entry)| {
             let relationship = rels.iter().find(|rel| rel.id == entry.id);
             let sheet_part = relationship.map_or_else(
-                || format!("xl/worksheets/sheet{}.xml", index.saturating_add(1)),
-                |rel| resolve_part("xl/", &rel.target),
+                || {
+                    format!(
+                        "{XLSX_WORKSHEETS_PREFIX}sheet{}.xml",
+                        index.saturating_add(1)
+                    )
+                },
+                |rel| resolve_part(XLSX_BASE, &rel.target),
             );
             let macro_sheet = sheet_part
                 .to_ascii_lowercase()
@@ -384,8 +348,10 @@ pub(crate) fn read(package: &mut dyn Package) -> Book {
         }
     }
     let shared = if formula {
-        let shared_part = related_part(&rels, REL_SHARED_STRINGS)
-            .unwrap_or_else(|| SHARED_STRINGS_PART.to_owned());
+        let shared_part = crate::package::rels::target_where(&rels, XLSX_BASE, |kind| {
+            kind.ends_with(REL_SHARED_STRINGS)
+        })
+        .unwrap_or_else(|| SHARED_STRINGS_PART.to_owned());
         match read_part(package, &shared_part, &mut book) {
             Some(xml) if !book.failed => {
                 let (strings, ending) = shared_strings(&xml);
@@ -404,8 +370,10 @@ pub(crate) fn read(package: &mut dyn Package) -> Book {
     // once for the whole workbook. A workbook with no formula reads none: an array formula is the
     // only thing the marker qualifies.
     let metadata = if formula {
-        let metadata_part =
-            related_part(&rels, REL_SHEET_METADATA).unwrap_or_else(|| METADATA_PART.to_owned());
+        let metadata_part = crate::package::rels::target_where(&rels, XLSX_BASE, |kind| {
+            kind.ends_with(REL_SHEET_METADATA)
+        })
+        .unwrap_or_else(|| METADATA_PART.to_owned());
         match read_part(package, &metadata_part, &mut book) {
             Some(xml) if !book.failed => {
                 let (metadata, ending) = cell_metadata(&xml);
@@ -523,48 +491,22 @@ enum SheetScan {
 
 /// Scan `xml` once for a formula and, when none is met, for how the walk ended.
 fn scan_sheet(xml: &[u8]) -> SheetScan {
-    let mut reader = Reader::from_reader(xml);
-    let mut buffer = Vec::new();
-    let mut scopes = Scopes::new();
-    let mut ending = Ending::default();
-    loop {
-        let event = match next_event(&mut reader, &mut buffer) {
-            Ok(Some(event)) => event,
-            Ok(None) => {
-                ending.lost_chunk = true;
-                continue;
-            }
-            Err(error) if xml_cut_short(&error) => {
-                ending.cut = true;
-                break;
-            }
-            Err(error) => {
-                ending.fault = Some(crate::names::Fault::Malformed(fault_text(&error)));
-                break;
-            }
-        };
-        let closes = match scopes.note(&event) {
-            Ok(closes) => closes,
-            Err(fault) => {
-                ending.fault = Some(fault);
-                break;
-            }
-        };
+    let mut formula = false;
+    let (ending, scopes) = events(xml, |scopes, event| {
         if let Event::Start(event) | Event::Empty(event) = &event
             && scopes.namespace(event.name().as_ref()) == Some("spreadsheetml")
             && event.local_name().as_ref() == "f"
         {
-            return SheetScan::Formula;
+            formula = true;
+            return false;
         }
-        if closes {
-            scopes.close();
-        }
-        if matches!(event, Event::Eof) {
-            break;
-        }
-        buffer.clear();
+        true
+    });
+    if formula {
+        SheetScan::Formula
+    } else {
+        SheetScan::NoFormula(ending.finish(&scopes))
     }
-    SheetScan::NoFormula(ending.finish(&scopes))
 }
 
 /// The one spelling of "does this part hold a formula": [`scan_sheet`] finds a formula element in
@@ -576,51 +518,25 @@ pub(crate) fn holds_formula(xml: &[u8]) -> bool {
 /// The workbook part, as the sheets, the names, the date system and the iteration settings it
 /// states.
 fn workbook(xml: &[u8]) -> (Workbook, Ending) {
-    let mut reader = Reader::from_reader(xml);
-    let mut buffer = Vec::new();
-    let mut scopes = Scopes::new();
     let mut workbook = Workbook::default();
     let mut current: Option<DefinedName> = None;
     let mut text = String::new();
-    let mut ending = Ending::default();
-    loop {
-        let event = match next_event(&mut reader, &mut buffer) {
-            Ok(Some(event)) => event,
-            Ok(None) => {
-                ending.lost_chunk = true;
-                continue;
-            }
-            Err(error) if xml_cut_short(&error) => {
-                ending.cut = true;
-                break;
-            }
-            Err(error) => {
-                ending.fault = Some(crate::names::Fault::Malformed(fault_text(&error)));
-                break;
-            }
-        };
-        let closes = match scopes.note(&event) {
-            Ok(closes) => closes,
-            Err(fault) => {
-                ending.fault = Some(fault);
-                break;
-            }
-        };
+    let (ending, scopes) = events(xml, |scopes, event| {
         match event {
             Event::Start(event) => {
                 if scopes.namespace(event.name().as_ref()) == Some("spreadsheetml") {
                     match event.local_name().as_ref() {
-                        "sheet" => workbook.sheets.push(sheet_entry(&scopes, &event)),
+                        "sheet" => workbook.sheets.push(sheet_entry(scopes, &event)),
                         "workbookPr" => {
-                            workbook.date1904 = attr(&scopes, &event, "date1904")
+                            workbook.date1904 = attr(scopes, &event, "date1904")
                                 .as_deref()
                                 .is_some_and(is_true);
                         }
                         "definedName" => {
                             text.clear();
-                            current = defined_name(&scopes, &event);
+                            current = defined_name(scopes, &event);
                         }
-                        "calcPr" => workbook.iterate = Some(iteration(&scopes, &event)),
+                        "calcPr" => workbook.iterate = Some(iteration(scopes, &event)),
                         _ => {}
                     }
                 }
@@ -628,18 +544,18 @@ fn workbook(xml: &[u8]) -> (Workbook, Ending) {
             Event::Empty(event) => {
                 if scopes.namespace(event.name().as_ref()) == Some("spreadsheetml") {
                     match event.local_name().as_ref() {
-                        "sheet" => workbook.sheets.push(sheet_entry(&scopes, &event)),
+                        "sheet" => workbook.sheets.push(sheet_entry(scopes, &event)),
                         "workbookPr" => {
-                            workbook.date1904 = attr(&scopes, &event, "date1904")
+                            workbook.date1904 = attr(scopes, &event, "date1904")
                                 .as_deref()
                                 .is_some_and(is_true);
                         }
                         "definedName" => {
-                            if let Some(name) = defined_name(&scopes, &event) {
+                            if let Some(name) = defined_name(scopes, &event) {
                                 workbook.names.push(name);
                             }
                         }
-                        "calcPr" => workbook.iterate = Some(iteration(&scopes, &event)),
+                        "calcPr" => workbook.iterate = Some(iteration(scopes, &event)),
                         _ => {}
                     }
                 }
@@ -660,14 +576,10 @@ fn workbook(xml: &[u8]) -> (Workbook, Ending) {
                     workbook.names.push(name);
                 }
             }
-            Event::Eof => break,
             _ => {}
         }
-        if closes {
-            scopes.close();
-        }
-        buffer.clear();
-    }
+        true
+    });
     (workbook, ending.finish(&scopes))
 }
 
@@ -736,44 +648,13 @@ fn iteration(scopes: &Scopes, event: &BytesStart<'_>) -> Iteration {
     }
 }
 
-/// The part a relationship whose type ends with `suffix` names, resolved against `xl/`.
-fn related_part(rels: &[Relationship], suffix: &str) -> Option<String> {
-    crate::package::rels::target_where(rels, "xl/", |kind| kind.ends_with(suffix))
-}
-
 /// The shared-string table: one string per `<si>`, the phonetic runs a part states skipped.
 fn shared_strings(xml: &[u8]) -> (Vec<String>, Ending) {
-    let mut reader = Reader::from_reader(xml);
-    let mut buffer = Vec::new();
-    let mut scopes = Scopes::new();
     let mut strings = Vec::new();
     let mut current: Option<String> = None;
     let mut phonetic = 0usize;
     let mut in_text = false;
-    let mut ending = Ending::default();
-    loop {
-        let event = match next_event(&mut reader, &mut buffer) {
-            Ok(Some(event)) => event,
-            Ok(None) => {
-                ending.lost_chunk = true;
-                continue;
-            }
-            Err(error) if xml_cut_short(&error) => {
-                ending.cut = true;
-                break;
-            }
-            Err(error) => {
-                ending.fault = Some(crate::names::Fault::Malformed(fault_text(&error)));
-                break;
-            }
-        };
-        let closes = match scopes.note(&event) {
-            Ok(closes) => closes,
-            Err(fault) => {
-                ending.fault = Some(fault);
-                break;
-            }
-        };
+    let (ending, scopes) = events(xml, |scopes, event| {
         match event {
             Event::Start(event) => {
                 if scopes.namespace(event.name().as_ref()) == Some("spreadsheetml") {
@@ -826,14 +707,10 @@ fn shared_strings(xml: &[u8]) -> (Vec<String>, Ending) {
                     append_entity(current, &event);
                 }
             }
-            Event::Eof => break,
             _ => {}
         }
-        if closes {
-            scopes.close();
-        }
-        buffer.clear();
-    }
+        true
+    });
     (strings, ending.finish(&scopes))
 }
 
@@ -880,47 +757,16 @@ impl Metadata {
 
 /// The cell metadata part: the metadata types it states, the dynamic-array properties among their
 /// future metadata, and each cell-metadata record's references.
-#[expect(
-    clippy::too_many_lines,
-    reason = "one part's three lists are read in one pass, and splitting it would keep a second \
-              copy of the section a record belongs to"
-)]
 fn cell_metadata(xml: &[u8]) -> (Metadata, Ending) {
     /// Which list of `bk` entries the walk is inside.
     enum Section {
         Future(usize),
         Cells,
     }
-    let mut reader = Reader::from_reader(xml);
-    let mut buffer = Vec::new();
-    let mut scopes = Scopes::new();
     let mut metadata = Metadata::default();
     let mut section: Option<Section> = None;
     let mut entry = false;
-    let mut ending = Ending::default();
-    loop {
-        let event = match next_event(&mut reader, &mut buffer) {
-            Ok(Some(event)) => event,
-            Ok(None) => {
-                ending.lost_chunk = true;
-                continue;
-            }
-            Err(error) if xml_cut_short(&error) => {
-                ending.cut = true;
-                break;
-            }
-            Err(error) => {
-                ending.fault = Some(crate::names::Fault::Malformed(fault_text(&error)));
-                break;
-            }
-        };
-        let closes = match scopes.note(&event) {
-            Ok(closes) => closes,
-            Err(fault) => {
-                ending.fault = Some(fault);
-                break;
-            }
-        };
+    let (ending, scopes) = events(xml, |scopes, event| {
         let empty = matches!(&event, Event::Empty(_));
         match event {
             Event::Start(event) | Event::Empty(event) => {
@@ -935,9 +781,9 @@ fn cell_metadata(xml: &[u8]) -> (Metadata, Ending) {
                     match event.local_name().as_ref() {
                         "metadataType" => metadata
                             .types
-                            .push(attr(&scopes, &event, "name").unwrap_or_default()),
+                            .push(attr(scopes, &event, "name").unwrap_or_default()),
                         "futureMetadata" => {
-                            let name = attr(&scopes, &event, "name").unwrap_or_default();
+                            let name = attr(scopes, &event, "name").unwrap_or_default();
                             let kind = metadata
                                 .types
                                 .iter()
@@ -977,9 +823,9 @@ fn cell_metadata(xml: &[u8]) -> (Metadata, Ending) {
                         "rc" => {
                             // `t` names the type one-based, as Office writes it; `v` names the entry
                             // of that type's future metadata zero-based.
-                            let kind = attr(&scopes, &event, "t")
+                            let kind = attr(scopes, &event, "t")
                                 .and_then(|t| t.trim().parse::<usize>().ok());
-                            let future = attr(&scopes, &event, "v")
+                            let future = attr(scopes, &event, "v")
                                 .and_then(|v| v.trim().parse::<usize>().ok());
                             if let (Some(Section::Cells), Some(record), Some(kind), Some(future)) =
                                 (&section, metadata.records.last_mut(), kind, future)
@@ -996,30 +842,26 @@ fn cell_metadata(xml: &[u8]) -> (Metadata, Ending) {
                     }
                 }
             }
-            Event::End(event) => {
-                if scopes.namespace(event.name().as_ref()) == Some("spreadsheetml") {
-                    match event.local_name().as_ref() {
-                        "bk" => {
-                            if let Some(Section::Future(kind)) = section
-                                && let Some(entries) = metadata.dynamic.get_mut(kind)
-                            {
-                                entries.push(entry);
-                                entry = false;
-                            }
+            Event::End(event)
+                if scopes.namespace(event.name().as_ref()) == Some("spreadsheetml") =>
+            {
+                match event.local_name().as_ref() {
+                    "bk" => {
+                        if let Some(Section::Future(kind)) = section
+                            && let Some(entries) = metadata.dynamic.get_mut(kind)
+                        {
+                            entries.push(entry);
+                            entry = false;
                         }
-                        "futureMetadata" | "cellMetadata" => section = None,
-                        _ => {}
                     }
+                    "futureMetadata" | "cellMetadata" => section = None,
+                    _ => {}
                 }
             }
-            Event::Eof => break,
             _ => {}
         }
-        if closes {
-            scopes.close();
-        }
-        buffer.clear();
-    }
+        true
+    });
     (metadata, ending.finish(&scopes))
 }
 
@@ -1039,9 +881,6 @@ fn read_sheet(
     held: &mut usize,
     max: usize,
 ) -> (bool, Ending) {
-    let mut reader = Reader::from_reader(xml);
-    let mut buffer = Vec::new();
-    let mut scopes = Scopes::new();
     let mut state: Option<CellState> = None;
     let mut row = 0u32;
     let mut next_column = 0u32;
@@ -1050,48 +889,25 @@ fn read_sheet(
     let mut in_formula = false;
     let mut masters: HashMap<String, (u32, u32)> = HashMap::new();
     let mut too_large = false;
-    let mut ending = Ending::default();
-    loop {
-        let event = match next_event(&mut reader, &mut buffer) {
-            Ok(Some(event)) => event,
-            Ok(None) => {
-                ending.lost_chunk = true;
-                continue;
-            }
-            Err(error) if xml_cut_short(&error) => {
-                ending.cut = true;
-                break;
-            }
-            Err(error) => {
-                ending.fault = Some(crate::names::Fault::Malformed(fault_text(&error)));
-                break;
-            }
-        };
-        let closes = match scopes.note(&event) {
-            Ok(closes) => closes,
-            Err(fault) => {
-                ending.fault = Some(fault);
-                break;
-            }
-        };
+    let (ending, scopes) = events(xml, |scopes, event| {
         match event {
             Event::Start(event) => {
                 if scopes.namespace(event.name().as_ref()) == Some("spreadsheetml") {
                     match event.local_name().as_ref() {
                         "row" => {
-                            row = attr(&scopes, &event, "r")
+                            row = attr(scopes, &event, "r")
                                 .and_then(|number| number.trim().parse().ok())
                                 .unwrap_or_else(|| row.saturating_add(1));
                             next_column = 0;
                         }
                         "c" => {
-                            state = Some(CellState::start(&scopes, &event, row, &mut next_column));
+                            state = Some(CellState::start(scopes, &event, row, &mut next_column));
                         }
                         "v" => in_value = true,
                         "f" => {
                             in_formula = true;
                             if let Some(state) = &mut state {
-                                state.start_formula(&scopes, &event);
+                                state.start_formula(scopes, &event);
                             }
                         }
                         "t" => in_text = true,
@@ -1103,25 +919,25 @@ fn read_sheet(
                 if scopes.namespace(event.name().as_ref()) == Some("spreadsheetml") {
                     match event.local_name().as_ref() {
                         "row" => {
-                            row = attr(&scopes, &event, "r")
+                            row = attr(scopes, &event, "r")
                                 .and_then(|number| number.trim().parse().ok())
                                 .unwrap_or_else(|| row.saturating_add(1));
                             next_column = 0;
                         }
                         "c" => {
-                            let empty = CellState::start(&scopes, &event, row, &mut next_column);
+                            let empty = CellState::start(scopes, &event, row, &mut next_column);
                             if let Some((position, cell)) = empty.finish(shared, metadata) {
                                 sheet.cells.insert(position, cell);
                                 *held = held.saturating_add(1);
                                 if *held > max {
                                     too_large = true;
-                                    break;
+                                    return false;
                                 }
                             }
                         }
                         "f" => {
                             if let Some(state) = &mut state {
-                                state.start_formula(&scopes, &event);
+                                state.start_formula(scopes, &event);
                             }
                         }
                         _ => {}
@@ -1147,44 +963,40 @@ fn read_sheet(
                     }
                 }
             }
-            Event::End(event) => {
-                if scopes.namespace(event.name().as_ref()) == Some("spreadsheetml") {
-                    match event.local_name().as_ref() {
-                        "v" => in_value = false,
-                        "t" => in_text = false,
-                        "f" => in_formula = false,
-                        "c" => {
-                            if let Some(state) = state.take() {
-                                // The cell that states the group's area is its master; a follower
-                                // states the group's index and nothing else.
-                                let master = (state.formula_kind.as_deref() == Some("shared")
-                                    && state.reference.is_some())
-                                .then(|| (state.si.clone(), state.position));
-                                if let Some((position, cell)) = state.finish(shared, metadata) {
-                                    if let Some((Some(si), master)) = master {
-                                        masters.insert(si, master);
-                                    }
-                                    sheet.cells.insert(position, cell);
-                                    *held = held.saturating_add(1);
-                                    if *held > max {
-                                        too_large = true;
-                                        break;
-                                    }
+            Event::End(event)
+                if scopes.namespace(event.name().as_ref()) == Some("spreadsheetml") =>
+            {
+                match event.local_name().as_ref() {
+                    "v" => in_value = false,
+                    "t" => in_text = false,
+                    "f" => in_formula = false,
+                    "c" => {
+                        if let Some(state) = state.take() {
+                            // The cell that states the group's area is its master; a follower
+                            // states the group's index and nothing else.
+                            let master = (state.formula_kind.as_deref() == Some("shared")
+                                && state.reference.is_some())
+                            .then(|| (state.si.clone(), state.position));
+                            if let Some((position, cell)) = state.finish(shared, metadata) {
+                                if let Some((Some(si), master)) = master {
+                                    masters.insert(si, master);
+                                }
+                                sheet.cells.insert(position, cell);
+                                *held = held.saturating_add(1);
+                                if *held > max {
+                                    too_large = true;
+                                    return false;
                                 }
                             }
                         }
-                        _ => {}
                     }
+                    _ => {}
                 }
             }
-            Event::Eof => break,
             _ => {}
         }
-        if closes {
-            scopes.close();
-        }
-        buffer.clear();
-    }
+        true
+    });
     if too_large {
         return (true, ending);
     }
@@ -1400,16 +1212,10 @@ fn read_tables(
     let Some(xml) = part_bytes(package, &rels_part, notes)? else {
         return Ok(Vec::new());
     };
-    let rels = match crate::package::rels::parse(&xml) {
-        Ok(declared) => {
-            crate::support::note_ending(notes, &rels_part, declared.cut, declared.lost_chunk);
-            declared.entries.unwrap_or_default()
-        }
-        Err(fault) => {
-            notes.push(part_note(&rels_part, &fault));
-            return Ok(Vec::new());
-        }
+    let Some(declared) = crate::package::rels::read_declared(&xml, &rels_part, notes) else {
+        return Ok(Vec::new());
     };
+    let rels = declared.entries.unwrap_or_default();
     let mut tables = Vec::new();
     for relationship in rels {
         if !relationship.kind.ends_with(REL_TABLE) {
@@ -1432,68 +1238,38 @@ fn read_tables(
 
 /// One `<table>` element and its columns.
 fn table(xml: &[u8], index: usize) -> (Option<Table>, Ending) {
-    let mut reader = Reader::from_reader(xml);
-    let mut buffer = Vec::new();
-    let mut scopes = Scopes::new();
     let mut name = None;
     let mut area = None;
     let mut totals = None;
     let mut columns = Vec::new();
-    let mut ending = Ending::default();
-    loop {
-        let event = match next_event(&mut reader, &mut buffer) {
-            Ok(Some(event)) => event,
-            Ok(None) => {
-                ending.lost_chunk = true;
-                continue;
-            }
-            Err(error) if xml_cut_short(&error) => {
-                ending.cut = true;
-                break;
-            }
-            Err(error) => {
-                ending.fault = Some(crate::names::Fault::Malformed(fault_text(&error)));
-                break;
-            }
-        };
-        let closes = match scopes.note(&event) {
-            Ok(closes) => closes,
-            Err(fault) => {
-                ending.fault = Some(fault);
-                break;
-            }
-        };
+    let (ending, scopes) = events(xml, |scopes, event| {
         match event {
             Event::Start(event) | Event::Empty(event)
                 if scopes.namespace(event.name().as_ref()) == Some("spreadsheetml") =>
             {
                 match event.local_name().as_ref() {
                     "table" => {
-                        name = attr(&scopes, &event, "displayName")
-                            .or_else(|| attr(&scopes, &event, "name"))
+                        name = attr(scopes, &event, "displayName")
+                            .or_else(|| attr(scopes, &event, "name"))
                             .map(|name| unescaped_x_string(&name).into_owned());
-                        area = attr(&scopes, &event, "ref")
+                        area = attr(scopes, &event, "ref")
                             .as_deref()
                             .and_then(refs::parse_area);
-                        totals = attr(&scopes, &event, "totalsRowCount")
+                        totals = attr(scopes, &event, "totalsRowCount")
                             .and_then(|count| count.trim().parse::<u32>().ok());
                     }
                     "tableColumn" => {
-                        if let Some(column) = attr(&scopes, &event, "name") {
+                        if let Some(column) = attr(scopes, &event, "name") {
                             columns.push(unescaped_x_string(&column).into_owned());
                         }
                     }
                     _ => {}
                 }
             }
-            Event::Eof => break,
             _ => {}
         }
-        if closes {
-            scopes.close();
-        }
-        buffer.clear();
-    }
+        true
+    });
     let ending = ending.finish(&scopes);
     let Some(name) = name.filter(|name| !name.is_empty()) else {
         return (None, ending);

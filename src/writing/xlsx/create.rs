@@ -91,19 +91,11 @@ use crate::writing::PRODUCER;
 use crate::writing::opc::{package_rel_ns, rel_ns};
 
 use crate::package::family::{
-    APP_PROPERTIES_CONTENT_TYPE as APP_CONTENT_TYPE, APP_PROPERTIES_REL_TYPE as APP_REL_TYPE,
+    APP_PART, APP_PROPERTIES_CONTENT_TYPE as APP_CONTENT_TYPE, CORE_PART,
     CORE_PROPERTIES_CONTENT_TYPE as CORE_CONTENT_TYPE, CORE_PROPERTIES_REL_TYPE as CORE_REL_TYPE,
-    OFFICE_DOCUMENT_REL_TYPE, RELS_CONTENT_TYPE, ROOT_RELS,
-    XLSX_MAIN_CONTENT_TYPE as WORKBOOK_CONTENT_TYPE,
+    REL_BASE, REL_EXTENDED_PROPERTIES, REL_OFFICE_DOCUMENT, RELS_CONTENT_TYPE, ROOT_RELS,
+    XLSX_BASE, XLSX_MAIN_CONTENT_TYPE as WORKBOOK_CONTENT_TYPE, XML_CONTENT_TYPE,
 };
-
-/// The application properties part a created workbook carries: it names the engine as the
-/// application that produced the file and as its company.
-const APP: &str = "docProps/app.xml";
-
-/// The core properties part a created workbook carries: the title, the author and the last author,
-/// which name the engine, and the two moments the workbook was made.
-const CORE: &str = "docProps/core.xml";
 
 /// The content-types namespace a package's `[Content_Types].xml` is written in, from the vocabulary.
 fn content_types_ns() -> &'static str {
@@ -118,9 +110,6 @@ const DECLARATION: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\
 pub(super) fn main_ns() -> &'static str {
     vocabulary().namespaces.uri("spreadsheetml", 0)
 }
-
-/// The directory the workbook and its own parts live in.
-const WORKBOOK_DIR: &str = "xl/";
 
 /// `create`'s spreadsheet family: the workbook the request's sheets make, written to `output`.
 /// `formula` is the request's own `formula` value, parsed once by the operation surface through
@@ -148,7 +137,7 @@ fn run(
     let sheets = sheets(request)?;
     let mut parts = fixed_parts(&sheets);
     for (index, sheet) in sheets.iter().enumerate() {
-        let part = format!("{WORKBOOK_DIR}{}", worksheet_target(index));
+        let part = format!("{XLSX_BASE}{}", worksheet_target(index));
         parts.push((part, worksheet(sheet)?.into_bytes()));
     }
     // A created formula cell states its `<f>` and nothing else; the value it shows is the one the
@@ -324,8 +313,8 @@ fn fixed_parts(sheets: &[Sheet<'_>]) -> Vec<(String, Vec<u8>)> {
             workbook_rels(sheets).into_bytes(),
         ),
         (STYLES.to_string(), MINIMAL_STYLES.clone().into_bytes()),
-        (APP.to_string(), app().into_bytes()),
-        (CORE.to_string(), core().into_bytes()),
+        (APP_PART.to_string(), app().into_bytes()),
+        (CORE_PART.to_string(), core().into_bytes()),
     ]
 }
 
@@ -335,14 +324,14 @@ fn content_types(sheets: &[Sheet<'_>]) -> String {
     let mut out = format!(
         "{DECLARATION}<Types xmlns=\"{}\">\
          <Default Extension=\"rels\" ContentType=\"{RELS_CONTENT_TYPE}\"/>\
-         <Default Extension=\"xml\" ContentType=\"application/xml\"/>\
+         <Default Extension=\"xml\" ContentType=\"{XML_CONTENT_TYPE}\"/>\
          <Override PartName=\"/{WORKBOOK}\" ContentType=\"{WORKBOOK_CONTENT_TYPE}\"/>",
         content_types_ns()
     );
     for index in 0..sheets.len() {
         write!(
             out,
-            "<Override PartName=\"/{WORKBOOK_DIR}{}\" ContentType=\"{WORKSHEET_CONTENT_TYPE}\"/>",
+            "<Override PartName=\"/{XLSX_BASE}{}\" ContentType=\"{WORKSHEET_CONTENT_TYPE}\"/>",
             worksheet_target(index)
         )
         .expect("writing to a string cannot fail");
@@ -350,8 +339,8 @@ fn content_types(sheets: &[Sheet<'_>]) -> String {
     write!(
         out,
         "<Override PartName=\"/{STYLES}\" ContentType=\"{STYLES_CONTENT_TYPE}\"/>\
-         <Override PartName=\"/{APP}\" ContentType=\"{APP_CONTENT_TYPE}\"/>\
-         <Override PartName=\"/{CORE}\" ContentType=\"{CORE_CONTENT_TYPE}\"/></Types>"
+         <Override PartName=\"/{APP_PART}\" ContentType=\"{APP_CONTENT_TYPE}\"/>\
+         <Override PartName=\"/{CORE_PART}\" ContentType=\"{CORE_CONTENT_TYPE}\"/></Types>"
     )
     .expect("writing to a string cannot fail");
     out
@@ -393,9 +382,9 @@ fn core() -> String {
 fn root_rels() -> String {
     format!(
         "{DECLARATION}<Relationships xmlns=\"{}\">\
-         <Relationship Id=\"rId1\" Type=\"{OFFICE_DOCUMENT_REL_TYPE}\" Target=\"{WORKBOOK}\"/>\
-         <Relationship Id=\"rId2\" Type=\"{APP_REL_TYPE}\" Target=\"{APP}\"/>\
-         <Relationship Id=\"rId3\" Type=\"{CORE_REL_TYPE}\" Target=\"{CORE}\"/>\
+         <Relationship Id=\"rId1\" Type=\"{REL_BASE}{REL_OFFICE_DOCUMENT}\" Target=\"{WORKBOOK}\"/>\
+         <Relationship Id=\"rId2\" Type=\"{REL_BASE}{REL_EXTENDED_PROPERTIES}\" Target=\"{APP_PART}\"/>\
+         <Relationship Id=\"rId3\" Type=\"{CORE_REL_TYPE}\" Target=\"{CORE_PART}\"/>\
          </Relationships>",
         package_rel_ns()
     )

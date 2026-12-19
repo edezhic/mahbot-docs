@@ -27,7 +27,7 @@ use super::picture::Embedded;
 use crate::names::Scopes;
 use crate::picture;
 use crate::reading::ooxml::{PackageMedia, is_chart_part, is_numbered_part, package_media};
-use crate::support::{part_directory, rels_part_for, resolve_part};
+use crate::support::{Step, part_directory, rels_part_for, resolve_part, step};
 use crate::unshown::UnshownKind;
 use crate::vocabulary::vocabulary;
 
@@ -102,10 +102,20 @@ pub(crate) fn face_bytes(
     container.unwrap_or_else(|| bytes.to_vec())
 }
 
+/// One relationship as the page view reads it: its type and its target resolved against the part's
+/// directory, with an external target — a link's own URL — carried as stated.
+#[derive(Clone, Debug)]
+pub(crate) struct ResolvedRelationship {
+    /// The relationship type URI.
+    pub(crate) kind: String,
+    /// The target resolved against the part's directory.
+    pub(crate) target: String,
+}
+
 /// The parts of a package, by their archive names.
 pub(crate) struct Package<'a> {
     parts: BTreeMap<&'a str, &'a [u8]>,
-    relationships: RefCell<BTreeMap<String, Rc<BTreeMap<String, Relationship>>>>,
+    relationships: RefCell<BTreeMap<String, Rc<BTreeMap<String, ResolvedRelationship>>>>,
     /// The same lists as the target each id names, built once per part: a part that reaches another
     /// part by id asks for this view rather than a fresh map every time.
     targets: RefCell<BTreeMap<String, Rc<BTreeMap<String, String>>>>,
@@ -345,22 +355,21 @@ impl<'a> Package<'a> {
         self.placed.borrow().contains(part)
     }
 
-    /// The relationships a part's own list states, by id, parsed once per part. A part stating none
-    /// answers an empty list, so every lookup by id falls back to the part's conventional name — and a
-    /// list cut short answers the entries it reached, so a part it named before the cut is still found,
-    /// with the cut named beside the pages as the reading of the same bytes names it. The map is
-    /// ordered by id, so a pass that walks it draws the same pictures in the same order every run.
-    pub(crate) fn relationships(&self, part: &str) -> Rc<BTreeMap<String, Relationship>> {
+    /// The relationships a part's own list states, by id, with each target resolved against the
+    /// part's directory, parsed once per part. A part stating none answers an empty list, so every
+    /// lookup by id falls back to the part's conventional name — and a list cut short answers the
+    /// entries it reached, so a part it named before the cut is still found, with the cut named
+    /// beside the pages as the reading of the same bytes names it. The map is ordered by id, so a
+    /// pass that walks it draws the same pictures in the same order every run.
+    pub(crate) fn relationships(&self, part: &str) -> Rc<BTreeMap<String, ResolvedRelationship>> {
         if let Some(cached) = self.relationships.borrow().get(part) {
             return Rc::clone(cached);
         }
         let mut relationships = BTreeMap::new();
         let rels_part = rels_part_for(part);
         if let Some(xml) = self.part(&rels_part) {
-            match crate::package::rels::parse_any_within(
-                xml,
-                Some(vocabulary().render.part_elements_max),
-            ) {
+            match crate::package::rels::parse_any(xml, Some(vocabulary().render.part_elements_max))
+            {
                 Ok(declared) => {
                     if declared.cut {
                         self.reach(&rels_part, super::PartBound::CutShort);
@@ -370,7 +379,8 @@ impl<'a> Package<'a> {
                     }
                     let base = part_directory(part);
                     for relationship in declared.entries.unwrap_or_default() {
-                        // An external target — a link's own URL — is not a part name and is carried as stated.
+                        // An external target — a link's own URL — is not a part name and is carried
+                        // as stated.
                         let target = if relationship.target.contains("://") {
                             relationship.target
                         } else {
@@ -378,9 +388,9 @@ impl<'a> Package<'a> {
                         };
                         relationships.insert(
                             relationship.id,
-                            Relationship {
-                                target,
+                            ResolvedRelationship {
                                 kind: relationship.kind,
+                                target,
                             },
                         );
                     }
@@ -432,15 +442,6 @@ impl<'a> Package<'a> {
             .insert(root.to_string(), Rc::clone(&folders));
         folders
     }
-}
-
-/// One entry of a part's relationship list: where its target stands in the package, and the kind of
-/// part it names.
-pub(crate) struct Relationship {
-    /// The target part's name, resolved from the part that names it.
-    pub(crate) target: String,
-    /// The relationship type's own URI.
-    pub(crate) kind: String,
 }
 
 /// Whether a relationship names a part a package embeds as an object.
@@ -553,15 +554,15 @@ pub(crate) fn object_previews(
         let mut open: Vec<(usize, Option<String>, Option<String>)> = Vec::new();
         let mut lost_chunk = false;
         loop {
-            let event = match crate::support::next_event(&mut reader, &mut buffer) {
-                Ok(Some(event)) => event,
+            let event = match step(&mut reader, &mut buffer) {
+                Step::Event(event) => event,
                 // A chunk that is not valid UTF-8 costs the object it stands in and no other: the
                 // census goes on past it, and the part is named with the hole.
-                Ok(None) => {
+                Step::LostChunk => {
                     lost_chunk = true;
                     continue;
                 }
-                Err(_) => break,
+                Step::Cut(_) | Step::Malformed(_) => break,
             };
             // The part's own declarations are in scope before a name is resolved, so a preview
             // attribute is read in the namespace the part binds it to. A part whose scope cannot be

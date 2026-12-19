@@ -46,16 +46,15 @@ use super::package::CONTENT_TYPES;
 use super::text::tag_spans;
 use super::{Editor, edit_text, interpolated, quoted};
 use super::{opc, xml};
-use crate::deck::{PPT_BASE, PRESENTATION};
 use crate::operation::Failure;
 use crate::support::{numbered_parts, part_directory, rels_part_for, resolve_part};
 use crate::vocabulary::vocabulary;
 
 use crate::package::family::{
-    PPTX_MEDIA_PREFIX as MEDIA, PPTX_NOTES_CONTENT_TYPE as NOTES_CONTENT_TYPE,
+    PPT_BASE, PPTX_MEDIA_PREFIX as MEDIA, PPTX_NOTES_CONTENT_TYPE as NOTES_CONTENT_TYPE,
     PPTX_NOTES_MASTERS_PREFIX as NOTES_MASTERS, PPTX_NOTES_SLIDES_PREFIX as NOTES_SLIDES,
-    PPTX_SLIDE_CONTENT_TYPE as SLIDE_CONTENT_TYPE, PPTX_SLIDES_PREFIX as SLIDES, REL_BASE,
-    REL_NOTES_SLIDE,
+    PPTX_SLIDE_CONTENT_TYPE as SLIDE_CONTENT_TYPE, PPTX_SLIDES_PREFIX as SLIDES, PRESENTATION,
+    REL_BASE, REL_NOTES_SLIDE, REL_SLIDE,
 };
 
 /// The run language of a slide this engine writes. A placeholder inherits its type, size and
@@ -453,7 +452,12 @@ fn add_slide(editor: &mut Editor, edit: &Value) -> Result<(), Failure> {
     if let Some(layout_part) = layout.part() {
         editor.add(&rels_part_for(&part), draw::new_slide_rels_xml(layout_part))?;
     }
-    let id = opc::add_relationship(editor, PRESENTATION, &format!("{REL_BASE}slide"), &part)?;
+    let id = opc::add_relationship(
+        editor,
+        PRESENTATION,
+        &format!("{REL_BASE}{REL_SLIDE}"),
+        &part,
+    )?;
     let sld_id = format!("<p:sldId id=\"{}\" r:id=\"{id}\"/>", next_sld_id(editor));
     editor.part_edit(PRESENTATION, |xml_text| {
         with_sld_id(xml_text, &sld_id, after)
@@ -781,7 +785,12 @@ fn duplicate_slide(editor: &mut Editor, edit: &Value) -> Result<(), Failure> {
     editor.part_edit(CONTENT_TYPES, |xml_text| {
         opc::with_override(xml_text, &part, SLIDE_CONTENT_TYPE)
     })?;
-    let id = opc::add_relationship(editor, PRESENTATION, &format!("{REL_BASE}slide"), &part)?;
+    let id = opc::add_relationship(
+        editor,
+        PRESENTATION,
+        &format!("{REL_BASE}{REL_SLIDE}"),
+        &part,
+    )?;
     let sld_id = format!("<p:sldId id=\"{}\" r:id=\"{id}\"/>", next_sld_id(editor));
     editor.part_edit(PRESENTATION, |xml_text| {
         with_sld_id(xml_text, &sld_id, u64::try_from(at + 1).ok())
@@ -804,7 +813,7 @@ fn duplicate_notes(editor: &mut Editor, notes: &str, slide_part: &str) -> Result
             &rels_part_for(&part),
             opc::with_relationship_target(
                 &text,
-                &|rel_type| rel_type.ends_with(crate::package::family::REL_SLIDE),
+                &|rel_type| rel_type.ends_with(REL_SLIDE),
                 &opc::relative_target(part_directory(&part), slide_part),
             ),
         )?;
@@ -867,7 +876,12 @@ fn create_notes_part(editor: &mut Editor, slide_part: &str, text: &str) -> Resul
         draw::new_notes_rels_xml(part_directory(&part), slide_part, &master),
     )?;
     if wired {
-        opc::add_relationship(editor, slide_part, &format!("{REL_BASE}notesSlide"), &part)?;
+        opc::add_relationship(
+            editor,
+            slide_part,
+            &format!("{REL_BASE}{REL_NOTES_SLIDE}"),
+            &part,
+        )?;
     }
     // A package that declares the part already says what it is — a `.pptm` declares its notes
     // slides macro-enabled — and only a part the package knows nothing about is declared here.

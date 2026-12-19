@@ -89,12 +89,9 @@ use super::{
 use crate::formula::{self, CellComputed, Error, SheetComputed, Spill, Value as FormulaValue};
 use crate::number::js_number;
 use crate::operation::Failure;
+use crate::package::family::{XLSX_BASE, XLSX_CALC_CHAIN_PART};
 use crate::support::{column_letters, escaped_x_string, plural, resolve_part};
 use crate::vocabulary::vocabulary;
-
-/// The calculation chain a workbook may carry, which a refresh drops: it names the order the
-/// workbook's formulas were last calculated in, which an edit of a value or an address invalidates.
-const CALC_CHAIN: &str = "xl/calcChain.xml";
 
 /// The `CT_Workbook` order a `<calcPr>` is written in, so an element the pass adds lands where the
 /// schema puts it: after `definedNames` and before `oleSize`, `customWorkbookViews`, `pivotCaches`
@@ -747,13 +744,13 @@ fn drop_calc_chain(parts: &mut Vec<(String, Vec<u8>)>, work: &mut u64) -> bool {
     let mut changed = false;
     if let Some(index) = parts
         .iter()
-        .position(|(name, _)| name.eq_ignore_ascii_case(CALC_CHAIN))
+        .position(|(name, _)| name.eq_ignore_ascii_case(XLSX_CALC_CHAIN_PART))
     {
         parts.remove(index);
         changed = true;
     }
     if let Some(text) = part_text(parts, CONTENT_TYPES, work) {
-        let stripped = opc::without_override(&text, CALC_CHAIN);
+        let stripped = opc::without_override(&text, XLSX_CALC_CHAIN_PART);
         if stripped != text {
             store(parts, CONTENT_TYPES, stripped);
             changed = true;
@@ -762,7 +759,9 @@ fn drop_calc_chain(parts: &mut Vec<(String, Vec<u8>)>, work: &mut u64) -> bool {
     if let Some(text) = part_text(parts, WORKBOOK_RELS, work) {
         let id = opc::relationships(&text)
             .into_iter()
-            .find(|entry| resolve_part("xl/", &entry.target).eq_ignore_ascii_case(CALC_CHAIN))
+            .find(|entry| {
+                resolve_part(XLSX_BASE, &entry.target).eq_ignore_ascii_case(XLSX_CALC_CHAIN_PART)
+            })
             .map(|entry| entry.id);
         if let Some(id) = id {
             let stripped = opc::without_relationship(&text, &id);

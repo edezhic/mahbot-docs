@@ -8,6 +8,7 @@
 //! carries its own colour and underline. The canonical model compares these as written, which is why
 //! they are reproduced element for element.
 
+use crate::package::family::DOCX_MEDIA_PREFIX;
 use crate::vocabulary::vocabulary;
 use crate::writing::image::{PX_TO_EMU, Picture, Pixels};
 use crate::writing::{js_number, js_round};
@@ -275,7 +276,7 @@ pub(super) fn media_name(picture: &Picture) -> String {
     for byte in &digest {
         let _ = write!(hex, "{byte:02x}");
     }
-    format!("word/media/{}.{}", &hex[..40], extension(picture))
+    format!("{DOCX_MEDIA_PREFIX}{}.{}", &hex[..40], extension(picture))
 }
 
 /// The media part's extension, which is the picture's kind as it is spelled.

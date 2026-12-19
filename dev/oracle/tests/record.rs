@@ -1298,6 +1298,22 @@ fn aggregate_recomputation_uses_new_and_old_records() {
     );
 }
 
+fn source_names(
+    root: &std::path::Path,
+    discover: fn(&std::path::Path) -> Result<Vec<std::path::PathBuf>, String>,
+) -> std::collections::BTreeSet<String> {
+    discover(root)
+        .expect("the sources")
+        .into_iter()
+        .map(|path| {
+            path.strip_prefix(root)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .replace('\\', "/")
+        })
+        .collect()
+}
+
 #[test]
 fn comparison_sources_walks_every_compare_module() {
     let area = area("comparison-sources");
@@ -1315,19 +1331,7 @@ fn comparison_sources_walks_every_compare_module() {
     ] {
         std::fs::write(src.join(name), "// a source").expect("a source");
     }
-    let relative = |root: &std::path::Path| -> std::collections::BTreeSet<String> {
-        crate::oracle::comparison_sources(root)
-            .expect("the comparison sources")
-            .into_iter()
-            .map(|path| {
-                path.strip_prefix(root)
-                    .unwrap_or(&path)
-                    .to_string_lossy()
-                    .replace('\\', "/")
-            })
-            .collect()
-    };
-    let synthetic = relative(area.path());
+    let synthetic = source_names(area.path(), crate::oracle::comparison_sources);
     for name in [
         "dev/oracle/src/canonical.rs",
         "dev/oracle/src/workbook.rs",
@@ -1350,8 +1354,10 @@ fn comparison_sources_walks_every_compare_module() {
             "{name} does not decide equivalence"
         );
     }
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let actual = relative(root);
+    let actual = source_names(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")),
+        crate::oracle::comparison_sources,
+    );
     for name in [
         "dev/oracle/src/canonical.rs",
         "dev/oracle/src/workbook.rs",
@@ -1362,6 +1368,25 @@ fn comparison_sources_walks_every_compare_module() {
             "{name} is part of the comparison identity"
         );
     }
+}
+
+#[test]
+fn extractor_sources_walks_every_extractor_module() {
+    let area = area("extractor-sources");
+    let src = area.path().join("dev/oracle/src");
+    std::fs::create_dir_all(&src).expect("a source directory");
+    for name in ["positions.rs", "future.rs", "record.rs"] {
+        std::fs::write(src.join(name), "// a source").expect("a source");
+    }
+    let synthetic = source_names(area.path(), crate::oracle::extractor_sources);
+    assert!(
+        synthetic.contains("dev/oracle/src/future.rs"),
+        "a new module joins the identity"
+    );
+    assert!(
+        !synthetic.contains("dev/oracle/src/record.rs"),
+        "an excluded module stays out"
+    );
 }
 
 #[test]

@@ -11,6 +11,7 @@
 
 use super::ast::{Area, CellRef};
 use super::lexer::{self, Token};
+use crate::package::address::{self, Accept};
 
 /// The letters of a 1-based column: `1` is `A`.
 #[must_use]
@@ -26,9 +27,9 @@ pub(crate) fn column_letters(column: u32) -> String {
 /// address either: a name that merely looks like one (`ZZZ1`, `RATE1`) is a name, as Excel reads it.
 #[must_use]
 pub(crate) fn parse_cell_ref(text: &str) -> Option<CellRef> {
-    let address = crate::package::address::parse_cell(text)?;
-    let column = address.column_in_grid()?;
-    let row = address.row_in_grid()?;
+    let address = address::parse_cell(text, Accept::FORMULA)?;
+    let (column, row) = address.cell()?;
+    let column = column + 1;
     Some(CellRef {
         column: Some(column),
         row: Some(row),
@@ -40,18 +41,18 @@ pub(crate) fn parse_cell_ref(text: &str) -> Option<CellRef> {
 /// The 1-based column a whole-column end names, and whether it is pinned.
 #[must_use]
 pub(crate) fn parse_column(text: &str) -> Option<(u32, bool)> {
-    let address = crate::package::address::parse(text)?;
+    let address = address::parse(text, Accept::FORMULA)?;
     address.row.is_none().then_some(())?;
-    let column = address.column_in_grid()?;
+    let column = address.column()? + 1;
     Some((column, address.column.as_ref()?.absolute))
 }
 
 /// The 1-based row a whole-row end names, and whether it is pinned.
 #[must_use]
 pub(crate) fn parse_row(text: &str) -> Option<(u32, bool)> {
-    let address = crate::package::address::parse(text)?;
+    let address = address::parse(text, Accept::FORMULA)?;
     address.column.is_none().then_some(())?;
-    let row = address.row_in_grid()?;
+    let row = address.row()?;
     Some((row, address.row.as_ref()?.absolute))
 }
 

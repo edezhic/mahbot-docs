@@ -27,7 +27,10 @@ use std::path::Path;
 
 use crate::operation::Failure;
 use crate::package::Package;
-use crate::package::family::{DOCX_BODY_PART, PRESENTATION, WORKBOOK_PART};
+use crate::package::family::{
+    DOCX_BODY_PART, PPTX_SLIDES_PREFIX, PRESENTATION, WORKBOOK_PART, XLSX_CHARTSHEETS_PREFIX,
+    XLSX_WORKSHEETS_PREFIX,
+};
 use crate::vocabulary::{Family, vocabulary};
 
 pub(super) use crate::package::family::CONTENT_TYPES;
@@ -42,7 +45,11 @@ pub(super) use crate::package::family::CONTENT_TYPES;
 pub(crate) fn read_package(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
     Package::open(bytes)
         .and_then(|mut package| package.read_all())
-        .map_err(|error| error.message())
+        .map_err(|error| {
+            error
+                .bound_note()
+                .unwrap_or_else(|| vocabulary().marks.get("package_unreadable").to_owned())
+        })
 }
 
 /// Why a package could not be written.
@@ -194,10 +201,10 @@ fn walked_parts(
             Family::Xlsx => {
                 name == WORKBOOK_PART
                     || (xml
-                        && (name.starts_with("xl/worksheets/")
-                            || name.starts_with("xl/chartsheets/")))
+                        && (name.starts_with(XLSX_WORKSHEETS_PREFIX)
+                            || name.starts_with(XLSX_CHARTSHEETS_PREFIX)))
             }
-            Family::Pptx => name == PRESENTATION || (xml && name.starts_with("ppt/slides/")),
+            Family::Pptx => name == PRESENTATION || (xml && name.starts_with(PPTX_SLIDES_PREFIX)),
             Family::Pdf => false,
         };
         walked.then_some((name.as_str(), bytes.as_slice()))

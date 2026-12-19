@@ -8,9 +8,11 @@
 //!
 //! The cut/malformed rule is [`crate::support::xml_cut_short`]'s: a reader names a cut part
 //! `part_cut`, a writer refuses a cut or malformed part it must write, and no consumer silently
-//! stops on a malformed part. Each consumer applies the rule through its own walk, naming the part
-//! with [`crate::support::part_note`] or [`crate::support::note_ending`], except the fill's root
-//! relationships part, which refuses through its invalid-XML sentence.
+//! stops on a malformed part. Every reading, rendering and formula walk classifies each step
+//! through [`crate::support::step`] (which [`crate::support::events`] wraps): a reading, a formula
+//! reader and the spreadsheet renderer state the loss as a note, the other render paths record the
+//! bound their package view reached, and the fill's root relationships part refuses through its
+//! invalid-XML sentence.
 
 pub(crate) mod address;
 pub(crate) mod content_types;
@@ -62,12 +64,6 @@ impl PackageError {
             }
         }
     }
-
-    /// The message a writing refusal carries for this error.
-    pub(crate) fn message(&self) -> String {
-        self.bound_note()
-            .unwrap_or_else(|| vocabulary().marks.get("package_unreadable").to_owned())
-    }
 }
 
 /// One named entry as a streaming read found it.
@@ -78,6 +74,17 @@ pub(crate) enum Entry {
     Unreadable,
     /// The entry's bytes.
     Bytes(Vec<u8>),
+}
+
+impl Entry {
+    /// The entry's bytes when read, `None` otherwise — for callers that treat absent and unreadable
+    /// alike; a caller that must tell them apart matches on the variant.
+    pub(crate) fn bytes(self) -> Option<Vec<u8>> {
+        match self {
+            Self::Bytes(bytes) => Some(bytes),
+            Self::Missing | Self::Unreadable => None,
+        }
+    }
 }
 
 /// One named entry's first bytes, and the rest only when they were wanted.
@@ -266,7 +273,7 @@ impl<R: Read + Seek> Package<R> {
             .collect()
     }
 
-    /// Whether the archive holds an entry under `name`.
+    /// Whether the archive holds an entry under `name`, without reading it.
     pub(crate) fn holds(&self, name: &str) -> bool {
         self.archive.index_for_name(name).is_some()
     }

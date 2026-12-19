@@ -3,11 +3,10 @@
 
 use std::collections::HashMap;
 
-use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
 
 use crate::names::Scopes;
-use crate::support::{attr, fault_text, next_event, resolve_part, xml_cut_short};
+use crate::support::{Ending, attr, events, resolve_part};
 
 /// One OOXML relationship: the `Id`, its `Type` (empty when absent), and the `Target`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -32,6 +31,32 @@ pub(crate) struct Declared {
     pub(crate) lost_chunk: bool,
 }
 
+impl Declared {
+    /// Note what the list lost, naming `part`.
+    pub(crate) fn report(&self, notes: &mut Vec<String>, part: &str) {
+        crate::support::note_ending(notes, part, self.cut, self.lost_chunk);
+    }
+}
+
+/// Note what a parsed relationships part lost, or the fault that stopped its walk, naming `part`;
+/// answers the part when it was read, `None` when a fault stopped it.
+pub(crate) fn reported(
+    result: Result<Declared, crate::names::Fault>,
+    part: &str,
+    notes: &mut Vec<String>,
+) -> Option<Declared> {
+    match result {
+        Ok(declared) => {
+            declared.report(notes, part);
+            Some(declared)
+        }
+        Err(fault) => {
+            crate::support::note_fault(notes, part, &fault);
+            None
+        }
+    }
+}
+
 /// Why a relationships part was not read: a fault of the walk, or the caller's element bound.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum ParseFault {
@@ -41,15 +66,6 @@ pub(crate) enum ParseFault {
     TooMany,
 }
 
-/// Which namespace a relationships part's elements must be in.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Namespace {
-    /// Only the package-relationships namespace.
-    Package,
-    /// Any namespace, as the writing and rendering readers tolerate.
-    Any,
-}
-
 /// Parse `xml` as a relationships part in the package-relationships namespace.
 ///
 /// # Errors
@@ -57,113 +73,83 @@ pub(crate) enum Namespace {
 /// The fault that stopped the walk: a declaration that cannot be unescaped, a part nested past the
 /// depth bound, or bytes that are not readable XML.
 pub(crate) fn parse(xml: &[u8]) -> Result<Declared, crate::names::Fault> {
-    parse_namespace(xml, Namespace::Package)
-}
-
-/// Parse `xml` as a relationships part, accepting its elements in any namespace.
-///
-/// # Errors
-///
-/// The fault that stopped the walk: a declaration that cannot be unescaped, a part nested past the
-/// depth bound, or bytes that are not readable XML.
-pub(crate) fn parse_any(xml: &[u8]) -> Result<Declared, crate::names::Fault> {
-    parse_namespace(xml, Namespace::Any)
-}
-
-/// Parse `xml` without an element bound, keeping only the fault the walk itself can answer.
-fn parse_namespace(xml: &[u8], namespace: Namespace) -> Result<Declared, crate::names::Fault> {
-    match parse_within(xml, None, namespace) {
-        Ok(declared) => Ok(declared),
-        Err(ParseFault::Scope(fault)) => Err(fault),
-        Err(ParseFault::TooMany) => unreachable!("no element bound was stated"),
+    let (entries, ending, _too_many, scopes) = walk_within(xml, false, None);
+    if let Some(fault) = ending.fault {
+        return Err(fault);
     }
+    let ending = ending.finish(&scopes);
+    Ok(Declared {
+        entries,
+        cut: ending.cut,
+        lost_chunk: ending.lost_chunk,
+    })
 }
 
-/// Parse `xml` as a relationships part in the package-relationships namespace, refusing it when it
-/// holds more elements than `elements_max` states.
+/// Parse `xml` as a relationships part, accepting its elements in any namespace and, when
+/// `elements_max` is stated, refusing it when it holds more elements than that.
 ///
 /// # Errors
 ///
 /// A fault that stopped the walk, or [`ParseFault::TooMany`] when the element bound is reached.
-fn parse_within(
+pub(crate) fn parse_any(xml: &[u8], elements_max: Option<usize>) -> Result<Declared, ParseFault> {
+    let (entries, ending, too_many, scopes) = walk_within(xml, true, elements_max);
+    if too_many {
+        return Err(ParseFault::TooMany);
+    }
+    if let Some(fault) = ending.fault {
+        return Err(ParseFault::Scope(fault));
+    }
+    let ending = ending.finish(&scopes);
+    Ok(Declared {
+        entries,
+        cut: ending.cut,
+        lost_chunk: ending.lost_chunk,
+    })
+}
+
+/// Parse `xml` as a relationships part, naming `part` with what a cut, a lost chunk or a fault
+/// states: the declared part, or `None` when a fault stopped the walk.
+pub(crate) fn read_declared(xml: &[u8], part: &str, notes: &mut Vec<String>) -> Option<Declared> {
+    reported(parse(xml), part, notes)
+}
+
+/// Walk `xml`, accepting its elements in any namespace when `lenient` is stated, and stopping past
+/// `elements_max` elements when one is stated: the declared entries, the walk's ending, whether the
+/// bound stopped it, and the scopes the ending folds into its cut.
+fn walk_within(
     xml: &[u8],
+    lenient: bool,
     elements_max: Option<usize>,
-    namespace: Namespace,
-) -> Result<Declared, ParseFault> {
-    let mut reader = Reader::from_reader(xml);
-    let mut buffer = Vec::new();
+) -> (Option<Vec<Relationship>>, Ending, bool, Scopes) {
     let mut entries = Vec::new();
     let mut document = false;
-    let mut stopped = false;
-    let mut lost_chunk = false;
     let mut elements = 0_usize;
-    let mut scopes = Scopes::new();
-    loop {
-        let event = match next_event(&mut reader, &mut buffer) {
-            Ok(Some(event)) => event,
-            Ok(None) => {
-                lost_chunk = true;
-                continue;
-            }
-            Err(error) if xml_cut_short(&error) => {
-                stopped = true;
-                break;
-            }
-            Err(error) => {
-                return Err(ParseFault::Scope(crate::names::Fault::Malformed(
-                    fault_text(&error),
-                )));
-            }
-        };
-        let closes = scopes.note(&event).map_err(ParseFault::Scope)?;
-        if matches!(event, Event::Start(_) | Event::Empty(_)) {
+    let mut too_many = false;
+    let (ending, scopes) = events(xml, |scopes, event| {
+        if let Event::Start(event) | Event::Empty(event) = &event {
             elements += 1;
             if elements_max.is_some_and(|max| elements > max) {
-                return Err(ParseFault::TooMany);
+                too_many = true;
+                return false;
             }
-        }
-        if let Event::Start(event) | Event::Empty(event) = &event {
-            let in_namespace = namespace == Namespace::Any
-                || scopes.namespace(event.name().as_ref()) == Some("package-relationships");
+            let in_namespace =
+                lenient || scopes.namespace(event.name().as_ref()) == Some("package-relationships");
             if in_namespace {
                 match event.local_name().as_ref() {
                     "Relationships" => document = true,
                     "Relationship" => {
-                        if namespace == Namespace::Any {
+                        if lenient {
                             document = true;
                         }
-                        entries.extend(relationship_entry(&scopes, event));
+                        entries.extend(relationship_entry(scopes, event));
                     }
                     _ => {}
                 }
             }
         }
-        if closes {
-            scopes.close();
-        }
-        if matches!(event, Event::Eof) {
-            break;
-        }
-        buffer.clear();
-    }
-    Ok(Declared {
-        entries: document.then_some(entries),
-        cut: crate::support::cut_short(stopped, &scopes, lost_chunk),
-        lost_chunk,
-    })
-}
-
-/// Parse `xml` as a relationships part accepting its elements in any namespace, refusing it when it
-/// holds more elements than `elements_max` states.
-///
-/// # Errors
-///
-/// A fault that stopped the walk, or [`ParseFault::TooMany`] when the element bound is reached.
-pub(crate) fn parse_any_within(
-    xml: &[u8],
-    elements_max: Option<usize>,
-) -> Result<Declared, ParseFault> {
-    parse_within(xml, elements_max, Namespace::Any)
+        true
+    });
+    (document.then_some(entries), ending, too_many, scopes)
 }
 
 /// One `<Relationship Id Type Target/>` entry, or `None` when it names no id or target.
@@ -239,11 +225,12 @@ mod tests {
     fn a_lenient_parse_accepts_elements_in_any_namespace() {
         let declared = parse_any(
             br#"<Relationships xmlns="urn:other"><Relationship Id="rId1" Target="a.xml"/></Relationships>"#,
+            None,
         )
         .expect("well-formed XML");
         assert_eq!(declared.entries.expect("a list").len(), 1);
-        let bare =
-            parse_any(br#"<Relationship Id="rId2" Target="b.xml"/>"#).expect("well-formed XML");
+        let bare = parse_any(br#"<Relationship Id="rId2" Target="b.xml"/>"#, None)
+            .expect("well-formed XML");
         assert_eq!(bare.entries.expect("a list").len(), 1);
     }
 

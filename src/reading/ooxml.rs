@@ -31,18 +31,18 @@ use crate::package::family::{
     PPTX_MODERN_AUTHORS_PART as PPT_MODERN_AUTHORS_PART, PRESENTATION, REL_AUTHORS,
     REL_COMMENT_AUTHORS, REL_COMMENTS, REL_NOTES_SLIDE, REL_SLIDE_LAYOUT,
 };
+use crate::package::rels::{Declared, Relationship, related_part, targets};
 use crate::package::{Entry, Head, Package};
 use crate::reading::output::{
     note, slide_comments_header, slide_header, slide_notes_header, text_block, text_lines,
 };
 use crate::reading::{DocOutcome, SkipReason, SkippedImages, deliver_picture, ensure_out_dir};
 use crate::support::{
-    append_entity, attr, counted, fault_text, mark, next_event, one_line, part_directory,
-    part_note, rel_id, rels_part_for, resolve_part, scan_names, scan_names_in,
-    scan_names_in_checked,
+    Step, append_entity, attr, counted, mark, one_line, part_directory, part_note, rel_id,
+    rels_part_for, resolve_part, scan_names, scan_names_in, scan_names_in_checked, step,
 };
 use crate::unshown::{Unshown, UnshownKind};
-use crate::vocabulary::ppt_marks;
+use crate::vocabulary::{Family, ppt_marks};
 use quick_xml::Reader;
 use quick_xml::events::{BytesEnd, BytesStart, Event};
 use std::borrow::Cow;
@@ -69,46 +69,13 @@ const EMBEDDED_AUDIO_EXTENSIONS: &[&str] = &[
     "mp3", "wav", "m4a", "aac", "ogg", "oga", "wma", "flac", "mid", "midi",
 ];
 
-/// Extensions accepted as OOXML Word packages (`docm` is a macro-enabled docx).
-const DOCX_EXTENSIONS: &[&str] = &["docx", "docm"];
-/// Extensions accepted as OOXML Excel packages (`xlsm` is macro-enabled xlsx).
-const XLSX_EXTENSIONS: &[&str] = &["xlsx", "xlsm"];
-/// Extensions accepted as OOXML PowerPoint packages (`pptm` is macro-enabled pptx).
-const PPTX_EXTENSIONS: &[&str] = &["pptx", "pptm"];
-
-/// The OOXML family a file name belongs to — the ZIP magic is shared by all three.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Family {
-    Docx,
-    Xlsx,
-    Pptx,
-}
-
-impl Family {
-    /// The family's name — the spelling the `format` value uses.
-    #[must_use]
-    pub(crate) const fn name(self) -> &'static str {
-        match self {
-            Self::Docx => "docx",
-            Self::Xlsx => "xlsx",
-            Self::Pptx => "pptx",
-        }
-    }
-}
-
-/// `path`'s OOXML family, or `None`. The extension lists above are the only home of
-/// the families' extensions.
+/// `path`'s OOXML family, or `None`. The vocabulary's extension lists are the only home of the
+/// families' extensions.
 #[must_use]
 pub(crate) fn family_of(path: &Path) -> Option<Family> {
-    if crate::support::has_extension(path, DOCX_EXTENSIONS) {
-        Some(Family::Docx)
-    } else if crate::support::has_extension(path, XLSX_EXTENSIONS) {
-        Some(Family::Xlsx)
-    } else if crate::support::has_extension(path, PPTX_EXTENSIONS) {
-        Some(Family::Pptx)
-    } else {
-        None
-    }
+    [Family::Docx, Family::Xlsx, Family::Pptx]
+        .into_iter()
+        .find(|family| crate::support::has_extension(path, family.extensions()))
 }
 
 /// Extract slide text, comments, speaker notes and embedded images from a
@@ -140,9 +107,13 @@ pub(crate) fn convert_pptx(bytes: &[u8], out_dir: &Path) -> DocOutcome {
               diagrams, and the census of the parts no page draws"
 )]
 fn convert_pptx_package<R: Read + Seek>(archive: &mut Package<R>, out_dir: &Path) -> DocOutcome {
-    let presentation = read_zip_entry(archive, PRESENTATION).bytes();
+    let presentation = archive
+        .read(PRESENTATION)
+        .unwrap_or(Entry::Unreadable)
+        .bytes();
     let mut notes = Vec::new();
-    let presentation_rels = presentation_relationships(archive, &mut notes);
+    let presentation_rels =
+        relationships_noted(archive, &rels_part_for(PRESENTATION), &mut notes).or_default();
     let Some(parts) = resolve_slide_parts(
         archive,
         presentation.as_deref(),
@@ -195,7 +166,7 @@ fn convert_pptx_package<R: Read + Seek>(archive: &mut Package<R>, out_dir: &Path
         // they name — resolves against the directory the package actually put the slide part
         // in, never the conventional `ppt/slides/`.
         let base = part_directory(part);
-        let Some(xml) = read_zip_entry(archive, part).bytes() else {
+        let Some(xml) = archive.read(part).unwrap_or(Entry::Unreadable).bytes() else {
             notes.push(slide_note("note_slide_unreadable", number));
             continue;
         };
@@ -289,11 +260,15 @@ pub(crate) fn pptx_diagram_text(bytes: &[u8]) -> HashMap<String, Vec<String>> {
     let Ok(mut archive) = Package::open(bytes) else {
         return HashMap::new();
     };
-    let presentation = read_zip_entry(&mut archive, PRESENTATION).bytes();
+    let presentation = archive
+        .read(PRESENTATION)
+        .unwrap_or(Entry::Unreadable)
+        .bytes();
     // This helper answers a diagram map rather than a reading, so a malformed part's note has no
     // answer to go to: the numbered slides stand as they do for the reading.
     let mut notes = Vec::new();
-    let presentation_rels = presentation_relationships(&mut archive, &mut notes);
+    let presentation_rels =
+        relationships_noted(&mut archive, &rels_part_for(PRESENTATION), &mut notes).or_default();
     let Some(parts) = resolve_slide_parts(
         &mut archive,
         presentation.as_deref(),
@@ -305,7 +280,7 @@ pub(crate) fn pptx_diagram_text(bytes: &[u8]) -> HashMap<String, Vec<String>> {
     let mut cache = DiagramCache::default();
     let mut text = HashMap::new();
     for part in parts.into_iter().flatten() {
-        let Some(xml) = read_zip_entry(&mut archive, &part).bytes() else {
+        let Some(xml) = archive.read(&part).unwrap_or(Entry::Unreadable).bytes() else {
             continue;
         };
         let rels = read_relationships(&mut archive, &rels_part_for(&part))
@@ -331,15 +306,6 @@ pub(crate) fn pptx_diagram_text(bytes: &[u8]) -> HashMap<String, Vec<String>> {
         }
     }
     text
-}
-
-/// The presentation part's relationships: they name the slide list and the comment-author
-/// registries, so both are read from one list, once per deck.
-fn presentation_relationships<R: Read + Seek>(
-    archive: &mut Package<R>,
-    notes: &mut Vec<String>,
-) -> Vec<Relationship> {
-    relationships_noted(archive, &rels_part_for(PRESENTATION), notes).or_default()
 }
 
 /// What a part's relationship list answered, so a caller can tell a part that declares no list from
@@ -376,21 +342,15 @@ fn relationships_noted<R: Read + Seek>(
     name: &str,
     notes: &mut Vec<String>,
 ) -> Rels {
-    match read_relationships(archive, name) {
-        Ok(declared) => {
-            crate::support::note_ending(notes, name, declared.cut, declared.lost_chunk);
-            match declared.entries {
-                Some(rels) => Rels::List(rels),
-                // A part cut before its own element declares no entry, and the line naming the cut
-                // is the loss: the caller adds nothing about the parts it would have named.
-                None if declared.cut => Rels::Named,
-                None => Rels::Absent,
-            }
-        }
-        Err(line) => {
-            notes.push(line);
-            Rels::Named
-        }
+    match crate::package::rels::reported(read_relationships(archive, name), name, notes) {
+        Some(declared) => match declared.entries {
+            Some(rels) => Rels::List(rels),
+            // A part cut before its own element declares no entry, and the line naming the cut
+            // is the loss: the caller adds nothing about the parts it would have named.
+            None if declared.cut => Rels::Named,
+            None => Rels::Absent,
+        },
+        None => Rels::Named,
     }
 }
 
@@ -412,7 +372,7 @@ fn resolve_slide_parts<R: Read + Seek>(
 ) -> Option<Vec<Option<String>>> {
     let parts = match presentation {
         Some(xml) => {
-            let rels = relationship_targets(presentation_rels);
+            let rels = targets(presentation_rels);
             // A presentation cut short states the slide order up to the cut, and the cut is named.
             let ids = match scan_names_in_checked(xml, PRESENTATION, &["p"], "sldId", rel_id) {
                 Ok((ids, lines)) => {
@@ -497,8 +457,8 @@ fn slide_notes<R: Read + Seek>(
         return SlideNotes::None;
     };
     let part = resolve_part(base, target);
-    match read_zip_entry(archive, &part) {
-        ZipEntry::Bytes(xml) => match slide_text(&xml, |_, _| false) {
+    match archive.read(&part).unwrap_or(Entry::Unreadable) {
+        Entry::Bytes(xml) => match slide_text(&xml, |_, _| false) {
             Ok(text) => SlideNotes::Text {
                 lines: text.lines,
                 lost_chunk: text
@@ -507,7 +467,7 @@ fn slide_notes<R: Read + Seek>(
             },
             Err(reason) => SlideNotes::Malformed(part, reason),
         },
-        ZipEntry::Missing | ZipEntry::Unreadable => SlideNotes::Unreadable,
+        Entry::Missing | Entry::Unreadable => SlideNotes::Unreadable,
     }
 }
 
@@ -563,7 +523,9 @@ fn slide_comments<R: Read + Seek>(
     // reads either, so both are collected here in the order the slide names them.
     for rel in rels.iter().filter(|rel| rel.kind.ends_with(REL_COMMENTS)) {
         let part = resolve_part(base, &rel.target);
-        match read_zip_entry(archive, &part)
+        match archive
+            .read(&part)
+            .unwrap_or(Entry::Unreadable)
             .bytes()
             .map(|xml| comment_lines(&xml, authors))
         {
@@ -644,17 +606,15 @@ fn comment_lines(
     loop {
         // A part cut inside a tag is a cut, not a malformed one: what was read before it stands, as
         // it does for a part that ends at an element boundary. Any other fault names the part.
-        let event = match next_event(&mut reader, &mut buffer) {
-            Ok(Some(event)) => event,
-            Ok(None) => {
+        let event = match step(&mut reader, &mut buffer) {
+            Step::Event(event) => event,
+            Step::LostChunk => {
                 lost_chunk = true;
                 continue;
             }
-            Err(error) if crate::support::xml_cut_short(&error) => return Ok(None),
-            Err(error) => {
-                return Err(crate::names::Fault::Malformed(crate::support::fault_text(
-                    &error,
-                )));
+            Step::Cut(_) => return Ok(None),
+            Step::Malformed(reason) => {
+                return Err(crate::names::Fault::Malformed(reason));
             }
         };
         let closes = scopes.note(&event)?;
@@ -741,26 +701,16 @@ fn read_ppt_authors<R: Read + Seek>(
     );
     let mut authors = HashMap::new();
     for part in [legacy, modern] {
-        let Some(xml) = read_zip_entry(archive, &part).bytes() else {
+        let Some(xml) = archive.read(&part).unwrap_or(Entry::Unreadable).bytes() else {
             continue;
         };
-        match author_names(&xml) {
-            Ok((names, cut, lost_chunk)) => {
-                crate::support::note_ending(notes, &part, cut, lost_chunk);
-                authors.extend(names);
-            }
-            Err(fault) => notes.push(part_note(&part, &fault)),
+        let (names, ending) = scan_names(&xml, &["cmAuthor", "author"], author_entry);
+        if ending.report(notes, &part) {
+            continue;
         }
+        authors.extend(names);
     }
     authors
-}
-
-/// The ids and names an author registry part holds — a legacy `p:cmAuthor` or a 2018 `p188:author`
-/// entry, which differ in element name and namespace — with whether the walk was cut short and
-/// whether a chunk of the part is not valid UTF-8, for the caller to name the part with.
-fn author_names(xml: &[u8]) -> Result<(HashMap<String, String>, bool, bool), crate::names::Fault> {
-    scan_names(xml, &["cmAuthor", "author"], author_entry)
-        .map(|(names, cut, lost_chunk)| (names.into_iter().collect(), cut, lost_chunk))
 }
 
 /// One author entry: the id its comments carry and the name they are shown by. One a
@@ -945,8 +895,8 @@ fn skip_subtree(
     let mut tables = 0_usize;
     let mut lost_chunk = false;
     loop {
-        match next_event(reader, buffer) {
-            Ok(Some(Event::Start(event))) => {
+        match step(reader, buffer) {
+            Step::Event(Event::Start(event)) => {
                 scopes.open(&event)?;
                 depth += 1;
                 if scopes.namespace(event.name().as_ref()) == Some("a")
@@ -955,7 +905,7 @@ fn skip_subtree(
                     tables += 1;
                 }
             }
-            Ok(Some(Event::Empty(event))) => {
+            Step::Event(Event::Empty(event)) => {
                 scopes.open(&event)?;
                 if scopes.namespace(event.name().as_ref()) == Some("a")
                     && event.local_name().as_ref() == "tbl"
@@ -964,16 +914,18 @@ fn skip_subtree(
                 }
                 scopes.close();
             }
-            Ok(Some(Event::End(_))) => {
+            Step::Event(Event::End(_)) => {
                 scopes.close();
                 depth -= 1;
                 if depth == 0 {
                     return Ok((tables, lost_chunk));
                 }
             }
-            Ok(Some(Event::Eof)) | Err(_) => return Ok((tables, lost_chunk)),
-            Ok(Some(_)) => {}
-            Ok(None) => lost_chunk = true,
+            Step::Event(Event::Eof) | Step::Cut(_) | Step::Malformed(_) => {
+                return Ok((tables, lost_chunk));
+            }
+            Step::Event(_) => {}
+            Step::LostChunk => lost_chunk = true,
         }
         buffer.clear();
     }
@@ -1092,20 +1044,20 @@ fn slide_text(
     let mut cut = false;
     let mut lost_chunk = false;
     loop {
-        let event = match next_event(&mut reader, &mut buffer) {
-            Ok(Some(event)) => event,
-            Ok(None) => {
+        let event = match step(&mut reader, &mut buffer) {
+            Step::Event(event) => event,
+            Step::LostChunk => {
                 lost_chunk = true;
                 continue;
             }
             // A part cut short states the text it reached, and the caller names the cut with the
             // part; a fault that is no cut names the part and the fault instead.
-            Err(error) if crate::support::xml_cut_short(&error) => {
+            Step::Cut(_) => {
                 cut = true;
                 break;
             }
-            Err(error) => {
-                return Err(fault_text(&error));
+            Step::Malformed(reason) => {
+                return Err(reason);
             }
         };
         // The scopes open before the name is resolved: an element's own declarations apply to its
@@ -1424,11 +1376,18 @@ impl<R: Read + Seek> crate::deck::Parts for Archive<'_, R> {
         if name == PRESENTATION {
             return self.presentation.map(Cow::Borrowed);
         }
-        read_zip_entry(self.zip, name).bytes().map(Cow::Owned)
+        self.zip
+            .read(name)
+            .unwrap_or(Entry::Unreadable)
+            .bytes()
+            .map(Cow::Owned)
     }
 
     fn holds(&mut self, name: &str) -> bool {
-        (name == PRESENTATION && self.presentation.is_some()) || self.zip.holds(name)
+        if name == PRESENTATION && self.presentation.is_some() {
+            return true;
+        }
+        self.zip.holds(name)
     }
 
     fn names(&mut self) -> Vec<String> {
@@ -1495,7 +1454,7 @@ fn read_layout_title_indices<R: Read + Seek>(
     archive: &mut Package<R>,
     part: &str,
 ) -> HashSet<String> {
-    let Some(xml) = read_zip_entry(archive, part).bytes() else {
+    let Some(xml) = archive.read(part).unwrap_or(Entry::Unreadable).bytes() else {
         return HashSet::new();
     };
     scan_names_in(&xml, &["p"], "ph", |scopes, event| {
@@ -1538,7 +1497,9 @@ impl DiagramCache {
         if let Some(read) = self.0.get(part) {
             return read.clone();
         }
-        let read = match read_zip_entry(archive, part)
+        let read = match archive
+            .read(part)
+            .unwrap_or(Entry::Unreadable)
             .bytes()
             .map(|xml| diagram_text_lines(&xml))
         {
@@ -1633,17 +1594,15 @@ fn diagram_text_lines(xml: &[u8]) -> Result<Option<(Vec<String>, bool)>, crate::
     loop {
         // A part cut inside a tag is a cut, not a malformed one: what was read before it stands, as
         // it does for a part that ends at an element boundary. Any other fault names the part.
-        let event = match next_event(&mut reader, &mut buffer) {
-            Ok(Some(event)) => event,
-            Ok(None) => {
+        let event = match step(&mut reader, &mut buffer) {
+            Step::Event(event) => event,
+            Step::LostChunk => {
                 lost_chunk = true;
                 continue;
             }
-            Err(error) if crate::support::xml_cut_short(&error) => return Ok(None),
-            Err(error) => {
-                return Err(crate::names::Fault::Malformed(crate::support::fault_text(
-                    &error,
-                )));
+            Step::Cut(_) => return Ok(None),
+            Step::Malformed(reason) => {
+                return Err(crate::names::Fault::Malformed(reason));
             }
         };
         let closes = scopes.note(&event)?;
@@ -2014,49 +1973,31 @@ fn unopened_parts<R: Read + Seek>(
     unshown
 }
 
-pub(crate) use crate::package::rels::{
-    Declared, Relationship, related_part, targets as relationship_targets,
-};
-
-/// The relationships a rels part declares, in document order, and whether the part stops before its
-/// end: the walk that reads the list also says whether it ended inside an element, so a cut part
-/// delivers the entries it reached and reports the loss rather than reading a shortened list as
-/// everything. The list and its entries are the package-relationships namespace's, whatever prefix the
-/// part spells it with; an element in another namespace, or in none, is not one of them.
-///
-/// # Errors
-///
-/// The line naming the part with what stopped its walk: a declaration it states cannot be
-/// unescaped, the part nests past the depth bound, or its bytes are not readable XML.
-fn relationships_and_whole(xml: &[u8], name: &str) -> Result<Declared, String> {
-    crate::package::rels::parse(xml).map_err(|fault| part_note(name, &fault))
-}
-
 /// The relationships the part at `name` declares, and whether it states them all. A part the package
 /// does not carry, and an entry it left empty, both declare no relationship at all — nothing is lost,
 /// and the caller keeps its conventional names silently. A part that is no relationship list, or an
 /// entry that cannot be read back, declares nothing either but is not one the package lacks: its
 /// caller names the conventional parts it falls back to. A part cut short declares the entries it
 /// reached, and the `cut` it answers with is the loss its caller names beside them. A part whose walk
-/// stopped on a fault is answered with the line naming it, which every caller that has a report to
-/// put it in prints rather than reducing to a generic note.
+/// stopped on a fault answers the fault, which every caller that has a report to put it in names
+/// with its part rather than reducing to a generic note.
 fn read_relationships<R: Read + Seek>(
     archive: &mut Package<R>,
     name: &str,
-) -> Result<Declared, String> {
-    match read_zip_entry(archive, name) {
-        ZipEntry::Bytes(xml) if blank(&xml) => Ok(Declared {
+) -> Result<Declared, crate::names::Fault> {
+    match archive.read(name).unwrap_or(Entry::Unreadable) {
+        Entry::Bytes(xml) if blank(&xml) => Ok(Declared {
             entries: Some(Vec::new()),
             cut: false,
             lost_chunk: false,
         }),
-        ZipEntry::Bytes(xml) => relationships_and_whole(&xml, name),
-        ZipEntry::Missing => Ok(Declared {
+        Entry::Bytes(xml) => crate::package::rels::parse(&xml),
+        Entry::Missing => Ok(Declared {
             entries: Some(Vec::new()),
             cut: false,
             lost_chunk: false,
         }),
-        ZipEntry::Unreadable => Ok(Declared {
+        Entry::Unreadable => Ok(Declared {
             entries: None,
             cut: false,
             lost_chunk: false,
@@ -2109,47 +2050,13 @@ impl<'a> Part<'a> {
     }
 }
 
-/// A named ZIP entry as the reader found it: absent, present but unreadable within
-/// the package bounds, or its bytes.
-enum ZipEntry {
-    /// The archive has no entry under the name.
-    Missing,
-    /// The entry is there but cannot be read whole within the package bounds — a
-    /// read failure, a rejected size, or a refused name.
-    Unreadable,
-    /// The entry's bytes.
-    Bytes(Vec<u8>),
-}
-
-impl ZipEntry {
-    /// The entry's bytes when read, `None` otherwise — for callers that treat absent and
-    /// unreadable alike; a caller that must tell them apart matches on the variant.
-    fn bytes(self) -> Option<Vec<u8>> {
-        match self {
-            Self::Bytes(bytes) => Some(bytes),
-            Self::Missing | Self::Unreadable => None,
-        }
-    }
-}
-
-/// Read a named ZIP entry into memory, bounded by the package bounds, as
-/// [`ZipEntry`]. Neither `Missing` nor `Unreadable` is fatal — the caller skips the entry
-/// (noting why) or reports the package unreadable.
-fn read_zip_entry<R: Read + Seek>(archive: &mut Package<R>, name: &str) -> ZipEntry {
-    match archive.read(name) {
-        Ok(Entry::Missing) => ZipEntry::Missing,
-        Ok(Entry::Unreadable) | Err(_) => ZipEntry::Unreadable,
-        Ok(Entry::Bytes(bytes)) => ZipEntry::Bytes(bytes),
-    }
-}
-
 /// The reason a reading gives a recognized OOXML package it cannot open — the container
 /// unreadable, or a needed part missing or unparsable. A caller's refusal quotes it verbatim, so a
 /// reading and a refusal cannot name the same failure differently.
 pub(crate) fn corrupt_reason(family: Family) -> String {
     note(
         "reason_corrupt_or_unsupported",
-        &[("extension", family.name())],
+        &[("extension", family.as_str())],
     )
 }
 
@@ -2259,9 +2166,8 @@ mod tests {
     fn a_relationship_list_cut_before_its_own_element_names_the_cut() {
         // The walk stopped inside the root's start tag, so the part declares no entry — and the cut
         // is still the part's loss, which its reader names, not a list that declares nothing.
-        let declared = relationships_and_whole(
+        let declared = crate::package::rels::parse(
             br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships""#,
-            "word/_rels/document.xml.rels",
         )
         .expect("a cut is not a fault");
         assert!(declared.cut, "the cut is stated");

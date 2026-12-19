@@ -31,6 +31,7 @@ use super::{
     sheet_edit, sheet_part, sheet_row_max, sheet_rows, used_range, workbook_sheet_list,
 };
 use crate::operation::Failure;
+use crate::package::address::{Accept, column_value, parse, parse_cell};
 use crate::support::{
     column_letters, escaped_x_string, part_directory, rels_part_for, resolve_part,
 };
@@ -161,11 +162,7 @@ pub(super) fn shift_token(token: &str, kind: &str, at: u64, delta: i64) -> Strin
         return format!(
             "{}{}",
             marker,
-            column_letters(shift_column(
-                xml::column_of(letters).unwrap_or(0),
-                at,
-                delta
-            ))
+            column_letters(shift_column(column_value(letters).unwrap_or(0), at, delta))
         );
     }
     if let Some((marker, digits)) = row_token(token) {
@@ -191,7 +188,7 @@ struct CellToken<'a> {
 
 /// `$A$1` split into its markers, its column and its row.
 fn cell_token(token: &str) -> Option<CellToken<'_>> {
-    let address = crate::package::address::parse_cell(token)?;
+    let address = parse_cell(token, Accept::SHIFT)?;
     let column_part = address.column.as_ref()?;
     let row_part = address.row.as_ref()?;
     if !(1..=3).contains(&column_part.text.len()) {
@@ -199,7 +196,7 @@ fn cell_token(token: &str) -> Option<CellToken<'_>> {
     }
     Some(CellToken {
         column_marker: if column_part.absolute { "$" } else { "" },
-        column: crate::package::address::column_value(column_part.text)?,
+        column: column_value(column_part.text)?,
         row_marker: if row_part.absolute { "$" } else { "" },
         row: row_part.text.parse().ok()?,
     })
@@ -207,7 +204,7 @@ fn cell_token(token: &str) -> Option<CellToken<'_>> {
 
 /// `$B` split into its marker and its letters.
 fn column_token(token: &str) -> Option<(&str, &str)> {
-    let address = crate::package::address::parse(token)?;
+    let address = parse(token, Accept::SHIFT)?;
     address.row.is_none().then_some(())?;
     let part = address.column?;
     (1..=3)
@@ -217,7 +214,7 @@ fn column_token(token: &str) -> Option<(&str, &str)> {
 
 /// `$7` split into its marker and its digits.
 fn row_token(token: &str) -> Option<(&str, &str)> {
-    let address = crate::package::address::parse(token)?;
+    let address = parse(token, Accept::SHIFT)?;
     address.column.is_none().then_some(())?;
     let part = address.row?;
     Some((if part.absolute { "$" } else { "" }, part.text))

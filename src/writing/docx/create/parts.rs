@@ -36,6 +36,16 @@ use std::fmt::Write as _;
 use std::io::{Cursor, Write as _};
 
 use crate::operation::Failure;
+use crate::package::family::{
+    APP_PART, CONTENT_TYPES, CORE_PART, DOCX_BASE, DOCX_BODY_PART, DOCX_CUSTOM_PROPERTIES_PART,
+    DOCX_ENDNOTES_PART, DOCX_ENDNOTES_RELS_PART, DOCX_FONT_TABLE_PART, DOCX_FONT_TABLE_RELS_PART,
+    DOCX_FOOTER_CONTENT_TYPE, DOCX_FOOTER_PART, DOCX_FOOTNOTES_PART, DOCX_FOOTNOTES_RELS_PART,
+    DOCX_HEADER_CONTENT_TYPE, DOCX_HEADER_PART, DOCX_MEDIA_PREFIX, DOCX_NUMBERING_PART,
+    DOCX_RELS_PART, DOCX_SETTINGS_PART, DOCX_STYLES_PART, DOCX_THEME_PART, IMAGE_WEBP_CONTENT_TYPE,
+    REL_BASE, REL_ENDNOTES, REL_FONT_TABLE, REL_FOOTER, REL_FOOTNOTES, REL_HEADER, REL_HYPERLINK,
+    REL_IMAGE, REL_NUMBERING, REL_SETTINGS, REL_STYLES, REL_THEME, ROOT_RELS,
+};
+use crate::support::{part_directory, rels_part_for};
 use crate::vocabulary::vocabulary;
 use crate::writing::js_number;
 
@@ -55,47 +65,47 @@ pub(crate) struct Captured {
 /// is a deliberate replacement of a frozen expectation.
 pub(crate) const CAPTURED: &[Captured] = &[
     Captured {
-        part: "_rels/.rels",
+        part: ROOT_RELS,
         bytes: include_bytes!("../../../../assets/docx-create/_rels/.rels"),
     },
     Captured {
-        part: "docProps/app.xml",
+        part: APP_PART,
         bytes: include_bytes!("../../../../assets/docx-create/app.xml"),
     },
     Captured {
-        part: "docProps/custom.xml",
+        part: DOCX_CUSTOM_PROPERTIES_PART,
         bytes: include_bytes!("../../../../assets/docx-create/custom.xml"),
     },
     Captured {
-        part: "word/endnotes.xml",
+        part: DOCX_ENDNOTES_PART,
         bytes: include_bytes!("../../../../assets/docx-create/endnotes.xml"),
     },
     Captured {
-        part: "word/fontTable.xml",
+        part: DOCX_FONT_TABLE_PART,
         bytes: include_bytes!("../../../../assets/docx-create/fontTable.xml"),
     },
     Captured {
-        part: "word/settings.xml",
+        part: DOCX_SETTINGS_PART,
         bytes: include_bytes!("../../../../assets/docx-create/settings.xml"),
     },
     Captured {
-        part: "word/styles.xml",
+        part: DOCX_STYLES_PART,
         bytes: include_bytes!("../../../../assets/docx-create/styles.xml"),
     },
     Captured {
-        part: "word/theme/theme1.xml",
+        part: DOCX_THEME_PART,
         bytes: include_bytes!("../../../../assets/docx-create/theme1.xml"),
     },
     Captured {
-        part: "word/_rels/endnotes.xml.rels",
+        part: DOCX_ENDNOTES_RELS_PART,
         bytes: include_bytes!("../../../../assets/docx-create/word-rels/endnotes.xml.rels"),
     },
     Captured {
-        part: "word/_rels/fontTable.xml.rels",
+        part: DOCX_FONT_TABLE_RELS_PART,
         bytes: include_bytes!("../../../../assets/docx-create/word-rels/fontTable.xml.rels"),
     },
     Captured {
-        part: "word/_rels/footnotes.xml.rels",
+        part: DOCX_FOOTNOTES_RELS_PART,
         bytes: include_bytes!("../../../../assets/docx-create/word-rels/footnotes.xml.rels"),
     },
 ];
@@ -112,7 +122,8 @@ const FOOTNOTES: &str = include_str!("../../../../assets/docx-create/footnotes.x
 const NUMBERING: &str = include_str!("../../../../assets/docx-create/numbering.xml");
 const NUMBERING_ORDERED: &str =
     include_str!("../../../../assets/docx-create/numbering-ordered.xml");
-const CONTENT_TYPES: &str = include_str!("../../../../assets/docx-create/content-types.xml");
+const CONTENT_TYPES_TEMPLATE: &str =
+    include_str!("../../../../assets/docx-create/content-types.xml");
 
 /// The relationship list a header or a footer part carries: a created document's header and footer
 /// reach nothing, so the list is empty. It is built rather than captured because it exists only in a
@@ -147,96 +158,80 @@ pub(super) struct Package;
 impl Package {
     /// The archive entries: each folder entry first, then the parts it holds, in the order the
     /// archive library writes them.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "the library's own long function: one entry per part, in its own order"
-    )]
     pub(super) fn build(build: &Build<'_>) -> Vec<(String, Vec<u8>)> {
         let mut entries: Vec<(String, Vec<u8>)> = Vec::new();
         let folder = |entries: &mut Vec<(String, Vec<u8>)>, name: &str| {
             entries.push((name.to_string(), Vec::new()));
         };
-        folder(&mut entries, "word/");
-        folder(&mut entries, "word/_rels/");
+        folder(&mut entries, DOCX_BASE);
+        folder(&mut entries, part_directory(DOCX_RELS_PART));
         entries.push((
-            "word/_rels/document.xml.rels".to_string(),
+            DOCX_RELS_PART.to_string(),
             relationships(build).into_bytes(),
         ));
+        entries.push((DOCX_BODY_PART.to_string(), document(build).into_bytes()));
         entries.push((
-            "word/document.xml".to_string(),
-            document(build).into_bytes(),
+            DOCX_STYLES_PART.to_string(),
+            captured(DOCX_STYLES_PART).to_vec(),
         ));
+        folder(&mut entries, part_directory(APP_PART));
+        entries.push((CORE_PART.to_string(), core().into_bytes()));
+        folder(&mut entries, part_directory(ROOT_RELS));
+        entries.push((ROOT_RELS.to_string(), captured(ROOT_RELS).to_vec()));
         entries.push((
-            "word/styles.xml".to_string(),
-            captured("word/styles.xml").to_vec(),
+            DOCX_CUSTOM_PROPERTIES_PART.to_string(),
+            captured(DOCX_CUSTOM_PROPERTIES_PART).to_vec(),
         ));
-        folder(&mut entries, "docProps/");
-        entries.push(("docProps/core.xml".to_string(), core().into_bytes()));
-        folder(&mut entries, "_rels/");
-        entries.push(("_rels/.rels".to_string(), captured("_rels/.rels").to_vec()));
+        entries.push((APP_PART.to_string(), captured(APP_PART).to_vec()));
         entries.push((
-            "docProps/custom.xml".to_string(),
-            captured("docProps/custom.xml").to_vec(),
-        ));
-        entries.push((
-            "docProps/app.xml".to_string(),
-            captured("docProps/app.xml").to_vec(),
-        ));
-        entries.push((
-            "word/footnotes.xml".to_string(),
+            DOCX_FOOTNOTES_PART.to_string(),
             footnotes(build.footnotes).into_bytes(),
         ));
         entries.push((
-            "word/_rels/footnotes.xml.rels".to_string(),
-            captured("word/_rels/footnotes.xml.rels").to_vec(),
+            DOCX_FOOTNOTES_RELS_PART.to_string(),
+            captured(DOCX_FOOTNOTES_RELS_PART).to_vec(),
         ));
         entries.push((
-            "word/endnotes.xml".to_string(),
-            captured("word/endnotes.xml").to_vec(),
+            DOCX_ENDNOTES_PART.to_string(),
+            captured(DOCX_ENDNOTES_PART).to_vec(),
         ));
         entries.push((
-            "word/_rels/endnotes.xml.rels".to_string(),
-            captured("word/_rels/endnotes.xml.rels").to_vec(),
+            DOCX_ENDNOTES_RELS_PART.to_string(),
+            captured(DOCX_ENDNOTES_RELS_PART).to_vec(),
         ));
         entries.push((
-            "word/settings.xml".to_string(),
-            captured("word/settings.xml").to_vec(),
+            DOCX_SETTINGS_PART.to_string(),
+            captured(DOCX_SETTINGS_PART).to_vec(),
         ));
         if let Some(header) = build.header {
+            entries.push((rels_part_for(DOCX_HEADER_PART), empty_rels().into_bytes()));
             entries.push((
-                "word/_rels/header1.xml.rels".to_string(),
-                empty_rels().into_bytes(),
-            ));
-            entries.push((
-                "word/header1.xml".to_string(),
+                DOCX_HEADER_PART.to_string(),
                 part(HEADER_OPEN, header, HEADER_CLOSE).into_bytes(),
             ));
         }
         if let Some(footer) = build.footer {
+            entries.push((rels_part_for(DOCX_FOOTER_PART), empty_rels().into_bytes()));
             entries.push((
-                "word/_rels/footer1.xml.rels".to_string(),
-                empty_rels().into_bytes(),
-            ));
-            entries.push((
-                "word/footer1.xml".to_string(),
+                DOCX_FOOTER_PART.to_string(),
                 part(FOOTER_OPEN, footer, FOOTER_CLOSE).into_bytes(),
             ));
         }
         entries.push((
-            "word/fontTable.xml".to_string(),
-            captured("word/fontTable.xml").to_vec(),
+            DOCX_FONT_TABLE_PART.to_string(),
+            captured(DOCX_FONT_TABLE_PART).to_vec(),
         ));
         entries.push((
-            "word/_rels/fontTable.xml.rels".to_string(),
-            captured("word/_rels/fontTable.xml.rels").to_vec(),
+            DOCX_FONT_TABLE_RELS_PART.to_string(),
+            captured(DOCX_FONT_TABLE_RELS_PART).to_vec(),
         ));
-        folder(&mut entries, "word/theme/");
+        folder(&mut entries, part_directory(DOCX_THEME_PART));
         entries.push((
-            "word/theme/theme1.xml".to_string(),
-            captured("word/theme/theme1.xml").to_vec(),
+            DOCX_THEME_PART.to_string(),
+            captured(DOCX_THEME_PART).to_vec(),
         ));
         entries.push((
-            "word/numbering.xml".to_string(),
+            DOCX_NUMBERING_PART.to_string(),
             if build.ordered {
                 NUMBERING_ORDERED
             } else {
@@ -245,12 +240,9 @@ impl Package {
             .as_bytes()
             .to_vec(),
         ));
-        entries.push((
-            "[Content_Types].xml".to_string(),
-            content_types(build).into_bytes(),
-        ));
+        entries.push((CONTENT_TYPES.to_string(), content_types(build).into_bytes()));
         if !build.media.is_empty() {
-            folder(&mut entries, "word/media/");
+            folder(&mut entries, DOCX_MEDIA_PREFIX);
         }
         for media in build.media {
             entries.push((media.part.clone(), media.bytes.clone()));
@@ -363,24 +355,26 @@ fn footnotes(texts: &[String]) -> String {
 /// The content-types list, with a header's or a footer's declaration and the media type the
 /// library adds after packing.
 fn content_types(build: &Build<'_>) -> String {
-    let mut out = CONTENT_TYPES.to_string();
+    let mut out = CONTENT_TYPES_TEMPLATE.to_string();
     let at = out.rfind("</Types>").unwrap_or(out.len());
     let mut added = String::new();
     if build.header.is_some() {
-        added.push_str(
-            "<Override ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml\" PartName=\"/word/header1.xml\"/>",
+        let _ = write!(
+            added,
+            "<Override ContentType=\"{DOCX_HEADER_CONTENT_TYPE}\" PartName=\"/{DOCX_HEADER_PART}\"/>"
         );
     }
     if build.footer.is_some() {
-        added.push_str(
-            "<Override ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml\" PartName=\"/word/footer1.xml\"/>",
+        let _ = write!(
+            added,
+            "<Override ContentType=\"{DOCX_FOOTER_CONTENT_TYPE}\" PartName=\"/{DOCX_FOOTER_PART}\"/>"
         );
     }
     for media in build.media {
-        if media.content_type == "image/webp" {
+        if media.content_type == IMAGE_WEBP_CONTENT_TYPE {
             let _ = write!(
                 added,
-                "<Override PartName=\"/{}\" ContentType=\"image/webp\"/>",
+                "<Override PartName=\"/{}\" ContentType=\"{IMAGE_WEBP_CONTENT_TYPE}\"/>",
                 media.part
             );
         }
@@ -399,9 +393,8 @@ fn relationships(build: &Build<'_>) -> String {
     let mut add = |id: &str, kind: &str, target: &str, external: bool| {
         out.push_str("<Relationship Id=\"");
         escape_into(id, &mut out);
-        out.push_str(
-            "\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/",
-        );
+        out.push_str("\" Type=\"");
+        out.push_str(REL_BASE);
         escape_into(kind, &mut out);
         out.push_str("\" Target=\"");
         escape_into(target, &mut out);
@@ -411,27 +404,27 @@ fn relationships(build: &Build<'_>) -> String {
         }
         out.push_str("/>");
     };
-    add("rId1", "styles", "styles.xml", false);
-    add("rId2", "numbering", "numbering.xml", false);
-    add("rId3", "footnotes", "footnotes.xml", false);
-    add("rId4", "endnotes", "endnotes.xml", false);
-    add("rId5", "settings", "settings.xml", false);
+    add("rId1", REL_STYLES, "styles.xml", false);
+    add("rId2", REL_NUMBERING, "numbering.xml", false);
+    add("rId3", REL_FOOTNOTES, "footnotes.xml", false);
+    add("rId4", REL_ENDNOTES, "endnotes.xml", false);
+    add("rId5", REL_SETTINGS, "settings.xml", false);
     if build.header.is_some() {
-        add(HEADER_ID, "header", "header1.xml", false);
+        add(HEADER_ID, REL_HEADER, "header1.xml", false);
     }
     if build.footer.is_some() {
-        add(FOOTER_ID, "footer", "footer1.xml", false);
+        add(FOOTER_ID, REL_FOOTER, "footer1.xml", false);
     }
-    add("rId8", "theme", "theme/theme1.xml", false);
-    add("rId9", "fontTable", "fontTable.xml", false);
+    add("rId8", REL_THEME, "theme/theme1.xml", false);
+    add("rId9", REL_FONT_TABLE, "fontTable.xml", false);
     for (index, media) in build.media.iter().enumerate() {
         // A relationship's target resolves against the part that owns the list, which is the body:
         // the media part's own name is stated from the package's root, the target from `word/`.
-        let target = media.part.strip_prefix("word/").unwrap_or(&media.part);
-        add(&format!("rIdMedia{index}"), "image", target, false);
+        let target = media.part.strip_prefix(DOCX_BASE).unwrap_or(&media.part);
+        add(&format!("rIdMedia{index}"), REL_IMAGE, target, false);
     }
     for link in build.links {
-        add(&link.rel_id, "hyperlink", &link.target, true);
+        add(&link.rel_id, REL_HYPERLINK, &link.target, true);
     }
     out.push_str("</Relationships>");
     out

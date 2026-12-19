@@ -34,21 +34,23 @@
 
 use super::chart;
 use super::{
-    Declared, Family, Part, Relationship, Rels, ZipEntry, append_entity, bound_unreadable,
-    discard_artifacts, flatten, malformed, part_malformed_note, part_note, read_relationships,
-    read_zip_entry, related_part, relationship_targets, relationships_noted, resolve_part,
-    scan_names, unopened_parts, unreadable, write_media_parts,
+    Part, Rels, append_entity, bound_unreadable, discard_artifacts, flatten, malformed,
+    part_malformed_note, read_relationships, relationships_noted, resolve_part, scan_names,
+    unopened_parts, unreadable, write_media_parts,
 };
 use crate::names::Scopes;
 use crate::numfmt;
-use crate::package::Package;
+use crate::package::address::{Accept, leading_column, parse_cell};
+use crate::package::rels::{Relationship, related_part, targets};
+use crate::package::{Entry, Package};
 use crate::reading::output::{column_letters, note, sheet_header, text_block, text_lines};
 use crate::reading::{DocOutcome, SkippedImages, ensure_out_dir};
 use crate::support::{
-    attr, column_index, fault_text, mark, next_event, one_line, part_directory, printed_x_string,
-    rel_id, rels_part_for, unescaped_x_string, xml_cut_short,
+    Step, attr, mark, one_line, part_directory, printed_x_string, rel_id, rels_part_for, step,
+    unescaped_x_string,
 };
 use crate::unshown::{Unshown, UnshownKind};
+use crate::vocabulary::Family;
 use crate::{formula, number};
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
@@ -59,9 +61,9 @@ use std::path::Path;
 
 use crate::package::family::{
     REL_CHART, REL_CHART_EX, REL_CHARTSHEET, REL_COMMENTS, REL_DRAWING, REL_PERSON,
-    REL_SHARED_STRINGS, REL_STYLES, REL_THREADED_COMMENT, WORKBOOK_RELS_PART, XLSX_CHARTS_PREFIX,
-    XLSX_CHARTSHEETS_PREFIX, XLSX_DIAGRAMS_PREFIX, XLSX_EMBEDDINGS_PREFIX, XLSX_MEDIA_PREFIX,
-    XLSX_STYLES_PART as STYLES_PART,
+    REL_SHARED_STRINGS, REL_STYLES, REL_THREADED_COMMENT, WORKBOOK_RELS_PART, XLSX_BASE,
+    XLSX_CHARTS_PREFIX, XLSX_CHARTSHEETS_PREFIX, XLSX_DIAGRAMS_PREFIX, XLSX_EMBEDDINGS_PREFIX,
+    XLSX_MEDIA_PREFIX, XLSX_STYLES_PART as STYLES_PART,
 };
 pub(crate) use crate::package::family::{SHARED_STRINGS_PART, WORKBOOK_PART};
 /// Base a worksheet's relationships resolve against: a comment target is relative to it.
@@ -103,7 +105,11 @@ fn convert_xlsx_package<R: Read + Seek>(
     // The workbook part is read in one walk: sheets, date system and defined names come out
     // of it, along with whether the part was cut short.
     let mut scopes = Scopes::new();
-    let workbook = match read_zip_entry(archive, WORKBOOK_PART).bytes() {
+    let workbook = match archive
+        .read(WORKBOOK_PART)
+        .unwrap_or(Entry::Unreadable)
+        .bytes()
+    {
         Some(xml) => match workbook(&xml, &mut scopes) {
             Ok(workbook) => {
                 crate::support::note_depth(&mut notes, &scopes, WORKBOOK_PART);
@@ -130,7 +136,7 @@ fn convert_xlsx_package<R: Read + Seek>(
     // Named by kind like the styles part, so a producer laying it out elsewhere is read.
     let shared_part = related_part(
         &rels,
-        "xl/",
+        XLSX_BASE,
         |kind| kind.ends_with(REL_SHARED_STRINGS),
         SHARED_STRINGS_PART,
     );
@@ -260,21 +266,25 @@ fn sheet_blocks<R: Read + Seek>(
             chart_sheets.extend(charts_here);
             chart_lines.insert(0, mark("xlsx_chart_sheet").to_owned());
         }
-        let link_targets = relationship_targets(&sheet_rels);
+        let link_targets = targets(&sheet_rels);
         // A sheet part the package does not carry is a loss said the way a part that parses but
         // is no sheet is; one that is present but not readable XML is named with its part and
         // fault instead, and one cut short with the cut. A chart sheet's tab is known without its
         // part and had no cells to read.
         let mut scopes = Scopes::new();
-        let rows = read_zip_entry(archive, &part).bytes().map(|xml| {
-            sheet_rows(
-                &xml,
-                *book,
-                &link_targets,
-                computed.sheet(&entry.name),
-                &mut scopes,
-            )
-        });
+        let rows = archive
+            .read(&part)
+            .unwrap_or(Entry::Unreadable)
+            .bytes()
+            .map(|xml| {
+                sheet_rows(
+                    &xml,
+                    *book,
+                    &link_targets,
+                    computed.sheet(&entry.name),
+                    &mut scopes,
+                )
+            });
         // A chart the sheet's relationships name is described where its lines are printed: a chart
         // sheet's tab carries them under it, and a sheet whose own rows are delivered carries them
         // beside them. A chart a chart sheet draws is the sheet's and a described chart was
@@ -336,7 +346,7 @@ fn resolve_sheet(rels: &[Relationship], entry: &SheetEntry, index: usize) -> (St
     let rel = rels.iter().find(|rel| rel.id == entry.id);
     let part = rel.map_or_else(
         || format!("{SHEET_BASE}sheet{}.xml", index + 1),
-        |rel| resolve_part("xl/", &rel.target),
+        |rel| resolve_part(XLSX_BASE, &rel.target),
     );
     let chart_sheet = rel.is_some_and(|rel| rel.kind.ends_with(CHART_SHEET_REL))
         || part.starts_with(XLSX_CHARTSHEETS_PREFIX);
@@ -452,20 +462,20 @@ fn workbook(xml: &[u8], scopes: &mut Scopes) -> Result<Workbook, PartFault> {
     // The walk ends where the part does, so the sheets and names read before a cut are delivered;
     // whether it counts as cut is what the walk's own end says.
     loop {
-        let event = match next_event(&mut reader, &mut buffer) {
-            Ok(Some(event)) => event,
-            Ok(None) => {
+        let event = match step(&mut reader, &mut buffer) {
+            Step::Event(event) => event,
+            Step::LostChunk => {
                 lost_chunk = true;
                 continue;
             }
             // A part cut inside a tag is a cut, not a malformed part: the sheets and names read
             // before it stand, exactly as they do for a part that ends at an element boundary.
-            Err(error) if xml_cut_short(&error) => {
+            Step::Cut(_) => {
                 stopped = true;
                 break;
             }
-            Err(error) => {
-                return Err(PartFault::Malformed(fault_text(&error)));
+            Step::Malformed(reason) => {
+                return Err(PartFault::Malformed(reason));
             }
         };
         // The scopes open before the name is resolved: an element's own declarations apply to its
@@ -648,8 +658,8 @@ fn shared_strings(xml: &[u8], scopes: &mut Scopes) -> Result<(Vec<String>, bool)
     let mut in_text = false;
     let mut lost_chunk = false;
     loop {
-        match next_event(&mut reader, &mut buffer) {
-            Ok(Some(event)) => {
+        match step(&mut reader, &mut buffer) {
+            Step::Event(event) => {
                 let closes = match scopes.note(&event) {
                     Ok(closes) => closes,
                     // A part nested past the bound is read down to it and named by the caller; a
@@ -708,11 +718,11 @@ fn shared_strings(xml: &[u8], scopes: &mut Scopes) -> Result<(Vec<String>, bool)
                     scopes.close();
                 }
             }
-            Ok(None) => lost_chunk = true,
+            Step::LostChunk => lost_chunk = true,
             // A part cut inside a tag is a cut, not a malformed part: the strings read before
             // it stand, and the cells that reach past it are counted as lost.
-            Err(error) if xml_cut_short(&error) => break,
-            Err(error) => return Err(fault_text(&error)),
+            Step::Cut(_) => break,
+            Step::Malformed(reason) => return Err(reason),
         }
         buffer.clear();
     }
@@ -728,7 +738,7 @@ fn read_shared_strings<R: Read + Seek>(
     part: &str,
     notes: &mut Vec<String>,
 ) -> Vec<String> {
-    let Some(xml) = read_zip_entry(archive, part).bytes() else {
+    let Some(xml) = archive.read(part).unwrap_or(Entry::Unreadable).bytes() else {
         return Vec::new();
     };
     let mut scopes = Scopes::new();
@@ -784,16 +794,16 @@ fn styles(xml: &[u8], scopes: &mut Scopes) -> Result<(Styles, bool), PartFault> 
     let mut declares_formats = false;
     let (mut in_cell_xfs, mut in_base_xfs) = (false, false);
     loop {
-        let event = match next_event(&mut reader, &mut buffer) {
-            Ok(Some(event)) => event,
-            Ok(None) => {
+        let event = match step(&mut reader, &mut buffer) {
+            Step::Event(event) => event,
+            Step::LostChunk => {
                 lost_chunk = true;
                 continue;
             }
             // A part cut inside a tag is a cut: the formats it reached are delivered, as they are
             // for a part that ends at an element boundary.
-            Err(error) if xml_cut_short(&error) => break,
-            Err(error) => return Err(PartFault::Malformed(fault_text(&error))),
+            Step::Cut(_) => break,
+            Step::Malformed(reason) => return Err(PartFault::Malformed(reason)),
         };
         let closes = match scopes.note(&event) {
             Ok(closes) => closes,
@@ -976,7 +986,12 @@ fn xf_base_id(scopes: &Scopes, event: &BytesStart<'_>) -> Base {
 /// The workbook's styles part: the first relationship whose kind names a styles
 /// part, else the conventional name.
 fn styles_part(rels: &[Relationship]) -> String {
-    related_part(rels, "xl/", |kind| kind.ends_with(REL_STYLES), STYLES_PART)
+    related_part(
+        rels,
+        XLSX_BASE,
+        |kind| kind.ends_with(REL_STYLES),
+        STYLES_PART,
+    )
 }
 
 /// The workbook's cell formats, read from the part its `/styles` relationship names (the
@@ -996,11 +1011,11 @@ fn read_styles<R: Read + Seek>(
     let declared = rels.iter().any(|rel| rel.kind.ends_with(REL_STYLES));
     let part = styles_part(rels);
     let mut scopes = Scopes::new();
-    let read = match read_zip_entry(archive, &part) {
-        ZipEntry::Bytes(xml) => Some(styles(&xml, &mut scopes)),
-        ZipEntry::Missing if !declared => return Styles::default(),
+    let read = match archive.read(&part).unwrap_or(Entry::Unreadable) {
+        Entry::Bytes(xml) => Some(styles(&xml, &mut scopes)),
+        Entry::Missing if !declared => return Styles::default(),
         // A part the workbook says it carries and the package does not is as much a loss.
-        ZipEntry::Missing | ZipEntry::Unreadable => None,
+        Entry::Missing | Entry::Unreadable => None,
     };
     let lost = || Styles {
         lost: true,
@@ -1042,20 +1057,17 @@ fn sheet_relationships<R: Read + Seek>(
 ) -> Vec<Relationship> {
     let rels_part = rels_part_for(part);
     match read_relationships(archive, &rels_part) {
-        Ok(Declared {
-            entries: Some(rels),
-            cut,
-            lost_chunk,
-        }) => {
-            crate::support::note_ending(notes, &rels_part, cut, lost_chunk);
-            rels
+        Ok(mut declared) => {
+            if let Some(rels) = declared.entries.take() {
+                declared.report(notes, &rels_part);
+                rels
+            } else {
+                notes.push(note("note_xlsx_sheet_rels_unreadable", &[("name", name)]));
+                Vec::new()
+            }
         }
-        Ok(Declared { entries: None, .. }) => {
-            notes.push(note("note_xlsx_sheet_rels_unreadable", &[("name", name)]));
-            Vec::new()
-        }
-        Err(reason) => {
-            notes.push(reason);
+        Err(fault) => {
+            crate::support::note_fault(notes, &rels_part, &fault);
             Vec::new()
         }
     }
@@ -1085,7 +1097,7 @@ fn sheet_charts<R: Read + Seek>(
     }
     for rel in rels.iter().filter(|rel| rel.kind.ends_with(REL_DRAWING)) {
         let drawing = resolve_part(base, &rel.target);
-        let Some(xml) = read_zip_entry(archive, &drawing).bytes() else {
+        let Some(xml) = archive.read(&drawing).unwrap_or(Entry::Unreadable).bytes() else {
             continue;
         };
         let drawing_rels =
@@ -1112,23 +1124,18 @@ fn read_persons<R: Read + Seek>(
     notes: &mut Vec<String>,
 ) -> HashMap<String, String> {
     let Some(part) =
-        crate::package::rels::target_where(rels, "xl/", |kind| kind.ends_with(REL_PERSON))
+        crate::package::rels::target_where(rels, XLSX_BASE, |kind| kind.ends_with(REL_PERSON))
     else {
         return HashMap::new();
     };
-    let Some(xml) = read_zip_entry(archive, &part).bytes() else {
+    let Some(xml) = archive.read(&part).unwrap_or(Entry::Unreadable).bytes() else {
         return HashMap::new();
     };
-    match scan_names(&xml, &["person"], person_entry) {
-        Ok((persons, cut, lost_chunk)) => {
-            crate::support::note_ending(notes, &part, cut, lost_chunk);
-            persons.into_iter().collect()
-        }
-        Err(fault) => {
-            notes.push(part_note(&part, &fault));
-            HashMap::new()
-        }
+    let (persons, ending) = scan_names(&xml, &["person"], person_entry);
+    if ending.report(notes, &part) {
+        return HashMap::new();
     }
+    persons.into_iter().collect()
 }
 
 /// One `<person id displayName/>` entry, or `None` when either attribute is absent. The display name
@@ -1242,13 +1249,13 @@ fn legacy_comments(xml: &[u8]) -> Option<Comments> {
     // part stopped short.
     let mut scopes = Scopes::new();
     loop {
-        let event = match next_event(&mut reader, &mut buffer) {
-            Ok(Some(event)) => event,
-            Ok(None) => {
+        let event = match step(&mut reader, &mut buffer) {
+            Step::Event(event) => event,
+            Step::LostChunk => {
                 lost_chunk = true;
                 continue;
             }
-            Err(_) => return None,
+            Step::Cut(_) | Step::Malformed(_) => return None,
         };
         let Ok(closes) = scopes.note(&event) else {
             return None;
@@ -1357,13 +1364,13 @@ fn threaded_comments(xml: &[u8], persons: &HashMap<String, String>) -> Option<Co
     // the scope stack still following every element so it answers whether the part stopped short.
     let mut scopes = Scopes::new();
     loop {
-        let event = match next_event(&mut reader, &mut buffer) {
-            Ok(Some(event)) => event,
-            Ok(None) => {
+        let event = match step(&mut reader, &mut buffer) {
+            Step::Event(event) => event,
+            Step::LostChunk => {
                 lost_chunk = true;
                 continue;
             }
-            Err(_) => return None,
+            Step::Cut(_) | Step::Malformed(_) => return None,
         };
         let Ok(closes) = scopes.note(&event) else {
             return None;
@@ -1439,7 +1446,9 @@ fn cell_comments<R: Read + Seek>(
     if let Some(part) =
         crate::package::rels::target_where(rels, SHEET_BASE, |kind| kind.ends_with(REL_COMMENTS))
     {
-        match read_zip_entry(archive, &part)
+        match archive
+            .read(&part)
+            .unwrap_or(Entry::Unreadable)
             .bytes()
             .and_then(|xml| legacy_comments(&xml))
         {
@@ -1462,7 +1471,9 @@ fn cell_comments<R: Read + Seek>(
     if let Some(part) = crate::package::rels::target_where(rels, SHEET_BASE, |kind| {
         kind.ends_with(REL_THREADED_COMMENT)
     }) {
-        match read_zip_entry(archive, &part)
+        match archive
+            .read(&part)
+            .unwrap_or(Entry::Unreadable)
             .bytes()
             .and_then(|xml| threaded_comments(&xml, persons))
         {
@@ -1663,19 +1674,19 @@ fn sheet_rows(
     let (mut lost_links, mut lost_merges, mut lost_columns, mut partial_columns) =
         (0usize, 0usize, 0usize, 0usize);
     loop {
-        let event = match next_event(&mut reader, &mut buffer) {
-            Ok(Some(event)) => event,
-            Ok(None) => {
+        let event = match step(&mut reader, &mut buffer) {
+            Step::Event(event) => event,
+            Step::LostChunk => {
                 lost_chunk = true;
                 continue;
             }
             // A part cut inside a tag is a cut: the rows it reached are delivered, as they are for
             // a part that ends at an element boundary.
-            Err(error) if xml_cut_short(&error) => {
+            Step::Cut(_) => {
                 stopped = true;
                 break;
             }
-            Err(error) => return Err(PartFault::Malformed(fault_text(&error))),
+            Step::Malformed(reason) => return Err(PartFault::Malformed(reason)),
         };
         // The scopes open before the name is resolved: an element's own declarations apply to its
         // own name as well as to everything below it, which is what `Scopes::note` does.
@@ -2037,7 +2048,7 @@ fn resolve_columns(ranges: &[ColumnRange]) -> Columns {
 /// The default style of the column a cell address sits in, or `None` when the
 /// sheet gives that column none.
 fn column_style(columns: &Columns, reference: &str) -> Option<Style> {
-    let column = column_index(reference)?;
+    let column = leading_column(reference)?;
     *columns.styles.get(column as usize)?
 }
 
@@ -2095,7 +2106,7 @@ fn cell_reference(
         return reference;
     };
     let reference = one_line(reference);
-    if let Some(index) = column_index(&reference) {
+    if let Some(index) = leading_column(&reference) {
         *next_column = index.saturating_add(1);
     }
     reference
@@ -2332,25 +2343,7 @@ impl CellLine {
 /// The position of a cell address as `(column, row)`: a zero-based column and a
 /// one-based row (`B12` -> `(1, 12)`), or `None` when the address is not one.
 fn cell_position(reference: &str) -> Option<(u32, u32)> {
-    if let Some(address) = crate::package::address::parse_cell(reference) {
-        if address.absolute() {
-            return None;
-        }
-        let column = crate::package::address::column_index(address.column?.text)?;
-        let row = address.row?.text.parse().ok()?;
-        return Some((column, row));
-    }
-    // Rust's `u32` parser accepts a leading `+`, which this reader has always read as a row.
-    let letters = reference
-        .bytes()
-        .take_while(u8::is_ascii_alphabetic)
-        .count();
-    if letters == 0 || reference.as_bytes().get(letters) != Some(&b'+') {
-        return None;
-    }
-    let column = crate::package::address::column_index(&reference[..letters])?;
-    let row = reference[letters..].parse().ok()?;
-    Some((column, row))
+    parse_cell(reference, Accept::READING)?.cell()
 }
 
 /// The most range-to-cell tests one sheet's marks may cost. Both ranges and cells are

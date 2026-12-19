@@ -19,7 +19,7 @@
 //!   [`max_element_depth`] or a part that will not parse degrades: the body makes the
 //!   package [`DocOutcome::Unreadable`] and every other part is skipped and named. A chunk
 //!   that is not valid UTF-8 is the exception, because it costs itself alone: the walk goes
-//!   on past it and the part names the hole ([`crate::support::next_event`]).
+//!   on past it and the part names the hole ([`crate::support::step`]).
 //! - **Every name is the one [`crate::names`] resolves for it** ([`Elem`] asks that rule), so a
 //!   producer using another prefix — or the strict spelling, or the default declaration — still
 //!   parses, and each walk reads a name only in the namespace it reads that name in.
@@ -31,15 +31,18 @@
 
 use super::chart;
 use super::{
-    DocOutcome, Family, Relationship, SkippedImages, ZipEntry, append_entity, bound_unreadable,
-    discard_artifacts, ensure_out_dir, malformed, part_malformed_note, part_note, read_zip_entry,
-    related_part, relationship_targets, relationships_noted, resolve_part, scan_names_in,
+    DocOutcome, SkippedImages, append_entity, bound_unreadable, discard_artifacts, ensure_out_dir,
+    malformed, part_malformed_note, relationships_noted, resolve_part, scan_names_in,
     unopened_parts, unreadable, write_media_parts,
 };
 use crate::names::Scopes;
-use crate::package::Package;
+use crate::package::rels::{Relationship, related_part, targets};
+use crate::package::{Entry, Package};
 use crate::reading::output::{labeled_block, lines_of, note, text_lines};
-use crate::support::{attr, counted, mark, one_line, part_directory, rels_part_for, truncate};
+use crate::support::{
+    Ending, Step, attr, counted, mark, one_line, part_directory, rels_part_for, step, truncate,
+};
+use crate::vocabulary::Family;
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
 use std::collections::{HashMap, HashSet};
@@ -171,9 +174,9 @@ enum Ev {
 /// Read the next event, resolving text, entity references and errors into owned values. The scope
 /// stack follows every start, empty and end event, so an element's name is read in the namespace
 /// its own declarations and its ancestors state.
-fn event(reader: &mut Xml<'_>, buffer: &mut Vec<u8>, scopes: &mut Scopes, walk: &mut Walk) -> Ev {
-    match crate::support::next_event(reader, buffer) {
-        Ok(Some(Event::Start(event))) => {
+fn event(reader: &mut Xml<'_>, buffer: &mut Vec<u8>, scopes: &mut Scopes, walk: &mut Ending) -> Ev {
+    match step(reader, buffer) {
+        Step::Event(Event::Start(event)) => {
             // A declaration the reader cannot unescape leaves the scope unknown, so no name below
             // it can be resolved: the part is named with the fault rather than read as one holding
             // nothing. A part past the depth bound is answered by the walk's own bound, one level on.
@@ -184,7 +187,7 @@ fn event(reader: &mut Xml<'_>, buffer: &mut Vec<u8>, scopes: &mut Scopes, walk: 
             }
             Ev::Start(Elem::of(&event, scopes))
         }
-        Ok(Some(Event::Empty(event))) => {
+        Step::Event(Event::Empty(event)) => {
             let opened = scopes.open(&event);
             let elem = Elem::of(&event, scopes);
             scopes.close();
@@ -196,56 +199,35 @@ fn event(reader: &mut Xml<'_>, buffer: &mut Vec<u8>, scopes: &mut Scopes, walk: 
                 },
             }
         }
-        Ok(Some(Event::End(_))) => {
+        Step::Event(Event::End(_)) => {
             scopes.close();
             Ev::End
         }
-        Ok(Some(Event::Text(event))) => Ev::Text(event.xml10_content().into_owned()),
-        Ok(Some(Event::GeneralRef(reference))) => {
+        Step::Event(Event::Text(event)) => Ev::Text(event.xml10_content().into_owned()),
+        Step::Event(Event::GeneralRef(reference)) => {
             let mut text = String::new();
             append_entity(&mut text, &reference);
             Ev::Text(text)
         }
         // A part cut short — inside a tag, or at an element boundary — states what it reached:
         // the walk ends there, and the caller names the cut with the part.
-        Ok(Some(Event::Eof)) => {
+        Step::Event(Event::Eof) => {
             if scopes.still_open() {
-                walk.ending = Ending::Cut;
+                walk.cut = true;
             }
             Ev::Eof
         }
-        Ok(Some(_)) => Ev::Skip,
-        Ok(None) => {
+        Step::Event(_) => Ev::Skip,
+        Step::LostChunk => {
             walk.lost_chunk = true;
             Ev::Skip
         }
-        Err(error) if crate::support::xml_cut_short(&error) => {
-            walk.ending = Ending::Cut;
+        Step::Cut(_) => {
+            walk.cut = true;
             Ev::Eof
         }
-        Err(error) => Ev::Fault(crate::support::fault_text(&error)),
+        Step::Malformed(reason) => Ev::Fault(reason),
     }
-}
-
-/// How a part's walk ended.
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
-enum Ending {
-    /// Every element the walk opened closed before the bytes ended.
-    #[default]
-    Whole,
-    /// The bytes stop before the part's own end: what it states is delivered, and the caller names
-    /// the cut with the part.
-    Cut,
-}
-
-/// How the part being walked is ending, and what the walk lost on the way.
-#[derive(Clone, Copy, Default)]
-struct Walk {
-    /// How the bytes ended: whole, or before the part's own end.
-    ending: Ending,
-    /// Whether a chunk of the part was not valid UTF-8 and was skipped: what the part states around
-    /// it is delivered, and the caller names the hole with the part.
-    lost_chunk: bool,
 }
 
 /// Which dispatch table [`Word::content`] uses for a container's children.
@@ -336,7 +318,7 @@ struct Word {
     /// How the part being walked is ending, and what it lost on the way: one cut short delivers what
     /// it states, one holding a chunk that is not valid UTF-8 delivers what stands around it, and the
     /// caller names either with the part.
-    walk: Walk,
+    walk: Ending,
     /// The namespace scopes of the part being walked, so an element is recognised by the namespace
     /// it is in and not only by its local name.
     scopes: Scopes,
@@ -370,13 +352,16 @@ impl Word {
             |kind| kind.ends_with(REL_NUMBERING),
             DOCX_NUMBERING_PART,
         );
-        if let Some(xml) = read_zip_entry(archive, &numbering).bytes()
+        if let Some(xml) = archive
+            .read(&numbering)
+            .unwrap_or(Entry::Unreadable)
+            .bytes()
             && let Some(line) = crate::support::scan_part(&numbering, &xml)
         {
             notes.push(line);
         }
         Self {
-            rel_targets: relationship_targets(rels),
+            rel_targets: targets(rels),
             base: DOCX_BASE.to_owned(),
             footnotes: Notes::load(NoteKind::Footnote, &footnotes_part, archive),
             endnotes: Notes::load(NoteKind::Endnote, &endnotes_part, archive),
@@ -400,7 +385,7 @@ impl Word {
             counting: true,
             revisions: Revisions::default(),
             fault: None,
-            walk: Walk::default(),
+            walk: Ending::default(),
             scopes: Scopes::new(),
             notes,
         }
@@ -521,14 +506,9 @@ impl Word {
         crate::support::note_depth(&mut self.notes, &self.scopes, part);
     }
 
-    /// Name what the walk of `part` lost at its end, as [`crate::support::note_ending`] states it.
+    /// Name what the walk of `part` lost at its end.
     fn note_ending(&mut self, part: &str) {
-        crate::support::note_ending(
-            &mut self.notes,
-            part,
-            self.walk.ending == Ending::Cut,
-            self.walk.lost_chunk,
-        );
+        self.walk.report(&mut self.notes, part);
     }
 
     /// Enter the story part `part`: its directory and relationship lookup are set together,
@@ -538,7 +518,7 @@ impl Word {
         // is named rather than left to the conventional names.
         let rels = relationships_noted(archive, &rels_part_for(part), &mut self.notes).or_default();
         part_directory(part).clone_into(&mut self.base);
-        self.rel_targets = relationship_targets(&rels);
+        self.rel_targets = targets(&rels);
     }
 
     fn read_part(&mut self, xml: &[u8], collect_sections: bool) -> Result<Sink, Fault> {
@@ -563,7 +543,7 @@ impl Word {
         self.text_boxes = 0;
         self.scopes = Scopes::new();
         self.fault = None;
-        self.walk = Walk::default();
+        self.walk = Ending::default();
     }
 
     /// Read a container's children until the element's matching `End`.
@@ -1636,7 +1616,11 @@ impl Word {
     ) -> Vec<String> {
         let mut rendered: Vec<(&[&'static str], String)> = Vec::new();
         for entry in refs {
-            let Some(xml) = read_zip_entry(archive, &entry.part).bytes() else {
+            let Some(xml) = archive
+                .read(&entry.part)
+                .unwrap_or(Entry::Unreadable)
+                .bytes()
+            else {
                 continue;
             };
             self.enter_story_part(archive, &entry.part);
@@ -1709,7 +1693,7 @@ impl Word {
         // The part is read here rather than held since the body was walked: one
         // notes part at a time is resident, like every other part.
         let part = self.notes(kind).part.clone();
-        let Some(xml) = read_zip_entry(archive, &part).bytes() else {
+        let Some(xml) = archive.read(&part).unwrap_or(Entry::Unreadable).bytes() else {
             return;
         };
         // A definition's drawing names its chart through the notes part's own
@@ -2134,7 +2118,7 @@ impl Notes {
             part: part.to_owned(),
             ..Self::default()
         };
-        if let Some(xml) = read_zip_entry(archive, part).bytes() {
+        if let Some(xml) = archive.read(part).unwrap_or(Entry::Unreadable).bytes() {
             notes.defined = definition_ids(&xml, kind).into_iter().collect();
         }
         notes
@@ -2271,23 +2255,18 @@ impl Styles {
             |kind| kind.ends_with(REL_STYLES),
             DOCX_STYLES_PART,
         );
-        match read_zip_entry(archive, &part) {
-            ZipEntry::Bytes(xml) => match Self::parse(&xml) {
+        match archive.read(&part).unwrap_or(Entry::Unreadable) {
+            Entry::Bytes(xml) => match Self::parse(&xml) {
                 Ok((styles, walk)) => {
-                    crate::support::note_ending(
-                        notes,
-                        &part,
-                        walk.ending == Ending::Cut,
-                        walk.lost_chunk,
-                    );
+                    walk.report(notes, &part);
                     styles
                 }
                 Err(fault) => {
-                    notes.push(part_note(&part, &fault));
+                    crate::support::note_fault(notes, &part, &fault);
                     Self::default()
                 }
             },
-            ZipEntry::Missing | ZipEntry::Unreadable => Self::default(),
+            Entry::Missing | Entry::Unreadable => Self::default(),
         }
     }
 
@@ -2300,30 +2279,28 @@ impl Styles {
     /// bound: either way the walk stops and the caller names the part. A part cut short answers the
     /// styles it reached and says so, so the caller can name the cut with the part; so does one
     /// holding a chunk that is not valid UTF-8, whose styles around it are read.
-    fn parse(xml: &[u8]) -> Result<(Self, Walk), crate::names::Fault> {
+    fn parse(xml: &[u8]) -> Result<(Self, Ending), crate::names::Fault> {
         let mut styles = Self::default();
         let mut scan = StyleScan::default();
         let mut reader = Reader::from_reader(xml);
         let mut buffer = Vec::new();
         let mut scopes = Scopes::new();
-        let mut walk = Walk::default();
+        let mut walk = Ending::default();
         loop {
-            let event = match crate::support::next_event(&mut reader, &mut buffer) {
-                Ok(Some(event)) => event,
-                Ok(None) => {
+            let event = match step(&mut reader, &mut buffer) {
+                Step::Event(event) => event,
+                Step::LostChunk => {
                     walk.lost_chunk = true;
                     continue;
                 }
                 // A part cut inside a tag is a cut: the styles it reached are delivered, as they are
                 // for a part that ends at an element boundary.
-                Err(error) if crate::support::xml_cut_short(&error) => {
-                    walk.ending = Ending::Cut;
+                Step::Cut(_) => {
+                    walk.cut = true;
                     return Ok((styles, walk));
                 }
-                Err(error) => {
-                    return Err(crate::names::Fault::Malformed(crate::support::fault_text(
-                        &error,
-                    )));
+                Step::Malformed(reason) => {
+                    return Err(crate::names::Fault::Malformed(reason));
                 }
             };
             let closes = scopes.note(&event)?;
@@ -2339,7 +2316,7 @@ impl Styles {
             buffer.clear();
         }
         if scopes.still_open() {
-            walk.ending = Ending::Cut;
+            walk.cut = true;
         }
         Ok((styles, walk))
     }
@@ -2707,7 +2684,11 @@ pub(crate) fn convert_docx(bytes: &[u8], out_dir: &Path) -> DocOutcome {
 
 /// [`convert_docx`] over a package already opened under both bounds.
 fn convert_docx_package<R: Read + Seek>(archive: &mut Package<R>, out_dir: &Path) -> DocOutcome {
-    let Some(body_xml) = read_zip_entry(archive, DOCX_BODY_PART).bytes() else {
+    let Some(body_xml) = archive
+        .read(DOCX_BODY_PART)
+        .unwrap_or(Entry::Unreadable)
+        .bytes()
+    else {
         return unreadable(Family::Docx);
     };
     // A package that names no parts conventionally has no headers and no notes, so a relationship

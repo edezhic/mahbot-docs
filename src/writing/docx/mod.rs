@@ -68,14 +68,10 @@ use crate::vocabulary::vocabulary;
 
 /// The body part every Word edit rewrites, and the parts a package that saved one of the
 /// conventional files elsewhere names through its own relationships.
-use crate::package::family::DOCX_BODY_PART as DOCX_DOCUMENT;
-const DOCX_SETTINGS: &str = "word/settings.xml";
 use crate::package::family::{
-    DOCX_NUMBERING_PART as DOCX_NUMBERING, DOCX_STYLES_PART as DOCX_STYLES,
+    DOCX_BODY_PART as DOCX_DOCUMENT, DOCX_MEDIA_PREFIX, DOCX_NUMBERING_PART as DOCX_NUMBERING,
+    DOCX_SETTINGS_PART, DOCX_STYLES_PART as DOCX_STYLES,
 };
-
-/// The package directory a docx picture lives in.
-const DOCX_MEDIA: &str = "word/media/";
 
 /// The first name of `names` a field's instruction states, with the value it is paired with, and the
 /// rest of the instruction after that name.
@@ -261,8 +257,8 @@ pub(super) fn edit(editor: &mut Editor, edits: &[Value]) -> Result<(), Failure> 
 
 /// Whether the document's settings part turns recorded revisions on.
 fn tracked_changes_on(editor: &mut Editor) -> Result<bool, Failure> {
-    let part = find::document_part(editor, "/settings", DOCX_SETTINGS)?
-        .unwrap_or_else(|| DOCX_SETTINGS.to_string());
+    let part = find::document_part(editor, "/settings", DOCX_SETTINGS_PART)?
+        .unwrap_or_else(|| DOCX_SETTINGS_PART.to_string());
     let Some(settings) = editor.read(&part)? else {
         return Ok(false);
     };

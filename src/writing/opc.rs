@@ -7,9 +7,9 @@
 //! presentation's, so it lives here rather than inside one family's port.
 //!
 //! The helpers are format-agnostic by construction: they take part names and relationship types
-//! from the caller, and the constants below name OPC conventions (the relationship namespace, the
-//! picture relationship type and the DrawingML namespace) rather than any one family's parts. A
-//! family's own part names, content types and media directories stay in its module.
+//! from the caller, and the constants below name OPC conventions (the relationship and DrawingML
+//! namespaces) rather than any one family's parts. A family's part names, content types and media
+//! prefixes live in [`crate::package::family`].
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -21,17 +21,17 @@ use super::Editor;
 use super::package::CONTENT_TYPES;
 use super::xml;
 use crate::operation::Failure;
+use crate::package::family::{
+    IMAGE_JPEG_CONTENT_TYPE, IMAGE_PNG_CONTENT_TYPE, IMAGE_WEBP_CONTENT_TYPE,
+};
 use crate::support::{part_directory, rels_part_for};
 use crate::vocabulary::vocabulary;
 
-/// The relationship namespace, the base of every relationship type and the picture relationship
-/// a drawing part reaches its media through: the vocabulary's own spelling of it, so the table is
-/// the one home of the URI.
+/// The relationship namespace a part writes relationship ids and types in: the vocabulary's own
+/// spelling of it, so the table is the one home of the URI.
 pub(super) fn rel_ns() -> &'static str {
     vocabulary().namespaces.uri("r", 0)
 }
-pub(super) const IMAGE_REL_TYPE: &str =
-    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image";
 
 /// The DrawingML namespace a drawing part's shape is written in, from the vocabulary.
 pub(super) fn drawing_ns() -> &'static str {
@@ -62,7 +62,7 @@ static RELATIONSHIP_ELEMENT: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 /// One `<Relationship>` of a `.rels` part, read by the shared relationship reader.
-pub(super) use crate::package::rels::Relationship;
+use crate::package::rels::Relationship;
 
 /// Whether `value` is digits and only digits.
 pub(super) fn is_digits(value: &str) -> bool {
@@ -72,7 +72,7 @@ pub(super) fn is_digits(value: &str) -> bool {
 /// One `.rels` part's relationships; an element without an id or a target names no part and is
 /// dropped, the way the shared relationship reader drops one.
 pub(super) fn relationships(xml_text: &str) -> Vec<Relationship> {
-    let Ok(declared) = crate::package::rels::parse_any(xml_text.as_bytes()) else {
+    let Ok(declared) = crate::package::rels::parse_any(xml_text.as_bytes(), None) else {
         return Vec::new();
     };
     declared.entries.unwrap_or_default()
@@ -80,10 +80,7 @@ pub(super) fn relationships(xml_text: &str) -> Vec<Relationship> {
 
 /// Each relationship of a `.rels` part by its id.
 pub(super) fn relationship_map(rels: &str) -> HashMap<String, String> {
-    relationships(rels)
-        .into_iter()
-        .map(|rel| (rel.id, rel.target))
-        .collect()
+    crate::package::rels::targets(&relationships(rels))
 }
 
 /// `rels` without the first relationship whose id is `id`, or `rels` unchanged when it states
@@ -125,7 +122,7 @@ pub(super) fn rels_writable(rels: Option<&str>) -> bool {
 }
 
 /// The relationship id of an element that refers to a part (`r:id="rId1"`): the prefixed `id`,
-/// never the element's own unprefixed one, the way the reader's own scan picks it out.
+/// never the element's own unprefixed one.
 #[must_use]
 pub(super) fn relationship_id(tag: &str) -> Option<&str> {
     static REFERENCE: LazyLock<Regex> = LazyLock::new(|| {
@@ -396,9 +393,9 @@ pub(super) fn image_type(path: &Path) -> Result<(&'static str, &'static str), Fa
         )));
     };
     Ok(match extension {
-        "png" => ("png", "image/png"),
-        "webp" => ("webp", "image/webp"),
-        _ => ("jpg", "image/jpeg"),
+        "png" => ("png", IMAGE_PNG_CONTENT_TYPE),
+        "webp" => ("webp", IMAGE_WEBP_CONTENT_TYPE),
+        _ => ("jpg", IMAGE_JPEG_CONTENT_TYPE),
     })
 }
 

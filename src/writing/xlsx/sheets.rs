@@ -22,8 +22,8 @@ use serde_json::Value;
 use super::super::image::{PX_TO_EMU, Pixels, image_size, read_image};
 use super::super::js_round;
 use super::super::opc::{
-    IMAGE_REL_TYPE, add_relationship, drawing_ns, next_media_part, rel_ns, relationship_id,
-    relationship_map, remove_override, with_namespace, with_override, with_relationship_namespace,
+    add_relationship, drawing_ns, next_media_part, rel_ns, relationship_id, relationship_map,
+    remove_override, with_namespace, with_override, with_relationship_namespace,
     without_relationship,
 };
 use super::super::package::CONTENT_TYPES;
@@ -36,6 +36,7 @@ use super::{
     rects_overlap, same_rect, sheet_edit, sheet_merges, sheet_part, stringified, xdr_ns,
 };
 use crate::operation::Failure;
+use crate::package::family::{REL_BASE, REL_IMAGE, XLSX_WORKSHEETS_PREFIX};
 use crate::support::{
     escaped_x_string_attribute, numbered_parts, part_directory, rels_part_for, resolve_part,
 };
@@ -229,13 +230,13 @@ pub(super) fn add_sheet(editor: &mut Editor, edit: &Value) -> Result<(), Failure
         ));
     };
     let names = editor.part_names();
-    let number = numbered_parts(&names, "xl/worksheets/sheet")
+    let number = numbered_parts(&names, &format!("{XLSX_WORKSHEETS_PREFIX}sheet"))
         .iter()
         .map(|(number, _)| *number)
         .max()
         .unwrap_or(0)
         .saturating_add(1);
-    let part = format!("xl/worksheets/sheet{number}.xml");
+    let part = format!("{XLSX_WORKSHEETS_PREFIX}sheet{number}.xml");
     editor.add(&part, new_worksheet())?;
     editor.part_edit(CONTENT_TYPES, |types| {
         with_override(types, &part, WORKSHEET_CONTENT_TYPE)
@@ -785,7 +786,12 @@ pub(super) fn add_image(editor: &mut Editor, edit: &Value) -> Result<(), Failure
         editor.rewrite(&sheet.part, &sheet_xml, &with_element);
         part
     };
-    let relationship = add_relationship(editor, &drawing_part, IMAGE_REL_TYPE, &media)?;
+    let relationship = add_relationship(
+        editor,
+        &drawing_part,
+        &format!("{REL_BASE}{REL_IMAGE}"),
+        &media,
+    )?;
     let existing = editor.read(&drawing_part)?;
     // One past the highest picture id the drawing already numbers, so the picture never renames one
     // the part holds.

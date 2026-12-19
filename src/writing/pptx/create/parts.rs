@@ -22,10 +22,25 @@ use std::collections::HashSet;
 use std::fmt::Write as _;
 
 use super::super::super::js_trim;
-use super::super::REL_BASE;
 use super::shapes;
 use super::text;
 use super::{Slide, counted, media_extension};
+use crate::package::family::{
+    APP_PART, APP_PROPERTIES_CONTENT_TYPE, CORE_PART, CORE_PROPERTIES_CONTENT_TYPE,
+    EMBEDDED_XLSX_CONTENT_TYPE, IMAGE_GIF_CONTENT_TYPE, IMAGE_JPEG_CONTENT_TYPE,
+    IMAGE_JPG_CONTENT_TYPE, IMAGE_PNG_CONTENT_TYPE, IMAGE_SVG_CONTENT_TYPE,
+    PPTX_LAYOUT_CONTENT_TYPE, PPTX_MASTER_CONTENT_TYPE, PPTX_NOTES_CONTENT_TYPE,
+    PPTX_NOTES_MASTER_CONTENT_TYPE, PPTX_NOTES_MASTER_PART, PPTX_NOTES_MASTER_RELS_PART,
+    PPTX_NOTES_SLIDES_PREFIX, PPTX_PRES_PROPS_CONTENT_TYPE, PPTX_PRES_PROPS_PART,
+    PPTX_PRESENTATION_CONTENT_TYPE, PPTX_SLIDE_CONTENT_TYPE, PPTX_SLIDE_LAYOUT_PART,
+    PPTX_SLIDE_LAYOUT_RELS_PART, PPTX_SLIDE_MASTER_PART, PPTX_SLIDE_MASTER_RELS_PART,
+    PPTX_SLIDE_MASTERS_PREFIX, PPTX_SLIDES_PREFIX, PPTX_TABLE_STYLES_CONTENT_TYPE,
+    PPTX_TABLE_STYLES_PART, PPTX_THEME_PART, PPTX_VIEW_PROPS_CONTENT_TYPE, PPTX_VIEW_PROPS_PART,
+    PRESENTATION, REL_BASE, REL_IMAGE, REL_NOTES_MASTER, REL_NOTES_SLIDE, REL_PRES_PROPS,
+    REL_SLIDE, REL_SLIDE_LAYOUT, REL_SLIDE_MASTER, REL_TABLE_STYLES, REL_THEME, REL_VIEW_PROPS,
+    RELS_CONTENT_TYPE, ROOT_RELS, THEME_CONTENT_TYPE, VIDEO_MP4_CONTENT_TYPE,
+    VML_DRAWING_CONTENT_TYPE, XML_CONTENT_TYPE,
+};
 use crate::vocabulary::{SlideSize, vocabulary};
 
 /// Where in the archive's order a captured part is written: the archive's order interleaves
@@ -49,93 +64,83 @@ pub(super) enum Group {
 pub(super) const CAPTURED: &[(Group, &str, &[u8])] = &[
     (
         Group::Root,
-        "_rels/.rels",
+        ROOT_RELS,
         include_bytes!("../../../../assets/pptx-create/_rels/.rels"),
     ),
     (
         Group::Properties,
-        "ppt/presProps.xml",
+        PPTX_PRES_PROPS_PART,
         include_bytes!("../../../../assets/pptx-create/ppt/presProps.xml"),
     ),
     (
         Group::Properties,
-        "ppt/tableStyles.xml",
+        PPTX_TABLE_STYLES_PART,
         include_bytes!("../../../../assets/pptx-create/ppt/tableStyles.xml"),
     ),
     (
         Group::Properties,
-        "ppt/viewProps.xml",
+        PPTX_VIEW_PROPS_PART,
         include_bytes!("../../../../assets/pptx-create/ppt/viewProps.xml"),
     ),
     (
         Group::Theme,
-        "ppt/theme/theme1.xml",
+        PPTX_THEME_PART,
         include_bytes!("../../../../assets/pptx-create/ppt/theme/theme1.xml"),
     ),
     (
         Group::Masters,
-        "ppt/slideMasters/slideMaster1.xml",
+        PPTX_SLIDE_MASTER_PART,
         include_bytes!("../../../../assets/pptx-create/ppt/slideMasters/slideMaster1.xml"),
     ),
     (
         Group::Masters,
-        "ppt/slideMasters/_rels/slideMaster1.xml.rels",
+        PPTX_SLIDE_MASTER_RELS_PART,
         include_bytes!(
             "../../../../assets/pptx-create/ppt/slideMasters/_rels/slideMaster1.xml.rels"
         ),
     ),
     (
         Group::Layouts,
-        "ppt/slideLayouts/slideLayout1.xml",
+        PPTX_SLIDE_LAYOUT_PART,
         include_bytes!("../../../../assets/pptx-create/ppt/slideLayouts/slideLayout1.xml"),
     ),
     (
         Group::Layouts,
-        "ppt/slideLayouts/_rels/slideLayout1.xml.rels",
+        PPTX_SLIDE_LAYOUT_RELS_PART,
         include_bytes!(
             "../../../../assets/pptx-create/ppt/slideLayouts/_rels/slideLayout1.xml.rels"
         ),
     ),
     (
         Group::Masters,
-        "ppt/notesMasters/notesMaster1.xml",
+        PPTX_NOTES_MASTER_PART,
         include_bytes!("../../../../assets/pptx-create/ppt/notesMasters/notesMaster1.xml"),
     ),
     (
         Group::Masters,
-        "ppt/notesMasters/_rels/notesMaster1.xml.rels",
+        PPTX_NOTES_MASTER_RELS_PART,
         include_bytes!(
             "../../../../assets/pptx-create/ppt/notesMasters/_rels/notesMaster1.xml.rels"
         ),
     ),
 ];
 
-/// The two property parts a created deck states itself.
-pub(super) const APP: &str = "docProps/app.xml";
-pub(super) const CORE: &str = "docProps/core.xml";
-
 /// The media types the library declares for every deck, whatever the deck holds. They are written
 /// and then pruned by [`super::complete`], because the library writes them unconditionally.
 const UNCONDITIONAL_DEFAULTS: &[(&str, &str)] = &[
-    ("jpeg", "image/jpeg"),
-    ("jpg", "image/jpg"),
-    ("svg", "image/svg+xml"),
-    ("png", "image/png"),
-    ("gif", "image/gif"),
-    ("m4v", "video/mp4"),
-    ("mp4", "video/mp4"),
+    ("jpeg", IMAGE_JPEG_CONTENT_TYPE),
+    ("jpg", IMAGE_JPG_CONTENT_TYPE),
+    ("svg", IMAGE_SVG_CONTENT_TYPE),
+    ("png", IMAGE_PNG_CONTENT_TYPE),
+    ("gif", IMAGE_GIF_CONTENT_TYPE),
+    ("m4v", VIDEO_MP4_CONTENT_TYPE),
+    ("mp4", VIDEO_MP4_CONTENT_TYPE),
 ];
 
 /// The media types declared after the slide media, which the library also writes unconditionally.
 const TRAILING_DEFAULTS: &[(&str, &str)] = &[
-    (
-        "vml",
-        "application/vnd.openxmlformats-officedocument.vmlDrawing",
-    ),
-    (
-        "xlsx",
-        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-    ),
+    ("vml", VML_DRAWING_CONTENT_TYPE),
+    ("xlsx", EMBEDDED_XLSX_CONTENT_TYPE),
 ];
 
 /// The presentation part: the master list, the slide list, the notes master, the two sizes and the
@@ -194,13 +199,16 @@ pub(super) fn presentation(slides: &[Slide], size: SlideSize) -> String {
 /// three property parts.
 pub(super) fn presentation_rels(slides: &[Slide]) -> String {
     let mut xml_text = format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\r\n<Relationships xmlns=\"{}\"><Relationship Id=\"rId1\" Type=\"{REL_BASE}slideMaster\" Target=\"slideMasters/slideMaster1.xml\"/>",
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\r\n\
+         <Relationships xmlns=\"{}\">\
+         <Relationship Id=\"rId1\" Type=\"{REL_BASE}{REL_SLIDE_MASTER}\" \
+         Target=\"slideMasters/slideMaster1.xml\"/>",
         vocabulary().namespaces.uri("package-relationships", 0)
     );
     for index in 0..slides.len() {
         write!(
             xml_text,
-            "<Relationship Id=\"rId{}\" Type=\"{REL_BASE}slide\" Target=\"slides/slide{}.xml\"/>",
+            "<Relationship Id=\"rId{}\" Type=\"{REL_BASE}{REL_SLIDE}\" Target=\"slides/slide{}.xml\"/>",
             counted(index, 2),
             index + 1
         )
@@ -209,20 +217,18 @@ pub(super) fn presentation_rels(slides: &[Slide]) -> String {
     let next = counted(slides.len(), 2);
     write!(
         xml_text,
-        concat!(
-            "<Relationship Id=\"rId{next}\" Type=\"{REL_BASE}notesMaster\" Target=\"notesMasters/notesMaster1.xml\"/>",
-            "<Relationship Id=\"rId{props}\" Type=\"{REL_BASE}presProps\" Target=\"presProps.xml\"/>",
-            "<Relationship Id=\"rId{view}\" Type=\"{REL_BASE}viewProps\" Target=\"viewProps.xml\"/>",
-            "<Relationship Id=\"rId{theme}\" Type=\"{REL_BASE}theme\" Target=\"theme/theme1.xml\"/>",
-            "<Relationship Id=\"rId{tables}\" Type=\"{REL_BASE}tableStyles\" Target=\"tableStyles.xml\"/>",
-            "</Relationships>",
-        ),
+        "<Relationship Id=\"rId{next}\" Type=\"{REL_BASE}{REL_NOTES_MASTER}\" \
+         Target=\"notesMasters/notesMaster1.xml\"/>\
+         <Relationship Id=\"rId{props}\" Type=\"{REL_BASE}{REL_PRES_PROPS}\" Target=\"presProps.xml\"/>\
+         <Relationship Id=\"rId{view}\" Type=\"{REL_BASE}{REL_VIEW_PROPS}\" Target=\"viewProps.xml\"/>\
+         <Relationship Id=\"rId{theme}\" Type=\"{REL_BASE}{REL_THEME}\" Target=\"theme/theme1.xml\"/>\
+         <Relationship Id=\"rId{tables}\" Type=\"{REL_BASE}{REL_TABLE_STYLES}\" Target=\"tableStyles.xml\"/>\
+         </Relationships>",
         next = next,
         props = next.saturating_add(1),
         view = next.saturating_add(2),
         theme = next.saturating_add(3),
         tables = next.saturating_add(4),
-        REL_BASE = REL_BASE,
     )
     .expect("writing to a string cannot fail");
     xml_text
@@ -233,7 +239,10 @@ pub(super) fn presentation_rels(slides: &[Slide]) -> String {
 /// and pruned afterwards, as the library writes them.
 pub(super) fn content_types(slides: &[Slide]) -> String {
     let mut xml_text = format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\r\n<Types xmlns=\"{}\"><Default Extension=\"xml\" ContentType=\"application/xml\"/><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>",
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\r\n\
+         <Types xmlns=\"{}\">\
+         <Default Extension=\"xml\" ContentType=\"{XML_CONTENT_TYPE}\"/>\
+         <Default Extension=\"rels\" ContentType=\"{RELS_CONTENT_TYPE}\"/>",
         vocabulary().namespaces.uri("content-types", 0)
     );
     // Every type the library declares whatever the deck holds, both lists together: a picture whose
@@ -270,41 +279,44 @@ pub(super) fn content_types(slides: &[Slide]) -> String {
         )
         .expect("writing to a string cannot fail");
     }
-    xml_text.push_str(
-        "<Override PartName=\"/ppt/presentation.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml\"/><Override PartName=\"/ppt/notesMasters/notesMaster1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.presentationml.notesMaster+xml\"/>",
-    );
+    write!(
+        xml_text,
+        "<Override PartName=\"/{PRESENTATION}\" ContentType=\"{PPTX_PRESENTATION_CONTENT_TYPE}\"/>\
+         <Override PartName=\"/{PPTX_NOTES_MASTER_PART}\" ContentType=\"{PPTX_NOTES_MASTER_CONTENT_TYPE}\"/>"
+    )
+    .expect("writing to a string cannot fail");
     for index in 1..=slides.len() {
         write!(
             xml_text,
-            concat!(
-                "<Override PartName=\"/ppt/slideMasters/slideMaster{index}.xml\" ",
-                "ContentType=\"application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml\"/>",
-                "<Override PartName=\"/ppt/slides/slide{index}.xml\" ",
-                "ContentType=\"application/vnd.openxmlformats-officedocument.presentationml.slide+xml\"/>",
-            ),
-            index = index,
+            "<Override PartName=\"/{PPTX_SLIDE_MASTERS_PREFIX}slideMaster{index}.xml\" \
+             ContentType=\"{PPTX_MASTER_CONTENT_TYPE}\"/>\
+             <Override PartName=\"/{PPTX_SLIDES_PREFIX}slide{index}.xml\" \
+             ContentType=\"{PPTX_SLIDE_CONTENT_TYPE}\"/>"
         )
-    .expect("writing to a string cannot fail");
+        .expect("writing to a string cannot fail");
     }
-    xml_text.push_str(concat!(
-        "<Override PartName=\"/ppt/presProps.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.presentationml.presProps+xml\"/>",
-        "<Override PartName=\"/ppt/viewProps.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.presentationml.viewProps+xml\"/>",
-        "<Override PartName=\"/ppt/theme/theme1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.theme+xml\"/>",
-        "<Override PartName=\"/ppt/tableStyles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.presentationml.tableStyles+xml\"/>",
-        "<Override PartName=\"/ppt/slideLayouts/slideLayout1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml\"/>",
-    ));
+    write!(
+        xml_text,
+        "<Override PartName=\"/{PPTX_PRES_PROPS_PART}\" ContentType=\"{PPTX_PRES_PROPS_CONTENT_TYPE}\"/>\
+         <Override PartName=\"/{PPTX_VIEW_PROPS_PART}\" ContentType=\"{PPTX_VIEW_PROPS_CONTENT_TYPE}\"/>\
+         <Override PartName=\"/{PPTX_THEME_PART}\" ContentType=\"{THEME_CONTENT_TYPE}\"/>\
+         <Override PartName=\"/{PPTX_TABLE_STYLES_PART}\" ContentType=\"{PPTX_TABLE_STYLES_CONTENT_TYPE}\"/>\
+         <Override PartName=\"/{PPTX_SLIDE_LAYOUT_PART}\" ContentType=\"{PPTX_LAYOUT_CONTENT_TYPE}\"/>"
+    )
+    .expect("writing to a string cannot fail");
     for index in 1..=slides.len() {
         write!(
             xml_text,
-            "<Override PartName=\"/ppt/notesSlides/notesSlide{index}.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.presentationml.notesSlide+xml\"/>",
+            "<Override PartName=\"/{PPTX_NOTES_SLIDES_PREFIX}notesSlide{index}.xml\" ContentType=\"{PPTX_NOTES_CONTENT_TYPE}\"/>",
         )
-    .expect("writing to a string cannot fail");
+        .expect("writing to a string cannot fail");
     }
-    xml_text.push_str(concat!(
-        " <Override PartName=\"/docProps/core.xml\" ContentType=\"application/vnd.openxmlformats-package.core-properties+xml\"/>",
-        " <Override PartName=\"/docProps/app.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.extended-properties+xml\"/>",
-        "</Types>",
-    ));
+    write!(
+        xml_text,
+        " <Override PartName=\"/{CORE_PART}\" ContentType=\"{CORE_PROPERTIES_CONTENT_TYPE}\"/> \
+         <Override PartName=\"/{APP_PART}\" ContentType=\"{APP_PROPERTIES_CONTENT_TYPE}\"/></Types>"
+    )
+    .expect("writing to a string cannot fail");
     xml_text
 }
 
@@ -402,7 +414,7 @@ pub(super) fn slide_rels(slide: &Slide, has_notes: bool) -> String {
     for media in &slide.media {
         write!(
             xml_text,
-            "<Relationship Id=\"rId{}\" Type=\"{REL_BASE}image\" Target=\"{}\"/>",
+            "<Relationship Id=\"rId{}\" Type=\"{REL_BASE}{REL_IMAGE}\" Target=\"{}\"/>",
             media.rid,
             media.target()
         )
@@ -411,13 +423,13 @@ pub(super) fn slide_rels(slide: &Slide, has_notes: bool) -> String {
     let layout = counted(slide.media.len(), 1);
     write!(
         xml_text,
-        "<Relationship Id=\"rId{layout}\" Type=\"{REL_BASE}slideLayout\" Target=\"../slideLayouts/slideLayout1.xml\"/>"
+        "<Relationship Id=\"rId{layout}\" Type=\"{REL_BASE}{REL_SLIDE_LAYOUT}\" Target=\"../slideLayouts/slideLayout1.xml\"/>"
     )
     .expect("writing to a string cannot fail");
     if has_notes {
         write!(
             xml_text,
-            "<Relationship Id=\"rId{}\" Type=\"{REL_BASE}notesSlide\" Target=\"../notesSlides/notesSlide{}.xml\"/>",
+            "<Relationship Id=\"rId{}\" Type=\"{REL_BASE}{REL_NOTES_SLIDE}\" Target=\"../notesSlides/notesSlide{}.xml\"/>",
             layout.saturating_add(1),
             slide.number
         )
@@ -430,16 +442,14 @@ pub(super) fn slide_rels(slide: &Slide, has_notes: bool) -> String {
 /// A notes page's relationships: the notes master, then the slide it belongs to.
 pub(super) fn notes_slide_rels(number: u64) -> String {
     format!(
-        concat!(
-            "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n",
-            "\t\t<Relationships xmlns=\"{}\">\n",
-            "\t\t\t<Relationship Id=\"rId1\" Type=\"{REL_BASE}notesMaster\" Target=\"../notesMasters/notesMaster1.xml\"/>\n",
-            "\t\t\t<Relationship Id=\"rId2\" Type=\"{REL_BASE}slide\" Target=\"../slides/slide{number}.xml\"/>\n",
-            "\t\t</Relationships>",
-        ),
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n\
+         \t\t<Relationships xmlns=\"{}\">\n\
+         \t\t\t<Relationship Id=\"rId1\" Type=\"{REL_BASE}{REL_NOTES_MASTER}\" \
+         Target=\"../notesMasters/notesMaster1.xml\"/>\n\
+         \t\t\t<Relationship Id=\"rId2\" Type=\"{REL_BASE}{REL_SLIDE}\" \
+         Target=\"../slides/slide{number}.xml\"/>\n\
+         \t\t</Relationships>",
         vocabulary().namespaces.uri("package-relationships", 0),
-        number = number,
-        REL_BASE = REL_BASE,
     )
 }
 

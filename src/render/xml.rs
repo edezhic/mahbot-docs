@@ -14,7 +14,7 @@
 //! the elements it reached, and the arm names the cut with the part ([`crate::support::xml_cut_short`]
 //! states why a reader answers a cut part that way and a writer refuses it); a part holding a chunk
 //! that is not valid UTF-8 answers what it states around the hole, which the arm names with the part
-//! too ([`crate::support::next_event`]).
+//! too ([`crate::support::step`]).
 //!
 //! A name is stored in the spelling [`crate::names`] answers for it — that module states the rule
 //! once — so a part that spells a namespace with another prefix, or with the default declaration,
@@ -25,6 +25,7 @@ use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
 
 use crate::names::{Fault, Scopes};
+use crate::support::{Step, step};
 use crate::vocabulary::vocabulary;
 
 /// One element of a part: its name, its attributes and its children, with the text it holds.
@@ -177,8 +178,8 @@ fn tree_within(bytes: &[u8], elements_max: usize) -> Result<(Node, Clipped), Tre
     let mut skipped = 0_usize;
     let mut clipped = Clipped::default();
     loop {
-        match crate::support::next_event(&mut reader, &mut buffer) {
-            Ok(Some(Event::Start(start))) => {
+        match step(&mut reader, &mut buffer) {
+            Step::Event(Event::Start(start)) => {
                 if skipped > 0 {
                     skipped += 1;
                 } else {
@@ -204,7 +205,7 @@ fn tree_within(bytes: &[u8], elements_max: usize) -> Result<(Node, Clipped), Tre
                     }
                 }
             }
-            Ok(Some(Event::Empty(start))) => {
+            Step::Event(Event::Empty(start)) => {
                 if skipped == 0 {
                     match scopes.open(&start) {
                         Ok(()) => {
@@ -228,7 +229,7 @@ fn tree_within(bytes: &[u8], elements_max: usize) -> Result<(Node, Clipped), Tre
                     }
                 }
             }
-            Ok(Some(Event::End(_))) => {
+            Step::Event(Event::End(_)) => {
                 if skipped > 0 {
                     skipped -= 1;
                     if skipped == 0 {
@@ -244,21 +245,21 @@ fn tree_within(bytes: &[u8], elements_max: usize) -> Result<(Node, Clipped), Tre
                     }
                 }
             }
-            Ok(Some(Event::Text(text))) => {
+            Step::Event(Event::Text(text)) => {
                 if skipped == 0
                     && let Some(node) = stack.last_mut()
                 {
                     node.text.push_str(&text.xml11_content());
                 }
             }
-            Ok(Some(Event::CData(text))) => {
+            Step::Event(Event::CData(text)) => {
                 if skipped == 0
                     && let Some(node) = stack.last_mut()
                 {
                     node.text.push_str(text.as_ref());
                 }
             }
-            Ok(Some(Event::GeneralRef(reference))) => {
+            Step::Event(Event::GeneralRef(reference)) => {
                 if skipped == 0
                     && let Some(node) = stack.last_mut()
                     && let Some(character) = entity(&reference)
@@ -266,17 +267,17 @@ fn tree_within(bytes: &[u8], elements_max: usize) -> Result<(Node, Clipped), Tre
                     node.text.push(character);
                 }
             }
-            Ok(Some(Event::Eof)) => break,
-            Ok(Some(_)) => {}
-            Ok(None) => clipped.lost_chunk = true,
+            Step::Event(Event::Eof) => break,
+            Step::Event(_) => {}
+            Step::LostChunk => clipped.lost_chunk = true,
             // A part cut short — inside a tag, or at an element boundary — answers the elements it
             // does carry, as the reading of the same bytes does; only a fault that is no cut is a
             // part this reader cannot follow.
-            Err(error) if crate::support::xml_cut_short(&error) => {
+            Step::Cut(_) => {
                 clipped.cut = true;
                 break;
             }
-            Err(error) => return Err(TreeError::Unreadable(crate::support::fault_text(&error))),
+            Step::Malformed(reason) => return Err(TreeError::Unreadable(reason)),
         }
         buffer.clear();
     }

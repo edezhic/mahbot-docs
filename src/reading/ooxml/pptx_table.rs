@@ -22,7 +22,7 @@
 //! The module reads XML bytes alone: it resolves no relationships, does not know which part it was
 //! given, and does not depend on the writing half. A name is recognised by the namespace the part
 //! binds and its local name together ([`crate::names`]), so a foreign `a:tc` is not a cell. A chunk
-//! that is not valid UTF-8 costs itself alone ([`crate::support::next_event`]), so the tables around
+//! that is not valid UTF-8 costs itself alone ([`crate::support::step`]), so the tables around
 //! it are still read.
 
 use quick_xml::Reader;
@@ -30,7 +30,7 @@ use quick_xml::events::Event;
 
 use super::TextRuns;
 use crate::names::Scopes;
-use crate::support::{attr, next_event};
+use crate::support::{Step, attr, step};
 
 /// Where one cell's `a:txBody` sits in the part: `start` is the `<` of its start tag, `end` is one
 /// past its close tag, and `close_at` is the `<` of `</a:txBody>` — the place a paragraph added at
@@ -115,12 +115,12 @@ pub(crate) fn tables(xml: &[u8]) -> Vec<Table> {
     let mut scopes = Scopes::new();
     loop {
         let before = consumed(xml, &reader);
-        let event = match next_event(&mut reader, &mut buffer) {
-            Ok(Some(event)) => event,
+        let event = match step(&mut reader, &mut buffer) {
+            Step::Event(event) => event,
             // A hole is skipped and the scan goes on past it: the slide walk names the part for the
             // same bytes, so the table walk needs no note of its own.
-            Ok(None) => continue,
-            Err(_) => break,
+            Step::LostChunk => continue,
+            Step::Cut(_) | Step::Malformed(_) => break,
         };
         let after = consumed(xml, &reader);
         // The scopes open before the name is resolved: a table's own declarations apply to its own

@@ -42,13 +42,14 @@
 //!   content — this module reads from the vocabulary, and the notes standing for
 //!   a part the reading could not take come from [`crate::support`].
 
-use super::{Relationship, ZipEntry, append_entity, is_chart_part, read_zip_entry, resolve_part};
+use super::{append_entity, is_chart_part, resolve_part};
 use crate::names::Fault;
 use crate::numfmt;
-use crate::package::Package;
+use crate::package::rels::Relationship;
+use crate::package::{Entry, Package};
 use crate::reading::output::{chart_excess, chart_header, chart_series, chart_size, note};
 use crate::support::{
-    attr, mark, next_event, one_line, printed_x_string, rel_id, unescaped_x_string,
+    Step, attr, mark, one_line, printed_x_string, rel_id, step, unescaped_x_string,
 };
 use quick_xml::Reader;
 use quick_xml::events::{BytesRef, BytesStart, Event};
@@ -167,9 +168,9 @@ pub(crate) fn read_charts<R: Read + Seek>(
     parts
         .into_iter()
         .map(|part| {
-            let read = match read_zip_entry(archive, &part) {
-                ZipEntry::Bytes(xml) => read_part(&part, &xml, date1904),
-                ZipEntry::Missing | ZipEntry::Unreadable => ChartRead::Unreadable(ChartLoss::Part),
+            let read = match archive.read(&part).unwrap_or(Entry::Unreadable) {
+                Entry::Bytes(xml) => read_part(&part, &xml, date1904),
+                Entry::Missing | Entry::Unreadable => ChartRead::Unreadable(ChartLoss::Part),
             };
             (part, read)
         })
@@ -457,8 +458,8 @@ impl Parser {
         let mut buffer = Vec::new();
         let mut lost_chunk = false;
         loop {
-            match next_event(&mut reader, &mut buffer) {
-                Ok(Some(Event::Start(event))) => {
+            match step(&mut reader, &mut buffer) {
+                Step::Event(Event::Start(event)) => {
                     if let Err(fault) = self.scopes.open(&event) {
                         return Err(ChartLoss::fault(part, fault));
                     }
@@ -467,7 +468,7 @@ impl Parser {
                     self.stack.push((namespace, name.clone()));
                     self.start(&event, &name, namespace)?;
                 }
-                Ok(Some(Event::Empty(event))) => {
+                Step::Event(Event::Empty(event)) => {
                     if let Err(fault) = self.scopes.open(&event) {
                         return Err(ChartLoss::fault(part, fault));
                     }
@@ -479,26 +480,23 @@ impl Parser {
                     self.stack.pop();
                     self.end();
                 }
-                Ok(Some(Event::Text(event))) => {
+                Step::Event(Event::Text(event)) => {
                     self.text(&event.xml10_content());
                 }
-                Ok(Some(Event::CData(event))) => {
+                Step::Event(Event::CData(event)) => {
                     self.text(&event.xml10_content());
                 }
-                Ok(Some(Event::GeneralRef(reference))) => self.entity(&reference),
-                Ok(Some(Event::End(_))) => {
+                Step::Event(Event::GeneralRef(reference)) => self.entity(&reference),
+                Step::Event(Event::End(_)) => {
                     self.scopes.close();
                     self.stack.pop();
                     self.end();
                 }
-                Ok(Some(Event::Eof)) => break,
-                Ok(Some(_)) => {}
-                Ok(None) => lost_chunk = true,
-                Err(error) => {
-                    return Err(ChartLoss::fault(
-                        part,
-                        Fault::Malformed(crate::support::fault_text(&error)),
-                    ));
+                Step::Event(Event::Eof) => break,
+                Step::Event(_) => {}
+                Step::LostChunk => lost_chunk = true,
+                Step::Cut(reason) | Step::Malformed(reason) => {
+                    return Err(ChartLoss::fault(part, Fault::Malformed(reason)));
                 }
             }
             buffer.clear();

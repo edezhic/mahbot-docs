@@ -86,13 +86,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
-use crate::deck::PRESENTATION;
 use crate::font::order::{self, Direction};
 use crate::font::set::{Embedded, Faces, Named, Run as Asked};
 use crate::font::unicode::Slot;
 use crate::operation::Failure;
 use crate::package::family::{
-    PPT_BASE, PPTX_SLIDES_PREFIX as SLIDES_PREFIX, PPTX_THEME_PART as THEME_PART,
+    PPT_BASE, PPTX_SLIDES_PREFIX as SLIDES_PREFIX, PPTX_THEME_PART as THEME_PART, PRESENTATION,
 };
 use crate::unshown::UnshownKind;
 use crate::vocabulary::vocabulary;

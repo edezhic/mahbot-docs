@@ -19,7 +19,7 @@ use super::super::package::CONTENT_TYPES;
 use super::super::xml;
 use super::super::{edit_text, js_number, js_round, quoted, scalar_text};
 use super::DOCX_DOCUMENT;
-use super::DOCX_MEDIA;
+use super::DOCX_MEDIA_PREFIX;
 use super::DOCX_TABLE;
 use super::Dialect;
 use super::find::docx_find_refusal;
@@ -360,7 +360,7 @@ pub(super) fn add_image(
     let picture = image::read_image(edit.get("image"))?;
     editor.require_content_types()?;
     let dialect = Dialect::of(xml_text);
-    let media = opc::next_media_part(&editor.part_names(), DOCX_MEDIA, picture.kind);
+    let media = opc::next_media_part(&editor.part_names(), DOCX_MEDIA_PREFIX, picture.kind);
     editor.add_bytes(&media, picture.bytes.clone())?;
     editor.part_edit(CONTENT_TYPES, |types| {
         opc::with_override(types, &media, picture.content_type)

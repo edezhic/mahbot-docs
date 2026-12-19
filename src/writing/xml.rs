@@ -490,17 +490,6 @@ pub(super) fn xml_unescape(text: &str) -> String {
         .into_owned()
 }
 
-/// The zero-based column a cell reference's letters name (`"B12"` is `1`), or `None` for a
-/// reference with no letters.
-#[must_use]
-pub(super) fn column_of(reference: &str) -> Option<usize> {
-    let letters: String = reference
-        .chars()
-        .filter(|character| !character.is_ascii_digit())
-        .collect();
-    crate::package::address::column_value(&letters)
-}
-
 /// `1, 2 or 3` (or `1, 2 and 3`) — how these messages name the values a rule allows.
 #[must_use]
 pub(super) fn listed<S: Borrow<str>>(values: &[S], conjunction: &str) -> String {
@@ -712,27 +701,6 @@ mod tests {
     }
 
     #[test]
-    fn column_letters_and_column_of_agree() {
-        for (index, name) in [
-            (0, "A"),
-            (1, "B"),
-            (25, "Z"),
-            (26, "AA"),
-            (27, "AB"),
-            (701, "ZZ"),
-            (702, "AAA"),
-        ] {
-            assert_eq!(crate::support::column_letters(index), name);
-            assert_eq!(column_of(&format!("{name}12")), Some(index));
-        }
-        assert_eq!(column_of(""), None);
-        assert_eq!(column_of("12"), None);
-        assert_eq!(column_of("A1B2"), Some(27));
-        assert_eq!(column_of("$A1"), None);
-        assert_eq!(column_of("b2"), Some(1));
-    }
-
-    #[test]
     fn listed_names_the_values_a_rule_allows() {
         assert_eq!(listed(&["a", "b", "c"], "or"), "a, b or c");
         assert_eq!(listed(&["a"], "or"), "a");
@@ -770,7 +738,6 @@ mod tests {
             let _ = set_xml_attribute(input, "a", Some("v"));
             let _ = insert_ordered_child(input, "a", "<a/>", &["a"]);
             let _ = xml_unescape(input);
-            let _ = column_of(input);
             let _ = attribute_value(input, "a");
         }
     }

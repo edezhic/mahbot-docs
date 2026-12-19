@@ -27,6 +27,8 @@ use super::errors::{Errors, TemplateError};
 use super::render::{self, Run, Scope};
 use super::{Filling, fill_failure};
 use crate::operation::Failure;
+use crate::package::address::{self, Accept};
+use crate::package::family::XLSX_WORKSHEETS_PREFIX;
 use crate::reading::ooxml::SHARED_STRINGS_PART;
 use crate::support::{column_letters, escaped_x_string};
 use crate::writing::xlsx::style_of;
@@ -114,21 +116,18 @@ fn fill_sheet(
                 column = 0;
                 return part.to_string();
             }
-            let address = CELL_ADDRESS
-                .captures(part)
-                .and_then(|found| found.get(1))
-                .map(|found| found.as_str());
-            let reference = address.map_or_else(
+            let raw = xml::attribute_value(part, "r");
+            let parsed = raw.and_then(|address| address::parse_cell(address, Accept::FILL));
+            let reference = raw.filter(|_| parsed.is_some()).map_or_else(
                 || format!("{}{row_number}", column_letters(column)),
-                str::to_string,
+                str::to_owned,
             );
-            column = address.map_or_else(
+            column = parsed.map_or_else(
                 || column.saturating_add(1),
-                |address| {
-                    crate::package::address::parse_cell(address)
-                        .and_then(|parsed| {
-                            crate::package::address::column_value(parsed.column?.text)
-                        })
+                |parsed| {
+                    parsed
+                        .column
+                        .and_then(|column| address::column_value(column.text))
                         .unwrap_or_default()
                         + 1
                 },
@@ -213,7 +212,8 @@ fn whole_placeholder(text: &str) -> Option<&str> {
 
 /// A worksheet part's name: `xl/worksheets/sheet<digits>.xml`.
 static WORKSHEET: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^xl/worksheets/sheet[0-9]+\.xml$").expect("the worksheet name pattern is fixed")
+    Regex::new(&format!("^{XLSX_WORKSHEETS_PREFIX}sheet[0-9]+\\.xml$"))
+        .expect("the worksheet name pattern is fixed")
 });
 
 /// The element walk over a worksheet: a row's two shapes and a cell's two shapes.
@@ -246,8 +246,3 @@ static CELL_VALUE: LazyLock<Regex> = LazyLock::new(|| {
 /// A row's own number, capturing its digits.
 static ROW_NUMBER: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"\br="([0-9]+)""#).expect("the row number is a fixed pattern"));
-
-/// A cell's own address, capturing letters and digits.
-static CELL_ADDRESS: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"\br="([A-Z]+[0-9]+)""#).expect("the address is a fixed pattern")
-});

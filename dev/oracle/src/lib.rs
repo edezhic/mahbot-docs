@@ -38,25 +38,148 @@ pub const RECORDED_BY: &str = "page-oracle 0.1.0";
 /// number and date spellings a page shows, and a created workbook states no page setup of its own.
 pub const LOCALE: &str = "en-US";
 
+/// Top-level oracle sources that do not decide an extracted coordinate, each with the reason it
+/// decides none: the record and survey harnesses, the corpus, the document chains, the outside
+/// reference, the rasteriser, the canonical comparison model and the workbook reader. Every other
+/// `.rs` file directly under `dev/oracle/src` is part of the extractor identity.
+const EXTRACTOR_EXCLUDED: &[(&str, &str)] = &[
+    (
+        "canonical.rs",
+        "the canonical comparison model: compares documents, does not decide an extracted coordinate",
+    ),
+    (
+        "chain.rs",
+        "the document chain harness: builds inputs, does not decide an extracted coordinate",
+    ),
+    (
+        "corpus.rs",
+        "the corpus declaration: lists documents, does not decide an extracted coordinate",
+    ),
+    (
+        "engine.rs",
+        "the engine invocation harness: runs the engine, does not decide an extracted coordinate",
+    ),
+    (
+        "equivalence.rs",
+        "the equivalence rules: compare outputs, do not decide an extracted coordinate",
+    ),
+    (
+        "fonts.rs",
+        "the recorded face set: names the faces, does not decide an extracted coordinate",
+    ),
+    (
+        "pdfium.rs",
+        "the PDFium loader and comparison: compares pages, does not decide an extracted coordinate",
+    ),
+    (
+        "record.rs",
+        "the recording harness: writes the record, does not decide an extracted coordinate",
+    ),
+    (
+        "reference.rs",
+        "the outside reference: invokes LibreOffice, does not decide an extracted coordinate",
+    ),
+    (
+        "run.rs",
+        "the run harness: runs modes, does not decide an extracted coordinate",
+    ),
+    (
+        "workbook.rs",
+        "the workbook value comparison: compares cells, does not decide an extracted coordinate",
+    ),
+];
+
+/// Every `.rs` file directly under `dir` whose name `skip` does not exclude, in name order.
+///
+/// # Errors
+///
+/// The directory cannot be read.
+fn sources_in(
+    dir: &std::path::Path,
+    skip: impl Fn(&str) -> bool,
+) -> Result<Vec<std::path::PathBuf>, String> {
+    let entries = std::fs::read_dir(dir)
+        .map_err(|error| format!("cannot read {}: {error}", dir.display()))?;
+    let mut sources = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|error| format!("cannot read {}: {error}", dir.display()))?;
+        let path = entry.path();
+        if path.extension().is_none_or(|extension| extension != "rs") {
+            continue;
+        }
+        if path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(&skip)
+        {
+            continue;
+        }
+        sources.push(path);
+    }
+    sources.sort();
+    Ok(sources)
+}
+
+/// The digest of `sources`, each named by its path under `root` and its bytes.
+///
+/// # Errors
+///
+/// A source cannot be read.
+fn digest_sources(
+    root: &std::path::Path,
+    sources: Vec<std::path::PathBuf>,
+) -> Result<String, String> {
+    use sha2::{Digest as _, Sha256};
+    let mut digest = Sha256::new();
+    for source in sources {
+        let relative = source
+            .strip_prefix(root)
+            .unwrap_or(&source)
+            .to_string_lossy()
+            .replace('\\', "/");
+        let bytes = std::fs::read(&source).map_err(|error| error.to_string())?;
+        digest.update(relative.as_bytes());
+        digest.update(bytes);
+    }
+    Ok(format!("{:x}", digest.finalize()))
+}
+
+/// Every source that decides an extracted coordinate: every top-level `.rs` module under
+/// `dev/oracle/src` except the recording, reference, comparison and workbook harnesses named by
+/// [`EXTRACTOR_EXCLUDED`].
+///
+/// # Errors
+///
+/// The source directory cannot be read.
+pub(crate) fn extractor_sources(root: &std::path::Path) -> Result<Vec<std::path::PathBuf>, String> {
+    sources_in(&root.join("dev/oracle/src"), |name| {
+        EXTRACTOR_EXCLUDED
+            .iter()
+            .any(|(excluded, _)| *excluded == name)
+    })
+}
+
 /// The tool that reads a produced PDF's page text and positions, as a record states it. The reading
 /// is this target's own walk of the page's content streams ([`positions`]), not an outside crate, so
 /// the record names the walk and the digest of the sources that decide every recorded coordinate:
-/// the walk, then the page it walks ([`pages`]), which rounds a page's box, selects its content
-/// streams, dereferences its objects and finds its forms, and [`ink`], which reads the faces a page
-/// draws in and whether it carries ink. A change to any of them moves the identity and makes the
-/// record stale until it is re-recorded.
+/// every `.rs` module directly under `dev/oracle/src` except the non-extractor harnesses
+/// ([`EXTRACTOR_EXCLUDED`]). That includes the walk ([`positions`]), the page it walks
+/// ([`pages`]), the ink rule ([`ink`]), and this module's [`FORM_DEPTH`] and containment. A new
+/// module joins the identity by directory until it is excluded for not deciding a coordinate. A
+/// change to any of them moves the identity and makes the record stale until it is re-recorded; a
+/// source tree that cannot be read answers an unavailable identity.
 #[must_use]
 pub fn page_text_extractor() -> String {
-    use sha2::{Digest as _, Sha256};
-    let mut digest = Sha256::new();
-    // The stated order: the walk that reads a coordinate, then the page it reads it from, then ink.
-    digest.update(include_str!("positions.rs").as_bytes());
-    digest.update(include_str!("pages.rs").as_bytes());
-    digest.update(include_str!("ink.rs").as_bytes());
-    // The form depth decides how deep the walk reads, so a change to it moves the identity too.
-    digest.update(FORM_DEPTH.to_le_bytes());
-    let digest = digest.finalize();
-    format!("page-oracle positions 2 ({})", &format!("{digest:x}")[..16])
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let sources = match extractor_sources(root) {
+        Ok(sources) => sources,
+        Err(error) => return format!("page-oracle positions unavailable ({error})"),
+    };
+    let digest = match digest_sources(root, sources) {
+        Ok(digest) => digest,
+        Err(error) => return format!("page-oracle positions unavailable ({error})"),
+    };
+    format!("page-oracle positions 2 ({})", &digest[..16])
 }
 
 /// Top-level oracle sources that drive recording, surveying or rendering rather than decide
@@ -90,47 +213,10 @@ pub(crate) fn comparison_sources(
     root: &std::path::Path,
 ) -> Result<Vec<std::path::PathBuf>, String> {
     let base = root.join("dev/oracle/src");
-    let mut sources = Vec::new();
-    let entries = std::fs::read_dir(&base)
-        .map_err(|error| format!("cannot read {}: {error}", base.display()))?;
-    for entry in entries {
-        let entry = entry.map_err(|error| format!("cannot read {}: {error}", base.display()))?;
-        let path = entry.path();
-        if path.extension().is_none_or(|extension| extension != "rs") {
-            continue;
-        }
-        if path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .is_some_and(|name| COMPARISON_EXCLUDED.contains(&name))
-        {
-            continue;
-        }
-        sources.push(path);
-    }
-    sources.sort();
-    let compare_dir = base.join("compare");
-    let entries = std::fs::read_dir(&compare_dir)
-        .map_err(|error| format!("cannot read {}: {error}", compare_dir.display()))?;
-    let mut compare = Vec::new();
-    for entry in entries {
-        let entry =
-            entry.map_err(|error| format!("cannot read {}: {error}", compare_dir.display()))?;
-        let path = entry.path();
-        if path.extension().is_none_or(|extension| extension != "rs") {
-            continue;
-        }
-        if path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .is_some_and(|name| COMPARISON_SKIPPED.contains(&name))
-        {
-            continue;
-        }
-        compare.push(path);
-    }
-    compare.sort();
-    sources.extend(compare);
+    let mut sources = sources_in(&base, |name| COMPARISON_EXCLUDED.contains(&name))?;
+    sources.extend(sources_in(&base.join("compare"), |name| {
+        COMPARISON_SKIPPED.contains(&name)
+    })?);
     Ok(sources)
 }
 
@@ -141,31 +227,16 @@ pub(crate) fn comparison_sources(
 /// which no record made from a readable tree states.
 #[must_use]
 pub fn comparison() -> String {
-    use sha2::{Digest as _, Sha256};
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let sources = match comparison_sources(root) {
         Ok(sources) => sources,
         Err(error) => return format!("page-oracle comparison unavailable ({error})"),
     };
-    let mut digest = Sha256::new();
-    for source in sources {
-        let relative = source
-            .strip_prefix(root)
-            .unwrap_or(&source)
-            .to_string_lossy()
-            .replace('\\', "/");
-        let bytes = match std::fs::read(&source) {
-            Ok(bytes) => bytes,
-            Err(error) => return format!("page-oracle comparison unavailable ({error})"),
-        };
-        digest.update(relative.as_bytes());
-        digest.update(bytes);
-    }
-    let digest = digest.finalize();
-    format!(
-        "page-oracle comparison 1 ({})",
-        &format!("{digest:x}")[..16]
-    )
+    let digest = match digest_sources(root, sources) {
+        Ok(digest) => digest,
+        Err(error) => return format!("page-oracle comparison unavailable ({error})"),
+    };
+    format!("page-oracle comparison 1 ({})", &digest[..16])
 }
 
 /// How deep a form `XObject` may be nested. A form that reaches itself, directly or through another

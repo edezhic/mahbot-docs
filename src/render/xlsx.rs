@@ -86,7 +86,8 @@ use quick_xml::Reader;
 use quick_xml::events::{BytesEnd, BytesRef, BytesStart, Event};
 
 use super::frame::{Holds, Media, Stated};
-use super::package::{Package, Relationship};
+use super::package::Package;
+use super::package::ResolvedRelationship;
 use super::shape::{Fill, Placement as GroupPlacement, apply_placement, paint};
 use super::xml::Node;
 use crate::font::order::{self, Direction};
@@ -94,14 +95,14 @@ use crate::font::set::{Faces, Named, Run};
 use crate::formula;
 use crate::names::Scopes;
 use crate::operation::Failure;
+use crate::package::address::{Accept, leading_column, parse_cell};
 use crate::package::family::{
     SHARED_STRINGS_PART, WORKBOOK_PART, XLSX_BASE, XLSX_STYLES_PART as STYLES_PART,
     XLSX_THEME_PART, XLSX_WORKSHEETS_PREFIX,
 };
 use crate::reading::ooxml::is_true;
 use crate::support::{
-    attr, column_index, fault_text, folded_lines, mark, next_event, rel_id, sentence_value,
-    unescaped_x_string, xml_cut_short,
+    Step, attr, folded_lines, mark, rel_id, sentence_value, step, unescaped_x_string,
 };
 use crate::unshown::UnshownKind;
 use crate::vocabulary::vocabulary;
@@ -228,20 +229,20 @@ fn book(package: &Package<'_>) -> Option<Book> {
     let mut buffer = Vec::new();
     let mut scopes = Scopes::new();
     loop {
-        let event = match next_event(&mut reader, &mut buffer) {
-            Ok(Some(event)) => event,
-            Ok(None) => {
+        let event = match step(&mut reader, &mut buffer) {
+            Step::Event(event) => event,
+            Step::LostChunk => {
                 package.reach(WORKBOOK_PART, super::PartBound::LostChunk);
                 continue;
             }
             // A part cut inside a tag is a cut, not a malformed part: the sheets read before it
             // stand, and the cut is named with the part.
-            Err(error) if xml_cut_short(&error) => {
+            Step::Cut(_) => {
                 package.reach(WORKBOOK_PART, super::PartBound::CutShort);
                 break;
             }
-            Err(error) => {
-                package.malformed(WORKBOOK_PART, fault_text(&error));
+            Step::Malformed(reason) => {
+                package.malformed(WORKBOOK_PART, reason);
                 return None;
             }
         };
@@ -307,7 +308,7 @@ fn stated(scopes: &Scopes, name: &str, namespace: &str) -> bool {
 /// The part one sheet's cells stand in: the one its relationship names, or the name a producer lays
 /// the first sheet's part out at when the list does not name it.
 fn sheet_part(
-    relationships: &BTreeMap<String, Relationship>,
+    relationships: &BTreeMap<String, ResolvedRelationship>,
     sheet: &SheetRef,
     index: usize,
 ) -> String {
@@ -339,8 +340,8 @@ fn shared_strings(xml: &[u8]) -> Result<(Vec<String>, bool, bool), super::PartBo
     let mut buffer = Vec::new();
     let mut scopes = Scopes::new();
     loop {
-        match next_event(&mut reader, &mut buffer) {
-            Ok(Some(Event::Start(event))) => {
+        match step(&mut reader, &mut buffer) {
+            Step::Event(Event::Start(event)) => {
                 if let Err(fault) = scopes.open(&event) {
                     return Err(super::PartBound::of(&fault));
                 }
@@ -353,13 +354,13 @@ fn shared_strings(xml: &[u8]) -> Result<(Vec<String>, bool, bool), super::PartBo
                     }
                 }
             }
-            Ok(Some(Event::Text(event))) if in_text && phonetic == 0 => {
+            Step::Event(Event::Text(event)) if in_text && phonetic == 0 => {
                 current.push_str(&event.xml10_content());
             }
-            Ok(Some(Event::GeneralRef(event))) if in_text && phonetic == 0 => {
+            Step::Event(Event::GeneralRef(event)) if in_text && phonetic == 0 => {
                 append_entity(&mut current, &event);
             }
-            Ok(Some(Event::End(event))) => {
+            Step::Event(Event::End(event)) => {
                 if stated(&scopes, event.name().as_ref(), "spreadsheetml") {
                     match event.local_name().as_ref() {
                         "t" => in_text = false,
@@ -372,7 +373,7 @@ fn shared_strings(xml: &[u8]) -> Result<(Vec<String>, bool, bool), super::PartBo
             }
             // A self-closed `<si/>` is still a string: it must hold its index rather than shift
             // every later one.
-            Ok(Some(Event::Empty(event))) => {
+            Step::Event(Event::Empty(event)) => {
                 if let Err(fault) = scopes.open(&event) {
                     return Err(super::PartBound::of(&fault));
                 }
@@ -383,11 +384,10 @@ fn shared_strings(xml: &[u8]) -> Result<(Vec<String>, bool, bool), super::PartBo
                 }
                 scopes.close();
             }
-            Ok(Some(Event::Eof)) => break,
-            Ok(Some(_)) => {}
-            Ok(None) => lost_chunk = true,
-            Err(error) if xml_cut_short(&error) => break,
-            Err(error) => return Err(super::PartBound::Malformed(fault_text(&error))),
+            Step::Event(Event::Eof) | Step::Cut(_) => break,
+            Step::Event(_) => {}
+            Step::LostChunk => lost_chunk = true,
+            Step::Malformed(reason) => return Err(super::PartBound::Malformed(reason)),
         }
         buffer.clear();
     }
@@ -532,29 +532,28 @@ impl StyleWalk {
         let mut buffer = Vec::new();
         let mut lost_chunk = false;
         loop {
-            match next_event(&mut reader, &mut buffer) {
-                Ok(Some(Event::Start(event))) => {
+            match step(&mut reader, &mut buffer) {
+                Step::Event(Event::Start(event)) => {
                     if let Err(fault) = walk.scopes.open(&event) {
                         return Err(super::PartBound::of(&fault));
                     }
                     walk.start(&event, false);
                 }
-                Ok(Some(Event::Empty(event))) => {
+                Step::Event(Event::Empty(event)) => {
                     if let Err(fault) = walk.scopes.open(&event) {
                         return Err(super::PartBound::of(&fault));
                     }
                     walk.start(&event, true);
                     walk.scopes.close();
                 }
-                Ok(Some(Event::End(event))) => {
+                Step::Event(Event::End(event)) => {
                     walk.end(&event);
                     walk.scopes.close();
                 }
-                Ok(Some(Event::Eof)) => break,
-                Ok(Some(_)) => {}
-                Ok(None) => lost_chunk = true,
-                Err(error) if xml_cut_short(&error) => break,
-                Err(error) => return Err(super::PartBound::Malformed(fault_text(&error))),
+                Step::Event(Event::Eof) | Step::Cut(_) => break,
+                Step::Event(_) => {}
+                Step::LostChunk => lost_chunk = true,
+                Step::Malformed(reason) => return Err(super::PartBound::Malformed(reason)),
             }
             buffer.clear();
         }
@@ -1057,8 +1056,8 @@ fn worksheet(
     let mut buffer = Vec::new();
     let mut scopes = Scopes::new();
     loop {
-        match next_event(&mut reader, &mut buffer) {
-            Ok(Some(Event::Start(event))) => {
+        match step(&mut reader, &mut buffer) {
+            Step::Event(Event::Start(event)) => {
                 if let Err(fault) = scopes.open(&event) {
                     package.faulted(target, &fault);
                     break;
@@ -1087,7 +1086,7 @@ fn worksheet(
                     "c" => {
                         let column = attr(&scopes, &event, "r")
                             .as_deref()
-                            .and_then(column_index)
+                            .and_then(leading_column)
                             .unwrap_or(next_column)
                             .min(crate::support::GRID_COLUMNS - 1);
                         next_column = column + 1;
@@ -1125,7 +1124,7 @@ fn worksheet(
                     _ => {}
                 }
             }
-            Ok(Some(Event::Empty(event))) => {
+            Step::Event(Event::Empty(event)) => {
                 if let Err(fault) = scopes.open(&event) {
                     package.faulted(target, &fault);
                     break;
@@ -1163,7 +1162,7 @@ fn worksheet(
                 }
                 scopes.close();
             }
-            Ok(Some(Event::Text(event))) => {
+            Step::Event(Event::Text(event)) => {
                 let chunk = event.xml10_content();
                 if in_value && let Some(cell) = cell.as_mut() {
                     cell.value.push_str(&chunk);
@@ -1174,7 +1173,7 @@ fn worksheet(
                     cell.inline.push_str(&chunk);
                 }
             }
-            Ok(Some(Event::GeneralRef(event))) => {
+            Step::Event(Event::GeneralRef(event)) => {
                 if let Some(cell) = cell.as_mut() {
                     if in_value {
                         append_entity(&mut cell.value, &event);
@@ -1183,7 +1182,7 @@ fn worksheet(
                     }
                 }
             }
-            Ok(Some(Event::End(event))) => {
+            Step::Event(Event::End(event)) => {
                 if !stated(&scopes, event.name().as_ref(), "spreadsheetml") {
                     scopes.close();
                     buffer.clear();
@@ -1259,24 +1258,24 @@ fn worksheet(
                 }
                 scopes.close();
             }
-            Ok(Some(Event::Eof)) => {
+            Step::Event(Event::Eof) => {
                 if scopes.still_open() {
                     package.reach(target, super::PartBound::CutShort);
                 }
                 break;
             }
-            Ok(Some(_)) => {}
-            Ok(None) => package.reach(target, super::PartBound::LostChunk),
+            Step::Event(_) => {}
+            Step::LostChunk => package.reach(target, super::PartBound::LostChunk),
             // A part cut inside a tag is a cut, not a malformed part: the rows read before it
             // stand, and the cut is named with the part.
-            Err(error) if xml_cut_short(&error) => {
+            Step::Cut(_) => {
                 package.reach(target, super::PartBound::CutShort);
                 break;
             }
-            Err(error) => {
+            Step::Malformed(reason) => {
                 // The part is present but not readable XML: the fault the reader found is recorded,
                 // so the report names the part instead of the walk stopping in silence.
-                package.malformed(target, fault_text(&error));
+                package.malformed(target, reason);
                 break;
             }
         }
@@ -1804,32 +1803,7 @@ fn merge_of(reference: &str) -> Option<Merge> {
 /// One cell reference as its zero-based column and one-based row, held inside the grid a part is
 /// written for.
 fn cell_address(reference: &str) -> Option<(u32, u32)> {
-    let (column, row) = match crate::package::address::parse_cell(reference) {
-        Some(address) if !address.column.as_ref().is_some_and(|part| part.absolute) => {
-            let column = crate::package::address::column_index(address.column?.text)?;
-            let row = crate::package::address::row_number(address.row?.text)?;
-            (column, row)
-        }
-        _ => tolerated_address(reference)?,
-    };
-    Some((
-        column.min(crate::support::GRID_COLUMNS - 1),
-        row.clamp(1, crate::support::GRID_ROWS),
-    ))
-}
-
-/// The address a reference spells with the marker and sign shapes this arm has always tolerated:
-/// `$` and letters between the column and the row, and a leading `+` on the row.
-fn tolerated_address(reference: &str) -> Option<(u32, u32)> {
-    let letters = reference
-        .bytes()
-        .take_while(u8::is_ascii_alphabetic)
-        .count();
-    let column = crate::package::address::column_index(reference.get(..letters)?)?;
-    let digits = reference[letters..]
-        .trim_start_matches(|character: char| character.is_ascii_alphabetic() || character == '$');
-    let digits = digits.strip_prefix('+').unwrap_or(digits);
-    Some((column, crate::package::address::row_number(digits)?))
+    parse_cell(reference, Accept::RENDER)?.cell()
 }
 
 /// A sheet's page geometry: the paper its `pageSetup` names, or the vocabulary's own page for one
@@ -2162,8 +2136,8 @@ fn object_frames(package: &Package<'_>, target: &str) -> BTreeMap<u32, String> {
         let mut scopes = Scopes::new();
         let mut lost_chunk = false;
         loop {
-            match next_event(&mut reader, &mut buffer) {
-                Ok(Some(Event::Start(event))) => {
+            match step(&mut reader, &mut buffer) {
+                Step::Event(Event::Start(event)) => {
                     if let Err(fault) = scopes.open(&event) {
                         package.faulted(target, &fault);
                         break;
@@ -2174,7 +2148,7 @@ fn object_frames(package: &Package<'_>, target: &str) -> BTreeMap<u32, String> {
                         object_frame(&scopes, &event, &relationships, &mut objects);
                     }
                 }
-                Ok(Some(Event::Empty(event))) => {
+                Step::Event(Event::Empty(event)) => {
                     if let Err(fault) = scopes.open(&event) {
                         package.faulted(target, &fault);
                         break;
@@ -2186,10 +2160,10 @@ fn object_frames(package: &Package<'_>, target: &str) -> BTreeMap<u32, String> {
                     }
                     scopes.close();
                 }
-                Ok(Some(Event::End(_))) => scopes.close(),
-                Ok(Some(Event::Eof)) | Err(_) => break,
-                Ok(None) => lost_chunk = true,
-                Ok(Some(_)) => {}
+                Step::Event(Event::End(_)) => scopes.close(),
+                Step::Event(Event::Eof) | Step::Cut(_) | Step::Malformed(_) => break,
+                Step::LostChunk => lost_chunk = true,
+                Step::Event(_) => {}
             }
             buffer.clear();
         }
@@ -2204,7 +2178,7 @@ fn object_frames(package: &Package<'_>, target: &str) -> BTreeMap<u32, String> {
 fn object_frame(
     scopes: &Scopes,
     event: &BytesStart<'_>,
-    relationships: &BTreeMap<String, Relationship>,
+    relationships: &BTreeMap<String, ResolvedRelationship>,
     objects: &mut BTreeMap<u32, String>,
 ) {
     let shape = attr(scopes, event, "shapeId").and_then(|value| value.trim().parse::<u32>().ok());
@@ -2402,8 +2376,8 @@ fn anchors(xml: &[u8]) -> (Vec<Anchor>, Option<super::PartBound>) {
     let mut buffer = Vec::new();
     let mut scopes = Scopes::new();
     loop {
-        match next_event(&mut reader, &mut buffer) {
-            Ok(Some(Event::Start(event))) => {
+        match step(&mut reader, &mut buffer) {
+            Step::Event(Event::Start(event)) => {
                 if let Err(fault) = scopes.open(&event) {
                     return (anchors, Some(super::PartBound::of(&fault)));
                 }
@@ -2416,7 +2390,7 @@ fn anchors(xml: &[u8]) -> (Vec<Anchor>, Option<super::PartBound>) {
                     &mut in_to,
                 );
             }
-            Ok(Some(Event::Empty(event))) => {
+            Step::Event(Event::Empty(event)) => {
                 if let Err(fault) = scopes.open(&event) {
                     return (anchors, Some(super::PartBound::of(&fault)));
                 }
@@ -2430,13 +2404,13 @@ fn anchors(xml: &[u8]) -> (Vec<Anchor>, Option<super::PartBound>) {
                 );
                 scopes.close();
             }
-            Ok(Some(Event::Text(event))) => {
+            Step::Event(Event::Text(event)) => {
                 if let (Some(anchor), Some(field)) = (anchor.as_mut(), field) {
                     let value: i64 = event.xml10_content().trim().parse().unwrap_or_default();
                     anchor.set(field, value, in_from, in_to);
                 }
             }
-            Ok(Some(Event::End(event))) => {
+            Step::Event(Event::End(event)) => {
                 let namespace = scopes.namespace(event.name().as_ref());
                 if namespace.is_some() {
                     let in_ns = |expected: &str| namespace == Some(expected);
@@ -2457,15 +2431,11 @@ fn anchors(xml: &[u8]) -> (Vec<Anchor>, Option<super::PartBound>) {
                 }
                 scopes.close();
             }
-            Ok(Some(Event::Eof)) => break,
-            Ok(Some(_)) => {}
-            Ok(None) => bound = bound.or(Some(super::PartBound::LostChunk)),
-            Err(error) if xml_cut_short(&error) => break,
-            Err(error) => {
-                return (
-                    anchors,
-                    Some(super::PartBound::Malformed(fault_text(&error))),
-                );
+            Step::Event(Event::Eof) | Step::Cut(_) => break,
+            Step::Event(_) => {}
+            Step::LostChunk => bound = bound.or(Some(super::PartBound::LostChunk)),
+            Step::Malformed(reason) => {
+                return (anchors, Some(super::PartBound::Malformed(reason)));
             }
         }
         buffer.clear();

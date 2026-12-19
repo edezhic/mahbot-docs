@@ -12,9 +12,10 @@
 //! again. A run moved from the box a header, a footer or a footnote was laid out in carries the
 //! answer it was given there, so one run is shaped once however many pages it is drawn on.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
+use super::docx::word::{RuleRestate, WordPage, WordText};
 use super::picture::Embedded;
 use crate::font::order::Direction;
 use crate::font::set::{Drawn, Event, Faces, Named, Run};
@@ -40,9 +41,10 @@ pub(crate) const POINTS_PER_PIXEL: f64 = 0.75;
 pub(crate) const BLACK: Colour = [0.0, 0.0, 0.0];
 
 /// The flow a page orders its text by: header, body, notes, footer.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Flow {
     Header,
+    #[default]
     Body,
     Notes,
     Footer,
@@ -51,9 +53,6 @@ pub(crate) enum Flow {
 /// The room a word may overrun the space it is placed in by and still count as fitting, in points:
 /// a measured width and a stated box never agree to the last bit.
 pub(crate) const FIT: f64 = 0.001;
-
-/// The half-width shift of a centered line when a page count standing on it grows.
-const CENTER_SHIFT: f64 = 0.5;
 
 /// The last of `opportunities` whose text fits, and the width it is drawn at: chosen from the running
 /// totals `running` — `running[at]` is the advance of the text's first `at` characters, compared with
@@ -248,117 +247,13 @@ pub(crate) fn colour(value: Option<&str>) -> Option<Colour> {
     rgba(value).map(|(colour, _)| colour)
 }
 
-/// Where a rule or run stands relative to the page-count field that grew.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Role {
-    Before,
-    Field,
-    After,
-}
-
-/// How one line's runs move when a page count standing on it grows, as multiples of the growth.
-#[derive(Clone, Copy, Debug)]
-enum RestateShift {
-    Fixed {
-        before: f64,
-        field: f64,
-        following: f64,
-        rtl: bool,
-    },
-    Justified {
-        left: f64,
-        right: f64,
-        slack: f64,
-        total_spaces: usize,
-        direction: Direction,
-        /// The width the line's spaces have to shrink into before they would close up.
-        space_room: f64,
-    },
-}
-
-/// How a line's runs keep their edge when a page count standing on it grows.
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum RestateAlign {
-    Left,
-    Right,
-    Center,
-    Justified,
-}
-
-/// A line's placement, enough to move its runs when a page count grows.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct RestateLayout {
-    align: RestateAlign,
-    direction: Direction,
-    left: f64,
-    right: f64,
-    slack: f64,
-    total_spaces: usize,
-    space_room: f64,
-}
-
-impl RestateLayout {
-    pub(crate) fn new(
-        align: RestateAlign,
-        direction: Direction,
-        left: f64,
-        right: f64,
-        slack: f64,
-        total_spaces: usize,
-    ) -> Self {
-        Self {
-            align,
-            direction,
-            left,
-            right,
-            slack,
-            total_spaces,
-            space_room: 0.0,
-        }
-    }
-
-    /// State the width the line's spaces can shrink by before they would close up.
-    pub(crate) fn with_space_room(mut self, space_room: f64) -> Self {
-        self.space_room = space_room;
-        self
-    }
-
-    fn shift(self) -> RestateShift {
-        let rtl = self.direction == Direction::Rtl;
-        let (before, field, following) = match (self.align, rtl) {
-            (RestateAlign::Left, false) => (0.0, 0.0, 1.0),
-            (RestateAlign::Right, false) => (-1.0, -1.0, 0.0),
-            (RestateAlign::Center, false) => (-CENTER_SHIFT, -CENTER_SHIFT, CENTER_SHIFT),
-            (RestateAlign::Left, true) => (0.0, -1.0, -1.0),
-            (RestateAlign::Right, true) => (1.0, 0.0, 0.0),
-            (RestateAlign::Center, true) => (CENTER_SHIFT, -CENTER_SHIFT, -CENTER_SHIFT),
-            (RestateAlign::Justified, _) => {
-                return RestateShift::Justified {
-                    left: self.left,
-                    right: self.right,
-                    slack: self.slack,
-                    total_spaces: self.total_spaces,
-                    direction: self.direction,
-                    space_room: self.space_room,
-                };
-            }
-        };
-        RestateShift::Fixed {
-            before,
-            field,
-            following,
-            rtl,
-        }
-    }
-}
-
 /// A visual line's id, never zero: an absent line is `None`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct LineId(std::num::NonZeroU64);
 
 impl LineId {
     /// The first id a page hands out.
-    const FIRST: Self = Self(std::num::NonZeroU64::new(1).expect("one is not zero"));
+    pub(crate) const FIRST: Self = Self(std::num::NonZeroU64::new(1).expect("one is not zero"));
 
     /// An id for `value`, or `None` for the absent id zero.
     pub(crate) fn new(value: u64) -> Option<Self> {
@@ -366,28 +261,10 @@ impl LineId {
     }
 
     /// The next id, wrapping past the largest one to one rather than to the absent zero.
-    fn next(self) -> Self {
+    pub(crate) fn next(self) -> Self {
         let next = self.0.get().checked_add(1).unwrap_or(1);
         Self::new(next).expect("the next id is never zero")
     }
-}
-
-/// Where an inline item stands on a line: the line it belongs to, its logical place and the
-/// inter-word spaces before it.
-#[derive(Clone, Debug)]
-pub(crate) struct InlinePlace {
-    pub(crate) line: LineId,
-    pub(crate) order: Option<u32>,
-    pub(crate) spaces: usize,
-}
-
-/// One inline item of a line — an equation, a picture or a shape — with its item range, the
-/// baseline it stands on, and where it stands on the line when it belongs to one.
-#[derive(Clone, Debug)]
-pub(crate) struct Inline {
-    pub(crate) range: std::ops::Range<usize>,
-    pub(crate) baseline: f64,
-    pub(crate) place: Option<InlinePlace>,
 }
 
 /// Where a page stands in its document and what it is a picture of.
@@ -465,31 +342,8 @@ pub(crate) struct PageFaces {
     pub(crate) events: Vec<Event>,
 }
 
-/// The Word arm's state for a page, shared with the pages a box builds.
-pub(super) struct WordPage {
-    /// The items each inline item of a line placed, with the baseline it stands on: a page count
-    /// that widens its line moves everything the item drew with the text beside it.
-    inlines: Vec<Inline>,
-    /// How a line's runs move when one of its page counts grows: the shift coefficients for runs
-    /// before the field, the field itself and the runs after it.
-    restates: BTreeMap<LineId, RestateShift>,
-    /// The next visual-line id a flow drawing on this page may take. Shared with the pages a box
-    /// builds, so lines in a table cell, header, footer or text box never collide with the body's.
-    line_ids: std::rc::Rc<std::cell::Cell<LineId>>,
-}
-
-impl Default for WordPage {
-    fn default() -> Self {
-        Self {
-            inlines: Vec::new(),
-            restates: BTreeMap::new(),
-            line_ids: Rc::new(std::cell::Cell::new(LineId::FIRST)),
-        }
-    }
-}
-
 /// What is left of a page's face-choice bound.
-struct FaceBudget {
+pub(crate) struct FaceBudget {
     /// The candidates its runs may ask before the characters they would have drawn are named
     /// undrawn. It is
     /// [`items_max_per_page`](crate::vocabulary::RenderBounds::items_max_per_page), spent by each
@@ -499,14 +353,14 @@ struct FaceBudget {
     /// Shared with the pages a box builds for its own text — a cell, a header, a footer, a footnote —
     /// because that text is carried onto this page and the work spent is this page's. A cell, because
     /// a measurement takes the page by shared reference and still spends the bound.
-    choice: std::rc::Rc<std::cell::Cell<usize>>,
+    pub(crate) choice: std::rc::Rc<std::cell::Cell<usize>>,
     /// Whether this page is a scratch measurement page, whose face-choice bound never runs out.
-    measuring: bool,
+    pub(crate) measuring: bool,
     /// How many times the page measured a run of text. Fitting a line into its column is what
     /// measures text, so this is the work a page spends laying its text out; it is shared with the
     /// pages a box builds, as the face-choice bound is, because that text is carried onto this page.
     #[cfg(test)]
-    measures: std::rc::Rc<std::cell::Cell<usize>>,
+    pub(crate) measures: std::rc::Rc<std::cell::Cell<usize>>,
 }
 
 impl FaceBudget {
@@ -533,9 +387,9 @@ pub(crate) struct Page {
     /// The faces this page's text drew in.
     pub(crate) faces: PageFaces,
     /// The Word arm's line and restatement state, created when that arm first uses it.
-    word: Option<WordPage>,
+    pub(crate) word: Option<WordPage>,
     /// What is left of the face-choice bound.
-    budget: FaceBudget,
+    pub(crate) budget: FaceBudget,
 }
 
 /// What a layout spent of the face-choice bound of the page it was laid on, snapshotted when the
@@ -943,13 +797,6 @@ impl PathSegment {
     }
 }
 
-/// A page count the body states and the settling pass fills in.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Count {
-    Pages,
-    SectionPages,
-}
-
 /// Where a run stands on the page and the transform it is drawn under.
 #[derive(Clone, Debug)]
 pub(crate) struct TextGeometry {
@@ -1011,39 +858,6 @@ pub(crate) struct Shaped {
     pub(crate) ascent_pt: f64,
     /// ... and below it, in points, positive downwards.
     pub(crate) descent_pt: f64,
-}
-
-/// What the Word arm records about a run's visual line, page-count restatement and flow.
-#[derive(Clone, Debug)]
-pub(crate) struct WordText {
-    /// Which visual line the run belongs to, so two lines on one baseline in different columns stay
-    /// distinct.
-    pub(crate) line_id: Option<LineId>,
-    /// Which line's page-count restatement moves this run: a table row's cells share `line_id` for
-    /// reading order but keep their own cell line so one cell's field does not move the next.
-    pub(crate) restate_id: Option<LineId>,
-    /// How many inter-word spaces precede the run, which a justified line restates over.
-    pub(crate) restate_spaces: usize,
-    /// The run's logical place on its line: what a restatement compares to know whether it stands
-    /// before, at or after the field that grew.
-    pub(crate) restate_order: Option<u32>,
-    /// Which flow the run belongs to, ordering a page's header, body, notes and footer lines.
-    pub(crate) flow: Flow,
-    /// The page count this run stands for, filled in when the document's pages are known.
-    pub(crate) count: Option<Count>,
-}
-
-impl Default for WordText {
-    fn default() -> Self {
-        Self {
-            line_id: None,
-            restate_id: None,
-            restate_spaces: 0,
-            restate_order: None,
-            flow: Flow::Body,
-            count: None,
-        }
-    }
 }
 
 /// One run of text, in points.
@@ -1112,9 +926,11 @@ impl Text {
         self.shape.as_ref().map_or(0.0, |shape| shape.descent_pt)
     }
 
-    /// The Word arm's bookkeeping for this run, creating it when the arm first records one.
-    pub(crate) fn word_mut(&mut self) -> &mut WordText {
-        self.word.get_or_insert_with(WordText::default)
+    /// The Word arm's flow and visual line for this run, or the body flow and no line without one.
+    pub(crate) fn word_order(&self) -> (Flow, Option<LineId>) {
+        self.word
+            .as_ref()
+            .map_or((Flow::Body, None), |word| (word.flow, word.line_id))
     }
 }
 
@@ -1239,7 +1055,7 @@ pub(crate) fn canonical_orientation(
 
 /// What one run's answer says the page must note: the faces it drew in, and the events it states
 /// that the page has not recorded yet.
-fn noted(drawn: Option<&Drawn>, recorded: &[Event]) -> (Vec<usize>, Vec<Event>) {
+pub(crate) fn noted(drawn: Option<&Drawn>, recorded: &[Event]) -> (Vec<usize>, Vec<Event>) {
     let Some(drawn) = drawn else {
         return (Vec::new(), Vec::new());
     };
@@ -1258,7 +1074,7 @@ fn noted(drawn: Option<&Drawn>, recorded: &[Event]) -> (Vec<usize>, Vec<Event>) 
 /// Shape one run in `faces`: the glyphs it is drawn as, its width, and the tallest face's ascent and
 /// descent. One place shapes a run, so [`Page::push`] and [`Page::restate`] cannot disagree, and the
 /// page's face-choice bound is spent here, where the page's own text is drawn.
-fn shape(faces: &Faces, text: &mut Text, work: &mut usize) {
+pub(crate) fn shape(faces: &Faces, text: &mut Text, work: &mut usize) {
     let drawn = faces.draw_within(&text.run(), text.geometry.size_pt, work);
     let width_pt = drawn.width;
     let ascent_pt = drawn
@@ -1291,24 +1107,6 @@ pub(crate) struct Rule {
     pub(crate) transform: Option<Transform>,
     /// How a decoration rule moves when a page count on its line grows.
     pub(crate) restate: Option<RuleRestate>,
-}
-
-/// A decoration rule's span on its line, enough to move and widen it when a count grows.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct RuleRestate {
-    /// The line whose restatement moves the rule.
-    pub(crate) id: LineId,
-    /// The logical order of the first and last runs the decoration spans.
-    pub(crate) start_order: Option<u32>,
-    pub(crate) end_order: Option<u32>,
-    /// The inter-word spaces before the first and last run.
-    pub(crate) start_spaces: usize,
-    pub(crate) end_spaces: usize,
-    /// The x range the decoration is clipped to, when its runs are clipped.
-    pub(crate) clip: Option<(f64, f64)>,
-    /// The dash and gap of a dotted or dashed decoration whose rule stands in at zero width for a
-    /// page-count field: the dashes are laid out once the field's width is known.
-    pub(crate) dash: Option<(f64, f64)>,
 }
 
 /// How an underline is drawn.
@@ -1346,7 +1144,7 @@ const DOT_LENGTH: f64 = 0.08;
 const DASH_LENGTH: f64 = 0.3;
 
 /// The x range `start..start + width` clipped to `clip`, or `None` when nothing remains.
-fn clipped(start: f64, width: f64, clip: Option<(f64, f64)>) -> Option<(f64, f64)> {
+pub(crate) fn clipped(start: f64, width: f64, clip: Option<(f64, f64)>) -> Option<(f64, f64)> {
     let left = clip.map_or(start, |(from, _)| start.max(from));
     let right = clip.map_or(start + width, |(_, to)| (start + width).min(to));
     (right - left > FIT).then_some((left, right))
@@ -1527,7 +1325,12 @@ fn push_line(
 
 /// The drawn spans of a dotted or dashed rule across `[left, right]`: `dash` long with `gap`
 /// between, the last cut at `right`, skipping spans too short to draw.
-fn dash_spans(left: f64, right: f64, dash: f64, gap: f64) -> impl Iterator<Item = (f64, f64)> {
+pub(crate) fn dash_spans(
+    left: f64,
+    right: f64,
+    dash: f64,
+    gap: f64,
+) -> impl Iterator<Item = (f64, f64)> {
     let mut at = left;
     std::iter::from_fn(move || {
         while at < right {
@@ -1733,126 +1536,6 @@ impl Page {
         page
     }
 
-    /// A fresh page that continues this page's visual-line numbering, so a line allocated before a
-    /// page turn keeps its place before the lines the next page draws.
-    pub(crate) fn continuing_line_ids(&self, width_pt: f64, height_pt: f64) -> Self {
-        let mut page = Self::new(width_pt, height_pt);
-        if let Some(word) = &self.word {
-            page.word = Some(WordPage {
-                line_ids: std::rc::Rc::clone(&word.line_ids),
-                ..WordPage::default()
-            });
-        }
-        page.budget.measuring = self.budget.measuring;
-        page
-    }
-
-    /// Give the page the Word arm's state, so every box built from it shares one line-id counter.
-    pub(super) fn ensure_word(&mut self) -> &mut WordPage {
-        self.word.get_or_insert_with(WordPage::default)
-    }
-
-    /// A fresh visual-line id, unique on this page and every box carried onto it.
-    pub(crate) fn next_line_id(&mut self) -> LineId {
-        let word = self.ensure_word();
-        let id = word.line_ids.get();
-        word.line_ids.set(id.next());
-        id
-    }
-
-    /// Record how a line's runs move when one of its page counts grows.
-    pub(crate) fn restate_line(&mut self, line_id: LineId, layout: RestateLayout) {
-        self.ensure_word().restates.insert(line_id, layout.shift());
-    }
-
-    /// Note that the items from `first` to the page's end are one inline item's — an equation,
-    /// picture or shape — standing on `baseline`: they move with the line when a page count widens
-    /// it.
-    pub(crate) fn inline(&mut self, first: usize, baseline: f64) -> usize {
-        let end = self.items.len();
-        let word = self.ensure_word();
-        let at = word.inlines.len();
-        word.inlines.push(Inline {
-            range: first..end,
-            baseline,
-            place: None,
-        });
-        at
-    }
-
-    /// Attach the inline item at `at` to the line its runs belong to, and record its logical place
-    /// on that line and the spaces before it, so a page count widening another line at the same
-    /// baseline does not move it and a field before it does not treat it as following.
-    pub(crate) fn inline_line(
-        &mut self,
-        at: usize,
-        line_id: LineId,
-        order: Option<u32>,
-        spaces: usize,
-    ) {
-        if let Some(inline) = self.word.as_mut().and_then(|word| word.inlines.get_mut(at)) {
-            inline.place = Some(InlinePlace {
-                line: line_id,
-                order,
-                spaces,
-            });
-        }
-    }
-
-    /// Move every inline item's recorded range by `by`, after `by` items are prepended.
-    pub(crate) fn shift_inlines(&mut self, by: usize) {
-        if by == 0 {
-            return;
-        }
-        if let Some(word) = &mut self.word {
-            for inline in &mut word.inlines {
-                inline.range.start += by;
-                inline.range.end += by;
-            }
-        }
-    }
-
-    /// Take the inline item ranges a flow recorded, so they can be carried to the page the flow's
-    /// items are pushed onto at the offset they actually land at.
-    pub(crate) fn take_inlines(&mut self) -> Vec<Inline> {
-        self.word
-            .as_mut()
-            .map_or_else(Vec::new, |word| std::mem::take(&mut word.inlines))
-    }
-
-    /// Record inline items whose item ranges are relative to `offset` on this page, clamped to the
-    /// items the page actually holds: a transfer that hit the item bound pushed fewer items than the
-    /// source recorded, and a range past them would match items added later.
-    pub(crate) fn add_inlines(&mut self, inlines: Vec<Inline>, offset: usize) {
-        if inlines.is_empty() {
-            return;
-        }
-        let len = self.items.len();
-        let word = self.ensure_word();
-        for inline in inlines {
-            let start = inline.range.start.saturating_add(offset);
-            let end = inline.range.end.saturating_add(offset).min(len);
-            if start < end {
-                word.inlines.push(Inline {
-                    range: start..end,
-                    ..inline
-                });
-            }
-        }
-    }
-
-    /// Drop inline item ranges that no item holds and trim the rest to the page's items.
-    pub(crate) fn clamp_inlines(&mut self) {
-        let len = self.items.len();
-        if let Some(word) = &mut self.word {
-            word.inlines.retain_mut(|inline| {
-                inline.range.start = inline.range.start.min(len);
-                inline.range.end = inline.range.end.min(len);
-                inline.range.start < inline.range.end
-            });
-        }
-    }
-
     /// Draw one thing — a rule, a picture, a run of text — answering whether the page took it, and
     /// counting it as not drawn when the page already holds its bound.
     pub(crate) fn push(&mut self, item: Item) -> bool {
@@ -1867,26 +1550,6 @@ impl Page {
     /// Whether the page holds as many things as it may.
     pub(crate) fn full(&self) -> bool {
         self.items.len() >= vocabulary().render.items_max_per_page
-    }
-
-    /// A page for a box of text — a cell, a header, a footer, a footnote — whose runs are carried
-    /// onto `parent`: the box shares `parent`'s face-choice bound, or measures without one when the
-    /// parent is a measurement page, so a page of many boxes is still one page's worth of choosing.
-    pub(crate) fn within(parent: &Page, width: f64, height: f64) -> Page {
-        let mut page = Page::new(width, height);
-        if let Some(word) = &parent.word {
-            page.word = Some(WordPage {
-                line_ids: std::rc::Rc::clone(&word.line_ids),
-                ..WordPage::default()
-            });
-        }
-        page.budget = FaceBudget {
-            choice: std::rc::Rc::clone(&parent.budget.choice),
-            measuring: parent.budget.measuring,
-            #[cfg(test)]
-            measures: std::rc::Rc::clone(&parent.budget.measures),
-        };
-        page
     }
 
     /// Spend `work` of the page's face-choice bound: what choosing the faces of text the page did not
@@ -1925,7 +1588,7 @@ impl Page {
     /// Run `draw` with what is left of the page's face-choice bound, keeping what it leaves. The
     /// cell is passed rather than the page so a caller holding a borrow of the page's items can spend
     /// it.
-    fn spending<R>(
+    pub(crate) fn spending<R>(
         face_choice: &std::cell::Cell<usize>,
         measuring: bool,
         draw: impl FnOnce(&mut usize) -> R,
@@ -2006,565 +1669,19 @@ impl Page {
         self.note_drawn(faces, used, events);
     }
 
-    /// Replace the characters of the text item at `at` and shape it again: a field whose result the
-    /// document states later than the run that holds it — a page count, which no pass knows until
-    /// the document's pages are settled — is placed empty and restated once its text is known.
-    ///
-    /// The line's runs move by the width the field gained and by the alignment the line states: the
-    /// field and the runs after it shift so the line keeps its left edge, centre or right edge, and
-    /// a line drawn right to left grows to the left with the field's own edge moving with it.
-    pub(crate) fn restate(&mut self, faces: &Faces, at: usize, characters: String) {
-        let mut grew = None;
-        let mut answered = (Vec::new(), Vec::new());
-        if let Some(Item::Text(text)) = self.items.get_mut(at) {
-            let before = text.width();
-            let field_span = (text.geometry.x_pt, text.geometry.x_pt + before);
-            text.text = characters;
-            text.shape = None;
-            Self::spending(&self.budget.choice, self.budget.measuring, |work| {
-                shape(faces, text, work);
-            });
-            if let Some(word) = &mut text.word {
-                word.count = None;
-            }
-            let restate_id = text
-                .word
-                .as_ref()
-                .and_then(|word| word.restate_id.or(word.line_id));
-            let shift = restate_id
-                .and_then(|id| {
-                    self.word
-                        .as_mut()
-                        .and_then(|word| word.restates.remove(&id))
-                })
-                .unwrap_or_else(|| {
-                    RestateLayout::new(RestateAlign::Left, text.style.direction, 0.0, 0.0, 0.0, 0)
-                        .shift()
-                });
-            grew = Some((
-                text.width() - before,
-                text.geometry.baseline_pt,
-                restate_id,
-                text.word.as_ref().and_then(|word| word.restate_order),
-                field_span,
-                shift,
-            ));
-            answered = noted(text.drawn(), &self.faces.events);
-        }
-        self.note_drawn(faces, answered.0, answered.1);
-        if let Some((grew, baseline_pt, line_id, field_order, field_span, mut shift)) = grew {
-            self.shift_line(
-                at,
-                baseline_pt,
-                line_id,
-                field_order,
-                grew,
-                field_span,
-                &mut shift,
-            );
-            if let Some(line_id) = line_id {
-                self.ensure_word().restates.insert(line_id, shift);
-            }
-        }
-    }
-
     /// Note what one run drew: the faces it was drawn in, once each per page, and the events it
     /// states, once each however many runs meet them.
-    fn note_drawn(&mut self, faces: &Faces, used: Vec<usize>, events: Vec<Event>) {
+    pub(crate) fn note_drawn(&mut self, faces: &Faces, used: Vec<usize>, events: Vec<Event>) {
         for face in used {
             self.use_face(faces, face);
         }
         self.faces.events.extend(events);
     }
 
-    /// Move the field at `at` and the runs after it on the same line by `grew`: a fixed-alignment
-    /// line keeps its edge by the shift its alignment states, and a justified line keeps its right
-    /// edge by shedding the growth from the slack its spaces share. An equation, picture or shape
-    /// standing on the line moves with it too, and a decoration rule moves and widens with the runs
-    /// it spans.
-    #[expect(
-        clippy::too_many_lines,
-        clippy::too_many_arguments,
-        reason = "one field's growth moved through a fixed or justified line's runs and rules"
-    )]
-    fn shift_line(
-        &mut self,
-        at: usize,
-        baseline_pt: f64,
-        line_id: Option<LineId>,
-        field_order: Option<u32>,
-        grew: f64,
-        field_span: (f64, f64),
-        shift: &mut RestateShift,
-    ) {
-        if grew == 0.0 {
-            return;
-        }
-        let inlines: Vec<(std::ops::Range<usize>, Option<u32>, usize)> = self
-            .word
-            .as_ref()
-            .into_iter()
-            .flat_map(|word| word.inlines.iter())
-            .filter(|inline| match (line_id, inline.place.as_ref()) {
-                (Some(line_id), Some(place)) => place.line == line_id,
-                (None, None) => (inline.baseline - baseline_pt).abs() <= FIT,
-                _ => false,
-            })
-            .map(|inline| {
-                let place = inline.place.as_ref();
-                (
-                    inline.range.clone(),
-                    place.and_then(|place| place.order),
-                    place.map_or(0, |place| place.spaces),
-                )
-            })
-            .collect();
-        let on_line = |index: usize, item: &Item| {
-            inlines.iter().any(|(range, _, _)| range.contains(&index))
-                || match item {
-                    Item::Text(text) => {
-                        let id = text
-                            .word
-                            .as_ref()
-                            .and_then(|word| word.restate_id.or(word.line_id));
-                        match (line_id, id) {
-                            (Some(line_id), Some(id)) => id == line_id,
-                            (None, None) => (text.geometry.baseline_pt - baseline_pt).abs() <= FIT,
-                            _ => false,
-                        }
-                    }
-                    _ => false,
-                }
-        };
-        // The line's items stand together in the page's items — its runs, decorations and inline
-        // items were pushed in one pass — so the scan stays inside its own block rather than walking
-        // the whole page for every count.
-        let belongs = |index: usize, item: &Item| -> bool {
-            on_line(index, item)
-                || matches!(item, Item::Rule(rule)
-                    if rule.restate.is_some_and(|meta| Some(meta.id) == line_id))
-        };
-        let mut first = at;
-        while first > 0 && belongs(first - 1, &self.items[first - 1]) {
-            first -= 1;
-        }
-        let mut last = at + 1;
-        while last < self.items.len() && belongs(last, &self.items[last]) {
-            last += 1;
-        }
-        let inline_of = |index: usize| -> Option<(Option<u32>, usize)> {
-            inlines
-                .iter()
-                .find(|(range, _, _)| range.contains(&index))
-                .map(|(_, order, spaces)| (*order, *spaces))
-        };
-        let order_of = |index: usize, item: &Item| -> Option<u32> {
-            if let Some((order, _)) = inline_of(index) {
-                return order;
-            }
-            match item {
-                Item::Text(text) => text.word.as_ref().and_then(|word| word.restate_order),
-                _ => None,
-            }
-        };
-        let role_of_order = |order: Option<u32>| -> Option<Role> {
-            let (Some(field_order), Some(order)) = (field_order, order) else {
-                return None;
-            };
-            Some(match order.cmp(&field_order) {
-                std::cmp::Ordering::Less => Role::Before,
-                std::cmp::Ordering::Equal => Role::Field,
-                std::cmp::Ordering::Greater => Role::After,
-            })
-        };
-        let role_of = |order: Option<u32>, index: usize| -> Role {
-            role_of_order(order).unwrap_or(match index.cmp(&at) {
-                std::cmp::Ordering::Less => Role::Before,
-                std::cmp::Ordering::Equal => Role::Field,
-                std::cmp::Ordering::Greater => Role::After,
-            })
-        };
-        let (field_left, field_right) = field_span;
-        let geometric_roles = |left: f64, right: f64, rtl: bool| -> (Role, Role) {
-            if right <= field_left + FIT {
-                if rtl {
-                    (Role::After, Role::After)
-                } else {
-                    (Role::Before, Role::Before)
-                }
-            } else if left >= field_right - FIT {
-                if rtl {
-                    (Role::Before, Role::Before)
-                } else {
-                    (Role::After, Role::After)
-                }
-            } else {
-                (Role::Before, Role::After)
-            }
-        };
-        let rule_roles = |rule: &Rule, meta: &RuleRestate, rtl: bool| -> (Role, Role) {
-            if let (Some(start), Some(end)) = (
-                role_of_order(meta.start_order),
-                role_of_order(meta.end_order),
-            ) {
-                (start, end)
-            } else {
-                geometric_roles(rule.x_pt, rule.x_pt + rule.width_pt, rtl)
-            }
-        };
-        let clipped_rule = |left: f64, right: f64, clip: Option<(f64, f64)>| -> (f64, f64) {
-            let (left, right) = (left.min(right), left.max(right));
-            let (left, right) = match clip {
-                Some((from, to)) => (left.max(from), right.min(to)),
-                None => (left, right),
-            };
-            if right < left {
-                (left, left)
-            } else {
-                (left, right)
-            }
-        };
-        let rtl_shift = match *shift {
-            RestateShift::Fixed { rtl, .. } => rtl,
-            RestateShift::Justified { direction, .. } => direction == Direction::Rtl,
-        };
-        match *shift {
-            RestateShift::Fixed {
-                before,
-                field,
-                following,
-                rtl,
-            } => {
-                let coefficient = |role: Role| match role {
-                    Role::Before => before,
-                    Role::Field => field,
-                    Role::After => following,
-                };
-                let start_edge = |role: Role| {
-                    if rtl {
-                        if role == Role::After {
-                            following
-                        } else {
-                            before
-                        }
-                    } else {
-                        coefficient(role)
-                    }
-                };
-                let end_edge = |role: Role| {
-                    if role == Role::Before {
-                        before
-                    } else {
-                        following
-                    }
-                };
-                for index in first..last {
-                    let item = &mut self.items[index];
-                    if index == at {
-                        translate(item, field * grew, 0.0);
-                        continue;
-                    }
-                    if let Item::Rule(rule) = item
-                        && let Some(meta) = rule.restate
-                        && Some(meta.id) == line_id
-                    {
-                        let (start_role, end_role) = rule_roles(rule, &meta, rtl);
-                        let start_coeff = start_edge(start_role);
-                        let end_coeff = end_edge(end_role);
-                        let (left, right) = if rtl {
-                            (
-                                rule.x_pt + end_coeff * grew,
-                                rule.x_pt + rule.width_pt + start_coeff * grew,
-                            )
-                        } else {
-                            (
-                                rule.x_pt + start_coeff * grew,
-                                rule.x_pt + rule.width_pt + end_coeff * grew,
-                            )
-                        };
-                        let (left, right) = clipped_rule(left, right, meta.clip);
-                        rule.x_pt = left;
-                        rule.width_pt = right - left;
-                        continue;
-                    }
-                    if !on_line(index, item) {
-                        continue;
-                    }
-                    let order = order_of(index, item);
-                    let step = coefficient(role_of(order, index)) * grew;
-                    if step != 0.0 {
-                        translate(item, step, 0.0);
-                    }
-                }
-            }
-            RestateShift::Justified {
-                left,
-                right,
-                slack,
-                total_spaces,
-                direction,
-                space_room,
-            } => {
-                let old_slack = slack;
-                let rtl = direction == Direction::Rtl;
-                let new_slack = (old_slack - grew).max(-space_room);
-                // What the line's spaces cannot absorb is shed from the field and the runs after
-                // it, only as far as the field's own edge has room before the column's start edge:
-                // a field that stands first has none, and the line overflows its end instead of
-                // its start.
-                let excess = (grew - old_slack - space_room).max(0.0);
-                let total = spaces_f64(total_spaces);
-                let field_room = match self.items.get(at) {
-                    Some(Item::Text(text)) => {
-                        let width = text.width();
-                        let old_width = (width - grew).max(0.0);
-                        let spaces = text.word.as_ref().map_or(0, |word| word.restate_spaces);
-                        let share = if total > 0.0 {
-                            spaces_f64(spaces) / total
-                        } else {
-                            0.0
-                        };
-                        let x = text.geometry.x_pt;
-                        let base = if rtl {
-                            left + right - x - share * old_slack - old_width
-                        } else {
-                            x - share * old_slack
-                        };
-                        (base + share * new_slack - left).max(0.0)
-                    }
-                    _ => 0.0,
-                };
-                let excess_shift = if rtl {
-                    excess.min(field_room)
-                } else {
-                    -excess.min(field_room)
-                };
-                for index in first..last {
-                    let item = &mut self.items[index];
-                    if let Item::Rule(rule) = item
-                        && let Some(meta) = rule.restate
-                        && Some(meta.id) == line_id
-                    {
-                        let share_start = if total > 0.0 {
-                            spaces_f64(meta.start_spaces) / total
-                        } else {
-                            0.0
-                        };
-                        let share_end = if total > 0.0 {
-                            spaces_f64(meta.end_spaces) / total
-                        } else {
-                            0.0
-                        };
-                        let (left_old, right_old) = (rule.x_pt, rule.x_pt + rule.width_pt);
-                        let (base_start, base_end) = if rtl {
-                            (
-                                left + right - right_old - share_start * old_slack,
-                                left + right - left_old - share_end * old_slack,
-                            )
-                        } else {
-                            (
-                                left_old - share_start * old_slack,
-                                right_old - share_end * old_slack,
-                            )
-                        };
-                        let (start_role, end_role) = rule_roles(rule, &meta, rtl);
-                        let after_start = start_role == Role::After;
-                        let after_end = end_role != Role::Before;
-                        let new_base_start = base_start + if after_start { grew } else { 0.0 };
-                        let new_base_end = base_end + if after_end { grew } else { 0.0 };
-                        let (new_left, new_right) = if rtl {
-                            (
-                                left + right - (new_base_end + share_end * new_slack),
-                                left + right - (new_base_start + share_start * new_slack),
-                            )
-                        } else {
-                            (
-                                new_base_start + share_start * new_slack,
-                                new_base_end + share_end * new_slack,
-                            )
-                        };
-                        let shift = |role: Role| {
-                            if role == Role::Before {
-                                0.0
-                            } else {
-                                excess_shift
-                            }
-                        };
-                        let (new_left, new_right) = if rtl {
-                            (new_left + shift(end_role), new_right + shift(start_role))
-                        } else {
-                            (new_left + shift(start_role), new_right + shift(end_role))
-                        };
-                        let (new_left, new_right) = clipped_rule(new_left, new_right, meta.clip);
-                        rule.x_pt = new_left;
-                        rule.width_pt = new_right - new_left;
-                        continue;
-                    }
-                    if !on_line(index, item) {
-                        continue;
-                    }
-                    // An equation, picture or shape on the line is not a text run of its own: it
-                    // moves with the spaces before it, not with the run's own place.
-                    if let Some((order, spaces)) = inline_of(index) {
-                        let following = match (field_order, order) {
-                            (Some(field_order), Some(order)) => order > field_order,
-                            _ => index > at,
-                        };
-                        let share = if total > 0.0 {
-                            spaces_f64(spaces) / total
-                        } else {
-                            0.0
-                        };
-                        let mut delta = if rtl {
-                            -share * (new_slack - old_slack)
-                        } else {
-                            share * (new_slack - old_slack)
-                        };
-                        if following {
-                            delta += if rtl { -grew } else { grew } + excess_shift;
-                        }
-                        if delta != 0.0 {
-                            translate(item, delta, 0.0);
-                        }
-                        continue;
-                    }
-                    let Item::Text(text) = item else {
-                        continue;
-                    };
-                    let following = match (
-                        field_order,
-                        text.word.as_ref().and_then(|word| word.restate_order),
-                    ) {
-                        (Some(field_order), Some(order)) => order > field_order,
-                        _ => index > at,
-                    };
-                    let width = text.width();
-                    let old_width = if index == at {
-                        (width - grew).max(0.0)
-                    } else {
-                        width
-                    };
-                    let spaces = text.word.as_ref().map_or(0, |word| word.restate_spaces);
-                    let share = if total > 0.0 {
-                        spaces_f64(spaces) / total
-                    } else {
-                        0.0
-                    };
-                    let old_x = text.geometry.x_pt;
-                    let old_base = if rtl {
-                        left + right - old_x - share * old_slack - old_width
-                    } else {
-                        old_x - share * old_slack
-                    };
-                    let base = if following { old_base + grew } else { old_base };
-                    let new_x = if rtl {
-                        left + right - (base + share * new_slack + width)
-                    } else {
-                        base + share * new_slack
-                    };
-                    let new_x = if following || index == at {
-                        new_x + excess_shift
-                    } else {
-                        new_x
-                    };
-                    let delta = new_x - old_x;
-                    if delta != 0.0 {
-                        translate(item, delta, 0.0);
-                    }
-                }
-                if let RestateShift::Justified { slack: current, .. } = shift {
-                    *current = new_slack;
-                }
-            }
-        }
-        self.expand_dashes(line_id, rtl_shift, first..last);
-    }
-
-    /// Lay out the dashes of a dotted or dashed decoration whose rule stood in at zero width for a
-    /// page-count field, once the field's width is known. The placeholder is replaced in one splice,
-    /// dashes past the page's item bound are counted as dropped, and the placeholders are expanded
-    /// from the last to the first so the indices of the ones before stay valid.
-    fn expand_dashes(&mut self, line_id: Option<LineId>, rtl: bool, line: std::ops::Range<usize>) {
-        let start = line.start;
-        let mut expansions: Vec<(usize, Rule)> = self.items[line]
-            .iter()
-            .enumerate()
-            .filter_map(|(offset, item)| match item {
-                Item::Rule(rule)
-                    if rule.width_pt > FIT
-                        && rule.restate.is_some_and(|meta| {
-                            Some(meta.id) == line_id && meta.dash.is_some()
-                        }) =>
-                {
-                    Some((start + offset, rule.clone()))
-                }
-                _ => None,
-            })
-            .collect();
-        expansions.reverse();
-        let limit = vocabulary().render.items_max_per_page;
-        for (index, rule) in expansions {
-            let Some(meta) = rule.restate else {
-                continue;
-            };
-            let Some((dash, gap)) = meta.dash else {
-                continue;
-            };
-            let Some((left, right)) = clipped(rule.x_pt, rule.width_pt, meta.clip) else {
-                continue;
-            };
-            let span = right - left;
-            let room = limit.saturating_sub(self.items.len().saturating_sub(1));
-            let mut rules = Vec::new();
-            let mut dropped = 0_usize;
-            for (x, end) in dash_spans(left, right, dash, gap) {
-                if rules.len() >= room {
-                    dropped += 1;
-                    continue;
-                }
-                let share = share_across(
-                    meta.start_spaces,
-                    meta.end_spaces,
-                    left,
-                    span,
-                    x,
-                    end - x,
-                    rtl,
-                );
-                rules.push(Item::Rule(Rule {
-                    x_pt: x,
-                    width_pt: end - x,
-                    restate: Some(RuleRestate {
-                        start_spaces: share,
-                        end_spaces: share,
-                        dash: None,
-                        ..meta
-                    }),
-                    ..rule.clone()
-                }));
-            }
-            self.report.dropped = self.report.dropped.saturating_add(dropped);
-            let added = rules.len().cast_signed() - 1;
-            self.items.splice(index..=index, rules);
-            if added != 0
-                && let Some(word) = &mut self.word
-            {
-                for inline in &mut word.inlines {
-                    if inline.range.start > index {
-                        inline.range.start = inline.range.start.saturating_add_signed(added);
-                    }
-                    if inline.range.end > index {
-                        inline.range.end = inline.range.end.saturating_add_signed(added);
-                    }
-                }
-            }
-        }
-    }
-
     /// Note that this page drew text in the face at `id`, keeping the first-use order, cutting the
     /// ids at the bound and naming each family once: a face past the bound is not drawn, so the
     /// answer does not name it, and two members of one family are one family.
-    fn use_face(&mut self, faces: &Faces, id: usize) {
+    pub(crate) fn use_face(&mut self, faces: &Faces, id: usize) {
         if self.faces.ids.contains(&id) {
             return;
         }
@@ -2727,97 +1844,20 @@ impl Page {
     pub(crate) fn drawable(text: &Text) -> bool {
         text.geometry.size_pt.is_finite() && text.geometry.size_pt >= FIT
     }
-
-    /// Fold another page's report and faces into this one: a flow over a box — a table cell, a
-    /// header, a footer, a footnote — draws into a page of its own, and its findings belong to the
-    /// page that carries it.
-    ///
-    /// Every per-page count is merged, the runs the arm's own line already named outside included: a
-    /// box folded into this page named the same out-of-page run, so the finishing pass must not name
-    /// it a second time. The missing-glyph box count is not merged: the drawing half counts it once
-    /// the page is drawn, when no box is folded into another page.
-    pub(crate) fn absorb(&mut self, faces: &Faces, other: Self) {
-        self.absorb_at(faces, other, 0);
-    }
-
-    /// Fold another page's report and faces into this one, with its inline item ranges moved by
-    /// `offset`: the index the first of its items was carried onto this page at. The missing-glyph
-    /// box count is not merged: it is still zero when a box is folded in.
-    pub(crate) fn absorb_at(&mut self, faces: &Faces, mut other: Self, offset: usize) {
-        let other_named = std::mem::take(&mut other.report.named_pictures);
-        let other_drawn = std::mem::take(&mut other.report.drawn_pictures);
-        other
-            .report
-            .unshown
-            .remove(UnshownKind::Picture, other_named.len());
-        self.report.unshown.merge(&other.report.unshown);
-        for part in &other_named {
-            self.add_picture_unshown(part);
-        }
-        for part in &other_drawn {
-            self.add_picture_drawn(part);
-        }
-        for line in other.report.stated {
-            self.state(line);
-        }
-        for line in other.report.notes {
-            self.note(line);
-        }
-        for id in other.faces.ids {
-            self.use_face(faces, id);
-        }
-        for event in other.faces.events {
-            if !self.faces.events.contains(&event) {
-                self.faces.events.push(event);
-            }
-        }
-        self.report.dropped += other.report.dropped;
-        self.report.defaulted += other.report.defaulted;
-        self.report.named_outside += other.report.named_outside;
-        if let Some(other_word) = other.word {
-            let inherited = std::rc::Rc::clone(&other_word.line_ids);
-            let word = match self.word.as_mut() {
-                Some(word) => {
-                    if inherited.get() > word.line_ids.get() {
-                        word.line_ids.set(inherited.get());
-                    }
-                    word
-                }
-                None => self.word.insert(WordPage {
-                    line_ids: inherited,
-                    ..WordPage::default()
-                }),
-            };
-            word.restates.extend(other_word.restates);
-            for inline in other_word.inlines {
-                word.inlines.push(Inline {
-                    range: inline.range.start.saturating_add(offset)
-                        ..inline.range.end.saturating_add(offset),
-                    ..inline
-                });
-            }
-        }
-        self.clamp_inlines();
-    }
 }
 
+/// Test fixtures shared by this module's tests and the Word arm's.
 #[cfg(test)]
-mod tests {
+pub(crate) mod fixtures {
     use super::*;
-    use crate::font::set::Placed;
-    use crate::test_support::build;
-    use crate::test_support::font::Builder;
-    use crate::test_support::layout;
-
-    use crate::test_support::font::SQUARE_OUTLINE;
 
     /// A line id from its small number.
-    fn line(n: u64) -> LineId {
+    pub(crate) fn line(n: u64) -> LineId {
         LineId::new(n).expect("a line id is not zero")
     }
 
     /// A run of `text` in the face `named` states for its Latin slot, drawn at ten points.
-    fn run(text: &str, named: Option<&str>, direction: Direction) -> Text {
+    pub(crate) fn run(text: &str, named: Option<&str>, direction: Direction) -> Text {
         Text {
             text: text.to_string(),
             geometry: TextGeometry {
@@ -2846,6 +1886,18 @@ mod tests {
             word: None,
         }
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fixtures::run;
+    use super::*;
+    use crate::font::set::Placed;
+    use crate::test_support::build;
+    use crate::test_support::font::Builder;
+    use crate::test_support::layout;
+
+    use crate::test_support::font::SQUARE_OUTLINE;
 
     /// The glyphs the first text item on `page` was drawn as.
     fn glyphs(page: &Page) -> Vec<Placed> {
@@ -2944,62 +1996,6 @@ mod tests {
         page.push(rule());
         assert_eq!(page.items.len(), bound, "the page keeps its bound");
         assert_eq!(page.report.dropped, 1, "the thing past it is counted");
-    }
-
-    #[test]
-    fn a_dotted_count_underline_cut_by_the_item_bound_counts_its_dashes_as_dropped() {
-        let faces = Faces::carried();
-        let mut page = Page::new(600.0, 800.0);
-        page.restate_line(
-            line(1),
-            RestateLayout::new(RestateAlign::Left, Direction::Ltr, 0.0, 600.0, 0.0, 0),
-        );
-        let mut count = run("", None, Direction::Ltr);
-        count.word_mut().line_id = Some(line(1));
-        count.word_mut().restate_id = Some(line(1));
-        count.word_mut().restate_order = Some(1);
-        count.geometry.x_pt = 100.0;
-        count.word_mut().count = Some(Count::Pages);
-        page.push_text(faces, count);
-        let baseline = match &page.items[0] {
-            Item::Text(text) => text.geometry.baseline_pt,
-            _ => panic!("the count"),
-        };
-        page.push(Item::Rule(Rule {
-            x_pt: 100.0,
-            y_pt: baseline + 1.0,
-            width_pt: 0.0,
-            height_pt: 0.6,
-            colour: [0.0, 0.0, 0.0],
-            transform: None,
-            restate: Some(RuleRestate {
-                id: line(1),
-                start_order: Some(1),
-                end_order: Some(1),
-                start_spaces: 0,
-                end_spaces: 0,
-                clip: None,
-                dash: Some((0.8, 0.8)),
-            }),
-        }));
-        let bound = vocabulary().render.items_max_per_page;
-        while page.items.len() < bound {
-            page.push(Item::Rule(Rule {
-                x_pt: 0.0,
-                y_pt: 0.0,
-                width_pt: 1.0,
-                height_pt: 1.0,
-                colour: [0.0, 0.0, 0.0],
-                transform: None,
-                restate: None,
-            }));
-        }
-        page.restate(faces, 0, "1".to_string());
-        assert_eq!(page.items.len(), bound, "the page keeps its item bound");
-        assert!(
-            page.report.dropped > 0,
-            "the dashes the item bound cut are counted as dropped"
-        );
     }
 
     #[test]
@@ -3243,410 +2239,6 @@ mod tests {
     }
 
     #[test]
-    fn a_count_filled_in_after_its_line_moves_what_follows_it() {
-        // A page-count field is placed empty, because no pass knows the count while the page is being
-        // built, and filled in once the pages are settled. What follows it on the line was placed
-        // against the empty width, so it moves by the count's own width — and a line drawn right to
-        // left grows to the left, so the count's own left edge moves with it.
-        let faces = Faces::carried();
-        for direction in [Direction::Ltr, Direction::Rtl] {
-            let mut page = Page::new(600.0, 800.0);
-            page.push_text(faces, run("", None, direction));
-            page.push_text(faces, run("after", None, direction));
-            let Item::Text(before) = &page.items[1] else {
-                panic!("the page holds two runs");
-            };
-            let before = before.geometry.x_pt;
-            page.restate(faces, 0, "12".to_string());
-            let (Item::Text(count), Item::Text(after)) = (&page.items[0], &page.items[1]) else {
-                panic!("the page holds two runs");
-            };
-            let grew = count.shape.as_ref().expect("the count is shaped").width_pt;
-            assert!(grew > 0.0, "the count is wider than nothing");
-            let moved = after.geometry.x_pt - before;
-            let expected = if direction == Direction::Rtl {
-                -grew
-            } else {
-                grew
-            };
-            assert!(
-                (moved - expected).abs() < 1e-9,
-                "{direction:?}: the run after the count moved by {moved}, not {expected}"
-            );
-        }
-    }
-
-    #[test]
-    fn a_zero_width_decoration_placeholder_outside_its_clip_is_not_created() {
-        let faces = Faces::carried();
-        let mut page = Page::new(600.0, 800.0);
-        page.restate_line(
-            line(1),
-            RestateLayout::new(RestateAlign::Left, Direction::Ltr, 0.0, 600.0, 0.0, 0),
-        );
-        let mut count = run("", None, Direction::Ltr);
-        count.word_mut().line_id = Some(line(1));
-        count.word_mut().restate_id = Some(line(1));
-        count.word_mut().restate_order = Some(2);
-        count.geometry.x_pt = 100.0;
-        page.push_text(faces, count);
-        let baseline = match &page.items[0] {
-            Item::Text(text) => text.geometry.baseline_pt,
-            _ => panic!("the count"),
-        };
-        let before = page.items.len();
-        highlight(
-            &mut page,
-            100.0,
-            0.0,
-            baseline,
-            10.0,
-            [1.0, 1.0, 0.0],
-            Some((200.0, 300.0)),
-            true,
-        );
-        assert_eq!(
-            page.items.len(),
-            before,
-            "a field outside its clip draws no placeholder"
-        );
-        highlight(
-            &mut page,
-            100.0,
-            0.0,
-            baseline,
-            10.0,
-            [1.0, 1.0, 0.0],
-            Some((50.0, 105.0)),
-            true,
-        );
-        let Item::Rule(rule) = page.items.last_mut().expect("the placeholder") else {
-            panic!("the highlight");
-        };
-        rule.restate = Some(RuleRestate {
-            id: line(1),
-            start_order: Some(2),
-            end_order: Some(2),
-            start_spaces: 0,
-            end_spaces: 0,
-            clip: Some((50.0, 105.0)),
-            dash: None,
-        });
-        page.restate(faces, 0, "12".to_string());
-        let Item::Rule(rule) = page.items.last().expect("the grown highlight") else {
-            panic!("the highlight");
-        };
-        assert!(rule.width_pt > 0.0, "the highlight grows over the count");
-        assert!(
-            rule.x_pt + rule.width_pt <= 105.0 + FIT,
-            "the grown highlight stays inside its clip: {}",
-            rule.x_pt + rule.width_pt
-        );
-    }
-
-    #[test]
-    fn a_count_on_a_right_aligned_or_centered_line_keeps_its_alignment() {
-        let faces = Faces::carried();
-        for (align, field_shift, following_shift) in [
-            (RestateAlign::Right, -1.0, 0.0),
-            (RestateAlign::Center, -0.5, 0.5),
-        ] {
-            let mut page = Page::new(600.0, 800.0);
-            page.restate_line(
-                line(1),
-                RestateLayout::new(align, Direction::Ltr, 0.0, 600.0, 0.0, 0),
-            );
-            let mut count = run("", None, Direction::Ltr);
-            count.word_mut().line_id = Some(line(1));
-            count.word_mut().restate_id = Some(line(1));
-            count.geometry.x_pt = 100.0;
-            page.push_text(faces, count);
-            let mut after = run("after", None, Direction::Ltr);
-            after.word_mut().line_id = Some(line(1));
-            after.word_mut().restate_id = Some(line(1));
-            after.geometry.x_pt = 120.0;
-            page.push_text(faces, after);
-            page.restate(faces, 0, "12".to_string());
-            let (Item::Text(count), Item::Text(after)) = (&page.items[0], &page.items[1]) else {
-                panic!("the page holds the count and the run after it");
-            };
-            let grew = count.shape.as_ref().expect("the count is shaped").width_pt;
-            assert!(
-                (count.geometry.x_pt - (100.0 + field_shift * grew)).abs() < 1e-9,
-                "the count moves by its alignment share: {} against {}",
-                count.geometry.x_pt,
-                100.0 + field_shift * grew
-            );
-            assert!(
-                (after.geometry.x_pt - (120.0 + following_shift * grew)).abs() < 1e-9,
-                "the run after it moves by its alignment share: {} against {}",
-                after.geometry.x_pt,
-                120.0 + following_shift * grew
-            );
-        }
-    }
-
-    #[test]
-    fn a_count_after_an_equation_leaves_the_equation_before_it_in_place() {
-        let faces = Faces::carried();
-        let mut page = Page::new(600.0, 800.0);
-        page.restate_line(
-            line(1),
-            RestateLayout::new(RestateAlign::Left, Direction::Ltr, 0.0, 600.0, 0.0, 0),
-        );
-        let mut field = run("", None, Direction::Ltr);
-        field.word_mut().line_id = Some(line(1));
-        field.word_mut().restate_id = Some(line(1));
-        field.word_mut().restate_order = Some(2);
-        field.geometry.x_pt = 100.0;
-        page.push_text(faces, field);
-        let baseline = match &page.items[0] {
-            Item::Text(text) => text.geometry.baseline_pt,
-            _ => panic!("the count"),
-        };
-        let first = page.items.len();
-        let mut script = run("x", None, Direction::Ltr);
-        script.geometry.baseline_pt = baseline;
-        script.geometry.x_pt = 50.0;
-        script.word_mut().line_id = Some(line(1));
-        script.word_mut().restate_id = Some(line(1));
-        script.word_mut().restate_order = Some(1);
-        page.push_text(faces, script);
-        let at = page.inline(first, baseline);
-        page.inline_line(at, line(1), Some(1), 0);
-        let mut after = run("after", None, Direction::Ltr);
-        after.geometry.baseline_pt = baseline;
-        after.geometry.x_pt = 150.0;
-        after.word_mut().line_id = Some(line(1));
-        after.word_mut().restate_id = Some(line(1));
-        after.word_mut().restate_order = Some(3);
-        page.push_text(faces, after);
-        let equation_before = match &page.items[1] {
-            Item::Text(text) => text.geometry.x_pt,
-            _ => panic!("the equation"),
-        };
-        let after_before = match &page.items[2] {
-            Item::Text(text) => text.geometry.x_pt,
-            _ => panic!("the following run"),
-        };
-        page.restate(faces, 0, "12".to_string());
-        let grew = match &page.items[0] {
-            Item::Text(text) => text.shape.as_ref().expect("the count is shaped").width_pt,
-            _ => panic!("the count"),
-        };
-        let equation_after = match &page.items[1] {
-            Item::Text(text) => text.geometry.x_pt,
-            _ => panic!("the equation"),
-        };
-        let after_after = match &page.items[2] {
-            Item::Text(text) => text.geometry.x_pt,
-            _ => panic!("the following run"),
-        };
-        assert!(
-            (equation_after - equation_before).abs() < 1e-9,
-            "the equation before the field stays in place: {equation_after} against {equation_before}"
-        );
-        assert!(
-            (after_after - (after_before + grew)).abs() < 1e-9,
-            "the run after the field moves by its width: {after_after} against {}",
-            after_before + grew
-        );
-    }
-
-    #[test]
-    fn an_equation_range_clamped_at_the_item_bound_does_not_move_a_later_run() {
-        let faces = Faces::carried();
-        let mut page = Page::new(600.0, 800.0);
-        page.restate_line(
-            line(1),
-            RestateLayout::new(RestateAlign::Left, Direction::Ltr, 0.0, 600.0, 0.0, 0),
-        );
-        let mut field = run("", None, Direction::Ltr);
-        field.word_mut().line_id = Some(line(1));
-        field.word_mut().restate_id = Some(line(1));
-        field.word_mut().restate_order = Some(1);
-        field.geometry.x_pt = 10.0;
-        page.push_text(faces, field);
-        let baseline = match &page.items[0] {
-            Item::Text(text) => text.geometry.baseline_pt,
-            _ => panic!("the count"),
-        };
-        page.push(Item::Rule(Rule {
-            x_pt: 0.0,
-            y_pt: 0.0,
-            width_pt: 1.0,
-            height_pt: 1.0,
-            colour: BLACK,
-            transform: None,
-            restate: None,
-        }));
-        // A source page recorded an equation over items 0..1, carried at an offset past the items
-        // this page holds at the time: the range must stop at the items actually carried.
-        page.add_inlines(
-            vec![Inline {
-                range: 0..1,
-                baseline,
-                place: None,
-            }],
-            2,
-        );
-        page.inline_line(0, line(1), Some(2), 0);
-        let mut unrelated = run("far", None, Direction::Ltr);
-        unrelated.geometry.baseline_pt = baseline;
-        unrelated.geometry.x_pt = 200.0;
-        page.push_text(faces, unrelated);
-        let before = match &page.items[2] {
-            Item::Text(text) => text.geometry.x_pt,
-            _ => panic!("the unrelated run"),
-        };
-        page.restate(faces, 0, "12".to_string());
-        let after = match &page.items[2] {
-            Item::Text(text) => text.geometry.x_pt,
-            _ => panic!("the unrelated run"),
-        };
-        assert!(
-            (after - before).abs() < 1e-9,
-            "the unrelated run stays put: {after} against {before}"
-        );
-    }
-
-    #[test]
-    fn a_count_does_not_move_an_equation_on_another_line_at_its_baseline() {
-        let faces = Faces::carried();
-        let mut page = Page::new(600.0, 800.0);
-        let mut field_run = run("", None, Direction::Ltr);
-        field_run.word_mut().line_id = Some(line(1));
-        page.push_text(faces, field_run);
-        let Item::Text(field) = &page.items[0] else {
-            panic!("the page holds the count");
-        };
-        let baseline = field.geometry.baseline_pt;
-        let mut other = run("", None, Direction::Ltr);
-        other.word_mut().line_id = Some(line(9));
-        page.push_text(faces, other);
-        let first = page.items.len();
-        let mut script = run("2", None, Direction::Ltr);
-        script.geometry.baseline_pt = baseline - 4.0;
-        page.push_text(faces, script);
-        let at = page.inline(first, baseline);
-        page.inline_line(at, line(9), None, 0);
-        let Item::Text(other_before) = &page.items[1] else {
-            panic!("the page holds the other line");
-        };
-        let other_before = other_before.geometry.x_pt;
-        page.restate(faces, 0, "12".to_string());
-        let Item::Text(other_after) = &page.items[1] else {
-            panic!("the page holds the other line");
-        };
-        assert!(
-            (other_after.geometry.x_pt - other_before).abs() < 1e-9,
-            "the other line's equation stays put"
-        );
-    }
-
-    #[test]
-    fn a_count_on_a_right_to_left_line_keeps_its_own_alignment() {
-        let faces = Faces::carried();
-        for (align, before_shift, field_shift, following_shift) in [
-            (RestateAlign::Right, 1.0, 0.0, 0.0),
-            (RestateAlign::Center, 0.5, -0.5, -0.5),
-        ] {
-            let mut page = Page::new(600.0, 800.0);
-            page.restate_line(
-                line(1),
-                RestateLayout::new(align, Direction::Rtl, 0.0, 600.0, 0.0, 0),
-            );
-            let mut before = run("before", None, Direction::Rtl);
-            before.word_mut().line_id = Some(line(1));
-            before.word_mut().restate_id = Some(line(1));
-            before.geometry.x_pt = 80.0;
-            page.push_text(faces, before);
-            let mut count = run("", None, Direction::Rtl);
-            count.word_mut().line_id = Some(line(1));
-            count.word_mut().restate_id = Some(line(1));
-            count.geometry.x_pt = 100.0;
-            page.push_text(faces, count);
-            let mut after = run("after", None, Direction::Rtl);
-            after.word_mut().line_id = Some(line(1));
-            after.word_mut().restate_id = Some(line(1));
-            after.geometry.x_pt = 120.0;
-            page.push_text(faces, after);
-            page.restate(faces, 1, "12".to_string());
-            let grew = match &page.items[1] {
-                Item::Text(text) => text.shape.as_ref().expect("the count is shaped").width_pt,
-                _ => panic!("the count"),
-            };
-            let x = |at: usize| match &page.items[at] {
-                Item::Text(text) => text.geometry.x_pt,
-                _ => panic!("text"),
-            };
-            assert!((x(0) - (80.0 + before_shift * grew)).abs() < 1e-9);
-            assert!((x(1) - (100.0 + field_shift * grew)).abs() < 1e-9);
-            assert!((x(2) - (120.0 + following_shift * grew)).abs() < 1e-9);
-        }
-    }
-
-    #[test]
-    fn a_page_folded_into_another_moves_the_equation_on_its_restated_line() {
-        let faces = Faces::carried();
-        let mut inner = Page::new(600.0, 800.0);
-        inner.restate_line(
-            line(1),
-            RestateLayout::new(RestateAlign::Left, Direction::Ltr, 0.0, 600.0, 0.0, 0),
-        );
-        let mut field = run("", None, Direction::Ltr);
-        field.word_mut().line_id = Some(line(1));
-        field.word_mut().restate_id = Some(line(1));
-        field.geometry.x_pt = 0.0;
-        inner.push_text(faces, field);
-        let baseline = 100.0;
-        let first = inner.items.len();
-        inner.push(Item::Rule(Rule {
-            x_pt: 10.0,
-            y_pt: 20.0,
-            width_pt: 5.0,
-            height_pt: 0.5,
-            colour: BLACK,
-            transform: None,
-            restate: None,
-        }));
-        let mut script = run("2", None, Direction::Ltr);
-        script.geometry.baseline_pt = baseline - 4.0;
-        inner.push_text(faces, script);
-        let at = inner.inline(first, baseline);
-        inner.inline_line(at, line(1), None, 0);
-
-        let mut outer = Page::new(600.0, 800.0);
-        outer.push(Item::Rule(Rule {
-            x_pt: 0.0,
-            y_pt: 0.0,
-            width_pt: 1.0,
-            height_pt: 1.0,
-            colour: BLACK,
-            transform: None,
-            restate: None,
-        }));
-        let offset = outer.items.len();
-        for item in std::mem::take(&mut inner.items) {
-            outer.push(item);
-        }
-        outer.absorb_at(faces, inner, offset);
-        outer.restate(faces, offset, "12".to_string());
-        let grew = match &outer.items[offset] {
-            Item::Text(text) => text.shape.as_ref().expect("the count is shaped").width_pt,
-            _ => panic!("the count"),
-        };
-        let Item::Rule(rule) = &outer.items[offset + 1] else {
-            panic!("the equation's rule");
-        };
-        assert!(
-            (rule.x_pt - (10.0 + grew)).abs() < 1e-9,
-            "the absorbed equation moves with its line: {} against {grew}",
-            rule.x_pt - 10.0
-        );
-    }
-
-    #[test]
     fn a_transformed_shape_turns_its_paths_and_its_fill_space() {
         let space = FillSpace {
             frame: Frame {
@@ -3767,103 +2359,6 @@ mod tests {
         assert!(
             Page::outside(&high, 400.0, 400.0),
             "a rotated run whose drawn box crosses the top edge is outside"
-        );
-    }
-
-    #[test]
-    fn a_count_filled_in_moves_the_equation_standing_beside_it() {
-        // An equation is one thing drawn in several items, and only some of them stand on the line's
-        // baseline: a fraction's bar and its denominator do not, and neither does a superscript. Every
-        // item the equation placed moves with the text beside it, so a count that widens the line
-        // moves the whole equation rather than tearing it apart.
-        let faces = Faces::carried();
-        let mut page = Page::new(600.0, 800.0);
-        page.push_text(faces, run("", None, Direction::Ltr));
-        let Item::Text(field) = &page.items[0] else {
-            panic!("the page holds the count");
-        };
-        let baseline = field.geometry.baseline_pt;
-        let first = page.items.len();
-        page.push(Item::Rule(Rule {
-            x_pt: 10.0,
-            y_pt: 20.0,
-            width_pt: 5.0,
-            height_pt: 0.5,
-            colour: BLACK,
-            transform: None,
-            restate: None,
-        }));
-        // A script, raised above the line's baseline: an item the equation placed that no baseline of
-        // its own would find.
-        let mut script = run("2", None, Direction::Ltr);
-        script.geometry.baseline_pt = baseline - 4.0;
-        page.push_text(faces, script);
-        page.inline(first, baseline);
-        page.restate(faces, 0, "12".to_string());
-        let Item::Text(count) = &page.items[0] else {
-            panic!("the page holds the count");
-        };
-        let grew = count.shape.as_ref().expect("the count is shaped").width_pt;
-        let Item::Rule(rule) = &page.items[1] else {
-            panic!("the page holds the rule");
-        };
-        assert!(
-            (rule.x_pt - (10.0 + grew)).abs() < 1e-9,
-            "the rule moved by the count's width: {} against {grew}",
-            rule.x_pt - 10.0
-        );
-        let Item::Text(script) = &page.items[2] else {
-            panic!("the page holds the script");
-        };
-        assert!(
-            (script.geometry.x_pt - grew).abs() < 1e-9,
-            "the script moved by the count's width: {} against {grew}",
-            script.geometry.x_pt
-        );
-    }
-    #[test]
-    fn boxes_on_a_page_share_one_line_id_counter() {
-        let faces = Faces::carried();
-        let mut page = Page::new(600.0, 800.0);
-        page.ensure_word();
-        let mut first = Page::within(&page, 600.0, 800.0);
-        let mut second = Page::within(&page, 600.0, 800.0);
-        let first_id = first.next_line_id();
-        let second_id = second.next_line_id();
-        assert_ne!(first_id, second_id);
-        page.absorb_at(faces, first, 0);
-        page.absorb_at(faces, second, 0);
-        let next = page.next_line_id();
-        assert_ne!(next, first_id);
-        assert_ne!(next, second_id);
-    }
-
-    #[test]
-    fn a_count_restated_moves_only_its_own_visual_line() {
-        let faces = Faces::carried();
-        let mut page = Page::new(600.0, 800.0);
-        let mut count = run("", None, Direction::Ltr);
-        count.word_mut().line_id = Some(line(1));
-        let mut after = run("after", None, Direction::Ltr);
-        after.word_mut().line_id = Some(line(1));
-        after.geometry.x_pt = 20.0;
-        let mut other = run("other", None, Direction::Ltr);
-        other.word_mut().line_id = Some(line(2));
-        other.geometry.x_pt = 20.0;
-        page.push_text(faces, count);
-        page.push_text(faces, after);
-        page.push_text(faces, other);
-        page.restate(faces, 0, "12".to_string());
-        let (Item::Text(count), Item::Text(after), Item::Text(other)) =
-            (&page.items[0], &page.items[1], &page.items[2])
-        else {
-            panic!("the page holds three runs");
-        };
-        let grew = count.shape.as_ref().expect("the count is shaped").width_pt;
-        assert!((after.geometry.x_pt - (20.0 + grew)).abs() < 0.01);
-        assert!(
-            (other.geometry.x_pt - 20.0).abs() < 0.001,
-            "the other column stays put"
         );
     }
 }

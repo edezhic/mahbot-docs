@@ -634,12 +634,9 @@ fn banded<T>(
         })
         .collect();
     let band = vocabulary().render.line_band_pt;
-    let flow = |text: &Text| {
-        text.word
-            .as_ref()
-            .map_or(page::Flow::Body, |word| word.flow)
-    };
-    let line = |text: &Text| text.word.as_ref().and_then(|word| word.line_id);
+    let order = |text: &Text| text.word_order();
+    let flow = |text: &Text| order(text).0;
+    let line = |text: &Text| order(text).1;
     let lines_stated = runs.iter().any(|run| line(run.text).is_some());
     let mut bands: Vec<Vec<Run<'_>>> = Vec::new();
     if lines_stated {

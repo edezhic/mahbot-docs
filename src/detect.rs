@@ -176,7 +176,7 @@ fn zip_family(bytes: &[u8]) -> RealFamily {
         RealFamily::Docx
     } else if has(crate::reading::ooxml::WORKBOOK_PART) {
         RealFamily::Xlsx
-    } else if has(crate::deck::PRESENTATION) {
+    } else if has(crate::package::family::PRESENTATION) {
         RealFamily::Pptx
     } else {
         RealFamily::Other
@@ -187,10 +187,10 @@ fn zip_family(bytes: &[u8]) -> RealFamily {
 /// entries say nothing.
 fn named_package_kind(path: &std::path::Path) -> Kind {
     match crate::reading::ooxml::family_of(path) {
-        Some(crate::reading::ooxml::Family::Docx) => Kind::Docx,
-        Some(crate::reading::ooxml::Family::Xlsx) => Kind::Xlsx,
-        Some(crate::reading::ooxml::Family::Pptx) => Kind::Pptx,
-        None => Kind::Unsupported,
+        Some(crate::vocabulary::Family::Docx) => Kind::Docx,
+        Some(crate::vocabulary::Family::Xlsx) => Kind::Xlsx,
+        Some(crate::vocabulary::Family::Pptx) => Kind::Pptx,
+        _ => Kind::Unsupported,
     }
 }
 
