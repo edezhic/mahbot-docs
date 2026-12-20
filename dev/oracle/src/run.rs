@@ -1408,6 +1408,15 @@ fn lay_out(
         Ok(built) => built,
         Err(reason) => return Outcome::Failed(reason),
     };
+    if let corpus::Layout::ReferenceRefused(_) = document.layout {
+        return match refused_record(document, &built, set) {
+            Ok(mut record) => {
+                record.engine_faces = engine_faces(&built, document);
+                Outcome::Laid(Box::new(record), Vec::new())
+            }
+            Err(reason) => Outcome::Failed(reason),
+        };
+    }
     let produced = corpus.join("produced").join(document.id.replace('/', "-"));
     let pdf = match converter.convert(&built.path, &produced) {
         Ok(pdf) => pdf,
@@ -1555,26 +1564,18 @@ fn survey_faces(documents: &[&DocumentRecord]) -> Vec<String> {
         .collect()
 }
 
-/// One document's record, from what the engine wrote and what the reference laid out.
-fn document_record(
+/// One document's record from what the engine wrote, the pages the reference laid out and the
+/// faces it drew.
+fn document_entry(
     document: &Document,
     built: &Built,
-    pdf: &[u8],
-    cells: Option<CellTable>,
     set: &FontSet,
+    pages: crate::oracle::record::Pages,
+    digest: String,
+    cells: Option<CellTable>,
+    used: &[String],
 ) -> Result<DocumentRecord, String> {
-    let described = pages::describe(pdf)?;
-    let declared: Vec<u32> = document.blank.iter().map(|blank| blank.page).collect();
-    if described.blank != declared {
-        return Err(format!(
-            "{}: the pages that carry no ink are {} and the corpus declares {}",
-            document.id,
-            numbers(&described.blank),
-            numbers(&declared)
-        ));
-    }
     let named = fonts::named(&built.bytes, document.format)?;
-    let used = used_faces(&described.pages);
     Ok(DocumentRecord {
         shape: String::new(),
         id: document.id.to_string(),
@@ -1594,22 +1595,11 @@ fn document_record(
                 .iter()
                 .map(|item| (*item).to_string())
                 .collect(),
-            digest: canonical::pdf_digest(pdf)
-                .map_err(|error| format!("{}: {error}", document.id))?,
+            digest,
         },
-        pages: crate::oracle::record::Pages {
-            blank: document
-                .blank
-                .iter()
-                .map(|blank| BlankPageRecord {
-                    page: blank.page,
-                    reason: blank.reason.to_string(),
-                })
-                .collect(),
-            pages: described.pages,
-        },
+        pages,
         cells,
-        faces: fonts::classify(&named, &used, set)?,
+        faces: fonts::classify(&named, used, set)?,
         engine_faces: Vec::new(),
         engine_computed: document
             .engine_computed
@@ -1622,6 +1612,68 @@ fn document_record(
             .map(|item| (*item).to_string())
             .collect(),
     })
+}
+
+/// One document's record, from what the engine wrote and what the reference laid out.
+fn document_record(
+    document: &Document,
+    built: &Built,
+    pdf: &[u8],
+    cells: Option<CellTable>,
+    set: &FontSet,
+) -> Result<DocumentRecord, String> {
+    let described = pages::describe(pdf)?;
+    let declared: Vec<u32> = document.blank.iter().map(|blank| blank.page).collect();
+    if described.blank != declared {
+        return Err(format!(
+            "{}: the pages that carry no ink are {} and the corpus declares {}",
+            document.id,
+            numbers(&described.blank),
+            numbers(&declared)
+        ));
+    }
+    let used = used_faces(&described.pages);
+    let digest = canonical::pdf_digest(pdf).map_err(|error| format!("{}: {error}", document.id))?;
+    document_entry(
+        document,
+        built,
+        set,
+        crate::oracle::record::Pages {
+            blank: document
+                .blank
+                .iter()
+                .map(|blank| BlankPageRecord {
+                    page: blank.page,
+                    reason: blank.reason.to_string(),
+                })
+                .collect(),
+            pages: described.pages,
+        },
+        digest,
+        cells,
+        &used,
+    )
+}
+
+/// One document's record when the reference cannot lay it out: the engine's own output and chain
+/// are recorded, the pages are empty, and the reason is kept with the document's statements.
+fn refused_record(
+    document: &Document,
+    built: &Built,
+    set: &FontSet,
+) -> Result<DocumentRecord, String> {
+    document_entry(
+        document,
+        built,
+        set,
+        crate::oracle::record::Pages {
+            blank: Vec::new(),
+            pages: Vec::new(),
+        },
+        String::new(),
+        None,
+        &[],
+    )
 }
 
 /// One line saying what a document's record holds.

@@ -5,7 +5,8 @@
 //! calls them. A stroked path is normalised the same way: adjacent collinear segments merge, an
 //! axis-aligned stroke becomes the rectangle it paints, and a path that still carries geometry
 //! (a curve or a diagonal) stays a path compared by its shape. A fill covering the page in the
-//! paper's colour is the paper, not a fill: the existing whole-page exclusion decides it.
+//! paper's colour is the paper, not a fill; a full-page fill in any other colour is the page's
+//! background and is compared as a paint of its own.
 //!
 //! A page's pixel class follows from what the record holds for it, so no page's class is a
 //! person's judgement: a picture or chart image covering more than half the page is the picture
@@ -441,12 +442,14 @@ fn bounds_of(mut area: Area) -> Area {
     area
 }
 
-/// Add one filled area unless it is empty or the page's own paper.
+/// Add one filled area unless it is empty or the page's own paper. A full-page fill in the paper's
+/// colour is the paper; one in another colour is the page's background and is kept.
 fn push_area(area: Area, page_area: f64, out: &mut Vec<Area>) {
     if area.width <= 0.0 || area.height <= 0.0 {
         return;
     }
-    if page_area > 0.0 && area.width * area.height >= BACKGROUND_FRACTION * page_area {
+    let paper = area.colour == [255, 255, 255] && area.alpha == 255;
+    if paper && page_area > 0.0 && area.width * area.height >= BACKGROUND_FRACTION * page_area {
         return;
     }
     out.push(area);
@@ -895,6 +898,28 @@ mod tests {
         let (areas, paths) = record_paint(&page);
         assert!(areas.is_empty(), "the page-covering white fill is paper");
         assert_eq!(paths.len(), 1, "the curve stays a stroked path");
+    }
+
+    #[test]
+    fn a_coloured_full_page_fill_is_the_page_background() {
+        let mut page = empty_page();
+        page.fills.push(FillRecord {
+            x_pt: 0.0,
+            y_pt: 0.0,
+            width_pt: 100.0,
+            height_pt: 100.0,
+            colour: [20, 30, 40],
+            alpha: 255,
+            segments: Vec::new(),
+            order: 0,
+        });
+        let (areas, _) = record_paint(&page);
+        assert_eq!(
+            areas.len(),
+            1,
+            "the page's background is a paint of its own"
+        );
+        assert_eq!(areas[0].colour, [20, 30, 40]);
     }
 
     #[test]

@@ -132,6 +132,9 @@ pub enum Layout {
     PagesClaimed,
     /// Only the cells are compared; the pages are laid out by each side's own defaults.
     CellsOnly,
+    /// The reference cannot lay this document out, so its pages are recorded as declared and
+    /// reported not compared with this reason.
+    ReferenceRefused(&'static str),
 }
 
 /// What a workbook the corpus builds does not claim about its pages: one home, because every such
@@ -360,6 +363,10 @@ pub fn documents() -> &'static [Document] {
         DOCX_TABLES,
         PPTX_TABLES,
         XLSX_CELL_PAINT,
+        PPTX_MASTER_BACKGROUND,
+        PPTX_NO_SIZE,
+        DOCX_BACKGROUND_TALL_HEADER,
+        XLSX_PRINT_AREA_HEADER,
         WORKBOOK,
         FORMULAS,
         FORMULAS_DATES,
@@ -1343,6 +1350,68 @@ pub const XLSX_CELL_PAINT: Document = Document {
     id: "xlsx/cell-paint",
     format: Format::Xlsx,
     source: Source::Direct(document_engine::test_support::build::xlsx_cell_paint),
+    formula: NO_INPUT,
+    volatile_cells: &[],
+    steps: &[],
+    layout: Layout::PagesClaimed,
+    blank: &[],
+    not_shown: &[],
+    engine_computed: &[],
+};
+
+/// A deck with a real master and layout, a theme-referenced background, shapes on both inherited
+/// layers and a slide-number placeholder.
+pub const PPTX_MASTER_BACKGROUND: Document = Document {
+    id: "pptx/master-background",
+    format: Format::Pptx,
+    source: Source::Direct(document_engine::test_support::build::pptx_master_background),
+    formula: NO_INPUT,
+    volatile_cells: &[],
+    steps: &[],
+    layout: Layout::PagesClaimed,
+    blank: &[],
+    not_shown: &[],
+    engine_computed: &[],
+};
+
+/// Why a deck stating no slide size is not compared: the reference cannot export one.
+const PPTX_NO_SIZE_REASON: &str = "the reference cannot export a deck stating no slide size, so the record holds no pages for it and the engine's 720 by 540 point pages are not compared";
+
+/// A deck whose presentation states no slide size: the reference cannot export it, and the engine
+/// draws it at the format's assumed 720 by 540 points.
+pub const PPTX_NO_SIZE: Document = Document {
+    id: "pptx/no-size",
+    format: Format::Pptx,
+    source: Source::Direct(document_engine::test_support::build::pptx_no_size),
+    formula: NO_INPUT,
+    volatile_cells: &[],
+    steps: &[],
+    layout: Layout::ReferenceRefused(PPTX_NO_SIZE_REASON),
+    blank: &[],
+    not_shown: &[PPTX_NO_SIZE_REASON],
+    engine_computed: &[],
+};
+
+/// A Word document whose page carries a displayed background and a header taller than the top
+/// margin.
+pub const DOCX_BACKGROUND_TALL_HEADER: Document = Document {
+    id: "docx/background-tall-header",
+    format: Format::Docx,
+    source: Source::Direct(document_engine::test_support::build::docx_background_tall_header),
+    formula: NO_INPUT,
+    volatile_cells: &[],
+    steps: &[],
+    layout: Layout::PagesClaimed,
+    blank: &[],
+    not_shown: &[],
+    engine_computed: &[],
+};
+
+/// A workbook whose sheet states a print area and a printed header and footer.
+pub const XLSX_PRINT_AREA_HEADER: Document = Document {
+    id: "xlsx/print-area-header",
+    format: Format::Xlsx,
+    source: Source::Direct(document_engine::test_support::build::xlsx_print_area_header),
     formula: NO_INPUT,
     volatile_cells: &[],
     steps: &[],

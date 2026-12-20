@@ -11,26 +11,39 @@
 //!
 //! # What it lays out
 //!
-//! The sheet's page as `pageSetup` and `pageMargins` state it — the size its `paperSize` code names,
-//! or the vocabulary's own default page for a code the table does not know, landscape swapped, the
-//! stated scale applied to everything drawn, and the vocabulary's margin where the sheet states
-//! none. The cells are drawn down the sheet's rows and across its columns, each in its cell format's
-//! font, size, weight, colour, fill, vertical and horizontal alignment, wrapping, rotation and
-//! inset, its value shown by the number format its format names; a merged range is drawn once,
-//! across the whole box, and the cells it covers draw neither text nor fill nor border — only the
-//! anchor's fill and borders are drawn across the box. A border a cell's format states is drawn from
-//! its own style and colour, a shared edge resolved once by weight with a left-over-above tie;
-//! `printOptions` `gridLines` draws the sheet's grid at a quarter of a point. A wrapped row with no
-//! stated height grows to fit its lines; a stated height keeps its height and names the lines it
-//! clips. A row or a column range the sheet hides takes no room and draws nothing: its cells' text
-//! is not drawn, and the rows and columns it hides are named on the sheet's first page. A row or a
-//! column the sheet states no height or width for is drawn at the sheet's own `sheetFormatPr`
-//! default, or at the vocabulary's when the sheet states none, with an unstated row growing to fit
-//! wrapped lines. Pages break where `rowBreaks` and `colBreaks` state — a break's id is a boundary,
-//! the number of rows or columns above it, so a row break naming 5 ends the page after row 5 and a
-//! column break naming 3 ends it after column C — and where the next row or column does not fit the
-//! printable area. They are numbered down the sheet's rows and then across its columns, as Excel
-//! prints them.
+//! The sheet's page as `pageSetup`, `pageMargins` and `sheetPr` state it — the size its `paperSize`
+//! code names, or the vocabulary's own default page for a code the table does not know, landscape
+//! swapped, the stated scale (or the uniform fit-to-page scale when `pageSetUpPr@fitToPage` is true,
+//! never enlarging, holding the schema's one page across or down when the axis states none and
+//! counting repeated titles and headings on every fitted page) applied to everything drawn, and
+//! Excel's own sheet margins and header/footer distances where the sheet states none. The cells are
+//! drawn down the sheet's rows and across its columns, each in its cell format's font, size, weight,
+//! colour, fill, vertical and horizontal alignment, wrapping, rotation and inset, its value shown by
+//! the number format its format names; a merged range is drawn once, across the whole box, and the
+//! cells it covers draw neither text nor fill nor border — only the anchor's fill and borders are
+//! drawn across the box. A border a cell's format states is drawn from its own style and colour, a
+//! shared edge resolved once by weight with a left-over-above tie; `printOptions` `gridLines` draws
+//! the sheet's grid at a quarter of a point when `gridLinesSet` is true or absent, `headings` draws
+//! column letters and row numbers and shifts the cells,
+//! `horizontalCentered`/`verticalCentered` centre each page's block, and `blackAndWhite` converts
+//! the colours drawn to greyscale. A print area from the workbook's `_xlnm.Print_Area` limits what
+//! is drawn and paginates each stated area in order; `_xlnm.Print_Titles` repeats its rows and
+//! columns on every page. An area or title past the used grid is clipped to it and the clipping is
+//! named as an unhonoured print option. A wrapped row with no stated height grows to fit its lines;
+//! a stated height keeps its height and names the lines it clips. A row or a column range the sheet
+//! hides takes no room and draws nothing: its cells' text is not drawn, and the rows and columns it
+//! hides are named on the sheet's first page. A row or a column the sheet states no height or width
+//! for is drawn at the sheet's own `sheetFormatPr` default, or at the vocabulary's when the sheet
+//! states none, with an unstated row growing to fit wrapped lines. Pages break where `rowBreaks`
+//! and `colBreaks` state — a break's id is a boundary, the number of rows or columns above it, so a
+//! row break naming 5 ends the page after row 5 and a column break naming 3 ends it after column C —
+//! and where the next row or column does not fit the printable area. Bands run down then over by
+//! default, or over then down when `pageOrder` states it. Each page's printed header and footer
+//! draws its selected variant's three sections and codes, an unmarked section centred; page
+//! numbering runs across the document and restarts when `useFirstPageNumber` states, and `&N` is
+//! the document's page count. Draft quality and the page-setup options this arm does not honour —
+//! comment placement, error display, copies, printer defaults, resolution and paper dimensions —
+//! are named as unhonoured print options.
 //!
 //! A merged range is consulted per cell, and both the ranges and the cells are the document's own:
 //! the tests are spent from the vocabulary's budget rather than run once per cell over every range,
@@ -68,8 +81,8 @@
 //!   drawn as spaces.
 //! * A pattern fill and a conditional rule the page cannot evaluate are named rather than drawn; a
 //!   sparkline reads only ranges in its own sheet and is named unreadable otherwise.
-//! * `fitToWidth`/`fitToHeight` are honoured as a request for one page across or down rather than as
-//!   a scale: the columns or the rows are put on one page, not shrunk to fit it.
+//! * A printed header or footer code the page cannot draw or does not know is named on its page; a
+//!   date or time field with no moment stated prints nothing and is named.
 //! * A comment's note is neither drawn nor counted: it is a note about a cell rather than a shape
 //!   on the page, and this arm does not read the anchor a comment carries.
 //! * Margins that leave no room on the page — one wider than the paper itself — are the page's own,
@@ -97,7 +110,7 @@ use crate::font::set::{Faces, Named, Run};
 use crate::formula;
 use crate::names::Scopes;
 use crate::operation::Failure;
-use crate::package::address::{Accept, leading_column, parse_cell};
+use crate::package::address::{Accept, leading_column, parse, parse_cell};
 use crate::package::family::{
     SHARED_STRINGS_PART, WORKBOOK_PART, XLSX_BASE, XLSX_STYLES_PART as STYLES_PART,
     XLSX_THEME_PART, XLSX_WORKSHEETS_PREFIX,
@@ -144,7 +157,13 @@ const GRIDLINE_COLOUR: Colour = [0.75, 0.75, 0.75];
 const DATA_BAR_BLUE: Colour = [0.388, 0.557, 0.776];
 const SPARKLINE_BLUE: Colour = [0.215, 0.376, 0.573];
 
-/// The size a cell whose format names no face is drawn at: Calibri 11, a workbook's own default.
+/// The heading bands printed when `printOptions@headings` is true: the width of the row-number
+/// band and the height of the column-letter band, in points.
+const HEADING_COLUMN_PT: f64 = 30.0;
+const HEADING_ROW_PT: f64 = 15.0;
+
+/// The size a cell, printed heading or printed header whose format names no size is drawn at:
+/// Calibri 11, a workbook's own default.
 const CELL_SIZE_PT: f64 = 11.0;
 
 /// The face a cell whose format names none is drawn in.
@@ -157,6 +176,9 @@ const PERCENT: f64 = 0.01;
 /// percentage no page could be drawn at is drawn at the nearest one it could.
 const SCALE_PERCENT_MIN: f64 = 10.0;
 const SCALE_PERCENT_MAX: f64 = 400.0;
+
+/// The resolution `pageSetup` assumes when it states none, the format's own 600 dpi.
+const DEFAULT_PRINT_DPI: f64 = 600.0;
 
 /// The paper sizes a `pageSetup`'s `paperSize` code names, from the vocabulary: the ISO and ANSI
 /// sizes a spreadsheet is usually printed on. A code naming A4 answers the vocabulary's own page
@@ -202,12 +224,12 @@ fn append_entity(text: &mut String, reference: &BytesRef<'_>) {
 
 // ── the workbook ───────────────────────────────────────────────────────────────────────────────
 
-/// What the workbook part states: its sheets in order, its date system, and whether it repeats
-/// titles on every page.
+/// What the workbook part states: its sheets in order, its date system, and the built-in print
+/// names its sheets carry.
 struct Book {
     sheets: Vec<SheetRef>,
     date1904: bool,
-    titles: bool,
+    defined_names: Vec<DefinedName>,
 }
 
 /// One `<sheet>` entry of the workbook.
@@ -215,6 +237,40 @@ struct SheetRef {
     name: String,
     id: String,
     hidden: Option<String>,
+}
+
+/// A built-in print name the workbook defines: its kind, the sheet its `localSheetId` indexes,
+/// and its formula text.
+struct DefinedName {
+    kind: PrintName,
+    local_sheet: Option<u32>,
+    text: String,
+}
+
+/// Which built-in print name a `<definedName>` states.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PrintName {
+    Area,
+    Titles,
+}
+
+/// One `<definedName>` when it is a built-in print name this arm reads.
+fn defined_name(scopes: &Scopes, event: &BytesStart<'_>) -> Option<DefinedName> {
+    let name = attr(scopes, event, "name")?;
+    let name = unescaped_x_string(&name);
+    let kind = if name.eq_ignore_ascii_case("_xlnm.Print_Area") {
+        PrintName::Area
+    } else if name.eq_ignore_ascii_case("_xlnm.Print_Titles") {
+        PrintName::Titles
+    } else {
+        return None;
+    };
+    Some(DefinedName {
+        kind,
+        local_sheet: attr(scopes, event, "localSheetId")
+            .and_then(|value| value.trim().parse::<u32>().ok()),
+        text: String::new(),
+    })
 }
 
 /// The workbook part, or `None` when the package holds no such part, its bytes are not readable
@@ -225,9 +281,11 @@ fn book(package: &Package<'_>) -> Option<Book> {
     let mut book = Book {
         sheets: Vec::new(),
         date1904: false,
-        titles: false,
+        defined_names: Vec::new(),
     };
     let mut seen = false;
+    let mut current: Option<DefinedName> = None;
+    let mut text = String::new();
     let mut reader = Reader::from_reader(xml);
     let mut buffer = Vec::new();
     let mut scopes = Scopes::new();
@@ -258,35 +316,56 @@ fn book(package: &Package<'_>) -> Option<Book> {
                 break;
             }
         };
-        if let Event::Start(event) | Event::Empty(event) = &event
-            && stated(&scopes, event.name().as_ref(), "spreadsheetml")
-        {
-            match event.local_name().as_ref() {
-                "workbook" => seen = true,
-                "sheet" => {
-                    if let Some(name) = attr(&scopes, event, "name") {
-                        // The whole list is kept rather than the first `pages_max`: the truncation
-                        // mark counts the sheets the render did not draw — naming the first few —
-                        // and how many there are is only knowable by the walk of the part itself.
-                        book.sheets.push(SheetRef {
-                            name: unescaped_x_string(&name).into_owned(),
-                            id: rel_id(&scopes, event).unwrap_or_default(),
-                            hidden: attr(&scopes, event, "state"),
-                        });
+        match &event {
+            Event::Start(element) | Event::Empty(element)
+                if stated(&scopes, element.name().as_ref(), "spreadsheetml") =>
+            {
+                match element.local_name().as_ref() {
+                    "workbook" => seen = true,
+                    "sheet" => {
+                        if let Some(name) = attr(&scopes, element, "name") {
+                            // The whole list is kept rather than the first `pages_max`: the
+                            // truncation mark counts the sheets the render did not draw — naming
+                            // the first few — and how many there are is only knowable by the walk
+                            // of the part itself.
+                            book.sheets.push(SheetRef {
+                                name: unescaped_x_string(&name).into_owned(),
+                                id: rel_id(&scopes, element).unwrap_or_default(),
+                                hidden: attr(&scopes, element, "state"),
+                            });
+                        }
                     }
+                    "workbookPr" => {
+                        book.date1904 = attr(&scopes, element, "date1904")
+                            .as_deref()
+                            .is_some_and(is_true);
+                    }
+                    "definedName" if matches!(&event, Event::Start(_)) => {
+                        text.clear();
+                        current = defined_name(&scopes, element);
+                    }
+                    _ => {}
                 }
-                "workbookPr" => {
-                    book.date1904 = attr(&scopes, event, "date1904")
-                        .as_deref()
-                        .is_some_and(is_true);
-                }
-                "definedName" => {
-                    book.titles |= attr(&scopes, event, "name").is_some_and(|name| {
-                        unescaped_x_string(&name).eq_ignore_ascii_case("_xlnm.Print_Titles")
-                    });
-                }
-                _ => {}
             }
+            Event::Text(event) if current.is_some() => {
+                text.push_str(&event.xml10_content());
+            }
+            Event::CData(event) if current.is_some() => {
+                text.push_str(&event.xml10_content());
+            }
+            Event::GeneralRef(event) if current.is_some() => {
+                append_entity(&mut text, event);
+            }
+            Event::End(event)
+                if stated(&scopes, event.name().as_ref(), "spreadsheetml")
+                    && event.local_name().as_ref() == "definedName" =>
+            {
+                if let Some(mut name) = current.take() {
+                    name.text = unescaped_x_string(text.trim()).into_owned();
+                    book.defined_names.push(name);
+                }
+            }
+            _ => {}
         }
         if closes {
             scopes.close();
@@ -300,6 +379,184 @@ fn book(package: &Package<'_>) -> Option<Book> {
         buffer.clear();
     }
     seen.then_some(book)
+}
+
+/// The print areas and repeated titles the workbook's defined names state for the sheet at `index`.
+fn print_names(
+    defined: &[DefinedName],
+    sheets: &[SheetRef],
+    index: usize,
+) -> (Vec<PrintRange>, PrintTitles) {
+    let mut areas = Vec::new();
+    let mut titles = PrintTitles::default();
+    for name in defined {
+        let (formula_sheet, ranges) = parse_print_formula(&name.text);
+        let local = name
+            .local_sheet
+            .and_then(|local| usize::try_from(local).ok())
+            .filter(|local| *local < sheets.len());
+        let named = formula_sheet.as_deref().and_then(|wanted| {
+            sheets
+                .iter()
+                .position(|sheet| sheet.name == wanted || sheet.name.eq_ignore_ascii_case(wanted))
+        });
+        if local.or(named) != Some(index) {
+            continue;
+        }
+        match name.kind {
+            PrintName::Area => areas.extend(ranges),
+            PrintName::Titles => {
+                for range in ranges {
+                    if let Some(columns) = range.columns {
+                        titles.columns.push(columns);
+                    }
+                    if let Some(rows) = range.rows {
+                        titles.rows.push(rows);
+                    }
+                }
+            }
+        }
+    }
+    (areas, titles)
+}
+
+/// Each sheet's print areas as inclusive cell bounds, from the renderer's own print-name parser;
+/// test-only, so a test can read the parser's view without repeating it.
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn print_areas(
+    parts: &[(String, Vec<u8>)],
+) -> BTreeMap<String, Vec<(u32, u32, u32, u32)>> {
+    let package = Package::new(parts);
+    let Some(workbook) = book(&package) else {
+        return BTreeMap::new();
+    };
+    let mut areas = BTreeMap::new();
+    for (index, sheet) in workbook.sheets.iter().enumerate() {
+        let (ranges, _) = print_names(&workbook.defined_names, &workbook.sheets, index);
+        let ranges: Vec<_> = ranges
+            .into_iter()
+            .map(|range| {
+                let (first_column, last_column) =
+                    range.columns.map_or((0, u32::MAX), |(first, last)| {
+                        (first, last.saturating_sub(1))
+                    });
+                let (first_row, last_row) = range.rows.map_or((1, u32::MAX), |(first, last)| {
+                    (first, last.saturating_sub(1))
+                });
+                (first_column, first_row, last_column, last_row)
+            })
+            .collect();
+        if !ranges.is_empty() {
+            areas.insert(sheet.name.clone(), ranges);
+        }
+    }
+    areas
+}
+
+/// Split a print formula on the commas separating its ranges, ignoring commas inside a quoted sheet
+/// name.
+fn split_formula_items(text: &str) -> Vec<&str> {
+    let bytes = text.as_bytes();
+    let mut items = Vec::new();
+    let mut start = 0;
+    let mut quoted = false;
+    let mut index = 0;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'\'' if quoted && bytes.get(index + 1) == Some(&b'\'') => index += 2,
+            b'\'' => {
+                quoted = !quoted;
+                index += 1;
+            }
+            b',' if !quoted => {
+                items.push(&text[start..index]);
+                start = index + 1;
+                index += 1;
+            }
+            _ => index += 1,
+        }
+    }
+    items.push(&text[start..]);
+    items
+}
+
+/// A print formula's sheet-name prefix, unquoted, and the ranges after its `!`.
+fn split_sheet(part: &str) -> (Option<String>, &str) {
+    let part = part.trim();
+    let part = part.strip_prefix('=').unwrap_or(part);
+    if let Some(rest) = part.strip_prefix('\'') {
+        let mut name = String::new();
+        let mut characters = rest.char_indices().peekable();
+        while let Some((index, character)) = characters.next() {
+            if character == '\'' {
+                if matches!(characters.peek(), Some((_, '\''))) {
+                    characters.next();
+                    name.push('\'');
+                    continue;
+                }
+                let after = &rest[index + 1..];
+                return (Some(name), after.strip_prefix('!').unwrap_or(after));
+            }
+            name.push(character);
+        }
+        return (None, part);
+    }
+    match part.split_once('!') {
+        Some((name, rest)) => (Some(name.to_string()), rest),
+        None => (None, part),
+    }
+}
+
+/// The sheet a print formula names and the ranges it states on that sheet, in the order it states
+/// them. A range naming another sheet is not one of them.
+fn parse_print_formula(text: &str) -> (Option<String>, Vec<PrintRange>) {
+    let mut sheet: Option<String> = None;
+    let mut ranges = Vec::new();
+    for item in split_formula_items(text) {
+        let (named, rest) = split_sheet(item);
+        if let Some(named) = &named {
+            match &sheet {
+                Some(current) if !current.eq_ignore_ascii_case(named) => continue,
+                Some(_) => {}
+                None => sheet = Some(named.clone()),
+            }
+        }
+        let rest = rest.trim();
+        if rest.is_empty() {
+            continue;
+        }
+        if let Some(range) = parse_range(rest) {
+            ranges.push(range);
+        }
+    }
+    (sheet, ranges)
+}
+
+/// One range of a print name: `$A$1:$C$5`, `$1:$2`, `$A:$B` or a single cell, row or column.
+fn parse_range(text: &str) -> Option<PrintRange> {
+    let text = text.trim();
+    if text.is_empty() {
+        return None;
+    }
+    let (left, right) = text.split_once(':').unwrap_or((text, text));
+    let (left_column, left_row) = address_axes(left)?;
+    let (right_column, right_row) = address_axes(right)?;
+    let columns = match (left_column, right_column) {
+        (Some(first), Some(last)) => Some((first.min(last), first.max(last).saturating_add(1))),
+        _ => None,
+    };
+    let rows = match (left_row, right_row) {
+        (Some(first), Some(last)) => Some((first.min(last), first.max(last).saturating_add(1))),
+        _ => None,
+    };
+    (columns.is_some() || rows.is_some()).then_some(PrintRange { columns, rows })
+}
+
+/// The column and row an address states, each absent when the address names only the other axis.
+fn address_axes(text: &str) -> Option<(Option<u32>, Option<u32>)> {
+    let address = parse(text.trim(), Accept::FORMULA)?;
+    let axes = (address.column(), address.row());
+    (axes.0.is_some() || axes.1.is_some()).then_some(axes)
 }
 
 /// Whether an element is in the namespace the engine calls `namespace`, by the rule
@@ -1477,13 +1734,141 @@ impl SparklineWalk {
     }
 }
 
+/// One half-open range of sheet columns or rows: its first index and one past its last.
+type Span = (u32, u32);
+
+/// One range a built-in print name states: the columns and rows it covers, each absent when the
+/// range names only the other axis.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct PrintRange {
+    columns: Option<Span>,
+    rows: Option<Span>,
+}
+
+/// The repeated rows and columns a sheet's print titles name.
+#[derive(Clone, Default)]
+struct PrintTitles {
+    columns: Vec<Span>,
+    rows: Vec<Span>,
+}
+
+/// The order a sheet's pages take when both axes band: down then over is the format's default,
+/// columns outer and rows inner; over then down swaps them.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PageOrder {
+    DownThenOver,
+    OverThenDown,
+}
+
+/// The printed header and footer variants a sheet states.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each print option is the document's own independent flag"
+)]
+struct HeaderFooter {
+    different_odd_even: bool,
+    different_first: bool,
+    scale_with_doc: bool,
+    align_with_margins: bool,
+    odd_header: Option<String>,
+    odd_footer: Option<String>,
+    even_header: Option<String>,
+    even_footer: Option<String>,
+    first_header: Option<String>,
+    first_footer: Option<String>,
+}
+
+impl Default for HeaderFooter {
+    fn default() -> Self {
+        Self {
+            different_odd_even: false,
+            different_first: false,
+            scale_with_doc: true,
+            align_with_margins: true,
+            odd_header: None,
+            odd_footer: None,
+            even_header: None,
+            even_footer: None,
+            first_header: None,
+            first_footer: None,
+        }
+    }
+}
+
+/// Which header or footer child a worksheet walk is reading.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HeaderSlot {
+    OddHeader,
+    OddFooter,
+    EvenHeader,
+    EvenFooter,
+    FirstHeader,
+    FirstFooter,
+}
+
+/// The header or footer child a worksheet element names, when it is one.
+fn header_slot_of(local: &str) -> Option<HeaderSlot> {
+    match local {
+        "oddHeader" => Some(HeaderSlot::OddHeader),
+        "oddFooter" => Some(HeaderSlot::OddFooter),
+        "evenHeader" => Some(HeaderSlot::EvenHeader),
+        "evenFooter" => Some(HeaderSlot::EvenFooter),
+        "firstHeader" => Some(HeaderSlot::FirstHeader),
+        "firstFooter" => Some(HeaderSlot::FirstFooter),
+        _ => None,
+    }
+}
+
+impl HeaderFooter {
+    /// Store one stated header or footer text.
+    fn set(&mut self, slot: HeaderSlot, text: String) {
+        let field = match slot {
+            HeaderSlot::OddHeader => &mut self.odd_header,
+            HeaderSlot::OddFooter => &mut self.odd_footer,
+            HeaderSlot::EvenHeader => &mut self.even_header,
+            HeaderSlot::EvenFooter => &mut self.even_footer,
+            HeaderSlot::FirstHeader => &mut self.first_header,
+            HeaderSlot::FirstFooter => &mut self.first_footer,
+        };
+        *field = Some(text);
+    }
+}
+
 /// What one worksheet states, as this arm lays it out.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each print option is the document's own independent flag"
+)]
 struct Worksheet {
     geometry: Canvas,
     /// The scale its page setup states, as a fraction: 1.0 when it states none.
     scale: f64,
-    /// The pages across and down its page setup asks its content to fit.
+    /// The pages across and down its page setup asks its content to fit: absent is the schema's one
+    /// page, and zero leaves the axis unconstrained.
     fit: (Option<u32>, Option<u32>),
+    /// Whether `sheetPr/pageSetUpPr@fitToPage` asks the content to be scaled to fit.
+    fit_to_page: bool,
+    /// The order its pages take when both axes band.
+    page_order: PageOrder,
+    /// Whether its pages are drawn without colour.
+    black_and_white: bool,
+    /// Whether its page setup states draft quality.
+    draft: bool,
+    /// Print options its setup states that this arm does not honour.
+    unhonoured_print_options: usize,
+    /// Whether its printed pages carry column letters and row numbers.
+    print_headings: bool,
+    horizontal_centered: bool,
+    vertical_centered: bool,
+    /// The print areas its workbook names, in the order it states them.
+    print_areas: Vec<PrintRange>,
+    /// The repeated rows and columns its workbook names.
+    print_titles: PrintTitles,
+    /// The printed header and footer variants it states.
+    header_footer: HeaderFooter,
+    /// Whether its printed page numbering restarts at `first_page_number`.
+    use_first_page_number: bool,
+    first_page_number: Option<u32>,
     columns: Vec<ColumnSpan>,
     /// The `<col>` range each column falls in, resolved once: the last range stating a column wins,
     /// and a column no range states is `None`. Resolving costs one pass over the grid, not one pass
@@ -1779,6 +2164,8 @@ fn worksheet(
     package: &Package<'_>,
     target: &str,
     sheet_name: &str,
+    print_areas: Vec<PrintRange>,
+    print_titles: PrintTitles,
     shared: &[String],
     styles: &Styles,
     date1904: bool,
@@ -1804,6 +2191,9 @@ fn worksheet(
     let mut data = false;
     let (mut in_rows_break, mut in_columns_break) = (false, false);
     let (mut in_value, mut in_inline, mut in_text) = (false, false, false);
+    let mut in_header_footer = false;
+    let mut header_slot: Option<HeaderSlot> = None;
+    let mut header_text = String::new();
     // A phonetic run inside an inline string is a reading of the cell, not its text.
     let mut phonetic = 0usize;
     let mut row = 0_u32;
@@ -1829,6 +2219,11 @@ fn worksheet(
                     continue;
                 }
                 settings.read(&event, &scopes);
+                if in_header_footer && let Some(slot) = header_slot_of(event.local_name().as_ref())
+                {
+                    header_slot = Some(slot);
+                    header_text.clear();
+                }
                 match event.local_name().as_ref() {
                     name if name == ROW => {
                         let (number, span) = row_span(&scopes, &event, row);
@@ -1838,6 +2233,11 @@ fn worksheet(
                         rows.insert(row, span);
                     }
                     "worksheet" => seen = true,
+                    "headerFooter" => {
+                        in_header_footer = true;
+                        header_slot = None;
+                        header_text.clear();
+                    }
                     "sheetData" => data = true,
                     "cols" if !data => in_columns = true,
                     "col" if in_columns && !data => {
@@ -1925,6 +2325,11 @@ fn worksheet(
                 }
                 if stated(&scopes, event.name().as_ref(), "spreadsheetml") {
                     settings.read(&event, &scopes);
+                    if in_header_footer
+                        && let Some(slot) = header_slot_of(event.local_name().as_ref())
+                    {
+                        settings.header_footer.set(slot, String::new());
+                    }
                     match event.local_name().as_ref() {
                         name if name == ROW => {
                             let (number, span) = row_span(&scopes, &event, row);
@@ -2015,7 +2420,9 @@ fn worksheet(
             }
             Step::Event(Event::Text(event)) => {
                 let chunk = event.xml10_content();
-                if sparkline_walk.capture.is_some() {
+                if header_slot.is_some() {
+                    header_text.push_str(&chunk);
+                } else if sparkline_walk.capture.is_some() {
                     sparkline_walk.text(&chunk);
                 } else if in_value && let Some(cell) = cell.as_mut() {
                     cell.value.push_str(&chunk);
@@ -2026,8 +2433,15 @@ fn worksheet(
                     cell.inline.push_str(&chunk);
                 }
             }
+            Step::Event(Event::CData(event)) => {
+                if header_slot.is_some() {
+                    header_text.push_str(&event.xml10_content());
+                }
+            }
             Step::Event(Event::GeneralRef(event)) => {
-                if sparkline_walk.capture.is_some() {
+                if header_slot.is_some() {
+                    append_entity(&mut header_text, &event);
+                } else if sparkline_walk.capture.is_some() {
                     sparkline_walk.reference(&event);
                 } else if let Some(cell) = cell.as_mut() {
                     if in_value {
@@ -2045,6 +2459,19 @@ fn worksheet(
                     continue;
                 }
                 match event.local_name().as_ref() {
+                    "headerFooter" => {
+                        in_header_footer = false;
+                        header_slot = None;
+                        header_text.clear();
+                    }
+                    name if header_slot.is_some() && header_slot == header_slot_of(name) => {
+                        if let Some(slot) = header_slot.take() {
+                            settings
+                                .header_footer
+                                .set(slot, unescaped_x_string(&header_text).into_owned());
+                        }
+                        header_text.clear();
+                    }
                     "cols" => in_columns = false,
                     "mergeCells" => in_merges = false,
                     "cfRule" if cf_rule.is_some() => {
@@ -2286,6 +2713,19 @@ fn worksheet(
         geometry: canvas,
         scale: settings.scale,
         fit: settings.fit,
+        fit_to_page: settings.fit_to_page,
+        page_order: settings.page_order,
+        black_and_white: settings.black_and_white,
+        draft: settings.draft,
+        unhonoured_print_options: settings.unhonoured,
+        print_headings: settings.headings,
+        horizontal_centered: settings.horizontal_centered,
+        vertical_centered: settings.vertical_centered,
+        print_areas,
+        print_titles,
+        header_footer: settings.header_footer,
+        use_first_page_number: settings.use_first_page_number,
+        first_page_number: settings.first_page_number,
         columns,
         column_of: Vec::new(),
         rows,
@@ -2294,7 +2734,7 @@ fn worksheet(
         merged: HashMap::new(),
         row_breaks,
         col_breaks,
-        gridlines: settings.gridlines,
+        gridlines: settings.gridlines && settings.gridlines_set,
         default_row_height: settings
             .default_row_height
             .unwrap_or_else(default_row_height),
@@ -2464,18 +2904,37 @@ fn merged_ranges(spans: impl Iterator<Item = (u32, u32)>) -> Vec<(u32, u32)> {
 }
 
 /// The page setup a worksheet states: its paper, orientation, scale, the pages it fits its content
-/// to, its margins, whether it prints its grid, and the defaults it states for the rows and columns
-/// that state none.
+/// to, its margins, whether it prints its grid and headings, how it centres and orders its pages,
+/// its printed headers and footers, and the defaults it states for the rows and columns that state
+/// none.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each print option is the document's own independent flag"
+)]
 struct Settings {
     paper: Option<u32>,
     landscape: bool,
     /// The scale as a fraction: 1.0 when the sheet states none.
     scale: f64,
-    /// The pages across and down the sheet asks its content to fit.
+    /// The pages across and down the sheet asks its content to fit: absent is the schema's one
+    /// page, and zero leaves the axis unconstrained.
     fit: (Option<u32>, Option<u32>),
+    fit_to_page: bool,
+    page_order: PageOrder,
+    black_and_white: bool,
+    draft: bool,
+    /// Print options its setup states that this arm does not honour.
+    unhonoured: usize,
+    first_page_number: Option<u32>,
+    use_first_page_number: bool,
     /// The room it leaves on each side, in points.
     margins: Margins,
     gridlines: bool,
+    gridlines_set: bool,
+    headings: bool,
+    horizontal_centered: bool,
+    vertical_centered: bool,
+    header_footer: HeaderFooter,
     /// The height `sheetFormatPr` states for a row that states none, in points.
     default_row_height: Option<f64>,
     /// The width it states for a column that states none, in points.
@@ -2489,6 +2948,8 @@ struct Margins {
     right: Option<f64>,
     top: Option<f64>,
     bottom: Option<f64>,
+    header: Option<f64>,
+    footer: Option<f64>,
 }
 
 impl Default for Settings {
@@ -2499,8 +2960,20 @@ impl Default for Settings {
             landscape: false,
             scale: 1.0,
             fit: (None, None),
+            fit_to_page: false,
+            page_order: PageOrder::DownThenOver,
+            black_and_white: false,
+            draft: false,
+            unhonoured: 0,
+            first_page_number: None,
+            use_first_page_number: false,
             margins: Margins::default(),
             gridlines: false,
+            gridlines_set: true,
+            headings: false,
+            horizontal_centered: false,
+            vertical_centered: false,
+            header_footer: HeaderFooter::default(),
             default_row_height: None,
             default_column_width: None,
         }
@@ -2509,6 +2982,10 @@ impl Default for Settings {
 
 impl Settings {
     /// Read whichever of the page's own elements `event` is. A foreign element is not one of them.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one reader over the page setup elements"
+    )]
     fn read(&mut self, event: &BytesStart<'_>, scopes: &Scopes) {
         if !stated(scopes, event.name().as_ref(), "spreadsheetml") {
             return;
@@ -2530,12 +3007,39 @@ impl Settings {
                     // the nearest one it could.
                     self.scale = percent.clamp(SCALE_PERCENT_MIN, SCALE_PERCENT_MAX) * PERCENT;
                 }
-                self.fit.0 = attr(scopes, event, "fitToWidth")
-                    .and_then(|value| value.trim().parse().ok())
-                    .filter(|width| *width > 0);
-                self.fit.1 = attr(scopes, event, "fitToHeight")
-                    .and_then(|value| value.trim().parse().ok())
-                    .filter(|height| *height > 0);
+                self.fit.0 =
+                    attr(scopes, event, "fitToWidth").and_then(|value| value.trim().parse().ok());
+                self.fit.1 =
+                    attr(scopes, event, "fitToHeight").and_then(|value| value.trim().parse().ok());
+                self.page_order = if attr(scopes, event, "pageOrder")
+                    .is_some_and(|value| value.eq_ignore_ascii_case("overThenDown"))
+                {
+                    PageOrder::OverThenDown
+                } else {
+                    PageOrder::DownThenOver
+                };
+                self.black_and_white = attr(scopes, event, "blackAndWhite")
+                    .as_deref()
+                    .is_some_and(is_true);
+                self.draft = attr(scopes, event, "draft").as_deref().is_some_and(is_true);
+                self.first_page_number = attr(scopes, event, "firstPageNumber")
+                    .and_then(|value| value.trim().parse::<u32>().ok())
+                    .filter(|number| *number > 0);
+                self.use_first_page_number = attr(scopes, event, "useFirstPageNumber")
+                    .as_deref()
+                    .is_some_and(is_true);
+                self.unhonoured += unhonoured_page_setup(scopes, event);
+            }
+            "pageSetUpPr" => {
+                self.fit_to_page = attr(scopes, event, "fitToPage")
+                    .as_deref()
+                    .is_some_and(is_true);
+                if attr(scopes, event, "autoPageBreaks")
+                    .as_deref()
+                    .is_some_and(|value| !is_true(value))
+                {
+                    self.unhonoured += 1;
+                }
             }
             "pageMargins" => {
                 self.margins = Margins {
@@ -2543,12 +3047,40 @@ impl Settings {
                     right: inches(scopes, event, "right"),
                     top: inches(scopes, event, "top"),
                     bottom: inches(scopes, event, "bottom"),
+                    header: inches(scopes, event, "header"),
+                    footer: inches(scopes, event, "footer"),
                 };
             }
             "printOptions" => {
                 self.gridlines = attr(scopes, event, "gridLines")
                     .as_deref()
                     .is_some_and(is_true);
+                self.gridlines_set = attr(scopes, event, "gridLinesSet")
+                    .as_deref()
+                    .is_none_or(is_true);
+                self.headings = attr(scopes, event, "headings")
+                    .as_deref()
+                    .is_some_and(is_true);
+                self.horizontal_centered = attr(scopes, event, "horizontalCentered")
+                    .as_deref()
+                    .is_some_and(is_true);
+                self.vertical_centered = attr(scopes, event, "verticalCentered")
+                    .as_deref()
+                    .is_some_and(is_true);
+            }
+            "headerFooter" => {
+                self.header_footer.different_odd_even = attr(scopes, event, "differentOddEven")
+                    .as_deref()
+                    .is_some_and(is_true);
+                self.header_footer.different_first = attr(scopes, event, "differentFirst")
+                    .as_deref()
+                    .is_some_and(is_true);
+                self.header_footer.scale_with_doc = attr(scopes, event, "scaleWithDoc")
+                    .as_deref()
+                    .is_none_or(is_true);
+                self.header_footer.align_with_margins = attr(scopes, event, "alignWithMargins")
+                    .as_deref()
+                    .is_none_or(is_true);
             }
             "sheetFormatPr" => {
                 // The height is stated in points; the width in the characters a `<col>` range's own
@@ -2567,6 +3099,37 @@ impl Settings {
             _ => {}
         }
     }
+}
+
+/// The `pageSetup` attributes this arm does not honour that `event` states: comment placement,
+/// error display, multiple copies, printer defaults, printer resolution and explicit paper
+/// dimensions. An attribute stating the format's own default asks for nothing and is not named.
+fn unhonoured_page_setup(scopes: &Scopes, event: &BytesStart<'_>) -> usize {
+    let comments = attr(scopes, event, "cellComments")
+        .is_some_and(|value| !value.eq_ignore_ascii_case("none"));
+    let errors =
+        attr(scopes, event, "errors").is_some_and(|value| !value.eq_ignore_ascii_case("displayed"));
+    let copies = attr(scopes, event, "copies")
+        .and_then(|value| value.trim().parse::<u32>().ok())
+        .is_some_and(|copies| copies > 1);
+    let printer_defaults = attr(scopes, event, "usePrinterDefaults")
+        .as_deref()
+        .is_some_and(|value| !is_true(value));
+    let resolution = ["horizontalDpi", "verticalDpi"].iter().any(|name| {
+        attr(scopes, event, name)
+            .and_then(|value| parsed(&value))
+            .is_some_and(|dpi| (dpi - DEFAULT_PRINT_DPI).abs() > f64::EPSILON)
+    });
+    let paper = ["paperWidth", "paperHeight"].iter().any(|name| {
+        attr(scopes, event, name)
+            .is_some_and(|value| parsed(&value).is_none_or(|paper| paper.abs() > f64::EPSILON))
+    });
+    usize::from(comments)
+        + usize::from(errors)
+        + usize::from(copies)
+        + usize::from(printer_defaults)
+        + usize::from(resolution)
+        + usize::from(paper)
 }
 
 /// One margin attribute as points: the sheet states it in inches. The page is held to the largest a
@@ -2813,6 +3376,24 @@ fn sparkline_y(top: f64, bottom: f64, min: f64, max: f64, value: f64) -> f64 {
     f64::midpoint(top, bottom)
 }
 
+/// The page a sheet stating no margins is drawn on: the vocabulary's own sheet margins and
+/// header/footer distances, on the vocabulary's default paper.
+fn sheet_canvas() -> Canvas {
+    let page = &vocabulary().page;
+    Canvas {
+        size: Size {
+            width: page.width_pt,
+            height: page.height_pt,
+        },
+        left: page.sheet_margin_left_pt,
+        right: page.sheet_margin_right_pt,
+        top: page.sheet_margin_top_pt,
+        bottom: page.sheet_margin_bottom_pt,
+        header: page.sheet_header_pt,
+        footer: page.sheet_footer_pt,
+    }
+}
+
 /// A sheet's page geometry: the paper its `pageSetup` names, or the vocabulary's own page for one
 /// that names none, with its orientation and the margins it states. Code 0 states the printer's own
 /// default and is drawn on that same page.
@@ -2821,7 +3402,7 @@ fn sparkline_y(top: f64, bottom: f64, min: f64, max: f64, value: f64) -> f64 {
 /// wider than its paper states no printable area at all, so it is named and the page is drawn with
 /// the room it has.
 fn geometry(paper: Option<u32>, landscape: bool, margins: Margins) -> (Canvas, bool) {
-    let default = Canvas::default();
+    let default = sheet_canvas();
     let size = paper.and_then(paper_size).unwrap_or(default.size);
     let size = if landscape {
         Size {
@@ -2837,8 +3418,8 @@ fn geometry(paper: Option<u32>, landscape: bool, margins: Margins) -> (Canvas, b
         right: margins.right.unwrap_or(default.right),
         top: margins.top.unwrap_or(default.top),
         bottom: margins.bottom.unwrap_or(default.bottom),
-        header: default.header,
-        footer: default.footer,
+        header: margins.header.unwrap_or(default.header),
+        footer: margins.footer.unwrap_or(default.footer),
     };
     let roomy = stated.across() > 0.0 && stated.down() > 0.0;
     let canvas = if roomy {
@@ -3769,6 +4350,7 @@ fn has_text(node: &Node) -> bool {
 )]
 pub(crate) fn render(
     parts: &[(String, Vec<u8>)],
+    file_name: &str,
     faces: &Faces,
     formula: &crate::FormulaInput,
 ) -> Result<Laid, Failure> {
@@ -3829,16 +4411,10 @@ pub(crate) fn render(
             laid.unshown.push(note.clone());
         }
     }
-    if workbook.titles {
-        laid.unshown.push(
-            crate::vocabulary::vocabulary()
-                .marks
-                .get("render_print_titles")
-                .to_string(),
-        );
-    }
     let mut complete = true;
     let mut cached = 0_usize;
+    let mut printed_next = 1_usize;
+    let mut prints: Vec<PagePrint> = Vec::new();
     let bound = vocabulary().render.pages_max;
     // Every sheet's drawings, read before any page is laid out: an embedded object's own preview is
     // the object where the census counts the object's own part, so the part its frame holds is
@@ -3895,10 +4471,14 @@ pub(crate) fn render(
             );
             continue;
         }
+        let (print_areas, print_titles) =
+            print_names(&workbook.defined_names, &workbook.sheets, index);
         let sheet = worksheet(
             &package,
             &target,
             &entry.name,
+            print_areas,
+            print_titles,
             &shared,
             &styles,
             workbook.date1904,
@@ -3932,6 +4512,8 @@ pub(crate) fn render(
             &entry.name,
             faces,
             &drawings,
+            &mut printed_next,
+            &mut prints,
         );
         cached = cached.saturating_add(sheet.cached);
         if !every_page {
@@ -3954,6 +4536,10 @@ pub(crate) fn render(
                     .to_string(),
             );
         }
+    }
+    let total_pages = laid.pages.len();
+    for (page, print) in laid.pages.iter_mut().zip(prints.iter()) {
+        draw_header_footer(page, faces, print, total_pages, file_name, formula);
     }
     // A workbook that drew a formula's value from the file's cache says so once, with the document's
     // other notes: the page drew what the file stated, and the count is what the document drew that
@@ -3991,7 +4577,185 @@ pub(crate) fn render(
     Ok(laid)
 }
 
+/// One resolved print area of a sheet: its columns and rows clipped to the sheet's grid, without
+/// the repeated title bands.
+struct Area {
+    columns: Vec<Span>,
+    rows: Vec<Span>,
+}
+
+/// The exclusive column and row limits of a sheet's used grid.
+fn grid_limits(sheet: &Worksheet) -> (u32, u32) {
+    (
+        sheet.max_column.saturating_add(1),
+        sheet.max_row.saturating_add(1),
+    )
+}
+
+/// One stated span clipped to `[min, limit]`, and whether the grid limit clipped it.
+fn clip_span(span: Span, min: u32, limit: u32) -> (Span, bool) {
+    let first = span.0.max(min).min(limit);
+    let last = span.1.min(limit).max(first);
+    ((first, last), span.1 > limit)
+}
+
+/// One page's printed-page metadata, kept until every sheet's pages are laid out so the printed
+/// fields can read the document's total page count.
+struct PagePrint {
+    sheet_name: Rc<str>,
+    canvas: Canvas,
+    scale: f64,
+    header_footer: Rc<HeaderFooter>,
+    printed: usize,
+    first_sheet_page: bool,
+}
+
+/// The print areas a sheet draws: its stated areas clipped to its grid and without its repeated
+/// titles, or one area over the whole grid when it states none.
+fn resolved_areas(sheet: &Worksheet, title_columns: &[Span], title_rows: &[Span]) -> Vec<Area> {
+    let (column_limit, row_limit) = grid_limits(sheet);
+    let areas = if sheet.print_areas.is_empty() {
+        vec![((0, column_limit), (1, row_limit))]
+    } else {
+        sheet
+            .print_areas
+            .iter()
+            .map(|range| {
+                (
+                    clip_span(range.columns.unwrap_or((0, column_limit)), 0, column_limit).0,
+                    clip_span(range.rows.unwrap_or((1, row_limit)), 1, row_limit).0,
+                )
+            })
+            .collect()
+    };
+    areas
+        .into_iter()
+        .map(|(columns, rows)| Area {
+            columns: subtract_spans(columns, title_columns),
+            rows: subtract_spans(rows, title_rows),
+        })
+        .collect()
+}
+
+/// How many stated print areas or print titles reach past the sheet's used grid and are clipped to
+/// it.
+fn clipped_print_setup(sheet: &Worksheet) -> usize {
+    let (column_limit, row_limit) = grid_limits(sheet);
+    let area = sheet.print_areas.iter().any(|range| {
+        range
+            .columns
+            .is_some_and(|span| clip_span(span, 0, column_limit).1)
+            || range
+                .rows
+                .is_some_and(|span| clip_span(span, 1, row_limit).1)
+    });
+    let titles = sheet
+        .print_titles
+        .columns
+        .iter()
+        .any(|&span| clip_span(span, 0, column_limit).1)
+        || sheet
+            .print_titles
+            .rows
+            .iter()
+            .any(|&span| clip_span(span, 1, row_limit).1);
+    usize::from(area) + usize::from(titles)
+}
+
+/// The row-number band's width and the column-letter band's height, in points: zero when the sheet
+/// does not print its headings.
+fn heading_bands(sheet: &Worksheet) -> (f64, f64) {
+    if sheet.print_headings {
+        (HEADING_COLUMN_PT, HEADING_ROW_PT)
+    } else {
+        (0.0, 0.0)
+    }
+}
+
+/// The effective print scale: a fit-to-page request's uniform scale, capped at 1.0, else the
+/// stated pageSetup scale. Repeated titles and headings count on every fitted page, so they are
+/// repeated in the width and height the fit must hold.
+fn effective_scale(
+    sheet: &Worksheet,
+    areas: &[Area],
+    title_width: f64,
+    title_height: f64,
+    columns: &[f64],
+    rows: &[f64],
+    headings: (f64, f64),
+) -> f64 {
+    if !sheet.fit_to_page {
+        return sheet.scale;
+    }
+    let mut max_width = 0.0_f64;
+    let mut max_height = 0.0_f64;
+    for area in areas {
+        max_width = max_width.max(spans_width(&area.columns, columns));
+        max_height = max_height.max(spans_height(&area.rows, rows));
+    }
+    let mut scale = 1.0_f64;
+    let width_pages = sheet.fit.0.unwrap_or(1);
+    if width_pages > 0 {
+        let pages = f64::from(width_pages);
+        let needed = max_width + pages * (title_width + headings.0);
+        if needed > 0.0 {
+            scale = scale.min(sheet.geometry.across() * pages / needed);
+        }
+    }
+    let height_pages = sheet.fit.1.unwrap_or(1);
+    if height_pages > 0 {
+        let pages = f64::from(height_pages);
+        let needed = max_height + pages * (title_height + headings.1);
+        if needed > 0.0 {
+            scale = scale.min(sheet.geometry.down() * pages / needed);
+        }
+    }
+    if !(scale.is_finite() && scale > 0.0) {
+        return 1.0;
+    }
+    let scale = scale.min(1.0);
+    let width_limit = usize::try_from(width_pages).unwrap_or(usize::MAX);
+    let height_limit = usize::try_from(height_pages).unwrap_or(usize::MAX);
+    // Whole columns and rows cannot be split across a page, so the continuous scale above may still
+    // leave a column or row past a fitted page; reduce it until the bands themselves fit.
+    let fits = |scale: f64| -> bool {
+        if !(scale.is_finite() && scale > 0.0) {
+            return false;
+        }
+        let across = sheet.geometry.across() / scale - headings.0 - title_width;
+        let down = sheet.geometry.down() / scale - headings.1 - title_height;
+        if (width_pages > 0 && across < 0.0) || (height_pages > 0 && down < 0.0) {
+            return false;
+        }
+        areas.iter().all(|area| {
+            let columns_fit =
+                width_pages == 0 || column_bands_fit(columns, &area.columns, across, width_limit);
+            let rows_fit = height_pages == 0 || row_bands_fit(rows, &area.rows, down, height_limit);
+            columns_fit && rows_fit
+        })
+    };
+    if fits(scale) {
+        return scale;
+    }
+    let (mut low, mut high) = (0.0_f64, scale);
+    for _ in 0..32 {
+        let mid = f64::midpoint(low, high);
+        if fits(mid) {
+            low = mid;
+        } else {
+            high = mid;
+        }
+    }
+    if low > 0.0 { low } else { scale }
+}
+
 /// One sheet's pages, and whether every page it states was drawn.
+#[expect(
+    clippy::too_many_lines,
+    clippy::too_many_arguments,
+    reason = "one sheet's whole layout: print areas, fit scaling, page ordering and the bands, with \
+              the page metadata they feed"
+)]
 fn draw(
     laid: &mut Laid,
     sheet: &mut Worksheet,
@@ -4000,6 +4764,8 @@ fn draw(
     name: &str,
     faces: &Faces,
     drawings: &Drawings<'_>,
+    printed_next: &mut usize,
+    prints: &mut Vec<PagePrint>,
 ) -> bool {
     let bound = vocabulary().render.pages_max;
     // The bound is checked before the grid's offsets are built: a sheet whose rows or columns reach
@@ -4007,25 +4773,64 @@ fn draw(
     if laid.pages.len() >= bound {
         return false;
     }
-    let first = laid.pages.len();
     let columns = column_offsets(sheet);
     let conditional = sheet.conditional_data(styles, &drawings.theme);
     let wrap = wrap_plan(sheet, styles, faces, &columns);
     let rows = row_offsets(sheet, &wrap.heights);
-    // A scale shrinks everything drawn, so it widens the content the printable area holds.
-    let across = sheet.geometry.across() / sheet.scale;
-    let down = sheet.geometry.down() / sheet.scale;
-    let (column_bands, columns_complete) = column_bands(sheet, &columns, across);
-    let (row_bands, rows_complete) = row_bands(sheet, &rows, down);
-    let mut complete = columns_complete && rows_complete;
+    let (column_limit, row_limit) = grid_limits(sheet);
+    let title_columns = clipped_spans(sheet.print_titles.columns.clone(), 0, column_limit);
+    let title_rows = clipped_spans(sheet.print_titles.rows.clone(), 1, row_limit);
+    let areas = resolved_areas(sheet, &title_columns, &title_rows);
+    let headings = heading_bands(sheet);
+    let title_width = spans_width(&title_columns, &columns);
+    let title_height = spans_height(&title_rows, &rows);
+    let scale = effective_scale(
+        sheet,
+        &areas,
+        title_width,
+        title_height,
+        &columns,
+        &rows,
+        headings,
+    );
+    sheet.scale = scale;
+    let (heading_width, heading_height) = headings;
+    let clipped_print_options = clipped_print_setup(sheet);
+    let across = (sheet.geometry.across() / scale - heading_width - title_width).max(0.0);
+    let down = (sheet.geometry.down() / scale - heading_height - title_height).max(0.0);
     let placements = std::mem::take(&mut sheet.placements);
-    let mut opening = true;
-    'pages: for (first_column, last_column) in &column_bands {
-        for (first_row, last_row) in &row_bands {
+    let sheet_name: Rc<str> = Rc::from(name);
+    let header_footer = Rc::new(std::mem::take(&mut sheet.header_footer));
+    let honour_columns = !(sheet.fit_to_page && sheet.fit.0.unwrap_or(1) > 0);
+    let honour_rows = !(sheet.fit_to_page && sheet.fit.1.unwrap_or(1) > 0);
+    let mut complete = true;
+    let mut sheet_page = 0_usize;
+    let mut printed = if sheet.use_first_page_number {
+        usize::try_from(sheet.first_page_number.unwrap_or(1)).unwrap_or(1)
+    } else {
+        *printed_next
+    };
+    'areas: for area in &areas {
+        let (column_bands, columns_complete) =
+            column_bands(sheet, &columns, &area.columns, across, honour_columns);
+        let (row_bands, rows_complete) = row_bands(sheet, &rows, &area.rows, down, honour_rows);
+        complete &= columns_complete && rows_complete;
+        let combinations: Vec<(&Vec<Span>, &Vec<Span>)> = match sheet.page_order {
+            PageOrder::DownThenOver => column_bands
+                .iter()
+                .flat_map(|column| row_bands.iter().map(move |row| (column, row)))
+                .collect(),
+            PageOrder::OverThenDown => row_bands
+                .iter()
+                .flat_map(|row| column_bands.iter().map(move |column| (column, row)))
+                .collect(),
+        };
+        for (content_columns, content_rows) in combinations {
             if laid.pages.len() >= bound {
                 complete = false;
-                break 'pages;
+                break 'areas;
             }
+            sheet_page += 1;
             let mut page = Page::new(sheet.geometry.size.width, sheet.geometry.size.height);
             // What the picture is a picture of: a sheet's pages are numbered within the sheet, so a
             // page of a workbook says which sheet it belongs to.
@@ -4033,10 +4838,10 @@ fn draw(
                 "render_sheet_source",
                 &[
                     ("name", &sentence_value(name.to_string())),
-                    ("n", &(laid.pages.len() - first + 1).to_string()),
+                    ("n", &sheet_page.to_string()),
                 ],
             ));
-            let band_opening = opening;
+            let opening = sheet_page == 1;
             if opening {
                 for line in &sheet.stated {
                     page.state(line.clone());
@@ -4044,33 +4849,78 @@ fn draw(
                 if sheet.formulas > 0 {
                     page.add_unshown(UnshownKind::Formula, sheet.formulas);
                 }
-                opening = false;
+                let options = sheet.unhonoured_print_options
+                    + clipped_print_options
+                    + usize::from(sheet.draft);
+                if options > 0 {
+                    page.add_unshown(UnshownKind::PrintOption, options);
+                }
             }
+            let mut page_columns = title_columns.clone();
+            page_columns.extend(content_columns.iter().copied());
+            let mut page_rows = title_rows.clone();
+            page_rows.extend(content_rows.iter().copied());
+            let column_axis = Axis::new(page_columns, 0, sheet.max_column, |column| {
+                sheet.column_width(column)
+            });
+            let row_axis = Axis::new(page_rows, 1, sheet.max_row, |row| {
+                wrap.heights
+                    .get(row as usize)
+                    .copied()
+                    .unwrap_or_else(|| sheet.row_height(row))
+            });
+            let block_width = (column_axis.end() + heading_width) * scale;
+            let block_height = (row_axis.end() + heading_height) * scale;
+            let block_left = sheet.geometry.left
+                + if sheet.horizontal_centered {
+                    (sheet.geometry.across() - block_width).max(0.0) / 2.0
+                } else {
+                    0.0
+                };
+            let block_top = sheet.geometry.top
+                + if sheet.vertical_centered {
+                    (sheet.geometry.down() - block_height).max(0.0) / 2.0
+                } else {
+                    0.0
+                };
+            let content_left = block_left + heading_width * scale;
+            let content_top = block_top + heading_height * scale;
             let band = Band {
                 sheet,
                 styles,
                 faces,
                 package,
-                columns: &columns,
-                rows: &rows,
-                first_column: *first_column,
-                last_column: *last_column,
-                first_row: *first_row,
-                last_row: *last_row,
-                origin_x: offset(&columns, *first_column),
-                origin_y: offset(&rows, *first_row),
+                columns: &column_axis,
+                rows: &row_axis,
+                full_columns: &columns,
+                full_rows: &rows,
+                left_pt: content_left,
+                top_pt: content_top,
                 wrapped: &wrap.lines,
                 cf_plans: &conditional.plans,
                 cf_membership: &conditional.membership,
                 unsupported_conditional: &conditional.unsupported,
-                merges: band_merges(sheet, *first_column, *last_column, *first_row, *last_row),
-                opening: band_opening,
+                merges: band_merges(sheet, &column_axis, &row_axis),
+                opening,
                 boxes: std::cell::RefCell::new(HashMap::new()),
                 occupied: std::cell::RefCell::new(HashMap::new()),
                 theme: &drawings.theme,
                 map: &drawings.map,
             };
             band.draw(&mut page, &placements);
+            if sheet.print_headings {
+                draw_headings(
+                    &mut page,
+                    faces,
+                    sheet,
+                    &column_axis,
+                    &row_axis,
+                    content_left,
+                    content_top,
+                    block_left,
+                    block_top,
+                );
+            }
             // A column wider than the printable area cannot be banded any narrower, so the values in
             // it are drawn past the page's edge. The page names them, once per page they fall on,
             // rather than leaving the loss to be read as content that is not there.
@@ -4084,10 +4934,610 @@ fn draw(
                     ],
                 ));
             }
+            if sheet.black_and_white {
+                greyscale_page(&mut page);
+            }
+            prints.push(PagePrint {
+                sheet_name: Rc::clone(&sheet_name),
+                canvas: sheet.geometry,
+                scale,
+                header_footer: Rc::clone(&header_footer),
+                printed,
+                first_sheet_page: sheet_page == 1,
+            });
             laid.pages.push(page);
+            printed += 1;
         }
     }
+    *printed_next = printed;
     complete
+}
+
+/// Draw the column letters and row numbers along the page's top and left when the sheet prints
+/// headings.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a heading band's axes, its page position and the block it stands in"
+)]
+fn draw_headings(
+    page: &mut Page,
+    faces: &Faces,
+    sheet: &Worksheet,
+    columns: &Axis,
+    rows: &Axis,
+    content_left: f64,
+    content_top: f64,
+    block_left: f64,
+    block_top: f64,
+) {
+    let scale = sheet.scale;
+    let size = CELL_SIZE_PT * scale;
+    let named = Named {
+        latin: Some(DEFAULT_FACE.to_string()),
+        ..Named::default()
+    };
+    let metrics = faces.metrics(&named, "A", false, false, size);
+    let push = |page: &mut Page, text: String, x: f64, baseline: f64| {
+        page.push_text(
+            faces,
+            Text {
+                text,
+                geometry: page::TextGeometry {
+                    x_pt: x,
+                    baseline_pt: baseline,
+                    size_pt: size,
+                    transform: None,
+                },
+                style: page::TextStyle {
+                    bold: false,
+                    italic: false,
+                    colour: page::BLACK,
+                    spaced: false,
+                    named: named.clone(),
+                    direction: Direction::Ltr,
+                    kerning: false,
+                    ligatures: false,
+                    letter_spacing_pt: 0.0,
+                },
+                shape: None,
+                reported: None,
+                clip_x: None,
+                word: None,
+            },
+        );
+    };
+    let column_baseline = block_top
+        + ((content_top - block_top) - metrics.text_height_pt).max(0.0) / 2.0
+        + metrics.ascent_pt;
+    for column in columns.indices() {
+        if sheet.hidden_column(column) {
+            continue;
+        }
+        let width = columns.cell_end(column) - columns.cell_start(column);
+        if width <= 0.0 {
+            continue;
+        }
+        let label = crate::support::column_letters(usize::try_from(column).unwrap_or_default());
+        let run = Run {
+            text: &label,
+            named: &named,
+            bold: false,
+            italic: false,
+            direction: Direction::Ltr,
+            kerning: false,
+            ligatures: false,
+            letter_spacing_pt: 0.0,
+        };
+        let advance = page.measure(faces, &run, size);
+        let x = content_left
+            + columns.cell_start(column) * scale
+            + (width * scale - advance).max(0.0) / 2.0;
+        push(page, label, x, column_baseline);
+    }
+    let row_baseline_base = metrics.ascent_pt;
+    for row in rows.indices() {
+        if sheet.hidden_row(row) {
+            continue;
+        }
+        let height = rows.cell_end(row) - rows.cell_start(row);
+        if height <= 0.0 {
+            continue;
+        }
+        let label = row.to_string();
+        let run = Run {
+            text: &label,
+            named: &named,
+            bold: false,
+            italic: false,
+            direction: Direction::Ltr,
+            kerning: false,
+            ligatures: false,
+            letter_spacing_pt: 0.0,
+        };
+        let advance = page.measure(faces, &run, size);
+        let x = block_left + ((content_left - block_left) - advance).max(0.0) / 2.0;
+        let top = content_top + rows.cell_start(row) * scale;
+        let baseline =
+            top + ((height * scale) - metrics.text_height_pt).max(0.0) / 2.0 + row_baseline_base;
+        push(page, label, x, baseline);
+    }
+}
+
+/// One colour as its luminance greyscale, for a black-and-white print.
+fn grey(colour: Colour) -> Colour {
+    let luminance = 0.2126 * colour[0] + 0.7152 * colour[1] + 0.0722 * colour[2];
+    [luminance, luminance, luminance]
+}
+
+/// Convert every colour drawn on a page to greyscale.
+fn greyscale_page(page: &mut Page) {
+    for item in &mut page.items {
+        match item {
+            Item::Text(text) => text.style.colour = grey(text.style.colour),
+            Item::Rule(rule) => rule.colour = grey(rule.colour),
+            Item::Path(path) => path.colour = grey(path.colour),
+            Item::Shape(shape) => {
+                for path in &mut shape.paths {
+                    match &mut path.fill {
+                        page::Fill::Solid(ink) => ink.colour = grey(ink.colour),
+                        page::Fill::Gradient(gradient) => {
+                            for (_, ink) in &mut gradient.stops {
+                                ink.colour = grey(ink.colour);
+                            }
+                        }
+                        page::Fill::Picture { treatment, .. } => treatment.greyscale = true,
+                        page::Fill::None => {}
+                    }
+                    if let Some(stroke) = &mut path.stroke {
+                        stroke.ink.colour = grey(stroke.ink.colour);
+                    }
+                }
+                for effect in &mut shape.effects {
+                    if let page::Effect::Shadow { ink, .. } = effect {
+                        ink.colour = grey(ink.colour);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// One printed header or footer's formatting state.
+#[derive(Clone, Default)]
+struct PrintState {
+    bold: bool,
+    italic: bool,
+    underline: bool,
+    font: Option<String>,
+    size: Option<f64>,
+}
+
+/// Which of a printed line's three sections a run stands in.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PrintAlign {
+    Left,
+    Center,
+    Right,
+}
+
+/// A printed header or footer's resolved runs, in its three sections.
+#[derive(Default)]
+struct PrintSections {
+    left: Vec<(PrintState, String)>,
+    center: Vec<(PrintState, String)>,
+    right: Vec<(PrintState, String)>,
+}
+
+impl PrintSections {
+    /// Append one run to the section `align` names.
+    fn push(&mut self, align: PrintAlign, state: PrintState, text: String) {
+        let section = match align {
+            PrintAlign::Left => &mut self.left,
+            PrintAlign::Center => &mut self.center,
+            PrintAlign::Right => &mut self.right,
+        };
+        section.push((state, text));
+    }
+}
+
+/// Parse a printed header or footer's codes into its three sections, naming codes the page cannot
+/// draw, does not know, or needs a moment for.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one parser over the format's header and footer code table"
+)]
+fn parse_print_codes(
+    page: &mut Page,
+    text: &str,
+    print: &PagePrint,
+    total: usize,
+    file_name: &str,
+    formula: &crate::FormulaInput,
+) -> PrintSections {
+    let mut sections = PrintSections::default();
+    let mut state = PrintState::default();
+    let mut align = PrintAlign::Center;
+    let mut buffer = String::new();
+    let moment = formula.moment.map(super::moment_date_time);
+    let mut chars = text.chars().peekable();
+    let flush = |sections: &mut PrintSections,
+                 align: PrintAlign,
+                 state: &PrintState,
+                 buffer: &mut String| {
+        if !buffer.is_empty() {
+            sections.push(align, state.clone(), std::mem::take(buffer));
+        }
+    };
+    while let Some(character) = chars.next() {
+        if character != '&' {
+            buffer.push(character);
+            continue;
+        }
+        let Some(code) = chars.next() else {
+            buffer.push('&');
+            break;
+        };
+        match code {
+            '&' => buffer.push('&'),
+            'L' | 'C' | 'R' => {
+                flush(&mut sections, align, &state, &mut buffer);
+                align = match code {
+                    'L' => PrintAlign::Left,
+                    'C' => PrintAlign::Center,
+                    _ => PrintAlign::Right,
+                };
+            }
+            'B' => {
+                flush(&mut sections, align, &state, &mut buffer);
+                state.bold = !state.bold;
+            }
+            'I' => {
+                flush(&mut sections, align, &state, &mut buffer);
+                state.italic = !state.italic;
+            }
+            'U' => {
+                flush(&mut sections, align, &state, &mut buffer);
+                state.underline = !state.underline;
+            }
+            '"' => {
+                let mut font = String::new();
+                for next in chars.by_ref() {
+                    if next == '"' {
+                        break;
+                    }
+                    font.push(next);
+                }
+                flush(&mut sections, align, &state, &mut buffer);
+                let (name, style) = match font.split_once(',') {
+                    Some((name, style)) => (name.trim(), Some(style.trim())),
+                    None => (font.trim(), None),
+                };
+                if !name.is_empty() {
+                    state.font = Some(name.to_string());
+                }
+                match style.map(str::to_ascii_lowercase).as_deref() {
+                    None => {}
+                    Some("regular") => {
+                        state.bold = false;
+                        state.italic = false;
+                    }
+                    Some("bold") => {
+                        state.bold = true;
+                        state.italic = false;
+                    }
+                    Some("italic") => {
+                        state.bold = false;
+                        state.italic = true;
+                    }
+                    Some("bold italic" | "bolditalic") => {
+                        state.bold = true;
+                        state.italic = true;
+                    }
+                    Some(_) => {
+                        let code = sentence_value(format!("&\"{font}\""));
+                        page.state(
+                            vocabulary()
+                                .marks
+                                .format("render_print_code_unhonoured", &[("code", &code)]),
+                        );
+                    }
+                }
+            }
+            digit if digit.is_ascii_digit() => {
+                let mut size = String::from(digit);
+                while let Some(next) = chars.peek().copied() {
+                    if next.is_ascii_digit() || next == '.' {
+                        size.push(next);
+                        chars.next();
+                    } else {
+                        break;
+                    }
+                }
+                flush(&mut sections, align, &state, &mut buffer);
+                if let Ok(value) = size.parse::<f64>()
+                    && value > 0.0
+                {
+                    state.size = Some(value);
+                }
+            }
+            'P' => buffer.push_str(&print.printed.to_string()),
+            'N' => buffer.push_str(&total.to_string()),
+            'D' => {
+                if let Some((date, _)) = &moment {
+                    buffer.push_str(date);
+                } else {
+                    page.state(
+                        vocabulary()
+                            .marks
+                            .format("render_print_moment_missing", &[]),
+                    );
+                }
+            }
+            'T' => {
+                if let Some((_, time)) = &moment {
+                    buffer.push_str(time);
+                } else {
+                    page.state(
+                        vocabulary()
+                            .marks
+                            .format("render_print_moment_missing", &[]),
+                    );
+                }
+            }
+            'F' => buffer.push_str(file_name),
+            'A' => buffer.push_str(print.sheet_name.as_ref()),
+            'G' => {
+                flush(&mut sections, align, &state, &mut buffer);
+                page.state(vocabulary().marks.format("render_print_picture", &[]));
+            }
+            'K' => {
+                flush(&mut sections, align, &state, &mut buffer);
+                consume_print_colour(&mut chars);
+                page.state(
+                    vocabulary()
+                        .marks
+                        .format("render_print_code_unhonoured", &[("code", "&K")]),
+                );
+            }
+            'E' | 'S' | 'X' | 'Y' => {
+                flush(&mut sections, align, &state, &mut buffer);
+                let code = sentence_value(format!("&{code}"));
+                page.state(
+                    vocabulary()
+                        .marks
+                        .format("render_print_code_unhonoured", &[("code", &code)]),
+                );
+            }
+            other => {
+                flush(&mut sections, align, &state, &mut buffer);
+                let code = sentence_value(format!("&{other}"));
+                page.state(
+                    vocabulary()
+                        .marks
+                        .format("render_print_field_unknown", &[("code", &code)]),
+                );
+            }
+        }
+    }
+    flush(&mut sections, align, &state, &mut buffer);
+    sections
+}
+
+/// Consume the colour argument a `&K` code states: six hex digits, or a theme index, sign and
+/// tint such as `01+000`. Leaves the characters in place when no such argument stands there.
+fn consume_print_colour(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) {
+    let mut lookahead = chars.clone();
+    let mut argument = String::new();
+    for _ in 0..6 {
+        let Some(next) = lookahead.next() else {
+            return;
+        };
+        argument.push(next);
+    }
+    let hex = |text: &str| text.chars().all(|character| character.is_ascii_hexdigit());
+    let rgb = hex(&argument);
+    let theme = argument.chars().enumerate().all(|(index, character)| {
+        if index == 2 {
+            character == '+' || character == '-'
+        } else {
+            character.is_ascii_hexdigit()
+        }
+    });
+    if rgb || theme {
+        for _ in 0..6 {
+            chars.next();
+        }
+    }
+}
+
+/// Draw one printed header or footer line in the page's header or footer band.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one printed line's page, faces, text, page metadata and moment"
+)]
+fn draw_print_line(
+    page: &mut Page,
+    faces: &Faces,
+    text: &str,
+    print: &PagePrint,
+    total: usize,
+    file_name: &str,
+    formula: &crate::FormulaInput,
+    header: bool,
+) {
+    let sections = parse_print_codes(page, text, print, total, file_name, formula);
+    let canvas = print.canvas;
+    let scale = if print.header_footer.scale_with_doc {
+        print.scale
+    } else {
+        1.0
+    };
+    let (left, across) = if print.header_footer.align_with_margins {
+        (canvas.left, canvas.across())
+    } else {
+        (0.0, page.geometry.width_pt)
+    };
+    let footer_bottom = page.geometry.height_pt - canvas.footer;
+    for (runs, align) in [
+        (sections.left, PrintAlign::Left),
+        (sections.center, PrintAlign::Center),
+        (sections.right, PrintAlign::Right),
+    ] {
+        if runs.is_empty() {
+            continue;
+        }
+        let (laid, total_width, ascent, descent) = measure_print_runs(page, faces, runs, scale);
+        let mut cursor = match align {
+            PrintAlign::Left => left,
+            PrintAlign::Center => left + (across - total_width) / 2.0,
+            PrintAlign::Right => left + across - total_width,
+        };
+        let baseline = if header {
+            canvas.header + ascent
+        } else {
+            footer_bottom - descent
+        };
+        for run in laid {
+            let bold = run.state.bold;
+            let italic = run.state.italic;
+            let underline = run.state.underline;
+            let named = Named {
+                latin: Some(run.state.font.unwrap_or_else(|| DEFAULT_FACE.to_string())),
+                ..Named::default()
+            };
+            page.push_text(
+                faces,
+                Text {
+                    text: run.text,
+                    geometry: page::TextGeometry {
+                        x_pt: cursor,
+                        baseline_pt: baseline,
+                        size_pt: run.size,
+                        transform: None,
+                    },
+                    style: page::TextStyle {
+                        bold,
+                        italic,
+                        colour: page::BLACK,
+                        spaced: false,
+                        named,
+                        direction: Direction::Ltr,
+                        kerning: false,
+                        ligatures: false,
+                        letter_spacing_pt: 0.0,
+                    },
+                    shape: None,
+                    reported: None,
+                    clip_x: None,
+                    word: None,
+                },
+            );
+            if underline {
+                page::underline(
+                    page,
+                    cursor,
+                    run.advance,
+                    baseline,
+                    run.size,
+                    page::BLACK,
+                    page::UnderlineStyle::Single,
+                    None,
+                    false,
+                );
+            }
+            cursor += run.advance;
+        }
+    }
+}
+
+/// One measured run of a printed header or footer line.
+struct PrintRun {
+    state: PrintState,
+    text: String,
+    size: f64,
+    advance: f64,
+}
+
+/// Measure a printed line's runs, answering them with the line's width and its tallest ascent and
+/// deepest descent.
+fn measure_print_runs(
+    page: &Page,
+    faces: &Faces,
+    runs: Vec<(PrintState, String)>,
+    scale: f64,
+) -> (Vec<PrintRun>, f64, f64, f64) {
+    let mut laid = Vec::with_capacity(runs.len());
+    let mut width = 0.0;
+    let mut ascent = 0.0_f64;
+    let mut descent = 0.0_f64;
+    for (state, text) in runs {
+        let size = state.size.unwrap_or(CELL_SIZE_PT) * scale;
+        let named = Named {
+            latin: Some(
+                state
+                    .font
+                    .clone()
+                    .unwrap_or_else(|| DEFAULT_FACE.to_string()),
+            ),
+            ..Named::default()
+        };
+        let run = Run {
+            text: &text,
+            named: &named,
+            bold: state.bold,
+            italic: state.italic,
+            direction: Direction::Ltr,
+            kerning: false,
+            ligatures: false,
+            letter_spacing_pt: 0.0,
+        };
+        let advance = page.measure(faces, &run, size);
+        let metrics = faces.metrics(&named, &text, state.bold, state.italic, size);
+        width += advance;
+        ascent = ascent.max(metrics.ascent_pt);
+        descent = descent.max(metrics.descent_pt);
+        laid.push(PrintRun {
+            state,
+            text,
+            size,
+            advance,
+        });
+    }
+    (laid, width, ascent, descent)
+}
+
+/// Draw a page's selected header and footer variant.
+fn draw_header_footer(
+    page: &mut Page,
+    faces: &Faces,
+    print: &PagePrint,
+    total: usize,
+    file_name: &str,
+    formula: &crate::FormulaInput,
+) {
+    let header_footer = &print.header_footer;
+    let (header, footer) = if header_footer.different_first && print.first_sheet_page {
+        (
+            header_footer.first_header.as_deref(),
+            header_footer.first_footer.as_deref(),
+        )
+    } else if header_footer.different_odd_even && print.printed.is_multiple_of(2) {
+        (
+            header_footer.even_header.as_deref(),
+            header_footer.even_footer.as_deref(),
+        )
+    } else {
+        (
+            header_footer.odd_header.as_deref(),
+            header_footer.odd_footer.as_deref(),
+        )
+    };
+    if let Some(text) = header {
+        draw_print_line(page, faces, text, print, total, file_name, formula, true);
+    }
+    if let Some(text) = footer {
+        draw_print_line(page, faces, text, print, total, file_name, formula, false);
+    }
 }
 
 /// A list of names for one report line: the first the vocabulary lets one line hold, and how many the
@@ -4307,96 +5757,200 @@ fn wrap_text(
     lines
 }
 
-/// The row bands a sheet's pages hold, each as the first row and one past its last, and whether the
-/// sheet's rows were all banded.
-fn row_bands(sheet: &Worksheet, rows: &[f64], down: f64) -> (Vec<(u32, u32)>, bool) {
-    let bound = vocabulary().render.pages_max;
-    let mut bands = Vec::new();
-    if sheet.fit.1 == Some(1) {
-        if sheet.max_row > 0 {
-            bands.push((1, sheet.max_row + 1));
-        }
-    } else {
-        let mut start = 0_u32;
-        let mut start_y = 0.0;
-        for row in 1..=sheet.max_row {
-            let (top, bottom) = (offset(rows, row), offset(rows, row + 1));
-            if bottom <= top {
-                continue;
-            }
-            if start == 0 {
-                start = row;
-                start_y = top;
-            }
-            if sheet.row_breaks.binary_search(&row).is_ok() {
-                bands.push((start, row + 1));
-                start = 0;
-            } else if row > start && bottom - start_y > down {
-                bands.push((start, row));
-                start = row;
-                start_y = top;
-            }
-            // The bound stops the walk, not a band the sheet's own last row closes.
-            if bands.len() >= bound && row < sheet.max_row {
-                return (bands, false);
-            }
-        }
-        if start != 0 {
-            bands.push((start, sheet.max_row + 1));
-        }
-    }
-    if bands.is_empty() {
-        // A sheet stating no row is still a page: it carries the sheet's own stated lines and its
-        // formula count, which a sheet with no band would drop.
-        bands.push((1, 1));
-    }
-    (bands, true)
+/// Which sheet axis a band walk runs along.
+#[derive(Clone, Copy)]
+enum BandDirection {
+    Columns,
+    Rows,
 }
 
-/// The column bands a sheet's pages hold, each as its first column and one past its last, and
-/// whether the sheet's columns were all banded.
-fn column_bands(sheet: &Worksheet, columns: &[f64], across: f64) -> (Vec<(u32, u32)>, bool) {
-    let bound = vocabulary().render.pages_max;
-    let mut bands = Vec::new();
-    if sheet.fit.0 == Some(1) {
-        if sheet.max_column > 0 || !columns.is_empty() {
-            bands.push((0, sheet.max_column + 1));
+impl BandDirection {
+    /// The break id that falls after `index`.
+    fn break_key(self, index: u32) -> u32 {
+        match self {
+            Self::Columns => index + 1,
+            Self::Rows => index,
         }
+    }
+
+    /// The span an empty axis emits.
+    fn empty(self) -> Span {
+        match self {
+            Self::Columns => (0, 0),
+            Self::Rows => (1, 1),
+        }
+    }
+}
+
+/// One axis's band walk: its offsets and spans, the page limit and stated breaks.
+struct BandAxis<'a> {
+    full: &'a [f64],
+    spans: &'a [Span],
+    limit: f64,
+    breaks: &'a [u32],
+    direction: BandDirection,
+    bound: usize,
+    last_index: u32,
+    band: Vec<Span>,
+    run: Option<Span>,
+    extent: f64,
+    count: usize,
+}
+
+impl<'a> BandAxis<'a> {
+    fn new(
+        full: &'a [f64],
+        spans: &'a [Span],
+        limit: f64,
+        breaks: &'a [u32],
+        direction: BandDirection,
+    ) -> Self {
+        Self {
+            full,
+            spans,
+            limit,
+            breaks,
+            direction,
+            bound: vocabulary().render.pages_max,
+            last_index: spans.last().map_or(0, |span| span.1.saturating_sub(1)),
+            band: Vec::new(),
+            run: None,
+            extent: 0.0,
+            count: 0,
+        }
+    }
+
+    /// Close the band being built, if it holds any span, and pass it to `emit`.
+    fn close(&mut self, emit: &mut impl FnMut(&mut Vec<Span>) -> bool) -> bool {
+        if let Some((first, last)) = self.run.take() {
+            self.band.push((first, last));
+        }
+        if self.band.is_empty() {
+            return true;
+        }
+        self.extent = 0.0;
+        self.count += 1;
+        let keep = emit(&mut self.band);
+        self.band.clear();
+        keep
+    }
+
+    /// Walk the bands, calling `emit` with each band's spans; stops and returns false when `emit`
+    /// returns false or the page bound is reached.
+    fn walk(mut self, mut emit: impl FnMut(&mut Vec<Span>) -> bool) -> bool {
+        for &(span_first, span_last) in self.spans {
+            for index in span_first..span_last {
+                let (start, end) = (offset(self.full, index), offset(self.full, index + 1));
+                let cell = end - start;
+                if cell <= 0.0 {
+                    continue;
+                }
+                // A break's `id` is a boundary — the number of rows or columns above it — so a
+                // column's own index, counted from zero, is one below the id a break after it
+                // states.
+                let broken = self
+                    .breaks
+                    .binary_search(&self.direction.break_key(index))
+                    .is_ok();
+                if !broken
+                    && self.extent > 0.0
+                    && self.extent + cell > self.limit + page::FIT
+                    && !self.close(&mut emit)
+                {
+                    return false;
+                }
+                if let Some((run_start, run_end)) = self.run
+                    && run_end != index
+                {
+                    self.band.push((run_start, run_end));
+                    self.run = None;
+                }
+                self.run = Some(match self.run {
+                    Some((run_start, _)) => (run_start, index + 1),
+                    None => (index, index + 1),
+                });
+                self.extent += cell;
+                if broken && !self.close(&mut emit) {
+                    return false;
+                }
+                // The bound stops the walk, not a band the sheet's own last row closes.
+                if self.count >= self.bound && index < self.last_index {
+                    return false;
+                }
+            }
+        }
+        if !self.close(&mut emit) {
+            return false;
+        }
+        if self.count == 0 {
+            self.band.push(self.direction.empty());
+            return emit(&mut self.band);
+        }
+        true
+    }
+
+    /// The bands this axis holds, and whether all of its indices were banded.
+    fn bands(self) -> (Vec<Vec<Span>>, bool) {
+        let mut bands = Vec::new();
+        let complete = self.walk(|band| {
+            bands.push(std::mem::take(band));
+            true
+        });
+        (bands, complete)
+    }
+
+    /// Whether the axis bands into at most `pages` bands without truncation.
+    fn fits(self, pages: usize) -> bool {
+        let mut count = 0_usize;
+        self.walk(|_| {
+            count += 1;
+            count <= pages
+        })
+    }
+}
+
+/// The row bands a sheet's pages hold, each as the spans of rows it draws, and whether the sheet's
+/// rows were all banded.
+fn row_bands(
+    sheet: &Worksheet,
+    rows: &[f64],
+    spans: &[Span],
+    down: f64,
+    honour_breaks: bool,
+) -> (Vec<Vec<Span>>, bool) {
+    let breaks = if honour_breaks {
+        sheet.row_breaks.as_slice()
     } else {
-        let mut start: Option<u32> = None;
-        let mut start_x = 0.0;
-        for column in 0..=sheet.max_column {
-            let (left, right) = (offset(columns, column), offset(columns, column + 1));
-            if right <= left {
-                continue;
-            }
-            let first = *start.get_or_insert(column);
-            if first == column {
-                start_x = left;
-            }
-            // A break's `id` is a boundary — the number of rows or columns above it — so a column's
-            // own index, counted from zero, is one below the id a break after it states.
-            if sheet.col_breaks.binary_search(&(column + 1)).is_ok() {
-                bands.push((first, column + 1));
-                start = None;
-            } else if column > first && right - start_x > across {
-                bands.push((first, column));
-                start = Some(column);
-                start_x = left;
-            }
-            if bands.len() >= bound && column < sheet.max_column {
-                return (bands, false);
-            }
-        }
-        if let Some(first) = start {
-            bands.push((first, sheet.max_column + 1));
-        }
-    }
-    if bands.is_empty() {
-        // A sheet stating no column is still a page, as one stating no row is.
-        bands.push((0, 1));
-    }
-    (bands, true)
+        &[]
+    };
+    BandAxis::new(rows, spans, down, breaks, BandDirection::Rows).bands()
+}
+
+/// The column bands a sheet's pages hold, each as the spans of columns it draws, and whether the
+/// sheet's columns were all banded.
+fn column_bands(
+    sheet: &Worksheet,
+    columns: &[f64],
+    spans: &[Span],
+    across: f64,
+    honour_breaks: bool,
+) -> (Vec<Vec<Span>>, bool) {
+    let breaks = if honour_breaks {
+        sheet.col_breaks.as_slice()
+    } else {
+        &[]
+    };
+    BandAxis::new(columns, spans, across, breaks, BandDirection::Columns).bands()
+}
+
+/// Whether `spans` band into at most `limit` column bands at width `across`.
+fn column_bands_fit(columns: &[f64], spans: &[Span], across: f64, limit: usize) -> bool {
+    BandAxis::new(columns, spans, across, &[], BandDirection::Columns).fits(limit)
+}
+
+/// Whether `spans` band into at most `limit` row bands at height `down`.
+fn row_bands_fit(rows: &[f64], spans: &[Span], down: f64, limit: usize) -> bool {
+    BandAxis::new(rows, spans, down, &[], BandDirection::Rows).fits(limit)
 }
 
 /// The edge one border style states in `ink`: its width, dash and compound form.
@@ -4655,6 +6209,265 @@ type BoxCache = std::cell::RefCell<HashMap<(u32, u32), Option<BoxBounds>>>;
 /// A row's occupied column intervals, shared across a band's overflow tests.
 type Intervals = Rc<Vec<(u32, u32)>>;
 
+/// One page's compacted column or row axis: the page coordinate of each sheet index's start and
+/// the spans of sheet indices it draws. Only the drawn spans are stored, so a sheet reaching a far
+/// row costs the span it draws rather than the grid it sits in.
+struct Axis {
+    offsets: Vec<f64>,
+    spans: Vec<Span>,
+}
+
+impl Axis {
+    /// Build an axis over `spans` of sheet indices from `min` to `max`, with `size` giving each
+    /// index's extent. Indices outside the spans take no room and no storage; the spans keep the
+    /// order given, so repeated title spans stand ahead of the content they precede.
+    fn new(spans: Vec<Span>, min: u32, max: u32, size: impl Fn(u32) -> f64) -> Self {
+        let spans: Vec<Span> = spans
+            .into_iter()
+            .map(|(first, last)| (first.max(min), last.min(max.saturating_add(1))))
+            .filter(|(first, last)| first < last)
+            .collect();
+        let mut offsets = Vec::new();
+        let mut at = 0.0;
+        for &(first, last) in &spans {
+            offsets.push(at);
+            for index in first..last {
+                at += size(index);
+                offsets.push(at);
+            }
+        }
+        Self { offsets, spans }
+    }
+
+    /// The page-content start and end of cell `index`. A cell no span draws clamps directionally:
+    /// its start to the next drawn span in sheet order and its end to the previous one, so a range
+    /// clipped into a gap keeps its drawn extent; the pair is inverted when page order reorders
+    /// the spans around the gap.
+    fn cell_bounds(&self, index: u32) -> (f64, f64) {
+        if self.spans.is_empty() {
+            return (0.0, 0.0);
+        }
+        let (first_drawn, last_drawn) = (self.first(), self.last());
+        if index < first_drawn {
+            return (0.0, 0.0);
+        }
+        if index >= last_drawn {
+            let end = self.end();
+            return (end, end);
+        }
+        let mut base = 0_usize;
+        for &(first, last) in &self.spans {
+            if index >= first && index < last {
+                let offset = base + (index - first) as usize;
+                return (self.offsets[offset], self.offsets[offset + 1]);
+            }
+            base += (last - first) as usize + 1;
+        }
+        let mut base = 0_usize;
+        let mut previous_last = 0_u32;
+        let mut next_first = u32::MAX;
+        let mut start = self.end();
+        let mut end = 0.0;
+        for &(first, last) in &self.spans {
+            let span_start = self.offsets[base];
+            let span_end = self.offsets[base + (last - first) as usize];
+            if last <= index && last > previous_last {
+                previous_last = last;
+                end = span_end;
+            }
+            if first >= index && first < next_first {
+                next_first = first;
+                start = span_start;
+            }
+            base += (last - first) as usize + 1;
+        }
+        (start, end)
+    }
+
+    /// The page-content coordinate of cell `index`'s start.
+    fn cell_start(&self, index: u32) -> f64 {
+        self.cell_bounds(index).0
+    }
+
+    /// The page-content coordinate of cell `index`'s end.
+    fn cell_end(&self, index: u32) -> f64 {
+        self.cell_bounds(index).1
+    }
+
+    /// The page-content start of cell `index`, extended by the sheet offset when `index` lies
+    /// outside every drawn span.
+    fn full_start(&self, full: &[f64], index: u32) -> f64 {
+        let start = self.cell_start(index);
+        if self.spans.is_empty() {
+            return start;
+        }
+        let (first, last) = (self.first(), self.last());
+        if index < first {
+            start + offset(full, index) - offset(full, first)
+        } else if index >= last {
+            start + offset(full, index) - offset(full, last)
+        } else {
+            start
+        }
+    }
+
+    /// The page-content end of cell `index`, extended by the sheet offset when `index` lies
+    /// outside every drawn span.
+    fn full_end(&self, full: &[f64], index: u32) -> f64 {
+        let end = self.cell_end(index);
+        if self.spans.is_empty() {
+            return end;
+        }
+        let (first, last) = (self.first(), self.last());
+        let after = index.saturating_add(1);
+        if index < first {
+            end + offset(full, after) - offset(full, first)
+        } else if index >= last {
+            end + offset(full, after) - offset(full, last)
+        } else {
+            end
+        }
+    }
+
+    /// The page-content coordinate of a sheet coordinate, by the span that draws it. A coordinate
+    /// shared by spans in page order takes the largest page position; one in an undrawn gap
+    /// collapses to the previous drawn span's end; one outside the drawn spans keeps its sheet
+    /// offset from the axis's own start or end.
+    fn sheet_position(&self, full: &[f64], sheet: f64) -> f64 {
+        if self.spans.is_empty() {
+            return 0.0;
+        }
+        let (min_start, max_end) = (offset(full, self.first()), offset(full, self.last()));
+        let mut base = 0_usize;
+        let mut inside = None;
+        let mut boundary: Option<f64> = None;
+        let mut previous: Option<(f64, f64)> = None;
+        for &(first, last) in &self.spans {
+            let start = offset(full, first);
+            let end = offset(full, last);
+            let page_start = self.offsets[base];
+            let page_end = self.offsets[base + (last - first) as usize];
+            if sheet > start && sheet < end {
+                inside = Some(page_start + (sheet - start));
+            } else if (sheet - end).abs() <= page::FIT || (sheet - start).abs() <= page::FIT {
+                let position = if (sheet - end).abs() <= page::FIT {
+                    page_end
+                } else {
+                    page_start
+                };
+                boundary = Some(boundary.map_or(position, |current: f64| current.max(position)));
+            }
+            if end <= sheet && previous.is_none_or(|(previous_end, _)| end > previous_end) {
+                previous = Some((end, page_end));
+            }
+            base += (last - first) as usize + 1;
+        }
+        if let Some(position) = inside.or(boundary) {
+            return position;
+        }
+        if sheet <= min_start {
+            return sheet - min_start;
+        }
+        if sheet >= max_end {
+            return self.end() + (sheet - max_end);
+        }
+        previous.map_or_else(|| self.end(), |(_, position)| position)
+    }
+
+    /// The page-content extent of the axis.
+    fn end(&self) -> f64 {
+        self.offsets.last().copied().unwrap_or(0.0)
+    }
+
+    /// Whether the page draws sheet index `index`.
+    fn contains(&self, index: u32) -> bool {
+        contains_index(&self.spans, index)
+    }
+
+    /// The spans of sheet indices the page draws.
+    fn spans(&self) -> &[Span] {
+        &self.spans
+    }
+
+    /// The first sheet index the page draws.
+    fn first(&self) -> u32 {
+        self.spans.iter().map(|span| span.0).min().unwrap_or(0)
+    }
+
+    /// One past the last sheet index the page draws.
+    fn last(&self) -> u32 {
+        self.spans.iter().map(|span| span.1).max().unwrap_or(0)
+    }
+
+    /// Every sheet index the page draws, in page order.
+    fn indices(&self) -> impl Iterator<Item = u32> + '_ {
+        self.spans.iter().flat_map(|&(first, last)| first..last)
+    }
+}
+
+/// Whether any span holds `index`.
+fn contains_index(spans: &[Span], index: u32) -> bool {
+    spans
+        .iter()
+        .any(|&(first, last)| index >= first && index < last)
+}
+
+/// `spans` clipped to `[min, max_exclusive)`, sorted and with overlapping or touching spans merged.
+fn clipped_spans(spans: Vec<Span>, min: u32, max_exclusive: u32) -> Vec<Span> {
+    let mut clipped: Vec<Span> = spans
+        .into_iter()
+        .map(|(first, last)| (first.max(min), last.min(max_exclusive)))
+        .filter(|(first, last)| first < last)
+        .collect();
+    clipped.sort_unstable();
+    let mut merged: Vec<Span> = Vec::with_capacity(clipped.len());
+    for (first, last) in clipped {
+        match merged.last_mut() {
+            Some((_, end)) if first <= *end => *end = (*end).max(last),
+            _ => merged.push((first, last)),
+        }
+    }
+    merged
+}
+
+/// The parts of `base` that `remove` does not cover.
+fn subtract_spans(base: Span, remove: &[Span]) -> Vec<Span> {
+    let mut remaining = vec![base];
+    for &(remove_first, remove_last) in remove {
+        let mut next = Vec::new();
+        for (first, last) in remaining {
+            if remove_last <= first || remove_first >= last {
+                next.push((first, last));
+                continue;
+            }
+            if first < remove_first {
+                next.push((first, remove_first.min(last)));
+            }
+            if remove_last < last {
+                next.push((remove_last.max(first), last));
+            }
+        }
+        remaining = next;
+    }
+    remaining
+}
+
+/// The width of a set of column spans, using the sheet's full column offsets.
+fn spans_width(spans: &[Span], columns: &[f64]) -> f64 {
+    spans
+        .iter()
+        .map(|&(first, last)| offset(columns, last) - offset(columns, first))
+        .sum()
+}
+
+/// The height of a set of row spans, using the sheet's full row offsets.
+fn spans_height(spans: &[Span], rows: &[f64]) -> f64 {
+    spans
+        .iter()
+        .map(|&(first, last)| offset(rows, last) - offset(rows, first))
+        .sum()
+}
+
 /// The merged ranges intersecting a band, and each band row's merged column intervals.
 struct BandMerges {
     /// The merged ranges observable on the band.
@@ -4663,29 +6476,28 @@ struct BandMerges {
     columns: HashMap<u32, Intervals>,
 }
 
-/// The merged ranges intersecting a band and each row's merged column intervals, built in one sweep
-/// over the sheet's merges.
-fn band_merges(
-    sheet: &Worksheet,
-    first_column: u32,
-    last_column: u32,
-    first_row: u32,
-    last_row: u32,
-) -> BandMerges {
+/// The merged ranges intersecting a page and each page row's merged column intervals, built in one
+/// sweep over the sheet's merges.
+fn band_merges(sheet: &Worksheet, columns: &Axis, rows: &Axis) -> BandMerges {
     let mut ranges = Vec::new();
     let mut events: Vec<(u32, (u32, u32), bool)> = Vec::new();
     for range in &sheet.merges {
-        if range.first.1 >= last_row || range.last.1 < first_row {
+        let row_hit = rows
+            .spans()
+            .iter()
+            .any(|&(first, last)| range.first.1 < last && range.last.1 >= first);
+        let column_hit = columns
+            .spans()
+            .iter()
+            .any(|&(first, last)| range.first.0 < last && range.last.0 >= first);
+        if !row_hit {
             continue;
         }
-        if range.first.0 < last_column && range.last.0 >= first_column {
+        if column_hit {
             ranges.push(*range);
         }
-        let start = range.first.1.max(first_row);
-        let end = range.last.1.saturating_add(1).min(last_row);
-        if start >= end {
-            continue;
-        }
+        let start = range.first.1;
+        let end = range.last.1.saturating_add(1);
         let mut first = range.first.0;
         let mut last = range.last.0;
         while first <= last && sheet.hidden_column(first) {
@@ -4705,8 +6517,10 @@ fn band_merges(
     let mut index = 0;
     let mut dirty = true;
     let mut current: Option<Intervals> = None;
-    for row in first_row..last_row {
-        while index < events.len() && events[index].0 == row {
+    let mut page_rows: Vec<u32> = rows.indices().collect();
+    page_rows.sort_unstable();
+    for row in page_rows {
+        while index < events.len() && events[index].0 <= row {
             let (_, interval, add) = events[index];
             if add {
                 *active.entry(interval).or_default() += 1;
@@ -4753,14 +6567,17 @@ struct Band<'a> {
     faces: &'a Faces,
     /// The package, so the page that draws a picture decodes the part it names and no other.
     package: &'a Package<'a>,
-    columns: &'a [f64],
-    rows: &'a [f64],
-    first_column: u32,
-    last_column: u32,
-    first_row: u32,
-    last_row: u32,
-    origin_x: f64,
-    origin_y: f64,
+    columns: &'a Axis,
+    rows: &'a Axis,
+    /// The sheet's full column offsets, for a conditional bar spanning beyond this page and a
+    /// drawing anchored to the sheet's own columns.
+    full_columns: &'a [f64],
+    /// The sheet's full row offsets, for a drawing anchored to the sheet's own rows.
+    full_rows: &'a [f64],
+    /// The page's x where the content block starts.
+    left_pt: f64,
+    /// The page's y where the content block starts.
+    top_pt: f64,
     /// The wrapped lines each wrapped cell draws.
     wrapped: &'a HashMap<(u32, u32), Vec<String>>,
     /// Each conditional format's precomputed thresholds, by format index.
@@ -4805,18 +6622,29 @@ struct CellBox {
 impl Band<'_> {
     /// The page's own x for a content x, the scale applied.
     fn x(&self, content: f64) -> f64 {
-        self.sheet.geometry.left + content * self.sheet.scale
+        self.left_pt + content * self.sheet.scale
     }
 
     /// The page's own y for a content y.
     fn y(&self, content: f64) -> f64 {
-        self.sheet.geometry.top + content * self.sheet.scale
+        self.top_pt + content * self.sheet.scale
+    }
+
+    /// An anchor's box in this page's content coordinates: both ends map through the page's axes,
+    /// so a drawing spanning an undrawn gap does not keep the gap's extent.
+    fn anchored_box(&self, anchor: &Anchor) -> (f64, f64, f64, f64) {
+        let (left, top, width, height) = box_of(anchor, self.full_columns, self.full_rows);
+        let x = self.columns.sheet_position(self.full_columns, left);
+        let y = self.rows.sheet_position(self.full_rows, top);
+        let right = self.columns.sheet_position(self.full_columns, left + width);
+        let bottom = self.rows.sheet_position(self.full_rows, top + height);
+        (x, y, (right - x).max(0.0), (bottom - y).max(0.0))
     }
 
     /// Draw the band onto `page`.
     fn draw(&self, page: &mut Page, placements: &[Placement]) {
-        let right = offset(self.columns, self.last_column) - self.origin_x;
-        let bottom = offset(self.rows, self.last_row) - self.origin_y;
+        let right = self.columns.end();
+        let bottom = self.rows.end();
         if self.sheet.gridlines {
             self.gridlines(page, right, bottom);
         }
@@ -4824,13 +6652,12 @@ impl Band<'_> {
         self.name_split_merges(page);
         // Fills and the fill-shaped conditional formats stand behind every visible cell's text; a
         // merged range's anchor covers the whole box, and its covered cells paint nothing.
-        for row in self.first_row..self.last_row {
+        for row in self.rows.indices() {
             let Some(cells) = self.sheet.cells.get(&row) else {
                 continue;
             };
             for cell in cells {
-                if cell.column < self.first_column
-                    || cell.column >= self.last_column
+                if !self.columns.contains(cell.column)
                     || self.sheet.hidden_row(cell.row)
                     || self.sheet.hidden_column(cell.column)
                     || self.sheet.covered(cell.row, cell.column)
@@ -4846,7 +6673,7 @@ impl Band<'_> {
         }
         // A merged range whose anchor states another band continues its fill here.
         for range in &self.merges.ranges {
-            if range.first.0 >= self.first_column && range.first.1 >= self.first_row {
+            if self.columns.contains(range.first.0) && self.rows.contains(range.first.1) {
                 continue;
             }
             if self.sheet.hidden_row(range.first.1) || self.sheet.hidden_column(range.first.0) {
@@ -4861,12 +6688,12 @@ impl Band<'_> {
             self.paint_fill(page, &cell_box, &fill);
             self.draw_conditional_fill(page, anchor, &cell_box, range.last.0);
         }
-        for row in self.first_row..self.last_row {
+        for row in self.rows.indices() {
             let Some(cells) = self.sheet.cells.get(&row) else {
                 continue;
             };
             for cell in cells {
-                if cell.column < self.first_column || cell.column >= self.last_column {
+                if !self.columns.contains(cell.column) {
                     continue;
                 }
                 if cell.text.is_empty()
@@ -4891,16 +6718,16 @@ impl Band<'_> {
     /// A cell's box on the band, content coordinates: a merged range's anchor expands to the whole
     /// range, clipped to the band.
     fn cell_box(&self, row: u32, column: u32, right: f64, bottom: f64) -> CellBox {
-        let left = offset(self.columns, column) - self.origin_x;
-        let top = offset(self.rows, row) - self.origin_y;
+        let left = self.columns.cell_start(column);
+        let top = self.rows.cell_start(row);
         let (last_column, last_row) = self
             .sheet
             .merged
             .get(&(column, row))
             .copied()
             .unwrap_or((column, row));
-        let box_right = (offset(self.columns, last_column + 1) - self.origin_x).min(right);
-        let box_bottom = (offset(self.rows, last_row + 1) - self.origin_y).min(bottom);
+        let box_right = self.columns.cell_end(last_column).min(right);
+        let box_bottom = self.rows.cell_end(last_row).min(bottom);
         CellBox {
             last_column,
             left,
@@ -4912,26 +6739,26 @@ impl Band<'_> {
 
     /// The visible part of a merged range on this band, in content coordinates.
     fn merge_box(&self, range: Merge, right: f64, bottom: f64) -> CellBox {
-        let first_column = range.first.0.max(self.first_column);
-        let last_column = range.last.0.min(self.last_column.saturating_sub(1));
-        let first_row = range.first.1.max(self.first_row);
-        let last_row = range.last.1.min(self.last_row.saturating_sub(1));
+        let first_column = range.first.0.max(self.columns.first());
+        let last_column = range.last.0.min(self.columns.last().saturating_sub(1));
+        let first_row = range.first.1.max(self.rows.first());
+        let last_row = range.last.1.min(self.rows.last().saturating_sub(1));
         CellBox {
             last_column,
-            left: offset(self.columns, first_column) - self.origin_x,
-            top: offset(self.rows, first_row) - self.origin_y,
-            right: (offset(self.columns, last_column + 1) - self.origin_x).min(right),
-            bottom: (offset(self.rows, last_row + 1) - self.origin_y).min(bottom),
+            left: self.columns.cell_start(first_column),
+            top: self.rows.cell_start(first_row),
+            right: self.columns.cell_end(last_column).min(right),
+            bottom: self.rows.cell_end(last_row).min(bottom),
         }
     }
 
     /// Name a merged range a band's page break splits.
     fn name_split_merges(&self, page: &mut Page) {
         if self.merges.ranges.iter().any(|range| {
-            range.first.0 < self.first_column
-                || range.last.0 >= self.last_column
-                || range.first.1 < self.first_row
-                || range.last.1 >= self.last_row
+            !self.columns.contains(range.first.0)
+                || !self.columns.contains(range.last.0)
+                || !self.rows.contains(range.first.1)
+                || !self.rows.contains(range.last.1)
         }) {
             page.note(
                 vocabulary()
@@ -4966,7 +6793,12 @@ impl Band<'_> {
 
     /// The box bounds covering `(row, column)`, before its cell is looked up.
     fn box_bounds(&self, row: u32, column: u32) -> Option<BoxBounds> {
-        if row == 0 || self.sheet.hidden_row(row) || self.sheet.hidden_column(column) {
+        if row == 0
+            || !self.rows.contains(row)
+            || !self.columns.contains(column)
+            || self.sheet.hidden_row(row)
+            || self.sheet.hidden_column(column)
+        {
             return None;
         }
         match self.sheet.merge_at(row, column) {
@@ -4983,7 +6815,7 @@ impl Band<'_> {
         let mut intervals: Vec<(u32, u32)> = Vec::new();
         if let Some(cells) = self.sheet.cells.get(&row) {
             for cell in cells {
-                if self.sheet.hidden_column(cell.column) {
+                if self.sheet.hidden_column(cell.column) || !self.columns.contains(cell.column) {
                     continue;
                 }
                 if !cell.text.is_empty() {
@@ -5017,7 +6849,7 @@ impl Band<'_> {
         let index = intervals.partition_point(|interval| interval.1 <= cell_box.last_column);
         let interval = intervals.get(index)?;
         let first = interval.0.max(cell_box.last_column + 1);
-        Some(offset(self.columns, first) - self.origin_x)
+        Some(self.columns.cell_start(first))
     }
 
     /// The content x where the nearest occupied cell to the left ends, or `None` when no occupied
@@ -5027,18 +6859,18 @@ impl Band<'_> {
         let index = intervals.partition_point(|interval| interval.0 < cell.column);
         let interval = intervals.get(index.checked_sub(1)?)?;
         let last = interval.1.min(cell.column.saturating_sub(1));
-        Some(offset(self.columns, last + 1) - self.origin_x)
+        Some(self.columns.cell_end(last))
     }
 
     /// The printed grid: a hairline along every row's top and every column's left, and along the
     /// band's own last row and column.
     fn gridlines(&self, page: &mut Page, right: f64, bottom: f64) {
         let scale = self.sheet.scale;
-        for row in self.first_row..=self.last_row {
+        for row in self.rows.indices() {
             if self.sheet.hidden_row(row) {
                 continue;
             }
-            let y = offset(self.rows, row) - self.origin_y;
+            let y = self.rows.cell_start(row);
             page.push(Item::Rule(Rule {
                 x_pt: self.x(0.0),
                 y_pt: self.y(y),
@@ -5049,13 +6881,35 @@ impl Band<'_> {
                 restate: None,
             }));
         }
-        for column in self.first_column..=self.last_column {
+        if !self.rows.spans().is_empty() {
+            page.push(Item::Rule(Rule {
+                x_pt: self.x(0.0),
+                y_pt: self.y(self.rows.end()),
+                width_pt: right * scale,
+                height_pt: GRIDLINE_PT * scale,
+                colour: GRIDLINE_COLOUR,
+                transform: None,
+                restate: None,
+            }));
+        }
+        for column in self.columns.indices() {
             if self.sheet.hidden_column(column) {
                 continue;
             }
-            let x = offset(self.columns, column) - self.origin_x;
+            let x = self.columns.cell_start(column);
             page.push(Item::Rule(Rule {
                 x_pt: self.x(x),
+                y_pt: self.y(0.0),
+                width_pt: GRIDLINE_PT * scale,
+                height_pt: bottom * scale,
+                colour: GRIDLINE_COLOUR,
+                transform: None,
+                restate: None,
+            }));
+        }
+        if !self.columns.spans().is_empty() {
+            page.push(Item::Rule(Rule {
+                x_pt: self.x(self.columns.end()),
                 y_pt: self.y(0.0),
                 width_pt: GRIDLINE_PT * scale,
                 height_pt: bottom * scale,
@@ -5253,10 +7107,15 @@ impl Band<'_> {
     fn name_unsupported_conditional(&self, page: &mut Page) {
         for format in self.unsupported_conditional {
             if !format.ranges.iter().any(|range| {
-                range.first.0 < self.last_column
-                    && range.last.0 >= self.first_column
-                    && range.first.1 < self.last_row
-                    && range.last.1 >= self.first_row
+                self.columns
+                    .spans()
+                    .iter()
+                    .any(|&(first, last)| range.first.0 < last && range.last.0 >= first)
+                    && self
+                        .rows
+                        .spans()
+                        .iter()
+                        .any(|&(first, last)| range.first.1 < last && range.last.1 >= first)
             }) {
                 continue;
             }
@@ -5274,8 +7133,8 @@ impl Band<'_> {
     /// The full content span of a cell range, before a page band clips it.
     fn conditional_span(&self, first_column: u32, last_column: u32) -> (f64, f64) {
         (
-            offset(self.columns, first_column) - self.origin_x,
-            offset(self.columns, last_column + 1) - self.origin_x,
+            self.columns.full_start(self.full_columns, first_column),
+            self.columns.full_end(self.full_columns, last_column),
         )
     }
 
@@ -5426,7 +7285,7 @@ impl Band<'_> {
         } else {
             Horizontal::Left
         });
-        let overwide = offset(self.columns, cell.column + 1) - offset(self.columns, cell.column)
+        let overwide = self.columns.cell_end(cell.column) - self.columns.cell_start(cell.column)
             > self.sheet.geometry.across() / scale;
 
         let mut lines: Vec<String>;
@@ -5694,11 +7553,7 @@ impl Band<'_> {
             }
             return;
         };
-        if location.first.0 < self.first_column
-            || location.first.0 >= self.last_column
-            || location.first.1 < self.first_row
-            || location.first.1 >= self.last_row
-        {
+        if !self.columns.contains(location.first.0) || !self.rows.contains(location.first.1) {
             return;
         }
         let Some(values) = &sparkline.values else {
@@ -5719,10 +7574,10 @@ impl Band<'_> {
             );
             return;
         }
-        let left = offset(self.columns, location.first.0) - self.origin_x;
-        let top = offset(self.rows, location.first.1) - self.origin_y;
-        let box_right = (offset(self.columns, location.last.0 + 1) - self.origin_x).min(right);
-        let box_bottom = (offset(self.rows, location.last.1 + 1) - self.origin_y).min(bottom);
+        let left = self.columns.cell_start(location.first.0);
+        let top = self.rows.cell_start(location.first.1);
+        let box_right = self.columns.cell_end(location.last.0).min(right);
+        let box_bottom = self.rows.cell_end(location.last.1).min(bottom);
         if box_right <= left || box_bottom <= top {
             return;
         }
@@ -5782,12 +7637,12 @@ impl Band<'_> {
     /// left-over-above tie.
     fn draw_borders(&self, page: &mut Page, right: f64, bottom: f64) {
         let mut segments = Vec::new();
-        for row in self.first_row..self.last_row {
+        for row in self.rows.indices() {
             let Some(cells) = self.sheet.cells.get(&row) else {
                 continue;
             };
             for cell in cells {
-                if cell.column < self.first_column || cell.column >= self.last_column {
+                if !self.columns.contains(cell.column) {
                     continue;
                 }
                 if self.sheet.hidden_row(row)
@@ -5815,7 +7670,7 @@ impl Band<'_> {
             }
         }
         for range in &self.merges.ranges {
-            if range.first.0 >= self.first_column && range.first.1 >= self.first_row {
+            if self.columns.contains(range.first.0) && self.rows.contains(range.first.1) {
                 continue;
             }
             if self.sheet.hidden_row(range.first.1) || self.sheet.hidden_column(range.first.0) {
@@ -5855,10 +7710,10 @@ impl Band<'_> {
     ) {
         let (first_column, first_row, last_column, last_row) =
             (range.first.0, range.first.1, range.last.0, range.last.1);
-        let first_visible_column = first_column.max(self.first_column);
-        let last_visible_column = last_column.min(self.last_column.saturating_sub(1));
-        let first_visible_row = first_row.max(self.first_row);
-        let last_visible_row = last_row.min(self.last_row.saturating_sub(1));
+        let first_visible_column = first_column.max(self.columns.first());
+        let last_visible_column = last_column.min(self.columns.last().saturating_sub(1));
+        let first_visible_row = first_row.max(self.rows.first());
+        let last_visible_row = last_row.min(self.rows.last().saturating_sub(1));
         if first_visible_column > last_visible_column || first_visible_row > last_visible_row {
             return;
         }
@@ -5867,15 +7722,15 @@ impl Band<'_> {
         let own_right = self.edge_of(border.right.as_ref());
         let own_top = self.edge_of(border.top.as_ref());
         let own_bottom = self.edge_of(border.bottom.as_ref());
-        let left = offset(self.columns, first_visible_column) - self.origin_x;
-        let top = offset(self.rows, first_visible_row) - self.origin_y;
-        let right_edge = (offset(self.columns, last_visible_column + 1) - self.origin_x).min(right);
-        let bottom_edge = (offset(self.rows, last_visible_row + 1) - self.origin_y).min(bottom);
+        let left = self.columns.cell_start(first_visible_column);
+        let top = self.rows.cell_start(first_visible_row);
+        let right_edge = self.columns.cell_end(last_visible_column).min(right);
+        let bottom_edge = self.rows.cell_end(last_visible_row).min(bottom);
 
-        if first_column >= self.first_column {
+        if self.columns.contains(first_column) {
             let x = self.x(left);
-            for row in first_visible_row..=last_visible_row {
-                if self.sheet.hidden_row(row) {
+            for row in self.rows.indices() {
+                if row < first_visible_row || row > last_visible_row || self.sheet.hidden_row(row) {
                     continue;
                 }
                 let edge = if first_column > 0
@@ -5893,30 +7748,33 @@ impl Band<'_> {
                 };
                 segments.push(table::Segment {
                     edge,
-                    from: (x, self.y(offset(self.rows, row) - self.origin_y)),
-                    to: (x, self.y(offset(self.rows, row + 1) - self.origin_y)),
+                    from: (x, self.y(self.rows.cell_start(row))),
+                    to: (x, self.y(self.rows.cell_end(row))),
                 });
             }
         }
-        if last_column < self.last_column {
+        if self.columns.contains(last_column) {
             let x = self.x(right_edge);
-            for row in first_visible_row..=last_visible_row {
-                if self.sheet.hidden_row(row) {
+            for row in self.rows.indices() {
+                if row < first_visible_row || row > last_visible_row || self.sheet.hidden_row(row) {
                     continue;
                 }
                 if self.box_at(row, last_column + 1).is_none() {
                     segments.push(table::Segment {
                         edge: own_right.clone(),
-                        from: (x, self.y(offset(self.rows, row) - self.origin_y)),
-                        to: (x, self.y(offset(self.rows, row + 1) - self.origin_y)),
+                        from: (x, self.y(self.rows.cell_start(row))),
+                        to: (x, self.y(self.rows.cell_end(row))),
                     });
                 }
             }
         }
-        if first_row >= self.first_row {
+        if self.rows.contains(first_row) {
             let y = self.y(top);
-            for column in first_visible_column..=last_visible_column {
-                if self.sheet.hidden_column(column) {
+            for column in self.columns.indices() {
+                if column < first_visible_column
+                    || column > last_visible_column
+                    || self.sheet.hidden_column(column)
+                {
                     continue;
                 }
                 let edge = if first_row > 1
@@ -5934,27 +7792,30 @@ impl Band<'_> {
                 };
                 segments.push(table::Segment {
                     edge,
-                    from: (self.x(offset(self.columns, column) - self.origin_x), y),
-                    to: (self.x(offset(self.columns, column + 1) - self.origin_x), y),
+                    from: (self.x(self.columns.cell_start(column)), y),
+                    to: (self.x(self.columns.cell_end(column)), y),
                 });
             }
         }
-        if last_row < self.last_row {
+        if self.rows.contains(last_row) {
             let y = self.y(bottom_edge);
-            for column in first_visible_column..=last_visible_column {
-                if self.sheet.hidden_column(column) {
+            for column in self.columns.indices() {
+                if column < first_visible_column
+                    || column > last_visible_column
+                    || self.sheet.hidden_column(column)
+                {
                     continue;
                 }
                 if self.box_at(last_row + 1, column).is_none() {
                     segments.push(table::Segment {
                         edge: own_bottom.clone(),
-                        from: (self.x(offset(self.columns, column) - self.origin_x), y),
-                        to: (self.x(offset(self.columns, column + 1) - self.origin_x), y),
+                        from: (self.x(self.columns.cell_start(column)), y),
+                        to: (self.x(self.columns.cell_end(column)), y),
                     });
                 }
             }
         }
-        if first_column >= self.first_column && first_row >= self.first_row {
+        if self.columns.contains(first_column) && self.rows.contains(first_row) {
             let diagonal = self.edge_of(border.diagonal.as_ref());
             if !diagonal.is_none() {
                 if border.diagonal_up {
@@ -5986,10 +7847,10 @@ impl Band<'_> {
                 if !self.holds(anchor.first_column, anchor.first_row) {
                     return;
                 }
-                let (left, top, width, height) = box_of(anchor, self.columns, self.rows);
+                let (left, top, width, height) = self.anchored_box(anchor);
                 let frame = page::Frame {
-                    x: super::shape::held(self.x(left - self.origin_x)),
-                    y: super::shape::held(self.y(top - self.origin_y)),
+                    x: super::shape::held(self.x(left)),
+                    y: super::shape::held(self.y(top)),
                     width: super::shape::held(width * scale),
                     height: super::shape::held(height * scale),
                 };
@@ -6012,7 +7873,7 @@ impl Band<'_> {
                 if !self.holds(anchor.first_column, anchor.first_row) {
                     return;
                 }
-                let (left, top, width, height) = box_of(anchor, self.columns, self.rows);
+                let (left, top, width, height) = self.anchored_box(anchor);
                 let (boxed, placement, lost) = if plan.groups.is_empty() {
                     (
                         page::Frame {
@@ -6037,8 +7898,8 @@ impl Band<'_> {
                     (frame, placement, lost)
                 };
                 let frame = page::Frame {
-                    x: super::shape::held(self.x(boxed.x - self.origin_x)),
-                    y: super::shape::held(self.y(boxed.y - self.origin_y)),
+                    x: super::shape::held(self.x(boxed.x)),
+                    y: super::shape::held(self.y(boxed.y)),
                     width: super::shape::held(boxed.width * scale),
                     height: super::shape::held(boxed.height * scale),
                 };
@@ -6141,7 +8002,7 @@ impl Band<'_> {
         rels: &BTreeMap<String, String>,
     ) {
         let scale = self.sheet.scale;
-        let (left, top, width, height) = box_of(anchor, self.columns, self.rows);
+        let (left, top, width, height) = self.anchored_box(anchor);
         let ShapeBox {
             frame: boxed,
             placement,
@@ -6152,8 +8013,8 @@ impl Band<'_> {
             plan.properties.as_ref(),
         );
         let frame = page::Frame {
-            x: super::shape::held(self.x(boxed.x - self.origin_x)),
-            y: super::shape::held(self.y(boxed.y - self.origin_y)),
+            x: super::shape::held(self.x(boxed.x)),
+            y: super::shape::held(self.y(boxed.y)),
             width: super::shape::held(boxed.width * scale),
             height: super::shape::held(boxed.height * scale),
         };
@@ -6230,8 +8091,7 @@ impl Band<'_> {
     /// Whether a cell stands in this band. An anchor numbers its rows from zero and a band's rows
     /// from one.
     fn holds(&self, column: u32, row: u32) -> bool {
-        (self.first_column..self.last_column).contains(&column)
-            && (self.first_row..self.last_row).contains(&(row + 1))
+        self.columns.contains(column) && self.rows.contains(row + 1)
     }
 }
 
@@ -6317,7 +8177,7 @@ mod tests {
     /// [`super::render`] with the default formula input: no moment and no seed, so a volatile
     /// function is uncomputed and a random one uses a seed the engine derives.
     fn laid_out(parts: &[(String, Vec<u8>)], faces: &Faces) -> Result<Laid, Failure> {
-        super::render(parts, faces, &crate::FormulaInput::default())
+        super::render(parts, "book.xlsx", faces, &crate::FormulaInput::default())
     }
 
     /// The spreadsheet namespace a test workbook states.
@@ -6483,6 +8343,45 @@ mod tests {
         parts
     }
 
+    /// A workbook whose one sheet holds `rows`, names `defined` print setup, and anchors `body`
+    /// with `anchor`; `image` gives the drawing an image relationship and media part.
+    fn print_setup_book(
+        rows: &str,
+        defined: &str,
+        anchor: &str,
+        body: &str,
+        image: bool,
+    ) -> Vec<(String, Vec<u8>)> {
+        let data = sheet(rows);
+        let mut parts = book(&[("Data", &data, None)]);
+        parts[0].1 = format!(
+            "<workbook xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\"><sheets>\
+             <sheet name=\"Data\" sheetId=\"1\" r:id=\"rId1\"/></sheets>\
+             <definedNames>{defined}</definedNames></workbook>"
+        )
+        .into_bytes();
+        let relationships = if image {
+            format!(
+                "<Relationship Id=\"rId1\" Type=\"{REL_NS}/image\" \
+                 Target=\"../media/image1.png\"/>"
+            )
+        } else {
+            String::new()
+        };
+        drawing(&mut parts, &relationships, false);
+        if image {
+            parts.push((
+                "xl/media/image1.png".to_string(),
+                crate::test_support::build::png(),
+            ));
+        }
+        parts.push((
+            "xl/drawings/drawing1.xml".to_string(),
+            drawing_part(&format!("<twoCellAnchor>{anchor}{body}</twoCellAnchor>")).into_bytes(),
+        ));
+        parts
+    }
+
     /// The objects a sheet states for one object whose frame carries the shape `shape`.
     fn object_stating(shape: &str) -> String {
         format!(
@@ -6529,7 +8428,7 @@ mod tests {
     /// The baseline a row of `height` puts a default-aligned cell's text on: its descent reaches
     /// the inner bottom.
     fn bottom_baseline(height: f64) -> f64 {
-        let margin = Canvas::default().left;
+        let margin = sheet_canvas().top;
         margin + height - CELL_INSET_Y_PT - cell_metrics().descent_pt
     }
 
@@ -6538,7 +8437,7 @@ mod tests {
         let data = sheet(&format!("<row r=\"1\">{}</row>", cell("A1", "Hello")));
         let laid = laid_out(&book(&[("Data", &data, None)]), Faces::carried()).expect("it renders");
         assert_eq!(laid.pages.len(), 1);
-        let size = Canvas::default().size;
+        let size = sheet_canvas().size;
         let (width, height) = (size.width, size.height);
         assert!(
             (laid.pages[0].geometry.width_pt - width).abs() < 0.01,
@@ -6662,7 +8561,7 @@ mod tests {
         ));
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
         let line = lines_of(&laid.pages[0].items).remove(0);
-        let margin = Canvas::default().left;
+        let margin = sheet_canvas().left;
         let box_width = 3.0 * default_column_width();
         let expected = margin + (box_width - cell_width("Wide")) / 2.0;
         assert!(
@@ -6704,14 +8603,17 @@ mod tests {
 
     #[test]
     fn a_wide_column_whose_text_fits_does_not_swallow_another_column_s_loss() {
-        // The sheet asks for one page across, so its over-wide first column shares a page with the
-        // second: the first column's own text is short and left-aligned, drawn inside the page and no
-        // loss at all, and the second column's long value crosses the page's edge and is named by the
-        // finishing pass. A count of the runs in the wide column, rather than of the runs it puts
-        // outside, would take the second value's loss for one already named.
+        // The sheet asks for one page across with fit-to-page on, so its scaled first column
+        // shares a page with the second: the first column's own text is short and left-aligned,
+        // drawn inside the page and no loss at all, and the second column's long value crosses the
+        // page's edge and is named by the finishing pass. A count of the runs in the wide column,
+        // rather than of the runs it puts outside, would take the second value's loss for one
+        // already named.
         let long = "x".repeat(200);
         let data = format!(
-            "<worksheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\"><pageSetup fitToWidth=\"1\"/>\
+            "<worksheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\">\
+             <sheetPr><pageSetUpPr fitToPage=\"1\"/></sheetPr>\
+             <pageSetup fitToWidth=\"1\"/>\
              <cols><col min=\"1\" max=\"1\" width=\"255\" customWidth=\"1\"/></cols>\
              <sheetData><row r=\"1\">{}{}</row></sheetData></worksheet>",
             cell("A1", "Hi"),
@@ -6765,7 +8667,7 @@ mod tests {
             laid_out(&book(&[("Data", &stated, None)]), Faces::carried()).expect("it renders");
         let plain = lines_of(&plain.pages[0].items).remove(0);
         let stated = lines_of(&stated.pages[0].items).remove(0);
-        let margin = Canvas::default().left;
+        let margin = sheet_canvas().left;
         let column = column_width_pt(20.0);
         let expected_x = margin + column - CELL_INSET_X_PT - cell_width("42");
         assert!(
@@ -7425,6 +9327,33 @@ mod tests {
             "the shape is filled with the referenced picture"
         );
         assert_eq!(laid.pages[0].report.unshown.count(UnshownKind::Picture), 0);
+    }
+
+    #[test]
+    fn black_and_white_greyscales_a_picture_fill() {
+        let mut parts = drawing_book(
+            "<pageSetup blackAndWhite=\"1\"/>",
+            &[format!(
+                "{ANCHOR_BOX}<sp><nvSpPr><cNvPr id=\"2\" name=\"Picture\"/></nvSpPr>\
+                 <spPr><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom>\
+                 <a:blipFill><a:blip r:embed=\"rId1\"/></a:blipFill></spPr></sp>"
+            )],
+            &[("rId1", "image1.png")],
+            &[],
+        );
+        parts.push((
+            "xl/media/image1.png".to_string(),
+            crate::test_support::build::png(),
+        ));
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let shape = shape_of(&laid.pages[0]);
+        assert!(
+            matches!(
+                &shape.paths[0].fill,
+                Fill::Picture { treatment, .. } if treatment.greyscale
+            ),
+            "the picture is drawn without colour"
+        );
     }
 
     #[test]
@@ -8377,8 +10306,16 @@ mod tests {
     }
 
     #[test]
-    fn repeated_print_titles_are_named() {
-        let data = sheet(&format!("<row r=\"1\">{}</row>", cell("A1", "Hello")));
+    fn repeated_print_title_rows_are_drawn_on_every_page() {
+        let data = format!(
+            "<worksheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\"><sheetData>\
+             <row r=\"1\">{}</row><row r=\"2\">{}</row><row r=\"3\">{}</row>\
+             </sheetData><rowBreaks count=\"1\"><brk id=\"2\" max=\"1048575\"/></rowBreaks>\
+             </worksheet>",
+            cell("A1", "Header"),
+            cell("A2", "First"),
+            cell("A3", "Second")
+        );
         let mut parts = book(&[("Data", &data, None)]);
         parts[0].1 = format!(
             "<workbook xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\"><sheets>\
@@ -8388,18 +10325,29 @@ mod tests {
         )
         .into_bytes();
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
-        assert!(
-            laid.unshown.iter().any(|line| line.contains("titles")),
-            "{:?}",
-            laid.unshown
-        );
+        assert_eq!(laid.pages.len(), 2, "the row break makes two pages");
+        for page in &laid.pages {
+            let lines = lines_of(&page.items);
+            assert!(
+                lines.iter().any(|line| line.text.contains("Header")),
+                "the title row is drawn on every page: {lines:?}"
+            );
+        }
     }
 
     /// A defined name is read with the format's escape undone, as the reading and the computation
-    /// read it, so a `Print_Titles` name spelled with the escape is the same built-in name.
+    /// read it, so a `Print_Titles` name spelled with the escape repeats the same title.
     #[test]
-    fn print_titles_named_with_the_escape_are_recognised() {
-        let data = sheet(&format!("<row r=\"1\">{}</row>", cell("A1", "Hello")));
+    fn print_titles_named_with_the_escape_are_drawn() {
+        let data = format!(
+            "<worksheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\"><sheetData>\
+             <row r=\"1\">{}</row><row r=\"2\">{}</row><row r=\"3\">{}</row>\
+             </sheetData><rowBreaks count=\"1\"><brk id=\"2\" max=\"1048575\"/></rowBreaks>\
+             </worksheet>",
+            cell("A1", "Header"),
+            cell("A2", "First"),
+            cell("A3", "Body")
+        );
         let mut parts = book(&[("Data", &data, None)]);
         parts[0].1 = format!(
             "<workbook xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\"><sheets>\
@@ -8409,11 +10357,883 @@ mod tests {
         )
         .into_bytes();
         let laid = laid_out(&parts, Faces::carried()).expect("it renders");
-        assert!(
-            laid.unshown.iter().any(|line| line.contains("titles")),
-            "{:?}",
-            laid.unshown
+        assert_eq!(laid.pages.len(), 2, "the row break makes two pages");
+        for page in &laid.pages {
+            assert!(
+                lines_of(&page.items)
+                    .iter()
+                    .any(|line| line.text.contains("Header")),
+                "the escaped title name is recognised and drawn"
+            );
+        }
+    }
+
+    #[test]
+    fn repeated_print_title_columns_are_drawn_on_every_page() {
+        let data = format!(
+            "<worksheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\"><sheetData>\
+             <row r=\"1\">{}{}{}</row></sheetData>\
+             <colBreaks count=\"1\"><brk id=\"2\" max=\"16383\"/></colBreaks></worksheet>",
+            cell("A1", "Row"),
+            cell("B1", "One"),
+            cell("C1", "Two")
         );
+        let mut parts = book(&[("Data", &data, None)]);
+        parts[0].1 = format!(
+            "<workbook xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\"><sheets>\
+             <sheet name=\"Data\" sheetId=\"1\" r:id=\"rId1\"/></sheets>\
+             <definedNames><definedName name=\"_xlnm.Print_Titles\">Data!$A:$A</definedName>\
+             </definedNames></workbook>"
+        )
+        .into_bytes();
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert_eq!(laid.pages.len(), 2, "the column break makes two pages");
+        for page in &laid.pages {
+            assert!(
+                lines_of(&page.items)
+                    .iter()
+                    .any(|line| line.text.contains("Row")),
+                "the title column is drawn on every page"
+            );
+        }
+    }
+
+    /// The text of every run on `page`, joined with a separator.
+    fn page_text(page: &Page) -> String {
+        page.items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Text(text) => Some(text.text.clone()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("|")
+    }
+
+    #[test]
+    fn sheet_margins_default_to_excels_and_absent_sides_take_their_default() {
+        let data = sheet(&format!("<row r=\"1\">{}</row>", cell("A1", "Hi")));
+        let laid = laid_out(&book(&[("Data", &data, None)]), Faces::carried()).expect("it renders");
+        let line = lines_of(&laid.pages[0].items).remove(0);
+        let expected_x = vocabulary().page.sheet_margin_left_pt + CELL_INSET_X_PT;
+        assert!(
+            (line.x_pt - expected_x).abs() < 0.01,
+            "{} is not {expected_x}",
+            line.x_pt
+        );
+        let expected_y = bottom_baseline(default_row_height());
+        assert!(
+            (line.y_pt - expected_y).abs() < 0.01,
+            "{} is not {expected_y}",
+            line.y_pt
+        );
+        let stated = format!(
+            "<worksheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\">\
+             <sheetData><row r=\"1\">{}</row></sheetData>\
+             <pageMargins left=\"0.5\"/></worksheet>",
+            cell("A1", "Hi")
+        );
+        let laid =
+            laid_out(&book(&[("Data", &stated, None)]), Faces::carried()).expect("it renders");
+        let line = lines_of(&laid.pages[0].items).remove(0);
+        let expected_x = 0.5 * 72.0 + CELL_INSET_X_PT;
+        assert!(
+            (line.x_pt - expected_x).abs() < 0.01,
+            "the stated side moves the text: {} is not {expected_x}",
+            line.x_pt
+        );
+        let expected_y = bottom_baseline(default_row_height());
+        assert!(
+            (line.y_pt - expected_y).abs() < 0.01,
+            "an absent side keeps the sheet default: {} is not {expected_y}",
+            line.y_pt
+        );
+    }
+
+    #[test]
+    fn multiple_print_areas_print_in_order_and_exclude_outside_cells() {
+        let data = format!(
+            "<worksheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\"><sheetData>\
+             <row r=\"1\">{}{}{}</row><row r=\"2\">{}{}{}</row></sheetData></worksheet>",
+            cell("A1", "A1"),
+            cell("B1", "B1"),
+            cell("C1", "C1"),
+            cell("A2", "A2"),
+            cell("B2", "B2"),
+            cell("C2", "C2")
+        );
+        let mut parts = book(&[("Data", &data, None)]);
+        parts[0].1 = format!(
+            "<workbook xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\"><sheets>\
+             <sheet name=\"Data\" sheetId=\"1\" r:id=\"rId1\"/></sheets>\
+             <definedNames><definedName name=\"_xlnm.Print_Area\" localSheetId=\"0\">\
+             Data!$A$1:$A$2,Data!$C$1:$C$2</definedName></definedNames></workbook>"
+        )
+        .into_bytes();
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert_eq!(laid.pages.len(), 2, "one page per area");
+        let first = page_text(&laid.pages[0]);
+        assert!(
+            first.contains("A1") && first.contains("A2"),
+            "the first area is drawn: {first}"
+        );
+        assert!(
+            !first.contains("B1") && !first.contains("C1"),
+            "cells outside the first area are not drawn: {first}"
+        );
+        let second = page_text(&laid.pages[1]);
+        assert!(
+            second.contains("C1") && second.contains("C2"),
+            "the second area is drawn in order: {second}"
+        );
+    }
+
+    #[test]
+    fn over_then_down_page_order_swaps_the_band_axes() {
+        let data = format!(
+            "<worksheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\"><sheetData>\
+             <row r=\"1\">{}{}</row><row r=\"2\">{}{}</row></sheetData>\
+             <rowBreaks count=\"1\"><brk id=\"1\" max=\"1048575\"/></rowBreaks>\
+             <colBreaks count=\"1\"><brk id=\"1\" max=\"16383\"/></colBreaks></worksheet>",
+            cell("A1", "A1"),
+            cell("B1", "B1"),
+            cell("A2", "A2"),
+            cell("B2", "B2")
+        );
+        let laid = laid_out(&book(&[("Data", &data, None)]), Faces::carried()).expect("it renders");
+        let order: Vec<String> = laid.pages.iter().map(page_text).collect();
+        assert_eq!(order.len(), 4, "{order:?}");
+        assert!(
+            order[0].contains("A1") && order[1].contains("A2"),
+            "{order:?}"
+        );
+        let over = format!(
+            "<worksheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\"><sheetData>\
+             <row r=\"1\">{}{}</row><row r=\"2\">{}{}</row></sheetData>\
+             <pageSetup pageOrder=\"overThenDown\"/>\
+             <rowBreaks count=\"1\"><brk id=\"1\" max=\"1048575\"/></rowBreaks>\
+             <colBreaks count=\"1\"><brk id=\"1\" max=\"16383\"/></colBreaks></worksheet>",
+            cell("A1", "A1"),
+            cell("B1", "B1"),
+            cell("A2", "A2"),
+            cell("B2", "B2")
+        );
+        let laid = laid_out(&book(&[("Data", &over, None)]), Faces::carried()).expect("it renders");
+        let order: Vec<String> = laid.pages.iter().map(page_text).collect();
+        assert_eq!(order.len(), 4, "{order:?}");
+        assert!(
+            order[0].contains("A1") && order[1].contains("B1"),
+            "{order:?}"
+        );
+    }
+
+    #[test]
+    fn fit_to_page_scales_only_when_the_switch_is_on() {
+        let cells = format!(
+            "<row r=\"1\">{}{}{}</row>",
+            cell("A1", "Hi"),
+            cell("B1", "B"),
+            cell("C1", "C")
+        );
+        let cols = "<cols><col min=\"1\" max=\"3\" width=\"40\" customWidth=\"1\"/></cols>";
+        let ignored = format!(
+            "<worksheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\">\
+             <pageSetup fitToWidth=\"1\"/>{cols}<sheetData>{cells}</sheetData></worksheet>"
+        );
+        let laid =
+            laid_out(&book(&[("Data", &ignored, None)]), Faces::carried()).expect("it renders");
+        assert!(
+            laid.pages.len() > 1,
+            "fitToWidth without fitToPage is ignored"
+        );
+        let fitted = format!(
+            "<worksheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\">\
+             <sheetPr><pageSetUpPr fitToPage=\"1\"/></sheetPr>\
+             <pageSetup fitToWidth=\"1\"/>{cols}<sheetData>{cells}</sheetData></worksheet>"
+        );
+        let laid =
+            laid_out(&book(&[("Data", &fitted, None)]), Faces::carried()).expect("it renders");
+        assert_eq!(
+            laid.pages.len(),
+            1,
+            "fitToWidth one page scales to one page"
+        );
+        let line = lines_of(&laid.pages[0].items)
+            .into_iter()
+            .find(|line| line.text.contains("Hi"))
+            .expect("the cell is drawn");
+        assert!(
+            line.size_pt < CELL_SIZE_PT,
+            "the content is scaled down: {}",
+            line.size_pt
+        );
+        let enlarged = format!(
+            "<worksheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\">\
+             <sheetPr><pageSetUpPr fitToPage=\"1\"/></sheetPr>\
+             <pageSetup fitToWidth=\"2\"/><sheetData><row r=\"1\">{}</row></sheetData></worksheet>",
+            cell("A1", "Hi")
+        );
+        let laid =
+            laid_out(&book(&[("Data", &enlarged, None)]), Faces::carried()).expect("it renders");
+        let line = lines_of(&laid.pages[0].items)
+            .into_iter()
+            .find(|line| line.text.contains("Hi"))
+            .expect("the cell is drawn");
+        assert!(
+            (line.size_pt - CELL_SIZE_PT).abs() < 0.01,
+            "fit never enlarges content: {}",
+            line.size_pt
+        );
+    }
+
+    #[test]
+    fn fit_to_page_holds_the_schema_default_and_counts_repeated_titles_and_headings() {
+        let row: String = (0..30u32)
+            .map(|column| {
+                cell(
+                    &format!("{}1", crate::support::column_letters(column as usize)),
+                    "1",
+                )
+            })
+            .collect();
+        let cols = "<cols><col min=\"1\" max=\"30\" width=\"7\" customWidth=\"1\"/></cols>";
+        let wide = |setup: &str, options: &str, titles: Option<&str>| {
+            let data = format!(
+                "<worksheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\">\
+                 <sheetPr><pageSetUpPr fitToPage=\"1\"/></sheetPr>{options}{cols}\
+                 <sheetData><row r=\"1\">{row}</row></sheetData>{setup}</worksheet>"
+            );
+            let mut parts = book(&[("Data", &data, None)]);
+            if let Some(titles) = titles {
+                parts[0].1 = format!(
+                    "<workbook xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\"><sheets>\
+                     <sheet name=\"Data\" sheetId=\"1\" r:id=\"rId1\"/></sheets>\
+                     <definedNames><definedName name=\"_xlnm.Print_Titles\">Data!{titles}\
+                     </definedName></definedNames></workbook>"
+                )
+                .into_bytes();
+            }
+            laid_out(&parts, Faces::carried()).expect("it renders")
+        };
+        let default = wide("<pageSetup/>", "", None);
+        assert_eq!(
+            default.pages.len(),
+            1,
+            "fitToPage with no fit dimensions holds the schema's one page across and down"
+        );
+        let titled = wide("<pageSetup fitToWidth=\"2\"/>", "", Some("$A:$A"));
+        assert_eq!(
+            titled.pages.len(),
+            2,
+            "two pages across count the repeated title column on each"
+        );
+        let headed = wide(
+            "<pageSetup fitToWidth=\"2\"/>",
+            "<printOptions headings=\"1\"/>",
+            None,
+        );
+        assert_eq!(
+            headed.pages.len(),
+            2,
+            "two pages across count the heading band on each"
+        );
+    }
+
+    #[test]
+    fn printed_headings_draw_letters_and_numbers_and_shift_the_cells() {
+        let plain = sheet(&format!("<row r=\"1\">{}</row>", cell("A1", "Hi")));
+        let plain =
+            laid_out(&book(&[("Data", &plain, None)]), Faces::carried()).expect("it renders");
+        let plain_line = lines_of(&plain.pages[0].items)
+            .into_iter()
+            .find(|line| line.text.contains("Hi"))
+            .expect("the cell is drawn");
+        let headed = format!(
+            "<worksheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\">\
+             <printOptions headings=\"1\"/><sheetData><row r=\"1\">{}</row></sheetData></worksheet>",
+            cell("A1", "Hi")
+        );
+        let headed =
+            laid_out(&book(&[("Data", &headed, None)]), Faces::carried()).expect("it renders");
+        let text = page_text(&headed.pages[0]);
+        assert!(
+            text.contains('A') && text.contains('1') && text.contains("Hi"),
+            "the heading labels and cell are drawn: {text}"
+        );
+        let headed_line = lines_of(&headed.pages[0].items)
+            .into_iter()
+            .find(|line| line.text.contains("Hi"))
+            .expect("the cell is drawn");
+        assert!(
+            headed_line.x_pt > plain_line.x_pt + 1.0,
+            "the row-number band shifts the cell right"
+        );
+        assert!(
+            headed_line.y_pt > plain_line.y_pt + 1.0,
+            "the column-letter band shifts the cell down"
+        );
+    }
+
+    #[test]
+    fn centring_moves_each_page_s_content_block_inward() {
+        let plain = sheet(&format!("<row r=\"1\">{}</row>", cell("A1", "Hi")));
+        let plain =
+            laid_out(&book(&[("Data", &plain, None)]), Faces::carried()).expect("it renders");
+        let plain_line = lines_of(&plain.pages[0].items)
+            .into_iter()
+            .find(|line| line.text.contains("Hi"))
+            .expect("the cell is drawn");
+        let centred = format!(
+            "<worksheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\">\
+             <printOptions horizontalCentered=\"1\" verticalCentered=\"1\"/>\
+             <sheetData><row r=\"1\">{}</row></sheetData></worksheet>",
+            cell("A1", "Hi")
+        );
+        let centred =
+            laid_out(&book(&[("Data", &centred, None)]), Faces::carried()).expect("it renders");
+        let centred_line = lines_of(&centred.pages[0].items)
+            .into_iter()
+            .find(|line| line.text.contains("Hi"))
+            .expect("the cell is drawn");
+        assert!(
+            centred_line.x_pt > plain_line.x_pt + 1.0,
+            "the content block is centred horizontally"
+        );
+        assert!(
+            centred_line.y_pt > plain_line.y_pt + 1.0,
+            "the content block is centred vertically"
+        );
+    }
+
+    #[test]
+    fn black_and_white_draws_colours_as_grey() {
+        let styles = format!(
+            "<styleSheet xmlns=\"{MAIN_NS}\"><fonts count=\"1\"><font>\
+             <color rgb=\"FFFF0000\"/></font></fonts><fills count=\"2\">\
+             <fill><patternFill patternType=\"none\"/></fill>\
+             <fill><patternFill patternType=\"gray125\"/></fill></fills>\
+             <borders count=\"1\"><border/></borders>\
+             <cellXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/>\
+             </cellXfs></styleSheet>"
+        );
+        let data = format!(
+            "<worksheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\">\
+             <pageSetup blackAndWhite=\"1\"/><sheetData><row r=\"1\">\
+             <c r=\"A1\" s=\"0\" t=\"inlineStr\"><is><t>Red</t></is></c>\
+             </row></sheetData></worksheet>"
+        );
+        let laid = laid_out(&styled(&data, &styles), Faces::carried()).expect("it renders");
+        let text = laid.pages[0]
+            .items
+            .iter()
+            .find_map(|item| match item {
+                Item::Text(text) => Some(text),
+                _ => None,
+            })
+            .expect("the cell is drawn");
+        let colour = text.style.colour;
+        assert!(
+            (colour[0] - colour[1]).abs() < 1e-9 && (colour[1] - colour[2]).abs() < 1e-9,
+            "the colour is grey: {colour:?}"
+        );
+        assert!(colour[0] < 0.5, "red becomes dark grey: {colour:?}");
+    }
+
+    #[test]
+    fn draft_quality_is_named_as_an_unhonoured_print_option() {
+        let data = format!(
+            "<worksheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\">\
+             <pageSetup draft=\"1\"/><sheetData><row r=\"1\">{}</row>\
+             <row r=\"2\">{}</row></sheetData>\
+             <rowBreaks count=\"1\"><brk id=\"1\" max=\"1048575\"/></rowBreaks></worksheet>",
+            cell("A1", "First"),
+            cell("A2", "Second")
+        );
+        let laid = laid_out(&book(&[("Data", &data, None)]), Faces::carried()).expect("it renders");
+        assert_eq!(laid.pages.len(), 2);
+        assert_eq!(
+            laid.pages[0].report.unshown.count(UnshownKind::PrintOption),
+            1
+        );
+        assert_eq!(
+            laid.pages[1].report.unshown.count(UnshownKind::PrintOption),
+            0
+        );
+    }
+
+    #[test]
+    fn printed_headers_and_footers_draw_their_codes_and_name_what_they_cannot() {
+        let data = format!(
+            "<worksheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\">\
+             <sheetData><row r=\"1\">{}</row></sheetData>\
+             <headerFooter><oddHeader>&amp;LReport &amp;P of &amp;N&amp;R&amp;A &amp;F</oddHeader>\
+             <oddFooter>&amp;CDate &amp;D &amp;T</oddFooter></headerFooter></worksheet>",
+            cell("A1", "Hi")
+        );
+        let formula = crate::FormulaInput {
+            moment: Some(crate::Moment {
+                unix_seconds: 1_704_067_200,
+                zone_offset_minutes: 0,
+            }),
+            seed: None,
+        };
+        let laid = super::render(
+            &book(&[("Data", &data, None)]),
+            "book.xlsx",
+            Faces::carried(),
+            &formula,
+        )
+        .expect("it renders");
+        let text = page_text(&laid.pages[0]);
+        assert!(text.contains("Report 1 of 1"), "{text}");
+        assert!(text.contains("Data"), "{text}");
+        assert!(text.contains("book.xlsx"), "{text}");
+        assert!(text.contains("Date 2024-01-01 00:00"), "{text}");
+
+        let options = format!(
+            "<worksheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\">\
+             <sheetData><row r=\"1\">{}</row></sheetData>\
+             <pageSetup draft=\"1\"/>\
+             <headerFooter><oddHeader>&amp;LPicture &amp;G&amp;CStrike &amp;S&amp;RUnknown &amp;Z</oddHeader>\
+             <oddFooter>&amp;CDate &amp;D</oddFooter></headerFooter></worksheet>",
+            cell("A1", "Hi")
+        );
+        let laid =
+            laid_out(&book(&[("Data", &options, None)]), Faces::carried()).expect("it renders");
+        let stated = &laid.pages[0].report.stated;
+        assert!(
+            stated.contains(&vocabulary().marks.format("render_print_picture", &[])),
+            "{stated:?}"
+        );
+        assert!(
+            stated.contains(
+                &vocabulary()
+                    .marks
+                    .format("render_print_code_unhonoured", &[("code", "&S")])
+            ),
+            "{stated:?}"
+        );
+        assert!(
+            stated.contains(
+                &vocabulary()
+                    .marks
+                    .format("render_print_field_unknown", &[("code", "&Z")])
+            ),
+            "{stated:?}"
+        );
+        assert!(
+            stated.contains(
+                &vocabulary()
+                    .marks
+                    .format("render_print_moment_missing", &[])
+            ),
+            "{stated:?}"
+        );
+    }
+
+    #[test]
+    fn an_anchored_drawing_on_a_print_area_is_placed_at_the_print_area_s_origin() {
+        let shape = "<sp><nvSpPr><cNvPr id=\"2\" name=\"Box\"/></nvSpPr>\
+                     <spPr><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom>\
+                     <a:solidFill><a:srgbClr val=\"FF0000\"/></a:solidFill></spPr></sp>";
+        let picture = "<pic><nvPicPr><cNvPr id=\"2\" name=\"Picture\"/></nvPicPr>\
+                       <blipFill><a:blip r:embed=\"rId1\"/></blipFill></pic>";
+        let picture_shape = "<sp><nvSpPr><cNvPr id=\"2\" name=\"Picture\"/></nvSpPr>\
+                             <spPr><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom>\
+                             <a:blipFill><a:blip r:embed=\"rId1\"/></a:blipFill></spPr></sp>";
+        let anchor = "<from><col>2</col><colOff>0</colOff><row>2</row><rowOff>0</rowOff></from>\
+                      <to><col>3</col><colOff>0</colOff><row>3</row><rowOff>0</rowOff></to>";
+        let rows = format!(
+            "<row r=\"3\">{}{}</row><row r=\"4\">{}</row>",
+            cell("C3", "A"),
+            cell("D3", "B"),
+            cell("D4", "C")
+        );
+        let defined = "<definedName name=\"_xlnm.Print_Area\">Data!$C$3:$D$4</definedName>";
+        let canvas = sheet_canvas();
+        for body in [shape, picture, picture_shape] {
+            let parts = print_setup_book(&rows, defined, anchor, body, true);
+            let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+            assert_eq!(laid.pages.len(), 1);
+            let (left, top, right, bottom) = bounds_of(&laid.pages[0]);
+            assert!(
+                (left - canvas.left).abs() < 0.01,
+                "{left} vs {}",
+                canvas.left
+            );
+            assert!((top - canvas.top).abs() < 0.01, "{top} vs {}", canvas.top);
+            assert!(
+                (right - left - default_column_width()).abs() < 0.01,
+                "the drawing keeps its column's width: {}",
+                right - left
+            );
+            assert!(
+                (bottom - top - default_row_height()).abs() < 0.01,
+                "the drawing keeps its row's height: {}",
+                bottom - top
+            );
+        }
+    }
+
+    #[test]
+    fn an_anchored_drawing_spanning_a_print_title_gap_does_not_keep_the_gap_s_extent() {
+        let shape = "<sp><nvSpPr><cNvPr id=\"2\" name=\"Box\"/></nvSpPr>\
+                     <spPr><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom>\
+                     <a:solidFill><a:srgbClr val=\"FF0000\"/></a:solidFill></spPr></sp>";
+        let anchor = "<from><col>0</col><colOff>0</colOff><row>0</row><rowOff>0</rowOff></from>\
+                      <to><col>1</col><colOff>0</colOff><row>5</row><rowOff>0</rowOff></to>";
+        let mut rows = String::new();
+        for row in 1..=6 {
+            write!(
+                rows,
+                "<row r=\"{row}\">{}</row>",
+                cell(&format!("A{row}"), "x")
+            )
+            .expect("writing to a string cannot fail");
+        }
+        let defined = "<definedName name=\"_xlnm.Print_Area\">Data!$A$5:$A$6</definedName>\
+                       <definedName name=\"_xlnm.Print_Titles\">Data!$1:$2</definedName>";
+        let parts = print_setup_book(&rows, defined, anchor, shape, false);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert_eq!(laid.pages.len(), 1);
+        let (left, top, right, bottom) = bounds_of(&laid.pages[0]);
+        let canvas = sheet_canvas();
+        assert!(
+            (left - canvas.left).abs() < 0.01,
+            "{left} vs {}",
+            canvas.left
+        );
+        assert!((top - canvas.top).abs() < 0.01, "{top} vs {}", canvas.top);
+        assert!(
+            (right - left - default_column_width()).abs() < 0.01,
+            "{}",
+            right - left
+        );
+        assert!(
+            (bottom - top - 3.0 * default_row_height()).abs() < 0.01,
+            "the gap between the print title and the print area takes no height: {}",
+            bottom - top
+        );
+    }
+
+    #[test]
+    fn an_anchored_drawing_ending_at_a_middle_print_title_band_keeps_its_drawn_extent() {
+        let shape = "<sp><nvSpPr><cNvPr id=\"2\" name=\"Box\"/></nvSpPr>\
+                     <spPr><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom>\
+                     <a:solidFill><a:srgbClr val=\"FF0000\"/></a:solidFill></spPr></sp>";
+        let anchor = "<from><col>0</col><colOff>0</colOff><row>0</row><rowOff>0</rowOff></from>\
+                      <to><col>3</col><colOff>0</colOff><row>1</row><rowOff>0</rowOff></to>";
+        let rows = format!(
+            "<row r=\"1\">{}{}{}{}</row>",
+            cell("A1", "A"),
+            cell("B1", "B"),
+            cell("C1", "C"),
+            cell("D1", "D")
+        );
+        let defined = "<definedName name=\"_xlnm.Print_Area\">Data!$A$1:$D$1</definedName>\
+                       <definedName name=\"_xlnm.Print_Titles\">Data!$C:$C</definedName>";
+        let parts = print_setup_book(&rows, defined, anchor, shape, false);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert_eq!(laid.pages.len(), 1);
+        let (left, top, right, bottom) = bounds_of(&laid.pages[0]);
+        let canvas = sheet_canvas();
+        let title_width = default_column_width();
+        assert!(
+            (left - (canvas.left + title_width)).abs() < 0.01,
+            "the drawing starts after the repeated title column: {left} vs {}",
+            canvas.left + title_width
+        );
+        assert!((top - canvas.top).abs() < 0.01, "{top} vs {}", canvas.top);
+        assert!(
+            (right - left - 2.0 * default_column_width()).abs() < 0.01,
+            "the drawing keeps its drawn columns: {}",
+            right - left
+        );
+        assert!(
+            (bottom - top - default_row_height()).abs() < 0.01,
+            "{}",
+            bottom - top
+        );
+    }
+
+    #[test]
+    fn a_print_title_inside_the_print_area_does_not_split_it_into_extra_pages() {
+        let columns = format!(
+            "<row r=\"1\">{}{}{}{}</row>",
+            cell("A1", "A"),
+            cell("B1", "B"),
+            cell("C1", "C"),
+            cell("D1", "D")
+        );
+        let rows = format!(
+            "<row r=\"1\">{}</row><row r=\"2\">{}</row><row r=\"3\">{}</row><row r=\"4\">{}</row>",
+            cell("A1", "A"),
+            cell("A2", "B"),
+            cell("A3", "C"),
+            cell("A4", "D")
+        );
+        for (rows_xml, area, titles) in [
+            (columns, "Data!$A$1:$D$1", "Data!$C:$C"),
+            (rows, "Data!$A$1:$A$4", "Data!$2:$2"),
+        ] {
+            let data = sheet(&rows_xml);
+            let mut parts = book(&[("Data", &data, None)]);
+            parts[0].1 = format!(
+                "<workbook xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\"><sheets>\
+                 <sheet name=\"Data\" sheetId=\"1\" r:id=\"rId1\"/></sheets><definedNames>\
+                 <definedName name=\"_xlnm.Print_Area\">{area}</definedName>\
+                 <definedName name=\"_xlnm.Print_Titles\">{titles}</definedName>\
+                 </definedNames></workbook>"
+            )
+            .into_bytes();
+            let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+            assert_eq!(laid.pages.len(), 1, "{area} {titles}");
+            let text = page_text(&laid.pages[0]);
+            for letter in ["A", "B", "C", "D"] {
+                assert!(text.contains(letter), "{letter} in {text}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_print_formula_naming_two_sheets_keeps_only_the_first_sheet_s_ranges() {
+        let (sheet, ranges) = parse_print_formula("Data!$A$1:$B$2,Other!$C$3:$D$4,Data!$E$5:$F$6");
+        assert_eq!(sheet.as_deref(), Some("Data"));
+        assert_eq!(ranges.len(), 2);
+        assert_eq!(ranges[0].columns, Some((0, 2)));
+        assert_eq!(ranges[1].columns, Some((4, 6)));
+    }
+
+    #[test]
+    fn printed_header_sections_default_to_centre_and_consume_colour_and_style_codes() {
+        let header = |text: &str| {
+            let data = format!(
+                "<worksheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\">\
+                 <sheetData><row r=\"1\">{}</row></sheetData>\
+                 <headerFooter><oddHeader>{text}</oddHeader></headerFooter></worksheet>",
+                cell("A1", "Hi")
+            );
+            laid_out(&book(&[("Data", &data, None)]), Faces::carried()).expect("it renders")
+        };
+        let x_of = |text: &str, needle: &str| {
+            let laid = header(text);
+            lines_of(&laid.pages[0].items)
+                .into_iter()
+                .find(|line| line.text.contains(needle))
+                .map_or(f64::NAN, |line| line.x_pt)
+        };
+        let plain = x_of("Hello", "Hello");
+        let centred = x_of("&amp;CHello", "Hello");
+        let left = x_of("&amp;LHello", "Hello");
+        assert!(
+            (plain - centred).abs() < 0.01,
+            "unmarked header text is centred: {plain} vs {centred}"
+        );
+        assert!(centred > left + 1.0, "centre is right of left");
+
+        let laid = header("&amp;LBefore &amp;KFF0000After");
+        let text = page_text(&laid.pages[0]);
+        assert!(text.contains("Before") && text.contains("After"), "{text}");
+        assert!(
+            !text.contains("FF0000"),
+            "the colour argument is consumed: {text}"
+        );
+        assert!(
+            laid.pages[0].report.stated.contains(
+                &vocabulary()
+                    .marks
+                    .format("render_print_code_unhonoured", &[("code", "&K")])
+            ),
+            "{:?}",
+            laid.pages[0].report.stated
+        );
+        let laid = header("&amp;K01+000Theme");
+        let text = page_text(&laid.pages[0]);
+        assert!(
+            text.contains("Theme") && !text.contains("01+000"),
+            "the theme colour argument is consumed: {text}"
+        );
+
+        let laid = header("&amp;L&amp;\"Calibri,Bold\"Bold");
+        assert!(
+            laid.pages[0].items.iter().any(
+                |item| matches!(item, Item::Text(text) if text.text.contains("Bold") && text.style.bold)
+            ),
+            "the style suffix makes the text bold"
+        );
+        assert!(
+            !laid.pages[0]
+                .report
+                .stated
+                .iter()
+                .any(|line| line.contains("Calibri,Bold")),
+            "the style suffix is honoured, not named: {:?}",
+            laid.pages[0].report.stated
+        );
+        let laid = header("&amp;L&amp;\"Calibri,Wide\"Text");
+        assert!(
+            laid.pages[0]
+                .report
+                .stated
+                .contains(&vocabulary().marks.format(
+                    "render_print_code_unhonoured",
+                    &[("code", "&\"Calibri,Wide\"")]
+                )),
+            "{:?}",
+            laid.pages[0].report.stated
+        );
+        let laid = header("&amp;L&amp;\nText");
+        assert!(
+            laid.pages[0]
+                .report
+                .stated
+                .iter()
+                .all(|line| !line.contains('\n')),
+            "a document's line break is folded out of the report: {:?}",
+            laid.pages[0].report.stated
+        );
+    }
+
+    #[test]
+    fn unhonoured_print_options_and_clipped_print_areas_are_named() {
+        let options = |page_setup: &str, area: &str| {
+            let data = format!(
+                "<worksheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\">\
+                 <sheetData><row r=\"1\">{}</row></sheetData>{page_setup}</worksheet>",
+                cell("A1", "Hi")
+            );
+            let mut parts = book(&[("Data", &data, None)]);
+            if !area.is_empty() {
+                parts[0].1 = format!(
+                    "<workbook xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\"><sheets>\
+                     <sheet name=\"Data\" sheetId=\"1\" r:id=\"rId1\"/></sheets>\
+                     <definedNames><definedName name=\"_xlnm.Print_Area\">Data!{area}\
+                     </definedName></definedNames></workbook>"
+                )
+                .into_bytes();
+            }
+            laid_out(&parts, Faces::carried()).expect("it renders")
+        };
+        let named = options(
+            "<pageSetup cellComments=\"atEnd\" errors=\"dash\" copies=\"2\"/>",
+            "$A$1:$C$100",
+        );
+        assert_eq!(
+            named.pages[0]
+                .report
+                .unshown
+                .count(UnshownKind::PrintOption),
+            4,
+            "three unhonoured options and the clipped print area are named"
+        );
+        let defaults = options(
+            "<pageSetup cellComments=\"none\" errors=\"displayed\" copies=\"1\" \
+             usePrinterDefaults=\"1\" horizontalDpi=\"600\" verticalDpi=\"600\" \
+             paperWidth=\"0\" paperHeight=\"0\"/>",
+            "",
+        );
+        assert_eq!(
+            defaults.pages[0]
+                .report
+                .unshown
+                .count(UnshownKind::PrintOption),
+            0,
+            "attributes stating the format's defaults are not named"
+        );
+        let non_default = options(
+            "<pageSetup usePrinterDefaults=\"0\" horizontalDpi=\"300\" verticalDpi=\"600\" \
+             paperWidth=\"21000\"/>",
+            "",
+        );
+        assert_eq!(
+            non_default.pages[0]
+                .report
+                .unshown
+                .count(UnshownKind::PrintOption),
+            3,
+            "a printer-default, resolution or explicit paper dimension that differs from the \
+             schema is named"
+        );
+    }
+
+    #[test]
+    fn header_footer_scale_and_margin_alignment_follow_the_sheet() {
+        let header = |attributes: &str| {
+            let data = format!(
+                "<worksheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\">\
+                 <sheetData><row r=\"1\">{}</row></sheetData>\
+                 <pageSetup scale=\"50\"/><headerFooter {attributes}>\
+                 <oddHeader>&amp;LLeft</oddHeader></headerFooter></worksheet>",
+                cell("A1", "Hi")
+            );
+            laid_out(&book(&[("Data", &data, None)]), Faces::carried()).expect("it renders")
+        };
+        let default = header("");
+        let line = lines_of(&default.pages[0].items)
+            .into_iter()
+            .find(|line| line.text.contains("Left"))
+            .expect("the header is drawn");
+        assert!(
+            (line.size_pt - CELL_SIZE_PT * 0.5).abs() < 0.01,
+            "{}",
+            line.size_pt
+        );
+        assert!(
+            (line.x_pt - sheet_canvas().left).abs() < 0.01,
+            "{}",
+            line.x_pt
+        );
+        let unscaled = header("scaleWithDoc=\"0\" alignWithMargins=\"0\"");
+        let line = lines_of(&unscaled.pages[0].items)
+            .into_iter()
+            .find(|line| line.text.contains("Left"))
+            .expect("the header is drawn");
+        assert!(
+            (line.size_pt - CELL_SIZE_PT).abs() < 0.01,
+            "{}",
+            line.size_pt
+        );
+        assert!(line.x_pt.abs() < 0.01, "{}", line.x_pt);
+    }
+
+    #[test]
+    fn printed_page_numbers_run_across_sheets_and_restart_when_stated() {
+        let first = format!(
+            "<worksheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\"><sheetData>\
+             <row r=\"1\">{}</row><row r=\"2\">{}</row></sheetData>\
+             <rowBreaks count=\"1\"><brk id=\"1\" max=\"1048575\"/></rowBreaks>\
+             <headerFooter differentFirst=\"1\" differentOddEven=\"1\">\
+             <oddHeader>&amp;LOdd &amp;P/&amp;N</oddHeader>\
+             <evenHeader>&amp;LEven &amp;P/&amp;N</evenHeader>\
+             <firstHeader>&amp;LFirst &amp;P/&amp;N</firstHeader></headerFooter></worksheet>",
+            cell("A1", "A1"),
+            cell("A2", "A2")
+        );
+        let second = format!(
+            "<worksheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\">\
+             <pageSetup useFirstPageNumber=\"1\" firstPageNumber=\"5\"/>\
+             <sheetData><row r=\"1\">{}</row><row r=\"2\">{}</row></sheetData>\
+             <rowBreaks count=\"1\"><brk id=\"1\" max=\"1048575\"/></rowBreaks>\
+             <headerFooter differentOddEven=\"1\">\
+             <oddHeader>&amp;LOdd &amp;P/&amp;N</oddHeader>\
+             <evenHeader>&amp;LEven &amp;P/&amp;N</evenHeader></headerFooter></worksheet>",
+            cell("A1", "B1"),
+            cell("A2", "B2")
+        );
+        let mut parts = book(&[("First", &first, None), ("Second", &second, None)]);
+        parts[0].1 = format!(
+            "<workbook xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\"><sheets>\
+             <sheet name=\"First\" sheetId=\"1\" r:id=\"rId1\"/>\
+             <sheet name=\"Second\" sheetId=\"2\" r:id=\"rId2\"/></sheets></workbook>"
+        )
+        .into_bytes();
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert_eq!(laid.pages.len(), 4);
+        let texts: Vec<String> = laid.pages.iter().map(page_text).collect();
+        assert!(texts[0].contains("First 1/4"), "{texts:?}");
+        assert!(texts[1].contains("Even 2/4"), "{texts:?}");
+        assert!(texts[2].contains("Odd 5/4"), "{texts:?}");
+        assert!(texts[3].contains("Even 6/4"), "{texts:?}");
     }
 
     #[test]
@@ -8472,7 +11292,7 @@ mod tests {
         let laid =
             laid_out(&book(&[("Data", &stated, None)]), Faces::carried()).expect("it renders");
         let line = lines_of(&laid.pages[0].items).remove(0);
-        let margin = Canvas::default().left;
+        let margin = sheet_canvas().left;
         let expected_x = margin + column_width_pt(20.0) - CELL_INSET_X_PT - cell_width("42");
         assert!(
             (line.x_pt - expected_x).abs() < 0.01,
@@ -8523,7 +11343,7 @@ mod tests {
 
     #[test]
     fn a4_is_drawn_at_the_vocabulary_s_own_page() {
-        let size = Canvas::default().size;
+        let size = sheet_canvas().size;
         assert_eq!(paper_size(9), Some(size));
         assert_eq!(paper_size(10), Some(size));
     }
@@ -8676,8 +11496,8 @@ mod tests {
         // and the nested group without a transform leaves that placement alone.
         let column = super::default_column_width();
         let row = super::default_row_height();
-        let left = page::Canvas::default().left + 10.0 * (2.0 * column / 50.0);
-        let top = page::Canvas::default().top + row + 5.0 * (row / 25.0);
+        let left = sheet_canvas().left + 10.0 * (2.0 * column / 50.0);
+        let top = sheet_canvas().top + row + 5.0 * (row / 25.0);
         let right = left + 20.0 * (2.0 * column / 50.0);
         let bottom = top + 10.0 * (row / 25.0);
         for (name, actual) in [("placed", placed), ("nested", nested)] {
@@ -8967,7 +11787,7 @@ mod tests {
             wrapped_y.iter().any(|y| (*y - wrapped_y[0]).abs() > 1.0),
             "the long text wraps to more than one line: {lines:?}"
         );
-        let margin = Canvas::default().left;
+        let margin = sheet_canvas().left;
         let next = lines
             .iter()
             .find(|line| line.text == "next")
@@ -9137,7 +11957,7 @@ mod tests {
             }),
             "the continuation draws its clipped vertical border: {continuation:?}"
         );
-        let margin = vocabulary().page.margin_pt;
+        let margin = sheet_canvas().top;
         let horizontal: Vec<&Rule> = continuation
             .iter()
             .copied()
@@ -9437,7 +12257,7 @@ mod tests {
         runs.sort_by(|left, right| left.geometry.x_pt.total_cmp(&right.geometry.x_pt));
         assert_eq!(runs.len(), 3, "{runs:?}");
         let metrics = cell_metrics();
-        let margin = Canvas::default().top;
+        let margin = sheet_canvas().top;
         let top = margin + CELL_INSET_Y_PT + metrics.ascent_pt;
         let center = margin + (30.0 - metrics.text_height_pt) / 2.0 + metrics.ascent_pt;
         let bottom = margin + 30.0 - CELL_INSET_Y_PT - metrics.descent_pt;
@@ -9466,7 +12286,7 @@ mod tests {
         );
         let laid = laid_out(&book(&[("Data", &data, None)]), Faces::carried()).expect("it renders");
         let line = lines_of(&laid.pages[0].items).remove(0);
-        let margin = Canvas::default().left;
+        let margin = sheet_canvas().left;
         assert!(
             (line.x_pt - (margin + CELL_INSET_X_PT)).abs() < 0.01,
             "{}",
@@ -9794,6 +12614,19 @@ mod tests {
             geometry: Canvas::default(),
             scale: 1.0,
             fit: (None, None),
+            fit_to_page: false,
+            page_order: PageOrder::DownThenOver,
+            black_and_white: false,
+            draft: false,
+            unhonoured_print_options: 0,
+            print_headings: false,
+            horizontal_centered: false,
+            vertical_centered: false,
+            print_areas: Vec::new(),
+            print_titles: PrintTitles::default(),
+            header_footer: HeaderFooter::default(),
+            use_first_page_number: false,
+            first_page_number: None,
             columns: Vec::new(),
             column_of: Vec::new(),
             rows: HashMap::new(),

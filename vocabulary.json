@@ -523,6 +523,7 @@
     "formula_total_work_max": 200000000,
     "formula_iterations_max": 1000,
     "formula_derived_passes_max": 8,
+    "docx_header_passes_max": 7,
     "formula_name_length_max": 255,
     "part_fault_chars_max": 240
   },
@@ -644,7 +645,15 @@
       ]
     ],
     "header_pt": 35.4,
-    "footer_pt": 35.4
+    "footer_pt": 35.4,
+    "slide_width_pt": 720.0,
+    "slide_height_pt": 540.0,
+    "sheet_margin_left_pt": 50.4,
+    "sheet_margin_right_pt": 50.4,
+    "sheet_margin_top_pt": 54.0,
+    "sheet_margin_bottom_pt": 54.0,
+    "sheet_header_pt": 21.6,
+    "sheet_footer_pt": 21.6
   },
   "create": {
     "heading_size_points": [
@@ -4974,8 +4983,32 @@
         "rendering"
       ]
     },
-    "render_print_titles": {
-      "text": "the workbook repeats its row and column titles on every page; they were not drawn",
+    "render_print_field_unknown": {
+      "text": "a printed header or footer states the field code {code}, which this renderer does not know",
+      "printed_by": [
+        "rendering"
+      ]
+    },
+    "render_print_code_unhonoured": {
+      "text": "a printed header or footer states the formatting code {code}, which this renderer cannot draw",
+      "printed_by": [
+        "rendering"
+      ]
+    },
+    "render_print_picture": {
+      "text": "a printed header or footer states a picture code, which this renderer does not draw",
+      "printed_by": [
+        "rendering"
+      ]
+    },
+    "render_print_moment_missing": {
+      "text": "a printed date or time field is stated, and no moment was given, so it prints nothing",
+      "printed_by": [
+        "rendering"
+      ]
+    },
+    "render_page_count_unsettled": {
+      "text": "the page count a header or footer states did not settle; the last count is drawn",
       "printed_by": [
         "rendering"
       ]
@@ -5315,9 +5348,45 @@
       ]
     },
     "render_slide_size_ignored": {
-      "text": "the deck states a slide {axis} that is no finite number of points; the {axis} is drawn at the default page's {default_pt} points",
+      "text": "the deck states a slide {axis} that is not a positive number of points; the {axis} is drawn at the default page's {default_pt} points",
       "printed_by": [
         "rendering"
+      ]
+    },
+    "render_slide_size_absent": {
+      "text": "the deck states no slide size; the page is drawn at the format's assumed {width} by {height} points",
+      "printed_by": [
+        "rendering"
+      ]
+    },
+    "render_slide_size_axis_absent": {
+      "text": "the deck states no slide {axis}; the {axis} is drawn at the default page's {default_pt} points",
+      "printed_by": [
+        "rendering"
+      ]
+    },
+    "render_unshown_background": {
+      "text": "{count} background{s} not drawn",
+      "printed_by": [
+        "rendering"
+      ]
+    },
+    "render_background_form_unshown": {
+      "text": "the page's background states a form this renderer does not draw; its stated colour is drawn",
+      "printed_by": [
+        "rendering"
+      ]
+    },
+    "render_unshown_print_option": {
+      "text": "{count} print option{s} not honoured",
+      "printed_by": [
+        "rendering"
+      ]
+    },
+    "note_slide_fields_left_out": {
+      "text": "slide {n}: {count} field{s} not read",
+      "printed_by": [
+        "reading"
       ]
     },
     "render_sheets_truncated": {
@@ -5936,6 +6005,9 @@
     "formula_derived_passes_max": [
       "reading",
       "writing",
+      "rendering"
+    ],
+    "docx_header_passes_max": [
       "rendering"
     ],
     "formula_name_length_max": [

@@ -26,6 +26,14 @@
       "fraction": "0.024579"
     },
     {
+      "document": "docx/background-tall-header",
+      "page": 1,
+      "class": "shapes",
+      "changed_pixels": 3684,
+      "total_pixels": 1809600,
+      "fraction": "0.002036"
+    },
+    {
       "document": "docx/blank-page",
       "page": 1,
       "class": "text",
@@ -602,6 +610,14 @@
       "fraction": "0.021185"
     },
     {
+      "document": "pptx/master-background",
+      "page": 1,
+      "class": "shapes",
+      "changed_pixels": 12461,
+      "total_pixels": 1440000,
+      "fraction": "0.008653"
+    },
+    {
       "document": "pptx/metafile-picture",
       "page": 1,
       "class": "shapes",
@@ -672,6 +688,14 @@
       "changed_pixels": 1104,
       "total_pixels": 1976364,
       "fraction": "0.000559"
+    },
+    {
+      "document": "xlsx/print-area-header",
+      "page": 1,
+      "class": "text",
+      "changed_pixels": 6707,
+      "total_pixels": 1809600,
+      "fraction": "0.003706"
     },
     {
       "document": "xlsx/shape",

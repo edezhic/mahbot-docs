@@ -28,9 +28,12 @@
 //! markup states them — and the branch an `mc:AlternateContent` selects — one branch, never both,
 //! so the text a producer wrote twice is drawn once. A page whose kind the document states draws the
 //! part the section references for that kind rather than the body's, so a stated first page with no
-//! first-page header draws none. A frame it cannot draw is named on its page, and a part of the
-//! package no page draws in the document's report; [`crate::render`] states which loss belongs to
-//! which level.
+//! first-page header draws none. The document's `w:background` is drawn as a full-page fill behind
+//! every page when the document displays it, and named where it is not displayed or cannot be
+//! drawn. The body starts below the header each page draws when that header is taller than the top
+//! margin, and the header's page-count inputs settle over bounded passes before the body is
+//! paginated. A frame it cannot draw is named on its page, and a part of the package no page draws
+//! in the document's report; [`crate::render`] states which loss belongs to which level.
 //!
 //! # Where it deliberately differs
 //!
@@ -133,17 +136,23 @@ pub(crate) mod word;
 
 /// Lay a docx document out as its pages.
 ///
-/// The formula input is unused: a Word document holds no formula. The arm takes it because the
-/// dispatcher hands every Office arm the same three arguments — the package, the faces and the
-/// workbook's formula input — so a family's arm has one signature.
+/// The file name and formula input are unused: a Word document holds no formula and the arm names
+/// no output file. The arm takes them because the dispatcher hands every Office arm the same
+/// arguments — the package, the file name, the faces and the workbook's formula input — so a
+/// family's arm has one signature.
 ///
 /// # Errors
 ///
 /// The package holds no readable `word/document.xml`. That is the caller's to fix and is refused with
 /// the vocabulary's own sentence; a page past the size bound is refused by the finishing pass every
 /// family shares.
+#[expect(
+    clippy::too_many_lines,
+    reason = "reading the package and settling the header's page counts before furnishing its pages"
+)]
 pub(crate) fn render(
     parts: &[(String, Vec<u8>)],
+    _file_name: &str,
     faces: &Faces,
     _formula: &crate::FormulaInput,
 ) -> Result<Laid, Failure> {
@@ -170,6 +179,7 @@ pub(crate) fn render(
     };
     let settings = read_settings(&package);
     let styles = Styles::read(&package, &settings);
+    let background = read_background(&document, &styles, settings.display_background);
     // The faces the document embeds outrank everything the caller's set holds. The pages' glyphs and
     // face ids are recorded against this set, so it is the one the drawing half is handed.
     let faces = &faces.with_document(embedded(&package));
@@ -213,21 +223,61 @@ pub(crate) fn render(
     );
     let footnotes = read_footnotes(&package, &styles, faces);
 
-    let mut layout = Layout::new(&styles, &package, specs[0].clone(), faces, ideographs);
-    layout.open();
-    for (index, chunk) in chunks.iter().enumerate() {
-        if index > 0 {
-            layout.start_section(index, specs[index].clone());
+    let header_counts = furniture.iter().any(|furniture| {
+        blocks_hold_count(furniture.body.0.as_slice())
+            || blocks_hold_count(furniture.first.0.as_slice())
+            || blocks_hold_count(furniture.even.0.as_slice())
+    });
+    let mut notes = Vec::new();
+    let mut total = 0_usize;
+    let mut section_counts = vec![0_usize; specs.len()];
+    let mut settled = !header_counts;
+    let mut remaining = if header_counts {
+        vocabulary().engine.docx_header_passes_max
+    } else {
+        1
+    };
+    let mut layout = loop {
+        let mut layout = Layout::new(&styles, &package, specs[0].clone(), faces, ideographs);
+        layout.furniture = &furniture;
+        layout.background = background;
+        layout.estimated_total = total;
+        layout.estimated_section_pages.clone_from(&section_counts);
+        layout.open();
+        for (index, chunk) in chunks.iter().enumerate() {
+            if index > 0 {
+                layout.start_section(index, specs[index].clone());
+            }
+            layout.set_balance(chunk, &specs[index]);
+            layout.blocks(chunk, specs[index].column());
         }
-        layout.set_balance(chunk, &specs[index]);
-        layout.blocks(chunk, specs[index].column());
+        layout.close();
+        let next_total = layout.pages.len();
+        let next_counts = layout.section_page_counts(specs.len());
+        let agrees = !header_counts || (next_total == total && next_counts == section_counts);
+        total = next_total;
+        section_counts = next_counts;
+        remaining -= 1;
+        if agrees {
+            settled = true;
+            break layout;
+        }
+        if remaining == 0 {
+            break layout;
+        }
+    };
+    if !settled {
+        notes.push(
+            vocabulary()
+                .marks
+                .get("render_page_count_unsettled")
+                .to_string(),
+        );
     }
-    layout.close();
     layout.settle();
     layout.furnish(&specs, &furniture, &footnotes);
 
     let mut unshown = Vec::new();
-    let mut notes = Vec::new();
     if layout.truncated {
         unshown.push(super::finish::truncated_mark());
     }
@@ -310,6 +360,10 @@ fn embedded(package: &Package<'_>) -> Vec<Embedded> {
 }
 
 /// What a Word document's `word/settings.xml` states for the renderer.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each states one setting the renderer reads from the settings part"
+)]
 struct Settings {
     /// Whether the document breaks between Chinese and Japanese characters: its compatibility mode
     /// is at or past Word 2010's, the default when it states none.
@@ -320,6 +374,8 @@ struct Settings {
     simplified_borders: bool,
     /// The scheme slots its own `w:clrSchemeMapping` applies.
     scheme_map: BTreeMap<String, String>,
+    /// Whether the document states that its background is displayed.
+    display_background: bool,
 }
 
 /// Read the settings part once for every setting the renderer reads from it.
@@ -330,6 +386,7 @@ fn read_settings(package: &Package<'_>) -> Settings {
             even_and_odd: false,
             simplified_borders: false,
             scheme_map: paint::default_map(),
+            display_background: false,
         };
     };
     let compat = settings.child("w:compat");
@@ -346,12 +403,57 @@ fn read_settings(package: &Package<'_>) -> Settings {
     let even_and_odd = settings
         .child("w:evenAndOddHeaders")
         .is_some_and(|even| on(even.attribute("w:val")).unwrap_or(true));
+    let display_background = settings
+        .child("w:displayBackgroundShape")
+        .is_some_and(|shape| on(shape.attribute("w:val")).unwrap_or(true));
     Settings {
         ideographs,
         even_and_odd,
         simplified_borders,
         scheme_map: word_scheme_map(&settings),
+        display_background,
     }
+}
+
+/// A document's `w:background` as the renderer can draw or name it.
+#[derive(Clone, Copy)]
+struct Background {
+    /// The full-page fill the background states, when it states a colour this arm can draw.
+    fill: Option<page::Colour>,
+    /// Whether the background is not drawn and must be named on every page.
+    unshown: bool,
+    /// Whether the stated colour is drawn and a form the arm cannot draw is not.
+    form_unshown: bool,
+}
+
+/// Read `w:background` from the document, resolving its colour through the document's theme.
+fn read_background(document: &Node, styles: &Styles, displayed: bool) -> Option<Background> {
+    let node = document.child("w:background")?;
+    let colour = word_colour(
+        node.attribute("w:color"),
+        node.attribute("w:themeColor"),
+        node.attribute("w:themeTint"),
+        node.attribute("w:themeShade"),
+        &styles.formats.colours,
+        &styles.scheme_map,
+    );
+    let form = !node.children.is_empty();
+    if colour.is_none() && !form && node.attributes().next().is_none() {
+        return None;
+    }
+    Some(if displayed {
+        Background {
+            fill: colour,
+            unshown: colour.is_none(),
+            form_unshown: colour.is_some() && form,
+        }
+    } else {
+        Background {
+            fill: None,
+            unshown: true,
+            form_unshown: false,
+        }
+    })
 }
 
 /// What a Word package states an embedded object by: the elements the arm reads a frame from —
@@ -558,6 +660,25 @@ fn furnitures(
         });
     }
     furniture
+}
+
+/// Whether any of `blocks` draws a page-count field the header's height could depend on.
+fn blocks_hold_count(blocks: &[Block]) -> bool {
+    blocks.iter().any(|block| match block {
+        Block::Paragraph(paragraph) => paragraph.items.iter().any(|piece| match piece {
+            Piece::Field(Field::PageCount | Field::SectionPageCount, _) => true,
+            Piece::Box(text_box) => blocks_hold_count(&text_box.blocks),
+            Piece::Shape(shape) => shape
+                .parts
+                .iter()
+                .any(|part| part.text.as_deref().is_some_and(blocks_hold_count)),
+            _ => false,
+        }),
+        Block::Table(table) => table
+            .rows
+            .iter()
+            .any(|row| row.cells.iter().any(|cell| blocks_hold_count(&cell.blocks))),
+    })
 }
 
 /// The relationships one part's drawings and references are resolved through, and the package they
@@ -7749,6 +7870,18 @@ struct Layout<'a> {
     wraps: Vec<WrapRect>,
     /// The line height a wrap area tests a line against, set per paragraph.
     wrap_height: f64,
+    /// The header and footer furniture each section's pages draw.
+    furniture: &'a [Furniture],
+    /// The document's background, when it states one.
+    background: Option<Background>,
+    /// The document page count the header's fields are measured with.
+    estimated_total: usize,
+    /// The page count of each section the header's fields are measured with.
+    estimated_section_pages: Vec<usize>,
+    /// The top of the current page's body: below its top margin and the header it draws.
+    body_top: f64,
+    /// Whether the flow measures a header's height, ignoring anchored shapes' own room.
+    header_measure: bool,
 }
 
 impl<'a> Layout<'a> {
@@ -7821,6 +7954,12 @@ impl<'a> Layout<'a> {
             shapes_seen: 0,
             wraps: Vec::new(),
             wrap_height: 12.0,
+            furniture: &[],
+            background: None,
+            estimated_total: 0,
+            estimated_section_pages: Vec::new(),
+            body_top: column_top,
+            header_measure: false,
         }
     }
 
@@ -7946,11 +8085,36 @@ impl<'a> Layout<'a> {
             .page
             .continuing_line_ids(self.section.page.width, self.section.page.height);
         self.open = true;
-        self.column_top = self.section.page.top;
-        self.y = self.column_top;
+        self.number = self.pages.len() + 1;
+        if let Some(background) = self.background {
+            if let Some(colour) = background.fill {
+                self.page.push(Item::Rule(Rule {
+                    x_pt: 0.0,
+                    y_pt: 0.0,
+                    width_pt: self.section.page.width,
+                    height_pt: self.section.page.height,
+                    colour,
+                    transform: None,
+                    restate: None,
+                }));
+            }
+            if background.unshown {
+                self.page.add_unshown(UnshownKind::Background, 1);
+            }
+            if background.form_unshown {
+                self.page.state(
+                    vocabulary()
+                        .marks
+                        .format("render_background_form_unshown", &[]),
+                );
+            }
+        }
+        let top = self.body_top_for(page_in_section == 0, printed, &label);
+        self.column_top = top;
+        self.body_top = top;
+        self.y = top;
         self.at_top = true;
         self.keep_space_before = keep_space_before;
-        self.number = self.pages.len() + 1;
         self.select_column(0);
         self.column_ends.clear();
         self.page_section = section_index;
@@ -7962,7 +8126,44 @@ impl<'a> Layout<'a> {
         self.balance_slack = self.balance_slack_for(self.number);
         self.separators.clear();
         let bottom = self.column_bottom(self.number);
-        self.draw_column_separators(self.section.page.top, bottom);
+        self.draw_column_separators(top, bottom);
+    }
+
+    /// The top of a page's body: below its top margin and the bottom of the header the page draws,
+    /// whichever is lower. A page with no header reserves nothing.
+    fn body_top_for(&self, first: bool, printed: u64, label: &str) -> f64 {
+        let top = self.section.page.top;
+        let Some(furniture) = self.furniture.get(self.flow_section) else {
+            return top;
+        };
+        let (header, _) = furniture.of(first, printed);
+        if header.is_empty() {
+            return top;
+        }
+        let header_top = self.section.page.header;
+        let section = &self.section;
+        let measure = Page::measurement(section.page.width, section.page.height);
+        let mut flow = Self::boxed(
+            self.styles,
+            self.package,
+            section,
+            section.page.left,
+            header_top,
+            self.faces,
+            self.ideographs,
+            &measure,
+        );
+        flow.header_measure = true;
+        flow.number = self.pages.len() + 1;
+        flow.total = self.estimated_total;
+        flow.section_pages = self
+            .estimated_section_pages
+            .get(self.flow_section)
+            .copied()
+            .unwrap_or(0);
+        flow.page_label = label.to_string();
+        flow.blocks(header, section.column());
+        top.max(header_top + (flow.y - header_top).max(0.0))
     }
 
     /// The bottom a column of the section on document page `page` may reach.
@@ -8126,9 +8327,9 @@ impl<'a> Layout<'a> {
             self.adopt_section(index, section);
             self.select_column(0);
             self.column_ends.clear();
-            self.column_top = end.max(self.section.page.top);
+            self.column_top = end.max(self.section.page.top).max(self.body_top);
             self.y = self.column_top;
-            self.at_top = (self.y - self.section.page.top).abs() <= page::FIT;
+            self.at_top = (self.y - self.body_top).abs() <= page::FIT;
             self.keep_space_before = true;
             self.draw_column_separators(self.column_top, self.section.body_bottom());
             return;
@@ -8231,7 +8432,23 @@ impl<'a> Layout<'a> {
         let mut behind_items = sorted(std::mem::take(&mut self.behind));
         let mut front_items = sorted(std::mem::take(&mut self.front));
         let behind = behind_items.items.len();
-        let mut items = std::mem::take(&mut behind_items.items);
+        // `begin_page` places the background fill as the page's first item; it stays ahead of the
+        // anchored shapes, so the offsets below count it when it is there.
+        let background_item = if self
+            .background
+            .is_some_and(|background| background.fill.is_some())
+            && !self.page.items.is_empty()
+        {
+            Some(self.page.items.remove(0))
+        } else {
+            None
+        };
+        let behind_offset = usize::from(background_item.is_some());
+        let mut items = Vec::new();
+        if let Some(background_item) = background_item {
+            items.push(background_item);
+        }
+        items.extend(std::mem::take(&mut behind_items.items));
         items.append(&mut self.page.items);
         let front_offset = items.len();
         items.extend(std::mem::take(&mut front_items.items));
@@ -8244,8 +8461,8 @@ impl<'a> Layout<'a> {
         for (index, _, _) in &mut self.separators {
             *index += behind;
         }
-        self.page.shift_inlines(behind);
-        self.page.add_inlines(behind_items.inlines, 0);
+        self.page.shift_inlines(behind_offset, behind);
+        self.page.add_inlines(behind_items.inlines, behind_offset);
         self.page.add_inlines(front_items.inlines, front_offset);
         self.page.clamp_inlines();
     }
@@ -8590,6 +8807,9 @@ impl<'a> Layout<'a> {
             );
             return false;
         };
+        if self.header_measure {
+            return true;
+        }
         let mut top = y_pt;
         for (at, boxed) in boxes.iter().enumerate() {
             if at > 0 {
@@ -8739,8 +8959,14 @@ impl<'a> Layout<'a> {
         scratch.balance = balance;
         scratch.total = self.total;
         scratch.section_pages = self.section_pages;
+        scratch.furniture = self.furniture;
+        scratch.estimated_total = self.estimated_total;
+        scratch
+            .estimated_section_pages
+            .clone_from(&self.estimated_section_pages);
+        scratch.flow_section = self.flow_section;
         scratch.begin_page(
-            0,
+            self.flow_section,
             self.page_in_section,
             self.page_printed,
             self.page_label.clone(),
@@ -8749,7 +8975,7 @@ impl<'a> Layout<'a> {
         scratch.select_column(start_column);
         scratch.column_top = start_top;
         scratch.y = start_top;
-        scratch.at_top = (start_top - section.page.top).abs() <= page::FIT;
+        scratch.at_top = (start_top - scratch.body_top).abs() <= page::FIT;
         scratch.bottom = scratch.column_bottom(scratch.number);
         scratch.blocks(blocks, section.column());
         scratch.close();
@@ -8770,7 +8996,7 @@ impl<'a> Layout<'a> {
         if truncated {
             return;
         }
-        let page_top = section.page.top;
+        let page_top = self.body_top;
         let body_bottom = section.body_bottom();
         let candidate = |bottom: f64| Balance {
             last_page: pages,
@@ -8904,7 +9130,7 @@ impl<'a> Layout<'a> {
         if !self.paginates || heights.is_empty() {
             return breaks;
         }
-        let page_top = self.section.page.top;
+        let page_top = self.body_top;
         let body_height = (self.bottom - page_top).max(0.0);
         let tail = if keep_with > 0.0 {
             keep_with + format.space_after.unwrap_or(0.0)
@@ -9172,6 +9398,9 @@ impl<'a> Layout<'a> {
                             drawing.width,
                             drawing.height,
                         ) {
+                            if self.header_measure {
+                                continue;
+                            }
                             self.anchored_picture(drawing, anchor, x_pt, y_pt);
                             if line.empty() {
                                 let (new_left, new_right) = self.refresh_bounds(format, &mut line);
@@ -11141,7 +11370,7 @@ impl<'a> Layout<'a> {
         allow_split: bool,
     ) {
         let header_count = table.rows.iter().take_while(|row| row.header).count();
-        let body_height = (self.section.body_bottom() - self.section.page.top).max(page::FIT);
+        let body_height = (self.section.body_bottom() - self.body_top).max(page::FIT);
         let mut t = 0.0_f64;
         let mut stalled = 0_usize;
         let mut drawn = false;
@@ -11211,7 +11440,7 @@ impl<'a> Layout<'a> {
                     end = if row_top > t + page::FIT { row_top } else { t };
                 }
                 if end <= t + page::FIT
-                    && (self.y <= self.section.page.top + page::FIT || self.at_top || stalled > 0)
+                    && (self.y <= self.body_top + page::FIT || self.at_top || stalled > 0)
                 {
                     if row.cant_split && row.height > body_height && row_bottom > t + page::FIT {
                         self.note_row_split();
@@ -11350,7 +11579,7 @@ impl<'a> Layout<'a> {
         }
         let mut layout = self.lay_table_rows(table, 0, table.rows.len(), width, &self.page);
         let buffering = self.paginates && self.section.columns.len() > 1;
-        let room = self.section.body_bottom() - self.section.page.top;
+        let room = self.section.body_bottom() - self.body_top;
         if buffering && layout.total_height <= room + page::FIT {
             loop {
                 let limit = self.bottom + self.balance_slack * layout.total_height;
@@ -11459,19 +11688,56 @@ impl<'a> Layout<'a> {
         flow
     }
 
+    /// The items a flow carries: its anchored items flushed, its text retagged `rank` and every item
+    /// moved by `shift`.
+    fn carried_items(flow: &mut Layout<'_>, shift: f64, rank: page::Flow) -> Vec<Item> {
+        flow.flush_anchored();
+        std::mem::take(&mut flow.page.items)
+            .into_iter()
+            .map(|mut item| {
+                if let Item::Text(text) = &mut item {
+                    text.word_mut().flow = rank;
+                }
+                page::translate(&mut item, 0.0, shift);
+                item
+            })
+            .collect()
+    }
+
     /// Move a box's own items onto `page`, shifted by `shift` and ordered in its flow `rank`, and
     /// fold its report into the page's.
     fn carry(page: &mut Page, faces: &Faces, mut flow: Layout<'_>, shift: f64, rank: page::Flow) {
-        flow.flush_anchored();
+        let items = Self::carried_items(&mut flow, shift, rank);
         let offset = page.items.len();
-        for mut item in std::mem::take(&mut flow.page.items) {
-            if let Item::Text(text) = &mut item {
-                text.word_mut().flow = rank;
-            }
-            page::translate(&mut item, 0.0, shift);
+        for item in items {
             page.push(item);
         }
         page.absorb_at(faces, flow.page, offset);
+    }
+
+    /// Carry a flow's items onto `page` at `at`, moving the items after it and their inline ranges.
+    fn carry_at(
+        page: &mut Page,
+        faces: &Faces,
+        mut flow: Layout<'_>,
+        shift: f64,
+        rank: page::Flow,
+        at: usize,
+    ) {
+        let mut items = Self::carried_items(&mut flow, shift, rank);
+        let at = at.min(page.items.len());
+        let room = vocabulary()
+            .render
+            .items_max_per_page
+            .saturating_sub(page.items.len());
+        if items.len() > room {
+            page.report.dropped = page.report.dropped.saturating_add(items.len() - room);
+            items.truncate(room);
+        }
+        let count = items.len();
+        page.shift_inlines(at, count);
+        page.items.splice(at..at, items);
+        page.absorb_at(faces, flow.page, at);
     }
 
     /// Draw the header and the footer each page belongs to, and its footnotes below its body.
@@ -11491,6 +11757,9 @@ impl<'a> Layout<'a> {
         let faces = self.faces;
         let ideographs = self.ideographs;
         let section_counts = self.section_page_counts(sections.len());
+        let background_drawn = self
+            .background
+            .is_some_and(|background| background.fill.is_some());
         for (index, page) in self.pages.iter_mut().enumerate() {
             let number = index + 1;
             let meta = self.page_meta.get(index).cloned().unwrap_or(PageMeta {
@@ -11524,7 +11793,14 @@ impl<'a> Layout<'a> {
                     ideographs,
                     page,
                 );
-                Self::carry(page, faces, flow, 0.0, page::Flow::Header);
+                Self::carry_at(
+                    page,
+                    faces,
+                    flow,
+                    0.0,
+                    page::Flow::Header,
+                    usize::from(background_drawn),
+                );
             }
             let carried = self.carried.get(index).cloned().unwrap_or_default();
             let mut items = Vec::new();
@@ -12090,7 +12366,12 @@ mod tests {
 
     /// [`super::render`] with the default formula input: a Word document holds no formula.
     fn laid_out(parts: &[(String, Vec<u8>)], faces: &Faces) -> Result<Laid, Failure> {
-        super::render(parts, faces, &crate::FormulaInput::default())
+        super::render(
+            parts,
+            "document.docx",
+            faces,
+            &crate::FormulaInput::default(),
+        )
     }
 
     /// The section a test document is drawn on: A4 with an inch of margin on every side.
@@ -17959,6 +18240,59 @@ mod tests {
     }
 
     #[test]
+    fn a_header_page_count_that_grows_pushes_the_body_and_settles_the_page_count() {
+        let section = concat!(
+            r#"<w:sectPr><w:headerReference w:type="default" r:id="rIdHeader"/>"#,
+            r#"<w:pgSz w:w="11906" w:h="16838"/>"#,
+            r#"<w:pgMar w:top="720" w:right="1440" w:bottom="1440" w:left="1440""#,
+            r#" w:header="1000" w:footer="708"/></w:sectPr>"#,
+        );
+        let mut blocks = String::new();
+        for _ in 0..9 {
+            blocks.push_str(r#"<w:p><w:r><w:br w:type="page"/></w:r></w:p>"#);
+        }
+        for line in 0..58 {
+            write!(
+                blocks,
+                r#"<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="exact"/></w:pPr><w:r><w:t>line {line}</w:t></w:r></w:p>"#
+            )
+            .expect("a string is always writable");
+        }
+        let size = r#"<w:rPr><w:sz w:val="40"/></w:rPr>"#;
+        let header = format!(
+            r#"<w:hdr><w:p><w:pPr><w:spacing w:before="0" w:after="0"/></w:pPr>
+             <w:r>{size}<w:t>{} of </w:t></w:r>
+             <w:r>{size}<w:fldChar w:fldCharType="begin"/></w:r>
+             <w:r>{size}<w:instrText>NUMPAGES</w:instrText></w:r>
+             <w:r>{size}<w:fldChar w:fldCharType="separate"/></w:r>
+             <w:r>{size}<w:fldChar w:fldCharType="end"/></w:r></w:p></w:hdr>"#,
+            "x".repeat(41)
+        );
+        let parts = package(&[
+            ("word/document.xml", body(&blocks, section).as_bytes()),
+            (
+                "word/_rels/document.xml.rels",
+                relationships(&[("rIdHeader", "header1.xml")]).as_bytes(),
+            ),
+            ("word/header1.xml", header.as_bytes()),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert_eq!(laid.pages.len(), 11);
+        let header_text: String = laid.pages[10]
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Text(text) => Some(text.text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            header_text.contains("of11"),
+            "the last page's header states the settled total: {header_text:?}"
+        );
+    }
+
+    #[test]
     fn a_section_stating_no_margins_draws_its_header_above_its_body() {
         // The header distance is the canvas's own default, not the top margin: a section stating no
         // margins at all must not put its header on top of its first line.
@@ -17994,6 +18328,157 @@ mod tests {
             header.y_pt + header.size_pt <= body.y_pt,
             "the header ends before the body starts: {} and {}",
             header.y_pt,
+            body.y_pt
+        );
+    }
+
+    #[test]
+    fn a_background_is_drawn_behind_a_displayed_page_and_named_otherwise() {
+        let blocks = concat!(
+            r"<w:p><w:r><w:t>One</w:t></w:r></w:p>",
+            r#"<w:p><w:r><w:br w:type="page"/></w:r></w:p>"#,
+            r"<w:p><w:r><w:t>Two</w:t></w:r></w:p>",
+        );
+        let settings = r"<w:settings><w:displayBackgroundShape/></w:settings>";
+        let cases = [
+            (true, r#"<w:background w:color="00FF00"/>"#, true, 0, false),
+            (
+                false,
+                r#"<w:background w:color="00FF00"/>"#,
+                false,
+                1,
+                false,
+            ),
+            (
+                true,
+                r#"<w:background w:color="00FF00"><w:drawing/></w:background>"#,
+                true,
+                0,
+                true,
+            ),
+            (true, r#"<w:background w:color="ZZZZZZ"/>"#, false, 1, false),
+            (true, r#"<w:background w:color="auto"/>"#, false, 1, false),
+            (
+                true,
+                r#"<w:background w:themeColor="accent1"/>"#,
+                false,
+                1,
+                false,
+            ),
+            (
+                true,
+                r"<w:background><w:pict/></w:background>",
+                false,
+                1,
+                false,
+            ),
+            (
+                true,
+                r#"<w:background w:color="00FF00"><w:pict/></w:background>"#,
+                true,
+                0,
+                true,
+            ),
+            (true, r"<w:background/>", false, 0, false),
+        ];
+        for (displayed, background, filled, named, form_named) in cases {
+            let document = format!(
+                "<w:document{}>{background}<w:body>{blocks}{SECTION}</w:body></w:document>",
+                missing("")
+            );
+            let parts = if displayed {
+                package(&[
+                    ("word/document.xml", document.as_bytes()),
+                    ("word/settings.xml", settings.as_bytes()),
+                ])
+            } else {
+                package(&[("word/document.xml", document.as_bytes())])
+            };
+            let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+            assert_eq!(laid.pages.len(), 2);
+            for page in &laid.pages {
+                let rule = page.items.first().and_then(|item| match item {
+                    Item::Rule(rule) => Some(rule),
+                    _ => None,
+                });
+                if filled {
+                    let rule = rule.expect("the background fill stands first");
+                    assert!(
+                        rule.colour[0].abs() < 0.01
+                            && (rule.colour[1] - 1.0).abs() < 0.01
+                            && rule.colour[2].abs() < 0.01,
+                        "the fill is the stated colour: {:?}",
+                        rule.colour
+                    );
+                    assert!(rule.x_pt.abs() < 0.01, "the fill starts at the left edge");
+                    assert!(rule.y_pt.abs() < 0.01, "the fill starts at the top edge");
+                    assert!(
+                        (rule.width_pt - page.geometry.width_pt).abs() < 0.01,
+                        "the fill spans the page's width"
+                    );
+                    assert!(
+                        (rule.height_pt - page.geometry.height_pt).abs() < 0.01,
+                        "the fill spans the page's height"
+                    );
+                } else {
+                    assert!(rule.is_none(), "no background fill is drawn");
+                }
+                assert_eq!(page.report.unshown.count(UnshownKind::Background), named);
+                assert_eq!(
+                    page.report
+                        .stated
+                        .iter()
+                        .any(|line| line.contains("background states a form")),
+                    form_named
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_header_taller_than_the_top_margin_pushes_the_body_below_it() {
+        let section = SECTION.replace(
+            "<w:sectPr>",
+            r#"<w:sectPr><w:headerReference w:type="default" r:id="rIdHeader"/>"#,
+        );
+        let header = format!(
+            "<w:hdr>{}</w:hdr>",
+            (0..6)
+                .map(|line| one_line(&format!("Head {line}")))
+                .collect::<String>()
+        );
+        let parts = package(&[
+            (
+                "word/document.xml",
+                body(&one_line("Body"), &section).as_bytes(),
+            ),
+            (
+                "word/_rels/document.xml.rels",
+                relationships(&[("rIdHeader", "header1.xml")]).as_bytes(),
+            ),
+            ("word/header1.xml", header.as_bytes()),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let lines = lines_of(&laid.pages[0].items);
+        let body = lines
+            .iter()
+            .find(|line| line.text == "Body")
+            .expect("the body is drawn");
+        let last = lines
+            .iter()
+            .rev()
+            .find(|line| line.text.starts_with("Head"))
+            .expect("the header is drawn");
+        assert!(
+            body.y_pt > last.y_pt,
+            "the body starts below the header: {} and {}",
+            body.y_pt,
+            last.y_pt
+        );
+        let expected = 72.0_f64.max(708.0 / 20.0 + 6.0 * default_line_height());
+        assert!(
+            body.y_pt > expected,
+            "the header pushes the body past the top margin: {} and {expected}",
             body.y_pt
         );
     }

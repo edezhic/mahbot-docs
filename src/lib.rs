@@ -74,19 +74,22 @@ mod unshown;
 pub mod vocabulary;
 mod writing;
 
-/// The moment and the random seed a formula evaluation uses.
+/// The moment and the random seed a formula evaluation uses, and the moment a printed date or time
+/// field reads.
 ///
 /// The date and time functions — `TODAY`, `NOW` and their kin — read the moment stated here; with
 /// none stated they are uncomputed and the file's own value, if it has one, is what a reading and a
-/// page show. The seed makes the random functions reproducible: with none stated the engine derives
-/// one from the shape of the document's formulas — its sheets and the cells that state one — so one
-/// document always answers the same way. The engine reads no clock of its own for a formula. An
-/// unknown key is refused, because a misspelt `seed` would otherwise silently change every random
-/// answer.
+/// page show. A printed header or footer's date and time fields read the same moment; with none
+/// stated they print nothing and the page names them. The seed makes the random functions
+/// reproducible: with none stated the engine derives one from the shape of the document's formulas —
+/// its sheets and the cells that state one — so one document always answers the same way. The engine
+/// reads no clock of its own for a formula or a printed field. An unknown key is refused, because a
+/// misspelt `seed` would otherwise silently change every random answer.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct FormulaInput {
-    /// The instant the date and time functions use, or `None` to leave them uncomputed.
+    /// The instant the date and time functions and printed date and time fields use, or `None` to
+    /// leave them uncomputed and unprinted.
     pub moment: Option<Moment>,
     /// The seed the random functions use, or `None` for one derived from the document.
     pub seed: Option<u64>,

@@ -204,6 +204,18 @@ pub const OFFICE_NOT_COMPARED: &[(&str, &str)] = &[
         "a cell's formatting",
         "the cell comparison judges values, not how a cell is drawn: a number format, an alignment and a fill are the page comparison's subject where a workbook's pages are claimed, and the record states a cell's value and not its style",
     ),
+    (
+        "a deck stating no slide size",
+        "the reference cannot export a deck stating no slide size, so the record holds no pages for it and the comparison reports its pages not compared with that reason; the engine's assumed 720 by 540 point page is judged by its own test",
+    ),
+    (
+        "Excel page order, centring, black-and-white, printed headings, fit-to-page, first-page numbering and header/footer variants",
+        "the recorded reference ignores black-and-white in PDF export and no recorded workbook exercises page order, centring, headings, fit-to-page, a first-page number or the odd/even and first-page variants; the renderer's own tests witness each",
+    ),
+    (
+        "printed date and time fields",
+        "the reference prints the wall clock for a header or footer's date and time fields, and the engine prints the caller's stated moment or nothing; no recorded workbook states one, and the renderer's own tests witness the moment",
+    ),
 ];
 
 /// One rendered side of one case: its id, its family, its content class, and what the side drew.

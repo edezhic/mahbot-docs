@@ -517,7 +517,7 @@
       "count": 7,
       "cause": "words-agree",
       "category": "out-of-scope",
-      "reason": "The workbook states no column widths, no row heights and no margins, so each side lays its cells out on its own defaults: the record's text starts at 54.822 pt on a 13.776 pt row pitch, the outside suite's defaults for a workbook that states none, and the engine's starts at 73.5 pt on a 15 pt pitch, its 1.5 pt cell inset inside the vocabulary's stated default column and its bottom vertical alignment. Every word agrees, the date cell included: both sides draw the stated dd/mm/yy, so only where each line sits differs."
+      "reason": "The workbook states no column widths, no row heights and no margins, so each side lays its cells out on its own defaults: the record's text starts at 54.822 pt on a 13.776 pt row pitch, the outside suite's defaults for a workbook that states none, and the engine's starts at 51.9 pt on a 15 pt pitch, Excel's own 0.7 inch left margin and 0.75 inch top margin around the vocabulary's stated default column and its bottom vertical alignment. Every word agrees, the date cell included: both sides draw the stated dd/mm/yy, so only where each line sits differs."
     },
     {
       "key": "xlsx/workbook/2/page-size",
@@ -531,7 +531,7 @@
       "count": 6,
       "cause": "words-agree",
       "category": "out-of-scope",
-      "reason": "The workbook states no column widths, no row heights and no margins, so each side lays its cells out on its own defaults: the record's text starts at 54.822 pt on a 13.776 pt row pitch, the outside suite's defaults for a workbook that states none, and the engine's starts at 73.5 pt on a 15 pt pitch, its 1.5 pt cell inset inside the vocabulary's stated default column and its bottom vertical alignment. Every word agrees, the formula value included: the profile makes the reference recompute the cell, so both sides now draw 3,720.00, and only where each line sits differs."
+      "reason": "The workbook states no column widths, no row heights and no margins, so each side lays its cells out on its own defaults: the record's text starts at 54.822 pt on a 13.776 pt row pitch, the outside suite's defaults for a workbook that states none, and the engine's starts at 51.9 pt on a 15 pt pitch, Excel's own 0.7 inch left margin and 0.75 inch top margin around the vocabulary's stated default column and its bottom vertical alignment. Every word agrees, the formula value included: the profile makes the reference recompute the cell, so both sides now draw 3,720.00, and only where each line sits differs."
     },
     {
       "key": "xlsx/workbook/3/page-size",
@@ -545,7 +545,14 @@
       "count": 1,
       "cause": "words-agree",
       "category": "out-of-scope",
-      "reason": "The workbook states no column widths, no row heights and no margins, so each side lays its cells out on its own defaults: the record's text starts at 54.822 pt on a 13.776 pt row pitch, the outside suite's defaults for a workbook that states none, and the engine's starts at 73.5 pt on a 15 pt pitch, its 1.5 pt cell inset inside the vocabulary's stated default column and its bottom vertical alignment. The words and their order agree; only where they sit differs."
+      "reason": "The workbook states no column widths, no row heights and no margins, so each side lays its cells out on its own defaults: the record's text starts at 54.822 pt on a 13.776 pt row pitch, the outside suite's defaults for a workbook that states none, and the engine's starts at 51.9 pt on a 15 pt pitch, Excel's own 0.7 inch left margin and 0.75 inch top margin around the vocabulary's stated default column and its bottom vertical alignment. The words and their order agree; only where they sit differs."
+    },
+    {
+      "key": "pptx/master-background/1/text/moved",
+      "count": 2,
+      "cause": "words-agree",
+      "category": "out-of-scope",
+      "reason": "The master and layout bars state their own 12-point text bodies, and the reference and the engine place a shape's own text body on their own line-height metrics: the reference's baseline is 251.717 pt for the master bar and 330.463 pt for the layout bar, the engine's 258.661 pt and 337.401 pt. The words, their size and their horizontal position agree, and the page's pixels stay within the shapes class target (0.008653), so the placement difference is not a content loss."
     }
   ]
 }

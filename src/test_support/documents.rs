@@ -2662,6 +2662,12 @@ pub fn render_documents() -> Vec<Document> {
         DOCX_TABLES,
         PPTX_TABLES,
         XLSX_CELL_PAINT,
+        PPTX_MASTER_BACKGROUND,
+        PPTX_NO_SIZE,
+        DOCX_BACKGROUND_TALL_HEADER,
+        DOCX_BACKGROUND_HIDDEN,
+        XLSX_PRINT_AREA_HEADER,
+        XLSX_PRINT_OPTIONS,
     ]
 }
 
@@ -2716,6 +2722,37 @@ pub const DOCX_FLOATING_PICTURE_WRAP: Document = Document {
     build: build::docx_floating_picture_wrap,
 };
 
+/// A deck with a real master and layout, a theme-referenced background, inherited shapes and a
+/// slide-number field.
+pub const PPTX_MASTER_BACKGROUND: Document = Document {
+    name: "master-background.pptx",
+    build: build::pptx_master_background,
+};
+
+/// A Word document carrying a displayed background and a header taller than the top margin.
+pub const DOCX_BACKGROUND_TALL_HEADER: Document = Document {
+    name: "background-tall-header.docx",
+    build: build::docx_background_tall_header,
+};
+
+/// A Word document carrying a background it does not display.
+pub const DOCX_BACKGROUND_HIDDEN: Document = Document {
+    name: "background-hidden.docx",
+    build: build::docx_background_hidden,
+};
+
+/// A workbook whose sheet states a print area and a printed header and footer.
+pub const XLSX_PRINT_AREA_HEADER: Document = Document {
+    name: "print-area-header.xlsx",
+    build: build::xlsx_print_area_header,
+};
+
+/// A workbook whose print setup states a draft hint and header codes the renderer names.
+pub const XLSX_PRINT_OPTIONS: Document = Document {
+    name: "print-options.xlsx",
+    build: build::xlsx_print_options,
+};
+
 /// Every document a reading is recorded on, in the order it is recorded: the original corpus
 /// first, the deeper-reading documents after it, and the fixed mutations last.
 #[must_use]
@@ -2730,6 +2767,7 @@ pub fn reader_documents() -> Vec<Document> {
         BASIC_PPTX,
         TEMPLATE_PPTX,
         LAYOUT_DECK_PPTX,
+        PPTX_MASTER_BACKGROUND,
         PPTX_TWO_TABLES,
         PPTX_WIDE_TABLE,
         BASIC_PDF,

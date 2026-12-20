@@ -5246,6 +5246,21 @@ pub fn pptx_unlisted_master_deck() -> Vec<u8> {
 
 /// The layout deck's parts around `presentation`, its presentation part's bytes.
 fn pptx_layout_deck_with(presentation: &[u8]) -> Vec<u8> {
+    pptx_layout_deck_parts(
+        presentation,
+        PPTX_LAYOUT_DECK_MASTER.as_bytes(),
+        PPTX_LAYOUT_DECK_TITLE_AND_CONTENT.as_bytes(),
+        PPTX_LAYOUT_DECK_SLIDE.as_bytes(),
+    )
+}
+
+/// The layout deck's parts with the presentation, first master, first layout and slide replaced.
+fn pptx_layout_deck_parts(
+    presentation: &[u8],
+    master: &[u8],
+    layout: &[u8],
+    slide: &[u8],
+) -> Vec<u8> {
     let parts: Vec<(&str, &[u8])> = vec![
         (
             "[Content_Types].xml",
@@ -5257,18 +5272,12 @@ fn pptx_layout_deck_with(presentation: &[u8]) -> Vec<u8> {
             "ppt/_rels/presentation.xml.rels",
             PPTX_LAYOUT_DECK_PRESENTATION_RELS.as_bytes(),
         ),
-        (
-            "ppt/slideMasters/slideMaster1.xml",
-            PPTX_LAYOUT_DECK_MASTER.as_bytes(),
-        ),
+        ("ppt/slideMasters/slideMaster1.xml", master),
         (
             "ppt/slideMasters/_rels/slideMaster1.xml.rels",
             PPTX_LAYOUT_DECK_MASTER_RELS.as_bytes(),
         ),
-        (
-            "ppt/slideLayouts/slideLayout1.xml",
-            PPTX_LAYOUT_DECK_TITLE_AND_CONTENT.as_bytes(),
-        ),
+        ("ppt/slideLayouts/slideLayout1.xml", layout),
         (
             "ppt/slideLayouts/_rels/slideLayout1.xml.rels",
             PPTX_LAYOUT_DECK_LAYOUT_RELS.as_bytes(),
@@ -5306,7 +5315,7 @@ fn pptx_layout_deck_with(presentation: &[u8]) -> Vec<u8> {
             PPTX_LAYOUT_DECK_LAYOUT_RELS.as_bytes(),
         ),
         ("ppt/theme/theme1.xml", PPTX_LAYOUT_DECK_THEME.as_bytes()),
-        ("ppt/slides/slide1.xml", PPTX_LAYOUT_DECK_SLIDE.as_bytes()),
+        ("ppt/slides/slide1.xml", slide),
         (
             "ppt/slides/_rels/slide1.xml.rels",
             PPTX_LAYOUT_DECK_SLIDE_RELS.as_bytes(),
@@ -19029,6 +19038,289 @@ pub fn xlsx_cell_paint() -> Vec<u8> {
             ("xl/worksheets/sheet1.xml", sheet.as_bytes()),
             ("xl/styles.xml", STYLES.as_bytes()),
             ("xl/theme/theme1.xml", PPTX_THEME.as_bytes()),
+        ],
+    )
+}
+
+/// A deck with a real master and layout, a background stated by a theme reference, shapes on both
+/// the master and the layout, and a slide-number placeholder on the slide.
+#[must_use]
+pub fn pptx_master_background() -> Vec<u8> {
+    let bar = |id: u32, name: &str, colour: &str, y: i64| {
+        format!(
+            concat!(
+                r#"<p:sp><p:nvSpPr><p:cNvPr id="{id}" name="{name}"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>"#,
+                r#"<p:spPr><a:xfrm><a:off x="457200" y="{y}"/><a:ext cx="2286000" cy="274320"/></a:xfrm>"#,
+                r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="{colour}"/></a:solidFill>"#,
+                r#"<a:ln><a:noFill/></a:ln></p:spPr><p:txBody><a:bodyPr/><a:lstStyle/>"#,
+                r#"<a:p><a:r><a:rPr lang="en-US" sz="1200"><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill></a:rPr>"#,
+                r#"<a:t>{name}</a:t></a:r></a:p></p:txBody></p:sp>"#,
+            ),
+            id = id,
+            name = name,
+            colour = colour,
+            y = y,
+        )
+    };
+    let slide_number = concat!(
+        r#"<p:sp><p:nvSpPr><p:cNvPr id="20" name="Slide Number"/>"#,
+        r#"<p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="sldNum" sz="quarter" idx="10"/></p:nvPr></p:nvSpPr>"#,
+        r#"<p:spPr><a:xfrm><a:off x="8000000" y="4700000"/><a:ext cx="900000" cy="400000"/></a:xfrm>"#,
+        r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr><p:txBody><a:bodyPr/><a:lstStyle/>"#,
+        r#"<a:p><a:fld id="{11111111-1111-1111-1111-111111111111}" type="slidenum"><a:rPr lang="en-US"/><a:t>99</a:t></a:fld></a:p></p:txBody></p:sp>"#,
+    );
+    let master = PPTX_LAYOUT_DECK_MASTER
+        .replace(
+            "</p:spTree>",
+            &format!("{}</p:spTree>", bar(30, "Master bar", "0000FF", 3_000_000)),
+        )
+        .replace(
+            "<p:txStyles>",
+            r#"<p:hf sldNum="1" hdr="0" ftr="1" dt="1"/><p:txStyles>"#,
+        );
+    let layout = PPTX_LAYOUT_DECK_TITLE_AND_CONTENT
+        .replace(
+            r#"<p:cSld name="Title and Content"><p:spTree>"#,
+            concat!(
+                r#"<p:cSld name="Title and Content">"#,
+                r#"<p:bg><p:bgRef idx="1001"><a:schemeClr val="accent1"/></p:bgRef></p:bg>"#,
+                r#"<p:spTree>"#,
+            ),
+        )
+        .replace(
+            "</p:spTree>",
+            &format!("{}</p:spTree>", bar(31, "Layout bar", "FF0000", 4_000_000)),
+        );
+    let slide =
+        PPTX_LAYOUT_DECK_SLIDE.replace("</p:spTree>", &format!("{slide_number}</p:spTree>"));
+    pptx_layout_deck_parts(
+        PPTX_LAYOUT_DECK_PRESENTATION.as_bytes(),
+        master.as_bytes(),
+        layout.as_bytes(),
+        slide.as_bytes(),
+    )
+}
+
+/// A Word document whose page carries a background it displays and a header taller than the top
+/// margin, so the body starts below the header's own bottom.
+#[must_use]
+pub fn docx_background_tall_header() -> Vec<u8> {
+    docx_with_background(true, true)
+}
+
+/// The same document with the background carried but not displayed.
+#[must_use]
+pub fn docx_background_hidden() -> Vec<u8> {
+    docx_with_background(false, false)
+}
+
+fn docx_with_background(display: bool, tall_header: bool) -> Vec<u8> {
+    let content_types = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">"#,
+        r#"<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>"#,
+        r#"<Default Extension="xml" ContentType="application/xml"/>"#,
+        r#"<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>"#,
+        r#"<Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>"#,
+        r#"<Override PartName="/word/header1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"/>"#,
+        r#"<Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/>"#,
+        r#"<Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/>"#,
+        r#"</Types>"#,
+    );
+    let root_rels = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
+        r#"<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>"#,
+        r#"</Relationships>"#,
+    );
+    let document = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" "#,
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+        r#"<w:background w:color="FFF2CC"/><w:body>"#,
+        r#"<w:p><w:r><w:t>Alpha paragraph one</w:t></w:r></w:p>"#,
+        r#"<w:p><w:r><w:t>Beta paragraph two</w:t></w:r></w:p>"#,
+        r#"<w:p><w:r><w:t>Gamma paragraph three</w:t></w:r></w:p>"#,
+        r#"<w:sectPr><w:headerReference w:type="default" r:id="rId2"/>"#,
+        r#"<w:footerReference w:type="default" r:id="rId3"/>"#,
+        r#"<w:pgSz w:w="11906" w:h="16838"/>"#,
+        r#"<w:pgMar w:top="1418" w:right="1418" w:bottom="1418" w:left="1418" w:header="709" w:footer="709" w:gutter="0"/>"#,
+        r#"</w:sectPr></w:body></w:document>"#,
+    );
+    let document_rels = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
+        r#"<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>"#,
+        r#"<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml"/>"#,
+        r#"<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/>"#,
+        r#"<Relationship Id="rId4" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>"#,
+        r#"</Relationships>"#,
+    );
+    let styles = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">"#,
+        r#"<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/><w:sz w:val="22"/></w:rPr></w:rPrDefault></w:docDefaults>"#,
+        r#"<w:style w:type="paragraph" w:styleId="Normal" w:default="1"><w:name w:val="Normal"/></w:style>"#,
+        r#"</w:styles>"#,
+    );
+    let header_lines: String = (1..=if tall_header { 4 } else { 1 })
+        .map(|line| {
+            format!(
+                r#"<w:p><w:r><w:t>{}</w:t></w:r></w:p>"#,
+                if tall_header {
+                    format!("Tall header line {line}")
+                } else {
+                    "Header text".to_string()
+                }
+            )
+        })
+        .collect();
+    let header = format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">{header_lines}</w:hdr>"#
+    );
+    let footer = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">"#,
+        r#"<w:p><w:r><w:t>Footer text</w:t></w:r></w:p></w:ftr>"#,
+    );
+    let settings = if display {
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:displayBackgroundShape/></w:settings>"#
+    } else {
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"/>"#
+    };
+    let parts: Vec<(&str, &[u8])> = vec![
+        ("[Content_Types].xml", content_types.as_bytes()),
+        ("_rels/.rels", root_rels.as_bytes()),
+        ("word/document.xml", document.as_bytes()),
+        ("word/_rels/document.xml.rels", document_rels.as_bytes()),
+        ("word/styles.xml", styles.as_bytes()),
+        ("word/header1.xml", header.as_bytes()),
+        ("word/footer1.xml", footer.as_bytes()),
+        ("word/settings.xml", settings.as_bytes()),
+    ];
+    package(&parts)
+}
+
+/// A workbook whose sheet states a print area and a printed header and footer.
+#[must_use]
+pub fn xlsx_print_area_header() -> Vec<u8> {
+    let mut strings: Vec<String> = Vec::new();
+    let mut intern = |text: &str| -> usize {
+        if let Some(index) = strings.iter().position(|string| string == text) {
+            return index;
+        }
+        strings.push(text.to_string());
+        strings.len() - 1
+    };
+    let mut rows = String::new();
+    for row in 1..=12 {
+        let item = intern(&format!("Item {row}"));
+        let note = intern(&format!("Note {row}"));
+        let outside = intern("Outside");
+        let b = if row == 6 {
+            r#"<c r="B6"><f>SUM(B2:B5)</f><v>14</v></c>"#.to_string()
+        } else {
+            format!(r#"<c r="B{row}"><v>{row}</v></c>"#)
+        };
+        rows.push_str(&format!(
+            r#"<row r="{row}" ht="15" customHeight="1"><c r="A{row}" t="s"><v>{item}</v></c>{b}<c r="C{row}" t="s"><v>{note}</v></c><c r="D{row}" t="s"><v>{outside}</v></c></row>"#
+        ));
+    }
+    let mut shared = format!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="{}" uniqueCount="{}">"#,
+        strings.len(),
+        strings.len(),
+    );
+    for text in &strings {
+        shared.push_str(&format!(r#"<si><t>{text}</t></si>"#));
+    }
+    shared.push_str("</sst>");
+    let sheet = format!(
+        concat!(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+            r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">"#,
+            r#"<cols><col min="1" max="1" width="14" customWidth="1"/><col min="2" max="2" width="10" customWidth="1"/><col min="3" max="3" width="14" customWidth="1"/><col min="4" max="4" width="12" customWidth="1"/></cols>"#,
+            r#"<sheetData>{rows}</sheetData>"#,
+            r#"<pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/>"#,
+            r#"<pageSetup paperSize="9"/>"#,
+            r#"<headerFooter><oddHeader>&amp;LPrinted report&amp;R&amp;A page &amp;P of &amp;N</oddHeader>"#,
+            r#"<oddFooter>&amp;CFooter &amp;P/&amp;N</oddFooter></headerFooter>"#,
+            r#"</worksheet>"#,
+        ),
+        rows = rows,
+    );
+    let workbook = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+        r#"<sheets><sheet name="Print" sheetId="1" r:id="rId1"/></sheets>"#,
+        r#"<definedNames><definedName name="_xlnm.Print_Area" localSheetId="0">Print!$A$1:$C$6</definedName></definedNames>"#,
+        r#"</workbook>"#,
+    );
+    let workbook_rels = xlsx_rels(&[
+        ("rId1", "worksheet", "worksheets/sheet1.xml"),
+        ("rId2", "styles", "styles.xml"),
+        ("rId3", "sharedStrings", "sharedStrings.xml"),
+    ]);
+    let content_types = xlsx_content_types(&[
+        ("/xl/worksheets/sheet1.xml", XLSX_WORKSHEET_TYPE),
+        ("/xl/styles.xml", XLSX_STYLES_TYPE),
+        (
+            "/xl/sharedStrings.xml",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml",
+        ),
+    ]);
+    xlsx_package_around(
+        workbook,
+        &workbook_rels,
+        &content_types,
+        &[
+            ("xl/worksheets/sheet1.xml", sheet.as_bytes()),
+            ("xl/styles.xml", XLSX_STYLES.as_bytes()),
+            ("xl/sharedStrings.xml", shared.as_bytes()),
+        ],
+    )
+}
+
+/// A workbook whose print setup exercises the options the renderer names rather than honours: a
+/// draft hint, unhonoured page-setup options, a print area past the sheet's grid, header codes it
+/// cannot draw, does not know, or needs a moment for, a `&K` colour argument and an unmarked footer
+/// section, which the format centres.
+#[must_use]
+pub fn xlsx_print_options() -> Vec<u8> {
+    let sheet = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">"#,
+        r#"<sheetData><row r="1" ht="15" customHeight="1"><c r="A1" t="inlineStr"><is><t>Draft sheet</t></is></c></row></sheetData>"#,
+        r#"<pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/>"#,
+        r#"<pageSetup paperSize="9" draft="1" cellComments="atEnd" errors="dash" copies="2"/>"#,
+        r#"<headerFooter><oddHeader>&amp;LPicture &amp;G&amp;KFF0000Red&amp;CStrike &amp;S&amp;RUnknown &amp;Z</oddHeader>"#,
+        r#"<oddFooter>Date &amp;D</oddFooter></headerFooter>"#,
+        r#"</worksheet>"#,
+    );
+    let workbook = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+        r#"<sheets><sheet name="Options" sheetId="1" r:id="rId1"/></sheets>"#,
+        r#"<definedNames><definedName name="_xlnm.Print_Area" localSheetId="0">Options!$A$1:$C$100</definedName></definedNames>"#,
+        r#"</workbook>"#,
+    );
+    let workbook_rels = xlsx_rels(&[
+        ("rId1", "worksheet", "worksheets/sheet1.xml"),
+        ("rId2", "styles", "styles.xml"),
+    ]);
+    let content_types = xlsx_content_types(&[
+        ("/xl/worksheets/sheet1.xml", XLSX_WORKSHEET_TYPE),
+        ("/xl/styles.xml", XLSX_STYLES_TYPE),
+    ]);
+    xlsx_package_around(
+        workbook,
+        &workbook_rels,
+        &content_types,
+        &[
+            ("xl/worksheets/sheet1.xml", sheet.as_bytes()),
+            ("xl/styles.xml", XLSX_STYLES.as_bytes()),
         ],
     )
 }

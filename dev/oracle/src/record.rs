@@ -12,6 +12,10 @@
 //!     produced.pdf                    the document the reference produced, kept as produced
 //! ```
 //!
+//! A document the reference cannot lay out — a deck stating no slide size, which LibreOffice cannot
+//! export — has `document.json` only: its `produced.digest` is empty, its pages are empty, and the
+//! comparison reports its pages not compared with the corpus's reason.
+//!
 //! `document.json` is what equality is judged on and what a deliberate re-record diffs;
 //! `produced.pdf` is kept because the pages must be rasterisable later. It is bound to its entry by
 //! the digest the entry states, and by re-describing its pages: the digest covers the object graph
@@ -727,6 +731,7 @@ impl Record {
                 continue;
             }
             if recheck.is_none_or(|only| only.contains(&document.id))
+                && !document.produced.digest.is_empty()
                 && let Err(reason) = kept_document(&document, &path.join("produced.pdf"))
             {
                 refused.insert(stated, reason);
@@ -858,6 +863,12 @@ fn write_documents(
         std::fs::create_dir_all(&target)
             .map_err(|error| format!("cannot create {}: {error}", target.display()))?;
         let kept = target.join("produced.pdf");
+        // A document the reference cannot lay out has no kept document; an old one is removed.
+        if document.produced.digest.is_empty() {
+            write_json(&target.join("document.json"), &document)?;
+            let _ = std::fs::remove_file(&kept);
+            continue;
+        }
         // A kept document that no longer matches its entry is not kept: its digest and its pages
         // are both re-checked, so a corrupted file is repaired by the next recording instead of
         // surviving because its description did not change.

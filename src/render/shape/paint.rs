@@ -38,6 +38,7 @@ const REFLECTION_FADE_DIRECTION: f64 = 90.0 * ANGLE_UNITS;
 pub(crate) struct ThemeScheme {
     pub(crate) colours: Rc<Palette>,
     fills: Vec<Node>,
+    bg_fills: Vec<Node>,
     lines: Vec<Node>,
     effects: Vec<Node>,
 }
@@ -62,6 +63,7 @@ impl ThemeScheme {
                 .unwrap_or_default()
         };
         scheme.fills = list("a:fillStyleLst");
+        scheme.bg_fills = list("a:bgFillStyleLst");
         scheme.lines = list("a:lnStyleLst");
         scheme.effects = list("a:effectStyleLst");
         scheme
@@ -70,6 +72,16 @@ impl ThemeScheme {
     /// The fill style entry at `index`, counted from one.
     fn fill_style(&self, index: usize) -> Option<&Node> {
         index.checked_sub(1).and_then(|at| self.fills.get(at))
+    }
+
+    /// The fill style entry a background reference `index` names: 1..=999 from the fill style list
+    /// and 1001..=1003 from the background fill style list.
+    pub(crate) fn background_style(&self, index: usize) -> Option<&Node> {
+        match index {
+            1..=999 => self.fill_style(index),
+            1001..=1003 => self.bg_fills.get(index - 1001),
+            _ => None,
+        }
     }
 
     /// The line style entry at `index`, counted from one.
@@ -328,6 +340,16 @@ pub(crate) fn fill_element(
     issues: &mut Vec<Issue>,
 ) -> ReadFill {
     fill_of(node, context, None, issues)
+}
+
+/// Read one fill element with `placeholder` for `phClr`, as a background reference's colour states.
+pub(crate) fn fill_element_with(
+    node: &Node,
+    context: &Context<'_>,
+    placeholder: Option<Ink>,
+    issues: &mut Vec<Issue>,
+) -> ReadFill {
+    fill_of(node, context, placeholder, issues)
 }
 
 /// Read one `a:ln` element as a stroke, naming the parts it cannot draw as an outline issue.

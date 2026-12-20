@@ -238,17 +238,53 @@ pub const COVERAGE: &[(&str, Option<&str>, Option<&str>)] = &[
     ("Word section columns", Some("docx/columns-paginated"), None),
     (
         "stated column widths and row heights",
+        Some("xlsx/cell-paint"),
         None,
-        Some(
-            "the writer states no column width and no row height, so every recorded workbook page is laid out on the reference's own defaults",
-        ),
     ),
     (
         "a workbook page setup",
+        Some("xlsx/print-area-header"),
+        None,
+    ),
+    ("an Excel print area", Some("xlsx/print-area-header"), None),
+    (
+        "Excel printed headers and footers",
+        Some("xlsx/print-area-header"),
+        None,
+    ),
+    (
+        "Excel page order, centring, black-and-white, printed headings, fit-to-page, first-page numbering and header/footer variants",
         None,
         Some(
-            "a created workbook states no paper, no margins and no orientation, so its pages are the reference's pinned locale and default paper rather than the workbook's",
+            "the recorded reference ignores black-and-white in PDF export and no recorded workbook exercises page order, centring, headings, fit-to-page, a first-page number or the odd/even and first-page variants; the renderer's own tests witness each",
         ),
+    ),
+    (
+        "a deck's inherited master and layout shapes",
+        Some("pptx/master-background"),
+        None,
+    ),
+    (
+        "a theme-referenced slide background",
+        Some("pptx/master-background"),
+        None,
+    ),
+    (
+        "a deck stating no slide size",
+        None,
+        Some(
+            "the reference cannot export a deck stating no slide size, so the record holds no pages and the comparison reports its pages not compared with that reason; the renderer's own test witnesses the assumed 720 by 540 point page",
+        ),
+    ),
+    (
+        "a Word page background",
+        Some("docx/background-tall-header"),
+        None,
+    ),
+    (
+        "a header taller than the top margin",
+        Some("docx/background-tall-header"),
+        None,
     ),
     (
         "a slide master placeholder",
@@ -606,9 +642,14 @@ pub fn compare_entry_with_marks(
     // A workbook whose layout is not claimed states no geometry, so each side lays its cells out
     // on its own defaults: its pages are not a picture claim, and the record says so. Every page is
     // reported with that statement rather than compared, and the page count is not a divergence
-    // either — what such a document is recorded for is the cell comparison, which runs below.
-    let claimed = document.layout == corpus::Layout::PagesClaimed;
-    if !claimed {
+    // either — what such a document is recorded for is the cell comparison, which runs below. A
+    // document the reference cannot lay out is not a picture claim either, with its own reason.
+    let unclaimed = match document.layout {
+        corpus::Layout::PagesClaimed => None,
+        corpus::Layout::CellsOnly => Some(corpus::LAYOUT_NOT_CLAIMED),
+        corpus::Layout::ReferenceRefused(reason) => Some(reason),
+    };
+    if let Some(reason) = unclaimed {
         for page in pages {
             outcome.pages.push(PageOutcome {
                 page: page.number as u32,
@@ -622,7 +663,7 @@ pub fn compare_entry_with_marks(
             });
             outcome.not_compared.push(NotCompared {
                 page: Some(page.number as u32),
-                reason: corpus::LAYOUT_NOT_CLAIMED.to_string(),
+                reason: reason.to_string(),
             });
         }
         return outcome;

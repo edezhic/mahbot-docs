@@ -1,7 +1,8 @@
 //! Rendering: a document drawn as its pages.
 //!
 //! One call, [`render`], takes a document of any family and answers its pages; [`render_with`] is
-//! the same call for a caller that states the moment and the seed a formula is evaluated with. Each
+//! the same call for a caller that states the moment and the seed a formula is evaluated with, and
+//! the moment a printed date or time field reads. Each
 //! page carries its own size in points and, unless the page could not be produced, a picture of it
 //! at one stated long side. The answer also carries the text lines the renderer placed, with their
 //! position and size, the pictures it drew, and the faces it used — the description the outside
@@ -109,6 +110,8 @@ mod text;
 mod theme;
 mod xlsx;
 mod xml;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use xlsx::print_areas as xlsx_print_areas;
 
 use std::path::Path;
 
@@ -263,24 +266,29 @@ pub enum Rendered {
 
 /// Render the document at `path`, named `file_name`, into its pages, drawing with `faces`.
 ///
-/// `file_name` decides only what the content cannot, exactly as [`crate::reading::detect`] does.
-/// The picture's long side and the page's bounds are the vocabulary's; a caller does not choose
-/// them. `faces` is the set the document's text is drawn from, and the faces the document embeds
-/// join it, so one document drawn with one set is one picture.
+/// `file_name` decides only what the content cannot, exactly as [`crate::reading::detect`] does,
+/// and is the name a workbook's printed header or footer `&F` prints. The picture's long side and
+/// the page's bounds are the vocabulary's; a caller does not choose them. `faces` is the set the
+/// document's text is drawn from, and the faces the document embeds join it, so one document drawn
+/// with one set is one picture.
 ///
 /// The moment and the seed a workbook's formulas are evaluated with are [`crate::FormulaInput`]'s
-/// own default: a date or time function is uncomputed and draws the value the file stores, and the
-/// random ones use a seed derived from the shape of the document's formulas. A caller that states
-/// its own is [`render_with`].
+/// own default: a date or time function is uncomputed and draws the value the file stores, a
+/// printed date or time field prints nothing and the page names it, and the random ones use a seed
+/// derived from the shape of the document's formulas. A caller that states its own is
+/// [`render_with`].
 #[must_use]
 pub fn render(path: &Path, file_name: &str, faces: &Faces) -> Rendered {
     render_with(path, file_name, faces, &crate::FormulaInput::default())
 }
 
-/// [`render`] with the moment and the seed a workbook's formulas are evaluated with.
+/// [`render`] with the moment and the seed a workbook's formulas are evaluated with, and the moment
+/// a printed date or time field reads.
 ///
 /// The input decides only what a formula cannot: the value a date or time function answers and the
-/// seed the random ones draw from. Every other page is the same picture [`render`] draws.
+/// seed the random ones draw from, and what a printed header or footer's date and time fields show.
+/// With no moment stated those fields print nothing and the page names them. Every other page is the
+/// same picture [`render`] draws.
 #[must_use]
 pub fn render_with(
     path: &Path,
@@ -332,8 +340,24 @@ fn laid_office_document(
         }
         crate::reading::Kind::Unreadable => return Err(refused_mark("render_unreadable")),
     };
-    let (laid, drawn_with) = office_laid(path, arm, faces, formula)?;
+    let (laid, drawn_with) = office_laid(path, file_name, arm, faces, formula)?;
     Ok((family, laid, drawn_with))
+}
+
+/// The civil date (`YYYY-MM-DD`) and time (`HH:MM`) a stated moment names in its own zone, for a
+/// printed date or time field.
+pub(crate) fn moment_date_time(moment: crate::Moment) -> (String, String) {
+    let local = moment
+        .unix_seconds
+        .saturating_add(i64::from(moment.zone_offset_minutes).saturating_mul(60));
+    let days = local.div_euclid(86_400);
+    let seconds = local.rem_euclid(86_400);
+    let (year, month, day) = crate::numfmt::civil_from_days(days);
+    let (hour, minute) = (seconds / 3600, (seconds % 3600) / 60);
+    (
+        format!("{year:04}-{month:02}-{day:02}"),
+        format!("{hour:02}:{minute:02}"),
+    )
 }
 
 /// Draw the pages the picture budget affords with the face set the arm drew them with.
@@ -445,11 +469,12 @@ pub(crate) struct Laid {
 /// answering the set it drew with — the caller's plus the faces the document embeds. The formula
 /// input is the moment and the seed a workbook's formulas are evaluated with; a family that holds
 /// no formula ignores it.
-type Arm = fn(&[(String, Vec<u8>)], &Faces, &crate::FormulaInput) -> Result<Laid, Failure>;
+type Arm = fn(&[(String, Vec<u8>)], &str, &Faces, &crate::FormulaInput) -> Result<Laid, Failure>;
 
 /// Lay out an OOXML package and return the set the pages were drawn with, or the refusal to state.
 fn office_laid(
     path: &Path,
+    file_name: &str,
     arm: Arm,
     faces: &Faces,
     formula: &crate::FormulaInput,
@@ -469,7 +494,7 @@ fn office_laid(
             return Err(Rendered::Refused(Failure::usage(note)));
         }
     };
-    match arm(&parts, faces, formula) {
+    match arm(&parts, file_name, faces, formula) {
         Ok(mut laid) => {
             // The pages' glyphs and face ids were recorded against the set the arm drew with, which
             // holds the faces the document embeds as well as the caller's.

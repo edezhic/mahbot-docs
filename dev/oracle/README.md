@@ -261,6 +261,10 @@ record/
     produced.pdf                 the document the reference produced, kept as produced
 ```
 
+A document the reference cannot lay out — a deck stating no slide size, which LibreOffice cannot
+export — has `document.json` only: its `produced.digest` is empty, its pages are empty, and the
+comparison reports its pages not compared with the corpus's reason.
+
 A record entry is a **captured artefact, not a sample document**: the tree's rule against
 committing sample documents is unaffected, because a sample document is an input the writer is
 judged on, and this is an output an outside producer was judged on. Reading a record entry, and

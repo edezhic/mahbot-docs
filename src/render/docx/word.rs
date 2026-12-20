@@ -287,15 +287,18 @@ impl Page {
         }
     }
 
-    /// Move every inline item's recorded range by `by`, after `by` items are prepended.
-    pub(crate) fn shift_inlines(&mut self, by: usize) {
+    /// Move every inline item's recorded range at or after `at` by `by`, after `by` items are
+    /// inserted there.
+    pub(crate) fn shift_inlines(&mut self, at: usize, by: usize) {
         if by == 0 {
             return;
         }
         if let Some(word) = &mut self.word {
             for inline in &mut word.inlines {
-                inline.range.start += by;
-                inline.range.end += by;
+                if inline.range.start >= at {
+                    inline.range.start += by;
+                    inline.range.end += by;
+                }
             }
         }
     }

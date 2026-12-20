@@ -74,6 +74,10 @@ pub(crate) enum UnshownKind {
     RenderedPage,
     /// A picture effect a renderer could not draw as the document states it.
     PictureEffect,
+    /// A page background a renderer could not draw as the document states it.
+    Background,
+    /// A print option a renderer does not honour.
+    PrintOption,
 }
 
 impl UnshownKind {
@@ -115,6 +119,8 @@ impl UnshownKind {
             Self::Formula => Words::Render("render_unshown_formula"),
             Self::RenderedPage => Words::Render("render_unshown_rendered_page"),
             Self::PictureEffect => Words::Render("render_unshown_picture_effect"),
+            Self::Background => Words::Render("render_unshown_background"),
+            Self::PrintOption => Words::Render("render_unshown_print_option"),
         }
     }
 

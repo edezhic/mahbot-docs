@@ -66,7 +66,7 @@ output; a file the engine did not write is not its business here.
 | page size | each page's width and height in points, within `office.page_size_pt` |
 | line text, position, size and colour | each recorded line against an engine line whose words are the same words in the same order — a run of whitespace counts as one space, and a word glued to its neighbour is a different line — and whose start is within `office.line_position_tolerance_pt` and size within `office.line_size_tolerance_pt`. A line drawn somewhere else is a `moved` divergence and one drawn at another size is a `resized` divergence, so one that both moved and resized is both; one drawn in another colour is a `colour` divergence, its eight-bit channels required to be equal. Matching is one-to-one, greedy by nearest position, so two identical lines on a page are never counted twice. An empty line is not compared |
 | pictures drawn | every picture's box, matched one-to-one within `office.picture_position_tolerance_pt` and `office.picture_size_tolerance_pt` |
-| painted areas | every rule, border and filled area, normalised to one model — extent, eight-bit colour and alpha — matched one-to-one within `office.fill_position_tolerance_pt` and `office.fill_extent_tolerance_pt`. An area the engine paints that the record does not hold is a `fill` divergence of the sub-quantity `extra` |
+| painted areas | every rule, border and filled area, normalised to one model — extent, eight-bit colour and alpha — matched one-to-one within `office.fill_position_tolerance_pt` and `office.fill_extent_tolerance_pt`. An area the engine paints that the record does not hold is a `fill` divergence of the sub-quantity `extra`. A full-page fill in the paper's white is the paper and is dropped; a full-page fill in any other colour is the page's background and is compared as a paint of its own |
 | stroked paths | every stroked path that still carries geometry, after collinear segments merge and an axis-aligned stroke becomes the area it paints; geometry compared within `office.path_geometry_tolerance_pt`, width within `office.stroke_width_tolerance_pt`, colour and alpha exactly |
 | draw order | the relative order of matched elements whose boxes overlap on both sides; two elements painted in the same operation are unordered on that side and are not compared |
 | faces used | whether a page drew text at all, not counting the faces in `office.symbol_faces` (a bullet or a check box is a symbol, and its own face is a substitution rather than a difference) |
@@ -213,16 +213,20 @@ recorded pages exercise it, or the reason no recorded document exercises it. `..
 table's one home, and a row that names no document and states no reason — or names a document the
 corpus does not declare — is refused before a page is judged.
 
-The features with no recorded document are stated gaps rather than silent omissions: a workbook's
-stated column widths, row heights and page setup (a created workbook states none), a slide master
-placeholder (a created deck places its text in frames of its own), charts, diagrams and OLE objects
-(the writer emits none), equations (the writer emits none), floating or rotated pictures (the writer
-places a picture inline and never rotates one), and what the record's painted model cannot express —
-picture crop and picture-fill clipping, gradient and pattern fills, shadings and inline images, a
-line whose runs draw in more than one colour, clipping narrower than a fill or stroke, stroke dash
-patterns, line caps and joins, compound lines, arrowheads, effects, and text and other transparency
-beyond area and path alpha. **Legacy `.doc`, `.xls` and `.ppt` are a named exception**: the engine
-reads them only, with their structure lost, and rendering them is a separate body of work.
+The features with no recorded document are stated gaps rather than silent omissions: a deck stating
+no slide size (the reference cannot export one, so its pages are recorded empty and reported not
+compared with that reason), a workbook's page order, centring, black-and-white, printed headings,
+fit-to-page, first-page numbering and header/footer variants (the reference ignores black-and-white
+in PDF export and no recorded workbook exercises the rest; the renderer's own tests witness each), a
+slide master placeholder (a created deck places its text in frames of its own), charts, diagrams and
+OLE objects (the writer emits none), equations (the writer emits none), floating or rotated pictures
+(the writer places a picture inline and never rotates one), and what the record's painted model
+cannot express — picture crop and picture-fill clipping, gradient and pattern fills, shadings and
+inline images, a line whose runs draw in more than one colour, clipping narrower than a fill or
+stroke, stroke dash patterns, line caps and joins, compound lines, arrowheads, effects, and text and
+other transparency beyond area and path alpha. **Legacy `.doc`, `.xls` and `.ppt` are a named
+exception**: the engine reads them only, with their structure lost, and rendering them is a separate
+body of work.
 
 ## Compared per PDF page
 
@@ -435,8 +439,13 @@ attaches to:
   is Letter, the paper the outside suite's pinned `en-US` locale gives a document that states none,
   and the engine draws A4, the vocabulary's stated default.
 - **`xlsx/workbook/<page>/text/moved`** — `out-of-scope`, cause `words-agree`. The workbook states
-  no column widths, row heights or margins, so each side lays its cells out on its own defaults; the
-  words and their order agree, and only where they sit differs.
+  no column widths, row heights or margins, so each side lays its cells out on its own defaults:
+  the engine uses Excel's own margins (0.7 inch left and right, 0.75 inch top and bottom), where the
+  reference uses its own; the words and their order agree, and only where they sit differs.
+- **`pptx/master-background/1/text/moved`** — `out-of-scope`, cause `words-agree`, two lines. The
+  master and layout bars state their own 12-point text bodies, and the reference and the engine
+  place a shape's own text body on their own line-height metrics; the words, their size and their
+  horizontal position agree, and the page's pixels stay within the shapes class target.
 - **`xlsx/workbook/2/text/moved`** — `out-of-scope`, cause `words-agree`, six lines. The same
   placement difference, and the formula value is now one of the agreeing words: the profile makes the
   reference recompute `=SUM(B2:B4)`, so both sides draw `3,720.00` where the old record drew nothing.

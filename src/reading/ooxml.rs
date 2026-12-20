@@ -210,6 +210,16 @@ fn convert_pptx_package<R: Read + Seek>(archive: &mut Package<R>, out_dir: &Path
         }
         crate::support::note_ending(&mut notes, part, content.cut, content.lost_chunk);
         notes.extend(table_lost_notes(number, &content.lost));
+        if content.fields > 0 {
+            notes.push(crate::vocabulary::vocabulary().marks.format(
+                "note_slide_fields_left_out",
+                &[
+                    ("n", &number.to_string()),
+                    ("count", &content.fields.to_string()),
+                    ("s", crate::support::plural(content.fields)),
+                ],
+            ));
+        }
         // The charts the slide draws are read where they sit: a chart whose content is printed
         // is not a loss. A slide whose block is not printed marks nothing, so nothing it
         // draws can vanish from both the reading and the report.
@@ -738,6 +748,9 @@ struct SlideText {
     /// The tables that state more columns than this reader reads, by the number the reading gives
     /// each and the columns it left out, so the slide's note names them.
     lost: Vec<(usize, usize)>,
+    /// The `<a:fld>` fields the part states whose text the reading leaves out, so the slide's note
+    /// says so.
+    fields: usize,
     /// Whether the part nests past the depth bound: it was read down to it, and the caller names
     /// what it left out.
     deep: bool,
@@ -1039,6 +1052,7 @@ fn slide_text(
     let mut table_number = 0_usize;
     let mut table_index = 0_usize;
     let mut lost: Vec<(usize, usize)> = Vec::new();
+    let mut fields = 0_usize;
     let mut branches = Branches::default();
     let mut scopes = Scopes::new();
     let mut cut = false;
@@ -1112,6 +1126,7 @@ fn slide_text(
             ) {
                 (Some("p"), "sp") => shapes.push(false),
                 (Some("p"), "ph") => mark_title(&mut shapes, &event, &scopes, &is_title),
+                (Some("a"), "fld") => fields += 1,
                 (Some("a"), "tbl") => {
                     tables_open += 1;
                     table_number += 1;
@@ -1126,6 +1141,7 @@ fn slide_text(
                     event.local_name().as_ref(),
                 ) {
                     (Some("p"), "ph") => mark_title(&mut shapes, &event, &scopes, &is_title),
+                    (Some("a"), "fld") => fields += 1,
                     (Some("a"), "tbl") => {
                         table_number += 1;
                         slide_table(&tables, table_index, table_number, &mut lines, &mut lost);
@@ -1166,6 +1182,7 @@ fn slide_text(
         title,
         lines,
         lost,
+        fields,
         deep: scopes.too_deep(),
         cut: cut || scopes.still_open(),
         lost_chunk,
@@ -2227,7 +2244,11 @@ mod tests {
         );
         assert_eq!(images, vec![dir.path().join("pic.png")]);
         assert_eq!(unshown.lines(), ["1 chart(s) not shown"]);
-        assert!(notes.is_empty(), "the report carries the chart loss");
+        assert_eq!(
+            notes,
+            ["slide 2: 1 field not read", "slide 3: 1 field not read"],
+            "the fields the reading leaves out are named"
+        );
     }
 
     #[test]

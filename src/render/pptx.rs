@@ -1,15 +1,17 @@
 //! The pptx arm of the page renderer.
 //!
 //! A presentation is laid out from the package's own parts: `ppt/presentation.xml` states the slide
-//! size and the slide list, `ppt/_rels/presentation.xml.rels` names each slide's part, and a slide's
-//! own `p:cSld/p:spTree` holds the shapes drawn on it. Each slide is one page, in the order the slide
-//! list states; a slide the deck marks hidden is not drawn, and the report names it.
+//! size and the slide list, `ppt/_rels/presentation.xml.rels` names each slide's part, and the
+//! slide, its layout and its master each state their own `p:cSld/p:spTree`. Each slide is one page,
+//! in the order the slide list states; a slide the deck marks hidden is not drawn, and the report
+//! names it.
 //!
 //! # What it lays out
 //!
 //! The slide size (`p:sldSz`, EMU ÷ 12700 points), an axis the presentation does not state drawn at
-//! the vocabulary's default page and named, and a presentation stating no size drawn on the default
-//! page in silence; a slide's own background solid fill as a page-sized rule; a shape's text
+//! the format's assumed 720 by 540 points and named, and a presentation stating no size drawn there
+//! and named too; the nearest stated background — the slide's, its layout's, its master's, else the
+//! theme's — as the page's first item, never stacked; a shape's text
 //! body — its paragraphs, runs, sizes, weights, italics, colours, faces, alignment, margins, bullets
 //! and vertical anchor, wrapped at the shape's own inner width; an equation's own construct, laid
 //! out as its markup states it; a picture at its frame, embedded from the media part its `r:embed`
@@ -33,6 +35,13 @@
 //! stands, so a run that states its own size keeps it, and `a:buNone` is a statement like any other.
 //! A shape that names no placeholder takes the master's other style and the presentation's own
 //! default.
+//!
+//! The master's shapes are drawn first, then the layout's, then the slide's own, each with its own
+//! relationships. A slide or layout stating `showMasterSp="0"` hides the shapes behind it, a
+//! placeholder the slide fills is drawn once from the slide, and a footer, slide-number or date
+//! placeholder inherited from the layout or master draws only when the master's `p:hf` enables its
+//! flag. A `slidenum` field prints the slide's position in the list, a date or time field prints the
+//! caller's moment or nothing when none was given, and every other field prints its cached text.
 //!
 //! A colour is read the same way: a run's `a:schemeClr` names a logical slot (`tx1`, `bg1`,
 //! `accent1`…) that the master's `p:clrMap` — overridden by the layout's and then the slide's
@@ -88,6 +97,7 @@
 //! The bounds it enforces are the vocabulary's: the slides one call may draw and the largest page a
 //! document may state. A document that states more, or a larger page, is refused rather than drawn.
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
@@ -105,7 +115,7 @@ use crate::writing::docx::layout::read::on;
 
 use super::frame::{Holds, Media, Stated};
 use super::package::Package;
-use super::page::{self, Canvas, Colour, Frame, Size, Transform};
+use super::page::{self, Colour, Frame, Size, Transform};
 use super::shape::{Fill, Issue, Orientation, Placement, ShapePaint, apply_placement, paint};
 use super::table::{self as shared_table, BorderForm, Edge, FallbackForm};
 use super::text::{self, Case, Rendered};
@@ -159,8 +169,9 @@ const THOUSANDTH_PERCENT: f64 = 1e-5;
 /// sentence; a page past the size bound is refused by the finishing pass every family shares.
 pub(crate) fn render(
     parts: &[(String, Vec<u8>)],
+    _file_name: &str,
     faces: &Faces,
-    _formula: &crate::FormulaInput,
+    formula: &crate::FormulaInput,
 ) -> Result<Laid, Failure> {
     let package = Package::new(parts);
     // A presentation part that reached one of its bounds is named as that bound, not as a file that
@@ -238,7 +249,7 @@ pub(crate) fn render(
         let rels = package.targets(name);
         let (placeholders, scheme) =
             Placeholders::of(&package, &presentation, &listing, name, &mut cache);
-        let deck = scheme.deck(&placeholders, &slide);
+        let deck = scheme.deck(&placeholders, &slide, number, formula.moment);
         let mut page = Page::new(width, height);
         // What the picture is a picture of: a deck's pages are its slides, and a slide the deck
         // hides or does not resolve leaves the pages after it numbered as their own slides.
@@ -366,43 +377,85 @@ fn embedded(package: &Package<'_>, presentation: &Node) -> Vec<Embedded> {
     }
     faces
 }
-/// The page the presentation states, in points, and the lines naming an axis it leaves out or states
-/// as no finite number of points. A stated, finite axis is drawn as stated; only the other axis is
-/// the default page's, and the answer's notes name the axis and the default. A presentation stating
-/// no size at all, or one stating neither axis, states nothing and the default page is drawn in
-/// silence.
+/// The page a deck stating no slide size is drawn at: the format's assumed 720 by 540 points.
+fn default_slide_size() -> Size {
+    Size {
+        width: vocabulary().page.slide_width_pt,
+        height: vocabulary().page.slide_height_pt,
+    }
+}
+
+/// The note naming the size a deck stating no slide size is drawn at.
+fn absent_slide_size(size: Size) -> String {
+    vocabulary().marks.format(
+        "render_slide_size_absent",
+        &[
+            ("width", &super::mark_value(size.width)),
+            ("height", &super::mark_value(size.height)),
+        ],
+    )
+}
+
+/// The page the presentation states, in points, and the lines naming an axis it leaves out, states
+/// as no positive number of points, or leaves out entirely. A stated, positive axis is drawn as
+/// stated; only the other axis is the format's assumed default, and the answer's notes name the axis
+/// and the default. A presentation stating no size at all, or one stating neither axis, is drawn at
+/// the assumed default and named too.
 fn slide_size(presentation: &Node) -> (Size, Vec<String>) {
-    let default = Canvas::default().size;
+    let default = default_slide_size();
     let Some(stated) = presentation.child("p:sldSz") else {
-        return (default, Vec::new());
+        return (default, vec![absent_slide_size(default)]);
     };
     let (across, down) = (Axis::of(stated, "cx"), Axis::of(stated, "cy"));
+    if matches!((&across, &down), (Axis::Absent, Axis::Absent)) {
+        return (default, vec![absent_slide_size(default)]);
+    }
     let mut lines = Vec::new();
     let width = across.points(default.width, "width", &mut lines);
     let height = down.points(default.height, "height", &mut lines);
     // One axis stated and the other left out: the stated one is honoured, the absent one is the
-    // default page's, and the answer's notes name the axis the deck did not state.
-    let partial = match (&across, &down) {
-        (Axis::Stated(width), Axis::Absent) => Some(("width", *width, "height", default.height)),
-        (Axis::Absent, Axis::Stated(height)) => Some(("height", *height, "width", default.width)),
-        _ => None,
-    };
-    if let Some((stated, points, absent, default)) = partial {
-        lines.push(vocabulary().marks.format(
+    // default page's, and the answer's notes name the axis the deck did not state. An invalid axis
+    // is named by `points`, and an absent partner is named by its own mark.
+    match (&across, &down) {
+        (Axis::Stated(width), Axis::Absent) => lines.push(vocabulary().marks.format(
             "render_slide_size_partial",
             &[
-                ("stated", stated),
-                ("absent", absent),
-                ("stated_pt", &super::mark_value(points)),
-                ("default_pt", &super::mark_value(default)),
+                ("stated", "width"),
+                ("absent", "height"),
+                ("stated_pt", &super::mark_value(*width)),
+                ("default_pt", &super::mark_value(default.height)),
             ],
-        ));
+        )),
+        (Axis::Absent, Axis::Stated(height)) => lines.push(vocabulary().marks.format(
+            "render_slide_size_partial",
+            &[
+                ("stated", "height"),
+                ("absent", "width"),
+                ("stated_pt", &super::mark_value(*height)),
+                ("default_pt", &super::mark_value(default.width)),
+            ],
+        )),
+        (Axis::Absent, _) => lines.push(vocabulary().marks.format(
+            "render_slide_size_axis_absent",
+            &[
+                ("axis", "width"),
+                ("default_pt", &super::mark_value(default.width)),
+            ],
+        )),
+        (_, Axis::Absent) => lines.push(vocabulary().marks.format(
+            "render_slide_size_axis_absent",
+            &[
+                ("axis", "height"),
+                ("default_pt", &super::mark_value(default.height)),
+            ],
+        )),
+        _ => {}
     }
     (Size { width, height }, lines)
 }
 
-/// One axis of the slide size the presentation states: absent, a finite number of points, or a value
-/// that is no finite number.
+/// One axis of the slide size the presentation states: absent, a positive number of points, or a
+/// value that is no positive number.
 enum Axis {
     Absent,
     Stated(f64),
@@ -415,14 +468,14 @@ impl Axis {
         match stated.attribute(name) {
             None => Self::Absent,
             Some(value) => match emu_pt(value) {
-                Some(points) => Self::Stated(points),
-                None => Self::Invalid,
+                Some(points) if points > 0.0 => Self::Stated(points),
+                _ => Self::Invalid,
             },
         }
     }
 
     /// The points this axis is drawn at: the stated number or the default, and a stated value that is
-    /// no finite number of points is named because it is not silently replaced by the default.
+    /// no positive number of points is named because it is not silently replaced by the default.
     fn points(&self, default: f64, name: &str, lines: &mut Vec<String>) -> f64 {
         match *self {
             Self::Stated(points) => points,
@@ -467,12 +520,11 @@ fn slide_parts(
 
 /// Whether the slide states that the deck hides it: `<p:sld ... show="0">`.
 fn hidden(slide: &Node) -> bool {
-    slide
-        .attribute("show")
-        .is_some_and(|value| value == "0" || value.eq_ignore_ascii_case("false"))
+    slide.attribute("show").is_some_and(is_false)
 }
 
-/// One slide's page: its background, then the shapes its tree holds in drawing order.
+/// One slide's page: the nearest background, then the master's shapes, the layout's, and the
+/// slide's own, in that order.
 fn draw_slide(
     package: &Package<'_>,
     page: &mut Page,
@@ -482,15 +534,159 @@ fn draw_slide(
     faces: &Faces,
     deck: &Deck<'_>,
 ) {
-    background(page, slide);
-    if let Some(tree) = slide
+    background(package, page, slide, rels, placeholders, deck);
+    let tree = slide
         .child("p:cSld")
-        .and_then(|common| common.child("p:spTree"))
+        .and_then(|common| common.child("p:spTree"));
+    let slide_placeholders: Vec<&Node> = tree.map_or_else(Vec::new, |tree| {
+        tree.children.iter().filter_map(placeholder).collect()
+    });
+    let (overridden_layout, overridden_master) =
+        overridden_placeholders(placeholders, &slide_placeholders);
+    let slide_shows_master = shows_master(slide);
+    let layout_shows_master = placeholders.layout_tree.as_ref().is_none_or(shows_master);
+    if slide_shows_master
+        && layout_shows_master
+        && let Some(master) = &placeholders.master_tree
     {
+        draw_inherited_shapes(
+            package,
+            page,
+            master,
+            &placeholders.master_rels,
+            placeholders,
+            faces,
+            deck,
+            &overridden_master,
+        );
+    }
+    if slide_shows_master && let Some(layout) = &placeholders.layout_tree {
+        draw_inherited_shapes(
+            package,
+            page,
+            layout,
+            &placeholders.layout_rels,
+            placeholders,
+            faces,
+            deck,
+            &overridden_layout,
+        );
+    }
+    if let Some(tree) = tree {
         draw_shapes(
             package,
             page,
             tree,
+            rels,
+            Placement::identity(),
+            placeholders,
+            faces,
+            deck,
+            None,
+            None,
+            0,
+        );
+    }
+    if deck.missing_moment.get() {
+        page.state(
+            vocabulary()
+                .marks
+                .format("render_print_moment_missing", &[]),
+        );
+    }
+}
+
+/// Whether a part states that the shapes behind it are shown: `showMasterSp` absent or true.
+fn shows_master(part: &Node) -> bool {
+    part.attribute("showMasterSp")
+        .is_none_or(|value| !is_false(value))
+}
+
+/// Whether an XML boolean attribute value is false.
+fn is_false(value: &str) -> bool {
+    value == "0" || value.eq_ignore_ascii_case("false")
+}
+
+/// Which layout and master placeholders the slide fills or the layout overrides, aligned with each
+/// part's placeholder list.
+fn overridden_placeholders(
+    placeholders: &Placeholders,
+    slide_placeholders: &[&Node],
+) -> (Vec<bool>, Vec<bool>) {
+    let mut layout = vec![false; placeholders.layout.len()];
+    let mut master = vec![false; placeholders.master.len()];
+    for ph in slide_placeholders {
+        let (layout_index, master_index) = placeholders.match_indices(ph);
+        if let Some(index) = layout_index {
+            layout[index] = true;
+        }
+        if let Some(index) = master_index {
+            master[index] = true;
+        }
+    }
+    for placeholder in &placeholders.layout {
+        if let Some(index) = placeholders
+            .master
+            .iter()
+            .position(|candidate| candidate.serves(placeholder.kind.as_deref()))
+        {
+            master[index] = true;
+        }
+    }
+    (layout, master)
+}
+
+/// Whether the master's `p:hf` enables an inherited placeholder of `kind`: a footer, slide number
+/// or date placeholder is hidden only when its flag is stated false.
+fn hf_shows(master: Option<&Node>, kind: Option<&str>) -> bool {
+    let Some(flag) = kind.filter(|kind| matches!(*kind, "ftr" | "sldNum" | "dt")) else {
+        return true;
+    };
+    master
+        .and_then(|master| master.child("p:hf"))
+        .and_then(|hf| hf.attribute(flag))
+        .is_none_or(|value| !is_false(value))
+}
+
+/// Draw one inherited part's tree — the layout's or the master's — skipping overridden and hidden
+/// placeholders.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one part's tree: the package, the page, the part, its relationships, the placeholders \
+              it inherits, the faces it draws with, what the slide is drawn with and which \
+              placeholders the slide or layout overrides"
+)]
+fn draw_inherited_shapes(
+    package: &Package<'_>,
+    page: &mut Page,
+    root: &Node,
+    rels: &BTreeMap<String, String>,
+    placeholders: &Placeholders,
+    faces: &Faces,
+    deck: &Deck<'_>,
+    overridden: &[bool],
+) {
+    let Some(tree) = root
+        .child("p:cSld")
+        .and_then(|common| common.child("p:spTree"))
+    else {
+        return;
+    };
+    let master = placeholders.master_tree.as_ref();
+    let mut index = 0;
+    for shape in &tree.children {
+        if let Some(ph) = placeholder(shape) {
+            let skip = overridden.get(index).copied().unwrap_or(false)
+                || !hf_shows(master, ph.attribute("type"));
+            index += 1;
+            if skip {
+                continue;
+            }
+        }
+        draw_shape(
+            package,
+            page,
+            shape,
             rels,
             Placement::identity(),
             placeholders,
@@ -518,6 +714,14 @@ struct Placeholders {
     styles: Option<Styles>,
     /// The colour map the master states, with the layout's own override applied.
     map: ColourMap,
+    /// The layout's own part tree, when the slide names one the package holds.
+    layout_tree: Option<Node>,
+    /// The relationships the layout's own part states.
+    layout_rels: BTreeMap<String, String>,
+    /// The master's own part tree, when the layout resolves one the package holds.
+    master_tree: Option<Node>,
+    /// The relationships the master's own part states.
+    master_rels: BTreeMap<String, String>,
 }
 
 /// What the master behind a slide states for every run and every page: the theme it names, the
@@ -565,6 +769,9 @@ impl Placeholder {
         let kind = ph.attribute("type");
         if crate::deck::is_title(kind) {
             return crate::deck::is_title(self.kind.as_deref());
+        }
+        if self.kind.is_none() || kind.is_none() {
+            return crate::deck::family(kind).matches(crate::deck::family(self.kind.as_deref()));
         }
         self.kind.as_deref() == kind
     }
@@ -674,6 +881,10 @@ impl Placeholders {
         if let Some(tree) = &layout_tree {
             placeholders.layout = placeholder_shapes(tree);
         }
+        placeholders.layout_rels = layout
+            .as_deref()
+            .map(|layout| (*package.targets(layout)).clone())
+            .unwrap_or_default();
         // The master behind the layout, resolved by the shared traversal: a layout's own
         // relationships decide it when the package holds the master they name, and the master whose
         // list names the layout otherwise — the same master the writer frames and styles from. A
@@ -691,14 +902,25 @@ impl Placeholders {
                     .map(|relationship| relationship.target.clone())
             })
         });
-        if let Some(master) = master.as_deref().and_then(|master| package.tree(master)) {
-            placeholders.master = placeholder_shapes(&master);
-            placeholders.styles = Some(Styles::read(Some(&master)));
-            placeholders.map = ColourMap::read(master.child("p:clrMap"));
+        let master_tree = master.as_deref().and_then(|master| package.tree(master));
+        if let Some(tree) = &master_tree {
+            placeholders.master = placeholder_shapes(tree);
+            placeholders.styles = Some(Styles::read(Some(tree)));
         }
+        placeholders.map = ColourMap::read(
+            master_tree
+                .as_ref()
+                .and_then(|master| master.child("p:clrMap")),
+        );
         if let Some(layout) = &layout_tree {
             placeholders.map.override_with(layout.child("p:clrMapOvr"));
         }
+        placeholders.master_rels = master
+            .as_deref()
+            .map(|master| (*package.targets(master)).clone())
+            .unwrap_or_default();
+        placeholders.layout_tree = layout_tree;
+        placeholders.master_tree = master_tree;
         // The theme the master names, and the deck's own `theme1.xml` when no master names one: a deck
         // with several masters draws each slide in its own master's scheme, and a slide whose master
         // states no theme of its own still draws in the deck's.
@@ -736,11 +958,29 @@ impl Placeholders {
         let Some(ph) = placeholder(shape) else {
             return (None, None);
         };
-        let layout = self.layout.iter().find(|candidate| candidate.named_by(ph));
+        let (layout, master) = self.match_indices(ph);
+        (
+            layout.map(|index| &self.layout[index]),
+            master.map(|index| &self.master[index]),
+        )
+    }
+
+    /// The indices of the layout and master placeholders a `p:ph` names.
+    fn match_indices(&self, ph: &Node) -> (Option<usize>, Option<usize>) {
+        let layout = self
+            .layout
+            .iter()
+            .position(|candidate| candidate.named_by(ph));
         // A layout that states no placeholder of its own still inherits from the master one of the
         // same kind, so the master is matched from what the layout states when it states anything.
-        let kind = layout.map_or_else(|| ph.attribute("type"), |layout| layout.kind.as_deref());
-        let master = self.master.iter().find(|candidate| candidate.serves(kind));
+        let kind = layout.map_or_else(
+            || ph.attribute("type"),
+            |index| self.layout[index].kind.as_deref(),
+        );
+        let master = self
+            .master
+            .iter()
+            .position(|candidate| candidate.serves(kind));
         (layout, master)
     }
 
@@ -779,7 +1019,13 @@ impl Scheme {
 
     /// What the slide's shapes are drawn with: the theme its master names, the deck's default style
     /// and the colours its own colour map resolves.
-    fn deck<'a>(&'a self, placeholders: &Placeholders, slide: &Node) -> Deck<'a> {
+    fn deck<'a>(
+        &'a self,
+        placeholders: &Placeholders,
+        slide: &Node,
+        number: usize,
+        moment: Option<crate::Moment>,
+    ) -> Deck<'a> {
         let mut map = placeholders.map.clone();
         map.override_with(slide.child("p:clrMapOvr"));
         Deck {
@@ -790,12 +1036,15 @@ impl Scheme {
                 palette: Rc::clone(&self.palette),
                 map,
             },
+            number,
+            moment: moment.map(super::moment_date_time),
+            missing_moment: Cell::new(false),
         }
     }
 }
 
-/// What one slide's shapes are drawn with: the theme its master names, the deck's default style and
-/// the colours its own colour map resolves.
+/// What one slide's shapes are drawn with: the theme its master names, the deck's default style,
+/// the colours its own colour map resolves and the fields its text prints.
 struct Deck<'a> {
     /// The theme the slide's master names, which answers every theme reference a run makes.
     theme: &'a Theme,
@@ -805,6 +1054,12 @@ struct Deck<'a> {
     defaults: &'a Defaults,
     /// The colours the slide resolves its logical slots through.
     colours: Colours,
+    /// The slide's one-based position in the presentation, which a slide-number field prints.
+    number: usize,
+    /// The date and time a date or time field prints, or `None` when the caller gave no moment.
+    moment: Option<(String, String)>,
+    /// Whether a date or time field found no moment to print.
+    missing_moment: Cell<bool>,
 }
 
 /// The placeholder shapes one layout or master states, with what each says about its own text.
@@ -815,7 +1070,8 @@ fn placeholder_shapes(root: &Node) -> Vec<Placeholder> {
     else {
         return Vec::new();
     };
-    tree.children_named("p:sp")
+    tree.children
+        .iter()
         .filter_map(|shape| {
             let ph = placeholder(shape)?;
             let text = shape.child("p:txBody");
@@ -825,6 +1081,7 @@ fn placeholder_shapes(root: &Node) -> Vec<Placeholder> {
                 frame: shape
                     .child("p:spPr")
                     .and_then(|properties| properties.child("a:xfrm"))
+                    .or_else(|| shape.child("p:xfrm"))
                     .and_then(|xfrm| super::shape::shape_frame(xfrm).ok().flatten()),
                 levels: Levels::read(text.and_then(|text| text.child("a:lstStyle"))),
                 boxed: Boxed::read(text.and_then(|text| text.child("a:bodyPr"))),
@@ -833,9 +1090,17 @@ fn placeholder_shapes(root: &Node) -> Vec<Placeholder> {
         .collect()
 }
 
-/// The `p:ph` element a shape states, when it names a placeholder.
+/// The `p:ph` element a shape states, when it names a placeholder: any shape's own non-visual
+/// properties hold it, so a picture or a graphic frame can fill a placeholder as a text shape can.
 fn placeholder(shape: &Node) -> Option<&Node> {
-    shape.child("p:nvSpPr")?.child("p:nvPr")?.child("p:ph")
+    shape
+        .children
+        .iter()
+        .find(|child| {
+            child.name.starts_with("p:nv") && child.name.ends_with("Pr") && child.name != "p:nvPr"
+        })
+        .and_then(|properties| properties.child("p:nvPr"))
+        .and_then(|properties| properties.child("p:ph"))
 }
 
 /// The area a placeholder of a kind takes when neither the slide, its layout nor its master states
@@ -857,34 +1122,129 @@ fn default_frame(page: &Page, kind: Kind) -> Frame {
     }
 }
 
-/// The slide's own background, when it states a fill this arm can draw.
-fn background(page: &mut Page, slide: &Node) {
-    let Some(background) = slide
-        .child("p:cSld")
-        .and_then(|common| common.child("p:bg"))
-    else {
-        return;
+/// The `p:bg` a part states, when it states one.
+fn background_of(part: &Node) -> Option<&Node> {
+    part.child("p:cSld").and_then(|common| common.child("p:bg"))
+}
+
+/// The nearest stated background — the slide's, else its layout's, else its master's, else the
+/// theme's — drawn as the page's first item, never stacked.
+fn background(
+    package: &Package<'_>,
+    page: &mut Page,
+    slide: &Node,
+    rels: &BTreeMap<String, String>,
+    placeholders: &Placeholders,
+    deck: &Deck<'_>,
+) {
+    let empty = BTreeMap::new();
+    let (background, rels) = if let Some(background) = background_of(slide) {
+        (Some(background), rels)
+    } else if let Some(background) = placeholders.layout_tree.as_ref().and_then(background_of) {
+        (Some(background), &placeholders.layout_rels)
+    } else if let Some(background) = placeholders.master_tree.as_ref().and_then(background_of) {
+        (Some(background), &placeholders.master_rels)
+    } else {
+        (None, &empty)
     };
-    let properties = background.child("p:bgPr");
-    if let Some(fill) = properties.and_then(|properties| properties.child("a:solidFill")) {
-        if let Some(colour) = fill
-            .child("a:srgbClr")
-            .and_then(|colour| page::colour(colour.attribute("val")))
-        {
-            page.push(Item::Rule(Rule {
-                x_pt: 0.0,
-                y_pt: 0.0,
-                width_pt: page.geometry.width_pt,
-                height_pt: page.geometry.height_pt,
-                colour,
-                transform: None,
-                restate: None,
-            }));
-        }
-        return;
+    let map = deck.colours.map();
+    let context = paint::Context {
+        theme: deck.formats,
+        map: &map,
+        rels: Some(rels),
+        group_fill: None,
+        group_picture: None,
+    };
+    let mut issues = Vec::new();
+    let read = match background {
+        Some(background) => background_fill(background, deck, &context, &mut issues),
+        None => theme_background(deck, &context, &mut issues),
+    };
+    if issues.iter().any(|issue| matches!(issue, Issue::Fill)) {
+        page.add_unshown(UnshownKind::Background, 1);
     }
-    if properties.is_some_and(|properties| properties.child("a:blipFill").is_some()) {
-        page.add_unshown(UnshownKind::Picture, 1);
+    let frame = Frame {
+        x: 0.0,
+        y: 0.0,
+        width: page.geometry.width_pt,
+        height: page.geometry.height_pt,
+    };
+    let paint = ShapePaint {
+        geometry: super::shape::geometry::rectangle_geometry(frame),
+        fill: read.fill,
+        stroke: None,
+        effects: Vec::new(),
+        transform: Transform::default(),
+    };
+    let item = if let Some(picture) = read.picture {
+        super::picture::place(page, package, &picture, None, paint, Vec::new(), |paint| {
+            paint::to_item(&paint, frame)
+        })
+        .0
+    } else {
+        super::shape::non_empty(paint::to_item(&paint, frame).0)
+    };
+    if let Some(item) = item {
+        page.push(item);
+    }
+}
+
+/// Read a `p:bg` element's fill: `p:bgPr`'s own fill child, or `p:bgRef`'s theme style entry with
+/// the reference's colour as `phClr`.
+fn background_fill(
+    background: &Node,
+    deck: &Deck<'_>,
+    context: &paint::Context<'_>,
+    issues: &mut Vec<Issue>,
+) -> paint::ReadFill {
+    if let Some(properties) = background.child("p:bgPr") {
+        let Some(fill) = super::shape::fill_child(properties) else {
+            return no_fill();
+        };
+        return paint::fill_element_with(fill, context, None, issues);
+    }
+    let Some(reference) = background.child("p:bgRef") else {
+        return no_fill();
+    };
+    let Some(index) = reference
+        .attribute("idx")
+        .and_then(|value| value.trim().parse::<usize>().ok())
+    else {
+        issues.push(Issue::Fill);
+        return no_fill();
+    };
+    if index == 0 {
+        return no_fill();
+    }
+    let Some(style) = deck.formats.background_style(index) else {
+        issues.push(Issue::Fill);
+        return no_fill();
+    };
+    let placeholder = reference.children.iter().find_map(|child| {
+        super::colour::read(child, deck.formats.colours.scheme(), context.map, None)
+    });
+    paint::fill_element_with(style, context, placeholder, issues)
+}
+
+/// The theme's own background: the first `a:bgFillStyleLst` entry with the mapped `bg1` colour as
+/// `phClr`.
+fn theme_background(
+    deck: &Deck<'_>,
+    context: &paint::Context<'_>,
+    issues: &mut Vec<Issue>,
+) -> paint::ReadFill {
+    let Some(style) = deck.formats.background_style(1001) else {
+        return no_fill();
+    };
+    let placeholder = deck.colours.scheme("bg1").map(page::Ink::opaque);
+    paint::fill_element_with(style, context, placeholder, issues)
+}
+
+/// A background that states no fill.
+fn no_fill() -> paint::ReadFill {
+    paint::ReadFill {
+        fill: Fill::None,
+        picture: None,
     }
 }
 
@@ -1055,14 +1415,15 @@ fn rgb(sector: f64, saturation: f64, luminance: f64) -> Colour {
 struct ColourMap(BTreeMap<String, String>);
 
 impl ColourMap {
-    /// The map `p:clrMap` states, or an empty one when the deck states none.
+    /// The map `p:clrMap` states, or the default map when the deck states none.
     fn read(node: Option<&Node>) -> Self {
+        let Some(node) = node else {
+            return Self(paint::default_map());
+        };
         let mut map = BTreeMap::new();
-        if let Some(node) = node {
-            for slot in CLR_MAP_SLOTS {
-                if let Some(scheme) = node.attribute(slot) {
-                    map.insert(slot.to_string(), scheme.to_string());
-                }
+        for slot in CLR_MAP_SLOTS {
+            if let Some(scheme) = node.attribute(slot) {
+                map.insert(slot.to_string(), scheme.to_string());
             }
         }
         Self(map)
@@ -2185,7 +2546,7 @@ struct Body {
 }
 
 /// Read a `p:txBody` or `a:txBody`, with what the shape inherits from the placeholders it names.
-fn body(node: &Node, inherited: &Inherited<'_>, colours: &Colours) -> Body {
+fn body(node: &Node, inherited: &Inherited<'_>, deck: &Deck<'_>) -> Body {
     let mut boxed = Boxed::read(node.child("a:bodyPr"));
     boxed.inherit(&inherited.boxed());
     let own = Levels::read(node.child("a:lstStyle"));
@@ -2202,7 +2563,7 @@ fn body(node: &Node, inherited: &Inherited<'_>, colours: &Colours) -> Body {
     };
     let mut paragraphs: Vec<Paragraph> = node
         .children_named("a:p")
-        .map(|node| paragraph(node, &own, inherited, colours))
+        .map(|node| paragraph(node, &own, inherited, deck))
         .collect();
     if (font_scale - 1.0).abs() > 1e-9 {
         for paragraph in &mut paragraphs {
@@ -2232,24 +2593,29 @@ fn body(node: &Node, inherited: &Inherited<'_>, colours: &Colours) -> Body {
 /// `mc:AlternateContent` this arm reads. The newer markup is preferred, so an equation and the
 /// picture a producer wrote for an older reader are never drawn twice; the fallback is read only
 /// when the choice states nothing this arm renders.
-fn content(node: &Node, stated: &Declared, colours: &Colours) -> Vec<Content> {
+fn content(node: &Node, stated: &Declared, deck: &Deck<'_>) -> Vec<Content> {
     match node.name.as_str() {
         "a:r" => vec![Content::Text(Run {
             text: node
                 .child("a:t")
                 .map_or_else(String::new, |text| text.text.clone()),
-            style: Style::of(node.child("a:rPr"), stated, colours),
+            style: Style::of(node.child("a:rPr"), stated, &deck.colours),
         })],
         "a:br" => vec![Content::Text(Run {
             text: "\n".to_string(),
-            style: Style::of(node.child("a:rPr"), stated, colours),
+            style: Style::of(node.child("a:rPr"), stated, &deck.colours),
         })],
-        "a:fld" => vec![Content::Text(Run {
-            text: node
-                .child("a:t")
-                .map_or_else(String::new, |text| text.text.clone()),
-            style: Style::of(node.child("a:rPr"), stated, colours),
-        })],
+        "a:fld" => {
+            let text = field_text(node, deck);
+            if text.is_empty() {
+                Vec::new()
+            } else {
+                vec![Content::Text(Run {
+                    text,
+                    style: Style::of(node.child("a:rPr"), stated, &deck.colours),
+                })]
+            }
+        }
         // An equation is wrapped in `a14:m` (the 2010 drawing markup's own element), and the
         // `m:oMath` it holds is what is laid out. The wrapper is matched by its conventional name —
         // namespace and local name together — so an element merely called `m` in another namespace
@@ -2271,7 +2637,7 @@ fn content(node: &Node, stated: &Declared, colours: &Colours) -> Vec<Content> {
                         branch
                             .children
                             .iter()
-                            .flat_map(|child| content(child, stated, colours))
+                            .flat_map(|child| content(child, stated, deck))
                             .collect()
                     })
             };
@@ -2288,9 +2654,30 @@ fn content(node: &Node, stated: &Declared, colours: &Colours) -> Vec<Content> {
     }
 }
 
+/// The text a field draws: a slide number from the slide's position, a date or time from the
+/// caller's moment, and every other field's cached `a:t`.
+fn field_text(node: &Node, deck: &Deck<'_>) -> String {
+    match node.attribute("type").unwrap_or("") {
+        "slidenum" => deck.number.to_string(),
+        "datetime" | "datetime1" | "datetime2" | "datetime3" | "datetime4" | "datetime5"
+        | "datetime6" | "datetime7" | "datetime8" | "datetime9" | "datetime10" | "datetime11"
+        | "datetime12" | "datetime13" => {
+            if let Some((date, time)) = &deck.moment {
+                format!("{date} {time}")
+            } else {
+                deck.missing_moment.set(true);
+                String::new()
+            }
+        }
+        _ => node
+            .child("a:t")
+            .map_or_else(String::new, |text| text.text.clone()),
+    }
+}
+
 /// One paragraph of a text body: its runs, its alignment, its margins and its marker, with what the
 /// paragraph states itself standing over what the deck states for its outline level.
-fn paragraph(node: &Node, own: &Levels, inherited: &Inherited<'_>, colours: &Colours) -> Paragraph {
+fn paragraph(node: &Node, own: &Levels, inherited: &Inherited<'_>, deck: &Deck<'_>) -> Paragraph {
     let properties = node.child("a:pPr");
     // `a:pPr/@lvl` is zero-based: a paragraph that states no level takes `a:lvl1pPr`, and one that
     // states `lvl="1"` takes `a:lvl2pPr`.
@@ -2318,7 +2705,7 @@ fn paragraph(node: &Node, own: &Levels, inherited: &Inherited<'_>, colours: &Col
     let contents: Vec<Content> = node
         .children
         .iter()
-        .flat_map(|child| content(child, &stated, colours))
+        .flat_map(|child| content(child, &stated, deck))
         .collect();
     Paragraph {
         contents,
@@ -2327,7 +2714,7 @@ fn paragraph(node: &Node, own: &Levels, inherited: &Inherited<'_>, colours: &Col
         margin: stated.margin.unwrap_or(0.0),
         indent: stated.indent.unwrap_or(0.0),
         bullet,
-        style: Style::of(None, &stated, colours),
+        style: Style::of(None, &stated, &deck.colours),
         rtl: properties
             .and_then(|properties| properties.attribute("rtl"))
             .map(|value| on(Some(value)).unwrap_or(false)),
@@ -3678,9 +4065,18 @@ fn draw_shape(
             group_fill,
             group_picture,
         ),
-        "p:pic" => picture(package, page, node, rels, placement, deck),
+        "p:pic" => picture(package, page, node, rels, placement, placeholders, deck),
         "p:graphicFrame" => {
-            graphic_frame(package, page, node, rels, placement, faces, deck);
+            graphic_frame(
+                package,
+                page,
+                node,
+                rels,
+                placement,
+                placeholders,
+                faces,
+                deck,
+            );
         }
         "p:grpSp" => group(
             package,
@@ -3771,7 +4167,7 @@ fn shape(
     let inherited = Inherited::of(placeholders, deck.defaults, node, kind);
     let text = node
         .child("p:txBody")
-        .map(|text| body(text, &inherited, &deck.colours))
+        .map(|text| body(text, &inherited, deck))
         .filter(has_text);
     let map = deck.colours.map();
     let context = paint::Context {
@@ -3919,25 +4315,34 @@ fn group(
 }
 
 /// A `p:pic`: the media part its `r:embed` names, drawn as a shape whose fill is the picture. A
-/// picture stating no frame of its own cannot be placed, and is named as the picture it holds rather
-/// than as a shape.
+/// picture stating no frame of its own takes the frame of the placeholder it names, or is named as
+/// the picture it holds when it names none.
 fn picture(
     package: &Package<'_>,
     page: &mut Page,
     node: &Node,
     rels: &BTreeMap<String, String>,
     placement: Placement,
+    placeholders: &Placeholders,
     deck: &Deck<'_>,
 ) {
     let properties = node.child("p:spPr");
     let xfrm = properties.and_then(|properties| properties.child("a:xfrm"));
-    let Some(frame) = xfrm
+    let own = xfrm
         .and_then(|xfrm| super::shape::shape_frame(xfrm).ok().flatten())
-        .map(|frame| placement.frame(frame))
-    else {
+        .map(|frame| placement.frame(frame));
+    let (frame, defaulted) = if let Some(frame) = own {
+        (frame, false)
+    } else if placeholder(node).is_none() {
         page.add_unshown(UnshownKind::Picture, 1);
         return;
+    } else {
+        match placeholders.frame(node) {
+            Some(frame) => (placement.frame(frame), false),
+            None => (default_frame(page, Kind::of(node)), true),
+        }
     };
+    let drawn = page.items.len();
     let part = node
         .find("a:blip")
         .and_then(|blip| blip.attribute("r:embed"))
@@ -4002,6 +4407,9 @@ fn picture(
     if let Some(item) = item {
         page.push(item);
     }
+    if defaulted && page.items.len() > drawn {
+        page.default_placeholder();
+    }
 }
 
 // ── graphic frames: a table, and what this arm does not draw ───────────────────────────────────
@@ -4009,33 +4417,44 @@ fn picture(
 /// A `p:graphicFrame`: a table is drawn, a picture it holds is drawn as the picture it is, and any
 /// other frame holds what [`Stated`] says — a chart, a diagram or an object the document's report
 /// counts from its part, or a frame the page names with the kind [`Stated::holds`] answers.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one frame: the package it is read from, the page, the frame, its relationships, where \
+              it stands, the placeholders it inherits, the faces it draws with and what the slide \
+              is drawn with"
+)]
 fn graphic_frame(
     package: &Package<'_>,
     page: &mut Page,
     node: &Node,
     rels: &BTreeMap<String, String>,
     placement: Placement,
+    placeholders: &Placeholders,
     faces: &Faces,
     deck: &Deck<'_>,
 ) {
     let data = node.find("a:graphicData");
     if let Some(table) = data.and_then(|data| data.child("a:tbl")) {
-        let Some(xfrm) = node.child("p:xfrm") else {
+        let xfrm = node.child("p:xfrm");
+        let own = xfrm
+            .and_then(|xfrm| super::shape::shape_frame(xfrm).ok().flatten())
+            .map(|frame| placement.frame(frame));
+        let (frame, defaulted) = if let Some(frame) = own {
+            (frame, false)
+        } else if placeholder(node).is_none() {
             page.add_unshown(UnshownKind::ShapeProperty, 1);
             return;
+        } else {
+            match placeholders.frame(node) {
+                Some(frame) => (placement.frame(frame), false),
+                None => (default_frame(page, Kind::of(node)), true),
+            }
         };
-        let Some(frame) = super::shape::shape_frame(xfrm)
-            .ok()
-            .flatten()
-            .map(|frame| placement.frame(frame))
-        else {
-            page.add_unshown(UnshownKind::ShapeProperty, 1);
-            return;
-        };
+        let drawn = page.items.len();
         let mut issues = Vec::new();
         let orientation = placement
             .orientation()
-            .then(Orientation::checked(Some(xfrm), &mut issues));
+            .then(Orientation::checked(xfrm, &mut issues));
         if !orientation.is_identity() && !issues.contains(&super::shape::Issue::Property) {
             issues.push(super::shape::Issue::Property);
         }
@@ -4050,6 +4469,9 @@ fn graphic_frame(
             faces,
             deck,
         );
+        if defaulted && page.items.len() > drawn {
+            page.default_placeholder();
+        }
         return;
     }
     let stated = Stated {
@@ -4068,7 +4490,7 @@ fn graphic_frame(
     }
     // Otherwise a frame holding a picture is a picture, drawn or named as one.
     if let Some(held) = data.and_then(|data| data.find("p:pic")) {
-        picture(package, page, held, rels, placement, deck);
+        picture(package, page, held, rels, placement, placeholders, deck);
         return;
     }
     // What is left holds no picture of its own: a part the document's report counts from its own
@@ -5223,7 +5645,7 @@ fn cell_body(cell: &Node, deck: &Deck<'_>, style: &ResolvedStyle) -> Body {
         });
     }
     let mut body = match cell.child("a:txBody") {
-        Some(text) => body(text, &inherited, &deck.colours),
+        Some(text) => body(text, &inherited, deck),
         None => Body {
             left: 0.0,
             top: 0.0,
@@ -5278,7 +5700,7 @@ mod tests {
 
     /// [`super::render`] with the default formula input: a deck holds no formula.
     fn laid_out(parts: &[(String, Vec<u8>)], faces: &Faces) -> Result<Laid, Failure> {
-        super::render(parts, faces, &crate::FormulaInput::default())
+        super::render(parts, "deck.pptx", faces, &crate::FormulaInput::default())
     }
 
     /// The namespaces a test's parts declare, as the format declares them.
@@ -6559,7 +6981,7 @@ mod tests {
             page.geometry.width_pt
         );
         assert!(
-            (page.geometry.height_pt - Canvas::default().size.height).abs() < 0.01,
+            (page.geometry.height_pt - default_slide_size().height).abs() < 0.01,
             "{}",
             page.geometry.height_pt
         );
@@ -6568,38 +6990,72 @@ mod tests {
             [format!(
                 "the deck states a slide width of 960 points but no height; the height is drawn at \
                  the default page's {} points",
-                super::super::mark_value(Canvas::default().size.height)
+                super::super::mark_value(default_slide_size().height)
             )]
         );
         assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
     }
 
     #[test]
-    fn a_slide_size_stating_a_width_that_is_no_number_names_the_width_and_the_default() {
+    fn a_slide_size_stating_a_width_that_is_no_positive_number_names_the_width_and_the_default() {
         // A stated axis this arm cannot draw is named, not silently replaced by the default: the
         // other axis is still the deck's own.
-        let laid = laid_out(&sized_deck("cx=\"wide\" cy=\"6858000\""), Faces::carried())
+        for invalid in ["wide", "0", "-100"] {
+            let laid = laid_out(
+                &sized_deck(&format!("cx=\"{invalid}\" cy=\"6858000\"")),
+                Faces::carried(),
+            )
             .expect("it renders");
-        let page = &laid.pages[0];
-        assert!(
-            (page.geometry.width_pt - Canvas::default().size.width).abs() < 0.01,
-            "{}",
-            page.geometry.width_pt
-        );
-        assert!(
-            (page.geometry.height_pt - 540.0).abs() < 0.01,
-            "{}",
-            page.geometry.height_pt
-        );
-        assert_eq!(
-            laid.notes,
-            [format!(
-                "the deck states a slide width that is no finite number of points; the width is \
-                 drawn at the default page's {} points",
-                super::super::mark_value(Canvas::default().size.width)
-            )]
-        );
-        assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
+            let page = &laid.pages[0];
+            assert!(
+                (page.geometry.width_pt - default_slide_size().width).abs() < 0.01,
+                "{}",
+                page.geometry.width_pt
+            );
+            assert!(
+                (page.geometry.height_pt - 540.0).abs() < 0.01,
+                "{}",
+                page.geometry.height_pt
+            );
+            assert_eq!(
+                laid.notes,
+                [format!(
+                    "the deck states a slide width that is not a positive number of points; the \
+                     width is drawn at the default page's {} points",
+                    super::super::mark_value(default_slide_size().width)
+                )]
+            );
+            assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
+        }
+    }
+
+    #[test]
+    fn a_slide_size_stating_an_invalid_axis_and_leaving_the_other_out_names_both() {
+        for size in ["cx=\"0\"", "cy=\"-100\""] {
+            let laid = laid_out(&sized_deck(size), Faces::carried()).expect("it renders");
+            let page = &laid.pages[0];
+            assert!(
+                (page.geometry.width_pt - default_slide_size().width).abs() < 0.01,
+                "{}",
+                page.geometry.width_pt
+            );
+            assert!(
+                (page.geometry.height_pt - default_slide_size().height).abs() < 0.01,
+                "{}",
+                page.geometry.height_pt
+            );
+            assert_eq!(laid.notes.len(), 2, "{:?}", laid.notes);
+            assert!(
+                laid.notes
+                    .iter()
+                    .any(|line| line.contains("not a positive number"))
+            );
+            assert!(
+                laid.notes
+                    .iter()
+                    .any(|line| line.contains("states no slide"))
+            );
+        }
     }
 
     #[test]
@@ -6620,6 +7076,40 @@ mod tests {
     }
 
     #[test]
+    fn a_deck_stating_no_slide_size_is_drawn_at_the_assumed_default_and_named() {
+        let stated = sized_deck("");
+        let mut missing = sized_deck("");
+        if let Some((_, bytes)) = missing.iter_mut().find(|(name, _)| name == PRESENTATION) {
+            *bytes = String::from_utf8(bytes.clone())
+                .expect("the presentation is text")
+                .replace("<p:sldSz />", "")
+                .into_bytes();
+        }
+        for parts in [stated, missing] {
+            let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+            let page = &laid.pages[0];
+            assert!(
+                (page.geometry.width_pt - 720.0).abs() < 0.01,
+                "{}",
+                page.geometry.width_pt
+            );
+            assert!(
+                (page.geometry.height_pt - 540.0).abs() < 0.01,
+                "{}",
+                page.geometry.height_pt
+            );
+            assert_eq!(
+                laid.notes,
+                [
+                    "the deck states no slide size; the page is drawn at the format's assumed \
+                 720 by 540 points"
+                ]
+            );
+            assert!(laid.unshown.is_empty(), "{:?}", laid.unshown);
+        }
+    }
+
+    #[test]
     fn a_slide_part_the_package_does_not_hold_is_named_and_has_no_page() {
         let mut parts = deck(WIDESCREEN, "", &[]);
         parts.retain(|(name, _)| name != "ppt/slides/slide1.xml");
@@ -6631,6 +7121,348 @@ mod tests {
             laid.unshown,
             ["slide 1 is not drawn: the package holds no readable part for it"]
         );
+    }
+
+    #[test]
+    fn the_nearest_stated_background_is_the_only_one_drawn() {
+        let layout = layout(TITLE_STATES, CONTENT_STATES).replace(
+            "<p:cSld name=\"Title and Content\">",
+            "<p:cSld name=\"Title and Content\"><p:bg><p:bgPr><a:solidFill>\
+             <a:srgbClr val=\"0000FF\"/></a:solidFill></p:bgPr></p:bg>",
+        );
+        let plain = slide("");
+        let parts = layout_deck(&layout, &plain);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert!(
+            matches!(
+                fill_of(&laid.pages[0]),
+                Fill::Solid(ink)
+                    if ink.colour.map(f64::to_bits)
+                        == page::colour(Some("0000FF"))
+                            .expect("a colour")
+                            .map(f64::to_bits)
+            ),
+            "{:?}",
+            fill_of(&laid.pages[0])
+        );
+        let with_slide = plain.replace(
+            "<p:cSld>",
+            "<p:cSld><p:bg><p:bgPr><a:solidFill><a:srgbClr val=\"00FF00\"/></a:solidFill>\
+             </p:bgPr></p:bg>",
+        );
+        let parts = layout_deck(&layout, &with_slide);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert!(
+            matches!(
+                fill_of(page),
+                Fill::Solid(ink)
+                    if ink.colour.map(f64::to_bits)
+                        == page::colour(Some("00FF00"))
+                            .expect("a colour")
+                            .map(f64::to_bits)
+            ),
+            "{:?}",
+            fill_of(page)
+        );
+        assert_eq!(
+            page.items
+                .iter()
+                .filter(|item| matches!(item, Item::Shape(_)))
+                .count(),
+            1,
+            "only the nearest background is drawn"
+        );
+    }
+
+    #[test]
+    fn a_theme_without_a_stated_background_draws_its_first_background_style() {
+        let theme = String::from_utf8(theme_part())
+            .expect("the theme is text")
+            .replace(
+                "</a:themeElements>",
+                "<a:fmtScheme name=\"Test\"><a:bgFillStyleLst>\
+                 <a:solidFill><a:schemeClr val=\"phClr\"/></a:solidFill>\
+                 </a:bgFillStyleLst></a:fmtScheme></a:themeElements>",
+            );
+        let mut parts = layout_deck(&layout(TITLE_STATES, CONTENT_STATES), &slide(""));
+        if let Some((_, bytes)) = parts
+            .iter_mut()
+            .find(|(name, _)| name == "ppt/theme/theme1.xml")
+        {
+            *bytes = theme.into_bytes();
+        }
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert!(
+            matches!(
+                fill_of(page),
+                Fill::Solid(ink) if ink.colour.iter().zip([1.0, 1.0, 1.0]).all(|(got, want)| (*got - want).abs() < 1e-9)
+            ),
+            "{:?}",
+            fill_of(page)
+        );
+    }
+
+    #[test]
+    fn a_background_reference_resolves_its_theme_style_and_colour() {
+        let theme = String::from_utf8(theme_part())
+            .expect("the theme is text")
+            .replace(
+                "</a:themeElements>",
+                "<a:fmtScheme name=\"Test\"><a:fillStyleLst>\
+                 <a:solidFill><a:schemeClr val=\"phClr\"/></a:solidFill></a:fillStyleLst>\
+                 <a:bgFillStyleLst>\
+                 <a:solidFill><a:schemeClr val=\"phClr\"/></a:solidFill></a:bgFillStyleLst>\
+                 </a:fmtScheme></a:themeElements>",
+            );
+        for (index, slot, expected) in [("1", "accent1", "4472C4"), ("1001", "accent2", "ED7D31")] {
+            let layout = layout(TITLE_STATES, CONTENT_STATES).replace(
+                "<p:cSld name=\"Title and Content\">",
+                &format!(
+                    "<p:cSld name=\"Title and Content\"><p:bg><p:bgRef idx=\"{index}\">\
+                     <a:schemeClr val=\"{slot}\"/></p:bgRef></p:bg>"
+                ),
+            );
+            let mut parts = layout_deck(&layout, &slide(""));
+            if let Some((_, bytes)) = parts
+                .iter_mut()
+                .find(|(name, _)| name == "ppt/theme/theme1.xml")
+            {
+                *bytes = theme.clone().into_bytes();
+            }
+            let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+            assert!(
+                matches!(
+                    fill_of(&laid.pages[0]),
+                    Fill::Solid(ink)
+                        if ink.colour.map(f64::to_bits)
+                            == page::colour(Some(expected))
+                                .expect("a colour")
+                                .map(f64::to_bits)
+                ),
+                "{:?}",
+                fill_of(&laid.pages[0])
+            );
+        }
+    }
+
+    #[test]
+    fn inherited_shapes_draw_in_master_layout_slide_order_and_honour_show_master() {
+        let bar = |text: &str| text_box((0, 0, 1_000_000, 500_000), &plain_body(text));
+        let master = master().replace("</p:spTree>", &format!("{}</p:spTree>", bar("Masterbar")));
+        let layout = layout(TITLE_STATES, CONTENT_STATES)
+            .replace("</p:spTree>", &format!("{}</p:spTree>", bar("Layoutbar")));
+        let slide = slide(&bar("Slidebar"));
+        let parts = layout_deck_in(&master, &layout, &slide);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let texts: Vec<&str> = laid.pages[0]
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Text(text) => Some(text.text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(texts, ["Masterbar", "Layoutbar", "Slidebar"]);
+        let hidden = slide.replace("<p:sld ", "<p:sld showMasterSp=\"0\" ");
+        let parts = layout_deck_in(&master, &layout, &hidden);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let texts: Vec<&str> = laid.pages[0]
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Text(text) => Some(text.text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(texts, ["Slidebar"]);
+    }
+
+    #[test]
+    fn a_layout_placeholder_the_slide_fills_is_drawn_once_from_the_slide() {
+        let layout = layout(
+            &format!("{TITLE_STATES}<a:p>{}</a:p>", run("Layout title", 1_800)),
+            CONTENT_STATES,
+        );
+        let slide = slide(&placeholder_shape(
+            r#"<p:ph type="title"/>"#,
+            &plain_body("Slide title"),
+        ));
+        let parts = layout_deck(&layout, &slide);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let texts: Vec<&str> = laid.pages[0]
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Text(text) => Some(text.text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(texts, ["Slide title"]);
+    }
+
+    #[test]
+    fn a_layout_placeholder_without_a_type_is_matched_by_a_slide_placeholder_without_an_idx() {
+        let layout = layout(
+            TITLE_STATES,
+            &format!(
+                "{CONTENT_STATES}<a:p>{}</a:p>",
+                run("Layout placeholder text", 2_000)
+            ),
+        )
+        .replace("<p:ph idx=\"1\"/>", "<p:ph/>");
+        let slide = slide(&placeholder_shape(
+            r#"<p:ph type="body"/>"#,
+            &plain_body("Slide body"),
+        ));
+        let laid = laid_out(&layout_deck(&layout, &slide), Faces::carried()).expect("it renders");
+        let texts: Vec<&str> = laid.pages[0]
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Text(text) => Some(text.text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert!(texts.contains(&"Slide body"), "{texts:?}");
+        assert!(
+            !texts.iter().any(|text| text.contains("Layout placeholder")),
+            "the layout placeholder is not drawn a second time: {texts:?}"
+        );
+    }
+
+    #[test]
+    fn a_slide_background_picture_is_drawn_as_the_page_s_first_item() {
+        let layout = layout(TITLE_STATES, CONTENT_STATES);
+        let picture = slide("").replace(
+            "<p:cSld>",
+            "<p:cSld><p:bg><p:bgPr><a:blipFill><a:blip r:embed=\"rId2\"/>\
+             <a:stretch><a:fillRect/></a:stretch></a:blipFill></p:bgPr></p:bg>",
+        );
+        let mut parts = layout_deck(&layout, &picture);
+        for (name, bytes) in &mut parts {
+            if name == "ppt/slides/_rels/slide1.xml.rels" {
+                let text = String::from_utf8(bytes.clone())
+                    .expect("the relationships are text")
+                    .replace(
+                        "</Relationships>",
+                        &format!(
+                            "<Relationship Id=\"rId2\" Type=\"{R}/image\" \
+                             Target=\"../media/image1.png\"/></Relationships>"
+                        ),
+                    );
+                *bytes = text.into_bytes();
+            }
+        }
+        parts.push(("ppt/media/image1.png".to_string(), png()));
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert!(matches!(page.items.first(), Some(Item::Shape(_))));
+        assert_eq!(pictures_of(&page.items).len(), 1);
+        assert_eq!(page.report.unshown.count(UnshownKind::Background), 0);
+    }
+
+    #[test]
+    fn a_table_placeholder_the_slide_fills_inherits_its_frame_and_suppresses_the_layout_s() {
+        let layout = layout(
+            TITLE_STATES,
+            &format!(
+                "{CONTENT_STATES}<a:p>{}</a:p>",
+                run("Layout placeholder text", 2_000)
+            ),
+        );
+        let table = format!(
+            "<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id=\"2\" name=\"Table\"/>\
+             <p:cNvGraphicFramePr/><p:nvPr><p:ph idx=\"1\"/></p:nvPr></p:nvGraphicFramePr>\
+             <a:graphic><a:graphicData uri=\"{A}/table\"><a:tbl><a:tblPr/>\
+             <a:tblGrid><a:gridCol w=\"3048000\"/></a:tblGrid>\
+             <a:tr h=\"457200\">{}</a:tr></a:tbl></a:graphicData></a:graphic></p:graphicFrame>",
+            cell("CellText")
+        );
+        let slide = slide(&table);
+        let parts = layout_deck(&layout, &slide);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        let lines = lines_of(&page.items);
+        let texts: Vec<&str> = lines.iter().map(|line| line.text.as_str()).collect();
+        assert_eq!(texts, ["CellText"]);
+        let line = &lines[0];
+        assert!((line.x_pt - 73.2).abs() < 0.5, "{line:?}");
+        assert!(
+            line.y_pt > 143.0,
+            "the layout's content frame is inherited: {line:?}"
+        );
+        assert_eq!(page.report.unshown.count(UnshownKind::ShapeProperty), 0);
+    }
+
+    #[test]
+    fn a_picture_placeholder_the_slide_fills_inherits_its_frame_and_suppresses_the_layout_s() {
+        let layout = layout(
+            TITLE_STATES,
+            &format!(
+                "{CONTENT_STATES}<a:p>{}</a:p>",
+                run("Layout placeholder text", 2_000)
+            ),
+        );
+        let picture = "<p:pic><p:nvPicPr><p:cNvPr id=\"2\" name=\"Picture\"/>\
+             <p:cNvPicPr/><p:nvPr><p:ph idx=\"1\"/></p:nvPr></p:nvPicPr>\
+             <p:blipFill><a:blip r:embed=\"rId2\"/></p:blipFill></p:pic>";
+        let mut parts = layout_deck(&layout, &slide(picture));
+        for (name, bytes) in &mut parts {
+            if name == "ppt/slides/_rels/slide1.xml.rels" {
+                let text = String::from_utf8(bytes.clone())
+                    .expect("the relationships are text")
+                    .replace(
+                        "</Relationships>",
+                        &format!(
+                            "<Relationship Id=\"rId2\" Type=\"{R}/image\" \
+                             Target=\"../media/image1.png\"/></Relationships>"
+                        ),
+                    );
+                *bytes = text.into_bytes();
+            }
+        }
+        parts.push(("ppt/media/image1.png".to_string(), png()));
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert!(
+            lines_of(&page.items).is_empty(),
+            "the layout's text is suppressed"
+        );
+        let pictures = pictures_of(&page.items);
+        assert_eq!(pictures.len(), 1);
+        assert!((pictures[0].x_pt - 66.0).abs() < 0.5, "{:?}", pictures[0]);
+        assert!((pictures[0].y_pt - 143.75).abs() < 0.5, "{:?}", pictures[0]);
+        assert_eq!(page.report.unshown.count(UnshownKind::Picture), 0);
+    }
+
+    #[test]
+    fn an_inherited_footer_placeholder_draws_only_when_the_master_enables_it() {
+        let footer = placeholder_shape(r#"<p:ph type="ftr"/>"#, &plain_body("Footer"));
+        let master_with_footer = |flag: &str| {
+            master()
+                .replace("</p:spTree>", &format!("{footer}</p:spTree>"))
+                .replace(
+                    "<p:txStyles>",
+                    &format!("<p:hf ftr=\"{flag}\"/><p:txStyles>"),
+                )
+        };
+        let layout = layout(TITLE_STATES, CONTENT_STATES);
+        let slide = slide("");
+        for (flag, expected) in [("1", vec!["Footer"]), ("0", vec![])] {
+            let parts = layout_deck_in(&master_with_footer(flag), &layout, &slide);
+            let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+            let texts: Vec<&str> = laid.pages[0]
+                .items
+                .iter()
+                .filter_map(|item| match item {
+                    Item::Text(text) => Some(text.text.as_str()),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(texts, expected, "ftr={flag}");
+        }
     }
 
     #[test]
@@ -6948,8 +7780,8 @@ mod tests {
 
     #[test]
     fn a_picture_stating_no_frame_is_named_as_the_picture_it_is() {
-        // A picture placeholder inherits its frame from the layout, so a `p:pic` may state none: it
-        // cannot be placed, and it is named as the picture it holds rather than as a shape.
+        // A picture naming no placeholder inherits no frame, so it cannot be placed and is named as
+        // the picture it holds rather than as a shape.
         let shapes = "<p:pic><p:nvPicPr><p:cNvPr id=\"2\" name=\"Picture\"/></p:nvPicPr>\
              <p:blipFill><a:blip r:embed=\"rId1\"/></p:blipFill></p:pic>";
         let relationships = format!(
@@ -8542,7 +9374,7 @@ mod tests {
     }
 
     #[test]
-    fn a_break_ends_the_line_and_a_field_draws_its_text() {
+    fn a_break_ends_the_line_and_a_slide_number_field_prints_the_slide_s_position() {
         let body = format!(
             "<a:bodyPr/><a:p>{}<a:br/><a:fld id=\"{{1}}\" type=\"slidenum\">\
              <a:rPr lang=\"en-US\" sz=\"1800\"/><a:t>Seven</a:t></a:fld></a:p>",
@@ -8554,8 +9386,40 @@ mod tests {
         let lines = lines_of(&page.items);
         assert_eq!(lines.len(), 2, "{lines:?}");
         assert_eq!(lines[0].text, "First", "{lines:?}");
-        assert_eq!(lines[1].text, "Seven", "{lines:?}");
-        assert!(text_of(page, "Seven").geometry.size_pt > 17.0);
+        assert_eq!(lines[1].text, "1", "{lines:?}");
+        assert!(text_of(page, "1").geometry.size_pt > 17.0);
+    }
+
+    #[test]
+    fn a_date_field_prints_the_given_moment_and_names_the_missing_one() {
+        let body = "<a:bodyPr/><a:p><a:fld id=\"{1}\" type=\"datetime\">\
+                    <a:rPr lang=\"en-US\" sz=\"1800\"/><a:t>cached</a:t></a:fld></a:p>";
+        let shapes = text_box((0, 0, 6_096_000, 1_828_800), body);
+        let parts = deck(WIDESCREEN, &shapes, &[]);
+        let moment = crate::FormulaInput {
+            moment: Some(crate::Moment {
+                unix_seconds: 0,
+                zone_offset_minutes: 0,
+            }),
+            seed: None,
+        };
+        let laid =
+            super::render(&parts, "deck.pptx", Faces::carried(), &moment).expect("it renders");
+        assert_eq!(lines_of(&laid.pages[0].items)[0].text, "1970-01-01 00:00");
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert!(
+            lines_of(&page.items).is_empty(),
+            "{:?}",
+            lines_of(&page.items)
+        );
+        assert_eq!(
+            page.report.stated,
+            [
+                "a printed date or time field is stated, and no moment was given, so it prints \
+              nothing"
+            ]
+        );
     }
 
     #[test]

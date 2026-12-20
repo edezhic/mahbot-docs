@@ -537,6 +537,10 @@ pub struct EngineBounds {
     /// body — may take to settle: 8, a chain of derived cells resolving one link per pass, so a
     /// workbook deeper than this is answered from the last pass rather than run without end.
     pub formula_derived_passes_max: usize,
+    /// The most times a Word page lays out while its header's page-count fields settle: 7. A
+    /// header stating a total that changes pagination is laid out again with the new count; a
+    /// document that does not settle inside the bound is drawn from its last layout and named.
+    pub docx_header_passes_max: usize,
     /// The longest defined name a workbook may state: 255 characters, Excel's own limit.
     pub formula_name_length_max: usize,
     /// The longest fault one part's reader prints for a part it cannot parse: 240 characters. A
@@ -808,6 +812,25 @@ pub struct PageCanvas {
     pub header_pt: f64,
     /// Where it stands its footer from the page's bottom edge, in points: the same 35.4.
     pub footer_pt: f64,
+    /// The width a deck stating no slide size is drawn at, in points: 720, the format's assumed
+    /// default.
+    pub slide_width_pt: f64,
+    /// Its height: 540.
+    pub slide_height_pt: f64,
+    /// The room a spreadsheet stating no margins leaves on its left, in points: 50.4, Excel's own
+    /// 0.7 inch default.
+    pub sheet_margin_left_pt: f64,
+    /// Its right room: the same 50.4.
+    pub sheet_margin_right_pt: f64,
+    /// Its top room: 54, Excel's own 0.75 inch default.
+    pub sheet_margin_top_pt: f64,
+    /// Its bottom room: the same 54.
+    pub sheet_margin_bottom_pt: f64,
+    /// Where a spreadsheet's printed header stands from the page's top edge, in points: 21.6,
+    /// Excel's own 0.3 inch default.
+    pub sheet_header_pt: f64,
+    /// Where its printed footer stands from the page's bottom edge: the same 21.6.
+    pub sheet_footer_pt: f64,
     /// The width of a spreadsheet column that states none, in twips: 960, forty-eight points.
     pub column_width_twips: f64,
     /// The height of a spreadsheet row that states none, in twips: 300, fifteen points.

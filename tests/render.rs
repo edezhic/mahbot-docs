@@ -9,13 +9,14 @@ use std::path::{Path, PathBuf};
 
 use document_engine::operation::{Destination, Request, execute};
 use document_engine::reading::{self, Reading};
-use document_engine::render::{Rendered, RenderedPage, render};
+use document_engine::render::{Rendered, RenderedPage, render, render_with};
 use document_engine::test_support::font::Builder;
 use document_engine::test_support::marks::sentence;
 use document_engine::test_support::{
     Faces, build, coverage, documents, equation_forms, equation_words,
 };
 use document_engine::vocabulary::{Producer, vocabulary};
+use document_engine::{FormulaInput, Moment};
 
 /// The set every test draws with: the faces the crate carries, so a test's picture is the same on
 /// every machine. A document that names a face the crate does not carry draws in a face it does, and
@@ -1488,7 +1489,7 @@ fn render_parts(
 /// notes, never losses (`document_engine::render`'s module doc states the rule). The list is kept by
 /// hand, so the test below also checks the other direction — every line a corpus render puts in its
 /// notes is one of these — and a new mark of this kind therefore cannot slip in unlisted.
-const NOTES: [&str; 37] = [
+const NOTES: [&str; 40] = [
     "formula_not_computed",
     "formula_seed_derived",
     "render_anchor_unresolved",
@@ -1508,6 +1509,7 @@ const NOTES: [&str; 37] = [
     "render_math_unlaid",
     "render_margins_refused",
     "render_numbering_fallback",
+    "render_page_count_unsettled",
     "render_page_number_fallback",
     "render_page_size_ignored",
     "render_paper_unknown",
@@ -1517,6 +1519,8 @@ const NOTES: [&str; 37] = [
     "render_picture_wrap_outline",
     "render_placeholder_default",
     "render_size_clamped",
+    "render_slide_size_absent",
+    "render_slide_size_axis_absent",
     "render_slide_size_ignored",
     "render_slide_size_partial",
     "render_table_border_form",
@@ -1757,7 +1761,8 @@ const DOCUMENT_KINDS: [&str; 8] = [
 ];
 
 /// The marks content on a page owns: a page names each, and the document's report never does.
-const PAGE_KINDS: [&str; 14] = [
+const PAGE_KINDS: [&str; 21] = [
+    "render_background_form_unshown",
     "render_unshown_picture",
     "render_unshown_missing_part",
     "render_unshown_equation",
@@ -1772,6 +1777,12 @@ const PAGE_KINDS: [&str; 14] = [
     "render_unshown_picture_effect",
     "render_unshown_formula",
     "render_unshown_rendered_page",
+    "render_unshown_background",
+    "render_unshown_print_option",
+    "render_print_code_unhonoured",
+    "render_print_field_unknown",
+    "render_print_picture",
+    "render_print_moment_missing",
 ];
 
 // ── equations ────────────────────────────────────────────────────────────────────────────────
@@ -2267,6 +2278,7 @@ fn every_word_a_document_holds_is_drawn_or_named() {
         let Reading::Text { text, .. } = reading::read(&path, document.name, &out) else {
             continue;
         };
+        let areas = document_engine::test_support::xlsx_print_areas(&path);
         let Rendered::Pages {
             pages,
             unshown,
@@ -2274,7 +2286,7 @@ fn every_word_a_document_holds_is_drawn_or_named() {
             ..
         } = render(&path, document.name, faces())
         else {
-            let held = content_words(&text, &std::collections::BTreeSet::new());
+            let held = content_words(&text, &std::collections::BTreeSet::new(), &areas);
             if held.is_empty() {
                 continue;
             }
@@ -2320,7 +2332,7 @@ fn every_word_a_document_holds_is_drawn_or_named() {
             .chain(document_report.iter())
             .flat_map(|line| tokens(line))
             .collect();
-        let held = content_words(&text, &reported);
+        let held = content_words(&text, &reported, &areas);
         if held.is_empty() {
             continue;
         }
@@ -2371,7 +2383,7 @@ fn every_word_a_document_holds_is_drawn_or_named() {
             let mut hashed_numeric: std::collections::BTreeSet<String> =
                 std::collections::BTreeSet::new();
             for line in &reading_lines {
-                let words = line_words(line.trim(), &hidden);
+                let words = line_words(line.trim(), &hidden, None, &areas);
                 if words.is_empty()
                     || words
                         .iter()
@@ -2457,7 +2469,11 @@ fn extension(name: &str) -> Option<&str> {
 /// A content line carries remarks of the reading's own in brackets and parentheses — a cell's
 /// address, a table's coordinates, a link's target and display text, a merged range, a formula, a
 /// quoted name — and each is removed with the span that states it.
-fn content_words(text: &str, reported: &std::collections::BTreeSet<String>) -> Vec<String> {
+fn content_words(
+    text: &str,
+    reported: &std::collections::BTreeSet<String>,
+    areas: &std::collections::BTreeMap<String, Vec<(u32, u32, u32, u32)>>,
+) -> Vec<String> {
     let cleaned = cleaned(text);
     let lines: Vec<&str> = cleaned.lines().collect();
     let mut words = Vec::new();
@@ -2466,8 +2482,9 @@ fn content_words(text: &str, reported: &std::collections::BTreeSet<String>) -> V
     // still content here.
     let mut excused = std::collections::BTreeSet::new();
     // The cells the workbook hides: the renderer is required not to draw them, so their values are
-    // not page text either.
+    // not page text either. A sheet's stated print area excludes its cells from the page the same way.
     let hidden = hidden_cells(&lines);
+    let mut sheet: Option<String> = None;
     let mut described: Option<usize> = None;
     let mut index = 0;
     while index < lines.len() {
@@ -2475,6 +2492,13 @@ fn content_words(text: &str, reported: &std::collections::BTreeSet<String>) -> V
         let depth = indentation(line);
         let trimmed = line.trim();
         index += 1;
+        if let Some(name) = trimmed
+            .strip_prefix("Sheet \"")
+            .and_then(|rest| rest.split_once("\":"))
+            .map(|(name, _)| name.to_string())
+        {
+            sheet = Some(name);
+        }
         if trimmed.is_empty() {
             continue;
         }
@@ -2502,13 +2526,13 @@ fn content_words(text: &str, reported: &std::collections::BTreeSet<String>) -> V
             excused.extend(tokens(trimmed));
             continue;
         }
-        words.extend(line_words(trimmed, &hidden));
+        words.extend(line_words(trimmed, &hidden, sheet.as_deref(), areas));
     }
     // An equation's mark and the form's own command names are syntax, not page text: the words the
     // equation carries are page text wherever the mark sits — a line of its own or inside a
     // paragraph — so they are read from the raw text, which still holds the mark.
     for line in text.lines() {
-        words.extend(line_words(&equation_carried(line), &hidden));
+        words.extend(line_words(&equation_carried(line), &hidden, None, areas));
     }
     words.retain(|word| !excused.contains(word));
     words
@@ -2689,6 +2713,8 @@ fn line_words(
         std::collections::BTreeSet<u32>,
         std::collections::BTreeSet<u32>,
     ),
+    sheet: Option<&str>,
+    areas: &std::collections::BTreeMap<String, Vec<(u32, u32, u32, u32)>>,
 ) -> Vec<String> {
     let mut words = Vec::new();
     for part in line.split('|') {
@@ -2710,8 +2736,18 @@ fn line_words(
             if !address(head.trim()) {
                 break;
             }
-            hidden_cell |= hidden.0.contains(&column_of(head.trim()))
-                || hidden.1.contains(&row_of(head.trim()));
+            let column = column_of(head.trim());
+            let row = row_of(head.trim());
+            hidden_cell |= hidden.0.contains(&column) || hidden.1.contains(&row);
+            if let Some(ranges) = sheet.and_then(|sheet| areas.get(sheet)) {
+                hidden_cell |=
+                    !ranges
+                        .iter()
+                        .any(|(first_column, first_row, last_column, last_row)| {
+                            (*first_column..=*last_column).contains(&column)
+                                && (*first_row..=*last_row).contains(&row)
+                        });
+            }
             part = rest.trim();
         }
         if hidden_cell {
@@ -7099,4 +7135,213 @@ fn an_engine_edited_table_carries_a_cell_fill_and_vertical_alignment() {
             failure.reason
         );
     }
+}
+
+/// The page is the page the document states: a deck's master and layout, its background and its
+/// slide-number field; a Word page's background and a header taller than the top margin; a
+/// workbook's print area and printed header; and a deck stating no slide size at the assumed page.
+#[test]
+fn the_page_is_the_page_the_document_states() {
+    let directory = scratch();
+
+    // A deck stating no slide size is drawn at 720 by 540 points and says so.
+    let path = write(directory.path(), "no-size.pptx", &build::pptx_no_size());
+    let Rendered::Pages { pages, notes, .. } = render(&path, "no-size.pptx", faces()) else {
+        panic!("the no-size deck renders");
+    };
+    assert_eq!(pages.len(), 2);
+    assert!(
+        pages
+            .iter()
+            .all(|page| (page.width_pt, page.height_pt) == (720.0, 540.0))
+    );
+    assert!(
+        notes
+            .iter()
+            .any(|line| line.contains("the deck states no slide size")),
+        "{notes:?}"
+    );
+
+    // A deck with a master and layout draws their shapes behind the slide's, its theme-referenced
+    // background, and the slide number the field names rather than its cached text.
+    let path = write(
+        directory.path(),
+        "master-background.pptx",
+        &build::pptx_master_background(),
+    );
+    let Rendered::Pages { pages, .. } = render(&path, "master-background.pptx", faces()) else {
+        panic!("the master-background deck renders");
+    };
+    assert_eq!(pages.len(), 1);
+    let lines: Vec<&str> = pages[0]
+        .lines
+        .iter()
+        .map(|line| line.text.as_str())
+        .collect();
+    for expected in ["Existing slide", "Master bar", "Layout bar", "1"] {
+        assert!(
+            lines.iter().any(|line| line.contains(expected)),
+            "{expected:?} in {lines:?}"
+        );
+    }
+    assert!(
+        !lines.iter().any(|line| line.contains("99")),
+        "the field's cached text is not drawn: {lines:?}"
+    );
+    let picture = pages[0].picture.as_ref().expect("a page picture");
+    let pixel = |x: usize, y: usize| {
+        let at = (y * picture.width as usize + x) * 4;
+        [picture.rgba[at], picture.rgba[at + 1], picture.rgba[at + 2]]
+    };
+    let background = pixel(2, 2);
+    assert!(
+        background[2] > background[0] && background[2] > 120,
+        "the theme-referenced background is drawn: {background:?}"
+    );
+
+    // A Word page draws its displayed background and starts the body below a header taller than the
+    // top margin; a background it does not display is named.
+    let path = write(
+        directory.path(),
+        "background-tall-header.docx",
+        &build::docx_background_tall_header(),
+    );
+    let Rendered::Pages { pages, .. } = render(&path, "background-tall-header.docx", faces())
+    else {
+        panic!("the background Word page renders");
+    };
+    let header_bottom = pages[0]
+        .lines
+        .iter()
+        .filter(|line| line.text.starts_with("Tall header line"))
+        .map(|line| line.y_pt)
+        .fold(0.0_f64, f64::max);
+    let body_top = pages[0]
+        .lines
+        .iter()
+        .find(|line| line.text.contains("Alpha paragraph one"))
+        .expect("the body is drawn")
+        .y_pt;
+    assert!(
+        body_top > header_bottom,
+        "the header pushes the body down: {body_top} vs {header_bottom}"
+    );
+    let picture = pages[0].picture.as_ref().expect("a page picture");
+    let at = (2 * picture.width as usize + 2) * 4;
+    assert!(
+        picture.rgba[at] > 240 && picture.rgba[at + 1] > 230 && picture.rgba[at + 2] < 220,
+        "the page background is drawn: {:?}",
+        &picture.rgba[at..at + 3]
+    );
+
+    let path = write(
+        directory.path(),
+        "background-hidden.docx",
+        &build::docx_background_hidden(),
+    );
+    let Rendered::Pages { pages, .. } = render(&path, "background-hidden.docx", faces()) else {
+        panic!("the hidden-background Word page renders");
+    };
+    assert!(
+        pages[0]
+            .unshown
+            .iter()
+            .any(|line| line.contains("1 background not drawn")),
+        "{:?}",
+        pages[0].unshown
+    );
+
+    // A workbook prints its print area and its printed header and footer.
+    let path = write(
+        directory.path(),
+        "print-area-header.xlsx",
+        &build::xlsx_print_area_header(),
+    );
+    let Rendered::Pages { pages, .. } = render(&path, "print-area-header.xlsx", faces()) else {
+        panic!("the print-area workbook renders");
+    };
+    assert_eq!(pages.len(), 1);
+    let text: Vec<&str> = pages[0]
+        .lines
+        .iter()
+        .map(|line| line.text.as_str())
+        .collect();
+    for expected in [
+        "Printed report Print page 1 of 1",
+        "Item 1 1 Note 1",
+        "Item 6 14 Note 6",
+        "Footer 1/1",
+    ] {
+        assert!(
+            text.iter().any(|line| line.contains(expected)),
+            "{expected:?} in {text:?}"
+        );
+    }
+    for absent in ["Outside", "Item 7"] {
+        assert!(
+            !text.iter().any(|line| line.contains(absent)),
+            "{absent:?} is outside the print area: {text:?}"
+        );
+    }
+
+    // A header's date field prints the caller's moment and never the wall clock; with no moment it
+    // prints nothing and the page names it.
+    let path = write(
+        directory.path(),
+        "print-options.xlsx",
+        &build::xlsx_print_options(),
+    );
+    let Rendered::Pages { pages, .. } = render(&path, "print-options.xlsx", faces()) else {
+        panic!("the print-options workbook renders");
+    };
+    let unshown = pages[0].unshown.join("\n");
+    for expected in [
+        "5 print options not honoured",
+        "states a picture code",
+        "formatting code &K",
+        "formatting code &S",
+        "field code &Z",
+        "no moment was given",
+    ] {
+        assert!(unshown.contains(expected), "{expected:?} in {unshown}");
+    }
+    assert!(!pages[0].lines.iter().any(|line| line.text.contains("1970")));
+    assert!(
+        !pages[0]
+            .lines
+            .iter()
+            .any(|line| line.text.contains("FF0000")),
+        "the colour argument is consumed: {:?}",
+        pages[0].lines
+    );
+    let Rendered::Pages { pages, .. } = render_with(
+        &path,
+        "print-options.xlsx",
+        faces(),
+        &FormulaInput {
+            moment: Some(Moment {
+                unix_seconds: 0,
+                zone_offset_minutes: 0,
+            }),
+            seed: None,
+        },
+    ) else {
+        panic!("the print-options workbook renders with a moment");
+    };
+    assert!(
+        pages[0]
+            .lines
+            .iter()
+            .any(|line| line.text.contains("Date 1970-01-01")),
+        "{:?}",
+        pages[0].lines
+    );
+    assert!(
+        !pages[0]
+            .unshown
+            .iter()
+            .any(|line| line.contains("no moment")),
+        "{:?}",
+        pages[0].unshown
+    );
 }

@@ -1,0 +1,473 @@
+{
+  "shape": "sha256-1d6c4f2223239cb0f547ce8382b55024339c9aee52835cf00f58f24334fcb004",
+  "id": "xlsx/print-area-header",
+  "format": "xlsx",
+  "direct": true,
+  "chain": [],
+  "source": {
+    "digest": "sha256-6be3e0fb31ea6679c324b00f7ded91cebf197c95d0dd24ea8f727ed5127579b7",
+    "metadata_excluded": [
+      "the two dcterms dates in docProps/core.xml, which the writer stamps with the time it wrote the file"
+    ]
+  },
+  "produced": {
+    "filter": "calc_pdf_Export",
+    "metadata_excluded": [
+      "the document dates and the trailer's identifier, which the reference stamps with the time it ran",
+      "the document checksum the reference writes into the trailer, which covers those stamps",
+      "the whole XMP packet, which carries the reference's own dates and document identifiers and is replaced by a placeholder rather than read",
+      "the six-letter tag the reference puts in front of every font subset's name",
+      "the reference's own encoding of a face — the subset it splits the face into, the program, the widths and the character map of that subset — which the reference chooses differently from one run to the next; what a page drew in is recorded by the face's name and the face file's digest instead"
+    ],
+    "digest": "sha256-97b7b08ca0c2b3018955d0a6da44a1b340bba03430c998a051f2a1583ba77787"
+  },
+  "pages": {
+    "blank": [],
+    "pages": [
+      {
+        "page": 1,
+        "width_pt": 595.304,
+        "height_pt": 841.89,
+        "faces": [
+          "Carlito"
+        ],
+        "lines": [
+          {
+            "text": "Printed report Print page 1 of 1",
+            "x_pt": 50.4,
+            "y_pt": 29.851,
+            "size_pt": 11.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 494.516,
+            "order": 0
+          },
+          {
+            "text": "Item 1 1 Note 1",
+            "x_pt": 51.392,
+            "y_pt": 65.198,
+            "size_pt": 10.998,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 163.252,
+            "order": 10
+          },
+          {
+            "text": "Item 2 2 Note 2",
+            "x_pt": 51.392,
+            "y_pt": 80.193,
+            "size_pt": 10.998,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 163.252,
+            "order": 13
+          },
+          {
+            "text": "Item 3 3 Note 3",
+            "x_pt": 51.392,
+            "y_pt": 95.188,
+            "size_pt": 10.998,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 163.252,
+            "order": 16
+          },
+          {
+            "text": "Item 4 4 Note 4",
+            "x_pt": 51.392,
+            "y_pt": 110.184,
+            "size_pt": 10.998,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 163.252,
+            "order": 19
+          },
+          {
+            "text": "Item 5 5 Note 5",
+            "x_pt": 51.392,
+            "y_pt": 125.179,
+            "size_pt": 10.998,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 163.252,
+            "order": 22
+          },
+          {
+            "text": "Item 6 14 Note 6",
+            "x_pt": 51.392,
+            "y_pt": 140.174,
+            "size_pt": 10.998,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 163.252,
+            "order": 25
+          },
+          {
+            "text": "Footer 1/1",
+            "x_pt": 273.9,
+            "y_pt": 817.501,
+            "size_pt": 11.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 47.466,
+            "order": 6
+          }
+        ],
+        "pictures": [],
+        "fills": [],
+        "paths": []
+      }
+    ]
+  },
+  "cells": {
+    "recalculation": "always",
+    "sheets": [
+      {
+        "name": "Print",
+        "cells": [
+          {
+            "cell": "A1",
+            "value": {
+              "text": "Item 1"
+            }
+          },
+          {
+            "cell": "B1",
+            "value": {
+              "number": 1.0
+            }
+          },
+          {
+            "cell": "C1",
+            "value": {
+              "text": "Note 1"
+            }
+          },
+          {
+            "cell": "D1",
+            "value": {
+              "text": "Outside"
+            }
+          },
+          {
+            "cell": "A2",
+            "value": {
+              "text": "Item 2"
+            }
+          },
+          {
+            "cell": "B2",
+            "value": {
+              "number": 2.0
+            }
+          },
+          {
+            "cell": "C2",
+            "value": {
+              "text": "Note 2"
+            }
+          },
+          {
+            "cell": "D2",
+            "value": {
+              "text": "Outside"
+            }
+          },
+          {
+            "cell": "A3",
+            "value": {
+              "text": "Item 3"
+            }
+          },
+          {
+            "cell": "B3",
+            "value": {
+              "number": 3.0
+            }
+          },
+          {
+            "cell": "C3",
+            "value": {
+              "text": "Note 3"
+            }
+          },
+          {
+            "cell": "D3",
+            "value": {
+              "text": "Outside"
+            }
+          },
+          {
+            "cell": "A4",
+            "value": {
+              "text": "Item 4"
+            }
+          },
+          {
+            "cell": "B4",
+            "value": {
+              "number": 4.0
+            }
+          },
+          {
+            "cell": "C4",
+            "value": {
+              "text": "Note 4"
+            }
+          },
+          {
+            "cell": "D4",
+            "value": {
+              "text": "Outside"
+            }
+          },
+          {
+            "cell": "A5",
+            "value": {
+              "text": "Item 5"
+            }
+          },
+          {
+            "cell": "B5",
+            "value": {
+              "number": 5.0
+            }
+          },
+          {
+            "cell": "C5",
+            "value": {
+              "text": "Note 5"
+            }
+          },
+          {
+            "cell": "D5",
+            "value": {
+              "text": "Outside"
+            }
+          },
+          {
+            "cell": "A6",
+            "value": {
+              "text": "Item 6"
+            }
+          },
+          {
+            "cell": "B6",
+            "value": {
+              "number": 14.0
+            }
+          },
+          {
+            "cell": "C6",
+            "value": {
+              "text": "Note 6"
+            }
+          },
+          {
+            "cell": "D6",
+            "value": {
+              "text": "Outside"
+            }
+          },
+          {
+            "cell": "A7",
+            "value": {
+              "text": "Item 7"
+            }
+          },
+          {
+            "cell": "B7",
+            "value": {
+              "number": 7.0
+            }
+          },
+          {
+            "cell": "C7",
+            "value": {
+              "text": "Note 7"
+            }
+          },
+          {
+            "cell": "D7",
+            "value": {
+              "text": "Outside"
+            }
+          },
+          {
+            "cell": "A8",
+            "value": {
+              "text": "Item 8"
+            }
+          },
+          {
+            "cell": "B8",
+            "value": {
+              "number": 8.0
+            }
+          },
+          {
+            "cell": "C8",
+            "value": {
+              "text": "Note 8"
+            }
+          },
+          {
+            "cell": "D8",
+            "value": {
+              "text": "Outside"
+            }
+          },
+          {
+            "cell": "A9",
+            "value": {
+              "text": "Item 9"
+            }
+          },
+          {
+            "cell": "B9",
+            "value": {
+              "number": 9.0
+            }
+          },
+          {
+            "cell": "C9",
+            "value": {
+              "text": "Note 9"
+            }
+          },
+          {
+            "cell": "D9",
+            "value": {
+              "text": "Outside"
+            }
+          },
+          {
+            "cell": "A10",
+            "value": {
+              "text": "Item 10"
+            }
+          },
+          {
+            "cell": "B10",
+            "value": {
+              "number": 10.0
+            }
+          },
+          {
+            "cell": "C10",
+            "value": {
+              "text": "Note 10"
+            }
+          },
+          {
+            "cell": "D10",
+            "value": {
+              "text": "Outside"
+            }
+          },
+          {
+            "cell": "A11",
+            "value": {
+              "text": "Item 11"
+            }
+          },
+          {
+            "cell": "B11",
+            "value": {
+              "number": 11.0
+            }
+          },
+          {
+            "cell": "C11",
+            "value": {
+              "text": "Note 11"
+            }
+          },
+          {
+            "cell": "D11",
+            "value": {
+              "text": "Outside"
+            }
+          },
+          {
+            "cell": "A12",
+            "value": {
+              "text": "Item 12"
+            }
+          },
+          {
+            "cell": "B12",
+            "value": {
+              "number": 12.0
+            }
+          },
+          {
+            "cell": "C12",
+            "value": {
+              "text": "Note 12"
+            }
+          },
+          {
+            "cell": "D12",
+            "value": {
+              "text": "Outside"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "faces": {
+    "named": [
+      {
+        "face": "Calibri",
+        "source": "the workbook's font table",
+        "metric_substitute": "Carlito"
+      }
+    ],
+    "default": null,
+    "used": [
+      "Carlito"
+    ],
+    "metric_compatible": [
+      {
+        "face": "Carlito",
+        "substitutes": "Calibri"
+      }
+    ],
+    "not_metric_compatible": [],
+    "without_metric_substitute": []
+  },
+  "engine_faces": [
+    {
+      "face": "Carlito",
+      "digest": "b4ff23ba370cc95a3c349336b73f9c28514a1371210f89832efc85c4b1ea7131"
+    }
+  ],
+  "engine_computed": [],
+  "not_shown": []
+}

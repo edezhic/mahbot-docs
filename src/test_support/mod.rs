@@ -50,13 +50,33 @@ pub fn with_document(faces: &Faces, embedded: Vec<Embedded>) -> Faces {
 /// part, a relationship set — reads it back through here rather than opening the archive itself.
 #[must_use]
 pub fn part(path: &std::path::Path, name: &str) -> String {
-    let bytes = std::fs::read(path).expect("the produced package");
-    let parts = crate::writing::read_package(&bytes).expect("a produced package");
-    let (_, content) = parts
-        .iter()
-        .find(|(part, _)| part == name)
-        .expect("the package holds the part");
-    String::from_utf8_lossy(content).into_owned()
+    try_part(path, name).expect("the package holds the part")
+}
+
+/// One part of the package at `path`, or `None` when the file is not a package the engine reads or
+/// holds no such part.
+#[must_use]
+pub fn try_part(path: &std::path::Path, name: &str) -> Option<String> {
+    let bytes = std::fs::read(path).ok()?;
+    let parts = crate::writing::read_package(&bytes).ok()?;
+    let (_, content) = parts.iter().find(|(part, _)| part == name)?;
+    Some(String::from_utf8_lossy(content).into_owned())
+}
+
+/// Each sheet's print areas, by sheet name, as inclusive cell bounds: `(first column, first row,
+/// last column, last row)` in the zero-based column and one-based row cell addresses use. The
+/// workbook's own parser answers, so a test checks what the renderer draws from.
+#[must_use]
+pub fn xlsx_print_areas(
+    path: &std::path::Path,
+) -> std::collections::BTreeMap<String, Vec<(u32, u32, u32, u32)>> {
+    let Some(bytes) = std::fs::read(path).ok() else {
+        return std::collections::BTreeMap::new();
+    };
+    let Ok(parts) = crate::writing::read_package(&bytes) else {
+        return std::collections::BTreeMap::new();
+    };
+    crate::render::xlsx_print_areas(&parts)
 }
 
 /// One value a formula cell computed, in the shape a comparison outside the crate reads.

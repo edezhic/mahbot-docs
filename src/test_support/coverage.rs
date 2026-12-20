@@ -771,6 +771,11 @@ pub const WITNESSES: &[Witness] = &[
         witness: "slide 1: 2 columns left out of table 1: the table states more columns than this reader reads",
     },
     Witness {
+        mark: "note_slide_fields_left_out",
+        document: "master-background.pptx",
+        witness: "slide 1: 1 field not read",
+    },
+    Witness {
         mark: "note_slide_unreadable",
         document: "broken-deck.pptx",
         witness: "slide 1 could not be read",
@@ -3536,6 +3541,41 @@ pub const RENDER_WITNESSES: &[Witness] = &[
         witness: "the deck states a slide width of 720 points but no height",
     },
     Witness {
+        mark: "render_slide_size_absent",
+        document: "no-size.pptx",
+        witness: "the deck states no slide size; the page is drawn at the format's assumed 720 by 540 points",
+    },
+    Witness {
+        mark: "render_unshown_background",
+        document: "background-hidden.docx",
+        witness: "1 background not drawn",
+    },
+    Witness {
+        mark: "render_unshown_print_option",
+        document: "print-options.xlsx",
+        witness: "5 print options not honoured",
+    },
+    Witness {
+        mark: "render_print_picture",
+        document: "print-options.xlsx",
+        witness: "states a picture code",
+    },
+    Witness {
+        mark: "render_print_code_unhonoured",
+        document: "print-options.xlsx",
+        witness: "formatting code &S",
+    },
+    Witness {
+        mark: "render_print_field_unknown",
+        document: "print-options.xlsx",
+        witness: "field code &Z",
+    },
+    Witness {
+        mark: "render_print_moment_missing",
+        document: "print-options.xlsx",
+        witness: "no moment was given",
+    },
+    Witness {
         mark: "render_numbering_fallback",
         document: "numbering-fallback.docx",
         witness: "cardinalText",
@@ -3623,8 +3663,8 @@ pub const UNRENDERED: &[Unproducible] = &[
         marks: &["render_page_size_ignored"],
     },
     Unproducible {
-        reason: "a deck would have to state a slide axis that is no finite number of points; the presentation arm's own test states one, and no corpus deck does",
-        marks: &["render_slide_size_ignored"],
+        reason: "a deck would have to state a slide axis that is not a positive number of points; the presentation arm's own tests state one, with and without the other axis, and no corpus deck does",
+        marks: &["render_slide_size_ignored", "render_slide_size_axis_absent"],
     },
     Unproducible {
         reason: "a workbook stating a boolean cell is drawn by the workbook arm's own test; no reading workbook states one",
@@ -3643,8 +3683,12 @@ pub const UNRENDERED: &[Unproducible] = &[
         marks: &["render_paper_unknown"],
     },
     Unproducible {
-        reason: "the workbook arm's own test states repeated print titles; no reading workbook states them",
-        marks: &["render_print_titles"],
+        reason: "a page count that never settles is contrived: the Word arm lays out until the header's stated counts agree, and no generated document oscillates",
+        marks: &["render_page_count_unsettled"],
+    },
+    Unproducible {
+        reason: "the Word arm's own background test states a colour together with a form the renderer cannot draw; no corpus document states both",
+        marks: &["render_background_form_unshown"],
     },
     Unproducible {
         reason: "the Word arm's own tests state an underline style it cannot draw and a page-number format it cannot write; no corpus document states them",
