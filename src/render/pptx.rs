@@ -109,6 +109,7 @@ use crate::package::family::{
     PPT_BASE, PPTX_SLIDES_PREFIX as SLIDES_PREFIX, PPTX_TABLE_STYLES_PART,
     PPTX_THEME_PART as THEME_PART, PRESENTATION,
 };
+use crate::support::local_name;
 use crate::unshown::UnshownKind;
 use crate::vocabulary::vocabulary;
 use crate::writing::docx::layout::read::on;
@@ -167,6 +168,10 @@ const THOUSANDTH_PERCENT: f64 = 1e-5;
 /// The package holds no readable `ppt/presentation.xml`, or the presentation states more slides than
 /// a render may produce. Both are the caller's to fix and are refused with the vocabulary's own
 /// sentence; a page past the size bound is refused by the finishing pass every family shares.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one deck's pages: its size, faces, slides, comments and losses laid out together"
+)]
 pub(crate) fn render(
     parts: &[(String, Vec<u8>)],
     _file_name: &str,
@@ -191,13 +196,13 @@ pub(crate) fn render(
     let faces = &faces;
     let relationships = package.targets(PRESENTATION);
     let slides = slide_parts(&package, &presentation, &relationships);
-    let bound = vocabulary().render.pages_max;
-    if slides.len() > bound {
+    if slides.len() > vocabulary().render.pages_max {
+        let max = vocabulary().render.pages_max;
         return Err(Failure::usage(vocabulary().marks.format(
             "render_pages_max",
             &[
                 ("count", &slides.len().to_string()),
-                ("max", &bound.to_string()),
+                ("max", &max.to_string()),
             ],
         )));
     }
@@ -220,6 +225,7 @@ pub(crate) fn render(
     // counted as a drawn slide is, and no preview is decoded on the way. A `p:oleObj` is the
     // document's statement that the `a:blip` it holds is an object's preview.
     let previews = super::package::object_previews(&package, PPT_BASE, &OBJECTS);
+    let mut hidden_comments = 0_usize;
     for (index, part) in slides.iter().enumerate() {
         let number = index + 1;
         // A slide the deck names no part for, or one whose part the package does not hold, has no
@@ -234,6 +240,7 @@ pub(crate) fn render(
                 Some(bound) => laid.unshown.push(bound.line(name)),
                 None => laid.unshown.push(missing_slide(number)),
             }
+            hidden_comments += slide_comments(&package, name);
             continue;
         };
         // A slide the deck marks hidden is not drawn: the deck is one page shorter and the report
@@ -244,6 +251,7 @@ pub(crate) fn render(
                     .marks
                     .format("render_slide_hidden", &[("n", &number.to_string())]),
             );
+            hidden_comments += slide_comments(&package, name);
             continue;
         }
         let rels = package.targets(name);
@@ -267,8 +275,15 @@ pub(crate) fn render(
             faces,
             &deck,
         );
+        let comments = slide_comments(&package, name);
+        if comments > 0 {
+            page.note(super::comment_note(comments));
+        }
         laid.pages.push(page);
     }
+    laid.notes.extend(super::unanchored_comment_note(
+        deck_comments(&package, &slides) + hidden_comments,
+    ));
     // A slide part the package holds and the deck's own list does not name is not drawn — the list is
     // the deck's statement of its slides — and it is named rather than dropped in silence.
     let listed: BTreeSet<&str> = slides.iter().flatten().map(String::as_str).collect();
@@ -316,6 +331,54 @@ fn missing_slide(number: usize) -> String {
     vocabulary()
         .marks
         .format("render_slide_missing", &[("n", &number.to_string())])
+}
+
+/// How many elements named `local` `node` holds, at any depth.
+fn count_named(node: &Node, local: &str) -> usize {
+    node.children
+        .iter()
+        .map(|child| usize::from(local_name(&child.name) == local) + count_named(child, local))
+        .sum()
+}
+
+/// The comment parts `owner`'s relationships name.
+fn comment_parts(package: &Package<'_>, owner: &str) -> Vec<String> {
+    package
+        .relationships(owner)
+        .values()
+        .filter(|relationship| relationship.kind.ends_with("/comments"))
+        .map(|relationship| relationship.target.clone())
+        .collect()
+}
+
+/// The comments and replies one comment part holds.
+fn part_comments(package: &Package<'_>, part: &str) -> usize {
+    package.tree(part).map_or(0, |root| {
+        count_named(&root, "cm") + count_named(&root, "reply")
+    })
+}
+
+/// The comments and replies a slide's comment parts hold.
+fn slide_comments(package: &Package<'_>, slide: &str) -> usize {
+    comment_parts(package, slide)
+        .iter()
+        .map(|part| part_comments(package, part))
+        .sum()
+}
+
+/// The comments and replies a deck's comment parts hold that no slide relates to.
+fn deck_comments(package: &Package<'_>, slides: &[Option<String>]) -> usize {
+    let related: BTreeSet<String> = slides
+        .iter()
+        .flatten()
+        .flat_map(|slide| comment_parts(package, slide))
+        .collect();
+    package
+        .names()
+        .filter(|name| name.starts_with("ppt/comments/") && crate::support::is_xml(name))
+        .filter(|name| !related.contains(*name))
+        .map(|name| part_comments(package, name))
+        .sum()
 }
 
 /// The faces a deck embeds: `p:embeddedFontLst` names each typeface and, beside it, the relationship
@@ -10524,5 +10587,44 @@ mod tests {
             _ => false,
         });
         assert!(drawn, "the diagonal border is drawn");
+    }
+
+    #[test]
+    fn comments_on_a_missing_slide_are_named_at_document_level() {
+        let presentation = format!(
+            "<p:presentation xmlns:a=\"{A}\" xmlns:r=\"{R}\" xmlns:p=\"{P}\">\
+             <p:sldIdLst><p:sldId id=\"256\" r:id=\"rId2\"/></p:sldIdLst>\
+             <p:sldSz cx=\"12192000\" cy=\"6858000\"/></p:presentation>"
+        );
+        let relationships = format!(
+            "<Relationships xmlns=\"{REL}\"><Relationship Id=\"rId2\" Type=\"{R}/slide\" \
+             Target=\"slides/slide1.xml\"/></Relationships>"
+        );
+        let slide_rels = format!(
+            "<Relationships xmlns=\"{REL}\"><Relationship Id=\"rId1\" Type=\"{R}/comments\" \
+             Target=\"../comments/comment1.xml\"/></Relationships>"
+        );
+        let comments = format!("<p:cmLst xmlns:p=\"{P}\"><p:cm id=\"1\"/></p:cmLst>");
+        let parts = vec![
+            (PRESENTATION.to_string(), presentation.into_bytes()),
+            (
+                "ppt/_rels/presentation.xml.rels".to_string(),
+                relationships.into_bytes(),
+            ),
+            (
+                "ppt/slides/_rels/slide1.xml.rels".to_string(),
+                slide_rels.into_bytes(),
+            ),
+            (
+                "ppt/comments/comment1.xml".to_string(),
+                comments.into_bytes(),
+            ),
+        ];
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert!(
+            laid.notes.iter().any(|note| note == "1 comment not drawn"),
+            "{:?}",
+            laid.notes
+        );
     }
 }

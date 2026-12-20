@@ -1489,11 +1489,14 @@ fn render_parts(
 /// notes, never losses (`document_engine::render`'s module doc states the rule). The list is kept by
 /// hand, so the test below also checks the other direction — every line a corpus render puts in its
 /// notes is one of these — and a new mark of this kind therefore cannot slip in unlisted.
-const NOTES: [&str; 40] = [
+const NOTES: [&str; 49] = [
     "formula_not_computed",
     "formula_seed_derived",
     "render_anchor_unresolved",
     "render_autofit_unscaled",
+    "render_comment_document",
+    "render_comment_note",
+    "render_comment_text",
     "render_face_absent",
     "render_face_boxes",
     "render_face_no_outline",
@@ -1508,6 +1511,10 @@ const NOTES: [&str; 40] = [
     "render_line_face",
     "render_math_unlaid",
     "render_margins_refused",
+    "render_note_no_room",
+    "render_note_numbering_unsettled",
+    "render_note_separator_custom",
+    "render_note_undefined",
     "render_numbering_fallback",
     "render_page_count_unsettled",
     "render_page_number_fallback",
@@ -1518,6 +1525,8 @@ const NOTES: [&str; 40] = [
     "render_picture_preview",
     "render_picture_wrap_outline",
     "render_placeholder_default",
+    "render_revision_note",
+    "render_revision_note_authors",
     "render_size_clamped",
     "render_slide_size_absent",
     "render_slide_size_axis_absent",
@@ -2664,11 +2673,11 @@ fn shape(text: &str) -> (String, String) {
     (prefix, suffix)
 }
 
-/// The reading's text with its bracketed marks and the spans they name removed: a deletion and a
-/// move's source are marked rather than shown, and every other bracket is a mark of its own.
+/// The reading's text with its bracketed marks and the spans they name removed: a hidden run is
+/// text an editor hides by default, and every other bracket is a mark of its own.
 fn cleaned(text: &str) -> String {
     let mut text = text.to_string();
-    for marker in ["del", "moved-away"] {
+    for marker in ["hidden"] {
         let open = format!("[{marker}]");
         let close = format!("[/{marker}]");
         while let Some(start) = text.find(&open) {
@@ -7344,4 +7353,386 @@ fn the_page_is_the_page_the_document_states() {
         "{:?}",
         pages[0].unshown
     );
+}
+
+/// Render one corpus document, requiring its pages, its document notes and its losses.
+fn rendered_report(
+    directory: &tempfile::TempDir,
+    document: document_engine::test_support::Document,
+) -> (Vec<RenderedPage>, Vec<String>, Vec<String>) {
+    let path = write(directory.path(), document.name, &(document.build)());
+    match render(&path, document.name, faces()) {
+        Rendered::Pages {
+            pages,
+            unshown,
+            notes,
+            ..
+        } => (pages, notes, unshown),
+        Rendered::Refused(failure) => panic!("{}: refused: {}", document.name, failure.reason),
+    }
+}
+
+#[test]
+fn a_tracked_change_is_drawn_as_a_reviewer_sees_it() {
+    let directory = scratch();
+    let (pages, _, _) = rendered_report(&directory, documents::TRACKED_RENDER_DOCX);
+    let first: Vec<&str> = pages[0]
+        .lines
+        .iter()
+        .map(|line| line.text.as_str())
+        .collect();
+    for expected in [
+        "The committee approved rejected the proposal.",
+        "A formatting-only change in this paragraph.",
+        "The plan was drafted is final now.",
+        "An inserted paragraph stands on its own.",
+        "Inserted cell A Inserted cell B",
+        "A deleted paragraph stays visible to a reviewer.",
+    ] {
+        assert!(
+            first.iter().any(|line| line.contains(expected)),
+            "the page draws {expected:?}: {first:?}"
+        );
+    }
+    assert!(
+        pages[0].notes.iter().any(|note| note
+            == "this page draws 8 unaccepted changes by Anna Petrova, Ivan Petrov, Maria"),
+        "{:?}",
+        pages[0].notes
+    );
+    assert!(
+        pages[1]
+            .notes
+            .iter()
+            .any(|note| note == "this page draws 1 unaccepted change by Maria"),
+        "{:?}",
+        pages[1].notes
+    );
+    for kind in [
+        "paragraph-mark revision",
+        "table revision",
+        "table row revision",
+        "table cell revision",
+    ] {
+        assert!(
+            pages[0].unshown.iter().any(|line| line.contains(kind)),
+            "the page names the {kind}: {:?}",
+            pages[0].unshown
+        );
+    }
+}
+
+#[test]
+fn a_footnote_is_numbered_as_the_document_states_and_reflows_the_body() {
+    let directory = scratch();
+    let (pages, _, unshown) = rendered_report(&directory, documents::FOOTNOTE_HEAVY_DOCX);
+    assert!(
+        unshown
+            .iter()
+            .any(|line| line.contains("1 unreferenced footnote not drawn")),
+        "{unshown:?}"
+    );
+    for page in &pages {
+        assert!(
+            !page
+                .notes
+                .iter()
+                .any(|note| note.contains("did not settle")),
+            "the note numbering and reflow settle: {:?}",
+            page.notes
+        );
+    }
+    let all: Vec<String> = pages
+        .iter()
+        .flat_map(|page| page.lines.iter().map(|line| line.text.clone()))
+        .collect();
+    assert!(
+        all.iter().any(|line| line.starts_with("i The first note.")),
+        "{all:?}"
+    );
+    assert!(
+        all.iter()
+            .any(|line| line.starts_with("ii This note keeps running")),
+        "{all:?}"
+    );
+    assert!(
+        all.iter()
+            .any(|line| line.contains("The second section restarts its numbering i.")),
+        "{all:?}"
+    );
+    assert!(
+        all.iter()
+            .any(|line| line.starts_with("i The second section's note.")),
+        "{all:?}"
+    );
+    let page_text = |index: usize| -> Vec<String> {
+        pages[index]
+            .lines
+            .iter()
+            .map(|line| line.text.clone())
+            .collect()
+    };
+    let first = page_text(0);
+    let second = page_text(1);
+    // The note takes room on the first page and pushes the body above it onto the next one.
+    assert!(
+        first
+            .iter()
+            .any(|line| line.contains("The first paragraph names two notes")),
+        "{first:?}"
+    );
+    assert!(
+        !first
+            .iter()
+            .any(|line| line.contains("Body line 2 stands above")),
+        "the body reflows off the first page: {first:?}"
+    );
+    assert!(
+        second
+            .iter()
+            .any(|line| line.contains("Body line 2 stands above the note area")),
+        "the body continues on the next page: {second:?}"
+    );
+    // The long note continues on the next page above the continuation rule.
+    assert!(
+        first
+            .iter()
+            .any(|line| line.contains("ii This note keeps running")),
+        "{first:?}"
+    );
+    assert!(
+        second
+            .iter()
+            .any(|line| line.contains("goes on overleaf with its own rule.")),
+        "the note continues on the next page: {second:?}"
+    );
+    assert!(
+        has_drawn_rule(&pages[0]),
+        "the first page draws its separator"
+    );
+    assert!(
+        has_drawn_rule(&pages[1]),
+        "the continuation page draws the continuation separator"
+    );
+    let body_y = pages[1]
+        .lines
+        .iter()
+        .find(|line| line.text.contains("Body line 2 stands above"))
+        .map(|line| line.y_pt);
+    let note_y = pages[1]
+        .lines
+        .iter()
+        .find(|line| line.text.contains("goes on overleaf"))
+        .map(|line| line.y_pt);
+    if let (Some(body_y), Some(note_y)) = (body_y, note_y) {
+        assert!(
+            body_y < note_y,
+            "the body stands above the notes on the continuation page: {body_y} < {note_y}"
+        );
+    }
+    let section_page = pages
+        .iter()
+        .position(|page| {
+            page.lines.iter().any(|line| {
+                line.text
+                    .contains("The second section restarts its numbering")
+            })
+        })
+        .expect("the second section has a page");
+    assert!(
+        pages[section_page]
+            .lines
+            .iter()
+            .any(|line| line.text.starts_with("i The second section's note.")),
+        "the section restarts its footnote numbering"
+    );
+}
+
+/// Whether the page's picture holds a horizontal rule at least 100 points long: a row of dark
+/// pixels with no gap, which text does not make.
+fn has_drawn_rule(page: &RenderedPage) -> bool {
+    let Some(picture) = &page.picture else {
+        return false;
+    };
+    let scale = f64::from(picture.width) / page.width_pt;
+    let needed = (100.0 * scale).round() as usize;
+    (0..picture.height as usize).any(|row| {
+        let mut run = 0_usize;
+        for column in 0..picture.width as usize {
+            let at = (row * picture.width as usize + column) * 4;
+            let dark =
+                picture.rgba[at] < 128 && picture.rgba[at + 1] < 128 && picture.rgba[at + 2] < 128;
+            run = if dark { run + 1 } else { 0 };
+            if run >= needed {
+                return true;
+            }
+        }
+        false
+    })
+}
+
+#[test]
+fn an_endnote_story_is_drawn_at_the_end_with_its_own_numbering() {
+    let directory = scratch();
+    let (pages, _, unshown) = rendered_report(&directory, documents::ENDNOTE_STORY_DOCX);
+    assert_eq!(pages.len(), 2, "the endnote story starts a page of its own");
+    assert!(
+        !pages[0]
+            .lines
+            .iter()
+            .any(|line| line.text.contains("The first source")),
+        "the body page holds no endnote text"
+    );
+    let story: Vec<&str> = pages[1]
+        .lines
+        .iter()
+        .map(|line| line.text.as_str())
+        .collect();
+    assert!(
+        story
+            .iter()
+            .any(|line| line.contains("i The first source.")),
+        "{story:?}"
+    );
+    assert!(
+        story
+            .iter()
+            .any(|line| line.contains("ii The second source.")),
+        "{story:?}"
+    );
+    assert!(
+        unshown
+            .iter()
+            .any(|line| line.contains("1 unreferenced endnote not drawn")),
+        "{unshown:?}"
+    );
+}
+
+#[test]
+fn hidden_text_is_not_drawn() {
+    let directory = scratch();
+    let (pages, _, _) = rendered_report(&directory, documents::HIDDEN_RUN_DOCX);
+    let text: String = pages[0]
+        .lines
+        .iter()
+        .map(|line| line.text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(!text.contains("hidden middle"), "{text:?}");
+    assert!(!text.contains("style hidden"), "{text:?}");
+    assert!(!text.contains("hidden paragraph text"), "{text:?}");
+    assert!(text.contains("Visible start"), "{text:?}");
+    assert!(text.contains("visible end."), "{text:?}");
+    assert!(text.contains("Shown again."), "{text:?}");
+    let path = write(
+        directory.path(),
+        documents::HIDDEN_RUN_DOCX.name,
+        &(documents::HIDDEN_RUN_DOCX.build)(),
+    );
+    let reading = reading_text(&path, documents::HIDDEN_RUN_DOCX.name, directory.path());
+    assert!(
+        reading.contains("[hidden]hidden middle[/hidden]"),
+        "{reading:?}"
+    );
+    assert!(
+        reading.contains("[hidden] style hidden[/hidden]"),
+        "{reading:?}"
+    );
+    assert!(
+        reading.contains("[hidden]hidden paragraph text[/hidden]"),
+        "{reading:?}"
+    );
+}
+
+#[test]
+fn comments_are_named_as_not_drawn() {
+    let directory = scratch();
+    let (pages, notes, _) = rendered_report(&directory, documents::COMMENT_THREAD_DOCX);
+    assert!(
+        pages[0]
+            .notes
+            .iter()
+            .any(|note| note == "this page carries 2 comments it does not draw"),
+        "{:?}",
+        pages[0].notes
+    );
+    assert!(
+        notes.iter().any(|note| note == "1 comment not drawn"),
+        "{notes:?}"
+    );
+    let (pages, _, _) = rendered_report(&directory, documents::COMMENT_CELL_XLSX);
+    assert!(
+        pages[0]
+            .notes
+            .iter()
+            .any(|note| note == "comment not drawn: Legacy comment on B2"),
+        "{:?}",
+        pages[0].notes
+    );
+    assert!(
+        pages[0]
+            .notes
+            .iter()
+            .any(|note| note == "comment not drawn: Threaded comment on B3"),
+        "{:?}",
+        pages[0].notes
+    );
+    let (pages, _, _) = rendered_report(&directory, documents::COMMENT_SLIDE_PPTX);
+    assert!(
+        pages[0]
+            .notes
+            .iter()
+            .any(|note| note == "this page carries 1 comment it does not draw"),
+        "{:?}",
+        pages[0].notes
+    );
+}
+
+#[test]
+fn conditional_hidden_table_geometry_agrees_between_the_reading_and_the_page() {
+    let directory = scratch();
+    let name = "conditional-geometry.docx";
+    let path = write(
+        directory.path(),
+        name,
+        &build::docx_conditional_hidden_geometry(),
+    );
+    let (_, pages) = pages(&path, name);
+    let drawn: String = pages
+        .iter()
+        .flat_map(|page| page.lines.iter().map(|line| line.text.as_str()))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let reading = reading_text(&path, name, directory.path());
+    for token in [
+        "T1GRIDBEFORE",
+        "T1VISIBLE",
+        "T2EMPTYROW",
+        "T3EMPTYCELLVISIBLE",
+        "T4CONTINUESECOND",
+    ] {
+        assert!(
+            !reading.contains(&format!("[hidden]{token}[/hidden]")),
+            "{token} is visible to the reading: {reading:?}"
+        );
+        assert!(
+            drawn.contains(token),
+            "{token} is drawn on the page: {drawn:?}"
+        );
+    }
+    for token in [
+        "T1HIDDEN",
+        "T3EMPTYCELLHIDDEN",
+        "T4ORIGIN",
+        "T4CONTINUEFIRST",
+    ] {
+        assert!(
+            reading.contains(&format!("[hidden]{token}[/hidden]")),
+            "{token} is hidden to the reading: {reading:?}"
+        );
+        assert!(
+            !drawn.contains(token),
+            "{token} is not drawn on the page: {drawn:?}"
+        );
+    }
 }

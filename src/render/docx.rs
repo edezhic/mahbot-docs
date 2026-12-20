@@ -21,7 +21,12 @@
 //! style chain's, the numbering a list level states, the tables' styles, grids, fills, borders,
 //! merges, row heights and cell alignment, the header and the footer each page draws with its
 //! `PAGE`, `NUMPAGES` and `SECTIONPAGES` fields
-//! filled in, the footnotes at the bottom of the page their reference starts on, and pictures at
+//! filled in, the footnotes at the bottom of the pages their references fall on — reflowing the
+//! body above them and continuing a note that does not fit onto the next page — the endnotes as
+//! their own story at the end of the document, on the last body page where the document places
+//! them at the section end, unaccepted changes as a reviewer sees them (an
+//! insertion underlined, a deletion struck through, a move as both halves, a formatting-only
+//! change as a margin bar), comments named as not drawn, and pictures at
 //! their stated size, inline or anchored where the document places them, the content of an inline
 //! content control, a text box's own blocks drawn in the box its shape states, an equation's own
 //! construct — its fractions, scripts, radicals, limits, matrices and delimiters, laid out as its
@@ -70,9 +75,24 @@
 //!   characters are ordered by the face that shaped them. A paragraph it states left-to-right with
 //!   `w:bidi w:val="0"` is drawn left to right however its characters read, because that is what the
 //!   document states.
-//! * A footnote's text is drawn in the space below the body's last line and never reflows the body:
-//!   a page whose notes would not fit under it still draws them, overlapping the body, rather than
-//!   being laid out again. A created document's one note is far shorter than the space it has.
+//! * Footnote numbering and reflow settle together over bounded passes: the page's notes reserve
+//!   room at its bottom and the body above them moves to the next page, a note that does not fit
+//!   continues with the continuation separator, and where a restart rule makes reflow change a
+//!   number the pass repeats until both agree. A document that cannot settle keeps its last state and
+//!   says so. Endnotes are drawn at the end of the document as their own story — on their own pages
+//!   unless the document states them at the end of the last section — with their own numbering and
+//!   separator; an unreferenced endnote is named as not drawn.
+//! * An unaccepted change is drawn as a reviewer sees it rather than as accepted text: an insertion
+//!   is underlined in its author's colour, a deletion struck through in it, a move as both halves,
+//!   and a formatting-only change as a change bar in the margin. The author's colour is the
+//!   palette entry for the author's first appearance (or the anonymous default), and where the
+//!   outside reference colours revised text or marks every revised paragraph with a bar the
+//!   comparison records that as a deliberate departure. A paragraph-mark, table, row or cell
+//!   revision is named as not drawn, never silently ignored.
+//! * Hidden text is not drawn, and comments are named as not drawn — on the page their anchor
+//!   stands on, or at document level when unanchored — rather than drawn as a band or mark. A
+//!   document stating custom separator content is named, its separator rule drawn at the stated
+//!   length.
 //! * A text box's blocks are drawn from the top of the box its shape states and are not clipped to
 //!   the height it states: a box whose text is taller than its frame draws past it rather than
 //!   dropping the text, and a run that ends up past the page's edge is named by the finishing pass
@@ -97,7 +117,8 @@
 //! document may state, the things one page may hold ([`Page::push`]), and the tabs one paragraph may
 //! state.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 
 use crate::font::order::{self, Direction};
@@ -105,8 +126,8 @@ use crate::font::set::{Embedded, Faces, Metrics, Named, Run};
 use crate::font::unicode::Slot;
 use crate::operation::Failure;
 use crate::package::family::{
-    DOCX_BASE, DOCX_BODY_PART, DOCX_FONT_TABLE_PART, DOCX_FOOTNOTES_PART, DOCX_NUMBERING_PART,
-    DOCX_SETTINGS_PART, DOCX_STYLES_PART, DOCX_THEME_PART,
+    DOCX_BASE, DOCX_BODY_PART, DOCX_ENDNOTES_PART, DOCX_FONT_TABLE_PART, DOCX_FOOTNOTES_PART,
+    DOCX_NUMBERING_PART, DOCX_SETTINGS_PART, DOCX_STYLES_PART, DOCX_THEME_PART,
 };
 use crate::unshown::UnshownKind;
 use crate::vocabulary::vocabulary;
@@ -128,11 +149,25 @@ use super::table::{
 use super::text::{self, Case, Rendered};
 use super::theme::{self, Theme};
 use super::xml::Node;
-use super::{Item, Laid, Page, Rule, Text, parsed};
+use super::{Item, Laid, Page, PageSlice, Rule, Text, comment_note, parsed, rgb};
+use crate::numbering;
 
-mod numbering;
+mod comments;
+mod notes;
+mod revisions;
 mod sections;
 pub(crate) mod word;
+
+use self::comments::{Comments, expand_comments};
+use self::notes::{
+    EndnotePos, NoteDry, NoteInputs, NoteKind, NoteNumber, NotePass, NotePlace, NoteRef, NoteState,
+    StoryPage, carry_furniture_refs, layout_notes, note_numbers, place_note, read_notes,
+    seed_furniture_refs, undefined_note,
+};
+use self::revisions::{
+    RevisionKind, RevisionMark, RevisionState, apply_revision, revision_kind, revision_note,
+};
+use crate::numbering::note_id;
 
 /// Lay a docx document out as its pages.
 ///
@@ -191,14 +226,17 @@ pub(crate) fn render(
     // arm classifies frames by (`w:drawing`, `w:pict` and `w:object` alike).
     let previews = super::package::object_previews(&package, DOCX_BASE, &OBJECTS);
     let body_rels = package.targets(DOCX_BODY_PART);
+    let revisions = RefCell::new(RevisionState::default());
     let context = Context {
         rels: &body_rels,
         package: &package,
         faces,
         note: None,
+        note_kind: NoteKind::Footnote,
         table_depth: 0,
+        revisions: &revisions,
     };
-    let blocks = read_blocks(
+    let mut blocks = read_blocks(
         body,
         &styles,
         &mut Counters::new(),
@@ -207,11 +245,36 @@ pub(crate) fn render(
         None,
         &context,
     );
+    let mut body_section_revision = None;
+    if let Some(change) = body
+        .children_named("w:sectPr")
+        .last()
+        .and_then(|section| section.child("w:sectPrChange"))
+    {
+        let revision = revisions
+            .borrow_mut()
+            .start(RevisionKind::Formatting, change.attribute("w:author"));
+        if let Some(Block::Paragraph(paragraph)) = blocks.last_mut()
+            && paragraph.section.is_none()
+        {
+            paragraph.format_revisions.push(revision);
+        } else {
+            body_section_revision = Some(revision);
+        }
+    }
+    revisions.borrow_mut().clear_ranges();
+    let comments = Comments::load(&package);
+    expand_comments(&mut blocks, &comments);
     let (chunks, section_nodes) = section_chunks(blocks, body);
-    let specs: Vec<Section> = section_nodes
+    let mut specs: Vec<Section> = section_nodes
         .iter()
         .map(|node| Section::of(node.as_ref()))
         .collect();
+    if let Some(revision) = body_section_revision
+        && let Some(section) = specs.last_mut()
+    {
+        section.format_revision = Some(revision);
+    }
     let furniture = furnitures(
         &package,
         &styles,
@@ -220,8 +283,16 @@ pub(crate) fn render(
         &specs,
         &section_nodes,
         settings.even_and_odd,
+        &revisions,
+        &comments,
     );
-    let footnotes = read_footnotes(&package, &styles, faces);
+    let note_set = read_notes(&package, &styles, faces, &revisions, &comments);
+    let custom_separator =
+        note_set.footnotes.separator_custom || note_set.endnotes.separator_custom;
+    let endnote_pos = specs
+        .last()
+        .and_then(|section| section.endnote_pos)
+        .unwrap_or(settings.endnote_pos);
 
     let header_counts = furniture.iter().any(|furniture| {
         blocks_hold_count(furniture.body.0.as_slice())
@@ -229,42 +300,150 @@ pub(crate) fn render(
             || blocks_hold_count(furniture.even.0.as_slice())
     });
     let mut notes = Vec::new();
+    if custom_separator {
+        notes.push(
+            vocabulary()
+                .marks
+                .get("render_note_separator_custom")
+                .to_string(),
+        );
+    }
+    let mut reserved_pages: Vec<f64> = Vec::new();
+    let mut note_heights: HashMap<(NoteKind, String), f64> = HashMap::new();
+    let mut number_plan: HashMap<(NoteKind, String), NoteNumber> = HashMap::new();
+    let max_note_passes = vocabulary().render.note_numbering_passes_max;
+    let mut note_passes = 0_usize;
+    let note_settled;
+    let last_pass: NotePass;
+    let mut settled;
     let mut total = 0_usize;
     let mut section_counts = vec![0_usize; specs.len()];
-    let mut settled = !header_counts;
-    let mut remaining = if header_counts {
-        vocabulary().engine.docx_header_passes_max
-    } else {
-        1
-    };
-    let mut layout = loop {
-        let mut layout = Layout::new(&styles, &package, specs[0].clone(), faces, ideographs);
-        layout.furniture = &furniture;
-        layout.background = background;
-        layout.estimated_total = total;
-        layout.estimated_section_pages.clone_from(&section_counts);
-        layout.open();
-        for (index, chunk) in chunks.iter().enumerate() {
-            if index > 0 {
-                layout.start_section(index, specs[index].clone());
+    let layout = loop {
+        let mut total_pass = total;
+        let mut counts_pass = section_counts.clone();
+        let mut header_settled = !header_counts;
+        let mut header_remaining = if header_counts {
+            vocabulary().engine.docx_header_passes_max
+        } else {
+            1
+        };
+        let mut layout = loop {
+            let mut layout = Layout::new(&styles, &package, specs[0].clone(), faces, ideographs);
+            layout.furniture = &furniture;
+            layout.footnote_separator = if note_set.footnotes.separator {
+                vocabulary().render.note_gap_pt + vocabulary().render.note_rule_pt
+            } else {
+                0.0
+            };
+            layout.background = background;
+            layout.estimated_total = total_pass;
+            layout.estimated_section_pages.clone_from(&counts_pass);
+            layout.reserved_pages.clone_from(&reserved_pages);
+            layout.note_heights.clone_from(&note_heights);
+            layout.notes.number_plan.clone_from(&number_plan);
+            layout.notes.set_base(&settings);
+            layout
+                .notes
+                .defined_mut(NoteKind::Footnote)
+                .extend(note_set.footnotes.defs.keys().cloned());
+            layout
+                .notes
+                .defined_mut(NoteKind::Endnote)
+                .extend(note_set.endnotes.defs.keys().cloned());
+            layout.open();
+            for (index, chunk) in chunks.iter().enumerate() {
+                if index > 0 {
+                    layout.start_section(index, specs[index].clone());
+                }
+                layout.set_balance(chunk, &specs[index]);
+                layout.blocks(chunk, specs[index].column());
+                if let Some(revision) = specs[index].format_revision.clone() {
+                    layout.draw_section_revision(&revision);
+                }
             }
-            layout.set_balance(chunk, &specs[index]);
-            layout.blocks(chunk, specs[index].column());
+            layout.close();
+            let next_total = layout.pages.len();
+            let next_counts = layout.section_page_counts(specs.len());
+            let agrees = !header_counts || (next_total == total_pass && next_counts == counts_pass);
+            total_pass = next_total;
+            counts_pass = next_counts;
+            header_remaining -= 1;
+            if agrees {
+                header_settled = true;
+                break layout;
+            }
+            if header_remaining == 0 {
+                break layout;
+            }
+        };
+        total = total_pass;
+        section_counts = counts_pass;
+        settled = header_settled;
+        let furniture_refs = carry_furniture_refs(&mut layout, &furniture);
+        let desired = note_numbers(
+            &specs,
+            &settings,
+            &note_set,
+            &layout.carried_refs,
+            &layout.page_meta,
+        );
+        for reference in &furniture_refs {
+            if let Some(value) = desired.get(reference) {
+                layout
+                    .notes
+                    .note_numbers
+                    .entry(reference.clone())
+                    .or_insert_with(|| value.clone());
+            }
         }
-        layout.close();
-        let next_total = layout.pages.len();
-        let next_counts = layout.section_page_counts(specs.len());
-        let agrees = !header_counts || (next_total == total && next_counts == section_counts);
-        total = next_total;
-        section_counts = next_counts;
-        remaining -= 1;
-        if agrees {
-            settled = true;
+        let inputs = NoteInputs {
+            styles: &styles,
+            package: &package,
+            faces,
+            ideographs,
+            specs: &specs,
+            note_set: &note_set,
+            numbers: &desired,
+            state: &layout.notes,
+            pages: &layout.pages,
+            page_meta: &layout.page_meta,
+            body_tops: &layout.body_tops,
+            body_bottoms: &layout.body_bottoms,
+            first_line_heights: &layout.first_line_heights,
+            ref_bottoms: &layout.ref_bottoms,
+            refs: &layout.carried_refs,
+            endnote_pos,
+        };
+        let pass = layout_notes(&inputs);
+        note_passes += 1;
+        let numbers_agree = layout.notes.note_numbers == desired;
+        let reserved_agree = if reserved_pages.is_empty() {
+            pass.reserved
+                .iter()
+                .all(|reserved| reserved.abs() <= page::FIT)
+        } else {
+            pass.reserved.len() == reserved_pages.len()
+                && pass
+                    .reserved
+                    .iter()
+                    .zip(&reserved_pages)
+                    .all(|(one, other)| (one - other).abs() <= page::FIT)
+        };
+        let heights_agree = note_heights.len() == pass.note_heights.len()
+            && note_heights.iter().all(|(key, value)| {
+                pass.note_heights
+                    .get(key)
+                    .is_some_and(|other| (value - other).abs() <= page::FIT)
+            });
+        let pass_settled = numbers_agree && reserved_agree && heights_agree;
+        if pass_settled || note_passes >= max_note_passes {
+            note_settled = pass_settled;
+            last_pass = pass;
             break layout;
         }
-        if remaining == 0 {
-            break layout;
-        }
+        reserved_pages.clone_from(&pass.reserved);
+        note_heights.clone_from(&pass.note_heights);
+        number_plan = desired;
     };
     if !settled {
         notes.push(
@@ -274,10 +453,55 @@ pub(crate) fn render(
                 .to_string(),
         );
     }
+    if !note_settled {
+        notes.push(
+            vocabulary()
+                .marks
+                .get("render_note_numbering_unsettled")
+                .to_string(),
+        );
+    }
+    let mut layout = layout;
+    let (endnote_unshown, footnote_unshown, notes_no_room) =
+        layout.apply_note_pass(last_pass, faces, &specs);
+    if notes_no_room > 0 {
+        notes.push(vocabulary().marks.format(
+            "render_note_no_room",
+            &[
+                ("count", &notes_no_room.to_string()),
+                ("s", crate::support::plural(notes_no_room)),
+            ],
+        ));
+    }
     layout.settle();
-    layout.furnish(&specs, &furniture, &footnotes);
+    layout.furnish(&specs, &furniture);
+    layout.report_changes();
+    let drawn_comments: BTreeSet<&str> = layout
+        .page_comments
+        .iter()
+        .flatten()
+        .map(String::as_str)
+        .collect();
+    let unanchored_comments = comments
+        .ids
+        .iter()
+        .filter(|id| !drawn_comments.contains(id.as_str()))
+        .count();
+    if let Some(note) = super::unanchored_comment_note(unanchored_comments) {
+        notes.push(note);
+    }
 
     let mut unshown = Vec::new();
+    if endnote_unshown > 0
+        && let Some(line) = UnshownKind::Endnote.drawn(endnote_unshown)
+    {
+        unshown.push(line);
+    }
+    if footnote_unshown > 0
+        && let Some(line) = UnshownKind::Footnote.drawn(footnote_unshown)
+    {
+        unshown.push(line);
+    }
     if layout.truncated {
         unshown.push(super::finish::truncated_mark());
     }
@@ -376,6 +600,11 @@ struct Settings {
     scheme_map: BTreeMap<String, String>,
     /// Whether the document states that its background is displayed.
     display_background: bool,
+    /// The document's default footnote and endnote numbering.
+    footnote_numbering: numbering::NoteNumbering,
+    endnote_numbering: numbering::NoteNumbering,
+    /// Where the document places its endnotes when a section states no position of its own.
+    endnote_pos: EndnotePos,
 }
 
 /// Read the settings part once for every setting the renderer reads from it.
@@ -387,6 +616,9 @@ fn read_settings(package: &Package<'_>) -> Settings {
             simplified_borders: false,
             scheme_map: paint::default_map(),
             display_background: false,
+            footnote_numbering: numbering::NoteNumbering::new(true),
+            endnote_numbering: numbering::NoteNumbering::new(false),
+            endnote_pos: EndnotePos::DocEnd,
         };
     };
     let compat = settings.child("w:compat");
@@ -406,13 +638,43 @@ fn read_settings(package: &Package<'_>) -> Settings {
     let display_background = settings
         .child("w:displayBackgroundShape")
         .is_some_and(|shape| on(shape.attribute("w:val")).unwrap_or(true));
+    let mut footnote_numbering = numbering::NoteNumbering::new(true);
+    note_overrides(settings.child("w:footnotePr")).apply(&mut footnote_numbering);
+    let mut endnote_numbering = numbering::NoteNumbering::new(false);
+    note_overrides(settings.child("w:endnotePr")).apply(&mut endnote_numbering);
+    let endnote_pos = endnote_pos(settings.child("w:endnotePr")).unwrap_or_default();
     Settings {
         ideographs,
         even_and_odd,
         simplified_borders,
         scheme_map: word_scheme_map(&settings),
         display_background,
+        footnote_numbering,
+        endnote_numbering,
+        endnote_pos,
     }
+}
+
+/// The endnote position a `w:endnotePr` states, when it states one.
+fn endnote_pos(node: Option<&Node>) -> Option<EndnotePos> {
+    let value = node?.child("w:pos")?.attribute("w:val")?;
+    Some(if value == "sectEnd" {
+        EndnotePos::SectEnd
+    } else {
+        EndnotePos::DocEnd
+    })
+}
+
+/// The note-numbering properties a `w:footnotePr`/`w:endnotePr` node states.
+fn note_overrides(node: Option<&Node>) -> numbering::NoteOverrides {
+    let mut overrides = numbering::NoteOverrides::default();
+    if let Some(node) = node {
+        for child in &node.children {
+            let element = child.name.strip_prefix("w:").unwrap_or(&child.name);
+            overrides.apply_element(element, child.attribute("w:val"));
+        }
+    }
+    overrides
 }
 
 /// A document's `w:background` as the renderer can draw or name it.
@@ -487,6 +749,8 @@ struct Furniture {
     first: (Rc<Vec<Block>>, Rc<Vec<Block>>),
     /// What its even pages draw, when the document states those.
     even: (Rc<Vec<Block>>, Rc<Vec<Block>>),
+    /// The first-encounter order of each variant's header and footer part.
+    order: ([usize; 3], [usize; 3]),
     /// Whether the section states a first page of its own.
     title_pg: bool,
     /// Whether the document draws its even pages differently.
@@ -510,6 +774,17 @@ impl Furniture {
             (self.body.0.as_slice(), self.body.1.as_slice())
         }
     }
+
+    /// The first-encounter order of the header and footer parts a page draws.
+    fn orders(&self, first: bool, printed: u64) -> (usize, usize) {
+        if first && self.title_pg {
+            (self.order.0[1], self.order.1[1])
+        } else if self.even_and_odd && printed.is_multiple_of(2) {
+            (self.order.0[2], self.order.1[2])
+        } else {
+            (self.order.0[0], self.order.1[0])
+        }
+    }
 }
 
 /// The blocks of one part — a header or a footer — or none when the package does not hold it.
@@ -518,6 +793,7 @@ fn read_part(
     styles: &Styles,
     faces: &Faces,
     name: Option<String>,
+    revisions: &RefCell<RevisionState>,
 ) -> Vec<Block> {
     let Some(name) = name else {
         return Vec::new();
@@ -531,9 +807,11 @@ fn read_part(
         package,
         faces,
         note: None,
+        note_kind: NoteKind::Footnote,
         table_depth: 0,
+        revisions,
     };
-    read_blocks(
+    let blocks = read_blocks(
         &root,
         styles,
         &mut Counters::new(),
@@ -541,50 +819,9 @@ fn read_part(
         None,
         None,
         &context,
-    )
-}
-
-/// The footnotes a package states, by the number a reference names them with, in id order. The two
-/// separator notes a document carries are not notes.
-fn read_footnotes(
-    package: &Package<'_>,
-    styles: &Styles,
-    faces: &Faces,
-) -> Vec<(usize, Vec<Block>)> {
-    let Some(root) = package.tree(DOCX_FOOTNOTES_PART) else {
-        return Vec::new();
-    };
-    let rels = package.targets(DOCX_FOOTNOTES_PART);
-    let mut notes = Vec::new();
-    for note in root.children_named("w:footnote") {
-        if note.attribute("w:type").is_some() {
-            continue;
-        }
-        let Some(id) = note
-            .attribute("w:id")
-            .and_then(|id| id.parse::<usize>().ok())
-        else {
-            continue;
-        };
-        let context = Context {
-            rels: &rels,
-            package,
-            faces,
-            note: Some(id),
-            table_depth: 0,
-        };
-        let blocks = read_blocks(
-            note,
-            styles,
-            &mut Counters::new(),
-            &mut Fields::default(),
-            Some("FootnoteText"),
-            None,
-            &context,
-        );
-        notes.push((id, blocks));
-    }
-    notes
+    );
+    revisions.borrow_mut().clear_ranges();
+    blocks
 }
 
 /// The blocks each section ends with, and the section properties that end each chunk: the `w:sectPr`
@@ -613,6 +850,10 @@ fn section_chunks(blocks: Vec<Block>, body: &Node) -> (Vec<Vec<Block>>, Vec<Opti
 
 /// The header and footer furniture each section's pages draw, carrying an unstated kind from the
 /// section before it.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one package's furniture: its parts, faces, sections and revision state"
+)]
 fn furnitures(
     package: &Package<'_>,
     styles: &Styles,
@@ -621,9 +862,31 @@ fn furnitures(
     specs: &[Section],
     section_nodes: &[Option<Node>],
     even_and_odd: bool,
+    revisions: &RefCell<RevisionState>,
+    comments: &Comments,
 ) -> Vec<Furniture> {
     let mut furniture: Vec<Furniture> = Vec::with_capacity(specs.len());
     let mut parts_cache: BTreeMap<String, Rc<Vec<Block>>> = BTreeMap::new();
+    let mut part_order: BTreeMap<String, usize> = BTreeMap::new();
+    let mut next_order = 0_usize;
+    for node in section_nodes.iter().flatten() {
+        for tag in ["w:headerReference", "w:footerReference"] {
+            for child in node.children_named(tag) {
+                if let Some(id) = child.attribute("r:id")
+                    && let Some(part) = body_rels.get(id)
+                    && !part_order.contains_key(part)
+                {
+                    part_order.insert(part.clone(), next_order);
+                    next_order += 1;
+                }
+            }
+        }
+    }
+    let order_of = |part: &Option<String>| {
+        part.as_ref()
+            .and_then(|name| part_order.get(name).copied())
+            .unwrap_or(usize::MAX)
+    };
     let empty = Rc::new(Vec::new());
     let mut read = |name: Option<String>| -> Rc<Vec<Block>> {
         let Some(name) = name else {
@@ -632,7 +895,9 @@ fn furnitures(
         if let Some(blocks) = parts_cache.get(&name) {
             return Rc::clone(blocks);
         }
-        let blocks = Rc::new(read_part(package, styles, faces, Some(name.clone())));
+        let mut blocks = read_part(package, styles, faces, Some(name.clone()), revisions);
+        expand_comments(&mut blocks, comments);
+        let blocks = Rc::new(blocks);
         parts_cache.insert(name, Rc::clone(&blocks));
         blocks
     };
@@ -651,10 +916,23 @@ fn furnitures(
             }
         }
         previous = (headers.clone(), footers.clone());
+        let order = (
+            [
+                order_of(&headers[0]),
+                order_of(&headers[1]),
+                order_of(&headers[2]),
+            ],
+            [
+                order_of(&footers[0]),
+                order_of(&footers[1]),
+                order_of(&footers[2]),
+            ],
+        );
         furniture.push(Furniture {
             body: (read(headers[0].clone()), read(footers[0].clone())),
             first: (read(headers[1].clone()), read(footers[1].clone())),
             even: (read(headers[2].clone()), read(footers[2].clone())),
+            order,
             title_pg: spec.title_pg,
             even_and_odd,
         });
@@ -681,6 +959,43 @@ fn blocks_hold_count(blocks: &[Block]) -> bool {
     })
 }
 
+/// The part a relationship of `owner` names by the last segment `suffix`, else `conventional`.
+fn related_part(package: &Package<'_>, owner: &str, suffix: &str, conventional: &str) -> String {
+    package
+        .relationships(owner)
+        .values()
+        .find(|relationship| relationship.kind.ends_with(suffix))
+        .map_or_else(
+            || conventional.to_owned(),
+            |relationship| relationship.target.clone(),
+        )
+}
+
+/// Draw the document's background on `page`, naming what it cannot draw.
+fn draw_background(page: &mut Page, background: Background, section: &Section) {
+    if let Some(colour) = background.fill {
+        page.push(Item::Rule(Rule {
+            x_pt: 0.0,
+            y_pt: 0.0,
+            width_pt: section.page.width,
+            height_pt: section.page.height,
+            colour,
+            transform: None,
+            restate: None,
+        }));
+    }
+    if background.unshown {
+        page.add_unshown(UnshownKind::Background, 1);
+    }
+    if background.form_unshown {
+        page.state(
+            vocabulary()
+                .marks
+                .format("render_background_form_unshown", &[]),
+        );
+    }
+}
+
 /// The relationships one part's drawings and references are resolved through, and the package they
 /// name parts in.
 struct Context<'a> {
@@ -690,11 +1005,15 @@ struct Context<'a> {
     /// The faces the document draws with, so an equation is laid out against the glyphs it is drawn
     /// with while its paragraph is read.
     faces: &'a Faces,
-    /// The note being read, when the part is a footnote: its own number is the mark its text opens
-    /// with.
-    note: Option<usize>,
+    /// The note being read, when the part is a footnote or endnote: its own id, whose number is
+    /// the mark its text opens with.
+    note: Option<String>,
+    /// Which story the note being read belongs to.
+    note_kind: NoteKind,
     /// How deeply tables nest around the block being read.
     table_depth: usize,
+    /// The document's revision colours and open revision containers.
+    revisions: &'a RefCell<RevisionState>,
 }
 
 /// One axis of an anchor as a position, in points: its offset from what it is measured from, or its
@@ -753,6 +1072,12 @@ struct Section {
     numbering: sections::Numbering,
     title_pg: bool,
     start: sections::Start,
+    footnote_overrides: numbering::NoteOverrides,
+    endnote_overrides: numbering::NoteOverrides,
+    endnote_pos: Option<EndnotePos>,
+    /// The body-level section formatting revision carried by the section's own `w:sectPrChange`,
+    /// when no paragraph could carry it.
+    format_revision: Option<RevisionMark>,
 }
 
 impl Section {
@@ -780,6 +1105,14 @@ impl Section {
             numbering: sections::numbering(stated),
             title_pg: sections::title_page(stated),
             start: sections::start(stated),
+            footnote_overrides: note_overrides(
+                stated.and_then(|section| section.child("w:footnotePr")),
+            ),
+            endnote_overrides: note_overrides(
+                stated.and_then(|section| section.child("w:endnotePr")),
+            ),
+            endnote_pos: endnote_pos(stated.and_then(|section| section.child("w:endnotePr"))),
+            format_revision: None,
         }
     }
 
@@ -831,6 +1164,10 @@ struct RunStyle {
     small_caps: Option<bool>,
     /// Letter spacing in points, as `w:spacing` states it in twips.
     character_spacing: Option<f64>,
+    /// Whether the run states itself hidden (`w:vanish`).
+    hidden: Option<bool>,
+    /// The character style this one is based on, when it is a style definition.
+    based_on: Option<String>,
 }
 
 /// How a run states its vertical position.
@@ -1046,6 +1383,7 @@ struct RowProperties {
     cant_split: Option<bool>,
     header: Option<bool>,
     height: Option<HeightRule>,
+    grid_before: Option<usize>,
 }
 
 impl RowProperties {
@@ -1193,6 +1531,9 @@ fn merge_run_style(target: &mut RunStyle, source: &RunStyle) {
     if source.character_spacing.is_some() {
         target.character_spacing = source.character_spacing;
     }
+    if source.hidden.is_some() {
+        target.hidden = source.hidden;
+    }
     if source.underline.is_some() {
         target.underline.clone_from(&source.underline);
     }
@@ -1289,7 +1630,7 @@ impl Styles {
                         table.paragraphs.insert(id.to_string(), read);
                     }
                     Some("character") => {
-                        let read = style.child("w:rPr").map_or_default(|run| {
+                        let mut read = style.child("w:rPr").map_or_default(|run| {
                             read_run_style_coloured(
                                 run,
                                 &table.theme,
@@ -1297,6 +1638,10 @@ impl Styles {
                                 &scheme_map,
                             )
                         });
+                        read.based_on = style
+                            .child("w:basedOn")
+                            .and_then(|base| base.attribute("w:val"))
+                            .map(str::to_string);
                         table.runs.insert(id.to_string(), read);
                     }
                     Some("table") => {
@@ -1530,6 +1875,29 @@ impl Styles {
         look
     }
 
+    /// A character style's chain, from the one it is based on to its own. A style based on itself
+    /// or on one of its own descendants ends the chain where it repeats.
+    fn run_chain(&self, style: Option<&str>) -> Vec<&RunStyle> {
+        let mut chain: Vec<&RunStyle> = Vec::new();
+        let mut visited: BTreeSet<&str> = BTreeSet::new();
+        let mut current = style;
+        while let Some(id) = current {
+            if chain.len() >= vocabulary().limits.docx_style_chain_max {
+                break;
+            }
+            let Some(read) = self.runs.get(id) else {
+                break;
+            };
+            if !visited.insert(id) {
+                break;
+            }
+            chain.push(read);
+            current = read.based_on.as_deref();
+        }
+        chain.reverse();
+        chain
+    }
+
     /// A run's look: the paragraph's own, the character style it names, and its own properties.
     fn run_look(&self, base: &Look, properties: Option<&Node>) -> Look {
         let mut look = base.clone();
@@ -1537,9 +1905,10 @@ impl Styles {
             if let Some(style) = properties
                 .child("w:rStyle")
                 .and_then(|style| style.attribute("w:val"))
-                && let Some(read) = self.runs.get(style)
             {
-                apply_run(&mut look, read);
+                for read in self.run_chain(Some(style)) {
+                    apply_run(&mut look, read);
+                }
             }
             apply_run(
                 &mut look,
@@ -1578,6 +1947,10 @@ impl Kern {
 /// The style and fill colour a run is drawn in: its size, weight and slant, the faces it names by
 /// slot, its kerning and ligatures, and its colour.
 #[derive(Clone, PartialEq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "a run's caps, small caps, hidden state and kerning are independent switches"
+)]
 struct Look {
     font: Font,
     /// The faces the document states for this run, by slot: the theme's own names where it states a
@@ -1604,12 +1977,18 @@ struct Look {
     underline_fallback: Option<String>,
     /// The strikethrough a run draws.
     strike: page::StrikeStyle,
+    /// The colour the strikethrough draws in, when it differs from the run's colour.
+    strike_colour: Option<page::Colour>,
+    /// The unaccepted change this run carries, when the document marks it as revised.
+    revision: Option<RevisionMark>,
     /// The fill rectangle drawn behind a run.
     highlight: Option<page::Colour>,
     /// Whether the run draws its text in capitals.
     caps: bool,
     /// Whether the run draws its lowercase letters as capitals at a smaller size.
     small_caps: bool,
+    /// Whether the run is hidden and draws nothing.
+    hidden: bool,
 }
 
 impl Default for Look {
@@ -1626,9 +2005,12 @@ impl Default for Look {
             underline_colour: None,
             underline_fallback: None,
             strike: page::StrikeStyle::None,
+            strike_colour: None,
+            revision: None,
             highlight: None,
             caps: false,
             small_caps: false,
+            hidden: false,
         }
     }
 }
@@ -1808,6 +2190,9 @@ fn apply_run(look: &mut Look, read: &RunStyle) {
     if let Some(spacing) = read.character_spacing {
         look.font.character_spacing = spacing;
     }
+    if let Some(hidden) = read.hidden {
+        look.hidden = hidden;
+    }
 }
 
 /// A run style's properties, from its `w:rPr`, with each face reference resolved through `theme`.
@@ -1909,6 +2294,10 @@ fn read_run_style(properties: &Node, theme: &Theme) -> RunStyle {
                 .child("w:color")
                 .and_then(|colour| colour.attribute("w:val")),
         ),
+        hidden: properties
+            .child("w:vanish")
+            .map(|vanish| on(vanish.attribute("w:val")).unwrap_or(true)),
+        based_on: None,
     }
 }
 
@@ -2447,6 +2836,10 @@ fn read_row_properties(node: Option<&Node>) -> RowProperties {
             .child("w:tblHeader")
             .map(|header| on(header.attribute("w:val")).unwrap_or(true)),
         height,
+        grid_before: node
+            .child("w:gridBefore")
+            .and_then(|before| before.attribute("w:val"))
+            .and_then(|value| value.trim().parse::<usize>().ok()),
     }
 }
 
@@ -2809,6 +3202,10 @@ struct Paragraph {
     /// The font of the paragraph's mark: the style chain's run properties with the paragraph's own
     /// `w:pPr/w:rPr` over them, which is what an empty paragraph is measured with.
     mark: Look,
+    /// The formatting-only changes this paragraph carries, each drawing a change bar.
+    format_revisions: Vec<RevisionMark>,
+    /// The paragraph-mark revisions the page names as not drawn.
+    unshown_revisions: Vec<UnshownKind>,
 }
 
 /// One piece of a paragraph.
@@ -2835,10 +3232,14 @@ enum Piece {
     Shape(ShapePiece),
     /// Something the renderer found and does not draw.
     Unshown(UnshownKind),
-    /// The mark of a footnote: the number a reference names it by.
-    Footnote(usize, Look),
-    /// The number a footnote's own text opens with, which carries no reference.
-    Mark(usize, Look),
+    /// The mark of a footnote: the note it names, drawn as the number the document gives it.
+    Footnote(String, Look),
+    /// The mark of an endnote: the note it names, drawn as the number the document gives it.
+    Endnote(String, Look),
+    /// The number a note's own text opens with, which carries no reference.
+    Mark(String, Look, NoteKind),
+    /// A comment anchored at this point of the paragraph.
+    Comment(String),
     /// A field: the page it stands on, the document's page count, or the result the document caches.
     Field(Field, Look),
     /// An equation laid out where it stands, inline in the paragraph, or where the drawing that
@@ -3038,6 +3439,10 @@ enum Leader {
 }
 
 /// A table: its columns, its rows and the alignment and notes its reading found.
+#[expect(
+    clippy::struct_field_names,
+    reason = "the field names the table's own revisions beside its rows' and cells'"
+)]
 struct Table {
     /// The width each column states, in points.
     columns: Vec<f64>,
@@ -3054,6 +3459,12 @@ struct Table {
     depth_truncated: bool,
     /// Whether a vertical merge overlapped another and its cells are drawn separately.
     merged_overlap: bool,
+    /// The table revisions the page names as not drawn.
+    table_revisions: usize,
+    /// The row revisions the page names as not drawn.
+    row_revisions: usize,
+    /// The cell revisions the page names as not drawn.
+    cell_revisions: usize,
 }
 
 /// One row of a table: its visible cells and row-level formatting.
@@ -3127,7 +3538,7 @@ impl Cell {
 ///
 /// An element this arm does not know is read as a container, the way the reading's own block walk
 /// treats it: a block a producer wrapped in markup this arm has not met is drawn, not dropped. A
-/// deletion and a move's source are not page text and are not read.
+/// revision container at block level is read as the blocks it holds, drawn in the revision's mark.
 fn read_blocks(
     parent: &Node,
     styles: &Styles,
@@ -3165,11 +3576,28 @@ fn read_blocks(
                     ));
                 }
             }
-            "w:del" | "w:moveFrom" | "w:pPr" | "w:sectPr" | "w:bookmarkStart" | "w:bookmarkEnd" => {
+            "w:ins" | "w:del" | "w:moveTo" | "w:moveFrom" => {
+                let kind = revision_kind(&child.name);
+                context
+                    .revisions
+                    .borrow_mut()
+                    .enter(kind, child.attribute("w:author"));
+                blocks.extend(read_blocks(
+                    child,
+                    styles,
+                    counters,
+                    fields,
+                    default_style,
+                    cell_style,
+                    context,
+                ));
+                context.revisions.borrow_mut().leave();
             }
+            name if is_move_range(name) => move_range_marker(child, context),
+            "w:pPr" | "w:sectPr" | "w:bookmarkStart" | "w:bookmarkEnd" => {}
             // A run, a link or a field a producer wrote where a block belongs is still page text: it
             // is drawn as a paragraph of its own rather than dropped.
-            "w:r" | "w:hyperlink" | "w:fldSimple" | "w:ins" | "w:moveTo" | "w:smartTag" => {
+            "w:r" | "w:hyperlink" | "w:fldSimple" | "w:smartTag" => {
                 blocks.push(Block::Paragraph(stray_paragraph(
                     child,
                     styles,
@@ -3226,6 +3654,8 @@ fn stray_paragraph(
         format: styles.format(&chain, cell_style.map(|style| &style.paragraph), None, None),
         section: None,
         mark,
+        format_revisions: Vec::new(),
+        unshown_revisions: Vec::new(),
     };
     read_inline(node, styles, &look, &mut paragraph, fields, context);
     paragraph
@@ -3260,6 +3690,48 @@ fn read_paragraph(
         &look,
         properties.and_then(|properties| properties.child("w:rPr")),
     );
+    let mut format_revisions = Vec::new();
+    if let Some(change) = properties.and_then(|properties| properties.child("w:pPrChange")) {
+        format_revisions.push(
+            context
+                .revisions
+                .borrow_mut()
+                .start(RevisionKind::Formatting, change.attribute("w:author")),
+        );
+    }
+    if let Some(change) = properties
+        .and_then(|properties| properties.child("w:rPr"))
+        .and_then(|properties| properties.child("w:rPrChange"))
+    {
+        format_revisions.push(
+            context
+                .revisions
+                .borrow_mut()
+                .start(RevisionKind::Formatting, change.attribute("w:author")),
+        );
+    }
+    if let Some(change) = properties
+        .and_then(|properties| properties.child("w:sectPr"))
+        .and_then(|section| section.child("w:sectPrChange"))
+    {
+        format_revisions.push(
+            context
+                .revisions
+                .borrow_mut()
+                .start(RevisionKind::Formatting, change.attribute("w:author")),
+        );
+    }
+    let mut unshown_revisions = Vec::new();
+    if let Some(rpr) = properties.and_then(|properties| properties.child("w:rPr")) {
+        for child in &rpr.children {
+            if matches!(
+                child.name.as_str(),
+                "w:ins" | "w:del" | "w:moveTo" | "w:moveFrom"
+            ) {
+                unshown_revisions.push(UnshownKind::ParagraphMarkRevision);
+            }
+        }
+    }
     let mut paragraph = Paragraph {
         items: Vec::new(),
         format: styles.format(
@@ -3270,6 +3742,8 @@ fn read_paragraph(
         ),
         section: properties.and_then(|properties| properties.child("w:sectPr").cloned()),
         mark: mark.clone(),
+        format_revisions,
+        unshown_revisions,
     };
     if let Some((id, at, level)) = &level {
         let (marker, fallbacks) = styles.numbering.marker(id, *at, counters);
@@ -3293,6 +3767,40 @@ fn read_paragraph(
         read_inline(child, styles, &look, &mut paragraph, fields, context);
     }
     paragraph
+}
+
+/// Whether an element's name is a move range marker.
+fn is_move_range(name: &str) -> bool {
+    matches!(
+        name,
+        "w:moveFromRangeStart" | "w:moveToRangeStart" | "w:moveFromRangeEnd" | "w:moveToRangeEnd"
+    )
+}
+
+/// Open or close a move range marker: the content between them is that half of the move. Word
+/// writes a move as a range as well as a wrapper, and a document stating only the range still
+/// draws both halves.
+fn move_range_marker(node: &Node, context: &Context<'_>) {
+    match node.name.as_str() {
+        "w:moveFromRangeStart" | "w:moveToRangeStart" => {
+            let kind = if node.name == "w:moveFromRangeStart" {
+                RevisionKind::MoveFrom
+            } else {
+                RevisionKind::MoveTo
+            };
+            if let Some(id) = node.attribute("w:id") {
+                context
+                    .revisions
+                    .borrow_mut()
+                    .enter_range(id, kind, node.attribute("w:author"));
+            }
+        }
+        _ => {
+            if let Some(id) = node.attribute("w:id") {
+                context.revisions.borrow_mut().leave_range(id);
+            }
+        }
+    }
 }
 
 /// Read one child of a paragraph: its runs, its hyperlinks, and the fields they carry.
@@ -3341,13 +3849,29 @@ fn read_inline(
                 read_inline(child, styles, look, paragraph, fields, context);
             }
         }),
-        // The text a document marks as inserted or moved here is part of the page; a deletion and a
-        // move's source are not, and are not read.
-        "w:hyperlink" | "w:smartTag" | "w:ins" | "w:moveTo" | "w:fldSimple" => {
+        // A revision wrapper is read as the content it holds, in the revision's own mark.
+        "w:ins" | "w:del" | "w:moveTo" | "w:moveFrom" => {
+            let kind = revision_kind(&node.name);
+            context
+                .revisions
+                .borrow_mut()
+                .enter(kind, node.attribute("w:author"));
+            for child in &node.children {
+                read_inline(child, styles, look, paragraph, fields, context);
+            }
+            context.revisions.borrow_mut().leave();
+        }
+        "w:hyperlink" | "w:smartTag" | "w:fldSimple" => {
             for child in &node.children {
                 read_inline(child, styles, look, paragraph, fields, context);
             }
         }
+        "w:commentRangeStart" | "w:commentReference" => {
+            if let Some(piece) = comment_piece(node) {
+                paragraph.items.push(piece);
+            }
+        }
+        name if is_move_range(name) => move_range_marker(node, context),
         _ => {}
     }
 }
@@ -3390,6 +3914,38 @@ impl Drawn for Paragraph {
     }
 }
 
+/// The comment anchor a marker element states, when it names a comment.
+fn comment_piece(node: &Node) -> Option<Piece> {
+    if !matches!(
+        node.name.as_str(),
+        "w:commentRangeStart" | "w:commentReference"
+    ) {
+        return None;
+    }
+    node.attribute("w:id")
+        .map(note_id)
+        .filter(|id| crate::numbering::keeps_comment_id(id))
+        .map(Piece::Comment)
+}
+
+/// Collect the comment anchors a hidden run holds, including those inside nested markup and an
+/// `mc:AlternateContent` branch.
+fn hidden_comment_markers(node: &Node, paragraph: &mut Paragraph) {
+    for child in &node.children {
+        if child.name == "mc:AlternateContent" {
+            alternate(child, paragraph, |branch, paragraph| {
+                hidden_comment_markers(branch, paragraph);
+            });
+            continue;
+        }
+        if let Some(piece) = comment_piece(child) {
+            paragraph.items.push(piece);
+        } else {
+            hidden_comment_markers(child, paragraph);
+        }
+    }
+}
+
 /// Read one run's pieces.
 fn read_run(
     node: &Node,
@@ -3399,7 +3955,25 @@ fn read_run(
     fields: &mut Fields,
     context: &Context<'_>,
 ) {
-    let look = scripted_look(styles, base, node);
+    let properties = node.child("w:rPr");
+    let mut look = scripted_look(styles, base, node);
+    if look.hidden {
+        // Hidden text is not drawn, but a comment anchored in it still stands on the page: its
+        // reference and range markers are read so the page names the comment it does not draw.
+        hidden_comment_markers(node, paragraph);
+        return;
+    }
+    if let Some(change) = properties.and_then(|properties| properties.child("w:rPrChange")) {
+        paragraph.format_revisions.push(
+            context
+                .revisions
+                .borrow_mut()
+                .start(RevisionKind::Formatting, change.attribute("w:author")),
+        );
+    }
+    if let Some(revision) = context.revisions.borrow().current() {
+        apply_revision(&mut look, &revision);
+    }
     for child in &node.children {
         if child.name == "mc:AlternateContent" {
             alternate(child, paragraph, |branch, paragraph| {
@@ -3476,9 +4050,10 @@ fn read_run_child(
         return;
     }
     match child.name.as_str() {
+        name if is_move_range(name) => move_range_marker(child, context),
         // A run's own text. A malformed part may nest another element inside it; the reading stops
         // that element's text at the nested tag, so the page draws what the reading reads.
-        "w:t" => push_text(paragraph, &child.text, look),
+        "w:t" | "w:delText" => push_text(paragraph, &child.text, look),
         // A hyphen that draws but never breaks, and a soft hyphen that is a break opportunity.
         "w:noBreakHyphen" => push_text(paragraph, "\u{2011}", look),
         "w:softHyphen" => push_text(paragraph, "\u{AD}", look),
@@ -3489,18 +4064,34 @@ fn read_run_child(
             Some("column") => paragraph.items.push(Piece::ColumnBreak),
             Some(_) => paragraph.items.push(Piece::PageBreak),
         },
-        "w:footnoteRef" => {
-            if let Some(id) = context.note {
-                paragraph.items.push(Piece::Mark(id, small(look)));
+        "w:commentReference" | "w:commentRangeStart" => {
+            if let Some(piece) = comment_piece(child) {
+                paragraph.items.push(piece);
+            }
+        }
+        "w:footnoteRef" | "w:endnoteRef" => {
+            if let Some(id) = &context.note {
+                paragraph
+                    .items
+                    .push(Piece::Mark(id.clone(), small(look), context.note_kind));
             }
         }
         "w:footnoteReference" => {
             if let Some(id) = child
                 .attribute("w:id")
-                .and_then(|id| id.trim().parse::<usize>().ok())
-                .filter(|id| *id > 0)
+                .map(note_id)
+                .filter(|id| !id.is_empty())
             {
                 paragraph.items.push(Piece::Footnote(id, small(look)));
+            }
+        }
+        "w:endnoteReference" => {
+            if let Some(id) = child
+                .attribute("w:id")
+                .map(note_id)
+                .filter(|id| !id.is_empty())
+            {
+                paragraph.items.push(Piece::Endnote(id, small(look)));
             }
         }
         "w:drawing" | "w:pict" | "w:object" => {
@@ -4408,7 +4999,8 @@ fn scale_blocks(blocks: &mut [Block], scale: f64) {
                         | Piece::Marker(_, look, _, _)
                         | Piece::MarkerTab(look)
                         | Piece::Footnote(_, look)
-                        | Piece::Mark(_, look)
+                        | Piece::Endnote(_, look)
+                        | Piece::Mark(_, look, _)
                         | Piece::Field(_, look) => scale_look(look),
                         Piece::Picture(drawing) => scale_drawing(drawing, scale),
                         Piece::Box(text_box) => {
@@ -5890,54 +6482,15 @@ struct BoxData {
     raw_tr2bl: Option<Edge>,
 }
 
-/// The table-look flags that choose conditional style regions.
-#[derive(Clone, Copy, Default)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "each of the six flags chooses one conditional style region"
-)]
-struct TableLook {
-    first_row: bool,
-    last_row: bool,
-    first_column: bool,
-    last_column: bool,
-    no_h_band: bool,
-    no_v_band: bool,
-}
-
 /// The look flags a `w:tblLook` element states, its attributes over its bitmask.
-fn read_table_look(node: Option<&Node>) -> TableLook {
+fn read_table_look(node: Option<&Node>) -> crate::support::TableLook {
     let Some(node) = node else {
-        return TableLook::default();
+        return crate::support::TableLook::default();
     };
-    let mask = node
-        .attribute("w:val")
-        .and_then(|value| {
-            let text = value.trim();
-            let text = text
-                .strip_prefix("0x")
-                .or_else(|| text.strip_prefix("0X"))
-                .unwrap_or(text);
-            u32::from_str_radix(text, 16).ok()
-        })
-        .unwrap_or(0);
-    let bit = |flag: u32| mask & flag != 0;
-    let flag = |name: &str, default: bool| {
-        node.attribute(name).map_or(default, |value| {
-            !matches!(
-                value.trim().to_ascii_lowercase().as_str(),
-                "0" | "false" | "off" | "none"
-            )
-        })
-    };
-    TableLook {
-        first_row: flag("w:firstRow", bit(0x0020)),
-        last_row: flag("w:lastRow", bit(0x0040)),
-        first_column: flag("w:firstColumn", bit(0x0080)),
-        last_column: flag("w:lastColumn", bit(0x0100)),
-        no_h_band: flag("w:noHBand", bit(0x0200)),
-        no_v_band: flag("w:noVBand", bit(0x0400)),
-    }
+    crate::support::TableLook::of(node.attribute("w:val"), |name, default| {
+        node.attribute(name)
+            .map_or(default, crate::support::TableLook::flag_on)
+    })
 }
 
 /// One border side, named by position or directly.
@@ -5947,84 +6500,6 @@ enum BorderSide {
     Bottom,
     Left,
     Right,
-}
-
-/// The conditional style regions that apply to a cell at `(row, col)`, in precedence order.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the cell and its grid position decide the regions that apply"
-)]
-fn conditional_regions(
-    look: TableLook,
-    row: usize,
-    row_span: usize,
-    col: usize,
-    col_span: usize,
-    rows: usize,
-    columns: usize,
-    row_band: usize,
-    col_band: usize,
-) -> Vec<&'static str> {
-    let mut regions = Vec::new();
-    let row_end = row + row_span;
-    let col_end = col + col_span;
-    if !look.no_v_band {
-        let start = usize::from(look.first_column);
-        let end = if look.last_column {
-            columns.saturating_sub(1)
-        } else {
-            columns
-        };
-        if col >= start && col_end <= end && start < end {
-            let band = (col - start) / col_band.max(1);
-            regions.push(if band.is_multiple_of(2) {
-                "band1Vert"
-            } else {
-                "band2Vert"
-            });
-        }
-    }
-    if !look.no_h_band {
-        let start = usize::from(look.first_row);
-        let end = if look.last_row {
-            rows.saturating_sub(1)
-        } else {
-            rows
-        };
-        if row >= start && row_end <= end && start < end {
-            let band = (row - start) / row_band.max(1);
-            regions.push(if band.is_multiple_of(2) {
-                "band1Horz"
-            } else {
-                "band2Horz"
-            });
-        }
-    }
-    if look.first_column && col == 0 {
-        regions.push("firstCol");
-    }
-    if look.last_column && col_end == columns {
-        regions.push("lastCol");
-    }
-    if look.first_row && row == 0 {
-        regions.push("firstRow");
-    }
-    if look.last_row && row_end == rows {
-        regions.push("lastRow");
-    }
-    if look.first_row && look.first_column && row == 0 && col == 0 {
-        regions.push("nwCell");
-    }
-    if look.first_row && look.last_column && row == 0 && col_end == columns {
-        regions.push("neCell");
-    }
-    if look.last_row && look.first_column && row_end == rows && col == 0 {
-        regions.push("swCell");
-    }
-    if look.last_row && look.last_column && row_end == rows && col_end == columns {
-        regions.push("seCell");
-    }
-    regions
 }
 
 /// One table, with its rows' cells, its resolved style, borders, fills and notes.
@@ -6051,6 +6526,9 @@ fn read_table(
             fill_forms: Vec::new(),
             depth_truncated: true,
             merged_overlap: false,
+            table_revisions: 0,
+            row_revisions: 0,
+            cell_revisions: 0,
         };
     }
     let palette: &super::theme::Palette = &styles.formats.colours;
@@ -6112,12 +6590,54 @@ fn read_table(
     let row_nodes: Vec<&Node> = node.children_named("w:tr").collect();
     let mut raw_rows: Vec<RawRow<'_>> = Vec::with_capacity(row_nodes.len());
     let mut max_columns = columns.len();
+    let mut table_revisions = 0_usize;
+    if let Some(properties) = node.child("w:tblPr") {
+        table_revisions += properties.children_named("w:tblPrChange").count();
+    }
+    if let Some(grid) = node.child("w:tblGrid") {
+        table_revisions += grid.children_named("w:tblGridChange").count();
+    }
+    let mut row_revisions = 0_usize;
+    let mut cell_revisions = 0_usize;
     for row in &row_nodes {
+        if let Some(properties) = row.child("w:trPr") {
+            row_revisions += properties
+                .children
+                .iter()
+                .filter(|child| {
+                    matches!(
+                        child.name.as_str(),
+                        "w:ins" | "w:del" | "w:moveTo" | "w:moveFrom" | "w:trPrChange"
+                    )
+                })
+                .count();
+        }
+        if let Some(properties) = row.child("w:tblPrEx") {
+            row_revisions += properties.children_named("w:tblPrExChange").count();
+        }
         let row_properties = read_row_properties(row.child("w:trPr"));
         let exception = read_table_properties(row.child("w:tblPrEx"), palette, map);
         let mut cells = Vec::new();
-        let mut cursor = 0_usize;
+        let mut cursor = row_properties
+            .grid_before
+            .unwrap_or(0)
+            .min(max_table_columns.saturating_sub(1));
         for cell in row.children_named("w:tc") {
+            if cell.children.is_empty() {
+                continue;
+            }
+            if let Some(properties) = cell.child("w:tcPr") {
+                cell_revisions += properties
+                    .children
+                    .iter()
+                    .filter(|child| {
+                        matches!(
+                            child.name.as_str(),
+                            "w:cellIns" | "w:cellDel" | "w:cellMerge" | "w:tcPrChange"
+                        )
+                    })
+                    .count();
+            }
             if cursor >= max_table_columns {
                 break;
             }
@@ -6149,7 +6669,9 @@ fn read_table(
             });
             cursor += span;
         }
-        max_columns = max_columns.max(cursor);
+        if !cells.is_empty() {
+            max_columns = max_columns.max(cursor);
+        }
         raw_rows.push(RawRow {
             properties: row_properties,
             exception,
@@ -6214,7 +6736,7 @@ fn read_table(
         let row_direct = &row.exception;
         let cell_props = read_cell_properties(item.node.child("w:tcPr"), palette, map);
         let mut conditional = TableRegionStyle::default();
-        for region in conditional_regions(
+        for region in crate::support::conditional_regions(
             look,
             item.row,
             item.row_span,
@@ -6261,8 +6783,13 @@ fn read_table(
         merge_paragraph_style(&mut text_style.paragraph, &conditional.paragraph);
         merge_run_style(&mut text_style.run, &conditional.run);
         let child_context = Context {
+            rels: context.rels,
+            package: context.package,
+            faces: context.faces,
+            note: context.note.clone(),
+            note_kind: context.note_kind,
             table_depth: context.table_depth + 1,
-            ..*context
+            revisions: context.revisions,
         };
         let blocks = read_blocks(
             item.node,
@@ -6443,6 +6970,9 @@ fn read_table(
         fill_forms,
         depth_truncated,
         merged_overlap,
+        table_revisions,
+        row_revisions,
+        cell_revisions,
     }
 }
 
@@ -6463,8 +6993,10 @@ enum Atom<'a> {
     LineBreak,
     PageBreak,
     ColumnBreak,
-    Footnote(usize, &'a Look),
-    Mark(usize, &'a Look),
+    Footnote(&'a str, &'a Look),
+    Endnote(&'a str, &'a Look),
+    Mark(&'a str, &'a Look, NoteKind),
+    Comment(&'a str),
     Field(&'a Field, &'a Look),
     Math(&'a super::math::MathBox, Option<&'a Anchor>),
     MathPara(
@@ -6519,8 +7051,10 @@ fn atoms_of(items: &[Piece]) -> Vec<Atom<'_>> {
             Piece::Box(text_box) => atoms.push(Atom::Box(text_box)),
             Piece::Shape(shape) => atoms.push(Atom::Shape(shape)),
             Piece::Unshown(kind) => atoms.push(Atom::Unshown(*kind)),
-            Piece::Footnote(id, look) => atoms.push(Atom::Footnote(*id, look)),
-            Piece::Mark(id, look) => atoms.push(Atom::Mark(*id, look)),
+            Piece::Footnote(id, look) => atoms.push(Atom::Footnote(id, look)),
+            Piece::Endnote(id, look) => atoms.push(Atom::Endnote(id, look)),
+            Piece::Mark(id, look, kind) => atoms.push(Atom::Mark(id, look, *kind)),
+            Piece::Comment(id) => atoms.push(Atom::Comment(id)),
             Piece::Field(field, look) => atoms.push(Atom::Field(field, look)),
             Piece::Math(math, anchor) => atoms.push(Atom::Math(math, anchor.as_ref())),
             Piece::MathPara(boxes, undrawn, align, anchor) => {
@@ -6567,6 +7101,8 @@ struct Segment {
     order: u32,
     /// Whether the segment ends with a hyphen inserted at a soft-hyphen line break.
     soft_break: bool,
+    /// The note reference this segment draws, recorded on the page the line lands on.
+    note_ref: Option<(NoteKind, String)>,
 }
 
 /// One line being filled: what stands on it, where, and how tall it is.
@@ -6619,6 +7155,12 @@ struct Line<'a> {
     visual: Option<page::LineId>,
     /// Whether the line passed a tab stop or carries a list marker.
     tabbed: bool,
+    /// Note references whose mark drew no segment, recorded on the page the line lands on.
+    note_refs: Vec<(NoteKind, String)>,
+    /// Notes raised while the line was built, emitted on the page the line lands on.
+    pending_notes: Vec<String>,
+    /// Comments anchored to the content this line holds, recorded on the page the line lands on.
+    comments: Vec<String>,
 }
 
 impl<'a> Line<'a> {
@@ -6655,6 +7197,9 @@ impl<'a> Line<'a> {
             direction,
             visual: None,
             tabbed: false,
+            note_refs: Vec::new(),
+            pending_notes: Vec::new(),
+            comments: Vec::new(),
         }
     }
 
@@ -6750,23 +7295,39 @@ impl<'a> Line<'a> {
             count: None,
             order: self.next_order,
             soft_break,
+            note_ref: None,
         });
     }
 
-    /// Place a page count at `x`: the run stands on the line empty, and the document fills it in once
-    /// its own page count is settled.
+    /// Place a page count or page number at `x` with the text and width it currently states: a
+    /// page number carries the page's label, while a page count the document does not know yet
+    /// stands empty and the settle pass fills it in once its page count is known. The text and
+    /// width are stated here so a later restatement of a count can move the runs beside it.
     ///
     /// It is part of the line's segments in logical order, so the runs before and after it keep their
     /// places, spacing and decorations when the count's width arrives.
-    fn counted(&mut self, x: f64, look: &Look, spaced: bool, spaces_before: usize, count: Count) {
-        self.grow(look, "");
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one counted segment: its pen, look, spacing, count, text and width"
+    )]
+    fn counted(
+        &mut self,
+        x: f64,
+        look: &Look,
+        spaced: bool,
+        spaces_before: usize,
+        count: Count,
+        text: &str,
+        width: f64,
+    ) {
+        self.grow(look, text);
         self.start = self.start.min(x);
-        self.end = self.end.max(x);
+        self.end = self.end.max(x + width);
         self.next_order += 1;
         self.note_spaces(spaces_before);
         self.segments.push(Segment {
             x,
-            text: String::new(),
+            text: text.to_string(),
             look: look.clone(),
             spaced,
             spaces_before,
@@ -6776,6 +7337,7 @@ impl<'a> Line<'a> {
             count: Some(count),
             order: self.next_order,
             soft_break: false,
+            note_ref: None,
         });
     }
 
@@ -6893,6 +7455,7 @@ struct RunPaint {
     underline_colour: Option<page::Colour>,
     underline_fallback: Option<String>,
     strike: page::StrikeStyle,
+    strike_colour: Option<page::Colour>,
     highlight: Option<page::Colour>,
 }
 
@@ -7122,6 +7685,14 @@ struct LaidBox<'b> {
     items: Vec<Item>,
     /// The page the cell was laid on, for its report and faces.
     flow: Option<Page>,
+    /// The revisions, comments and note references the cell's own flow drew, with the height
+    /// inside the cell each revision and comment was drawn at.
+    revisions: Vec<(f64, RevisionMark)>,
+    comments: Vec<(f64, String)>,
+    refs: Vec<NoteRef>,
+    /// The note numbers and counters the cell's own flow reached, merged once on the segment that
+    /// first draws the cell.
+    note_state: Option<NoteState>,
     bands: Vec<ContentBand>,
     /// The content height past which an exact row clips the box.
     clip: Option<f64>,
@@ -7815,8 +8386,69 @@ struct Layout<'a> {
     /// a header, a footer, a footnote — builds one of these too, and hands it to the page that
     /// carries it, so a bound and a de-duplication are the page's own rather than the flow's.
     page: Page,
-    /// The footnotes the page being built carries, by the number their references name them with.
-    footnotes: Vec<usize>,
+    /// The formatting-only changes of the paragraph being laid out, whose lines draw change bars.
+    format_revisions: Vec<RevisionMark>,
+    /// The unaccepted changes the current page drew, by identity, for its note.
+    revisions_drawn: Vec<RevisionMark>,
+    /// The identities already in `revisions_drawn`.
+    revisions_seen: BTreeSet<usize>,
+    /// The comments anchored to content on the current page, by identity and height, for its note.
+    comments_drawn: Vec<(f64, String)>,
+    /// The identities already in `comments_drawn`.
+    comments_seen: BTreeSet<String>,
+    /// The paragraph-mark revisions of the paragraph being laid out, counted on the page its first
+    /// line lands on.
+    pending_unshown_revisions: Vec<UnshownKind>,
+    /// The changes and comments each closed page drew, in page order.
+    page_revisions: Vec<Vec<RevisionMark>>,
+    page_comments: Vec<Vec<String>>,
+    /// The room each page reserves at its bottom for footnotes, by page index.
+    reserved_pages: Vec<f64>,
+    /// The room the page being built reserves at its bottom for footnotes.
+    note_reserved: f64,
+    /// The note numbering and defined-note state this flow carries.
+    notes: NoteState,
+    /// The note references drawn on the current page, in reference order.
+    page_refs: Vec<NoteRef>,
+    /// The identities already in `page_refs`.
+    page_refs_seen: BTreeSet<(NoteKind, String)>,
+    /// Every note reference drawn on any page of this flow so far, so a later reference to a note
+    /// already introduced reserves no room again.
+    all_refs_seen: BTreeSet<(NoteKind, String)>,
+    /// The note references each closed page carries, in page order.
+    carried_refs: Vec<Vec<NoteRef>>,
+    /// The top and bottom of each closed page's body and the height of its first line, in page
+    /// order.
+    body_tops: Vec<f64>,
+    body_bottoms: Vec<f64>,
+    first_line_heights: Vec<f64>,
+    /// The bottom of the last body line naming a footnote on each closed page, in page order; zero
+    /// when the page names none.
+    ref_bottoms: Vec<f64>,
+    /// The bottom of the last body line naming a footnote on the current page, and the height of
+    /// the page's first line.
+    page_ref_bottom: f64,
+    page_first_line: f64,
+    /// Each line a flow laid out: its id, top and height, in the flow's own coordinates.
+    line_boxes: Vec<(page::LineId, f64, f64)>,
+    /// The changes, comments and notes each line of a note flow or table cell drew, by line top,
+    /// so a note split across pages or a cell split across pages reports on each page what its own
+    /// lines carry.
+    line_revisions: Vec<(f64, RevisionMark)>,
+    /// Whether this flow's caller reads `line_revisions` (a note flow or table cell).
+    collect_line_revisions: bool,
+    line_comments: Vec<(f64, String)>,
+    /// The findings and faces each line of a note flow raised, by line top, so a split note reports
+    /// them on the page carrying its line.
+    line_reports: Vec<(f64, PageSlice)>,
+    /// The room each footnote needs below its reference line, from the previous note pass.
+    note_heights: HashMap<(NoteKind, String), f64>,
+    /// The separator rule's room on a page that draws a footnote, from the note part's statement.
+    footnote_separator: f64,
+    /// Whether the current page's footnote rule has already been counted in `note_need`.
+    page_note_rule: bool,
+    /// Whether the flow lays a note definition, whose lines report their own changes and comments.
+    note_flow: bool,
     /// The top of the next line, from the page's top edge.
     y: f64,
     /// The lowest a line may reach before the flow moves on.
@@ -7846,14 +8478,15 @@ struct Layout<'a> {
     open: bool,
     /// The pages closed so far.
     pages: Vec<Page>,
-    /// The footnotes each closed page carries.
-    carried: Vec<Vec<usize>>,
     /// Whether the flow stopped because the pages bound was reached.
     stopped: bool,
     /// Whether a page past the bound would have been drawn.
     truncated: bool,
     /// The page the flow is drawing, for a `PAGE` field.
     number: usize,
+    /// The number of document pages before this flow's first page, so a measuring flow numbers
+    /// pages as the document does.
+    page_base: usize,
     /// The document's page count, for a `NUMPAGES` field; `0` while it is not known yet.
     total: usize,
     /// The faces the flow measures and draws with.
@@ -7927,7 +8560,36 @@ impl<'a> Layout<'a> {
             page_meta: Vec::new(),
             section_pages: 0,
             page,
-            footnotes: Vec::new(),
+            format_revisions: Vec::new(),
+            revisions_drawn: Vec::new(),
+            revisions_seen: BTreeSet::new(),
+            comments_drawn: Vec::new(),
+            comments_seen: BTreeSet::new(),
+            pending_unshown_revisions: Vec::new(),
+            page_revisions: Vec::new(),
+            page_comments: Vec::new(),
+            reserved_pages: Vec::new(),
+            note_reserved: 0.0,
+            notes: NoteState::default(),
+            page_refs: Vec::new(),
+            page_refs_seen: BTreeSet::new(),
+            all_refs_seen: BTreeSet::new(),
+            carried_refs: Vec::new(),
+            body_tops: Vec::new(),
+            body_bottoms: Vec::new(),
+            first_line_heights: Vec::new(),
+            ref_bottoms: Vec::new(),
+            page_ref_bottom: 0.0,
+            page_first_line: 0.0,
+            line_boxes: Vec::new(),
+            line_revisions: Vec::new(),
+            collect_line_revisions: false,
+            line_comments: Vec::new(),
+            line_reports: Vec::new(),
+            note_heights: HashMap::new(),
+            footnote_separator: 0.0,
+            page_note_rule: false,
+            note_flow: false,
             y: column_top,
             bottom,
             at_top: true,
@@ -7942,10 +8604,10 @@ impl<'a> Layout<'a> {
             paginates,
             open: false,
             pages: Vec::new(),
-            carried: Vec::new(),
             stopped: false,
             truncated: false,
             number: 1,
+            page_base: 0,
             total: 0,
             faces,
             ideographs,
@@ -8038,6 +8700,7 @@ impl<'a> Layout<'a> {
     fn open(&mut self) {
         self.flow_section = 0;
         let (printed, label, fallback) = self.printed_for(&self.section, true);
+        self.notes.adopt_section(&self.section, true);
         self.begin_page(0, 0, printed, label, true);
         self.note_number_fallback(fallback);
     }
@@ -8064,7 +8727,8 @@ impl<'a> Layout<'a> {
     fn note_number_fallback(&mut self, fallback: Option<String>) {
         if let Some(format) = fallback {
             let format = crate::support::sentence_value(format);
-            self.page.note(
+            self.note_at(
+                self.y,
                 vocabulary()
                     .marks
                     .format("render_page_number_fallback", &[("format", &format)]),
@@ -8081,34 +8745,47 @@ impl<'a> Layout<'a> {
         label: String,
         keep_space_before: bool,
     ) {
+        self.begin_page_inner(
+            section_index,
+            page_in_section,
+            printed,
+            label,
+            keep_space_before,
+            true,
+        );
+    }
+
+    /// Open a page; `restart_notes` is false for a measuring flow continuing a section on a shared
+    /// page, which must keep the page's note counters.
+    fn begin_page_inner(
+        &mut self,
+        section_index: usize,
+        page_in_section: usize,
+        printed: u64,
+        label: String,
+        keep_space_before: bool,
+        restart_notes: bool,
+    ) {
         self.page = self
             .page
             .continuing_line_ids(self.section.page.width, self.section.page.height);
         self.open = true;
-        self.number = self.pages.len() + 1;
-        if let Some(background) = self.background {
-            if let Some(colour) = background.fill {
-                self.page.push(Item::Rule(Rule {
-                    x_pt: 0.0,
-                    y_pt: 0.0,
-                    width_pt: self.section.page.width,
-                    height_pt: self.section.page.height,
-                    colour,
-                    transform: None,
-                    restate: None,
-                }));
-            }
-            if background.unshown {
-                self.page.add_unshown(UnshownKind::Background, 1);
-            }
-            if background.form_unshown {
-                self.page.state(
-                    vocabulary()
-                        .marks
-                        .format("render_background_form_unshown", &[]),
-                );
-            }
+        self.number = self.page_base + self.pages.len() + 1;
+        self.note_reserved = self
+            .reserved_pages
+            .get(self.number - 1)
+            .copied()
+            .unwrap_or(0.0);
+        self.page_refs.clear();
+        self.page_refs_seen.clear();
+        self.page_ref_bottom = 0.0;
+        self.page_note_rule = false;
+        self.page_first_line = 0.0;
+        if restart_notes {
+            self.notes.begin_page();
         }
+        seed_furniture_refs(self, section_index, page_in_section == 0, printed);
+        self.draw_background();
         let top = self.body_top_for(page_in_section == 0, printed, &label);
         self.column_top = top;
         self.body_top = top;
@@ -8154,7 +8831,8 @@ impl<'a> Layout<'a> {
             &measure,
         );
         flow.header_measure = true;
-        flow.number = self.pages.len() + 1;
+        flow.number = self.page_base + self.pages.len() + 1;
+        flow.notes = self.notes.clone();
         flow.total = self.estimated_total;
         flow.section_pages = self
             .estimated_section_pages
@@ -8168,10 +8846,11 @@ impl<'a> Layout<'a> {
 
     /// The bottom a column of the section on document page `page` may reach.
     fn column_bottom(&self, page: usize) -> f64 {
-        match self.balance {
+        let bottom = match self.balance {
             Some(balance) if page == balance.last_page => balance.last_bottom,
             _ => self.section.body_bottom(),
-        }
+        };
+        bottom - self.note_reserved
     }
 
     /// How much a line may overhang the balanced bottom on document page `page`.
@@ -8309,7 +8988,8 @@ impl<'a> Layout<'a> {
         self.flow_section = index;
         self.balance = None;
         self.balance_slack = 0.0;
-        self.bottom = self.section.body_bottom();
+        self.notes.adopt_section(&self.section, false);
+        self.bottom = self.section.body_bottom() - self.note_reserved;
         self.separators.clear();
     }
 
@@ -8394,6 +9074,231 @@ impl<'a> Layout<'a> {
         self.note_number_fallback(fallback);
     }
 
+    /// The number a note is drawn as in this pass, reporting any format fallback on the page.
+    fn note_display(&mut self, kind: NoteKind, id: &str) -> String {
+        let (text, fallback) = self.notes.note_display(kind, id);
+        self.note_numbering_fallback(fallback);
+        text
+    }
+
+    /// Fold a boxed flow's changes, comments, note references, findings and note numbers into this
+    /// flow.
+    fn absorb_box_reports(&mut self, child: &mut Layout<'_>) {
+        let bottom = child.y;
+        let revisions = std::mem::take(&mut child.revisions_drawn);
+        self.absorb_reports_at(
+            revisions,
+            &mut child.comments_drawn,
+            &mut child.page_refs,
+            Some(&child.notes),
+            bottom,
+            bottom,
+        );
+    }
+
+    /// Fold changes, comments, note references and note state into this flow, with `bottom` the
+    /// lowest point a footnote reference's page reserves.
+    fn absorb_reports(
+        &mut self,
+        revisions: Vec<RevisionMark>,
+        comments: &mut Vec<(f64, String)>,
+        refs: &mut Vec<NoteRef>,
+        note_state: Option<&NoteState>,
+        bottom: f64,
+    ) {
+        let y = self.y;
+        self.absorb_reports_at(revisions, comments, refs, note_state, bottom, y);
+    }
+
+    /// As [`Self::absorb_reports`], recording the changes, comments and references at `y` so a
+    /// boxed flow's changes stay on the line or cell segment that drew them.
+    fn absorb_reports_at(
+        &mut self,
+        revisions: Vec<RevisionMark>,
+        comments: &mut Vec<(f64, String)>,
+        refs: &mut Vec<NoteRef>,
+        note_state: Option<&NoteState>,
+        bottom: f64,
+        y: f64,
+    ) {
+        for revision in revisions {
+            self.record_revision(&revision, y);
+        }
+        for (_, id) in std::mem::take(comments) {
+            self.record_comment(&id, y);
+            if self.note_flow {
+                self.line_comments.push((y, id));
+            }
+        }
+        let mut footnote_ref = false;
+        for reference in std::mem::take(refs) {
+            if reference.kind == NoteKind::Footnote {
+                footnote_ref = true;
+            }
+            self.record_note_reference(reference.kind, &reference.id);
+        }
+        if footnote_ref {
+            self.page_ref_bottom = self.page_ref_bottom.max(bottom);
+        }
+        if let Some(note_state) = note_state {
+            self.notes.merge(note_state);
+        }
+    }
+
+    /// Note on the page that a note's stated number format fell back to decimal.
+    fn note_numbering_fallback(&mut self, fallback: Option<String>) {
+        if let Some(format) = fallback {
+            let format = crate::support::sentence_value(format);
+            let note = vocabulary()
+                .marks
+                .format("render_numbering_fallback", &[("format", &format)]);
+            self.note_at(self.y, note);
+        }
+    }
+
+    /// Record a note reference on the page being built, once.
+    fn record_note_reference(&mut self, kind: NoteKind, id: &str) {
+        let key = (kind, id.to_owned());
+        self.all_refs_seen.insert(key.clone());
+        if self.page_refs_seen.insert(key) {
+            self.page_refs.push(NoteRef {
+                kind,
+                id: id.to_owned(),
+                section: self.flow_section,
+                place: NotePlace::Body,
+                order: None,
+                y: self.y,
+            });
+        }
+    }
+
+    /// The room a line's fresh footnote references need on the page it lands on, and whether that
+    /// page would draw a new footnote rule for them.
+    fn note_need_for(
+        &self,
+        segment_refs: &[(NoteKind, String)],
+        pending: &[(NoteKind, String)],
+    ) -> (f64, bool) {
+        if !self.paginates || self.note_flow || self.dry_run {
+            return (0.0, false);
+        }
+        let mut seen = BTreeSet::new();
+        let mut need = 0.0;
+        let mut needed = false;
+        for (kind, id) in segment_refs.iter().chain(pending) {
+            let key = (NoteKind::Footnote, id.clone());
+            if *kind == NoteKind::Footnote
+                && !self.page_refs_seen.contains(&key)
+                && !self.all_refs_seen.contains(&key)
+                && seen.insert(id.as_str())
+                && let Some(height) = self.note_heights.get(&key).copied()
+            {
+                need += height;
+                needed = true;
+            }
+        }
+        if needed && !self.page_note_rule {
+            need += self.footnote_separator;
+        }
+        (need, needed)
+    }
+
+    /// Draw a change bar in the margin at `top` of `height`, counting `revisions` on the page.
+    fn draw_change_bar(&mut self, top: f64, height: f64, revisions: &[RevisionMark]) {
+        let render = &vocabulary().render;
+        let width = render.change_bar_width_pt;
+        let x_pt = if render.change_bar_margin == "right" {
+            self.column_left + self.column_width + render.change_bar_gap_pt
+        } else {
+            self.column_left - render.change_bar_gap_pt - width
+        };
+        self.page.push(Item::Rule(Rule {
+            x_pt,
+            y_pt: top,
+            width_pt: width,
+            height_pt: height,
+            colour: rgb(render.change_bar_colour),
+            transform: None,
+            restate: None,
+        }));
+        for revision in revisions {
+            self.record_revision(revision, top);
+        }
+    }
+
+    /// Draw a body-level section formatting revision at the end of the section's content, without
+    /// adding a line of its own.
+    fn draw_section_revision(&mut self, revision: &RevisionMark) {
+        if self.stopped || !self.open {
+            return;
+        }
+        let height = self
+            .page_first_line
+            .max(vocabulary().render.change_bar_width_pt.max(1.0));
+        let top = (self.y - height).max(self.body_top);
+        self.draw_change_bar(top, height, std::slice::from_ref(revision));
+    }
+
+    /// Note one unaccepted change the current page drew, counted once by identity, at `y`.
+    fn record_revision(&mut self, revision: &RevisionMark, y: f64) {
+        if self.revisions_seen.insert(revision.id) {
+            self.revisions_drawn.push(revision.clone());
+        }
+        if self.collect_line_revisions {
+            self.line_revisions.push((y, revision.clone()));
+        }
+    }
+
+    /// Note one comment anchored to content on the current page, counted once by identity, at `y`.
+    fn record_comment(&mut self, id: &str, y: f64) {
+        if self.comments_seen.insert(id.to_owned()) {
+            self.comments_drawn.push((y, id.to_owned()));
+        }
+    }
+
+    /// Report a line's note on the current page.
+    fn note_at(&mut self, _y: f64, note: String) {
+        self.page.note(note);
+    }
+
+    /// State a line on the current page.
+    fn report_state(&mut self, line: String) {
+        self.page.state(line);
+    }
+
+    /// Count an unshown finding on the current page.
+    fn report_unshown(&mut self, kind: UnshownKind, count: usize) {
+        self.page.add_unshown(kind, count);
+    }
+
+    /// Draw the document's background on the page being built, naming what it cannot draw.
+    fn draw_background(&mut self) {
+        let Some(background) = self.background else {
+            return;
+        };
+        if let Some(colour) = background.fill {
+            self.page.push(Item::Rule(Rule {
+                x_pt: 0.0,
+                y_pt: 0.0,
+                width_pt: self.section.page.width,
+                height_pt: self.section.page.height,
+                colour,
+                transform: None,
+                restate: None,
+            }));
+        }
+        if background.unshown {
+            self.report_unshown(UnshownKind::Background, 1);
+        }
+        if background.form_unshown {
+            self.report_state(
+                vocabulary()
+                    .marks
+                    .format("render_background_form_unshown", &[]),
+            );
+        }
+    }
+
     /// Close the page being built into the pages the answer carries.
     fn close(&mut self) {
         if !self.paginates || !self.open {
@@ -8410,9 +9315,150 @@ impl<'a> Layout<'a> {
             printed: self.page_printed,
             label: self.page_label.clone(),
         });
-        self.carried.push(std::mem::take(&mut self.footnotes));
+        self.page_revisions
+            .push(std::mem::take(&mut self.revisions_drawn));
+        self.page_comments.push(
+            std::mem::take(&mut self.comments_drawn)
+                .into_iter()
+                .map(|(_, id)| id)
+                .collect(),
+        );
+        self.revisions_seen.clear();
+        self.comments_seen.clear();
+        self.carried_refs.push(std::mem::take(&mut self.page_refs));
+        self.page_refs_seen.clear();
+        self.body_tops.push(self.body_top);
+        self.body_bottoms.push(self.flow_end().max(self.body_top));
+        self.first_line_heights.push(self.page_first_line);
+        self.ref_bottoms.push(self.page_ref_bottom);
         self.pages.push(page);
         self.open = false;
+    }
+
+    /// Add the pages a note story draws after the body, giving each its page place, background and
+    /// changes, and open them to the page count and furniture passes like any other page.
+    fn append_story_pages(&mut self, story: Vec<StoryPage>, specs: &[Section]) {
+        for story_page in story {
+            if self.pages.len() >= vocabulary().render.pages_max {
+                self.truncated = true;
+                break;
+            }
+            let section_index = story_page.section;
+            let section = specs
+                .get(section_index)
+                .cloned()
+                .unwrap_or_else(|| self.section.clone());
+            let page_in_section = self
+                .page_meta
+                .iter()
+                .filter(|meta| meta.section == section_index)
+                .count();
+            let section_last = self
+                .page_meta
+                .iter()
+                .rev()
+                .find(|meta| meta.section == section_index)
+                .map(|meta| meta.printed);
+            let mut printed = if page_in_section == 0 {
+                section
+                    .numbering
+                    .start
+                    .unwrap_or_else(|| section_last.unwrap_or(self.last_printed).saturating_add(1))
+            } else {
+                section_last.unwrap_or(self.last_printed).saturating_add(1)
+            };
+            while self.page_meta.iter().any(|meta| meta.printed == printed) && printed < u64::MAX {
+                printed = printed.saturating_add(1);
+            }
+            let (label, fallback) =
+                numbering::page_label(printed, section.numbering.format.as_deref());
+            let mut page = story_page.page;
+            if let Some(background) = self.background {
+                draw_background(&mut page, background, &section);
+            }
+            if let Some(format) = fallback {
+                let format = crate::support::sentence_value(format);
+                page.note(
+                    vocabulary()
+                        .marks
+                        .format("render_page_number_fallback", &[("format", &format)]),
+                );
+            }
+            self.last_printed = self.last_printed.max(printed);
+            self.page_meta.push(PageMeta {
+                section: section_index,
+                page_in_section,
+                printed,
+                label,
+            });
+            self.page_revisions.push(story_page.revisions);
+            self.page_comments.push(story_page.comments);
+            self.pages.push(page);
+        }
+    }
+
+    /// Apply a settled note pass to the body pages and append the pages its notes continue on or
+    /// draw as the endnote story.
+    fn apply_note_pass(
+        &mut self,
+        pass: NotePass,
+        faces: &Faces,
+        specs: &[Section],
+    ) -> (usize, usize, usize) {
+        for (index, placements) in pass.page_notes.into_iter().enumerate() {
+            if let Some(page) = self.pages.get_mut(index) {
+                for rule in &pass.page_rules[index] {
+                    page.push(rule.clone());
+                }
+                for placed in placements {
+                    place_note(page, placed, faces);
+                }
+            }
+            if let Some(revisions) = pass.page_revisions.get(index)
+                && let Some(target) = self.page_revisions.get_mut(index)
+            {
+                target.extend(revisions.iter().cloned());
+            }
+            if let Some(comments) = pass.page_comments.get(index)
+                && let Some(target) = self.page_comments.get_mut(index)
+            {
+                target.extend(comments.iter().cloned());
+            }
+        }
+        self.append_story_pages(pass.story, specs);
+        (
+            pass.endnote_unshown,
+            pass.footnote_unshown,
+            pass.notes_no_room,
+        )
+    }
+
+    /// Note on each page the unaccepted changes it drew and the comments it did not draw.
+    fn report_changes(&mut self) {
+        for index in 0..self.pages.len() {
+            let mut seen_revisions = BTreeSet::new();
+            let revisions: Vec<&RevisionMark> = self
+                .page_revisions
+                .get(index)
+                .into_iter()
+                .flatten()
+                .filter(|revision| seen_revisions.insert(revision.id))
+                .collect();
+            if let Some(note) = revision_note(&revisions) {
+                self.pages[index].note(note);
+            }
+            let mut seen_comments = BTreeSet::new();
+            let comments = self
+                .page_comments
+                .get(index)
+                .into_iter()
+                .flatten()
+                .filter(|id| seen_comments.insert(id.as_str()))
+                .count();
+            if comments > 0 {
+                self.pages[index].note(comment_note(comments));
+            }
+        }
     }
 
     /// Fold the current page's anchored shapes into its items: those behind the text first, the
@@ -8547,9 +9593,10 @@ impl<'a> Layout<'a> {
             self.faces,
             self.ideographs,
             &self.page,
+            &self.notes,
         );
         flow.flush_anchored();
-        self.footnotes.append(&mut flow.footnotes);
+        self.absorb_box_reports(&mut flow);
         let mut items = std::mem::take(&mut flow.page.items);
         page::transform_items(&mut items, transform);
         let inlines = flow.page.take_inlines();
@@ -8571,7 +9618,8 @@ impl<'a> Layout<'a> {
                         .or(drawing.fill.svg_part.as_deref())
                 {
                     let name = super::picture::picture_name(part, drawing.fill.svg_part.as_deref());
-                    self.page.note(
+                    self.note_at(
+                        self.y,
                         vocabulary()
                             .marks
                             .format("render_picture_wrap_outline", &[("name", &name)]),
@@ -8620,7 +9668,8 @@ impl<'a> Layout<'a> {
         };
         let Some((x, y)) = self.anchored(anchor, line, paragraph_top, piece.width, piece.height)
         else {
-            self.page.note(
+            self.note_at(
+                self.y,
                 vocabulary()
                     .marks
                     .get("render_anchor_unresolved")
@@ -8652,7 +9701,8 @@ impl<'a> Layout<'a> {
             .as_ref()
             .and_then(|anchor| self.anchored(anchor, line, paragraph_top, width, 0.0));
         if anchored.is_none() && text_box.anchor.is_some() {
-            self.page.note(
+            self.note_at(
+                self.y,
                 vocabulary()
                     .marks
                     .get("render_anchor_unresolved")
@@ -8679,10 +9729,11 @@ impl<'a> Layout<'a> {
             self.faces,
             self.ideographs,
             &self.page,
+            &self.notes,
         );
         let bottom = flow.y;
         // A footnote a box's text references belongs to the page that carries the box.
-        self.footnotes.append(&mut flow.footnotes);
+        self.absorb_box_reports(&mut flow);
         Self::carry(&mut self.page, self.faces, flow, 0.0, page::Flow::Body);
         if anchored.is_none() {
             self.y = self.y.max(bottom);
@@ -8799,7 +9850,8 @@ impl<'a> Layout<'a> {
             .sum::<f64>()
             + gap * boxes.len().saturating_sub(1) as f64;
         let Some((x_pt, y_pt)) = self.anchored(anchor, line, paragraph_top, width, height) else {
-            self.page.note(
+            self.note_at(
+                self.y,
                 vocabulary()
                     .marks
                     .get("render_anchor_unresolved")
@@ -8965,13 +10017,24 @@ impl<'a> Layout<'a> {
             .estimated_section_pages
             .clone_from(&self.estimated_section_pages);
         scratch.flow_section = self.flow_section;
-        scratch.begin_page(
+        scratch.page_base = self.number.saturating_sub(1);
+        scratch.reserved_pages.clone_from(&self.reserved_pages);
+        scratch.note_heights.clone_from(&self.note_heights);
+        scratch.footnote_separator = self.footnote_separator;
+        scratch.all_refs_seen.clone_from(&self.all_refs_seen);
+        // The scratch measures a section continuing on the current page: it keeps that page's note
+        // counters and page-restart state, so the header and marks it measures see the same
+        // numbers the body does.
+        scratch.notes = self.notes.clone();
+        scratch.begin_page_inner(
             self.flow_section,
             self.page_in_section,
             self.page_printed,
             self.page_label.clone(),
             self.keep_space_before,
+            false,
         );
+        scratch.balance_slack = scratch.balance_slack_for(scratch.number);
         scratch.select_column(start_column);
         scratch.column_top = start_top;
         scratch.y = start_top;
@@ -8987,7 +10050,7 @@ impl<'a> Layout<'a> {
     fn set_balance(&mut self, blocks: &[Block], section: &Section) {
         self.balance = None;
         self.balance_slack = 0.0;
-        self.bottom = section.body_bottom();
+        self.bottom = section.body_bottom() - self.note_reserved;
         if section.columns.len() <= 1 || !self.paginates || self.stopped {
             return;
         }
@@ -8999,7 +10062,7 @@ impl<'a> Layout<'a> {
         let page_top = self.body_top;
         let body_bottom = section.body_bottom();
         let candidate = |bottom: f64| Balance {
-            last_page: pages,
+            last_page: self.number.saturating_add(pages).saturating_sub(1),
             last_bottom: bottom,
             slack: 0.0,
         };
@@ -9100,6 +10163,7 @@ impl<'a> Layout<'a> {
         flow.column_index = self.column_index;
         flow.at_top = self.at_top;
         flow.dry_run = true;
+        flow.notes = self.notes.clone();
         flow.y = self.y;
         flow.page_label.clone_from(&self.page_label);
         flow.total = self.total;
@@ -9252,6 +10316,12 @@ impl<'a> Layout<'a> {
     )]
     fn paragraph(&mut self, paragraph: &Paragraph, keep_with: f64, cached: Option<Planned>) {
         let format = &paragraph.format;
+        if !self.dry_run {
+            self.pending_unshown_revisions
+                .clone_from(&paragraph.unshown_revisions);
+        }
+        self.format_revisions
+            .clone_from(&paragraph.format_revisions);
         if format.page_break_before && !(self.at_top && self.column_index == 0) {
             if self.dry_run {
                 self.plan_explicit.insert(self.planned.len());
@@ -9382,7 +10452,7 @@ impl<'a> Layout<'a> {
                         tabs += 1;
                         x = self.tab(&measure, index, x, format, &mut line, look);
                     } else {
-                        self.page.state(vocabulary().marks.format(
+                        self.report_state(vocabulary().marks.format(
                             "render_tabs_truncated",
                             &[("max", &vocabulary().render.tabs_max.to_string())],
                         ));
@@ -9412,7 +10482,8 @@ impl<'a> Layout<'a> {
                             }
                             continue;
                         }
-                        self.page.note(
+                        self.note_at(
+                            self.y,
                             vocabulary()
                                 .marks
                                 .get("render_anchor_unresolved")
@@ -9461,7 +10532,7 @@ impl<'a> Layout<'a> {
                     pending = None;
                     // The equations of the paragraph that drew no piece at all are the ones the page
                     // did not draw; they take no line.
-                    self.page.add_unshown(UnshownKind::Equation, *undrawn);
+                    self.report_unshown(UnshownKind::Equation, *undrawn);
                     if let Some(anchor) = anchor
                         && self.anchored_math(anchor, boxes, &line, paragraph_top)
                     {
@@ -9522,10 +10593,14 @@ impl<'a> Layout<'a> {
                     line.shape(x, shape, spaces);
                     x += shape.width;
                 }
-                Atom::Mark(id, look) => {
+                Atom::Mark(id, look, kind) => {
                     closed = false;
                     let (space, spaces) = pending.take().unwrap_or((0.0, 0));
-                    let text = id.to_string();
+                    let text = if self.dry_run {
+                        self.notes.note_display_dry(*kind, id)
+                    } else {
+                        self.note_display(*kind, id)
+                    };
                     let advance = space + line.measure(&self.page, look, &text);
                     if !line.empty() && x + advance > right + page::FIT {
                         self.flush(&mut line, format, &paragraph.mark, left, right);
@@ -9542,31 +10617,62 @@ impl<'a> Layout<'a> {
                     closed = false;
                     pending = None;
                     line.grow(&paragraph.mark, "");
-                    self.page.add_unshown(*kind, 1);
+                    self.report_unshown(*kind, 1);
                 }
                 // An equation that drew nothing is counted and given no line, as the deck gives it
                 // none: there is nothing on the page to make a line of.
-                Atom::UndrawnEquation => self.page.add_unshown(UnshownKind::Equation, 1),
-                Atom::Footnote(id, look) => {
+                Atom::UndrawnEquation => self.report_unshown(UnshownKind::Equation, 1),
+                Atom::Footnote(id, look) | Atom::Endnote(id, look) => {
                     closed = false;
+                    let kind = if matches!(atom, Atom::Footnote(..)) {
+                        NoteKind::Footnote
+                    } else {
+                        NoteKind::Endnote
+                    };
                     let (space, spaces) = pending.take().unwrap_or((0.0, 0));
-                    let text = id.to_string();
+                    let defined = self.notes.note_defined(kind, id);
+                    let text = if defined {
+                        if self.dry_run {
+                            self.notes.note_display_dry(kind, id)
+                        } else {
+                            self.note_display(kind, id)
+                        }
+                    } else {
+                        (*id).to_owned()
+                    };
                     let advance = space + line.measure(&self.page, look, &text);
                     // A mark belongs to its word but is not part of it: the line the report states
                     // separates it by a space, as it separates any two runs that do not touch.
-                    if !line.empty() && x + advance > right + page::FIT {
+                    let pushed = if !line.empty() && x + advance > right + page::FIT {
                         self.flush(&mut line, format, &paragraph.mark, left, right);
                         (left, right) = self.refresh_bounds(format, &mut line);
                         x = left;
+                        let before = line.segments.len();
                         line.text(&self.page, x, &text, look, true, 1, None);
+                        line.segments.len() > before
                     } else {
                         x += space;
+                        let before = line.segments.len();
                         line.text(&self.page, x, &text, look, true, spaces, None);
-                    }
+                        line.segments.len() > before
+                    };
                     x += advance - space;
-                    if !self.footnotes.contains(id) {
-                        self.footnotes.push(*id);
+                    if !self.dry_run {
+                        if defined {
+                            let reference = (kind, id.to_string());
+                            if pushed && let Some(segment) = line.segments.last_mut() {
+                                segment.note_ref = Some(reference);
+                            } else {
+                                line.note_refs.push(reference);
+                            }
+                        } else {
+                            line.pending_notes.push(undefined_note(kind, id));
+                        }
                     }
+                }
+                Atom::Comment(id) => {
+                    closed = false;
+                    line.comments.push((*id).to_owned());
                 }
                 Atom::Field(field, look) => {
                     closed = false;
@@ -9584,7 +10690,20 @@ impl<'a> Layout<'a> {
                     } else {
                         x += space;
                     }
-                    if text.is_empty()
+                    if self.note_flow && matches!(**field, Field::Page) {
+                        // A note is laid once and may continue on another page: its page number
+                        // carries the laid page's label until the settled pages restate it with the
+                        // page it lands on.
+                        line.counted(
+                            x,
+                            look,
+                            spaced,
+                            spaces_before,
+                            Count::Page,
+                            &text,
+                            advance - space,
+                        );
+                    } else if text.is_empty()
                         && matches!(field, Field::PageCount | Field::SectionPageCount)
                     {
                         // A page count the body's own pass cannot know yet stands where the field
@@ -9596,7 +10715,7 @@ impl<'a> Layout<'a> {
                         } else {
                             Count::SectionPages
                         };
-                        line.counted(x, look, spaced, spaces_before, count);
+                        line.counted(x, look, spaced, spaces_before, count, "", 0.0);
                     } else {
                         line.text(&self.page, x, &text, look, spaced, spaces_before, None);
                     }
@@ -9657,6 +10776,7 @@ impl<'a> Layout<'a> {
             let trailing = format.space_after.unwrap_or(0.0);
             self.y += trailing;
         }
+        self.format_revisions.clear();
     }
 
     /// The text a field draws: the page it stands on, the document's page count when it is known, or
@@ -9673,9 +10793,10 @@ impl<'a> Layout<'a> {
     /// Measure a paragraph's atoms once: what each advances by, where the tabs stand, and the
     /// running total the rest of the paragraph takes from any point.
     fn measure(&self, atoms: &[Atom<'_>], direction: Direction) -> Measure {
+        let mut notes = NoteDry::new(&self.notes);
         let advances: Vec<f64> = atoms
             .iter()
-            .map(|atom| self.advance(atom, direction))
+            .map(|atom| self.advance(atom, direction, &mut notes))
             .collect();
         let mut rest = vec![0.0; advances.len() + 1];
         for (index, advance) in advances.iter().enumerate().rev() {
@@ -9698,7 +10819,7 @@ impl<'a> Layout<'a> {
 
     /// The points one atom advances a line by. A tab advances to a stop rather than by a width, so
     /// its own advance is nothing here.
-    fn advance(&self, atom: &Atom<'_>, direction: Direction) -> f64 {
+    fn advance(&self, atom: &Atom<'_>, direction: Direction, notes: &mut NoteDry<'_>) -> f64 {
         let page = &self.page;
         match atom {
             Atom::Word(text, look) => look.measure(page, self.faces, text, direction),
@@ -9707,13 +10828,31 @@ impl<'a> Layout<'a> {
             Atom::Picture(drawing) => drawing.width,
             Atom::Shape(shape) => shape.width,
             Atom::Math(math, _) => math.width,
-            Atom::Footnote(id, look) | Atom::Mark(id, look) => {
-                look.measure(page, self.faces, &id.to_string(), direction)
+            Atom::Footnote(id, look) => {
+                let text = if notes.note_defined(NoteKind::Footnote, id) {
+                    notes.note_display_dry(NoteKind::Footnote, id)
+                } else {
+                    (*id).to_owned()
+                };
+                look.measure(page, self.faces, &text, direction)
+            }
+            Atom::Endnote(id, look) => {
+                let text = if notes.note_defined(NoteKind::Endnote, id) {
+                    notes.note_display_dry(NoteKind::Endnote, id)
+                } else {
+                    (*id).to_owned()
+                };
+                look.measure(page, self.faces, &text, direction)
+            }
+            Atom::Mark(id, look, kind) => {
+                let text = notes.note_display_dry(*kind, id);
+                look.measure(page, self.faces, &text, direction)
             }
             Atom::Field(field, look) => {
                 look.measure(page, self.faces, &self.field_text(**field), direction)
             }
             Atom::MathPara(_, _, _, _)
+            | Atom::Comment(_)
             | Atom::Tab(_)
             | Atom::MarkerTab
             | Atom::LineBreak
@@ -10021,6 +11160,10 @@ impl<'a> Layout<'a> {
             line.visual = Some(self.page.next_line_id());
             return;
         }
+        let mut pending_line_refs = std::mem::take(&mut line.note_refs);
+        let mut pending_notes = std::mem::take(&mut line.pending_notes);
+        let mut line_revisions: Vec<RevisionMark> = Vec::new();
+        let mut segment_refs: Vec<(NoteKind, String)> = Vec::new();
         let right_to_left = line.direction == Direction::Rtl;
         let closing = self.closing_line;
         let last_line = closing
@@ -10065,10 +11208,20 @@ impl<'a> Layout<'a> {
                 (metrics, family.map(str::to_owned))
             })
             .collect();
+        for segment in &segments {
+            if let Some(reference) = &segment.note_ref {
+                segment_refs.push(reference.clone());
+            }
+        }
         for segment in segments {
             let seen_spaces = segment.spaces;
             if let Some(field) = segment.count {
                 let look = segment.look;
+                let field_width = if segment.text.is_empty() {
+                    0.0
+                } else {
+                    line.measure(&self.page, &look, &segment.text)
+                };
                 let x = run_x(
                     left,
                     right,
@@ -10078,7 +11231,7 @@ impl<'a> Layout<'a> {
                     seen_spaces,
                     slack,
                     total_spaces,
-                    0.0,
+                    field_width,
                 );
                 let size = look.size().min(self.page.geometry.height_pt);
                 if size < look.size() {
@@ -10089,7 +11242,7 @@ impl<'a> Layout<'a> {
                     );
                 }
                 let mut item = Text {
-                    text: String::new(),
+                    text: segment.text.clone(),
                     geometry: page::TextGeometry {
                         x_pt: x,
                         baseline_pt: 0.0,
@@ -10133,8 +11286,12 @@ impl<'a> Layout<'a> {
                     underline_colour: look.underline_colour,
                     underline_fallback: look.underline_fallback.clone(),
                     strike: look.strike,
+                    strike_colour: look.strike_colour,
                     highlight: look.highlight,
                 });
+                if let Some(revision) = &look.revision {
+                    self.record_revision(revision, line.top);
+                }
                 continue;
             }
             let whole_width = if segment.look.maps_case() || right_to_left {
@@ -10230,8 +11387,12 @@ impl<'a> Layout<'a> {
                     underline_colour: look.underline_colour,
                     underline_fallback: look.underline_fallback.clone(),
                     strike: look.strike,
+                    strike_colour: look.strike_colour,
                     highlight: look.highlight,
                 });
+                if let Some(revision) = &look.revision {
+                    line_revisions.push(revision.clone());
+                }
                 first = false;
             }
         }
@@ -10244,8 +11405,15 @@ impl<'a> Layout<'a> {
             line_reach(self.faces, &runs, &counts, mark_metrics, line, format);
         let height = ascent + descent;
         let mut limit = self.bottom + self.balance_slack * height;
+        let note_floor = self.section.body_bottom();
+        let (mut note_need, mut note_rule_needed) =
+            self.note_need_for(&segment_refs, &pending_line_refs);
         let forced_break = self.breaks.contains(&self.line_index);
-        if self.paginates && !self.at_top && (forced_break || self.y + height > limit + page::FIT) {
+        let over_notes = note_need > 0.0 && self.y + height + note_need > note_floor + page::FIT;
+        if self.paginates
+            && !self.at_top
+            && (forced_break || self.y + height > limit + page::FIT || over_notes)
+        {
             loop {
                 let old_left = left;
                 let old_right = right;
@@ -10253,6 +11421,8 @@ impl<'a> Layout<'a> {
                 if self.stopped {
                     return;
                 }
+                (note_need, note_rule_needed) =
+                    self.note_need_for(&segment_refs, &pending_line_refs);
                 self.step_wrap(format, line.direction);
                 let (new_left, new_right) = self.bounds(format, line.direction);
                 if new_right - new_left < old_right - old_left - page::FIT
@@ -10302,6 +11472,8 @@ impl<'a> Layout<'a> {
                         next.end = end;
                         if index == 0 {
                             next.marker_fallbacks = std::mem::take(&mut marker_fallbacks);
+                            next.note_refs = std::mem::take(&mut pending_line_refs);
+                            next.pending_notes = std::mem::take(&mut pending_notes);
                         }
                         self.closing_line = index + 1 == count && closing;
                         self.flush(&mut next, format, mark, new_left, new_right);
@@ -10380,12 +11552,38 @@ impl<'a> Layout<'a> {
                 line.top = self.y;
                 limit = self.bottom + self.balance_slack * height;
                 if forced_break
-                    || self.y + height <= limit + page::FIT
+                    || (self.y + height <= limit + page::FIT
+                        && (note_need <= 0.0
+                            || self.y + height + note_need <= note_floor + page::FIT))
                     || (self.at_top && self.column_index == 0)
                 {
                     break;
                 }
             }
+        }
+        if note_rule_needed {
+            self.page_note_rule = true;
+        }
+        for kind in std::mem::take(&mut self.pending_unshown_revisions) {
+            self.report_unshown(kind, 1);
+        }
+        for id in std::mem::take(&mut line.comments) {
+            self.record_comment(&id, line.top);
+            if self.note_flow {
+                self.line_comments.push((line.top, id));
+            }
+        }
+        for (kind, id) in segment_refs.into_iter().chain(pending_line_refs) {
+            self.record_note_reference(kind, &id);
+            if kind == NoteKind::Footnote {
+                self.page_ref_bottom = self.page_ref_bottom.max(line.top + height);
+            }
+        }
+        for note in pending_notes {
+            self.note_at(line.top, note);
+        }
+        for revision in &line_revisions {
+            self.record_revision(revision, line.top);
         }
         let line_id = line.visual.unwrap_or_else(|| self.page.next_line_id());
         for run in &mut runs {
@@ -10427,18 +11625,18 @@ impl<'a> Layout<'a> {
         // than the document's own face would make it, and the face that set it is named rather than
         // left as an unexplained gap.
         if let Some(face) = standing.as_deref() {
-            self.page.note(vocabulary().marks.format(
+            let note = vocabulary().marks.format(
                 "render_line_face",
                 &[("face", &crate::support::sentence_value(face.to_owned()))],
-            ));
+            );
+            self.note_at(line.top, note);
         }
         for format in &marker_fallbacks {
             let format = crate::support::sentence_value(format.clone());
-            self.page.note(
-                vocabulary()
-                    .marks
-                    .format("render_numbering_fallback", &[("format", &format)]),
-            );
+            let note = vocabulary()
+                .marks
+                .format("render_numbering_fallback", &[("format", &format)]);
+            self.note_at(line.top, note);
         }
         let mut fallback_styles: Vec<String> = Vec::new();
         for run in &runs {
@@ -10450,14 +11648,13 @@ impl<'a> Layout<'a> {
         }
         for style in fallback_styles {
             let style = crate::support::sentence_value(style);
-            self.page.note(
-                vocabulary()
-                    .marks
-                    .format("render_underline_style", &[("style", &style)]),
-            );
+            let note = vocabulary()
+                .marks
+                .format("render_underline_style", &[("style", &style)]);
+            self.note_at(line.top, note);
         }
         for note in clamped {
-            self.page.note(note);
+            self.note_at(line.top, note);
         }
         // A right-to-left paragraph reads from the column's right edge: every run's place is
         // mirrored across the column, and each run's own characters are ordered by the face that
@@ -10521,7 +11718,7 @@ impl<'a> Layout<'a> {
                 push_band(
                     &mut strikes,
                     StrikeBand {
-                        band: run.band(x, end, run.item.style.colour),
+                        band: run.band(x, end, run.strike_colour.unwrap_or(run.item.style.colour)),
                         style: run.strike,
                     },
                     |last, item| style_joins(&last.style, &last.band, &item.style, &item.band),
@@ -10711,6 +11908,19 @@ impl<'a> Layout<'a> {
             }
             self.page.add_inlines(items.inlines, offset);
         }
+        if !self.format_revisions.is_empty() {
+            let revisions = self.format_revisions.clone();
+            self.draw_change_bar(line.top, height, &revisions);
+        }
+        if !self.paginates {
+            self.line_boxes.push((line_id, line.top, height));
+        }
+        if self.note_flow {
+            self.line_reports.push((line.top, self.page.take_report()));
+        }
+        if self.page_first_line <= 0.0 {
+            self.page_first_line = height;
+        }
         // A box drawn while the line was being built may already have moved the flow past itself.
         self.y = self.y.max(line.top + height);
         self.at_top = false;
@@ -10782,6 +11992,7 @@ impl<'a> Layout<'a> {
             offsets[index + 1] = offsets[index] + column;
         }
         let mut boxes = Vec::new();
+        let mut state = self.notes.clone();
         for row in first..last {
             let local_row = row - first;
             for cell in &table.rows[row].cells {
@@ -10810,12 +12021,18 @@ impl<'a> Layout<'a> {
                     self.ideographs,
                     onto,
                 );
+                inside.notes = state.clone();
+                inside.collect_line_revisions = true;
                 inside.blocks(&cell.blocks, room);
+                state = inside.notes.clone();
                 let carried = carry.and_then(|carry| carry.cells.get(&(row, column)));
                 let top_drawn = carried.is_some_and(|carried| carried.top_drawn);
                 let consumed_text = carried.map_or(0, |carried| carried.text_chars);
                 let consumed_items =
                     carried.map_or_else(HashMap::new, |carried| carried.items.clone());
+                let revisions = std::mem::take(&mut inside.line_revisions);
+                let comments = std::mem::take(&mut inside.comments_drawn);
+                let refs = std::mem::take(&mut inside.page_refs);
                 let items = std::mem::take(&mut inside.page.items);
                 let mut apply = CarryApply::new(items, inside.y, inside.page, consumed_text);
                 if let Some(carried) = carried {
@@ -10842,6 +12059,10 @@ impl<'a> Layout<'a> {
                     content_height,
                     items,
                     flow: Some(flow),
+                    revisions,
+                    comments,
+                    refs,
+                    note_state: Some(inside.notes),
                     bands,
                     clip: None,
                     top_drawn,
@@ -10957,24 +12178,25 @@ impl<'a> Layout<'a> {
     /// Note on the page the table-level marks its reading found.
     fn note_table(&mut self, table: &Table) {
         if table.depth_truncated {
-            self.page.state(vocabulary().marks.format(
+            self.report_state(vocabulary().marks.format(
                 "render_table_depth",
                 &[("max", &vocabulary().render.table_depth_max.to_string())],
             ));
         }
         if let Some(missing) = &table.style_missing {
-            self.page.note(missing.clone());
+            self.note_at(self.y, missing.clone());
         }
         for form in &table.fill_forms {
             let form = crate::support::sentence_value(form.clone());
-            self.page.state(
+            self.report_state(
                 vocabulary()
                     .marks
                     .format("render_table_fill_form", &[("form", &form)]),
             );
         }
         if table.merged_overlap {
-            self.page.note(
+            self.note_at(
+                self.y,
                 vocabulary()
                     .marks
                     .get("render_table_merged_overlap")
@@ -11085,7 +12307,8 @@ impl<'a> Layout<'a> {
 
     /// Name on the page that a merged cell crosses a page or column boundary and is drawn in parts.
     fn note_merge_split(&mut self) {
-        self.page.note(
+        self.note_at(
+            self.y,
             vocabulary()
                 .marks
                 .get("render_table_merge_split")
@@ -11113,7 +12336,7 @@ impl<'a> Layout<'a> {
         for row in &layout.rows {
             if !row.clipped.is_empty() && row.top >= t - page::FIT && row.top < t_end - page::FIT {
                 let lines = crate::support::sentence_value(row.clipped.join("; "));
-                self.page.state(vocabulary().marks.format(
+                self.report_state(vocabulary().marks.format(
                     "render_table_clipped",
                     &[
                         ("count", &row.clipped.len().to_string()),
@@ -11166,6 +12389,36 @@ impl<'a> Layout<'a> {
             if box_bottom <= t + page::FIT || box_top >= t_end - page::FIT {
                 continue;
             }
+            let on_segment = |y: f64| {
+                let at = place.content_top + y;
+                at >= t - page::FIT && at <= t_end + page::FIT
+            };
+            let (segment_revisions, rest_revisions): (Vec<_>, Vec<_>) =
+                std::mem::take(&mut cell.revisions)
+                    .into_iter()
+                    .partition(|(y, _)| on_segment(*y));
+            cell.revisions = rest_revisions;
+            let (mut segment_comments, rest_comments): (Vec<_>, Vec<_>) =
+                std::mem::take(&mut cell.comments)
+                    .into_iter()
+                    .partition(|(y, _)| on_segment(*y));
+            cell.comments = rest_comments;
+            let (mut segment_refs, rest_refs): (Vec<_>, Vec<_>) = std::mem::take(&mut cell.refs)
+                .into_iter()
+                .partition(|reference| on_segment(reference.y));
+            cell.refs = rest_refs;
+            let note_state = cell.note_state.take();
+            let revisions: Vec<RevisionMark> = segment_revisions
+                .into_iter()
+                .map(|(_, mark)| mark)
+                .collect();
+            self.absorb_reports(
+                revisions,
+                &mut segment_comments,
+                &mut segment_refs,
+                note_state.as_ref(),
+                y_of(box_bottom.min(t_end)),
+            );
             let completes =
                 box_bottom <= t_end + page::FIT || t_end >= layout.total_height - page::FIT;
             if completes && let Some(spent) = cell.face_choice.take() {
@@ -11178,7 +12431,7 @@ impl<'a> Layout<'a> {
                 else {
                     continue;
                 };
-                if band_top < t - page::FIT || band_bottom > t_end + page::FIT {
+                if band_bottom <= t + page::FIT || band_top >= t_end - page::FIT {
                     continue;
                 }
                 for &index in &band.indices {
@@ -11577,6 +12830,15 @@ impl<'a> Layout<'a> {
             self.at_top = false;
             return;
         }
+        if table.table_revisions > 0 {
+            self.report_unshown(UnshownKind::TableRevision, table.table_revisions);
+        }
+        if table.row_revisions > 0 {
+            self.report_unshown(UnshownKind::RowRevision, table.row_revisions);
+        }
+        if table.cell_revisions > 0 {
+            self.report_unshown(UnshownKind::CellRevision, table.cell_revisions);
+        }
         let mut layout = self.lay_table_rows(table, 0, table.rows.len(), width, &self.page);
         let buffering = self.paginates && self.section.columns.len() > 1;
         let room = self.section.body_bottom() - self.body_top;
@@ -11646,6 +12908,7 @@ impl<'a> Layout<'a> {
                 let characters = match text.word.as_ref().and_then(|word| word.count) {
                     Some(Count::SectionPages) => section_pages.to_string(),
                     Some(Count::Pages) => total.to_string(),
+                    Some(Count::Page) => meta.label.clone(),
                     None => break,
                 };
                 // The run is shaped again in the faces it is drawn in: the field's cached result was
@@ -11660,8 +12923,8 @@ impl<'a> Layout<'a> {
     /// Lay `blocks` in a box of their own at `top`, with the page's own number and count.
     #[expect(
         clippy::too_many_arguments,
-        reason = "one box of blocks: what it holds, where it stands, the page it belongs to and the \
-                  faces it is drawn with"
+        reason = "one box of blocks: what it holds, where it stands, the page it belongs to, the \
+                  faces it is drawn with and the note numbering it inherits"
     )]
     fn lay_boxed(
         styles: &'a Styles,
@@ -11676,10 +12939,12 @@ impl<'a> Layout<'a> {
         faces: &'a Faces,
         ideographs: bool,
         onto: &Page,
+        note_state: &NoteState,
     ) -> Self {
         let left = section.page.left;
         let width = section.column();
         let mut flow = Self::boxed(styles, package, section, left, top, faces, ideographs, onto);
+        flow.notes = note_state.clone();
         flow.number = number;
         flow.total = total;
         flow.page_label = page_label.to_string();
@@ -11740,27 +13005,35 @@ impl<'a> Layout<'a> {
         page.absorb_at(faces, flow.page, at);
     }
 
-    /// Draw the header and the footer each page belongs to, and its footnotes below its body.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one page's header, footer and footnotes, each laid in its box on the page"
-    )]
-    fn furnish(
-        &mut self,
-        sections: &[Section],
-        furniture: &[Furniture],
-        notes: &[(usize, Vec<Block>)],
+    /// Fold a header or footer flow's changes and comments into the page's lists.
+    fn carry_flow_changes(
+        flow: &mut Layout<'_>,
+        revisions: &mut Vec<RevisionMark>,
+        comments: &mut Vec<String>,
     ) {
+        revisions.extend(std::mem::take(&mut flow.revisions_drawn));
+        comments.extend(
+            std::mem::take(&mut flow.comments_drawn)
+                .into_iter()
+                .map(|(_, id)| id),
+        );
+    }
+
+    /// Draw the header and the footer each page belongs to.
+    fn furnish(&mut self, sections: &[Section], furniture: &[Furniture]) {
         let styles = self.styles;
         let package = self.package;
         let total = self.pages.len();
         let faces = self.faces;
         let ideographs = self.ideographs;
         let section_counts = self.section_page_counts(sections.len());
+        let note_state = self.notes.clone();
         let background_drawn = self
             .background
             .is_some_and(|background| background.fill.is_some());
-        for (index, page) in self.pages.iter_mut().enumerate() {
+        let mut revisions: Vec<Vec<RevisionMark>> = (0..total).map(|_| Vec::new()).collect();
+        let mut comments: Vec<Vec<String>> = (0..total).map(|_| Vec::new()).collect();
+        for index in 0..total {
             let number = index + 1;
             let meta = self.page_meta.get(index).cloned().unwrap_or(PageMeta {
                 section: 0,
@@ -11778,8 +13051,9 @@ impl<'a> Layout<'a> {
             let (header, footer) = furniture.map_or((&[][..], &[][..]), |furniture| {
                 furniture.of(first, meta.printed)
             });
+            let page = &mut self.pages[index];
             if !header.is_empty() {
-                let flow = Self::lay_boxed(
+                let mut flow = Self::lay_boxed(
                     styles,
                     package,
                     &section,
@@ -11792,7 +13066,9 @@ impl<'a> Layout<'a> {
                     faces,
                     ideographs,
                     page,
+                    &note_state,
                 );
+                Self::carry_flow_changes(&mut flow, &mut revisions[index], &mut comments[index]);
                 Self::carry_at(
                     page,
                     faces,
@@ -11802,60 +13078,8 @@ impl<'a> Layout<'a> {
                     usize::from(background_drawn),
                 );
             }
-            let carried = self.carried.get(index).cloned().unwrap_or_default();
-            let mut items = Vec::new();
-            let mut note_flows = Vec::new();
-            let mut top = 0.0;
-            for id in carried {
-                let Some((_, blocks)) = notes.iter().find(|(note, _)| *note == id) else {
-                    continue;
-                };
-                let mut flow = Self::lay_boxed(
-                    styles,
-                    package,
-                    &section,
-                    blocks,
-                    top,
-                    number,
-                    total,
-                    &meta.label,
-                    section_pages,
-                    faces,
-                    ideographs,
-                    page,
-                );
-                top = flow.y;
-                flow.flush_anchored();
-                let offset = items.len();
-                items.extend(std::mem::take(&mut flow.page.items));
-                note_flows.push((flow.page, offset));
-            }
-            let page_offset = page.items.len();
-            if !items.is_empty() {
-                let shift = (section.page.height - section.page.bottom) - top;
-                let rule = shift - NOTE_GAP;
-                for mut item in items {
-                    if let Item::Text(text) = &mut item {
-                        text.word_mut().flow = page::Flow::Notes;
-                    }
-                    page::translate(&mut item, 0.0, shift);
-                    page.push(item);
-                }
-                page.push(Item::Rule(Rule {
-                    x_pt: section.page.left,
-                    y_pt: rule,
-                    width_pt: section.column() * 0.25,
-                    height_pt: NOTE_RULE,
-                    colour: [0.0, 0.0, 0.0],
-                    transform: None,
-                    restate: None,
-                }));
-            }
-            for (flow, offset) in note_flows {
-                page.absorb_at(faces, flow, page_offset + offset);
-            }
             if !footer.is_empty() {
-                let flow = Self::lay_boxed(
+                let mut flow = Self::lay_boxed(
                     styles,
                     package,
                     &section,
@@ -11868,9 +13092,19 @@ impl<'a> Layout<'a> {
                     faces,
                     ideographs,
                     page,
+                    &note_state,
                 );
+                Self::carry_flow_changes(&mut flow, &mut revisions[index], &mut comments[index]);
                 let shift = (section.page.height - section.page.footer) - flow.y;
                 Self::carry(page, faces, flow, shift, page::Flow::Footer);
+            }
+        }
+        for index in 0..total {
+            if let Some(target) = self.page_revisions.get_mut(index) {
+                target.extend(revisions[index].iter().cloned());
+            }
+            if let Some(target) = self.page_comments.get_mut(index) {
+                target.extend(comments[index].iter().cloned());
             }
         }
     }
@@ -12001,7 +13235,7 @@ impl text::WordBreak for WordPlacement<'_, '_, '_> {
 
     fn unsegmented(&mut self, characters: &[char]) {
         if let Some(script) = crate::font::r#break::unsegmented(characters) {
-            self.layout.page.state(
+            self.layout.report_state(
                 vocabulary()
                     .marks
                     .format("render_script_unsegmented", &[("script", script)]),
@@ -12013,12 +13247,6 @@ impl text::WordBreak for WordPlacement<'_, '_, '_> {
         drawn_text(prefix).into_owned()
     }
 }
-
-/// How far above a page's footnotes the separator rule stands, in points.
-const NOTE_GAP: f64 = 5.0;
-
-/// The thickness of a page's footnote separator rule, in points.
-const NOTE_RULE: f64 = 0.5;
 
 /// The faces one line stands on, as each face drawn on it joins: the tallest ascent, the deepest
 /// descent and the gap the face that set the ascent states between lines. Each component records
@@ -12363,6 +13591,12 @@ mod tests {
     use crate::font::set::Metrics;
     use crate::render::{lines_of, pictures_of};
     use std::fmt::Write as _;
+
+    fn near_colour(one: page::Colour, other: page::Colour) -> bool {
+        one.iter()
+            .zip(other)
+            .all(|(a, b)| (a - b).abs() <= 1.0 / 255.0)
+    }
 
     /// [`super::render`] with the default formula input: a Word document holds no formula.
     fn laid_out(parts: &[(String, Vec<u8>)], faces: &Faces) -> Result<Laid, Failure> {
@@ -12843,6 +14077,7 @@ mod tests {
             count: None,
             order: 1,
             soft_break: false,
+            note_ref: None,
         });
         layout.flush(&mut line, &ParagraphFormat::default(), &mark, left, right);
         assert_eq!(layout.pages.len(), 1, "the page that was full is closed");
@@ -23503,6 +24738,2151 @@ mod tests {
             (count.geometry.x_pt + count.width() - 523.0).abs() < 0.5,
             "the kept count keeps its tab stop: {}",
             count.geometry.x_pt + count.width()
+        );
+    }
+
+    #[test]
+    fn a_tracked_change_draws_its_underline_strike_and_change_bar() {
+        let blocks = concat!(
+            r#"<w:p><w:r><w:t xml:space="preserve">A </w:t></w:r>"#,
+            r#"<w:ins w:author="Anna"><w:r><w:t>new</w:t></w:r></w:ins>"#,
+            r#"<w:del w:author="Ivan"><w:r><w:delText>old</w:delText></w:r></w:del></w:p>"#,
+            r#"<w:p><w:r><w:rPr><w:rPrChange w:author="Anna"><w:rPr><w:b/></w:rPr></w:rPrChange></w:rPr>"#,
+            r#"<w:t>Formatted</w:t></w:r></w:p>"#,
+        );
+        let laid = laid_out(&alone(blocks), Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        let texts: Vec<String> = text_items(page)
+            .into_iter()
+            .map(|item| item.text.clone())
+            .collect();
+        assert!(texts.iter().any(|text| text == "new"), "{texts:?}");
+        assert!(texts.iter().any(|text| text == "old"), "{texts:?}");
+        let rules: Vec<&Rule> = page
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Rule(rule) => Some(rule),
+                _ => None,
+            })
+            .collect();
+        let palette = &vocabulary().render.revision_palette;
+        let insertion = rgb(palette[0]);
+        let deletion = rgb(palette[1]);
+        assert!(
+            rules.iter().any(|rule| near_colour(rule.colour, insertion)),
+            "the insertion is underlined in its author's colour: {rules:?}"
+        );
+        assert!(
+            rules.iter().any(|rule| near_colour(rule.colour, deletion)),
+            "the deletion is struck through in its author's colour: {rules:?}"
+        );
+        let bar = vocabulary().render.change_bar_width_pt;
+        let gap = vocabulary().render.change_bar_gap_pt;
+        let left = 72.0 - gap - bar;
+        assert!(
+            rules.iter().any(|rule| {
+                (rule.width_pt - bar).abs() < page::FIT
+                    && (rule.x_pt - left).abs() < page::FIT
+                    && near_colour(rule.colour, rgb(vocabulary().render.change_bar_colour))
+            }),
+            "the formatting-only change draws a change bar in the margin: {rules:?}"
+        );
+        assert!(
+            page.report
+                .notes
+                .iter()
+                .any(|note| note == "this page draws 3 unaccepted changes by Anna, Ivan"),
+            "{:?}",
+            page.report.notes
+        );
+    }
+
+    #[test]
+    fn an_anonymous_revision_draws_in_the_default_colour() {
+        let blocks = r"<w:p><w:ins><w:r><w:t>new</w:t></w:r></w:ins></w:p>";
+        let laid = laid_out(&alone(blocks), Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        let colour = rgb(vocabulary().render.revision_anonymous_colour);
+        assert!(
+            page.items.iter().any(|item| matches!(
+                item,
+                Item::Rule(rule) if near_colour(rule.colour, colour)
+            )),
+            "an anonymous insertion draws in the default colour"
+        );
+        assert!(
+            page.report
+                .notes
+                .iter()
+                .any(|note| note == "this page draws 1 unaccepted change"),
+            "{:?}",
+            page.report.notes
+        );
+    }
+
+    #[test]
+    fn a_narrow_column_narrows_the_footnote_separator() {
+        let section = concat!(
+            r#"<w:sectPr><w:pgSz w:w="5000" w:h="16838"/>"#,
+            r#"<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440""#,
+            r#" w:header="708" w:footer="708"/></w:sectPr>"#,
+        );
+        let blocks =
+            r#"<w:p><w:r><w:t>Host</w:t></w:r><w:r><w:footnoteReference w:id="1"/></w:r></w:p>"#;
+        let footnotes = concat!(
+            r#"<w:footnotes>"#,
+            r#"<w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:footnote>"#,
+            r#"<w:footnote w:id="1"><w:p><w:r><w:footnoteRef/></w:r><w:r><w:t> Note</w:t></w:r></w:p></w:footnote>"#,
+            r#"</w:footnotes>"#,
+        );
+        let parts = package(&[
+            ("word/document.xml", body(blocks, section).as_bytes()),
+            ("word/footnotes.xml", footnotes.as_bytes()),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let column = (5000.0 - 2880.0) / 20.0;
+        assert!(
+            laid.pages[0].items.iter().any(|item| matches!(
+                item,
+                Item::Rule(rule) if (rule.width_pt - column).abs() < 1.0
+            )),
+            "the separator is narrowed to the column"
+        );
+    }
+
+    #[test]
+    fn a_change_bar_stands_in_the_margin_outside_the_paragraph_indent() {
+        let blocks = concat!(
+            r#"<w:p><w:pPr><w:ind w:left="720"/></w:pPr>"#,
+            r#"<w:r><w:rPr><w:rPrChange w:author="Anna"><w:rPr><w:b/></w:rPr></w:rPrChange></w:rPr>"#,
+            r#"<w:t>Indented</w:t></w:r></w:p>"#,
+        );
+        let laid = laid_out(&alone(blocks), Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        let bar = vocabulary().render.change_bar_width_pt;
+        let gap = vocabulary().render.change_bar_gap_pt;
+        let expected = 72.0 - gap - bar;
+        assert!(
+            page.items.iter().any(|item| matches!(
+                item,
+                Item::Rule(rule)
+                    if (rule.width_pt - bar).abs() < page::FIT
+                        && (rule.x_pt - expected).abs() < page::FIT
+            )),
+            "the change bar stands at the column's edge"
+        );
+    }
+
+    #[test]
+    fn a_footnote_mark_is_its_number_and_its_separator_is_the_stated_length() {
+        let blocks =
+            r#"<w:p><w:r><w:t>Host</w:t></w:r><w:r><w:footnoteReference w:id="9"/></w:r></w:p>"#;
+        let footnotes = concat!(
+            r#"<w:footnotes>"#,
+            r#"<w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:footnote>"#,
+            r#"<w:footnote w:type="continuationSeparator" w:id="0"><w:p><w:r><w:continuationSeparator/></w:r></w:p></w:footnote>"#,
+            r#"<w:footnote w:id="9"><w:p><w:r><w:footnoteRef/></w:r><w:r><w:t>Note text</w:t></w:r></w:p></w:footnote>"#,
+            r#"</w:footnotes>"#,
+        );
+        let parts = package(&[
+            ("word/document.xml", body(blocks, SECTION).as_bytes()),
+            ("word/footnotes.xml", footnotes.as_bytes()),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        let texts: Vec<String> = text_items(page)
+            .into_iter()
+            .map(|item| item.text.clone())
+            .collect();
+        assert!(
+            texts.iter().any(|text| text == "1"),
+            "the mark is numbered: {texts:?}"
+        );
+        assert!(
+            !texts.iter().any(|text| text == "9"),
+            "the id is not drawn: {texts:?}"
+        );
+        let length = vocabulary().render.note_separator_length_pt;
+        assert!(
+            page.items.iter().any(|item| matches!(
+                item,
+                Item::Rule(rule) if (rule.width_pt - length).abs() < page::FIT
+            )),
+            "the separator is drawn at the stated length"
+        );
+
+        let no_rule = r#"<w:footnotes><w:footnote w:id="9"><w:p><w:r><w:footnoteRef/></w:r><w:r><w:t>Note text</w:t></w:r></w:p></w:footnote></w:footnotes>"#;
+        let parts = package(&[
+            ("word/document.xml", body(blocks, SECTION).as_bytes()),
+            ("word/footnotes.xml", no_rule.as_bytes()),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert!(
+            !laid.pages[0].items.iter().any(|item| matches!(
+                item,
+                Item::Rule(rule) if (rule.width_pt - length).abs() < page::FIT
+            )),
+            "no separator is drawn where the document states none"
+        );
+    }
+
+    #[test]
+    fn a_story_page_does_not_repeat_a_printed_page_number() {
+        let section0 = concat!(
+            r#"<w:sectPr><w:footerReference w:type="default" r:id="rIdFooter"/>"#,
+            r#"<w:pgSz w:w="11906" w:h="16838"/>"#,
+            r#"<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440""#,
+            r#" w:header="708" w:footer="708"/></w:sectPr>"#,
+        );
+        let section1 = concat!(
+            r#"<w:sectPr><w:footerReference w:type="default" r:id="rIdFooter"/>"#,
+            r#"<w:pgSz w:w="16838" w:h="11906"/>"#,
+            r#"<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440""#,
+            r#" w:header="708" w:footer="708"/></w:sectPr>"#,
+        );
+        let blocks = format!(
+            concat!(
+                r#"<w:p><w:r><w:t>Host</w:t></w:r><w:r><w:footnoteReference w:id="1"/></w:r></w:p>"#,
+                r#"<w:p><w:pPr>{section0}</w:pPr></w:p>"#,
+                r#"<w:p><w:r><w:t>Second</w:t></w:r></w:p>"#,
+            ),
+            section0 = section0
+        );
+        let long = "The note runs long and keeps going on. ".repeat(200);
+        let footnotes = format!(
+            concat!(
+                r#"<w:footnotes><w:footnote w:id="1"><w:p><w:r><w:footnoteRef/></w:r>"#,
+                r#"<w:r><w:t xml:space="preserve"> {long}END OF NOTE</w:t></w:r></w:p></w:footnote></w:footnotes>"#,
+            ),
+            long = long
+        );
+        let footer = concat!(
+            r"<w:ftr><w:p>",
+            r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
+            r"<w:r><w:instrText>PAGE</w:instrText></w:r>",
+            r#"<w:r><w:fldChar w:fldCharType="separate"/></w:r>"#,
+            r#"<w:r><w:fldChar w:fldCharType="end"/></w:r></w:p></w:ftr>"#,
+        );
+        let rels = concat!(
+            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
+            r#"<Relationship Id="rIdFooter" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/>"#,
+            r#"</Relationships>"#,
+        );
+        let parts = package(&[
+            ("word/document.xml", body(&blocks, section1).as_bytes()),
+            ("word/_rels/document.xml.rels", rels.as_bytes()),
+            ("word/footer1.xml", footer.as_bytes()),
+            ("word/footnotes.xml", footnotes.as_bytes()),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert!(laid.pages.len() >= 3, "the note continues on a story page");
+        let numbers: Vec<String> = laid
+            .pages
+            .iter()
+            .map(|page| {
+                let bottom = page.geometry.height_pt - 80.0;
+                text_items(page)
+                    .into_iter()
+                    .filter(|item| item.geometry.baseline_pt > bottom)
+                    .map(|item| item.text.clone())
+                    .collect::<String>()
+            })
+            .collect();
+        let unique: BTreeSet<&String> = numbers.iter().collect();
+        assert_eq!(
+            unique.len(),
+            numbers.len(),
+            "a story page repeats no printed page number: {numbers:?}"
+        );
+    }
+
+    #[test]
+    fn a_note_taller_than_the_body_pages_continues_on_a_page_of_its_own() {
+        let blocks =
+            r#"<w:p><w:r><w:t>Host</w:t></w:r><w:r><w:footnoteReference w:id="1"/></w:r></w:p>"#;
+        let long = format!(
+            "{}END OF NOTE",
+            "The note runs long and keeps going on. ".repeat(200)
+        );
+        let footnotes = format!(
+            concat!(
+                r#"<w:footnotes>"#,
+                r#"<w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:footnote>"#,
+                r#"<w:footnote w:type="continuationSeparator" w:id="0"><w:p><w:r><w:continuationSeparator/></w:r></w:p></w:footnote>"#,
+                r#"<w:footnote w:id="1"><w:p><w:r><w:footnoteRef/></w:r><w:r><w:t xml:space="preserve"> {long}</w:t></w:r>"#,
+                r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> PAGE </w:instrText></w:r>"#,
+                r#"<w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>"#,
+                r#"</w:p></w:footnote>"#,
+                r#"</w:footnotes>"#,
+            ),
+            long = long
+        );
+        let parts = package(&[
+            ("word/document.xml", body(blocks, SECTION).as_bytes()),
+            ("word/footnotes.xml", footnotes.as_bytes()),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert!(
+            laid.pages.len() > 1,
+            "a note past the last body page continues on its own page"
+        );
+        let last = laid.pages.last().expect("pages");
+        let texts: Vec<String> = text_items(last)
+            .into_iter()
+            .map(|item| item.text.clone())
+            .collect();
+        let joined = texts.join(" ");
+        assert!(
+            joined.contains("END OF NOTE"),
+            "the tail of the note is drawn: {joined:?}"
+        );
+        let last_page = laid.pages.len().to_string();
+        assert!(
+            texts.iter().any(|text| text == &last_page),
+            "a note continued onto another page draws that page's number: {texts:?}"
+        );
+        let length = vocabulary().render.note_separator_length_pt;
+        assert!(
+            last.items.iter().any(|item| matches!(
+                item,
+                Item::Rule(rule) if (rule.width_pt - length).abs() < page::FIT
+            )),
+            "the continuation page draws the continuation separator"
+        );
+        for page in &laid.pages {
+            assert!(
+                !page
+                    .report
+                    .notes
+                    .iter()
+                    .any(|note| note.contains("did not settle")),
+                "{:?}",
+                page.report.notes
+            );
+        }
+    }
+
+    #[test]
+    fn a_footnote_reference_in_a_table_cell_is_defined_and_its_note_is_drawn() {
+        let blocks = concat!(
+            r#"<w:tbl><w:tblGrid><w:gridCol w:w="9000"/></w:tblGrid><w:tr><w:tc>"#,
+            r#"<w:p><w:r><w:t>Cell</w:t></w:r><w:r><w:footnoteReference w:id="5"/></w:r></w:p>"#,
+            r#"</w:tc></w:tr></w:tbl>"#,
+        );
+        let footnotes = concat!(
+            r#"<w:footnotes>"#,
+            r#"<w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:footnote>"#,
+            r#"<w:footnote w:id="5"><w:p><w:r><w:footnoteRef/></w:r><w:r><w:t> Cell note</w:t></w:r></w:p></w:footnote>"#,
+            r#"</w:footnotes>"#,
+        );
+        let parts = package(&[
+            ("word/document.xml", body(blocks, SECTION).as_bytes()),
+            ("word/footnotes.xml", footnotes.as_bytes()),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        let texts: Vec<String> = text_items(page)
+            .into_iter()
+            .map(|item| item.text.clone())
+            .collect();
+        let joined = texts.join(" ");
+        assert!(joined.contains("Cell note"), "the note is drawn: {texts:?}");
+        assert!(
+            joined.contains("Cell"),
+            "the cell's own text is drawn: {texts:?}"
+        );
+        assert!(
+            texts.iter().any(|text| text == "1"),
+            "the cell's reference mark is drawn: {texts:?}"
+        );
+        assert!(
+            !page
+                .report
+                .notes
+                .iter()
+                .any(|note| note.contains("undefined")),
+            "the note the cell references is defined: {:?}",
+            page.report.notes
+        );
+    }
+
+    #[test]
+    fn a_created_footnotes_part_states_its_separator() {
+        let blocks =
+            r#"<w:p><w:r><w:t>Host</w:t></w:r><w:r><w:footnoteReference w:id="1"/></w:r></w:p>"#;
+        let footnotes = include_str!("../../assets/docx-create/footnotes.xml");
+        let footnotes = footnotes
+            .strip_prefix(r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#)
+            .unwrap_or(footnotes)
+            .replace(
+                "</w:footnotes>",
+                r#"<w:footnote w:id="1"><w:p><w:r><w:footnoteRef/></w:r><w:r><w:t>Note text</w:t></w:r></w:p></w:footnote></w:footnotes>"#,
+            );
+        let parts = package(&[
+            ("word/document.xml", body(blocks, SECTION).as_bytes()),
+            ("word/footnotes.xml", footnotes.as_bytes()),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let length = vocabulary().render.note_separator_length_pt;
+        assert!(
+            laid.pages[0].items.iter().any(|item| matches!(
+                item,
+                Item::Rule(rule) if (rule.width_pt - length).abs() < page::FIT
+            )),
+            "the created part's separator is drawn"
+        );
+    }
+
+    #[test]
+    fn a_custom_separator_is_named_not_drawn() {
+        let blocks =
+            r#"<w:p><w:r><w:t>Host</w:t></w:r><w:r><w:footnoteReference w:id="1"/></w:r></w:p>"#;
+        let footnotes = concat!(
+            r#"<w:footnotes>"#,
+            r#"<w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:t>Custom</w:t></w:r></w:p></w:footnote>"#,
+            r#"<w:footnote w:id="1"><w:p><w:r><w:footnoteRef/></w:r><w:r><w:t>Note text</w:t></w:r></w:p></w:footnote>"#,
+            r#"</w:footnotes>"#,
+        );
+        let parts = package(&[
+            ("word/document.xml", body(blocks, SECTION).as_bytes()),
+            ("word/footnotes.xml", footnotes.as_bytes()),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert!(
+            laid.notes
+                .iter()
+                .any(|note| note == vocabulary().marks.get("render_note_separator_custom")),
+            "{:?}",
+            laid.notes
+        );
+    }
+
+    #[test]
+    fn a_hidden_run_is_not_drawn() {
+        let blocks = r#"<w:p><w:r><w:t xml:space="preserve">Shown </w:t></w:r><w:r><w:rPr><w:vanish/></w:rPr><w:t>secret</w:t></w:r></w:p>"#;
+        let laid = laid_out(&alone(blocks), Faces::carried()).expect("it renders");
+        let texts: Vec<String> = text_items(&laid.pages[0])
+            .into_iter()
+            .map(|item| item.text.clone())
+            .collect();
+        assert!(
+            texts.iter().all(|text| !text.contains("secret")),
+            "{texts:?}"
+        );
+        assert!(texts.iter().any(|text| text.contains("Shown")), "{texts:?}");
+    }
+
+    #[test]
+    fn a_run_hidden_through_a_character_style_based_on_chain_is_not_drawn() {
+        let blocks = r#"<w:p><w:r><w:t xml:space="preserve">Shown </w:t></w:r><w:r><w:rPr><w:rStyle w:val="Derived"/></w:rPr><w:t>secret</w:t></w:r></w:p>"#;
+        let styles = concat!(
+            r#"<w:styles>"#,
+            r#"<w:style w:type="character" w:styleId="Base"><w:rPr><w:vanish/></w:rPr></w:style>"#,
+            r#"<w:style w:type="character" w:styleId="Derived"><w:basedOn w:val="Base"/></w:style>"#,
+            r#"</w:styles>"#,
+        );
+        let parts = package(&[
+            ("word/document.xml", body(blocks, SECTION).as_bytes()),
+            ("word/styles.xml", styles.as_bytes()),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let texts: Vec<String> = text_items(&laid.pages[0])
+            .into_iter()
+            .map(|item| item.text.clone())
+            .collect();
+        assert!(
+            texts.iter().all(|text| !text.contains("secret")),
+            "{texts:?}"
+        );
+        assert!(texts.iter().any(|text| text.contains("Shown")), "{texts:?}");
+    }
+
+    #[test]
+    fn a_table_cell_whose_first_line_opens_with_a_larger_superscript_draws_both() {
+        let blocks = concat!(
+            r#"<w:tbl><w:tblGrid><w:gridCol w:w="9000"/></w:tblGrid><w:tr><w:tc>"#,
+            r#"<w:p><w:r><w:rPr><w:sz w:val="28"/><w:vertAlign w:val="superscript"/></w:rPr>"#,
+            r#"<w:t>2</w:t></w:r><w:r><w:t xml:space="preserve"> body text</w:t></w:r></w:p>"#,
+            r#"</w:tc></w:tr></w:tbl>"#,
+        );
+        let laid = laid_out(&alone(blocks), Faces::carried()).expect("it renders");
+        let texts: Vec<String> = text_items(&laid.pages[0])
+            .into_iter()
+            .map(|item| item.text.clone())
+            .collect();
+        let joined = texts.join(" ");
+        assert!(joined.contains('2'), "the superscript is drawn: {texts:?}");
+        assert!(
+            joined.contains("body text"),
+            "the body text is drawn: {texts:?}"
+        );
+    }
+
+    #[test]
+    fn an_endnote_stated_at_the_section_end_continues_the_last_body_page() {
+        let blocks = concat!(
+            r#"<w:p><w:r><w:t>Body text</w:t></w:r>"#,
+            r#"<w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:endnoteReference w:id="1"/></w:r></w:p>"#,
+        );
+        let endnotes = concat!(
+            r#"<w:endnotes>"#,
+            r#"<w:endnote w:id="1"><w:p><w:r><w:endnoteRef/></w:r><w:r><w:t> The endnote.</w:t></w:r></w:p></w:endnote>"#,
+            r#"</w:endnotes>"#,
+        );
+        let settings =
+            r#"<w:settings><w:endnotePr><w:pos w:val="sectEnd"/></w:endnotePr></w:settings>"#;
+        let parts = package(&[
+            ("word/document.xml", body(blocks, SECTION).as_bytes()),
+            ("word/endnotes.xml", endnotes.as_bytes()),
+            ("word/settings.xml", settings.as_bytes()),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert_eq!(
+            laid.pages.len(),
+            1,
+            "the endnote stays on the last body page"
+        );
+        let texts: Vec<String> = text_items(&laid.pages[0])
+            .into_iter()
+            .map(|item| item.text.clone())
+            .collect();
+        assert!(texts.join(" ").contains("The endnote."), "{texts:?}");
+    }
+
+    #[test]
+    fn an_endnote_stated_at_the_document_end_starts_a_new_page() {
+        let blocks = concat!(
+            r#"<w:p><w:r><w:t>Body text</w:t></w:r>"#,
+            r#"<w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:endnoteReference w:id="1"/></w:r></w:p>"#,
+        );
+        let section = concat!(
+            r#"<w:sectPr><w:endnotePr><w:pos w:val="docEnd"/></w:endnotePr>"#,
+            r#"<w:pgSz w:w="11906" w:h="16838"/>"#,
+            r#"<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="708" w:footer="708"/></w:sectPr>"#,
+        );
+        let endnotes = concat!(
+            r#"<w:endnotes>"#,
+            r#"<w:endnote w:id="1"><w:p><w:r><w:endnoteRef/></w:r><w:r><w:t> The endnote.</w:t></w:r></w:p></w:endnote>"#,
+            r#"</w:endnotes>"#,
+        );
+        let settings =
+            r#"<w:settings><w:endnotePr><w:pos w:val="sectEnd"/></w:endnotePr></w:settings>"#;
+        let parts = package(&[
+            ("word/document.xml", body(blocks, section).as_bytes()),
+            ("word/endnotes.xml", endnotes.as_bytes()),
+            ("word/settings.xml", settings.as_bytes()),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert_eq!(laid.pages.len(), 2, "the endnote story starts a new page");
+        let body_texts: Vec<String> = text_items(&laid.pages[0])
+            .into_iter()
+            .map(|item| item.text.clone())
+            .collect();
+        assert!(
+            !body_texts.join(" ").contains("The endnote."),
+            "{body_texts:?}"
+        );
+        let story_texts: Vec<String> = text_items(&laid.pages[1])
+            .into_iter()
+            .map(|item| item.text.clone())
+            .collect();
+        assert!(
+            story_texts.join(" ").contains("The endnote."),
+            "{story_texts:?}"
+        );
+    }
+
+    #[test]
+    fn a_footnote_reference_in_a_header_is_placed_on_its_page() {
+        let section = SECTION.replace(
+            "<w:sectPr>",
+            r#"<w:sectPr><w:headerReference w:type="default" r:id="rIdH"/>"#,
+        );
+        let blocks = r"<w:p><w:r><w:t>Body text</w:t></w:r></w:p>";
+        let header = r#"<w:hdr><w:p><w:r><w:footnoteReference w:id="5"/></w:r></w:p></w:hdr>"#;
+        let footnotes = concat!(
+            r#"<w:footnotes>"#,
+            r#"<w:footnote w:id="5"><w:p><w:r><w:footnoteRef/></w:r><w:r><w:t> Header note</w:t></w:r></w:p></w:footnote>"#,
+            r#"</w:footnotes>"#,
+        );
+        let rels = concat!(
+            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
+            r#"<Relationship Id="rIdH" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml"/>"#,
+            r#"</Relationships>"#,
+        );
+        let parts = package(&[
+            ("word/document.xml", body(blocks, &section).as_bytes()),
+            ("word/_rels/document.xml.rels", rels.as_bytes()),
+            ("word/header1.xml", header.as_bytes()),
+            ("word/footnotes.xml", footnotes.as_bytes()),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert_eq!(laid.pages.len(), 1);
+        let texts: Vec<String> = text_items(&laid.pages[0])
+            .into_iter()
+            .map(|item| item.text.clone())
+            .collect();
+        assert!(
+            texts.join(" ").contains("Header note"),
+            "the header's note is drawn: {texts:?}"
+        );
+        assert!(
+            !laid
+                .unshown
+                .iter()
+                .any(|line| line.contains("unreferenced footnote")),
+            "{:?}",
+            laid.unshown
+        );
+        assert!(
+            !laid.pages[0]
+                .report
+                .notes
+                .iter()
+                .any(|note| note.contains("did not settle")),
+            "{:?}",
+            laid.pages[0].report.notes
+        );
+    }
+
+    #[test]
+    fn a_section_states_the_start_of_a_continuous_restart() {
+        let blocks =
+            r#"<w:p><w:r><w:t>Body</w:t></w:r><w:r><w:footnoteReference w:id="1"/></w:r></w:p>"#;
+        let section = concat!(
+            r#"<w:sectPr><w:footnotePr><w:numFmt w:val="lowerRoman"/>"#,
+            r#"<w:numStart w:val="5"/></w:footnotePr>"#,
+            r#"<w:pgSz w:w="11906" w:h="16838"/>"#,
+            r#"<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440""#,
+            r#" w:header="708" w:footer="708"/></w:sectPr>"#,
+        );
+        let footnotes = concat!(
+            r#"<w:footnotes>"#,
+            r#"<w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:footnote>"#,
+            r#"<w:footnote w:id="1"><w:p><w:r><w:footnoteRef/></w:r><w:r><w:t> Note</w:t></w:r></w:p></w:footnote>"#,
+            r#"</w:footnotes>"#,
+        );
+        let parts = package(&[
+            ("word/document.xml", body(blocks, section).as_bytes()),
+            ("word/footnotes.xml", footnotes.as_bytes()),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let texts: Vec<String> = text_items(&laid.pages[0])
+            .into_iter()
+            .map(|item| item.text.clone())
+            .collect();
+        assert_eq!(
+            texts.iter().filter(|text| *text == "v").count(),
+            2,
+            "{texts:?}"
+        );
+    }
+
+    #[test]
+    fn an_endnote_section_states_the_start_of_a_continuous_restart() {
+        let blocks =
+            r#"<w:p><w:r><w:t>Body</w:t></w:r><w:r><w:endnoteReference w:id="1"/></w:r></w:p>"#;
+        let section = concat!(
+            r#"<w:sectPr><w:endnotePr><w:numFmt w:val="decimal"/>"#,
+            r#"<w:numStart w:val="5"/></w:endnotePr>"#,
+            r#"<w:pgSz w:w="11906" w:h="16838"/>"#,
+            r#"<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440""#,
+            r#" w:header="708" w:footer="708"/></w:sectPr>"#,
+        );
+        let endnotes = concat!(
+            r#"<w:endnotes>"#,
+            r#"<w:endnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:endnote>"#,
+            r#"<w:endnote w:id="1"><w:p><w:r><w:endnoteRef/></w:r><w:r><w:t> Note</w:t></w:r></w:p></w:endnote>"#,
+            r#"</w:endnotes>"#,
+        );
+        let parts = package(&[
+            ("word/document.xml", body(blocks, section).as_bytes()),
+            ("word/endnotes.xml", endnotes.as_bytes()),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let count = laid
+            .pages
+            .iter()
+            .flat_map(|page| text_items(page))
+            .filter(|item| item.text == "5")
+            .count();
+        assert_eq!(count, 2, "the mark and the note both draw the stated start");
+    }
+
+    #[test]
+    fn a_continuous_section_break_mid_page_renumbers_the_notes_after_it() {
+        let section0 = concat!(
+            r#"<w:p><w:pPr><w:sectPr><w:pgSz w:w="11906" w:h="16838"/>"#,
+            r#"<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440""#,
+            r#" w:header="708" w:footer="708"/></w:sectPr></w:pPr>"#,
+            r#"<w:r><w:t>One</w:t></w:r><w:r><w:footnoteReference w:id="1"/></w:r></w:p>"#,
+        );
+        let section1 = concat!(
+            r#"<w:p><w:pPr><w:sectPr><w:type w:val="continuous"/>"#,
+            r#"<w:footnotePr><w:numFmt w:val="upperLetter"/></w:footnotePr>"#,
+            r#"<w:pgSz w:w="11906" w:h="16838"/>"#,
+            r#"<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440""#,
+            r#" w:header="708" w:footer="708"/></w:sectPr></w:pPr>"#,
+            r#"<w:r><w:t>Two</w:t></w:r><w:r><w:footnoteReference w:id="2"/></w:r></w:p>"#,
+        );
+        let last = concat!(
+            r#"<w:sectPr><w:type w:val="continuous"/><w:pgSz w:w="11906" w:h="16838"/>"#,
+            r#"<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440""#,
+            r#" w:header="708" w:footer="708"/></w:sectPr>"#,
+        );
+        let footnotes = concat!(
+            r#"<w:footnotes>"#,
+            r#"<w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:footnote>"#,
+            r#"<w:footnote w:id="1"><w:p><w:r><w:footnoteRef/></w:r><w:r><w:t> First</w:t></w:r></w:p></w:footnote>"#,
+            r#"<w:footnote w:id="2"><w:p><w:r><w:footnoteRef/></w:r><w:r><w:t> Second</w:t></w:r></w:p></w:footnote>"#,
+            r#"</w:footnotes>"#,
+        );
+        let blocks = format!("{section0}{section1}");
+        let parts = package(&[
+            ("word/document.xml", body(&blocks, last).as_bytes()),
+            ("word/footnotes.xml", footnotes.as_bytes()),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert_eq!(laid.pages.len(), 1);
+        let texts: Vec<String> = text_items(&laid.pages[0])
+            .into_iter()
+            .map(|item| item.text.clone())
+            .collect();
+        assert!(
+            texts.iter().filter(|text| *text == "1").count() >= 2
+                && texts.iter().filter(|text| *text == "B").count() >= 2,
+            "the notes before and after the break number by their own section: {texts:?}"
+        );
+    }
+
+    #[test]
+    fn a_note_draws_the_page_it_stands_on_and_the_document_s_page_count() {
+        let blocks = concat!(
+            r#"<w:p><w:r><w:t>First page</w:t></w:r></w:p>"#,
+            r#"<w:p><w:r><w:br w:type="page"/></w:r><w:r><w:t>Second page</w:t></w:r>"#,
+            r#"<w:r><w:footnoteReference w:id="1"/></w:r></w:p>"#,
+        );
+        let footnotes = concat!(
+            r#"<w:footnotes>"#,
+            r#"<w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:footnote>"#,
+            r#"<w:footnote w:id="1"><w:p><w:r><w:footnoteRef/></w:r><w:r><w:t xml:space="preserve"> See page </w:t></w:r>"#,
+            r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> PAGE </w:instrText></w:r>"#,
+            r#"<w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>"#,
+            r#"<w:r><w:t xml:space="preserve"> of </w:t></w:r>"#,
+            r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> NUMPAGES </w:instrText></w:r>"#,
+            r#"<w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>"#,
+            r#"</w:p></w:footnote></w:footnotes>"#,
+        );
+        let parts = package(&[
+            ("word/document.xml", body(blocks, SECTION).as_bytes()),
+            ("word/footnotes.xml", footnotes.as_bytes()),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert_eq!(laid.pages.len(), 2);
+        let texts: Vec<String> = text_items(&laid.pages[1])
+            .into_iter()
+            .map(|item| item.text.clone())
+            .collect();
+        assert!(
+            texts.iter().filter(|text| *text == "2").count() >= 2,
+            "the note draws its own page and the document's two pages: {texts:?}"
+        );
+    }
+
+    #[test]
+    fn a_comment_anchored_in_an_unreferenced_note_is_named_at_document_level() {
+        let blocks = r"<w:p><w:r><w:t>Body</w:t></w:r></w:p>";
+        let footnotes = concat!(
+            r#"<w:footnotes><w:footnote w:id="1"><w:p><w:commentRangeStart w:id="1"/>"#,
+            r#"<w:r><w:footnoteRef/></w:r><w:r><w:t xml:space="preserve"> Note</w:t></w:r>"#,
+            r#"<w:commentRangeEnd w:id="1"/><w:r><w:commentReference w:id="1"/></w:r></w:p></w:footnote>"#,
+            r#"</w:footnotes>"#,
+        );
+        let comments = concat!(
+            r#"<w:comments><w:comment w:id="1" w:author="Anna">"#,
+            r#"<w:p><w:r><w:t>Note comment</w:t></w:r></w:p></w:comment></w:comments>"#,
+        );
+        let rels = concat!(
+            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
+            r#"<Relationship Id="rIdC" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments" Target="comments.xml"/>"#,
+            r#"</Relationships>"#,
+        );
+        let parts = package(&[
+            ("word/document.xml", body(blocks, SECTION).as_bytes()),
+            ("word/_rels/document.xml.rels", rels.as_bytes()),
+            ("word/footnotes.xml", footnotes.as_bytes()),
+            ("word/comments.xml", comments.as_bytes()),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert!(
+            laid.notes.iter().any(|note| note == "1 comment not drawn"),
+            "{:?}",
+            laid.notes
+        );
+        assert!(
+            !laid.pages[0]
+                .report
+                .notes
+                .iter()
+                .any(|note| note.contains("comment")),
+            "{:?}",
+            laid.pages[0].report.notes
+        );
+    }
+
+    #[test]
+    fn a_comment_after_a_page_break_is_named_on_its_own_page() {
+        let blocks = concat!(
+            r#"<w:p><w:r><w:t>First</w:t></w:r><w:r><w:br w:type="page"/></w:r>"#,
+            r#"<w:r><w:t>Second</w:t></w:r>"#,
+            r#"<w:commentRangeStart w:id="1"/><w:commentRangeEnd w:id="1"/>"#,
+            r#"<w:r><w:commentReference w:id="1"/></w:r></w:p>"#,
+        );
+        let comments = concat!(
+            r#"<w:comments><w:comment w:id="1" w:author="Anna">"#,
+            r#"<w:p><w:r><w:t>Later comment</w:t></w:r></w:p></w:comment></w:comments>"#,
+        );
+        let rels = concat!(
+            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
+            r#"<Relationship Id="rIdC" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments" Target="comments.xml"/>"#,
+            r#"</Relationships>"#,
+        );
+        let parts = package(&[
+            ("word/document.xml", body(blocks, SECTION).as_bytes()),
+            ("word/_rels/document.xml.rels", rels.as_bytes()),
+            ("word/comments.xml", comments.as_bytes()),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert_eq!(laid.pages.len(), 2);
+        assert!(
+            !laid.pages[0]
+                .report
+                .notes
+                .iter()
+                .any(|note| note.contains("comment")),
+            "{:?}",
+            laid.pages[0].report.notes
+        );
+        assert!(
+            laid.pages[1]
+                .report
+                .notes
+                .iter()
+                .any(|note| note == "this page carries 1 comment it does not draw"),
+            "{:?}",
+            laid.pages[1].report.notes
+        );
+    }
+
+    #[test]
+    fn a_note_with_no_room_on_the_page_is_named() {
+        let blocks =
+            r#"<w:p><w:r><w:t>Body</w:t></w:r><w:r><w:footnoteReference w:id="1"/></w:r></w:p>"#;
+        let section = concat!(
+            r#"<w:sectPr><w:pgSz w:w="11906" w:h="16838"/>"#,
+            r#"<w:pgMar w:top="17000" w:right="1440" w:bottom="0" w:left="1440""#,
+            r#" w:header="0" w:footer="0"/></w:sectPr>"#,
+        );
+        let footnotes = concat!(
+            r#"<w:footnotes>"#,
+            r#"<w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:footnote>"#,
+            r#"<w:footnote w:id="1"><w:p><w:r><w:footnoteRef/></w:r><w:r><w:t> Note</w:t></w:r></w:p></w:footnote>"#,
+            r#"</w:footnotes>"#,
+        );
+        let parts = package(&[
+            ("word/document.xml", body(blocks, section).as_bytes()),
+            ("word/footnotes.xml", footnotes.as_bytes()),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert!(
+            laid.notes.iter().any(|note| {
+                note == "1 referenced note not drawn in full: no page had room or the page bound was reached"
+            }),
+            "{:?}",
+            laid.notes
+        );
+    }
+
+    #[test]
+    fn a_note_number_starts_at_its_stated_value_and_never_overflows() {
+        let blocks = concat!(
+            r#"<w:p><w:r><w:t>One</w:t></w:r><w:r><w:footnoteReference w:id="9"/></w:r>"#,
+            r#"<w:r><w:t xml:space="preserve"> Two</w:t></w:r><w:r><w:footnoteReference w:id="4"/></w:r></w:p>"#,
+        );
+        let footnotes = concat!(
+            r#"<w:footnotes>"#,
+            r#"<w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:footnote>"#,
+            r#"<w:footnote w:id="9"><w:p><w:r><w:footnoteRef/></w:r><w:r><w:t> First note</w:t></w:r></w:p></w:footnote>"#,
+            r#"<w:footnote w:id="4"><w:p><w:r><w:footnoteRef/></w:r><w:r><w:t> Second note</w:t></w:r></w:p></w:footnote>"#,
+            r#"</w:footnotes>"#,
+        );
+        let marked = |settings: &str| -> Vec<String> {
+            let parts = package(&[
+                ("word/document.xml", body(blocks, SECTION).as_bytes()),
+                ("word/footnotes.xml", footnotes.as_bytes()),
+                ("word/settings.xml", settings.as_bytes()),
+            ]);
+            let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+            text_items(&laid.pages[0])
+                .into_iter()
+                .map(|item| item.text.clone())
+                .collect()
+        };
+        let started = marked(
+            r#"<w:settings><w:footnotePr><w:numStart w:val="3"/></w:footnotePr></w:settings>"#,
+        );
+        assert!(
+            started.iter().any(|text| text == "3") && started.iter().any(|text| text == "4"),
+            "the notes start at the stated value: {started:?}"
+        );
+        let huge = marked(
+            r#"<w:settings><w:footnotePr><w:numStart w:val="9223372036854775807"/></w:footnotePr></w:settings>"#,
+        );
+        assert!(
+            huge.iter().any(|text| text == "9223372036854775807"),
+            "the counter saturates: {huge:?}"
+        );
+        let negative = marked(
+            r#"<w:settings><w:footnotePr><w:numStart w:val="-4"/></w:footnotePr></w:settings>"#,
+        );
+        assert!(
+            negative.iter().any(|text| text == "0") && negative.iter().any(|text| text == "1"),
+            "a negative start begins at zero: {negative:?}"
+        );
+    }
+
+    #[test]
+    fn a_comment_anchored_in_a_header_is_named_on_its_page_and_not_at_document_level() {
+        let section = SECTION.replace(
+            "<w:sectPr>",
+            r#"<w:sectPr><w:headerReference w:type="default" r:id="rIdH"/>"#,
+        );
+        let blocks = r"<w:p><w:r><w:t>Body text</w:t></w:r></w:p>";
+        let header = concat!(
+            r#"<w:hdr><w:p><w:commentRangeStart w:id="1"/><w:r><w:t>Head</w:t></w:r>"#,
+            r#"<w:commentRangeEnd w:id="1"/><w:r><w:commentReference w:id="1"/></w:r></w:p></w:hdr>"#,
+        );
+        let comments = concat!(
+            r#"<w:comments><w:comment w:id="1" w:author="Anna">"#,
+            r#"<w:p><w:r><w:t>Header note</w:t></w:r></w:p></w:comment></w:comments>"#,
+        );
+        let rels = concat!(
+            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
+            r#"<Relationship Id="rIdH" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml"/>"#,
+            r#"<Relationship Id="rIdC" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments" Target="comments.xml"/>"#,
+            r#"</Relationships>"#,
+        );
+        let parts = package(&[
+            ("word/document.xml", body(blocks, &section).as_bytes()),
+            ("word/_rels/document.xml.rels", rels.as_bytes()),
+            ("word/header1.xml", header.as_bytes()),
+            ("word/comments.xml", comments.as_bytes()),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert!(
+            laid.pages[0]
+                .report
+                .notes
+                .iter()
+                .any(|note| note == "this page carries 1 comment it does not draw"),
+            "{:?}",
+            laid.pages[0].report.notes
+        );
+        assert!(
+            !laid.notes.iter().any(|note| note.contains("comment")),
+            "{:?}",
+            laid.notes
+        );
+    }
+
+    #[test]
+    fn a_comment_anchored_in_a_note_is_named_on_its_page_and_not_at_document_level() {
+        let blocks =
+            r#"<w:p><w:r><w:t>Host</w:t></w:r><w:r><w:footnoteReference w:id="1"/></w:r></w:p>"#;
+        let footnotes = concat!(
+            r#"<w:footnotes><w:footnote w:id="1"><w:p><w:commentRangeStart w:id="1"/>"#,
+            r#"<w:r><w:footnoteRef/></w:r><w:r><w:t xml:space="preserve"> Note text</w:t></w:r>"#,
+            r#"<w:commentRangeEnd w:id="1"/><w:r><w:commentReference w:id="1"/></w:r></w:p></w:footnote>"#,
+            r#"</w:footnotes>"#,
+        );
+        let comments = concat!(
+            r#"<w:comments><w:comment w:id="1" w:author="Anna">"#,
+            r#"<w:p><w:r><w:t>Note comment</w:t></w:r></w:p></w:comment></w:comments>"#,
+        );
+        let rels = concat!(
+            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
+            r#"<Relationship Id="rIdC" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments" Target="comments.xml"/>"#,
+            r#"</Relationships>"#,
+        );
+        let parts = package(&[
+            ("word/document.xml", body(blocks, SECTION).as_bytes()),
+            ("word/_rels/document.xml.rels", rels.as_bytes()),
+            ("word/footnotes.xml", footnotes.as_bytes()),
+            ("word/comments.xml", comments.as_bytes()),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert!(
+            laid.pages[0]
+                .report
+                .notes
+                .iter()
+                .any(|note| note == "this page carries 1 comment it does not draw"),
+            "{:?}",
+            laid.pages[0].report.notes
+        );
+        assert!(
+            !laid.notes.iter().any(|note| note.contains("comment")),
+            "{:?}",
+            laid.notes
+        );
+    }
+
+    #[test]
+    fn a_comment_on_a_paragraph_that_starts_a_page_is_named_on_that_page() {
+        let blocks = concat!(
+            r#"<w:p><w:r><w:t>First page</w:t></w:r></w:p>"#,
+            r#"<w:p><w:pPr><w:pageBreakBefore/></w:pPr><w:commentRangeStart w:id="1"/>"#,
+            r#"<w:r><w:t>Second page</w:t></w:r><w:commentRangeEnd w:id="1"/>"#,
+            r#"<w:r><w:commentReference w:id="1"/></w:r></w:p>"#,
+        );
+        let comments = concat!(
+            r#"<w:comments><w:comment w:id="1" w:author="Anna">"#,
+            r#"<w:p><w:r><w:t>Second page note</w:t></w:r></w:p></w:comment></w:comments>"#,
+        );
+        let rels = concat!(
+            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
+            r#"<Relationship Id="rIdC" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments" Target="comments.xml"/>"#,
+            r#"</Relationships>"#,
+        );
+        let parts = package(&[
+            ("word/document.xml", body(blocks, SECTION).as_bytes()),
+            ("word/_rels/document.xml.rels", rels.as_bytes()),
+            ("word/comments.xml", comments.as_bytes()),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert_eq!(laid.pages.len(), 2);
+        assert!(
+            laid.pages[0]
+                .report
+                .notes
+                .iter()
+                .all(|note| !note.contains("comment")),
+            "{:?}",
+            laid.pages[0].report.notes
+        );
+        assert!(
+            laid.pages[1]
+                .report
+                .notes
+                .iter()
+                .any(|note| note == "this page carries 1 comment it does not draw"),
+            "{:?}",
+            laid.pages[1].report.notes
+        );
+    }
+
+    #[test]
+    fn a_move_stated_only_as_range_markers_draws_both_halves() {
+        let blocks = concat!(
+            r#"<w:p><w:moveFromRangeStart w:id="1" w:author="Anna"/>"#,
+            r#"<w:r><w:t>Old place</w:t></w:r><w:moveFromRangeEnd w:id="1"/>"#,
+            r#"<w:moveToRangeStart w:id="2" w:author="Anna"/>"#,
+            r#"<w:r><w:t xml:space="preserve"> New place</w:t></w:r><w:moveToRangeEnd w:id="2"/></w:p>"#,
+        );
+        let laid = laid_out(&alone(blocks), Faces::carried()).expect("it renders");
+        let notes = &laid.pages[0].report.notes;
+        assert!(
+            notes
+                .iter()
+                .any(|note| note == "this page draws 2 unaccepted changes by Anna"),
+            "{notes:?}"
+        );
+        let texts: Vec<String> = text_items(&laid.pages[0])
+            .into_iter()
+            .map(|item| item.text.clone())
+            .collect();
+        let joined = texts.join(" ");
+        assert!(
+            joined.contains("Old place") && joined.contains("New place"),
+            "{texts:?}"
+        );
+    }
+
+    #[test]
+    fn a_repeated_footnote_reference_does_not_reserve_room_on_a_later_page() {
+        let footnotes = concat!(
+            r#"<w:footnotes>"#,
+            r#"<w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:footnote>"#,
+            r#"<w:footnote w:id="1"><w:p><w:r><w:footnoteRef/></w:r><w:r><w:t> Note text</w:t></w:r></w:p></w:footnote>"#,
+            r#"</w:footnotes>"#,
+        );
+        for filler in 30..=60 {
+            let mut prefix = String::from(
+                r#"<w:p><w:r><w:t>First</w:t></w:r><w:r><w:footnoteReference w:id="1"/></w:r></w:p>"#,
+            );
+            prefix.push_str(r#"<w:p><w:r><w:br w:type="page"/></w:r></w:p>"#);
+            for n in 1..=filler {
+                write!(
+                    prefix,
+                    r"<w:p><w:r><w:t>Body line {n} fills the page.</w:t></w:r></w:p>"
+                )
+                .expect("a string is always writable");
+            }
+            let control = format!("{prefix}<w:p><w:r><w:t>Host</w:t></w:r></w:p>");
+            let repeated = format!(
+                r#"{prefix}<w:p><w:r><w:t>Host</w:t></w:r><w:r><w:footnoteReference w:id="1"/></w:r></w:p>"#
+            );
+            let render = |blocks: &str| {
+                let parts = package(&[
+                    ("word/document.xml", body(blocks, SECTION).as_bytes()),
+                    ("word/footnotes.xml", footnotes.as_bytes()),
+                ]);
+                laid_out(&parts, Faces::carried()).expect("it renders")
+            };
+            let control = render(&control);
+            let repeated = render(&repeated);
+            let host_page = |laid: &Laid| {
+                laid.pages
+                    .iter()
+                    .position(|page| text_items(page).iter().any(|item| item.text == "Host"))
+                    .expect("Host is drawn")
+            };
+            assert_eq!(
+                host_page(&control),
+                host_page(&repeated),
+                "a repeated reference moves no line at filler {filler}"
+            );
+            assert_eq!(
+                control.pages.len(),
+                repeated.pages.len(),
+                "a repeated reference adds no page at filler {filler}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_continuation_separator_alone_reserves_no_fresh_note_rule() {
+        let blocks = |filler: usize| {
+            let mut blocks = String::new();
+            for n in 1..=filler {
+                write!(
+                    blocks,
+                    r"<w:p><w:r><w:t>Body line {n} fills the page.</w:t></w:r></w:p>"
+                )
+                .expect("a string is always writable");
+            }
+            blocks.push_str(
+                r#"<w:p><w:r><w:t>Host</w:t></w:r><w:r><w:footnoteReference w:id="1"/></w:r></w:p>"#,
+            );
+            blocks
+        };
+        let footnotes = |continuation: bool| {
+            let continuation = if continuation {
+                r#"<w:footnote w:type="continuationSeparator" w:id="0"><w:p><w:r><w:continuationSeparator/></w:r></w:p></w:footnote>"#
+            } else {
+                ""
+            };
+            format!(
+                concat!(
+                    r#"<w:footnotes>"#,
+                    r#"<w:footnote w:id="1"><w:p><w:r><w:footnoteRef/></w:r><w:r><w:t> Note text</w:t></w:r></w:p></w:footnote>"#,
+                    r#"{continuation}</w:footnotes>"#,
+                ),
+                continuation = continuation
+            )
+        };
+        for filler in 35..=55 {
+            let render = |continuation: bool| {
+                let parts = package(&[
+                    (
+                        "word/document.xml",
+                        body(&blocks(filler), SECTION).as_bytes(),
+                    ),
+                    ("word/footnotes.xml", footnotes(continuation).as_bytes()),
+                ]);
+                laid_out(&parts, Faces::carried()).expect("it renders")
+            };
+            let plain = render(false);
+            let continued = render(true);
+            let host_page = |laid: &Laid| {
+                laid.pages
+                    .iter()
+                    .position(|page| text_items(page).iter().any(|item| item.text == "Host"))
+                    .expect("Host is drawn")
+            };
+            assert_eq!(
+                host_page(&plain),
+                host_page(&continued),
+                "a continuation-only footnote part reserves no fresh rule at filler {filler}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_footnote_on_the_last_line_moves_with_its_reference() {
+        let footnotes = concat!(
+            r#"<w:footnotes>"#,
+            r#"<w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:footnote>"#,
+            r#"<w:footnote w:id="1"><w:p><w:r><w:footnoteRef/></w:r><w:r><w:t> Note text</w:t></w:r></w:p></w:footnote>"#,
+            r#"</w:footnotes>"#,
+        );
+        for filler in 40..=60 {
+            let mut blocks = String::new();
+            for n in 1..=filler {
+                write!(
+                    blocks,
+                    r"<w:p><w:r><w:t>Body line {n} fills the page.</w:t></w:r></w:p>"
+                )
+                .expect("a string is always writable");
+            }
+            blocks.push_str(
+                r#"<w:p><w:r><w:t>Host</w:t></w:r><w:r><w:footnoteReference w:id="1"/></w:r></w:p>"#,
+            );
+            let parts = package(&[
+                ("word/document.xml", body(&blocks, SECTION).as_bytes()),
+                ("word/footnotes.xml", footnotes.as_bytes()),
+            ]);
+            let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+            for page in &laid.pages {
+                assert!(
+                    !page
+                        .report
+                        .notes
+                        .iter()
+                        .any(|note| note.contains("did not settle")),
+                    "{:?}",
+                    page.report.notes
+                );
+            }
+            let host = laid
+                .pages
+                .iter()
+                .find(|page| text_items(page).into_iter().any(|item| item.text == "Host"));
+            let host = host.expect("the reference line is drawn");
+            let host_text: String = text_items(host)
+                .into_iter()
+                .map(|item| item.text.clone())
+                .collect::<Vec<_>>()
+                .join(" ");
+            assert!(
+                host_text.contains("Note text"),
+                "the note stays with its reference at filler {filler}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_endnote_at_section_end_on_a_full_page_settles() {
+        let endnotes = concat!(
+            r#"<w:endnotes>"#,
+            r#"<w:endnote w:id="1"><w:p><w:r><w:endnoteRef/></w:r><w:r><w:t> End note.</w:t></w:r></w:p></w:endnote>"#,
+            r#"</w:endnotes>"#,
+        );
+        let settings =
+            r#"<w:settings><w:endnotePr><w:pos w:val="sectEnd"/></w:endnotePr></w:settings>"#;
+        for filler in 45..=55 {
+            let mut blocks = String::new();
+            for n in 1..=filler {
+                write!(
+                    blocks,
+                    r"<w:p><w:r><w:t>Body line {n} fills the page.</w:t></w:r></w:p>"
+                )
+                .expect("a string is always writable");
+            }
+            blocks.push_str(
+                r#"<w:p><w:r><w:t>Host</w:t></w:r><w:r><w:endnoteReference w:id="1"/></w:r></w:p>"#,
+            );
+            let parts = package(&[
+                ("word/document.xml", body(&blocks, SECTION).as_bytes()),
+                ("word/endnotes.xml", endnotes.as_bytes()),
+                ("word/settings.xml", settings.as_bytes()),
+            ]);
+            let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+            for page in &laid.pages {
+                assert!(
+                    !page
+                        .report
+                        .notes
+                        .iter()
+                        .any(|note| note.contains("did not settle")),
+                    "filler {filler}: {:?}",
+                    page.report.notes
+                );
+            }
+            assert!(
+                laid.pages.iter().any(|page| text_items(page)
+                    .into_iter()
+                    .map(|item| item.text.clone())
+                    .collect::<Vec<_>>()
+                    .join(" ")
+                    .contains("End note.")),
+                "the endnote is drawn at filler {filler}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_nested_footnote_reference_places_its_note() {
+        let blocks =
+            r#"<w:p><w:r><w:t>Host</w:t></w:r><w:r><w:footnoteReference w:id="1"/></w:r></w:p>"#;
+        let footnotes = concat!(
+            r#"<w:footnotes>"#,
+            r#"<w:footnote w:id="1"><w:p><w:r><w:footnoteRef/></w:r><w:r><w:t> Outer</w:t></w:r>"#,
+            r#"<w:r><w:footnoteReference w:id="2"/></w:r></w:p></w:footnote>"#,
+            r#"<w:footnote w:id="2"><w:p><w:r><w:footnoteRef/></w:r><w:r><w:t> Nested note.</w:t></w:r></w:p></w:footnote>"#,
+            r#"</w:footnotes>"#,
+        );
+        let parts = package(&[
+            ("word/document.xml", body(blocks, SECTION).as_bytes()),
+            ("word/footnotes.xml", footnotes.as_bytes()),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let joined: String = laid
+            .pages
+            .iter()
+            .flat_map(text_items)
+            .map(|item| item.text.clone())
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(joined.contains("Nested note."), "{joined:?}");
+        assert!(
+            !laid
+                .unshown
+                .iter()
+                .any(|line| line.contains("unreferenced footnote")),
+            "{:?}",
+            laid.unshown
+        );
+    }
+
+    #[test]
+    fn an_empty_author_draws_as_anonymous() {
+        let blocks = r#"<w:p><w:ins w:author=""><w:r><w:t>new</w:t></w:r></w:ins></w:p>"#;
+        let laid = laid_out(&alone(blocks), Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        let colour = rgb(vocabulary().render.revision_anonymous_colour);
+        assert!(
+            page.items.iter().any(|item| matches!(
+                item,
+                Item::Rule(rule) if near_colour(rule.colour, colour)
+            )),
+            "an empty author draws in the anonymous colour"
+        );
+        assert!(
+            page.report
+                .notes
+                .iter()
+                .any(|note| note == "this page draws 1 unaccepted change"),
+            "{:?}",
+            page.report.notes
+        );
+    }
+
+    #[test]
+    fn header_and_footer_note_references_are_numbered_headers_first() {
+        let section = SECTION.replace(
+            "<w:sectPr>",
+            r#"<w:sectPr><w:headerReference w:type="default" r:id="rIdH"/><w:footerReference w:type="default" r:id="rIdF"/>"#,
+        );
+        let blocks = r"<w:p><w:r><w:t>Body text</w:t></w:r></w:p>";
+        let header = r#"<w:hdr><w:p><w:r><w:footnoteReference w:id="5"/></w:r></w:p></w:hdr>"#;
+        let footer = r#"<w:ftr><w:p><w:r><w:footnoteReference w:id="6"/></w:r></w:p></w:ftr>"#;
+        let footnotes = concat!(
+            r#"<w:footnotes>"#,
+            r#"<w:footnote w:id="5"><w:p><w:r><w:footnoteRef/></w:r><w:r><w:t> Header note</w:t></w:r></w:p></w:footnote>"#,
+            r#"<w:footnote w:id="6"><w:p><w:r><w:footnoteRef/></w:r><w:r><w:t> Footer note</w:t></w:r></w:p></w:footnote>"#,
+            r#"</w:footnotes>"#,
+        );
+        let rels = concat!(
+            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
+            r#"<Relationship Id="rIdH" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml"/>"#,
+            r#"<Relationship Id="rIdF" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/>"#,
+            r#"</Relationships>"#,
+        );
+        let parts = package(&[
+            ("word/document.xml", body(blocks, &section).as_bytes()),
+            ("word/_rels/document.xml.rels", rels.as_bytes()),
+            ("word/header1.xml", header.as_bytes()),
+            ("word/footer1.xml", footer.as_bytes()),
+            ("word/footnotes.xml", footnotes.as_bytes()),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let items = text_items(&laid.pages[0]);
+        let number = |text: &str| {
+            items
+                .iter()
+                .find(|item| item.text == text)
+                .map(|item| item.geometry.baseline_pt)
+        };
+        let one = number("1").expect("the header's number is drawn");
+        let two = number("2").expect("the footer's number is drawn");
+        assert!(
+            one < two,
+            "the header is numbered before the footer: {one} vs {two}"
+        );
+    }
+
+    #[test]
+    fn a_note_split_across_pages_reports_a_later_line_on_its_own_page() {
+        let blocks =
+            r#"<w:p><w:r><w:t>Host</w:t></w:r><w:r><w:footnoteReference w:id="1"/></w:r></w:p>"#;
+        let long = "The note keeps running down the page and overleaf. ".repeat(120);
+        let footnotes = format!(
+            concat!(
+                r#"<w:footnotes>"#,
+                r#"<w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:footnote>"#,
+                r#"<w:footnote w:id="1"><w:p><w:r><w:footnoteRef/></w:r><w:r><w:t xml:space="preserve"> {long}END</w:t></w:r>"#,
+                r#"<w:r><w:footnoteReference w:id="99"/></w:r></w:p></w:footnote>"#,
+                r#"</w:footnotes>"#,
+            ),
+            long = long
+        );
+        let parts = package(&[
+            ("word/document.xml", body(blocks, SECTION).as_bytes()),
+            ("word/footnotes.xml", footnotes.as_bytes()),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let end = laid
+            .pages
+            .iter()
+            .position(|page| {
+                text_items(page)
+                    .into_iter()
+                    .map(|item| item.text.clone())
+                    .collect::<Vec<_>>()
+                    .join(" ")
+                    .contains("END")
+            })
+            .expect("the note's end is drawn");
+        assert!(
+            laid.pages[end]
+                .report
+                .notes
+                .iter()
+                .any(|note| note.contains("undefined footnote 99")),
+            "{:?}",
+            laid.pages[end].report.notes
+        );
+        assert!(
+            laid.pages[..end].iter().all(|page| !page
+                .report
+                .notes
+                .iter()
+                .any(|note| note.contains("undefined footnote 99"))),
+            "the note belongs to the page its line lands on"
+        );
+    }
+
+    #[test]
+    fn a_split_note_reports_a_later_tables_finding_on_its_page() {
+        let blocks =
+            r#"<w:p><w:r><w:t>Host</w:t></w:r><w:r><w:footnoteReference w:id="1"/></w:r></w:p>"#;
+        let long = "The note keeps running down the page and overleaf. ".repeat(120);
+        let footnotes = format!(
+            concat!(
+                r#"<w:footnotes>"#,
+                r#"<w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:footnote>"#,
+                r#"<w:footnote w:id="1"><w:p><w:r><w:footnoteRef/></w:r><w:r><w:t xml:space="preserve"> {long}</w:t></w:r></w:p>"#,
+                r#"<w:tbl><w:tblPr><w:tblPrChange w:id="5" w:author="Anna"><w:tblPr/></w:tblPrChange></w:tblPr>"#,
+                r#"<w:tr><w:tc><w:p><w:r><w:t>LATE CELL</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#,
+                r#"</w:footnote></w:footnotes>"#,
+            ),
+            long = long
+        );
+        let parts = package(&[
+            ("word/document.xml", body(blocks, SECTION).as_bytes()),
+            ("word/footnotes.xml", footnotes.as_bytes()),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let late = laid
+            .pages
+            .iter()
+            .position(|page| {
+                text_items(page)
+                    .into_iter()
+                    .map(|item| item.text.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" ")
+                    .contains("LATE CELL")
+            })
+            .expect("the table is drawn");
+        assert!(
+            laid.pages[late]
+                .report
+                .unshown
+                .count(UnshownKind::TableRevision)
+                > 0,
+            "{:?}",
+            laid.pages[late].report.unshown
+        );
+        assert!(
+            laid.pages[..late].iter().all(|page| page
+                .report
+                .unshown
+                .count(UnshownKind::TableRevision)
+                == 0),
+            "the table's finding belongs to the page drawing its line"
+        );
+    }
+
+    #[test]
+    fn a_body_reference_to_a_header_note_reserves_no_room() {
+        let section = SECTION.replace(
+            "<w:sectPr>",
+            r#"<w:sectPr><w:headerReference w:type="default" r:id="rIdH"/>"#,
+        );
+        let header = r#"<w:hdr><w:p><w:r><w:footnoteReference w:id="5"/></w:r></w:p></w:hdr>"#;
+        let footnotes = concat!(
+            r#"<w:footnotes>"#,
+            r#"<w:footnote w:id="5"><w:p><w:r><w:footnoteRef/></w:r><w:r><w:t> Header note</w:t></w:r></w:p></w:footnote>"#,
+            r#"</w:footnotes>"#,
+        );
+        let rels = concat!(
+            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
+            r#"<Relationship Id="rIdH" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml"/>"#,
+            r#"</Relationships>"#,
+        );
+        let render = |filler: usize, duplicate: bool| {
+            let mut blocks = String::new();
+            for line in 1..=filler {
+                write!(
+                    blocks,
+                    r"<w:p><w:r><w:t>Line {line} fills the page.</w:t></w:r></w:p>"
+                )
+                .expect("a string is always writable");
+            }
+            blocks.push_str(r"<w:p><w:r><w:t>Tail</w:t></w:r>");
+            if duplicate {
+                blocks.push_str(r#"<w:r><w:footnoteReference w:id="5"/></w:r>"#);
+            }
+            blocks.push_str("</w:p>");
+            let parts = package(&[
+                ("word/document.xml", body(&blocks, &section).as_bytes()),
+                ("word/_rels/document.xml.rels", rels.as_bytes()),
+                ("word/header1.xml", header.as_bytes()),
+                ("word/footnotes.xml", footnotes.as_bytes()),
+            ]);
+            laid_out(&parts, Faces::carried()).expect("it renders")
+        };
+        let tail_page = |laid: &Laid| {
+            laid.pages
+                .iter()
+                .position(|page| text_items(page).into_iter().any(|item| item.text == "Tail"))
+        };
+        for filler in 30..=50 {
+            let control = render(filler, false);
+            let duplicate = render(filler, true);
+            assert_eq!(
+                tail_page(&duplicate),
+                tail_page(&control),
+                "the body reference reserves no room at filler {filler}"
+            );
+            assert_eq!(
+                duplicate.pages.len(),
+                control.pages.len(),
+                "the duplicate reference adds no page at filler {filler}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_table_cell_split_across_pages_keeps_its_footnote_reference_on_its_page() {
+        let footnotes = concat!(
+            r#"<w:footnotes>"#,
+            r#"<w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:footnote>"#,
+            r#"<w:footnote w:id="1"><w:p><w:r><w:footnoteRef/></w:r><w:r><w:t> Cell note</w:t></w:r></w:p></w:footnote>"#,
+            r#"</w:footnotes>"#,
+        );
+        for filler in 80..=90 {
+            let mut cell = String::new();
+            for n in 1..=filler {
+                write!(
+                    cell,
+                    r"<w:p><w:r><w:t>Cell line {n} fills the box.</w:t></w:r></w:p>"
+                )
+                .expect("a string is always writable");
+            }
+            cell.push_str(
+                r#"<w:p><w:r><w:t>Host</w:t></w:r><w:r><w:footnoteReference w:id="1"/></w:r></w:p>"#,
+            );
+            let blocks = format!(
+                concat!(
+                    r#"<w:tbl><w:tblGrid><w:gridCol w:w="9000"/></w:tblGrid><w:tr><w:tc>"#,
+                    "{}",
+                    r#"</w:tc></w:tr></w:tbl>"#,
+                ),
+                cell
+            );
+            let parts = package(&[
+                ("word/document.xml", body(&blocks, SECTION).as_bytes()),
+                ("word/footnotes.xml", footnotes.as_bytes()),
+            ]);
+            let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+            assert!(laid.pages.len() >= 2, "the cell splits across pages");
+            let host = laid
+                .pages
+                .iter()
+                .find(|page| text_items(page).into_iter().any(|item| item.text == "Host"))
+                .expect("the reference line is drawn");
+            let host_text: String = text_items(host)
+                .into_iter()
+                .map(|item| item.text.clone())
+                .collect::<Vec<_>>()
+                .join(" ");
+            assert!(
+                host_text.contains("Cell note"),
+                "the cell's note stays with its reference at filler {filler}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_table_cell_revision_spanning_pages_is_reported_on_each_page() {
+        let long = format!("Start {}End", "changed text ".repeat(1000));
+        let blocks = format!(
+            concat!(
+                r#"<w:tbl><w:tblGrid><w:gridCol w:w="9000"/></w:tblGrid><w:tr><w:tc><w:p>"#,
+                r#"<w:ins w:author="Anna"><w:r><w:t xml:space="preserve">{}</w:t></w:r></w:ins>"#,
+                r#"</w:p></w:tc></w:tr></w:tbl>"#,
+            ),
+            long
+        );
+        let laid = laid_out(&alone(&blocks), Faces::carried()).expect("it renders");
+        let mut pages = Vec::new();
+        for (index, page) in laid.pages.iter().enumerate() {
+            let text: String = text_items(page)
+                .into_iter()
+                .map(|item| item.text.clone())
+                .collect::<Vec<_>>()
+                .join(" ");
+            if text.contains("Start") || text.contains("End") {
+                pages.push(index);
+            }
+        }
+        assert!(pages.len() >= 2, "the insertion spans pages: {pages:?}");
+        for index in pages {
+            assert!(
+                laid.pages[index]
+                    .report
+                    .notes
+                    .iter()
+                    .any(|note| note == "this page draws 1 unaccepted change by Anna"),
+                "page {index}: {:?}",
+                laid.pages[index].report.notes
+            );
+        }
+    }
+
+    #[test]
+    fn a_revision_in_a_text_box_inside_a_split_cell_is_reported_on_its_page() {
+        let mut cell = String::new();
+        for n in 1..=60 {
+            write!(
+                cell,
+                r"<w:p><w:r><w:t>Cell line {n} fills the box.</w:t></w:r></w:p>"
+            )
+            .expect("a string is always writable");
+        }
+        cell.push_str(concat!(
+            r#"<w:p><w:r><w:pict><v:shape style="width:200pt;height:100pt">"#,
+            r#"<v:textbox><w:txbxContent><w:p>"#,
+            r#"<w:ins w:author="Anna"><w:r><w:t>Boxed</w:t></w:r></w:ins>"#,
+            r#"</w:p></w:txbxContent></v:textbox></v:shape></w:pict></w:r></w:p>"#,
+        ));
+        let blocks = format!(
+            concat!(
+                r#"<w:tbl><w:tblGrid><w:gridCol w:w="9000"/></w:tblGrid><w:tr><w:tc>"#,
+                "{}",
+                r#"</w:tc></w:tr></w:tbl>"#,
+            ),
+            cell
+        );
+        let laid = laid_out(&alone(&blocks), Faces::carried()).expect("it renders");
+        let page = laid
+            .pages
+            .iter()
+            .find(|page| text_items(page).iter().any(|item| item.text == "Boxed"))
+            .expect("the text box is drawn");
+        assert!(
+            page.report
+                .notes
+                .iter()
+                .any(|note| note == "this page draws 1 unaccepted change by Anna"),
+            "{:?}",
+            page.report.notes
+        );
+    }
+
+    #[test]
+    fn a_hidden_run_comment_in_alternate_content_is_named_and_negative_comments_are_ignored() {
+        let blocks = concat!(
+            r#"<w:p><w:r><w:rPr><w:vanish/></w:rPr><w:t>hidden</w:t>"#,
+            r#"<mc:AlternateContent><mc:Choice Requires="w14">"#,
+            r#"<w:commentReference w:id="1"/></mc:Choice>"#,
+            r#"<mc:Fallback><w:commentReference w:id="1"/></mc:Fallback>"#,
+            r#"</mc:AlternateContent></w:r><w:r><w:t>Visible</w:t></w:r></w:p>"#,
+        );
+        let comments = concat!(
+            r#"<w:comments><w:comment w:id="1" w:author="Anna">"#,
+            r#"<w:p><w:r><w:t>Hidden anchor</w:t></w:r></w:p></w:comment>"#,
+            r#"<w:comment w:id="-2" w:author="Anna"><w:p><w:r><w:t>Bad id</w:t></w:r></w:p></w:comment></w:comments>"#,
+        );
+        let rels = concat!(
+            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
+            r#"<Relationship Id="rIdC" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments" Target="comments.xml"/>"#,
+            r#"</Relationships>"#,
+        );
+        let parts = package(&[
+            ("word/document.xml", body(blocks, SECTION).as_bytes()),
+            ("word/_rels/document.xml.rels", rels.as_bytes()),
+            ("word/comments.xml", comments.as_bytes()),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert!(
+            laid.pages[0]
+                .report
+                .notes
+                .iter()
+                .any(|note| note == "this page carries 1 comment it does not draw"),
+            "{:?}",
+            laid.pages[0].report.notes
+        );
+        assert!(
+            !laid.notes.iter().any(|note| note.contains("comment")),
+            "{:?}",
+            laid.notes
+        );
+    }
+
+    #[test]
+    fn nested_footnote_references_are_numbered_uniquely() {
+        let blocks = concat!(
+            r#"<w:p><w:r><w:t>Host</w:t></w:r><w:r><w:footnoteReference w:id="1"/></w:r>"#,
+            r#"<w:r><w:footnoteReference w:id="3"/></w:r></w:p>"#,
+        );
+        let footnotes = concat!(
+            r#"<w:footnotes>"#,
+            r#"<w:footnote w:id="1"><w:p><w:r><w:footnoteRef/></w:r><w:r><w:t> One</w:t></w:r>"#,
+            r#"<w:r><w:footnoteReference w:id="2"/></w:r></w:p></w:footnote>"#,
+            r#"<w:footnote w:id="2"><w:p><w:r><w:footnoteRef/></w:r><w:r><w:t> Two</w:t></w:r></w:p></w:footnote>"#,
+            r#"<w:footnote w:id="3"><w:p><w:r><w:footnoteRef/></w:r><w:r><w:t> Three</w:t></w:r>"#,
+            r#"<w:r><w:footnoteReference w:id="4"/></w:r></w:p></w:footnote>"#,
+            r#"<w:footnote w:id="4"><w:p><w:r><w:footnoteRef/></w:r><w:r><w:t> Four</w:t></w:r></w:p></w:footnote>"#,
+            r#"</w:footnotes>"#,
+        );
+        let parts = package(&[
+            ("word/document.xml", body(blocks, SECTION).as_bytes()),
+            ("word/footnotes.xml", footnotes.as_bytes()),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let numbers: BTreeSet<String> = laid
+            .pages
+            .iter()
+            .flat_map(text_items)
+            .filter(|item| matches!(item.text.as_str(), "1" | "2" | "3" | "4"))
+            .map(|item| item.text.clone())
+            .collect();
+        assert_eq!(
+            numbers.len(),
+            4,
+            "each note reference draws its own number: {numbers:?}"
+        );
+    }
+
+    #[test]
+    fn a_section_formatting_revision_draws_its_change_bar_and_note() {
+        let section = SECTION.replace(
+            "</w:sectPr>",
+            r#"<w:sectPrChange w:author="Anna"/></w:sectPr>"#,
+        );
+        let blocks = r"<w:p><w:r><w:t>Body</w:t></w:r></w:p>";
+        let parts = package(&[("word/document.xml", body(blocks, &section).as_bytes())]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert!(
+            laid.pages[0]
+                .report
+                .notes
+                .iter()
+                .any(|note| note == "this page draws 1 unaccepted change by Anna"),
+            "{:?}",
+            laid.pages[0].report.notes
+        );
+        assert!(
+            laid.pages[0]
+                .items
+                .iter()
+                .any(|item| matches!(item, Item::Rule(_))),
+            "the section change draws a change bar"
+        );
+    }
+
+    #[test]
+    fn a_body_level_section_revision_draws_without_a_paragraph_or_inside_a_table() {
+        let section = SECTION.replace(
+            "</w:sectPr>",
+            r#"<w:sectPrChange w:author="Anna"/></w:sectPr>"#,
+        );
+        for blocks in [
+            String::new(),
+            r"<w:tbl><w:tr><w:tc><w:p><w:r><w:t>Cell</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"
+                .to_string(),
+        ] {
+            let parts = package(&[("word/document.xml", body(&blocks, &section).as_bytes())]);
+            let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+            assert!(
+                laid.pages[0]
+                    .report
+                    .notes
+                    .iter()
+                    .any(|note| note == "this page draws 1 unaccepted change by Anna"),
+                "{:?}",
+                laid.pages[0].report.notes
+            );
+            let bar = vocabulary().render.change_bar_width_pt;
+            assert!(
+                laid.pages[0].items.iter().any(|item| matches!(
+                    item,
+                    Item::Rule(rule) if (rule.width_pt - bar).abs() <= 0.01
+                        && rule.x_pt < laid.pages[0].geometry.width_pt / 2.0
+                )),
+                "the section change draws a change bar in the margin"
+            );
+            assert_eq!(laid.pages.len(), 1, "no blank page is added");
+            if blocks.is_empty() {
+                assert!(
+                    !laid.pages[0]
+                        .items
+                        .iter()
+                        .any(|item| matches!(item, Item::Text(_))),
+                    "no empty line is added"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_hidden_run_descendant_with_an_id_is_not_a_comment_anchor() {
+        let blocks = concat!(
+            r#"<w:p><w:r><w:rPr><w:vanish/></w:rPr><w:footnoteReference w:id="1"/></w:r>"#,
+            r#"<w:r><w:t>Visible</w:t></w:r></w:p>"#,
+        );
+        let footnotes = concat!(
+            r#"<w:footnotes><w:footnote w:id="1"><w:p><w:r><w:footnoteRef/></w:r>"#,
+            r#"<w:r><w:t> Note</w:t></w:r></w:p></w:footnote></w:footnotes>"#,
+        );
+        let parts = package(&[
+            ("word/document.xml", body(blocks, SECTION).as_bytes()),
+            ("word/footnotes.xml", footnotes.as_bytes()),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert!(
+            !laid.pages.iter().any(|page| page
+                .report
+                .notes
+                .iter()
+                .any(|note| note.contains("comment"))),
+            "a hidden run's footnote reference is not a comment"
+        );
+    }
+
+    #[test]
+    fn an_invalid_comment_anchor_id_is_not_named() {
+        let blocks = concat!(
+            r#"<w:p><w:commentRangeStart w:id="-1"/><w:r><w:t>Visible</w:t></w:r>"#,
+            r#"<w:commentRangeEnd w:id="-1"/><w:r><w:commentReference w:id="-1"/></w:r></w:p>"#,
+        );
+        let comments = concat!(
+            r#"<w:comments><w:comment w:id="-1" w:author="Anna">"#,
+            r#"<w:p><w:r><w:t>Bad id</w:t></w:r></w:p></w:comment></w:comments>"#,
+        );
+        let rels = concat!(
+            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
+            r#"<Relationship Id="rIdC" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments" Target="comments.xml"/>"#,
+            r#"</Relationships>"#,
+        );
+        let parts = package(&[
+            ("word/document.xml", body(blocks, SECTION).as_bytes()),
+            ("word/_rels/document.xml.rels", rels.as_bytes()),
+            ("word/comments.xml", comments.as_bytes()),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert!(
+            !laid.pages.iter().any(|page| page
+                .report
+                .notes
+                .iter()
+                .any(|note| note.contains("comment"))),
+            "an invalid comment id is neither a comment nor named"
+        );
+    }
+
+    #[test]
+    fn a_footnote_reference_in_a_text_box_places_its_note() {
+        let boxed = r#"<w:p><w:r><w:footnoteReference w:id="1"/></w:r></w:p>"#;
+        let text_box = format!(
+            concat!(
+                r#"<w:p><w:r><w:pict><v:shape style="width:200pt;height:100pt">"#,
+                r#"<v:textbox><w:txbxContent>{boxed}</w:txbxContent></v:textbox>"#,
+                r#"</v:shape></w:pict></w:r></w:p>"#,
+            ),
+            boxed = boxed
+        );
+        let blocks = format!(r"<w:p><w:r><w:t>Host</w:t></w:r></w:p>{text_box}");
+        let footnotes = concat!(
+            r#"<w:footnotes><w:footnote w:id="1"><w:p><w:r><w:footnoteRef/></w:r>"#,
+            r#"<w:r><w:t> Box note.</w:t></w:r></w:p></w:footnote></w:footnotes>"#,
+        );
+        let parts = package(&[
+            ("word/document.xml", body(&blocks, SECTION).as_bytes()),
+            ("word/footnotes.xml", footnotes.as_bytes()),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let joined: String = laid
+            .pages
+            .iter()
+            .flat_map(text_items)
+            .map(|item| item.text.clone())
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(joined.contains("Box note."), "{joined:?}");
+    }
+
+    #[test]
+    fn a_balanced_multi_column_section_with_a_footnote_settles() {
+        let section = unequal_columns(5300, 3000);
+        let mut blocks = String::new();
+        for index in 0..60 {
+            if index == 10 {
+                blocks.push_str(
+                    r#"<w:p><w:r><w:t>Host</w:t></w:r><w:r><w:footnoteReference w:id="1"/></w:r></w:p>"#,
+                );
+            }
+            writeln!(
+                blocks,
+                r"<w:p><w:r><w:t>Column line {index}.</w:t></w:r></w:p>"
+            )
+            .expect("a string is always writable");
+        }
+        let footnotes = concat!(
+            r#"<w:footnotes><w:footnote w:id="1"><w:p><w:r><w:footnoteRef/></w:r>"#,
+            r#"<w:r><w:t> Column note.</w:t></w:r></w:p></w:footnote></w:footnotes>"#,
+        );
+        let parts = package(&[
+            ("word/document.xml", body(&blocks, &section).as_bytes()),
+            ("word/footnotes.xml", footnotes.as_bytes()),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let joined: String = laid
+            .pages
+            .iter()
+            .flat_map(text_items)
+            .map(|item| item.text.clone())
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(joined.contains("Column note."), "{joined:?}");
+        assert!(
+            !laid.pages.iter().any(|page| page
+                .report
+                .notes
+                .iter()
+                .any(|note| note.contains("did not settle"))),
+            "{:?}",
+            laid.pages
+                .iter()
+                .map(|page| &page.report.notes)
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn a_split_note_restates_its_page_number_on_the_page_it_continues_on() {
+        let section = SECTION.replace(
+            "</w:sectPr>",
+            r#"<w:pgNumType w:fmt="lowerRoman"/></w:sectPr>"#,
+        );
+        let blocks =
+            r#"<w:p><w:r><w:t>Host</w:t></w:r><w:r><w:footnoteReference w:id="1"/></w:r></w:p>"#;
+        let long = "The note keeps running down the page and overleaf. ".repeat(300);
+        let footnotes = format!(
+            concat!(
+                r#"<w:footnotes>"#,
+                r#"<w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:footnote>"#,
+                r#"<w:footnote w:type="continuationSeparator" w:id="0"><w:p><w:r><w:continuationSeparator/></w:r></w:p></w:footnote>"#,
+                r#"<w:footnote w:id="1"><w:p><w:r><w:footnoteRef/></w:r><w:r><w:t xml:space="preserve"> {long}</w:t></w:r>"#,
+                r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
+                r#"<w:r><w:instrText xml:space="preserve"> PAGE </w:instrText></w:r>"#,
+                r#"<w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>i</w:t></w:r>"#,
+                r#"<w:r><w:fldChar w:fldCharType="end"/></w:r>"#,
+                r#"<w:r><w:t> AFTER</w:t></w:r></w:p></w:footnote>"#,
+                r#"</w:footnotes>"#,
+            ),
+            long = long
+        );
+        let parts = package(&[
+            ("word/document.xml", body(blocks, &section).as_bytes()),
+            ("word/footnotes.xml", footnotes.as_bytes()),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let end = laid
+            .pages
+            .iter()
+            .position(|page| {
+                text_items(page)
+                    .into_iter()
+                    .map(|item| item.text.clone())
+                    .collect::<Vec<_>>()
+                    .join(" ")
+                    .contains("AFTER")
+            })
+            .expect("the note continues onto a later page");
+        let page = &laid.pages[end];
+        let items = text_items(page);
+        let label = numbering::page_label((end + 1) as u64, Some("lowerRoman")).0;
+        let number = items
+            .iter()
+            .find(|item| item.text == label)
+            .unwrap_or_else(|| {
+                panic!(
+                    "the continued note draws the page's own label {label:?}: {:?}",
+                    items.iter().map(|item| &item.text).collect::<Vec<_>>()
+                )
+            });
+        let after = items
+            .iter()
+            .find(|item| item.text == "AFTER")
+            .expect("the run after the page number is drawn");
+        assert!(
+            after.geometry.x_pt >= number.geometry.x_pt,
+            "the page number restatement leaves the following run in place"
+        );
+    }
+
+    #[test]
+    fn header_variants_are_numbered_in_part_order_not_page_order() {
+        let section = SECTION
+            .replace(
+                "<w:sectPr>",
+                r#"<w:sectPr><w:headerReference w:type="default" r:id="rIdD"/><w:headerReference w:type="first" r:id="rIdF"/>"#,
+            )
+            .replace("</w:sectPr>", "<w:titlePg/></w:sectPr>");
+        let blocks = concat!(
+            r#"<w:p><w:r><w:t>First page</w:t></w:r></w:p>"#,
+            r#"<w:p><w:r><w:br w:type="page"/></w:r></w:p>"#,
+            r#"<w:p><w:r><w:t>Second page</w:t></w:r></w:p>"#,
+        );
+        let default = r#"<w:hdr><w:p><w:r><w:t>Default header</w:t></w:r><w:r><w:footnoteReference w:id="5"/></w:r></w:p></w:hdr>"#;
+        let first = r#"<w:hdr><w:p><w:r><w:t>First header</w:t></w:r><w:r><w:footnoteReference w:id="6"/></w:r></w:p></w:hdr>"#;
+        let footnotes = concat!(
+            r#"<w:footnotes>"#,
+            r#"<w:footnote w:id="5"><w:p><w:r><w:footnoteRef/></w:r><w:r><w:t> Default note</w:t></w:r></w:p></w:footnote>"#,
+            r#"<w:footnote w:id="6"><w:p><w:r><w:footnoteRef/></w:r><w:r><w:t> First note</w:t></w:r></w:p></w:footnote>"#,
+            r#"</w:footnotes>"#,
+        );
+        let rels = concat!(
+            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
+            r#"<Relationship Id="rIdD" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml"/>"#,
+            r#"<Relationship Id="rIdF" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header2.xml"/>"#,
+            r#"</Relationships>"#,
+        );
+        let parts = package(&[
+            ("word/document.xml", body(blocks, &section).as_bytes()),
+            ("word/_rels/document.xml.rels", rels.as_bytes()),
+            ("word/header1.xml", default.as_bytes()),
+            ("word/header2.xml", first.as_bytes()),
+            ("word/footnotes.xml", footnotes.as_bytes()),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert!(laid.pages.len() >= 2, "the document has two pages");
+        let first_page: String = text_items(&laid.pages[0])
+            .into_iter()
+            .map(|item| item.text.as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
+        let second_page: String = text_items(&laid.pages[1])
+            .into_iter()
+            .map(|item| item.text.as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(first_page.contains("First header"), "{first_page:?}");
+        assert!(first_page.contains(" 2 "), "{first_page:?}");
+        assert!(second_page.contains("Default header"), "{second_page:?}");
+        assert!(second_page.contains(" 1 "), "{second_page:?}");
+    }
+
+    #[test]
+    fn notes_on_one_page_keep_their_own_line_identities_when_a_page_count_restates() {
+        let blocks = concat!(
+            r#"<w:p><w:r><w:t>Host</w:t></w:r>"#,
+            r#"<w:r><w:footnoteReference w:id="1"/></w:r>"#,
+            r#"<w:r><w:footnoteReference w:id="2"/></w:r></w:p>"#,
+        );
+        let field = concat!(
+            r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
+            r#"<w:r><w:instrText> NUMPAGES </w:instrText></w:r>"#,
+            r#"<w:r><w:fldChar w:fldCharType="separate"/></w:r>"#,
+            r#"<w:r><w:t>1</w:t></w:r>"#,
+            r#"<w:r><w:fldChar w:fldCharType="end"/></w:r>"#,
+        );
+        let footnotes = format!(
+            concat!(
+                r#"<w:footnotes>"#,
+                r#"<w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:footnote>"#,
+                r#"<w:footnote w:id="1"><w:p><w:pPr><w:jc w:val="right"/></w:pPr>"#,
+                r#"<w:r><w:footnoteRef/></w:r>{field}</w:p></w:footnote>"#,
+                r#"<w:footnote w:id="2"><w:p><w:r><w:footnoteRef/></w:r>"#,
+                r#"<w:r><w:t xml:space="preserve"> First line</w:t></w:r></w:p>"#,
+                r#"<w:p>{field}</w:p></w:footnote>"#,
+                r#"</w:footnotes>"#,
+            ),
+            field = field
+        );
+        let parts = package(&[
+            ("word/document.xml", body(blocks, SECTION).as_bytes()),
+            ("word/footnotes.xml", footnotes.as_bytes()),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let right = laid.pages[0].geometry.width_pt - 72.0;
+        let overflow: Vec<(&str, f64)> = text_items(&laid.pages[0])
+            .into_iter()
+            .filter(|item| item.geometry.x_pt + item.width() > right + page::FIT)
+            .map(|item| (item.text.as_str(), item.geometry.x_pt + item.width()))
+            .collect();
+        assert!(
+            overflow.is_empty(),
+            "a note's restated page count stays inside the column: {overflow:?}"
+        );
+    }
+
+    #[test]
+    fn a_note_names_the_same_undrawn_picture_once_across_its_lines() {
+        let blocks =
+            r#"<w:p><w:r><w:t>Host</w:t></w:r><w:r><w:footnoteReference w:id="1"/></w:r></w:p>"#;
+        let picture = drawing("914400", "457200", "rIdMedia");
+        let footnotes = format!(
+            concat!(
+                r#"<w:footnotes>"#,
+                r#"<w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:footnote>"#,
+                r#"<w:footnote w:id="1"><w:p><w:r><w:footnoteRef/></w:r>{picture}</w:p>"#,
+                r#"<w:p><w:r>{picture}</w:r></w:p></w:footnote></w:footnotes>"#,
+            ),
+            picture = picture
+        );
+        let parts = package(&[
+            ("word/document.xml", body(blocks, SECTION).as_bytes()),
+            (
+                "word/_rels/footnotes.xml.rels",
+                relationships(&[("rIdMedia", "media/picture.emf")]).as_bytes(),
+            ),
+            ("word/footnotes.xml", footnotes.as_bytes()),
+            ("word/media/picture.emf", b"EMF bytes"),
+        ]);
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        assert_eq!(
+            laid.pages[0].report.unshown.count(UnshownKind::Picture),
+            1,
+            "the same picture named on two note lines is one loss: {:?}",
+            laid.pages[0].report.unshown
         );
     }
 }

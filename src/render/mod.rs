@@ -128,7 +128,7 @@ pub(crate) use page::PathSegment;
 pub(crate) use page::Shape;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use page::canonical_orientation;
-pub(crate) use page::{Item, Page, Rule, Text};
+pub(crate) use page::{Item, Page, PageSlice, Rule, Text};
 
 /// The faces a page may draw with.
 ///
@@ -383,6 +383,41 @@ fn refused_mark(key: &str) -> Rendered {
 /// The failure one vocabulary mark states: the shape an arm answers its caller's `Result` with.
 pub(crate) fn refusal(key: &str) -> Failure {
     Failure::usage(crate::vocabulary::vocabulary().marks.get(key))
+}
+
+/// The document-level note naming the comments no page named — an unanchored comment, one on a
+/// hidden slide, or one in a note definition the page does not draw — or `None` when every comment
+/// was named on a page.
+pub(crate) fn unanchored_comment_note(count: usize) -> Option<String> {
+    (count > 0).then(|| {
+        vocabulary().marks.format(
+            "render_comment_document",
+            &[
+                ("count", &count.to_string()),
+                ("s", crate::support::plural(count)),
+            ],
+        )
+    })
+}
+
+/// An eight-bit RGB colour as the page's channels.
+pub(crate) fn rgb(colour: [u8; 3]) -> page::Colour {
+    [
+        f64::from(colour[0]) / 255.0,
+        f64::from(colour[1]) / 255.0,
+        f64::from(colour[2]) / 255.0,
+    ]
+}
+
+/// The note line naming the comments a page did not draw.
+pub(crate) fn comment_note(count: usize) -> String {
+    vocabulary().marks.format(
+        "render_comment_note",
+        &[
+            ("count", &count.to_string()),
+            ("s", crate::support::plural(count)),
+        ],
+    )
 }
 
 /// What a part's reader reached: one that nests past the depth bound is read down to it and the rest

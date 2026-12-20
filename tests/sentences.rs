@@ -77,6 +77,8 @@ const SENTENCES: &[(&str, &str)] = &[
     ("docx_format_paragraph", "[fmt ¶]"),
     ("docx_format_run", "[fmt]"),
     ("docx_format_section", "[fmt section]"),
+    ("docx_hidden_close", "[/hidden]"),
+    ("docx_hidden_open", "[hidden]"),
     ("docx_ins_close", "[/ins]"),
     ("docx_ins_open", "[ins]"),
     ("docx_link_internal", "(link: internal)"),

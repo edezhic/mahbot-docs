@@ -83,8 +83,9 @@
 //!   sparkline reads only ranges in its own sheet and is named unreadable otherwise.
 //! * A printed header or footer code the page cannot draw or does not know is named on its page; a
 //!   date or time field with no moment stated prints nothing and is named.
-//! * A comment's note is neither drawn nor counted: it is a note about a cell rather than a shape
-//!   on the page, and this arm does not read the anchor a comment carries.
+//! * A workbook cell carrying a comment draws the indicator an editor draws in the cell's corner,
+//!   and the comment's own text is named as not drawn; a comment on a cell that is not drawn is
+//!   named without an indicator.
 //! * Margins that leave no room on the page — one wider than the paper itself — are the page's own,
 //!   and the answer's notes say so: a page with no printable area draws nothing of the sheet.
 //!
@@ -117,7 +118,7 @@ use crate::package::family::{
 };
 use crate::reading::ooxml::is_true;
 use crate::support::{
-    Step, attr, folded_lines, mark, rel_id, sentence_value, step, unescaped_x_string,
+    Step, attr, folded_lines, local_name, mark, rel_id, sentence_value, step, unescaped_x_string,
 };
 use crate::unshown::UnshownKind;
 use crate::vocabulary::vocabulary;
@@ -1909,6 +1910,8 @@ struct Worksheet {
     conditional_truncated: std::cell::Cell<bool>,
     /// Lines this sheet's pages state in this module's own words, naming a loss.
     stated: Vec<String>,
+    /// Each cell's comments, by its column and row, whose text the page names as not drawn.
+    comments: HashMap<(u32, u32), Vec<String>>,
 }
 
 impl Worksheet {
@@ -2752,6 +2755,7 @@ fn worksheet(
         merges_truncated: std::cell::Cell::new(false),
         conditional_truncated: std::cell::Cell::new(false),
         stated: Vec::new(),
+        comments: HashMap::new(),
     };
     if margins_refused {
         notes.push(
@@ -3275,6 +3279,67 @@ fn merge_of(reference: &str) -> Option<Merge> {
 /// written for.
 fn cell_address(reference: &str) -> Option<(u32, u32)> {
     parse_cell(reference, Accept::RENDER)?.cell()
+}
+
+/// The text an element holds, including its descendants' text.
+fn node_text(node: &crate::render::xml::Node) -> String {
+    let mut text = node.text.clone();
+    for child in &node.children {
+        let part = node_text(child);
+        if !text.is_empty()
+            && !part.is_empty()
+            && !text.ends_with(char::is_whitespace)
+            && !part.starts_with(char::is_whitespace)
+        {
+            text.push(' ');
+        }
+        text.push_str(&part);
+    }
+    text
+}
+
+/// Collect the comment entries of `local` in `node`, keyed by their cell.
+fn collect_comment_nodes(
+    node: &crate::render::xml::Node,
+    local: &str,
+    comments: &mut HashMap<(u32, u32), Vec<String>>,
+) {
+    for child in &node.children {
+        if local_name(&child.name) == local
+            && let Some(cell) = child.attribute("ref").and_then(cell_address)
+        {
+            let text = crate::support::one_line(node_text(child));
+            if !text.trim().is_empty() {
+                let entry = comments.entry(cell).or_default();
+                if !entry.contains(&text) {
+                    entry.push(text);
+                }
+            }
+        }
+        collect_comment_nodes(child, local, comments);
+    }
+}
+
+/// The comments a sheet's relationships name: legacy comments and threaded comments alike.
+fn sheet_comments(package: &Package<'_>, target: &str) -> HashMap<(u32, u32), Vec<String>> {
+    let mut comments = HashMap::new();
+    for relationship in package.relationships(target).values() {
+        let kind = relationship.kind.as_str();
+        let threaded = kind.ends_with("/threadedComment");
+        if !threaded && !kind.ends_with("/comments") {
+            continue;
+        }
+        let Some(root) = package.tree(&relationship.target) else {
+            continue;
+        };
+        let local = if threaded {
+            "threadedComment"
+        } else {
+            "comment"
+        };
+        collect_comment_nodes(&root, local, &mut comments);
+    }
+    comments
 }
 
 /// One range reference as the first and last cell, accepting the `$` markers a formula writes.
@@ -4504,6 +4569,7 @@ pub(crate) fn render(
             ));
             continue;
         };
+        sheet.comments = sheet_comments(&package, &target);
         let every_page = draw(
             &mut laid,
             &mut sheet,
@@ -4894,6 +4960,9 @@ fn draw(
                 rows: &row_axis,
                 full_columns: &columns,
                 full_rows: &rows,
+                areas: &areas,
+                title_columns: &title_columns,
+                title_rows: &title_rows,
                 left_pt: content_left,
                 top_pt: content_top,
                 wrapped: &wrap.lines,
@@ -6574,6 +6643,11 @@ struct Band<'a> {
     full_columns: &'a [f64],
     /// The sheet's full row offsets, for a drawing anchored to the sheet's own rows.
     full_rows: &'a [f64],
+    /// The sheet's print areas, and the title spans each page repeats, so a cell outside every
+    /// printed page is named even where no band draws it.
+    areas: &'a [Area],
+    title_columns: &'a [Span],
+    title_rows: &'a [Span],
     /// The page's x where the content block starts.
     left_pt: f64,
     /// The page's y where the content block starts.
@@ -6706,6 +6780,7 @@ impl Band<'_> {
                 self.draw_content(page, cell, right, bottom);
             }
         }
+        self.draw_comment_indicators(page, right, bottom);
         for sparkline in &self.sheet.sparklines {
             self.draw_sparkline(page, sparkline, right, bottom);
         }
@@ -7239,6 +7314,74 @@ impl Band<'_> {
         glyph
             .chars()
             .all(|character| crate::font::set::places(&face, character))
+    }
+
+    /// Draw the corner indicator of every visible cell that carries a comment, and name each
+    /// comment's text as not drawn.
+    fn draw_comment_indicators(&self, page: &mut Page, right: f64, bottom: f64) {
+        if self.sheet.comments.is_empty() {
+            return;
+        }
+        let scale = self.sheet.scale;
+        let leg = vocabulary().render.comment_indicator_size_pt * scale;
+        let colour = super::rgb(vocabulary().render.comment_indicator_colour);
+        let mut cells: Vec<_> = self.sheet.comments.iter().collect();
+        cells.sort_unstable_by_key(|((column, row), _)| (*column, *row));
+        for ((column, row), texts) in cells {
+            let (column, row) = (*column, *row);
+            let in_grid = column <= self.sheet.max_column && row <= self.sheet.max_row;
+            let hidden = self.sheet.hidden_row(row) || self.sheet.hidden_column(column);
+            let covered = self.sheet.covered(row, column);
+            let on_band = self.columns.contains(column) && self.rows.contains(row);
+            let in_print = self.areas.iter().any(|area| {
+                (contains_index(self.title_columns, column)
+                    || contains_index(&area.columns, column))
+                    && (contains_index(self.title_rows, row) || contains_index(&area.rows, row))
+            });
+            let visible = in_grid && on_band && !hidden && !covered;
+            if visible {
+                let cell_box = self.cell_box(row, column, right, bottom);
+                let x = self.x(cell_box.right);
+                let y = self.y(cell_box.top);
+                page.push(Item::Shape(page::Shape {
+                    paths: vec![page::ShapePath {
+                        segments: vec![
+                            page::PathSegment::Move(x, y),
+                            page::PathSegment::Line(x - leg, y),
+                            page::PathSegment::Line(x, y + leg),
+                            page::PathSegment::Line(x, y),
+                        ],
+                        fill: page::Fill::Solid(page::Ink::opaque(colour)),
+                        stroke: None,
+                        space: page::FillSpace {
+                            frame: page::Frame {
+                                x: x - leg,
+                                y,
+                                width: leg,
+                                height: leg,
+                            },
+                            transform: page::Transform::default(),
+                        },
+                    }],
+                    effects: Vec::new(),
+                }));
+            }
+            // A cell the sheet does not draw — hidden, covered by a merge, outside the used range
+            // or outside every print area — names its comments once on the sheet's opening page; a
+            // cell another band draws names them there.
+            let named_here =
+                visible || (self.opening && (!in_grid || !in_print || hidden || covered));
+            if named_here {
+                for text in texts {
+                    let words = crate::support::fault_text(text);
+                    page.note(
+                        vocabulary()
+                            .marks
+                            .format("render_comment_text", &[("words", &words)]),
+                    );
+                }
+            }
+        }
     }
 
     /// Draw one cell's icon, wrapped or single text, hashes and rotation.
@@ -12652,6 +12795,7 @@ mod tests {
             merges_truncated: std::cell::Cell::new(false),
             conditional_truncated: std::cell::Cell::new(false),
             stated: Vec::new(),
+            comments: HashMap::new(),
         };
         assert!(sheet.merge_at(1, 0).is_none());
         assert!(!sheet.merges_truncated.get(), "the one probe was spent");
@@ -12706,5 +12850,81 @@ mod tests {
             "the loss is not repeated on the next page: {:?}",
             laid.pages[1].report.stated
         );
+    }
+
+    #[test]
+    fn a_comment_draws_its_indicator_and_names_its_text() {
+        let mut parts = book(&[(
+            "Data",
+            &sheet(&format!(
+                "<row r=\"1\">{}{}</row><row r=\"2\" hidden=\"1\">{}</row>",
+                cell("A1", "Value"),
+                cell("C1", "Outside"),
+                cell("B2", "Hidden")
+            )),
+            None,
+        )]);
+        parts[0].1 = format!(
+            "<workbook xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\"><sheets>\
+             <sheet name=\"Data\" sheetId=\"1\" r:id=\"rId1\"/></sheets>\
+             <definedNames><definedName name=\"_xlnm.Print_Area\" localSheetId=\"0\">\
+             Data!$A$1:$B$2</definedName></definedNames></workbook>"
+        )
+        .into_bytes();
+        parts.push((
+            "xl/worksheets/_rels/sheet1.xml.rels".to_owned(),
+            format!(
+                "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\
+                 <Relationship Id=\"rId1\" Type=\"{base}/comments\" Target=\"../comments1.xml\"/></Relationships>",
+                base = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+            )
+            .into_bytes(),
+        ));
+        parts.push((
+            "xl/comments1.xml".to_owned(),
+            format!(
+                "<comments xmlns=\"{MAIN_NS}\"><commentList><comment ref=\"A1\"><text>Needs a citation</text></comment><comment ref=\"B2\"><text>On a hidden row</text></comment><comment ref=\"C1\"><text>Outside the print area</text></comment><comment ref=\"C9\"><text>Past the used range</text></comment></commentList></comments>"
+            )
+            .into_bytes(),
+        ));
+        let laid = laid_out(&parts, Faces::carried()).expect("it renders");
+        let page = &laid.pages[0];
+        assert!(
+            page.report
+                .notes
+                .iter()
+                .any(|line| line == "comment not drawn: Needs a citation"),
+            "{:?}",
+            page.report.notes
+        );
+        for hidden in [
+            "On a hidden row",
+            "Outside the print area",
+            "Past the used range",
+        ] {
+            assert!(
+                page.report
+                    .notes
+                    .iter()
+                    .any(|line| line == &format!("comment not drawn: {hidden}")),
+                "a comment on a cell the sheet does not draw is still named: {:?}",
+                page.report.notes
+            );
+        }
+        let indicators = page
+            .items
+            .iter()
+            .filter(|item| {
+                matches!(
+                    item,
+                    Item::Shape(shape)
+                        if shape.paths.first().is_some_and(|path| matches!(
+                            &path.fill,
+                            page::Fill::Solid(ink) if near(ink.colour, [1.0, 0.0, 0.0])
+                        ))
+                )
+            })
+            .count();
+        assert_eq!(indicators, 1, "only the drawn cell shows the indicator");
     }
 }

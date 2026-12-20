@@ -1,16 +1,15 @@
 //! The Word arm's own page, run and decoration state, and the operations only it uses.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use crate::font::order::Direction;
 use crate::font::set::Faces;
-use crate::unshown::UnshownKind;
 use crate::vocabulary::vocabulary;
 
 use crate::render::page::{
-    FIT, FaceBudget, Flow, Item, LineId, Page, Rule, Text, clipped, dash_spans, noted, shape,
-    share_across, spaces_f64, translate,
+    FIT, FaceBudget, Flow, Item, LineId, Page, PageSlice, Rule, Text, clipped, dash_spans, noted,
+    shape, share_across, spaces_f64, translate,
 };
 
 /// The half-width shift of a centered line when a page count standing on it grows.
@@ -161,11 +160,49 @@ impl Default for WordPage {
     }
 }
 
+impl WordPage {
+    /// Fold another line's word state into this one.
+    pub(crate) fn merge(&mut self, other: Self) {
+        self.restates.extend(other.restates);
+        self.inlines.extend(other.inlines);
+        if other.line_ids.get() > self.line_ids.get() {
+            self.line_ids.set(other.line_ids.get());
+        }
+    }
+
+    /// Move every inline item's recorded range by `by`, after `by` items are inserted before it.
+    pub(crate) fn shift_inlines(&mut self, by: usize) {
+        if by == 0 {
+            return;
+        }
+        for inline in &mut self.inlines {
+            inline.range.start = inline.range.start.saturating_add(by);
+            inline.range.end = inline.range.end.saturating_add(by);
+        }
+    }
+
+    /// Rebase every inline range on a chunk starting at item index `offset`.
+    pub(crate) fn rebase_inlines(&mut self, offset: usize) {
+        if offset == 0 {
+            return;
+        }
+        for inline in &mut self.inlines {
+            inline.range.start = inline.range.start.saturating_sub(offset);
+            inline.range.end = inline
+                .range
+                .end
+                .saturating_sub(offset)
+                .max(inline.range.start);
+        }
+    }
+}
+
 /// A page count the body states and the settling pass fills in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Count {
     Pages,
     SectionPages,
+    Page,
 }
 
 /// What the Word arm records about a run's visual line, page-count restatement and flow.
@@ -930,6 +967,84 @@ impl Page {
         }
     }
 
+    /// Share another page's face-choice bound and measurement state, for a scratch page that lays
+    /// text carried onto that page.
+    pub(crate) fn share_budget(&mut self, other: &Page) {
+        self.budget.choice = Rc::clone(&other.budget.choice);
+        self.budget.measuring = other.budget.measuring;
+        #[cfg(test)]
+        {
+            self.budget.measures = Rc::clone(&other.budget.measures);
+        }
+    }
+
+    /// Take the Word state a flow left off its lines, keeping the page's line-id counter shared so
+    /// lines laid later continue past it.
+    pub(crate) fn take_word_leftover(&mut self) -> Option<WordPage> {
+        let word = self.word.as_mut()?;
+        Some(WordPage {
+            inlines: std::mem::take(&mut word.inlines),
+            restates: std::mem::take(&mut word.restates),
+            line_ids: std::rc::Rc::clone(&word.line_ids),
+        })
+    }
+
+    /// Take the Word state of the lines `line_ids` and the original item indices `originals`, with
+    /// inline ranges rebased to the line's own items.
+    pub(crate) fn take_word_for(
+        &mut self,
+        line_ids: &BTreeSet<LineId>,
+        originals: &[usize],
+    ) -> Option<WordPage> {
+        let word = self.word.as_mut()?;
+        let restates: BTreeMap<LineId, RestateShift> = line_ids
+            .iter()
+            .filter_map(|id| word.restates.remove(id).map(|shift| (*id, shift)))
+            .collect();
+        let mut inlines = Vec::new();
+        let mut kept = Vec::new();
+        for inline in std::mem::take(&mut word.inlines) {
+            let Some(&first) = originals.first() else {
+                kept.push(inline);
+                continue;
+            };
+            let last = originals.last().copied().unwrap_or(first);
+            if inline.range.end <= first {
+                continue;
+            }
+            if inline.range.start > last {
+                kept.push(inline);
+                continue;
+            }
+            let Some(start) = originals
+                .iter()
+                .position(|&o| o >= inline.range.start && o < inline.range.end)
+            else {
+                continue;
+            };
+            let end = originals
+                .iter()
+                .rposition(|&o| o >= inline.range.start && o < inline.range.end)
+                .map_or(start + 1, |at| at + 1);
+            if inline.range.end > last.saturating_add(1) {
+                kept.push(inline.clone());
+            }
+            inlines.push(Inline {
+                range: start..end,
+                ..inline
+            });
+        }
+        word.inlines = kept;
+        if restates.is_empty() && inlines.is_empty() {
+            return None;
+        }
+        Some(WordPage {
+            inlines,
+            restates,
+            line_ids: Rc::clone(&word.line_ids),
+        })
+    }
+
     /// Fold another page's report and faces into this one: a box's own page draws into this page
     /// and its findings belong to it. Every per-page count is merged, the runs the arm already
     /// named outside included, so the finishing pass does not name them twice; the missing-glyph
@@ -938,62 +1053,47 @@ impl Page {
         self.absorb_at(faces, other, 0);
     }
 
-    /// Fold another page's report and faces into this one, with its inline ranges moved by `offset`.
-    pub(crate) fn absorb_at(&mut self, faces: &Faces, mut other: Self, offset: usize) {
-        let other_named = std::mem::take(&mut other.report.named_pictures);
-        let other_drawn = std::mem::take(&mut other.report.drawn_pictures);
-        other
-            .report
-            .unshown
-            .remove(UnshownKind::Picture, other_named.len());
-        self.report.unshown.merge(&other.report.unshown);
-        for part in &other_named {
-            self.add_picture_unshown(part);
-        }
-        for part in &other_drawn {
-            self.add_picture_drawn(part);
-        }
-        for line in other.report.stated {
-            self.state(line);
-        }
-        for line in other.report.notes {
-            self.note(line);
-        }
-        for id in other.faces.ids {
-            self.use_face(faces, id);
-        }
-        for event in other.faces.events {
-            if !self.faces.events.contains(&event) {
-                self.faces.events.push(event);
-            }
-        }
-        self.report.dropped += other.report.dropped;
-        self.report.defaulted += other.report.defaulted;
-        self.report.named_outside += other.report.named_outside;
-        if let Some(other_word) = other.word {
-            let inherited = std::rc::Rc::clone(&other_word.line_ids);
-            let word = match self.word.as_mut() {
-                Some(word) => {
-                    if inherited.get() > word.line_ids.get() {
-                        word.line_ids.set(inherited.get());
-                    }
-                    word
+    /// Fold another page's Word state into this one, with its inline ranges moved by `offset`.
+    pub(crate) fn absorb_word_at(&mut self, other: Option<WordPage>, offset: usize) {
+        let Some(other_word) = other else {
+            return;
+        };
+        let inherited = Rc::clone(&other_word.line_ids);
+        let word = match self.word.as_mut() {
+            Some(word) => {
+                if inherited.get() > word.line_ids.get() {
+                    word.line_ids.set(inherited.get());
                 }
-                None => self.word.insert(WordPage {
-                    line_ids: inherited,
-                    ..WordPage::default()
-                }),
-            };
-            word.restates.extend(other_word.restates);
-            for inline in other_word.inlines {
-                word.inlines.push(Inline {
-                    range: inline.range.start.saturating_add(offset)
-                        ..inline.range.end.saturating_add(offset),
-                    ..inline
-                });
+                word
             }
+            None => self.word.insert(WordPage {
+                line_ids: inherited,
+                ..WordPage::default()
+            }),
+        };
+        word.restates.extend(other_word.restates);
+        for inline in other_word.inlines {
+            word.inlines.push(Inline {
+                range: inline.range.start.saturating_add(offset)
+                    ..inline.range.end.saturating_add(offset),
+                ..inline
+            });
         }
         self.clamp_inlines();
+    }
+
+    /// Fold another page's report and faces into this one, with its inline ranges moved by `offset`.
+    pub(crate) fn absorb_at(&mut self, faces: &Faces, mut other: Self, offset: usize) {
+        let report = std::mem::take(&mut other.report);
+        let other_faces = std::mem::take(&mut other.faces);
+        self.absorb_report_at(
+            faces,
+            PageSlice {
+                report,
+                faces: other_faces,
+            },
+        );
+        self.absorb_word_at(other.word, offset);
     }
 }
 

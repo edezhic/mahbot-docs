@@ -569,6 +569,10 @@ pub(crate) enum DocOutcome {
 impl DocOutcome {
     /// A reading whose text is the document's own content: `page_text` is whether it printed
     /// anything, and `all_page_text_lost` is false.
+    #[expect(
+        clippy::large_types_passed_by_value,
+        reason = "the outcome owns the report, so the caller moves it rather than borrowing it"
+    )]
     pub(crate) fn text(
         text: String,
         images: Vec<PathBuf>,

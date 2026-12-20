@@ -50,6 +50,7 @@ fn max_depth() -> usize {
 /// A tree reader opens one frame per element as it starts and closes it as the element ends; a
 /// streaming reader does the same around each event. The root's frame is always present, so a part
 /// that declares nothing answers the names it spells and nothing else.
+#[derive(Clone)]
 pub(crate) struct Scopes {
     /// One frame per open element, holding the prefixes its own tag declares and the default
     /// namespace in scope after them.
@@ -90,7 +91,7 @@ impl Fault {
 }
 
 /// One element's own declarations, and the default namespace in scope inside it.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Frame {
     /// The prefixes the element's tag declares, in the order it states them: closing the element
     /// pops each one's binding from [`Scopes::declared`].

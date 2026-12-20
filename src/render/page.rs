@@ -292,6 +292,7 @@ pub(crate) struct PageGeometry {
 }
 
 /// What a page found and what its report says.
+#[derive(Default)]
 pub(crate) struct PageReport {
     /// What was found on it and not drawn, counted per kind.
     pub(crate) unshown: Unshown,
@@ -331,6 +332,7 @@ pub(crate) struct PageReport {
 }
 
 /// The faces a page drew text in.
+#[derive(Default)]
 pub(crate) struct PageFaces {
     /// The ids of the faces this page's runs drew text in, in first-use order, deduplicated — every
     /// one of them, including those past the bound.
@@ -346,6 +348,60 @@ pub(crate) struct PageFaces {
     /// true of the whole document are stated once in its notes, and the ones about this page's own
     /// text in the page's.
     pub(crate) events: Vec<Event>,
+}
+
+/// One page's findings and faces, moved off a flow so a note line or chunk carries only what it
+/// drew.
+#[derive(Default)]
+pub(crate) struct PageSlice {
+    pub(crate) report: PageReport,
+    pub(crate) faces: PageFaces,
+}
+
+impl PageSlice {
+    /// Fold another slice into this one, keeping every finding and face; a picture part named or
+    /// drawn by both is one finding.
+    pub(crate) fn merge(&mut self, other: Self) {
+        let mut other = other;
+        let other_named = std::mem::take(&mut other.report.named_pictures);
+        let other_drawn = std::mem::take(&mut other.report.drawn_pictures);
+        other
+            .report
+            .unshown
+            .remove(UnshownKind::Picture, other_named.len());
+        self.report.unshown.merge(&other.report.unshown);
+        for part in &other_named {
+            if self.report.drawn_pictures.contains(part) {
+                continue;
+            }
+            if self.report.named_pictures.insert(part.clone()) {
+                self.report.unshown.add(UnshownKind::Picture, 1);
+            }
+        }
+        for part in &other_drawn {
+            if self.report.named_pictures.remove(part) {
+                self.report.unshown.remove(UnshownKind::Picture, 1);
+            }
+            self.report.drawn_pictures.insert(part.clone());
+        }
+        self.report.stated.extend(other.report.stated);
+        self.report.notes.extend(other.report.notes);
+        self.report.dropped = self.report.dropped.saturating_add(other.report.dropped);
+        self.report.defaulted = self.report.defaulted.saturating_add(other.report.defaulted);
+        self.report.named_outside = self
+            .report
+            .named_outside
+            .saturating_add(other.report.named_outside);
+        self.report.boxed = self.report.boxed.saturating_add(other.report.boxed);
+        self.faces.ids.extend(other.faces.ids);
+        self.faces.drawn = self.faces.drawn.max(other.faces.drawn);
+        for family in other.faces.families {
+            if !self.faces.families.contains(&family) {
+                self.faces.families.push(family);
+            }
+        }
+        self.faces.events.extend(other.faces.events);
+    }
 }
 
 /// What is left of a page's face-choice bound.
@@ -1597,6 +1653,51 @@ impl Page {
         let mut page = Self::new(width_pt, height_pt);
         page.budget.measuring = true;
         page
+    }
+
+    /// Move this page's findings and faces off it, leaving a fresh report for the next line.
+    pub(crate) fn take_report(&mut self) -> PageSlice {
+        PageSlice {
+            report: std::mem::take(&mut self.report),
+            faces: std::mem::take(&mut self.faces),
+        }
+    }
+
+    /// Fold another page's findings and faces into this one.
+    pub(crate) fn absorb_report_at(&mut self, faces: &Faces, other: PageSlice) {
+        let mut report = other.report;
+        let other_named = std::mem::take(&mut report.named_pictures);
+        let other_drawn = std::mem::take(&mut report.drawn_pictures);
+        report
+            .unshown
+            .remove(UnshownKind::Picture, other_named.len());
+        self.report.unshown.merge(&report.unshown);
+        for part in &other_named {
+            self.add_picture_unshown(part);
+        }
+        for part in &other_drawn {
+            self.add_picture_drawn(part);
+        }
+        for line in report.stated {
+            self.state(line);
+        }
+        for line in report.notes {
+            self.note(line);
+        }
+        for id in other.faces.ids {
+            self.use_face(faces, id);
+        }
+        for event in other.faces.events {
+            if !self.faces.events.contains(&event) {
+                self.faces.events.push(event);
+            }
+        }
+        self.report.dropped = self.report.dropped.saturating_add(report.dropped);
+        self.report.defaulted = self.report.defaulted.saturating_add(report.defaulted);
+        self.report.named_outside = self
+            .report
+            .named_outside
+            .saturating_add(report.named_outside);
     }
 
     /// Draw one thing — a rule, a picture, a run of text — answering whether the page took it, and

@@ -1,0 +1,430 @@
+{
+  "shape": "sha256-ddcf4535e3b5ff8777eaf448a7a1f14de489c5b360d8d9bb5ab65368132c476b",
+  "id": "docx/tracked-render",
+  "format": "docx",
+  "direct": true,
+  "chain": [],
+  "source": {
+    "digest": "sha256-e2fd43c7d387611d24867bbf43dcb2c7fb29dc5d838a02dc7878e31c26f5af96",
+    "metadata_excluded": [
+      "the two dcterms dates in docProps/core.xml, which the writer stamps with the time it wrote the file"
+    ]
+  },
+  "produced": {
+    "filter": "writer_pdf_Export",
+    "metadata_excluded": [
+      "the document dates and the trailer's identifier, which the reference stamps with the time it ran",
+      "the document checksum the reference writes into the trailer, which covers those stamps",
+      "the whole XMP packet, which carries the reference's own dates and document identifiers and is replaced by a placeholder rather than read",
+      "the six-letter tag the reference puts in front of every font subset's name",
+      "the reference's own encoding of a face — the subset it splits the face into, the program, the widths and the character map of that subset — which the reference chooses differently from one run to the next; what a page drew in is recorded by the face's name and the face file's digest instead"
+    ],
+    "digest": "sha256-1111a58d489a8087c3659ac216bd934fa4093d08e39e491da8c1195f048b0044"
+  },
+  "pages": {
+    "blank": [],
+    "pages": [
+      {
+        "page": 1,
+        "width_pt": 612.0,
+        "height_pt": 792.0,
+        "faces": [
+          "Carlito",
+          "Carlito-Bold"
+        ],
+        "lines": [
+          {
+            "text": "The committee approved rejected the proposal.",
+            "x_pt": 72.1,
+            "y_pt": 80.25,
+            "size_pt": 11.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 213.841,
+            "order": 0
+          },
+          {
+            "text": "A formatting-only change in this paragraph.",
+            "x_pt": 72.1,
+            "y_pt": 93.7,
+            "size_pt": 11.0,
+            "colour": [
+              198,
+              146,
+              0
+            ],
+            "width_pt": 196.66,
+            "order": 6
+          },
+          {
+            "text": "The plan was drafted is final now.",
+            "x_pt": 72.1,
+            "y_pt": 107.15,
+            "size_pt": 11.0,
+            "colour": [
+              0,
+              128,
+              0
+            ],
+            "width_pt": 149.526,
+            "order": 8
+          },
+          {
+            "text": "Paragraph mark revision.",
+            "x_pt": 72.1,
+            "y_pt": 120.6,
+            "size_pt": 11.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 111.573,
+            "order": 16
+          },
+          {
+            "text": "Revised row cell Plain cell",
+            "x_pt": 77.5,
+            "y_pt": 134.05,
+            "size_pt": 11.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 273.119,
+            "order": 17
+          }
+        ],
+        "pictures": [],
+        "fills": [],
+        "paths": [
+          {
+            "segments": [
+              {
+                "Move": {
+                  "x_pt": 142.15,
+                  "y_pt": 81.35
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 187.25,
+                  "y_pt": 81.35
+                }
+              }
+            ],
+            "width_pt": 1.1,
+            "colour": [
+              198,
+              146,
+              0
+            ],
+            "alpha": 255,
+            "order": 2
+          },
+          {
+            "segments": [
+              {
+                "Move": {
+                  "x_pt": 187.3,
+                  "y_pt": 77.95
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 226.7,
+                  "y_pt": 77.95
+                }
+              }
+            ],
+            "width_pt": 0.8,
+            "colour": [
+              6,
+              70,
+              162
+            ],
+            "alpha": 255,
+            "order": 4
+          },
+          {
+            "segments": [
+              {
+                "Move": {
+                  "x_pt": 113.0,
+                  "y_pt": 104.25
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 168.3,
+                  "y_pt": 104.25
+                }
+              }
+            ],
+            "width_pt": 0.5,
+            "colour": [
+              0,
+              128,
+              0
+            ],
+            "alpha": 255,
+            "order": 10
+          },
+          {
+            "segments": [
+              {
+                "Move": {
+                  "x_pt": 113.0,
+                  "y_pt": 105.75
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 168.3,
+                  "y_pt": 105.75
+                }
+              }
+            ],
+            "width_pt": 0.5,
+            "colour": [
+              0,
+              128,
+              0
+            ],
+            "alpha": 255,
+            "order": 11
+          },
+          {
+            "segments": [
+              {
+                "Move": {
+                  "x_pt": 168.3,
+                  "y_pt": 107.55
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 199.4,
+                  "y_pt": 107.55
+                }
+              }
+            ],
+            "width_pt": 0.7,
+            "colour": [
+              0,
+              128,
+              0
+            ],
+            "alpha": 255,
+            "order": 13
+          },
+          {
+            "segments": [
+              {
+                "Move": {
+                  "x_pt": 168.3,
+                  "y_pt": 109.65
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 199.4,
+                  "y_pt": 109.65
+                }
+              }
+            ],
+            "width_pt": 0.7,
+            "colour": [
+              0,
+              128,
+              0
+            ],
+            "alpha": 255,
+            "order": 14
+          },
+          {
+            "segments": [
+              {
+                "Move": {
+                  "x_pt": 64.95,
+                  "y_pt": 72.0
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 64.95,
+                  "y_pt": 85.45
+                }
+              }
+            ],
+            "width_pt": 0.1,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "alpha": 255,
+            "order": 19
+          },
+          {
+            "segments": [
+              {
+                "Move": {
+                  "x_pt": 64.95,
+                  "y_pt": 85.45
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 64.95,
+                  "y_pt": 98.9
+                }
+              }
+            ],
+            "width_pt": 0.1,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "alpha": 255,
+            "order": 20
+          },
+          {
+            "segments": [
+              {
+                "Move": {
+                  "x_pt": 64.95,
+                  "y_pt": 98.9
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 64.95,
+                  "y_pt": 112.35
+                }
+              }
+            ],
+            "width_pt": 0.1,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "alpha": 255,
+            "order": 21
+          }
+        ]
+      },
+      {
+        "page": 2,
+        "width_pt": 612.0,
+        "height_pt": 792.0,
+        "faces": [
+          "Carlito"
+        ],
+        "lines": [
+          {
+            "text": "A second page carries its own insertion.",
+            "x_pt": 72.1,
+            "y_pt": 80.25,
+            "size_pt": 11.0,
+            "colour": [
+              87,
+              157,
+              28
+            ],
+            "width_pt": 176.726,
+            "order": 0
+          }
+        ],
+        "pictures": [],
+        "fills": [],
+        "paths": [
+          {
+            "segments": [
+              {
+                "Move": {
+                  "x_pt": 72.1,
+                  "y_pt": 81.35
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 249.1,
+                  "y_pt": 81.35
+                }
+              }
+            ],
+            "width_pt": 1.1,
+            "colour": [
+              87,
+              157,
+              28
+            ],
+            "alpha": 255,
+            "order": 1
+          },
+          {
+            "segments": [
+              {
+                "Move": {
+                  "x_pt": 64.95,
+                  "y_pt": 72.0
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 64.95,
+                  "y_pt": 85.45
+                }
+              }
+            ],
+            "width_pt": 0.1,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "alpha": 255,
+            "order": 2
+          }
+        ]
+      }
+    ]
+  },
+  "faces": {
+    "named": [
+      {
+        "face": "Calibri",
+        "source": "the document's styles",
+        "metric_substitute": "Carlito"
+      }
+    ],
+    "default": null,
+    "used": [
+      "Carlito",
+      "Carlito-Bold"
+    ],
+    "metric_compatible": [
+      {
+        "face": "Carlito",
+        "substitutes": "Calibri"
+      }
+    ],
+    "not_metric_compatible": [],
+    "without_metric_substitute": []
+  },
+  "engine_faces": [
+    {
+      "face": "Carlito",
+      "digest": "b4ff23ba370cc95a3c349336b73f9c28514a1371210f89832efc85c4b1ea7131"
+    }
+  ],
+  "engine_computed": [],
+  "not_shown": []
+}

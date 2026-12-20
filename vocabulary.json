@@ -350,6 +350,14 @@
         "example": "[fmt section]"
       },
       {
+        "pattern": "\\[hidden\\]",
+        "example": "[hidden]"
+      },
+      {
+        "pattern": "\\[/hidden\\]",
+        "example": "[/hidden]"
+      },
+      {
         "pattern": "\\[heading \\d\\]",
         "example": "[heading 1]"
       },
@@ -580,7 +588,77 @@
     "shape_alpha_steps_max": 255,
     "shape_gradient_stops_max": 256,
     "shape_effects_max": 64,
-    "table_depth_max": 8
+    "table_depth_max": 8,
+    "change_bar_width_pt": 0.1,
+    "change_bar_gap_pt": 7.05,
+    "change_bar_colour": [
+      0,
+      0,
+      0
+    ],
+    "change_bar_margin": "left",
+    "revision_palette": [
+      [
+        198,
+        146,
+        0
+      ],
+      [
+        6,
+        70,
+        162
+      ],
+      [
+        87,
+        157,
+        28
+      ],
+      [
+        192,
+        0,
+        0
+      ],
+      [
+        0,
+        128,
+        0
+      ],
+      [
+        128,
+        0,
+        128
+      ],
+      [
+        0,
+        128,
+        128
+      ],
+      [
+        128,
+        64,
+        0
+      ]
+    ],
+    "revision_anonymous_colour": [
+      128,
+      128,
+      128
+    ],
+    "note_separator_length_pt": 144.0,
+    "note_gap_pt": 4.2,
+    "note_rule_pt": 0.5,
+    "note_rule_colour": [
+      0,
+      0,
+      0
+    ],
+    "note_numbering_passes_max": 8,
+    "comment_indicator_size_pt": 4.0,
+    "comment_indicator_colour": [
+      255,
+      0,
+      0
+    ]
   },
   "page": {
     "width_pt": 595.28,
@@ -784,6 +862,20 @@
       "prefix": "w10",
       "uris": [
         "urn:schemas-microsoft-com:office:word"
+      ]
+    },
+    {
+      "name": "w14",
+      "prefix": "w14",
+      "uris": [
+        "http://schemas.microsoft.com/office/word/2010/wordml"
+      ]
+    },
+    {
+      "name": "w15",
+      "prefix": "w15",
+      "uris": [
+        "http://schemas.microsoft.com/office/word/2012/wordml"
       ]
     },
     {
@@ -5294,7 +5386,7 @@
       ]
     },
     "render_numbering_fallback": {
-      "text": "list level format {format} has no form this renderer can write from its counter; it is drawn as decimal",
+      "text": "numbering format {format} has no form this renderer can write from its counter; it is drawn as decimal",
       "printed_by": [
         "rendering"
       ]
@@ -5569,6 +5661,102 @@
       "printed_by": [
         "writing"
       ]
+    },
+    "docx_comment_reply": {
+      "text": "reply to Comment {n}",
+      "printed_by": [
+        "reading"
+      ]
+    },
+    "render_revision_note": {
+      "text": "this page draws {count} unaccepted change{s}",
+      "printed_by": [
+        "rendering"
+      ]
+    },
+    "render_revision_note_authors": {
+      "text": "this page draws {count} unaccepted change{s} by {list}",
+      "printed_by": [
+        "rendering"
+      ]
+    },
+    "render_comment_note": {
+      "text": "this page carries {count} comment{s} it does not draw",
+      "printed_by": [
+        "rendering"
+      ]
+    },
+    "render_comment_document": {
+      "text": "{count} comment{s} not drawn",
+      "printed_by": [
+        "rendering"
+      ]
+    },
+    "render_comment_text": {
+      "text": "comment not drawn: {words}",
+      "printed_by": [
+        "rendering"
+      ]
+    },
+    "render_note_numbering_unsettled": {
+      "text": "the note numbering did not settle within its passes; the document keeps its last state",
+      "printed_by": [
+        "rendering"
+      ]
+    },
+    "render_note_undefined": {
+      "text": "a reference to an undefined {kind} {id} is drawn as the document gives it",
+      "printed_by": [
+        "rendering"
+      ]
+    },
+    "render_unshown_paragraph_mark_revision": {
+      "text": "{count} paragraph-mark revision{s} not drawn",
+      "printed_by": [
+        "rendering"
+      ]
+    },
+    "render_unshown_table_revision": {
+      "text": "{count} table revision{s} not drawn",
+      "printed_by": [
+        "rendering"
+      ]
+    },
+    "render_unshown_row_revision": {
+      "text": "{count} table row revision{s} not drawn",
+      "printed_by": [
+        "rendering"
+      ]
+    },
+    "render_unshown_cell_revision": {
+      "text": "{count} table cell revision{s} not drawn",
+      "printed_by": [
+        "rendering"
+      ]
+    },
+    "render_unshown_footnote": {
+      "text": "{count} unreferenced footnote{s} not drawn",
+      "printed_by": [
+        "rendering"
+      ]
+    },
+    "render_unshown_endnote": {
+      "text": "{count} unreferenced endnote{s} not drawn",
+      "printed_by": [
+        "rendering"
+      ]
+    },
+    "render_note_no_room": {
+      "text": "{count} referenced note{s} not drawn in full: no page had room or the page bound was reached",
+      "printed_by": [
+        "rendering"
+      ]
+    },
+    "render_note_separator_custom": {
+      "text": "the document states a custom note separator; it is not drawn",
+      "printed_by": [
+        "rendering"
+      ]
     }
   },
   "derived_marks": {
@@ -5783,6 +5971,7 @@
       "writing"
     ],
     "repeated_mark_max": [
+      "reading",
       "rendering"
     ],
     "page_order_chars_max": [
@@ -5955,6 +6144,45 @@
       "rendering"
     ],
     "table_depth_max": [
+      "rendering"
+    ],
+    "change_bar_width_pt": [
+      "rendering"
+    ],
+    "change_bar_gap_pt": [
+      "rendering"
+    ],
+    "change_bar_colour": [
+      "rendering"
+    ],
+    "change_bar_margin": [
+      "rendering"
+    ],
+    "revision_palette": [
+      "rendering"
+    ],
+    "revision_anonymous_colour": [
+      "rendering"
+    ],
+    "note_separator_length_pt": [
+      "rendering"
+    ],
+    "note_gap_pt": [
+      "rendering"
+    ],
+    "note_rule_pt": [
+      "rendering"
+    ],
+    "note_rule_colour": [
+      "rendering"
+    ],
+    "note_numbering_passes_max": [
+      "rendering"
+    ],
+    "comment_indicator_size_pt": [
+      "rendering"
+    ],
+    "comment_indicator_colour": [
       "rendering"
     ],
     "formula_depth_max": [

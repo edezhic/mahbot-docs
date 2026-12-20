@@ -103,6 +103,8 @@ fn marks_from_rules(rules: &Value) -> Vec<(String, String, &'static str)> {
         ("docx_format_run", example(r"\[fmt\]")),
         ("docx_format_paragraph", example(r"\[fmt ¶\]")),
         ("docx_format_section", example(r"\[fmt section\]")),
+        ("docx_hidden_open", example(r"\[hidden\]")),
+        ("docx_hidden_close", example(r"\[/hidden\]")),
         ("docx_link_internal", example(r"\(link: .*\)")),
         (
             "chart_no_values",
@@ -787,6 +789,33 @@ pub struct RenderBounds {
     /// How deeply a table may nest inside another table or a text box: 8. A table past this depth
     /// is not descended into.
     pub table_depth_max: usize,
+    /// The width of a change bar drawn in the margin beside a paragraph whose formatting changed.
+    pub change_bar_width_pt: f64,
+    /// How far the change bar stands from the column's edge.
+    pub change_bar_gap_pt: f64,
+    /// The colour a change bar is drawn in, as eight-bit RGB.
+    pub change_bar_colour: [u8; 3],
+    /// The margin side a change bar stands on: `"left"` or `"right"`.
+    pub change_bar_margin: String,
+    /// The colours a revision's author is drawn in, in order of first appearance, as eight-bit RGB.
+    pub revision_palette: Vec<[u8; 3]>,
+    /// The colour an anonymous revision is drawn in, as eight-bit RGB.
+    pub revision_anonymous_colour: [u8; 3],
+    /// The length a footnote or endnote separator is drawn at, narrowed to the column when the
+    /// column is narrower.
+    pub note_separator_length_pt: f64,
+    /// The gap between a note separator rule and the note text below it.
+    pub note_gap_pt: f64,
+    /// The thickness of a note separator rule.
+    pub note_rule_pt: f64,
+    /// The colour a note separator rule is drawn in, as eight-bit RGB.
+    pub note_rule_colour: [u8; 3],
+    /// The most passes note numbering and reflow may take to settle.
+    pub note_numbering_passes_max: usize,
+    /// The legs of the triangle a cell comment indicator is drawn as.
+    pub comment_indicator_size_pt: f64,
+    /// The colour a cell comment indicator is drawn in, as eight-bit RGB.
+    pub comment_indicator_colour: [u8; 3],
 }
 
 /// The page a document that states none is drawn on, and the paper sizes a page setup names.

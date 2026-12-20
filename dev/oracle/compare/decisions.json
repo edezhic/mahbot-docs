@@ -46,6 +46,174 @@
       "reason": "the comparison shows: the recorded painted area at (72.050, 164.401) pt, 0.500 by 12.600 pt, #000000 is missing from the engine's page. Recorded as a known gap until the drawing work closes it."
     },
     {
+      "key": "docx/endnote-story/1/fill/missing",
+      "count": 5,
+      "cause": "declared-departure",
+      "observed_cause": "unexplained",
+      "category": "out-of-scope",
+      "reason": "endnotes are drawn at the end of the document on a new page of their own with their own separator, where the reference draws them on the body's page"
+    },
+    {
+      "key": "docx/endnote-story/1/text/extra",
+      "count": 1,
+      "cause": "declared-departure",
+      "observed_cause": "unexplained",
+      "category": "out-of-scope",
+      "reason": "endnotes are drawn at the end of the document on a new page of their own, where the reference draws them on the body's page; the engine also separates the endnote mark from its word with a space"
+    },
+    {
+      "key": "docx/endnote-story/1/text/missing",
+      "count": 3,
+      "cause": "declared-departure",
+      "observed_cause": "unexplained",
+      "category": "out-of-scope",
+      "reason": "endnotes are drawn at the end of the document on a new page of their own, where the reference draws them on the body's page; the engine also separates the endnote mark from its word with a space"
+    },
+    {
+      "key": "docx/endnote-story/document/page-count",
+      "count": 1,
+      "cause": "declared-departure",
+      "observed_cause": "unexplained",
+      "category": "out-of-scope",
+      "reason": "endnotes are drawn at the end of the document on a new page of their own, where the reference draws them on the body's page; the engine also separates the endnote mark from its word with a space"
+    },
+    {
+      "key": "docx/footnote-heavy/1/fill/missing",
+      "count": 4,
+      "cause": "declared-departure",
+      "observed_cause": "unexplained",
+      "category": "out-of-scope",
+      "reason": "the engine draws the footnote separator as the stated two-inch rule and reflows the body above the note area; the reference also strokes the rule at 0.1 pt and splits the note at its own point"
+    },
+    {
+      "key": "docx/footnote-heavy/1/fill/moved",
+      "count": 1,
+      "cause": "declared-departure",
+      "observed_cause": "unexplained",
+      "category": "out-of-scope",
+      "reason": "the engine draws the footnote separator as the stated two-inch rule and reflows the body above the note area; the reference also strokes the rule at 0.1 pt and splits the note at its own point"
+    },
+    {
+      "key": "docx/footnote-heavy/1/text/extra",
+      "count": 3,
+      "cause": "declared-departure",
+      "observed_cause": "unexplained",
+      "category": "out-of-scope",
+      "reason": "the engine separates a footnote mark from the word it belongs to with a space where the reference glues them, and its footnote reflow splits the note at its own point"
+    },
+    {
+      "key": "docx/footnote-heavy/1/text/missing",
+      "count": 2,
+      "cause": "declared-departure",
+      "observed_cause": "unexplained",
+      "category": "out-of-scope",
+      "reason": "the engine separates a footnote mark from the word it belongs to with a space where the reference glues them, and its footnote reflow splits the note at its own point"
+    },
+    {
+      "key": "docx/footnote-heavy/1/text/moved",
+      "count": 48,
+      "cause": "declared-departure",
+      "observed_cause": "unexplained",
+      "category": "out-of-scope",
+      "reason": "the engine reflows the body above a footnote area reserved at the page bottom and continues a note that does not fit on the next page with the continuation separator; the reference splits the same notes at its own point and page count"
+    },
+    {
+      "key": "docx/footnote-heavy/2/fill/missing",
+      "count": 4,
+      "cause": "declared-departure",
+      "observed_cause": "unexplained",
+      "category": "out-of-scope",
+      "reason": "the engine draws the footnote separator as the stated two-inch rule and reflows the body above the note area; the reference also strokes the rule at 0.1 pt and splits the note at its own point"
+    },
+    {
+      "key": "docx/footnote-heavy/2/fill/moved",
+      "count": 1,
+      "cause": "declared-departure",
+      "observed_cause": "unexplained",
+      "category": "out-of-scope",
+      "reason": "the engine draws the footnote separator as the stated two-inch rule and reflows the body above the note area; the reference also strokes the rule at 0.1 pt and splits the note at its own point"
+    },
+    {
+      "key": "docx/footnote-heavy/2/text/extra",
+      "count": 3,
+      "cause": "declared-departure",
+      "observed_cause": "unexplained",
+      "category": "out-of-scope",
+      "reason": "the engine separates a footnote mark from the word it belongs to with a space where the reference glues them, and its footnote reflow splits the note at its own point"
+    },
+    {
+      "key": "docx/footnote-heavy/2/text/missing",
+      "count": 2,
+      "cause": "declared-departure",
+      "observed_cause": "unexplained",
+      "category": "out-of-scope",
+      "reason": "the engine separates a footnote mark from the word it belongs to with a space where the reference glues them, and its footnote reflow splits the note at its own point"
+    },
+    {
+      "key": "docx/footnote-heavy/2/text/moved",
+      "count": 32,
+      "cause": "declared-departure",
+      "observed_cause": "unexplained",
+      "category": "out-of-scope",
+      "reason": "the engine reflows the body above a footnote area reserved at the page bottom and continues a note that does not fit on the next page with the continuation separator; the reference splits the same notes at its own point and page count"
+    },
+    {
+      "key": "docx/footnote-heavy/3/text/missing",
+      "count": 2,
+      "cause": "declared-departure",
+      "category": "out-of-scope",
+      "reason": "the engine separates a footnote mark from the word it belongs to with a space where the reference glues them, and its footnote reflow splits the note at its own point",
+      "observed_cause": "unexplained"
+    },
+    {
+      "key": "docx/footnote-heavy/3/text/moved",
+      "count": 11,
+      "cause": "declared-departure",
+      "category": "out-of-scope",
+      "reason": "the engine reflows the body above a footnote area reserved at the page bottom and continues a note that does not fit on the next page with the continuation separator; the reference splits the same notes at its own point and page count",
+      "observed_cause": "unexplained"
+    },
+    {
+      "key": "docx/footnote-heavy/4/fill/missing",
+      "count": 4,
+      "cause": "declared-departure",
+      "category": "out-of-scope",
+      "reason": "the engine draws the footnote separator as the stated two-inch rule and reflows the body above the note area; the reference also strokes the rule at 0.1 pt and splits the note at its own point",
+      "observed_cause": "unexplained"
+    },
+    {
+      "key": "docx/footnote-heavy/4/text/extra",
+      "count": 2,
+      "cause": "declared-departure",
+      "category": "out-of-scope",
+      "reason": "the engine restarts footnote numbering at the section boundary as the section states and separates a mark from its word with a space, where the reference continues its numbering and glues the mark",
+      "observed_cause": "unexplained"
+    },
+    {
+      "key": "docx/footnote-heavy/4/text/missing",
+      "count": 2,
+      "cause": "declared-departure",
+      "category": "out-of-scope",
+      "reason": "the engine restarts footnote numbering at the section boundary as the section states and separates a mark from its word with a space, where the reference continues its numbering and glues the mark",
+      "observed_cause": "unexplained"
+    },
+    {
+      "key": "docx/hidden-run/1/text/extra",
+      "count": 1,
+      "cause": "declared-departure",
+      "category": "out-of-scope",
+      "reason": "the engine does not draw a hidden run, whether hidden directly, through a character style or through a paragraph style, and the reading marks it hidden; the reference export draws the hidden text",
+      "observed_cause": "unexplained"
+    },
+    {
+      "key": "docx/hidden-run/1/text/missing",
+      "count": 2,
+      "cause": "declared-departure",
+      "category": "out-of-scope",
+      "reason": "the engine does not draw a hidden run, whether hidden directly, through a character style or through a paragraph style, and the reading marks it hidden; the reference export draws the hidden text",
+      "observed_cause": "unexplained"
+    },
+    {
       "key": "docx/numbering-fallback/1/text/extra",
       "count": 1,
       "cause": "declared-departure",
@@ -78,13 +246,6 @@
     {
       "key": "docx/report/2/fill/missing",
       "count": 4,
-      "cause": "unexplained",
-      "category": "engine-defect",
-      "reason": "The engine merges contiguous collinear table borders into one line whose endpoints span the table's own grid width, where the reference's border line extends half a border width past the outer edges; the border's colour and width agree, while its extent differs by under a point. The footnote separator's 0.1 pt rules are not drawn and remain a known gap."
-    },
-    {
-      "key": "docx/report/2/fill/resized",
-      "count": 1,
       "cause": "unexplained",
       "category": "engine-defect",
       "reason": "The engine merges contiguous collinear table borders into one line whose endpoints span the table's own grid width, where the reference's border line extends half a border width past the outer edges; the border's colour and width agree, while its extent differs by under a point. The footnote separator's 0.1 pt rules are not drawn and remain a known gap."
@@ -183,6 +344,14 @@
       "reason": "The engine's own measured line height (11.499 pt at 10 pt) is the rule for an unstated row height, where the reference measures the same text at 11.55 pt; baselines move by a fraction of a point per row beyond the position tolerance. The words and their order agree."
     },
     {
+      "key": "docx/tables/2/fill/colour",
+      "count": 1,
+      "cause": "declared-departure",
+      "observed_cause": "unexplained",
+      "category": "outside-quirk",
+      "reason": "The engine paints the repeated heading row's top rule with the table's outer top colour (#808080), where the reference paints it with the inside-horizontal colour (#BFBFBF); the border width and form agree."
+    },
+    {
       "key": "docx/tables/2/fill/extra",
       "count": 3,
       "cause": "declared-departure",
@@ -197,6 +366,14 @@
       "observed_cause": "unexplained",
       "category": "outside-quirk",
       "reason": "The engine's own measured line height is the rule for an unstated row height; the reference's row positions differ by a fraction of a point per row, moving its band shading past the comparison's pairing window. The engine draws the same style fills at its own row positions."
+    },
+    {
+      "key": "docx/tables/2/fill/moved",
+      "count": 1,
+      "cause": "declared-departure",
+      "observed_cause": "unexplained",
+      "category": "outside-quirk",
+      "reason": "The engine's own measured line height is the rule for an unstated row height; the reference's own metrics move the same fill colour by a fraction of a point per row. Its colour and size otherwise agree."
     },
     {
       "key": "docx/tables/2/fill/resized",
@@ -287,20 +464,76 @@
       "reason": "The engine's own measured line height (11.499 pt at 10 pt) is the rule for an unstated row height, where the reference measures the same text at 11.55 pt; baselines move by a fraction of a point per row beyond the position tolerance. The words and their order agree."
     },
     {
-      "key": "docx/tables/2/fill/colour",
-      "count": 1,
+      "key": "docx/tracked-render/1/fill/colour",
+      "count": 2,
       "cause": "declared-departure",
       "observed_cause": "unexplained",
-      "category": "outside-quirk",
-      "reason": "The engine paints the repeated heading row's top rule with the table's outer top colour (#808080), where the reference paints it with the inside-horizontal colour (#BFBFBF); the border width and form agree."
+      "category": "out-of-scope",
+      "reason": "an unaccepted change is drawn with the engine's shared underline and strikethrough in its author's colour, and a formatting-only change as a change bar in the margin; the reference draws revision marks as its own stroked lines with its own move colour and bars every revised paragraph"
     },
     {
-      "key": "docx/tables/2/fill/moved",
+      "key": "docx/tracked-render/1/fill/extra",
+      "count": 4,
+      "cause": "declared-departure",
+      "observed_cause": "unexplained",
+      "category": "out-of-scope",
+      "reason": "an unaccepted change is drawn with the engine's shared underline and strikethrough in its author's colour, and a formatting-only change as a change bar in the margin; the reference draws revision marks as its own stroked lines with its own move colour and bars every revised paragraph"
+    },
+    {
+      "key": "docx/tracked-render/1/fill/missing",
+      "count": 4,
+      "cause": "declared-departure",
+      "observed_cause": "unexplained",
+      "category": "out-of-scope",
+      "reason": "an unaccepted change is drawn with the engine's shared underline and strikethrough in its author's colour, and a formatting-only change as a change bar in the margin; the reference draws revision marks as its own stroked lines with its own move colour and bars every revised paragraph"
+    },
+    {
+      "key": "docx/tracked-render/1/fill/resized",
+      "count": 4,
+      "cause": "declared-departure",
+      "observed_cause": "unexplained",
+      "category": "out-of-scope",
+      "reason": "an unaccepted change is drawn with the engine's shared underline and strikethrough in its author's colour, and a formatting-only change as a change bar in the margin; the reference draws revision marks as its own stroked lines with its own move colour and bars every revised paragraph"
+    },
+    {
+      "key": "docx/tracked-render/1/text/colour",
+      "count": 2,
+      "cause": "declared-departure",
+      "observed_cause": "unexplained",
+      "category": "out-of-scope",
+      "reason": "a tracked change is drawn as a reviewer sees it: the engine marks the revision in its author's colour and leaves the text colour as the document states, where the reference colours the revised text itself"
+    },
+    {
+      "key": "docx/tracked-render/1/text/extra",
+      "count": 3,
+      "cause": "declared-departure",
+      "observed_cause": "unexplained",
+      "category": "out-of-scope",
+      "reason": "a block-level insertion or deletion is drawn as the paragraphs and tables it contains, which the reference drops; the later lines on the page move down by the height of the drawn blocks"
+    },
+    {
+      "key": "docx/tracked-render/1/text/moved",
+      "count": 2,
+      "cause": "declared-departure",
+      "observed_cause": "unexplained",
+      "category": "out-of-scope",
+      "reason": "a block-level insertion or deletion is drawn as the paragraphs and tables it contains, which the reference drops; the later lines on the page move down by the height of the drawn blocks"
+    },
+    {
+      "key": "docx/tracked-render/2/fill/missing",
       "count": 1,
       "cause": "declared-departure",
       "observed_cause": "unexplained",
-      "category": "outside-quirk",
-      "reason": "The engine's own measured line height is the rule for an unstated row height; the reference's own metrics move the same fill colour by a fraction of a point per row. Its colour and size otherwise agree."
+      "category": "out-of-scope",
+      "reason": "an unaccepted change is drawn with the engine's shared underline and strikethrough in its author's colour, and a formatting-only change as a change bar in the margin; the reference draws revision marks as its own stroked lines with its own move colour and bars every revised paragraph"
+    },
+    {
+      "key": "docx/tracked-render/2/text/colour",
+      "count": 1,
+      "cause": "declared-departure",
+      "observed_cause": "words-agree",
+      "category": "out-of-scope",
+      "reason": "a tracked change is drawn as a reviewer sees it: the engine marks the revision in its author's colour and leaves the text colour as the document states, where the reference colours the revised text itself"
     },
     {
       "key": "pptx/autofit-without-scale/1/text/extra",
@@ -340,6 +573,13 @@
       "reason": "The reference exports a DrawingML gradient fill as 91 clipped filled bands whose colours interpolate between the stops; the engine records the same gradient as one filled area at its first stop, and draws it as one PDF shading, which the record's filled-area model cannot equate with the remaining bands. The page's pixels judge the gradient (first-run fraction 0.001316 of the shapes class), and the structure comparison compares every other painted area."
     },
     {
+      "key": "pptx/master-background/1/text/moved",
+      "count": 2,
+      "cause": "words-agree",
+      "category": "out-of-scope",
+      "reason": "The master and layout bars state their own 12-point text bodies, and the reference and the engine place a shape's own text body on their own line-height metrics: the reference's baseline is 251.717 pt for the master bar and 330.463 pt for the layout bar, the engine's 258.661 pt and 337.401 pt. The words, their size and their horizontal position agree, and the page's pixels stay within the shapes class target (0.008653), so the placement difference is not a content loss."
+    },
+    {
       "key": "pptx/picture-effects/1/picture/missing",
       "count": 1,
       "cause": "unexplained",
@@ -362,6 +602,14 @@
       "reason": "The reference does not apply the table style's banded row fill (a:band1Horz); the engine draws the style's #D9E2F3 fill where the reference stays white."
     },
     {
+      "key": "pptx/tables/1/fill/missing",
+      "count": 1,
+      "cause": "declared-departure",
+      "observed_cause": "unexplained",
+      "category": "outside-quirk",
+      "reason": "The reference exports the double theme-coloured border beside the dashed cell as a 1.304 pt painted area (#ED7D31); the engine draws the shared edge as its compound stroked path at the stated width."
+    },
+    {
       "key": "pptx/tables/1/fill/resized",
       "count": 6,
       "cause": "declared-departure",
@@ -376,14 +624,6 @@
       "observed_cause": "unexplained",
       "category": "outside-quirk",
       "reason": "The engine paints a table's borders after its fills and text, as the format states; the reference paints the outer border before some cell text, so overlapping elements are ordered differently."
-    },
-    {
-      "key": "pptx/tables/1/fill/missing",
-      "count": 1,
-      "cause": "declared-departure",
-      "observed_cause": "unexplained",
-      "category": "outside-quirk",
-      "reason": "The reference exports the double theme-coloured border beside the dashed cell as a 1.304 pt painted area (#ED7D31); the engine draws the shared edge as its compound stroked path at the stated width."
     },
     {
       "key": "xlsx/cell-paint/1/fill/colour",
@@ -506,6 +746,46 @@
       "reason": "The reference exports icon-set icons as pictures, truncates the glyphs it clips at a cell edge, reports each glyph of a rotated run on its own baseline and draws its own count of hashes for a wide number; the engine draws the icons as text, clips the whole run at the cell edge, draws the rotated run as one line and fills the cell with its own hashes. The words the page holds otherwise agree."
     },
     {
+      "key": "xlsx/comment-cell/1/fill/extra",
+      "count": 2,
+      "cause": "declared-departure",
+      "observed_cause": "unexplained",
+      "category": "out-of-scope",
+      "reason": "the workbook draws the editor's corner comment indicator and names the comment text as not drawn; the reference draws a comment box at the cell instead and no comment text"
+    },
+    {
+      "key": "xlsx/comment-cell/1/fill/missing",
+      "count": 3,
+      "cause": "declared-departure",
+      "observed_cause": "unexplained",
+      "category": "out-of-scope",
+      "reason": "the workbook draws the editor's corner comment indicator and names the comment text as not drawn; the reference draws a comment box at the cell instead and no comment text"
+    },
+    {
+      "key": "xlsx/comment-cell/1/path/missing",
+      "count": 2,
+      "cause": "declared-departure",
+      "observed_cause": "unexplained",
+      "category": "out-of-scope",
+      "reason": "the workbook draws the editor's corner comment indicator and names the comment text as not drawn; the reference draws a comment box at the cell instead and no comment text"
+    },
+    {
+      "key": "xlsx/comment-cell/1/text/extra",
+      "count": 1,
+      "cause": "declared-departure",
+      "observed_cause": "unexplained",
+      "category": "out-of-scope",
+      "reason": "the engine keeps the cell's overflowing text whole and clips it at the cell edge, where the reference truncates it to the column"
+    },
+    {
+      "key": "xlsx/comment-cell/1/text/missing",
+      "count": 1,
+      "cause": "declared-departure",
+      "observed_cause": "unexplained",
+      "category": "out-of-scope",
+      "reason": "the engine keeps the cell's overflowing text whole and clips it at the cell edge, where the reference truncates it to the column"
+    },
+    {
       "key": "xlsx/workbook/1/page-size",
       "count": 1,
       "cause": "default-paper",
@@ -546,13 +826,6 @@
       "cause": "words-agree",
       "category": "out-of-scope",
       "reason": "The workbook states no column widths, no row heights and no margins, so each side lays its cells out on its own defaults: the record's text starts at 54.822 pt on a 13.776 pt row pitch, the outside suite's defaults for a workbook that states none, and the engine's starts at 51.9 pt on a 15 pt pitch, Excel's own 0.7 inch left margin and 0.75 inch top margin around the vocabulary's stated default column and its bottom vertical alignment. The words and their order agree; only where they sit differs."
-    },
-    {
-      "key": "pptx/master-background/1/text/moved",
-      "count": 2,
-      "cause": "words-agree",
-      "category": "out-of-scope",
-      "reason": "The master and layout bars state their own 12-point text bodies, and the reference and the engine place a shape's own text body on their own line-height metrics: the reference's baseline is 251.717 pt for the master bar and 330.463 pt for the layout bar, the engine's 258.661 pt and 337.401 pt. The words, their size and their horizontal position agree, and the page's pixels stay within the shapes class target (0.008653), so the placement difference is not a content loss."
     }
   ]
 }

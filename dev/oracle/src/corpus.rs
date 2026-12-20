@@ -366,6 +366,13 @@ pub fn documents() -> &'static [Document] {
         PPTX_MASTER_BACKGROUND,
         PPTX_NO_SIZE,
         DOCX_BACKGROUND_TALL_HEADER,
+        DOCX_TRACKED_RENDER,
+        DOCX_FOOTNOTE_HEAVY,
+        DOCX_ENDNOTE_STORY,
+        DOCX_HIDDEN_RUN,
+        DOCX_COMMENT_THREAD,
+        XLSX_COMMENT_CELL,
+        PPTX_COMMENT_SLIDE,
         XLSX_PRINT_AREA_HEADER,
         WORKBOOK,
         FORMULAS,
@@ -1404,6 +1411,111 @@ pub const DOCX_BACKGROUND_TALL_HEADER: Document = Document {
     layout: Layout::PagesClaimed,
     blank: &[],
     not_shown: &[],
+    engine_computed: &[],
+};
+
+/// A Word document carrying an insertion, a deletion, a move in both its halves, a formatting-only
+/// change, a block-level inserted paragraph and table, a block-level deleted paragraph, and the
+/// paragraph-mark, row and cell revisions the renderer names as not drawn.
+pub const DOCX_TRACKED_RENDER: Document = Document {
+    id: "docx/tracked-render",
+    format: Format::Docx,
+    source: Source::Direct(document_engine::test_support::build::docx_tracked_render),
+    formula: NO_INPUT,
+    volatile_cells: &[],
+    steps: &[],
+    layout: Layout::PagesClaimed,
+    blank: &[],
+    not_shown: &[],
+    engine_computed: &[],
+};
+
+/// A Word document with non-sequential footnote ids, a stated lower-roman format restarting each
+/// section, and a note long enough to continue on the next page.
+pub const DOCX_FOOTNOTE_HEAVY: Document = Document {
+    id: "docx/footnote-heavy",
+    format: Format::Docx,
+    source: Source::Direct(document_engine::test_support::build::docx_footnote_heavy),
+    formula: NO_INPUT,
+    volatile_cells: &[],
+    steps: &[],
+    layout: Layout::PagesClaimed,
+    blank: &[],
+    not_shown: &[],
+    engine_computed: &[],
+};
+
+/// A Word document whose endnotes are drawn as their own story at the end, with one nothing
+/// references.
+pub const DOCX_ENDNOTE_STORY: Document = Document {
+    id: "docx/endnote-story",
+    format: Format::Docx,
+    source: Source::Direct(document_engine::test_support::build::docx_endnote_story),
+    formula: NO_INPUT,
+    volatile_cells: &[],
+    steps: &[],
+    layout: Layout::PagesClaimed,
+    blank: &[],
+    not_shown: &[],
+    engine_computed: &[],
+};
+
+/// A Word document carrying a hidden run beside visible text.
+pub const DOCX_HIDDEN_RUN: Document = Document {
+    id: "docx/hidden-run",
+    format: Format::Docx,
+    source: Source::Direct(document_engine::test_support::build::docx_hidden_run),
+    formula: NO_INPUT,
+    volatile_cells: &[],
+    steps: &[],
+    layout: Layout::PagesClaimed,
+    blank: &[],
+    not_shown: &[],
+    engine_computed: &[],
+};
+
+/// A Word document carrying a comment anchored to the body, a reply to it, and an unanchored
+/// comment.
+pub const DOCX_COMMENT_THREAD: Document = Document {
+    id: "docx/comment-thread",
+    format: Format::Docx,
+    source: Source::Direct(document_engine::test_support::build::docx_comment_thread),
+    formula: NO_INPUT,
+    volatile_cells: &[],
+    steps: &[],
+    layout: Layout::PagesClaimed,
+    blank: &[],
+    not_shown: &["comments: the reference prints no comment, its anchor or its text"],
+    engine_computed: &[],
+};
+
+/// A workbook whose cells carry a legacy comment and a threaded comment.
+pub const XLSX_COMMENT_CELL: Document = Document {
+    id: "xlsx/comment-cell",
+    format: Format::Xlsx,
+    source: Source::Direct(document_engine::test_support::build::xlsx_comment_cell),
+    formula: NO_INPUT,
+    volatile_cells: &[],
+    steps: &[],
+    layout: Layout::PagesClaimed,
+    blank: &[],
+    not_shown: &[
+        "cell comments: the export draws a comment box at the cell rather than an editor's corner indicator, and no comment text line",
+    ],
+    engine_computed: &[],
+};
+
+/// A deck whose one slide carries a comment.
+pub const PPTX_COMMENT_SLIDE: Document = Document {
+    id: "pptx/comment-slide",
+    format: Format::Pptx,
+    source: Source::Direct(document_engine::test_support::build::pptx_comment_slide),
+    formula: NO_INPUT,
+    volatile_cells: &[],
+    steps: &[],
+    layout: Layout::PagesClaimed,
+    blank: &[],
+    not_shown: &["comments: the export prints no comment or mark"],
     engine_computed: &[],
 };
 

@@ -13,6 +13,12 @@
 //! field labels (`Title:`, `Text:`, `Label:`) and the bare `Chart:` of a part naming no kind are
 //! deliberately not refusal patterns: they are ordinary words a document's own text can carry.
 //!
+//! A footnote or endnote is numbered in the document's stated format, start value and restart
+//! rule, as the page renderer numbers it. An `eachPage` restart is applied where the document
+//! records a page break (`w:br w:type="page"`, `w:lastRenderedPageBreak` and
+//! `w:pPr/w:pageBreakBefore`): a reading does not paginate, so a document that restarts each page
+//! and records no break restarts nothing here, and its numbers may differ from the page's.
+//!
 //! # Invariants
 //!
 //! - **No panics of its own.** A reader error, an element nested past
@@ -77,10 +83,12 @@ fn max_table_columns() -> usize {
         .docx_table_columns_max
 }
 
+use crate::numbering::{NoteNumbering, NoteOverrides, NoteRestart};
 pub(crate) use crate::package::family::DOCX_BODY_PART;
 use crate::package::family::{
     DOCX_BASE, DOCX_CHARTS_PREFIX, DOCX_DIAGRAMS_PREFIX, DOCX_EMBEDDINGS_PREFIX, DOCX_MEDIA_PREFIX,
-    DOCX_NUMBERING_PART, DOCX_RELS_PART, DOCX_STYLES_PART, REL_NUMBERING, REL_STYLES,
+    DOCX_NUMBERING_PART, DOCX_RELS_PART, DOCX_SETTINGS_PART, DOCX_STYLES_PART, REL_NUMBERING,
+    REL_STYLES,
 };
 
 /// The most `w:basedOn` links followed: a document-controlled chain must not decide
@@ -266,6 +274,10 @@ struct Para {
     style: Option<String>,
 }
 
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag states one independent fact about the walk"
+)]
 struct Word {
     /// The relationships of the part being walked: relationship id -> the part it targets.
     /// One map, not a scan per reference, reset to each part's own list on entry.
@@ -276,6 +288,27 @@ struct Word {
     footnotes: Notes,
     endnotes: Notes,
     comments: Notes,
+    /// The note numbering the settings part states, before any section overrides it.
+    base_footnote_numbering: NoteNumbering,
+    base_endnote_numbering: NoteNumbering,
+    /// Each section's footnote and endnote properties, in document order.
+    section_props: Vec<SectionNoteProps>,
+    /// The section being read.
+    section_index: usize,
+    footnote_numbering: NoteNumbering,
+    endnote_numbering: NoteNumbering,
+    /// The `w:rStyle` the run being read names.
+    run_style: Option<String>,
+    /// The run's own `w:rPr/w:vanish`, when its properties state one.
+    run_vanish: Option<bool>,
+    /// The `w14:paraId` of the last paragraph read, which identifies a comment's entry in
+    /// `commentsExtended.xml`.
+    current_para_id: Option<String>,
+    /// Comment paragraph id -> the paragraph id of the comment it answers.
+    comment_para_parents: HashMap<String, String>,
+    /// Whether a section boundary was read and the note counters wait to restart after the
+    /// paragraph carrying it.
+    section_pending: bool,
     /// The styles part, read once: a style id names a heading through it.
     styles: Styles,
     /// Text sinks; text goes to the last one, and so do the chart parts it shows.
@@ -290,6 +323,8 @@ struct Word {
     fields: Vec<Field>,
     /// Comment ids whose range was opened in this part; a range does not run between parts.
     comment_ranges: HashSet<String>,
+    /// Move range markers still open in this part, by their `w:id`.
+    move_ranges: HashMap<String, MoveRange>,
     /// Every chart part the package holds, read once so a chart prints where it sits.
     charts: HashMap<String, chart::ChartRead>,
     /// The chart parts already printed in place: the package's census leaves them out.
@@ -315,6 +350,9 @@ struct Word {
     /// The fault the part's reader found, when it stopped on one: what a reading names a part it
     /// cannot parse by.
     fault: Option<String>,
+    /// How many elements the walk has entered: a cell that enters none is an empty cell element
+    /// and holds no cell.
+    elements_seen: usize,
     /// How the part being walked is ending, and what it lost on the way: one cut short delivers what
     /// it states, one holding a chunk that is not valid UTF-8 delivers what stands around it, and the
     /// caller names either with the part.
@@ -360,12 +398,51 @@ impl Word {
         {
             notes.push(line);
         }
+        let settings_part = related_part(
+            rels,
+            DOCX_BASE,
+            |kind| kind.ends_with("/settings"),
+            DOCX_SETTINGS_PART,
+        );
+        let (base_footnote_numbering, base_endnote_numbering) = archive
+            .read(&settings_part)
+            .unwrap_or(Entry::Unreadable)
+            .bytes()
+            .map_or_else(
+                || (NoteNumbering::new(true), NoteNumbering::new(false)),
+                |xml| settings_numbering(&xml),
+            );
+        let comment_para_parents = comment_para_parents(rels, archive, &mut notes);
+        let footnotes = Notes::load(
+            NoteKind::Footnote,
+            &footnotes_part,
+            archive,
+            base_footnote_numbering.start,
+        );
+        let endnotes = Notes::load(
+            NoteKind::Endnote,
+            &endnotes_part,
+            archive,
+            base_endnote_numbering.start,
+        );
+        let comments = Notes::load(NoteKind::Comment, &comments_part, archive, 1);
         Self {
             rel_targets: targets(rels),
             base: DOCX_BASE.to_owned(),
-            footnotes: Notes::load(NoteKind::Footnote, &footnotes_part, archive),
-            endnotes: Notes::load(NoteKind::Endnote, &endnotes_part, archive),
-            comments: Notes::load(NoteKind::Comment, &comments_part, archive),
+            footnotes,
+            endnotes,
+            comments,
+            footnote_numbering: base_footnote_numbering.clone(),
+            endnote_numbering: base_endnote_numbering.clone(),
+            base_footnote_numbering,
+            base_endnote_numbering,
+            section_props: Vec::new(),
+            section_index: 0,
+            run_style: None,
+            run_vanish: None,
+            current_para_id: None,
+            comment_para_parents,
+            section_pending: false,
             styles,
             buffers: Vec::new(),
             paras: Vec::new(),
@@ -373,6 +450,7 @@ impl Word {
             cells: Vec::new(),
             fields: Vec::new(),
             comment_ranges: HashSet::new(),
+            move_ranges: HashMap::new(),
             charts,
             described: HashSet::new(),
             run_revised: false,
@@ -385,6 +463,7 @@ impl Word {
             counting: true,
             revisions: Revisions::default(),
             fault: None,
+            elements_seen: 0,
             walk: Ending::default(),
             scopes: Scopes::new(),
             notes,
@@ -461,6 +540,13 @@ impl Word {
     /// Walk the body part, whose own content is the answer. The body's relationships are the
     /// package's, set when the walker was built.
     fn body(&mut self, xml: &[u8]) -> Option<String> {
+        self.section_props = section_note_props(xml);
+        self.section_index = 0;
+        self.apply_section_numbering();
+        let footnote = self.footnote_numbering.clone();
+        self.footnotes.reset(&footnote);
+        let endnote = self.endnote_numbering.clone();
+        self.endnotes.reset(&endnote);
         let sink = self.read_part(xml, true).ok()?;
         self.note_depth(DOCX_BODY_PART);
         self.note_ending(DOCX_BODY_PART);
@@ -529,7 +615,13 @@ impl Word {
         // reported at its end.
         let result = self.render_block(&mut reader, 0);
         self.collect_sections = false;
-        result
+        match result {
+            Ok(mut sink) => {
+                self.close_dangling_move_ranges(&mut sink);
+                Ok(sink)
+            }
+            Err(fault) => Err(fault),
+        }
     }
 
     /// Drop what the part read left open: its tables, paragraph marks, fields and comment
@@ -540,6 +632,7 @@ impl Word {
         self.cells.clear();
         self.fields.clear();
         self.comment_ranges.clear();
+        self.move_ranges.clear();
         self.text_boxes = 0;
         self.scopes = Scopes::new();
         self.fault = None;
@@ -557,10 +650,12 @@ impl Word {
         loop {
             match event(reader, &mut buffer, &mut self.scopes, &mut self.walk) {
                 Ev::Start(elem) => {
+                    self.elements_seen = self.elements_seen.saturating_add(1);
                     self.record(&elem);
                     self.element(reader, level + 1, ctx, &elem, false)?;
                 }
                 Ev::Empty(elem) => {
+                    self.elements_seen = self.elements_seen.saturating_add(1);
                     self.record(&elem);
                     self.element(reader, level + 1, ctx, &elem, true)?;
                 }
@@ -587,8 +682,26 @@ impl Word {
             self.change_marker(ctx, &elem.name);
             return self.ignored(reader, level, empty);
         }
+        if ctx == Ctx::RunProps && elem.in_namespace("w") {
+            match elem.name.as_str() {
+                "vanish" => {
+                    self.run_vanish = Some(on_stated(elem));
+                    return self.ignored(reader, level, empty);
+                }
+                "rStyle" => {
+                    self.run_style = elem
+                        .attr("w:val")
+                        .map(str::trim)
+                        .filter(|style| !style.is_empty())
+                        .map(str::to_owned);
+                    return self.ignored(reader, level, empty);
+                }
+                _ => {}
+            }
+        }
         match ctx {
-            Ctx::Ignored | Ctx::RunProps | Ctx::TableProps => self.ignored(reader, level, empty),
+            Ctx::TableProps => self.table_props(reader, level, elem, empty),
+            Ctx::Ignored | Ctx::RunProps => self.ignored(reader, level, empty),
             Ctx::Flow => self.body_element(reader, level, elem, empty),
             Ctx::ParagraphProps => self.paragraph_props(reader, level, elem, empty),
             Ctx::MarkProps => self.mark_props(reader, level, elem, empty),
@@ -651,7 +764,69 @@ impl Word {
             self.push_str(mark);
         }
         self.end_line();
+        if self.section_pending {
+            self.advance_section();
+        }
         result
+    }
+
+    /// One `w:r`: its content, wrapped in the hidden mark when its properties state it hidden.
+    fn run(&mut self, reader: &mut Xml<'_>, level: usize, empty: bool) -> Result<(), Fault> {
+        if empty {
+            return Ok(());
+        }
+        let start = self.buffers.last().map_or(0, |sink| sink.text.len());
+        // A run nested inside this one — a text box's own runs — must not clear this run's state.
+        let outer = (self.run_style.take(), self.run_vanish.take());
+        let result = self.content(reader, level + 1, Ctx::Flow);
+        if self.run_is_hidden()
+            && let Some(sink) = self.buffers.last_mut().map(|sink| &mut sink.text)
+            && sink.len() > start
+        {
+            sink.insert_str(start, mark("docx_hidden_open"));
+            sink.push_str(mark("docx_hidden_close"));
+        }
+        self.run_style = outer.0;
+        self.run_vanish = outer.1;
+        result
+    }
+
+    /// Whether the run being read is hidden: its own `w:vanish` wins, then its character style
+    /// chain, its paragraph's style chain, its table style and the document default.
+    fn run_is_hidden(&self) -> bool {
+        if let Some(vanish) = self.run_vanish {
+            return vanish;
+        }
+        let para_style = self.paras.last().and_then(|para| para.style.as_deref());
+        let table = self.tables.last();
+        let table_style = table.and_then(|table| table.style.as_deref());
+        let cell = table
+            .filter(|table| table.shape.is_some())
+            .and_then(|table| self.table_cell_context(table));
+        self.styles
+            .vanish(self.run_style.as_deref(), para_style, table_style, cell)
+            .unwrap_or(false)
+    }
+
+    /// The cell place in `table` whose conditional style regions a run in it resolves against.
+    fn table_cell_context(&self, table: &Table) -> Option<TableCellContext> {
+        let shape = table.shape.as_ref()?;
+        let cell = self.cells.last()?;
+        let row = table.rows.len();
+        let col = cell.column.saturating_sub(1);
+        let (origin_row, row_span) = shape.merges.get(&(row, col)).copied().unwrap_or((row, 1));
+        let (base_row_band, base_col_band) = self.styles.table_bands(table.style.as_deref());
+        Some(TableCellContext {
+            row: origin_row,
+            row_span,
+            col,
+            col_span: cell.span.max(1),
+            rows: shape.rows.max(table.rows.len().saturating_add(1)),
+            columns: shape.columns.max(table.columns).max(table.grid).max(1),
+            look: table.look,
+            row_band: table.row_band.or(base_row_band).unwrap_or(1).max(1),
+            col_band: table.col_band.or(base_col_band).unwrap_or(1).max(1),
+        })
     }
 
     /// The heading level `para` states: its own `w:outlineLvl` — where the schema's body-text
@@ -754,7 +929,13 @@ impl Word {
         // and the page never disagree about a name. A foreign container's children are still
         // walked, so a real `w:t` inside it reads.
         match (elem.namespace, elem.name.as_str()) {
-            (Some("w"), "p") => self.paragraph(reader, level, empty),
+            (Some("w"), "p") => {
+                if let Some(id) = elem.attr("w14:paraId") {
+                    self.current_para_id = Some(id.to_owned());
+                }
+                self.paragraph(reader, level, empty)
+            }
+            (Some("w"), "r") => self.run(reader, level, empty),
             (Some("w"), "t" | "delText") => {
                 if empty {
                     Ok(())
@@ -763,7 +944,14 @@ impl Word {
                 }
             }
             (Some("w"), "tab" | "br" | "cr" | "noBreakHyphen" | "softHyphen" | "sym") => {
+                if elem.name == "br" && elem.attr("w:type").map(str::trim) == Some("page") {
+                    self.restart_notes_at_page();
+                }
                 self.leaf_text(elem);
+                self.ignored(reader, level, empty)
+            }
+            (Some("w"), "lastRenderedPageBreak") => {
+                self.restart_notes_at_page();
                 self.ignored(reader, level, empty)
             }
             (Some("w"), "tbl") => self.table(reader, level, empty),
@@ -780,6 +968,14 @@ impl Word {
             (Some("w"), "sectPr") => self.props(reader, level, Ctx::SectionProps, empty),
             (Some("w"), "ins" | "del" | "moveTo" | "moveFrom") => {
                 self.revision(reader, level, elem, empty)
+            }
+            (Some("w"), "moveFromRangeStart" | "moveToRangeStart") => {
+                self.open_move_range(elem);
+                self.ignored(reader, level, empty)
+            }
+            (Some("w"), "moveFromRangeEnd" | "moveToRangeEnd") => {
+                self.close_move_range(elem);
+                self.ignored(reader, level, empty)
             }
             (Some("w"), "footnoteReference") => {
                 self.note_reference(elem, NoteKind::Footnote);
@@ -921,6 +1117,64 @@ impl Word {
         }
     }
 
+    /// `w:tblPr`: the table style, look and band sizes the table names.
+    fn table_props(
+        &mut self,
+        reader: &mut Xml<'_>,
+        level: usize,
+        elem: &Elem,
+        empty: bool,
+    ) -> Result<(), Fault> {
+        if elem.in_namespace("w") {
+            match elem.name.as_str() {
+                "tblStyle" => {
+                    if let Some(style) = elem
+                        .attr("w:val")
+                        .map(str::trim)
+                        .filter(|style| !style.is_empty())
+                        && let Some(table) = self.tables.last_mut()
+                    {
+                        table.style = Some(style.to_owned());
+                    }
+                }
+                "tblLook" => {
+                    let look =
+                        crate::support::TableLook::of(elem.attr("w:val"), |name, default| {
+                            elem.attr(name)
+                                .map_or(default, crate::support::TableLook::flag_on)
+                        });
+                    if let Some(table) = self.tables.last_mut() {
+                        table.look = look;
+                    }
+                }
+                "tblStyleRowBandSize" => {
+                    if let Some(table) = self.tables.last_mut() {
+                        table.row_band = band_size(elem);
+                    }
+                }
+                "tblStyleColBandSize" => {
+                    if let Some(table) = self.tables.last_mut() {
+                        table.col_band = band_size(elem);
+                    }
+                }
+                _ => {}
+            }
+            if let Some(style) = self.tables.last().and_then(|table| table.style.clone())
+                && self
+                    .tables
+                    .last()
+                    .is_some_and(|table| table.shape.is_none())
+                && self.styles.table_has_conditional_vanish(Some(&style))
+            {
+                let shape = table_shape(reader, &self.scopes);
+                if let Some(table) = self.tables.last_mut() {
+                    table.shape = Some(shape);
+                }
+            }
+        }
+        self.ignored(reader, level, empty)
+    }
+
     /// `w:pPr`: the paragraph mark's formatting, the heading the paragraph states, and the
     /// section properties a paragraph can carry.
     fn paragraph_props(
@@ -948,8 +1202,16 @@ impl Word {
                     para.outline = outline_level(elem);
                 }
             }
+            "pageBreakBefore" => {
+                if on_stated(elem) {
+                    self.restart_notes_at_page();
+                }
+            }
             "rPr" => return self.props(reader, level, Ctx::MarkProps, empty),
-            "sectPr" => return self.props(reader, level, Ctx::SectionProps, empty),
+            "sectPr" if self.text_boxes == 0 => {
+                self.section_pending = true;
+                return self.props(reader, level, Ctx::SectionProps, empty);
+            }
             _ => {}
         }
         self.ignored(reader, level, empty)
@@ -1081,6 +1343,146 @@ impl Word {
         self.ignored(reader, level, empty)
     }
 
+    /// Recompute the effective note numbering from the base settings and the current section's
+    /// properties.
+    fn apply_section_numbering(&mut self) {
+        let props = self
+            .section_props
+            .get(self.section_index)
+            .cloned()
+            .unwrap_or_default();
+        self.footnote_numbering = self.base_footnote_numbering.clone();
+        props.footnote.apply(&mut self.footnote_numbering);
+        self.endnote_numbering = self.base_endnote_numbering.clone();
+        props.endnote.apply(&mut self.endnote_numbering);
+    }
+
+    /// Advance past a paragraph's `w:sectPr` to the next section: recompute its note numbering and
+    /// restart the counters there when the section says so. Only the body part has sections.
+    fn advance_section(&mut self) {
+        self.section_pending = false;
+        if !self.collect_sections {
+            return;
+        }
+        self.section_index += 1;
+        self.apply_section_numbering();
+        if self.footnote_numbering.restart == NoteRestart::EachSect {
+            let numbering = self.footnote_numbering.clone();
+            self.footnotes.reset(&numbering);
+        }
+        if self.endnote_numbering.restart == NoteRestart::EachSect {
+            let numbering = self.endnote_numbering.clone();
+            self.endnotes.reset(&numbering);
+        }
+        if self
+            .section_props
+            .get(self.section_index)
+            .is_some_and(|props| props.new_page)
+        {
+            self.restart_notes_at_page();
+        }
+    }
+
+    /// Best effort page restart: the reading does no pagination, so only a page break the document
+    /// records restarts the counters here, and never inside a box the page renderer does not paginate.
+    fn restart_notes_at_page(&mut self) {
+        if !self.counting
+            || !self.collect_sections
+            || self.text_boxes > 0
+            || !self.tables.is_empty()
+        {
+            return;
+        }
+        if self.footnote_numbering.restart == NoteRestart::EachPage {
+            let numbering = self.footnote_numbering.clone();
+            self.footnotes.reset(&numbering);
+        }
+        if self.endnote_numbering.restart == NoteRestart::EachPage {
+            let numbering = self.endnote_numbering.clone();
+            self.endnotes.reset(&numbering);
+        }
+    }
+
+    /// Open a move range marker: remember the sink and offset its content starts at.
+    fn open_move_range(&mut self, elem: &Elem) {
+        let Some(id) = elem.attr("w:id") else {
+            return;
+        };
+        let depth = self.buffers.len();
+        let start = self.buffers.last().map_or(0, |sink| sink.text.len());
+        self.move_ranges.insert(
+            id.to_owned(),
+            MoveRange {
+                to: elem.name == "moveToRangeStart",
+                depth,
+                start,
+                author: elem.attr("w:author").map(str::to_owned),
+            },
+        );
+    }
+
+    /// Close a move range marker: a range that brackets content no wrapper marks is drawn as that
+    /// half of the move and counted as one, as the page draws it.
+    fn close_move_range(&mut self, elem: &Elem) {
+        let Some(id) = elem.attr("w:id") else {
+            return;
+        };
+        let Some(range) = self.move_ranges.remove(id) else {
+            return;
+        };
+        if self.buffers.len() != range.depth {
+            return;
+        }
+        let end = self.buffers.last().map_or(0, |sink| sink.text.len());
+        let inserted = {
+            let Some(sink) = self.buffers.last_mut() else {
+                return;
+            };
+            wrap_move_range(&range, sink, end)
+        };
+        let Some(inserted) = inserted else {
+            return;
+        };
+        for other in self.move_ranges.values_mut() {
+            if other.depth == range.depth && other.start >= range.start {
+                other.start += inserted;
+            }
+        }
+        tally_move_range(self.counting, &mut self.revisions, &range);
+    }
+
+    /// A move range marker the part never closed still marks the content after its start to the
+    /// part's end, as the page draws an active range to the part's end.
+    fn close_dangling_move_ranges(&mut self, sink: &mut Sink) {
+        let mut ranges: Vec<MoveRange> = self
+            .move_ranges
+            .drain()
+            .filter(|(_, range)| range.depth == 1)
+            .map(|(_, range)| range)
+            .collect();
+        ranges.sort_by_key(|one| std::cmp::Reverse(one.start));
+        for range in ranges {
+            let end = sink
+                .text
+                .len()
+                .saturating_sub(usize::from(sink.text.ends_with('\n')));
+            if wrap_move_range(&range, sink, end).is_some() {
+                tally_move_range(self.counting, &mut self.revisions, &range);
+                // An earlier range's segment now holds this range's opening marker, so it would be
+                // skipped as a wrapper it already states.
+                break;
+            }
+        }
+    }
+
+    fn numbering(&self, kind: NoteKind) -> NoteNumbering {
+        match kind {
+            NoteKind::Footnote => self.footnote_numbering.clone(),
+            NoteKind::Endnote => self.endnote_numbering.clone(),
+            NoteKind::Comment => NoteNumbering::new(true),
+        }
+    }
+
     /// The marker a property change raises on the thing whose formatting changed. A copy the walk
     /// is not rendering raises none.
     fn change_marker(&mut self, ctx: Ctx, name: &str) {
@@ -1145,8 +1547,15 @@ impl Word {
         }
         // The number is taken when the table opens, so a nested table is numbered after the one
         // holding it.
+        let style = self.styles.default_table.clone();
+        let shape = self
+            .styles
+            .table_has_conditional_vanish(style.as_deref())
+            .then(|| table_shape(reader, &self.scopes));
         self.tables.push(Table {
             number: self.tables_opened + 1 - self.tables_empty,
+            style,
+            shape,
             ..Table::default()
         });
         self.tables_opened += 1;
@@ -1245,16 +1654,18 @@ impl Word {
 
     /// One `w:tr`: reset the column counter, read the cells, then render the row's line.
     fn row(&mut self, reader: &mut Xml<'_>, level: usize, empty: bool) -> Result<(), Fault> {
-        if empty {
-            return Ok(());
-        }
         if let Some(table) = self.tables.last_mut() {
             table.column = 1;
             table.hmerge = None;
             table.cells.clear();
             table.row_marks.clear();
+            table.next_merges.clear();
         }
-        let result = self.content(reader, level + 1, Ctx::Flow);
+        let result = if empty {
+            Ok(())
+        } else {
+            self.content(reader, level + 1, Ctx::Flow)
+        };
         if let Some(table) = self.tables.last_mut() {
             let cells = table.cells.join(" | ");
             let mut line = if table.row_marks.is_empty() {
@@ -1284,6 +1695,7 @@ impl Word {
                 line.truncate(trimmed);
             }
             table.rows.push(line);
+            table.previous_merges = std::mem::take(&mut table.next_merges);
         }
         result
     }
@@ -1299,10 +1711,14 @@ impl Word {
             span: 1,
             ..Cell::default()
         });
+        let before = self.elements_seen;
         let rendered = self.render_block(reader, level);
         // The cell is popped whatever happened: a fault must not leave it on the stack.
         let cell = self.cells.pop().unwrap_or_default();
         let rendered = rendered?;
+        if self.elements_seen == before {
+            return Ok(());
+        }
         if let Some(table) = self.tables.last_mut() {
             table.place(cell, &rendered);
         }
@@ -1338,33 +1754,43 @@ impl Word {
         result
     }
 
-    /// `w:footnoteReference`/`w:endnoteReference`: the note's number where it is anchored.
+    /// `w:footnoteReference`/`w:endnoteReference`: the note's number where it is anchored. A
+    /// reference inside hidden text is hidden with it and is not numbered.
     fn note_reference(&mut self, elem: &Elem, kind: NoteKind) {
-        let Some(id) = elem.attr("w:id") else {
+        if self.run_is_hidden() {
+            return;
+        }
+        let Some(id) = elem.attr("w:id").map(crate::numbering::note_id) else {
             return;
         };
-        let number = self.notes_mut(kind).reference(id);
-        let marker = note_marker(kind.marker(), number, "");
+        let numbering = self.numbering(kind);
+        let number = self.notes_mut(kind).reference(&id, &numbering);
+        let marker = note_marker(kind.marker(), number.as_deref(), "");
         self.push_str(&marker);
     }
 
     /// A comment's range or point marker. A comment whose range was opened is
     /// not reported again at its point reference.
     fn comment_marker(&mut self, elem: &Elem) {
-        let Some(id) = elem.attr("w:id") else {
+        let Some(id) = elem
+            .attr("w:id")
+            .map(crate::numbering::note_id)
+            .filter(|id| crate::numbering::keeps_comment_id(id))
+        else {
             return;
         };
         let suffix = match elem.name.as_str() {
             "commentRangeStart" => {
-                self.comment_ranges.insert(id.to_owned());
+                self.comment_ranges.insert(id.clone());
                 " starts"
             }
             "commentRangeEnd" => " ends",
-            _ if self.comment_ranges.contains(id) => return,
+            _ if self.comment_ranges.contains(&id) => return,
             _ => "",
         };
-        let number = self.notes_mut(NoteKind::Comment).reference(id);
-        let marker = note_marker(NoteKind::Comment.marker(), number, suffix);
+        let numbering = self.numbering(NoteKind::Comment);
+        let number = self.notes_mut(NoteKind::Comment).reference(&id, &numbering);
+        let marker = note_marker(NoteKind::Comment.marker(), number.as_deref(), suffix);
         self.push_str(&marker);
     }
 
@@ -1750,17 +2176,22 @@ impl Word {
         elem: &Elem,
         empty: bool,
     ) -> Result<(), Fault> {
-        let id = elem.attr("w:id").unwrap_or_default().to_owned();
+        let id = crate::numbering::note_id(elem.attr("w:id").unwrap_or_default());
         let author = elem.attr("w:author").map(str::to_owned);
         if !keeps_definition(kind, &id, elem.attr("w:type")) {
             return self.ignored(reader, level, empty);
         }
         let mark = self.revisions.mark();
+        self.move_ranges.clear();
+        self.current_para_id = None;
         let rendered = if empty {
             Sink::default()
         } else {
             match self.render_block(reader, level) {
-                Ok(rendered) => rendered,
+                Ok(mut rendered) => {
+                    self.close_dangling_move_ranges(&mut rendered);
+                    rendered
+                }
                 // The fault drops the definition with the rest of the part, so
                 // the revisions read out of it are not the document's either.
                 Err(fault) => {
@@ -1769,6 +2200,7 @@ impl Word {
                 }
             }
         };
+        let para_id = self.current_para_id.take();
         let text = rendered.text.trim_end().to_owned();
         // A definition the flow never references is shown only when it has text:
         // an empty one would be a label with nothing under it, while a referenced
@@ -1779,41 +2211,69 @@ impl Word {
             return Ok(());
         }
         self.described.extend(rendered.charts);
+        let numbering = self.numbering(kind);
         let notes = self.notes_mut(kind);
-        let number = notes.number(&id);
+        let (number, order) = notes.number(&id, &numbering);
         notes.defs.push(Definition {
             id,
             author,
             text,
             number,
+            order,
+            para_id,
         });
         Ok(())
     }
 
-    /// The `Footnote`/`Endnote`/`Comment` blocks of a notes part: by assigned
-    /// number, with the definitions nothing references last.
+    /// The `Footnote`/`Endnote`/`Comment` blocks of a notes part: in reference order, then part
+    /// order for the definitions nothing references.
     fn note_blocks(&self, kind: NoteKind) -> Vec<String> {
         let notes = self.notes(kind);
         let mut defs: Vec<&Definition> = notes.defs.iter().collect();
-        defs.sort_by_key(|definition| definition.number);
+        defs.sort_by_key(|definition| definition.order);
+        let comment_numbers: HashMap<&str, &str> = if kind == NoteKind::Comment {
+            notes
+                .defs
+                .iter()
+                .filter_map(|definition| {
+                    definition
+                        .para_id
+                        .as_deref()
+                        .map(|para| (para, definition.number.as_str()))
+                })
+                .collect()
+        } else {
+            HashMap::new()
+        };
         defs.into_iter()
             .map(|definition| {
                 let mut extras: Vec<String> = Vec::new();
                 if let Some(author) = &definition.author {
                     extras.push(author.clone());
                 }
-                if !notes.referenced.contains(&definition.id) {
+                let reply = (kind == NoteKind::Comment)
+                    .then(|| {
+                        definition
+                            .para_id
+                            .as_deref()
+                            .and_then(|para| self.comment_para_parents.get(para))
+                            .and_then(|parent| comment_numbers.get(parent.as_str()))
+                    })
+                    .flatten();
+                if let Some(parent) = reply {
+                    extras.push(note("docx_comment_reply", &[("n", parent)]));
+                } else if !notes.referenced.contains(&definition.id) {
                     extras.push(mark("docx_not_referenced").to_owned());
                 }
-                let n = definition.number.to_string();
+                let n = definition.number.as_str();
                 let header = if extras.is_empty() {
-                    note("docx_note_block", &[("story", kind.label()), ("n", &n)])
+                    note("docx_note_block", &[("story", kind.label()), ("n", n)])
                 } else {
                     note(
                         "docx_note_block_extras",
                         &[
                             ("story", kind.label()),
-                            ("n", &n),
+                            ("n", n),
                             ("extras", &extras.join(", ")),
                         ],
                     )
@@ -1872,9 +2332,11 @@ struct Table {
     /// decides nothing but the label.
     grid: usize,
     column: usize,
-    /// The vertical merge origin of each column: `Some((row, column))` while a merge started
-    /// above still covers it.
-    merges: Vec<Option<(usize, usize)>>,
+    /// The vertical merges started in the row before: origin row and column, and the span they
+    /// cover.
+    previous_merges: Vec<(usize, usize, usize)>,
+    /// The vertical merges started in the row being read.
+    next_merges: Vec<(usize, usize, usize)>,
     cells: Vec<String>,
     row_marks: Vec<Mark>,
     hmerge: Option<usize>,
@@ -1882,16 +2344,307 @@ struct Table {
     /// The chart parts a cell of this table shows: a chart a cell holds is described where the
     /// table prints, unless the cell is a merge continuation.
     charts: Vec<String>,
+    /// The table style the table names, or the document's default table style.
+    style: Option<String>,
+    /// The look flags `w:tblLook` states.
+    look: crate::support::TableLook,
+    /// The table's own row and column band sizes.
+    row_band: Option<usize>,
+    col_band: Option<usize>,
+    /// The table's geometry, read ahead when its style states conditional hidden regions so a cell
+    /// knows which regions apply to it.
+    shape: Option<TableShape>,
+}
+
+/// The table's total rows and columns, and the vertical merge each merged cell belongs to.
+#[derive(Clone, Default)]
+struct TableShape {
+    rows: usize,
+    columns: usize,
+    /// The origin row and total row span of each cell in a vertical merge, by its (row, column).
+    merges: HashMap<(usize, usize), (usize, usize)>,
+}
+
+/// The cell place a table style's conditional regions resolve against.
+#[derive(Clone, Copy)]
+struct TableCellContext {
+    row: usize,
+    row_span: usize,
+    col: usize,
+    col_span: usize,
+    rows: usize,
+    columns: usize,
+    look: crate::support::TableLook,
+    row_band: usize,
+    col_band: usize,
+}
+
+/// The geometry a look-ahead scan reads: total rows and columns, and the vertical merge each
+/// merged cell belongs to, with the renderer's start-column-and-span matching.
+#[derive(Default)]
+struct ShapeScan {
+    tbl_depth: usize,
+    rows: usize,
+    grid: usize,
+    max_columns: usize,
+    row_cursor: usize,
+    row_max: usize,
+    in_row_props: bool,
+    in_cell: bool,
+    in_cell_props: bool,
+    cell_col: usize,
+    cell_span: usize,
+    cell_vmerge: Option<Merge>,
+    cell_children: usize,
+    skip_depth: usize,
+    previous_merges: Vec<(usize, usize, usize)>,
+    next_merges: Vec<(usize, usize, usize)>,
+    spans: HashMap<(usize, usize), usize>,
+    cells: HashMap<(usize, usize), (usize, usize)>,
+}
+
+impl ShapeScan {
+    fn open_row(&mut self) {
+        self.rows += 1;
+        self.row_cursor = 0;
+        self.row_max = 0;
+        self.in_row_props = false;
+        self.next_merges.clear();
+    }
+
+    fn close_row(&mut self) {
+        self.max_columns = self.max_columns.max(self.row_max);
+        self.row_cursor = 0;
+        self.row_max = 0;
+        self.in_row_props = false;
+        self.previous_merges = std::mem::take(&mut self.next_merges);
+    }
+
+    fn open_cell(&mut self) {
+        self.in_cell = true;
+        self.in_cell_props = false;
+        self.cell_col = self.row_cursor;
+        self.cell_span = 1;
+        self.cell_vmerge = None;
+        self.cell_children = 0;
+    }
+
+    fn close_cell(&mut self) {
+        if !self.in_cell {
+            return;
+        }
+        if self.cell_children > 0 {
+            let row = self.rows.saturating_sub(1);
+            let col = self.cell_col;
+            let span = self.cell_span.max(1).min(max_table_columns());
+            match self.cell_vmerge {
+                Some(Merge::Restart) => {
+                    self.spans.insert((row, col), 1);
+                    self.cells.insert((row, col), (row, col));
+                    self.next_merges.push((row, col, span));
+                }
+                Some(Merge::Continue) => {
+                    if let Some((origin_row, origin_col, _)) = self
+                        .previous_merges
+                        .iter()
+                        .find(|(_, origin_col, origin_span)| {
+                            *origin_col == col && *origin_span == span
+                        })
+                        .copied()
+                    {
+                        *self.spans.entry((origin_row, origin_col)).or_insert(1) += 1;
+                        self.cells.insert((row, col), (origin_row, origin_col));
+                        self.next_merges.push((origin_row, origin_col, span));
+                    }
+                }
+                None | Some(Merge::None) => {}
+            }
+            self.row_cursor = self.row_cursor.saturating_add(span);
+            self.row_max = self.row_max.max(self.row_cursor);
+        }
+        self.in_cell = false;
+        self.in_cell_props = false;
+        self.cell_span = 1;
+        self.cell_vmerge = None;
+    }
+
+    fn empty_row(&mut self) {
+        self.open_row();
+        self.close_row();
+    }
+
+    fn set_grid_before(&mut self, elem: &Elem) {
+        let skipped = elem
+            .attr("w:val")
+            .and_then(|value| value.trim().parse::<usize>().ok())
+            .unwrap_or(0);
+        self.row_cursor = self
+            .row_cursor
+            .saturating_add(skipped)
+            .min(max_table_columns().saturating_sub(1));
+    }
+
+    fn set_cell_span(&mut self, elem: &Elem) {
+        self.cell_span = elem
+            .attr("w:val")
+            .and_then(|value| value.trim().parse::<usize>().ok())
+            .unwrap_or(1)
+            .clamp(1, max_table_columns());
+    }
+
+    fn set_vmerge(&mut self, elem: &Elem) {
+        self.cell_vmerge = Some(if elem.attr("w:val") == Some("restart") {
+            Merge::Restart
+        } else {
+            Merge::Continue
+        });
+    }
+
+    fn finish(self) -> TableShape {
+        let mut merges = HashMap::new();
+        for (key, (origin_row, origin_col)) in self.cells {
+            let span = self
+                .spans
+                .get(&(origin_row, origin_col))
+                .copied()
+                .unwrap_or(1);
+            merges.insert(key, (origin_row, span));
+        }
+        TableShape {
+            rows: self.rows,
+            columns: self
+                .grid
+                .max(self.max_columns)
+                .max(1)
+                .min(max_table_columns()),
+            merges,
+        }
+    }
+}
+
+/// The total rows and columns of the table open around `reader`, and its vertical merges: a clone
+/// of the reader walks to the table's end without disturbing the main walk.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one look-ahead walk of a table's rows, cells, properties and skipped columns"
+)]
+fn table_shape(reader: &Xml<'_>, scopes: &Scopes) -> TableShape {
+    let mut scan = reader.clone();
+    let mut scan_scopes = scopes.clone();
+    let mut buffer = Vec::new();
+    let mut state = ShapeScan {
+        tbl_depth: 1,
+        ..ShapeScan::default()
+    };
+    loop {
+        match step(&mut scan, &mut buffer) {
+            Step::Event(Event::Start(event)) => {
+                let _ = scan_scopes.open(&event);
+                let elem = Elem::of(&event, &scan_scopes);
+                let in_cell = state.in_cell;
+                if state.skip_depth > 0 {
+                    state.skip_depth += 1;
+                } else if elem.in_namespace("w") && is_property_change(&elem.name) {
+                    state.skip_depth = 1;
+                } else if elem.in_namespace("w") {
+                    match elem.name.as_str() {
+                        "tbl" => state.tbl_depth += 1,
+                        "tr" if state.tbl_depth == 1 => state.open_row(),
+                        "trPr" if state.tbl_depth == 1 => state.in_row_props = true,
+                        "tc" if state.tbl_depth == 1 => state.open_cell(),
+                        "tcPr" if state.tbl_depth == 1 && state.in_cell => {
+                            state.in_cell_props = true;
+                        }
+                        "gridBefore" if state.tbl_depth == 1 && state.in_row_props => {
+                            state.set_grid_before(&elem);
+                        }
+                        "gridSpan" if state.tbl_depth == 1 && state.in_cell_props => {
+                            state.set_cell_span(&elem);
+                        }
+                        "vMerge" if state.tbl_depth == 1 && state.in_cell_props => {
+                            state.set_vmerge(&elem);
+                        }
+                        "gridCol" if state.tbl_depth == 1 => state.grid += 1,
+                        _ => {}
+                    }
+                }
+                if in_cell {
+                    state.cell_children = state.cell_children.saturating_add(1);
+                }
+            }
+            Step::Event(Event::Empty(event)) => {
+                let opened = scan_scopes.open(&event);
+                let elem = Elem::of(&event, &scan_scopes);
+                scan_scopes.close();
+                let in_cell = state.in_cell;
+                if state.skip_depth == 0
+                    && opened.is_ok()
+                    && elem.in_namespace("w")
+                    && !is_property_change(&elem.name)
+                {
+                    match elem.name.as_str() {
+                        "tr" if state.tbl_depth == 1 => state.empty_row(),
+                        "gridBefore" if state.tbl_depth == 1 && state.in_row_props => {
+                            state.set_grid_before(&elem);
+                        }
+                        "gridSpan" if state.tbl_depth == 1 && state.in_cell_props => {
+                            state.set_cell_span(&elem);
+                        }
+                        "vMerge" if state.tbl_depth == 1 && state.in_cell_props => {
+                            state.set_vmerge(&elem);
+                        }
+                        "gridCol" if state.tbl_depth == 1 => state.grid += 1,
+                        _ => {}
+                    }
+                }
+                if in_cell {
+                    state.cell_children = state.cell_children.saturating_add(1);
+                }
+            }
+            Step::Event(Event::End(event)) => {
+                let namespace = scan_scopes.namespace(event.name().as_ref());
+                let local = event.local_name();
+                if state.skip_depth > 0 {
+                    state.skip_depth -= 1;
+                    scan_scopes.close();
+                    buffer.clear();
+                    continue;
+                }
+                if namespace == Some("w") {
+                    if state.tbl_depth == 1 {
+                        match local.as_ref() {
+                            "trPr" => state.in_row_props = false,
+                            "tcPr" => state.in_cell_props = false,
+                            "tc" => state.close_cell(),
+                            "tr" => state.close_row(),
+                            "tbl" => {
+                                scan_scopes.close();
+                                break;
+                            }
+                            _ => {}
+                        }
+                    } else if local.as_ref() == "tbl" {
+                        state.tbl_depth = state.tbl_depth.saturating_sub(1);
+                    }
+                }
+                scan_scopes.close();
+            }
+            Step::Event(Event::Eof) | Step::Cut(_) | Step::Malformed(_) => break,
+            Step::LostChunk | Step::Event(_) => {}
+        }
+        buffer.clear();
+    }
+    state.finish()
 }
 
 impl Table {
     /// Place the cell that just closed: annotate it, advance the running column, and leave the
-    /// vertical merge map ready for the row below.
+    /// row's vertical merge state for the row below.
     fn place(&mut self, cell: Cell, rendered: &Sink) {
         let row = self.rows.len() + 1;
         // One cell's span was clamped where it was read, but a row's cells add up: the running
         // column is document-controlled arithmetic too, so the range is clamped here — never past
-        // [`max_table_columns`] — and the merge map never grows past that either.
+        // [`max_table_columns`].
         let column = cell.column.min(max_table_columns());
         let span = cell.span.max(1).min(max_table_columns() + 1 - column);
         // A continuation is not a value of its own: it names the cell whose value it carries,
@@ -1899,30 +2652,29 @@ impl Table {
         let mut holds_value = true;
         let mut origin: Option<(usize, usize)> = None;
         match cell.merge {
-            // `restart` opens a merge over every column it covers; the map keeps its origin for
-            // the rows below.
             Merge::Restart => {
-                for covered in column..column + span {
-                    set_merge(&mut self.merges, covered, Some((row, column)));
-                }
+                self.next_merges.push((row, column, span));
             }
             Merge::Continue => {
-                origin = self.merges.get(column).copied().flatten();
+                if let Some((origin_row, origin_column, _)) = self
+                    .previous_merges
+                    .iter()
+                    .find(|(_, start, width)| *start == column && *width == span)
+                    .copied()
+                {
+                    origin = Some((origin_row, origin_column));
+                    self.next_merges.push((origin_row, origin_column, span));
+                }
                 holds_value = origin.is_none();
             }
-            Merge::None => {
-                for covered in column..column + span {
-                    set_merge(&mut self.merges, covered, None);
+            Merge::None => match cell.hmerge {
+                Merge::Restart => self.hmerge = Some(column),
+                Merge::Continue => {
+                    origin = self.hmerge.map(|origin| (row, origin));
+                    holds_value = origin.is_none();
                 }
-                match cell.hmerge {
-                    Merge::Restart => self.hmerge = Some(column),
-                    Merge::Continue => {
-                        origin = self.hmerge.map(|origin| (row, origin));
-                        holds_value = origin.is_none();
-                    }
-                    Merge::None => {}
-                }
-            }
+                Merge::None => {}
+            },
         }
         // The annotations read in one fixed order, whatever order the properties raising them
         // were written in: the merge a cell continues, the columns it spans, then its own marks.
@@ -1980,19 +2732,6 @@ impl Table {
         self.column = column + span;
         self.columns = self.columns.max(column + span - 1);
     }
-}
-
-/// Record `origin` — or its absence — against `column`, growing the map. [`Table::place`] clamps
-/// the column and its span, so the map is at most [`max_table_columns`] + 1 entries.
-fn set_merge(
-    merges: &mut Vec<Option<(usize, usize)>>,
-    column: usize,
-    origin: Option<(usize, usize)>,
-) {
-    if column >= merges.len() {
-        merges.resize(column + 1, None);
-    }
-    merges[column] = origin;
 }
 
 /// A revision a table's row or one of its cells carries, in the fixed order a line's annotations
@@ -2090,6 +2829,245 @@ fn notes_part(rels: &[Relationship], kind: NoteKind) -> String {
     )
 }
 
+/// The document's default footnote and endnote numbering, from `w:footnotePr`/`w:endnotePr` in
+/// `word/settings.xml`.
+fn settings_numbering(xml: &[u8]) -> (NoteNumbering, NoteNumbering) {
+    let mut footnotes = NoteNumbering::new(true);
+    let mut endnotes = NoteNumbering::new(false);
+    let mut reader = Reader::from_reader(xml);
+    let mut buffer = Vec::new();
+    let mut scopes = Scopes::new();
+    let mut walk = Ending::default();
+    let mut open: Option<(NoteKind, usize)> = None;
+    loop {
+        match event(&mut reader, &mut buffer, &mut scopes, &mut walk) {
+            Ev::Start(elem) => {
+                if let Some((kind, depth)) = open.as_mut() {
+                    *depth += 1;
+                    let numbering = match kind {
+                        NoteKind::Footnote => &mut footnotes,
+                        NoteKind::Endnote => &mut endnotes,
+                        NoteKind::Comment => continue,
+                    };
+                    numbering.apply(&elem.name, elem.attr("w:val"));
+                } else if elem.in_namespace("w") && elem.name == "footnotePr" {
+                    open = Some((NoteKind::Footnote, 0));
+                } else if elem.in_namespace("w") && elem.name == "endnotePr" {
+                    open = Some((NoteKind::Endnote, 0));
+                }
+            }
+            Ev::Empty(elem) => {
+                if let Some((kind, _)) = open.as_ref() {
+                    let numbering = match kind {
+                        NoteKind::Footnote => &mut footnotes,
+                        NoteKind::Endnote => &mut endnotes,
+                        NoteKind::Comment => continue,
+                    };
+                    numbering.apply(&elem.name, elem.attr("w:val"));
+                }
+            }
+            Ev::End => {
+                if let Some((_, depth)) = open.as_mut() {
+                    if *depth == 0 {
+                        open = None;
+                    } else {
+                        *depth -= 1;
+                    }
+                }
+            }
+            Ev::Eof | Ev::Fault(_) => break,
+            Ev::Text(_) | Ev::Skip => {}
+        }
+        buffer.clear();
+    }
+    (footnotes, endnotes)
+}
+
+/// One section's note properties: its footnote and endnote overrides, and whether the section
+/// starts a page (a `nextPage`, `oddPage` or `evenPage` section, the default when it states no
+/// type).
+#[derive(Clone)]
+struct SectionNoteProps {
+    footnote: NoteOverrides,
+    endnote: NoteOverrides,
+    new_page: bool,
+}
+
+impl Default for SectionNoteProps {
+    fn default() -> Self {
+        Self {
+            footnote: NoteOverrides::default(),
+            endnote: NoteOverrides::default(),
+            new_page: true,
+        }
+    }
+}
+
+/// Whether a section's `w:type` starts a page: only `continuous` and `nextColumn` do not.
+fn section_new_page(elem: &Elem) -> bool {
+    !matches!(
+        elem.attr("w:val").map(str::trim),
+        Some("continuous" | "nextColumn")
+    )
+}
+
+/// Each `w:sectPr` of the body in document order, with the `w:footnotePr` and `w:endnotePr`
+/// properties it states.
+fn section_note_props(xml: &[u8]) -> Vec<SectionNoteProps> {
+    let mut sections: Vec<SectionNoteProps> = Vec::new();
+    let mut reader = Reader::from_reader(xml);
+    let mut buffer = Vec::new();
+    let mut scopes = Scopes::new();
+    let mut walk = Ending::default();
+    let mut depth = 0usize;
+    let mut section: Option<usize> = None;
+    let mut note: Option<(NoteKind, usize)> = None;
+    // A `w:sectPr` inside a text box or a property-change copy is not a section the walk reads:
+    // the scan skips it too and later sections keep their own properties.
+    let mut text_box: Option<usize> = None;
+    let mut change: Option<usize> = None;
+    loop {
+        match event(&mut reader, &mut buffer, &mut scopes, &mut walk) {
+            Ev::Start(elem) => {
+                depth += 1;
+                if change.is_none() {
+                    if text_box.is_none() && elem.in_namespace("w") && elem.name == "txbxContent" {
+                        text_box = Some(depth);
+                    } else if elem.in_namespace("w") && is_property_change(&elem.name) {
+                        change = Some(depth);
+                    } else if let Some((kind, at)) = note
+                        && depth == at + 1
+                        && elem.in_namespace("w")
+                    {
+                        apply_section_override(&mut sections, kind, &elem);
+                    } else if let Some(at) = section
+                        && depth == at + 1
+                        && elem.in_namespace("w")
+                    {
+                        match elem.name.as_str() {
+                            "footnotePr" => note = Some((NoteKind::Footnote, depth)),
+                            "endnotePr" => note = Some((NoteKind::Endnote, depth)),
+                            "type" => set_section_type(&mut sections, &elem),
+                            _ => {}
+                        }
+                    } else if text_box.is_none()
+                        && section.is_none()
+                        && elem.in_namespace("w")
+                        && elem.name == "sectPr"
+                    {
+                        sections.push(SectionNoteProps::default());
+                        section = Some(depth);
+                    }
+                }
+            }
+            Ev::Empty(elem) => {
+                if change.is_none() {
+                    let at = depth + 1;
+                    if let Some((kind, note_depth)) = note
+                        && at == note_depth + 1
+                        && elem.in_namespace("w")
+                    {
+                        apply_section_override(&mut sections, kind, &elem);
+                    } else if let Some(section_depth) = section
+                        && at == section_depth + 1
+                        && elem.in_namespace("w")
+                    {
+                        if elem.name == "type" {
+                            set_section_type(&mut sections, &elem);
+                        }
+                    } else if text_box.is_none()
+                        && section.is_none()
+                        && elem.in_namespace("w")
+                        && elem.name == "sectPr"
+                    {
+                        sections.push(SectionNoteProps::default());
+                    }
+                }
+            }
+            Ev::End => {
+                if change.is_some_and(|at| at == depth) {
+                    change = None;
+                }
+                if note.is_some_and(|(_, at)| at == depth) {
+                    note = None;
+                }
+                if section.is_some_and(|at| at == depth) {
+                    section = None;
+                }
+                if text_box.is_some_and(|at| at == depth) {
+                    text_box = None;
+                }
+                depth = depth.saturating_sub(1);
+            }
+            Ev::Eof | Ev::Fault(_) => break,
+            Ev::Text(_) | Ev::Skip => {}
+        }
+        buffer.clear();
+    }
+    sections
+}
+
+/// Record the `w:type` of the section being scanned.
+fn set_section_type(sections: &mut [SectionNoteProps], elem: &Elem) {
+    if let Some(props) = sections.last_mut() {
+        props.new_page = section_new_page(elem);
+    }
+}
+
+/// Apply one `w:footnotePr`/`w:endnotePr` child to the section being scanned.
+fn apply_section_override(sections: &mut [SectionNoteProps], kind: NoteKind, elem: &Elem) {
+    let Some(props) = sections.last_mut() else {
+        return;
+    };
+    let overrides = match kind {
+        NoteKind::Footnote => &mut props.footnote,
+        NoteKind::Endnote => &mut props.endnote,
+        NoteKind::Comment => return,
+    };
+    overrides.apply_element(&elem.name, elem.attr("w:val"));
+}
+
+/// The comment replies `word/commentsExtended.xml` states, by the paragraph id of the reply and
+/// the paragraph id of the comment it answers.
+fn comment_para_parents<R: Read + Seek>(
+    rels: &[Relationship],
+    archive: &mut Package<R>,
+    notes: &mut Vec<String>,
+) -> HashMap<String, String> {
+    let part = related_part(
+        rels,
+        DOCX_BASE,
+        |kind| kind.ends_with("/commentsExtended"),
+        "word/commentsExtended.xml",
+    );
+    let Some(xml) = archive.read(&part).unwrap_or(Entry::Unreadable).bytes() else {
+        return HashMap::new();
+    };
+    match crate::support::scan_names_in_checked(
+        &xml,
+        &part,
+        &["w15"],
+        "commentEx",
+        |scopes, event| {
+            let paragraph_id = crate::support::attr(scopes, event, "w15:paraId")?;
+            let parent = crate::support::attr(scopes, event, "w15:paraIdParent");
+            Some((paragraph_id, parent))
+        },
+    ) {
+        Ok((entries, lines)) => {
+            notes.extend(lines);
+            entries
+                .into_iter()
+                .filter_map(|(para, parent)| parent.map(|parent| (para, parent)))
+                .collect()
+        }
+        Err(line) => {
+            notes.push(line);
+            HashMap::new()
+        }
+    }
+}
+
 /// One notes part: the definitions it holds, the numbering its references
 /// assigned, and the ids it defines at all.
 #[derive(Default)]
@@ -2099,12 +3077,15 @@ struct Notes {
     /// The ids this part defines, with the entries the walk skips left out, so
     /// a reference to one of those can say `?`.
     defined: HashSet<String>,
-    /// Definition id -> the number assigned to it.
-    numbers: HashMap<String, usize>,
+    /// Definition id -> the text it is numbered with and the order it was assigned in.
+    numbers: HashMap<String, (String, usize)>,
     /// The ids a reference named, as opposed to a definition alone.
     referenced: HashSet<String>,
-    /// The next free number.
-    next: usize,
+    /// The next free counter value in the current section.
+    next: i64,
+    /// The next assignment order, which keeps definitions in reference then part order however
+    /// a restart rule makes their numbers repeat.
+    order: usize,
     /// The part the definitions live in, read up front for the ids it defines
     /// and again, after the body, for the definitions themselves.
     part: String,
@@ -2113,9 +3094,15 @@ struct Notes {
 impl Notes {
     /// Note the ids `part` defines, so a reference in the body can say `?` and
     /// be numbered; the definitions themselves are read after the body.
-    fn load<R: Read + Seek>(kind: NoteKind, part: &str, archive: &mut Package<R>) -> Self {
+    fn load<R: Read + Seek>(
+        kind: NoteKind,
+        part: &str,
+        archive: &mut Package<R>,
+        start: i64,
+    ) -> Self {
         let mut notes = Self {
             part: part.to_owned(),
+            next: start,
             ..Self::default()
         };
         if let Some(xml) = archive.read(part).unwrap_or(Entry::Unreadable).bytes() {
@@ -2127,23 +3114,31 @@ impl Notes {
     /// The number `id` is displayed under at a reference: the one it already
     /// has, or the next free one. `None` when the part defines no such entry, so
     /// a reference to nothing can say `?`.
-    fn reference(&mut self, id: &str) -> Option<usize> {
+    fn reference(&mut self, id: &str, numbering: &NoteNumbering) -> Option<String> {
         if !self.defined.contains(id) {
             return None;
         }
         self.referenced.insert(id.to_owned());
-        Some(self.number(id))
+        Some(self.number(id, numbering).0)
     }
 
     /// The number `id` is displayed under, assigning the next free one when it
     /// has none yet — a definition nothing references is numbered in part order.
-    fn number(&mut self, id: &str) -> usize {
-        if let Some(&number) = self.numbers.get(id) {
-            return number;
+    fn number(&mut self, id: &str, numbering: &NoteNumbering) -> (String, usize) {
+        if let Some(number) = self.numbers.get(id) {
+            return number.clone();
         }
-        self.next += 1;
-        self.numbers.insert(id.to_owned(), self.next);
-        self.next
+        let display = numbering.text(self.next);
+        self.next = self.next.saturating_add(1);
+        let order = self.order;
+        self.order += 1;
+        self.numbers.insert(id.to_owned(), (display.clone(), order));
+        (display, order)
+    }
+
+    /// Restart the counter at the section boundary.
+    fn reset(&mut self, numbering: &NoteNumbering) {
+        self.next = numbering.start;
     }
 }
 
@@ -2153,17 +3148,21 @@ struct Definition {
     /// `w:author`, which only comments carry.
     author: Option<String>,
     text: String,
-    number: usize,
+    number: String,
+    /// The order the definition was numbered in: reference order, then part order.
+    order: usize,
+    /// The `w14:paraId` of the comment's own paragraph, which names its reply parent.
+    para_id: Option<String>,
 }
 
 /// Whether a definition survives into the report: a note's type must be absent
 /// or `normal` (a note part's separator entries are not text), and its id must
 /// not be negative.
 fn keeps_definition(kind: NoteKind, id: &str, type_attr: Option<&str>) -> bool {
-    if kind != NoteKind::Comment && type_attr.is_some_and(|value| value != "normal") {
-        return false;
+    if kind == NoteKind::Comment {
+        return crate::numbering::keeps_comment_id(id);
     }
-    id.parse::<i64>().is_ok_and(|number| number >= 0)
+    crate::numbering::keeps_note_definition(id, type_attr)
 }
 
 /// The ids a notes part defines, with the entries the walk skips left out.
@@ -2172,7 +3171,7 @@ fn keeps_definition(kind: NoteKind, id: &str, type_attr: Option<&str>) -> bool {
 /// this scan has no part to name ([`scan_names_in`]).
 fn definition_ids(xml: &[u8], kind: NoteKind) -> Vec<String> {
     scan_names_in(xml, &["w"], kind.element(), |scopes, event| {
-        let id = attr(scopes, event, "w:id")?;
+        let id = crate::numbering::note_id(&attr(scopes, event, "w:id")?);
         let type_attr = attr(scopes, event, "w:type");
         keeps_definition(kind, &id, type_attr.as_deref()).then_some(id)
     })
@@ -2217,15 +3216,22 @@ impl PartRefs {
 }
 
 /// The package's styles part: what each style says about itself, read once so a
-/// paragraph's `w:pStyle` resolves to a heading through its `w:basedOn` chain.
+/// paragraph's `w:pStyle` resolves to a heading through its `w:basedOn` chain and a run's
+/// `w:rStyle` to hidden text.
 #[derive(Default)]
 struct Styles {
-    /// Style id -> the style's head: its outline level, its name and the style
-    /// it is based on.
+    /// Style id -> the style's head: its outline level, its name, the style
+    /// it is based on and whether it states hidden text.
     defs: HashMap<String, StyleDef>,
+    /// The document default `w:docDefaults/w:rPrDefault/w:rPr/w:vanish`.
+    default_vanish: Option<bool>,
+    /// The paragraph style a paragraph that names none is drawn in.
+    default_paragraph: Option<String>,
+    /// The table style a table that names none is drawn in.
+    default_table: Option<String>,
 }
 
-/// The parts of one `w:style` that name a heading.
+/// The parts of one `w:style` that name a heading or hidden text.
 #[derive(Default)]
 struct StyleDef {
     /// The `w:pPr/w:outlineLvl` the style states, clamped to 0..=9.
@@ -2234,6 +3240,19 @@ struct StyleDef {
     name: Option<String>,
     /// The `w:basedOn` style id the chain continues through.
     based_on: Option<String>,
+    /// Whether the style is a paragraph style, the only kind [`Styles::level`] reads.
+    paragraph: bool,
+    /// Whether the style is a table style.
+    table: bool,
+    /// Whether the style is the default of its type.
+    default: bool,
+    /// The style's own `w:rPr/w:vanish`, when it states one.
+    vanish: Option<bool>,
+    /// The hidden state each `w:tblStylePr` region states, by its `w:type`.
+    regions: HashMap<String, Option<bool>>,
+    /// The table style's row and column band sizes.
+    row_band: Option<usize>,
+    col_band: Option<usize>,
 }
 
 impl Styles {
@@ -2297,6 +3316,7 @@ impl Styles {
                 // for a part that ends at an element boundary.
                 Step::Cut(_) => {
                     walk.cut = true;
+                    styles.default_vanish = scan.default_vanish;
                     return Ok((styles, walk));
                 }
                 Step::Malformed(reason) => {
@@ -2305,6 +3325,13 @@ impl Styles {
             };
             let closes = scopes.note(&event)?;
             if let Some(closed) = scan.note(&event, &scopes) {
+                if closed.1.default {
+                    if closed.1.paragraph {
+                        styles.default_paragraph = Some(closed.0.clone());
+                    } else if closed.1.table {
+                        styles.default_table = Some(closed.0.clone());
+                    }
+                }
                 styles.defs.insert(closed.0, closed.1);
             }
             if closes {
@@ -2318,6 +3345,7 @@ impl Styles {
         if scopes.still_open() {
             walk.cut = true;
         }
+        styles.default_vanish = scan.default_vanish;
         Ok((styles, walk))
     }
 
@@ -2332,6 +3360,9 @@ impl Styles {
             let Some(style) = self.defs.get(id) else {
                 return heading_name_level(id);
             };
+            if !style.paragraph {
+                return None;
+            }
             if let Some(outline) = style.outline {
                 return outline_heading(outline);
             }
@@ -2345,15 +3376,138 @@ impl Styles {
         }
         None
     }
+
+    /// The hidden state a run inherits: its character style chain, then its paragraph style
+    /// chain (or the default paragraph style), then its table style chain, then the document
+    /// default.
+    fn vanish(
+        &self,
+        run_style: Option<&str>,
+        para_style: Option<&str>,
+        table_style: Option<&str>,
+        table_cell: Option<TableCellContext>,
+    ) -> Option<bool> {
+        self.chain_vanish(run_style)
+            .or_else(|| self.chain_vanish(para_style.or(self.default_paragraph.as_deref())))
+            .or_else(|| self.table_vanish(table_style, table_cell))
+            .or(self.default_vanish)
+    }
+
+    /// The hidden state `style` states through its `w:basedOn` chain, up to [`max_style_chain`].
+    fn chain_vanish(&self, style: Option<&str>) -> Option<bool> {
+        let mut id = style?;
+        for _ in 0..max_style_chain() {
+            let style = self.defs.get(id)?;
+            if let Some(vanish) = style.vanish {
+                return Some(vanish);
+            }
+            id = style.based_on.as_deref()?;
+        }
+        None
+    }
+
+    /// The hidden state a table style's chain states: its whole-table properties and region, then
+    /// the conditional regions the cell's place enables, based-on first.
+    fn table_vanish(&self, style: Option<&str>, cell: Option<TableCellContext>) -> Option<bool> {
+        let chain = self.table_chain(style);
+        let mut vanish = None;
+        for def in &chain {
+            if let Some(value) = def.vanish {
+                vanish = Some(value);
+            }
+            if let Some(value) = def.regions.get("wholeTable").copied().flatten() {
+                vanish = Some(value);
+            }
+        }
+        if let Some(cell) = cell {
+            for region in crate::support::conditional_regions(
+                cell.look,
+                cell.row,
+                cell.row_span,
+                cell.col,
+                cell.col_span,
+                cell.rows,
+                cell.columns,
+                cell.row_band,
+                cell.col_band,
+            ) {
+                for def in &chain {
+                    if let Some(value) = def.regions.get(region).copied().flatten() {
+                        vanish = Some(value);
+                    }
+                }
+            }
+        }
+        vanish
+    }
+
+    /// The table style's `basedOn` chain, based-on first.
+    fn table_chain(&self, style: Option<&str>) -> Vec<&StyleDef> {
+        let mut ids: Vec<&str> = Vec::new();
+        let mut id = style;
+        for _ in 0..max_style_chain() {
+            let Some(current) = id else {
+                break;
+            };
+            let Some(def) = self.defs.get(current) else {
+                break;
+            };
+            if !def.table || ids.contains(&current) {
+                break;
+            }
+            ids.push(current);
+            id = def.based_on.as_deref();
+        }
+        ids.into_iter()
+            .rev()
+            .filter_map(|id| self.defs.get(id))
+            .collect()
+    }
+
+    /// Whether a table style states any conditional region's hidden state.
+    fn table_has_conditional_vanish(&self, style: Option<&str>) -> bool {
+        self.table_chain(style).iter().any(|def| {
+            def.regions
+                .iter()
+                .any(|(region, value)| region != "wholeTable" && value.is_some())
+        })
+    }
+
+    /// The row and column band sizes a table style's chain states, based-on first.
+    fn table_bands(&self, style: Option<&str>) -> (Option<usize>, Option<usize>) {
+        let mut row_band = None;
+        let mut col_band = None;
+        for def in self.table_chain(style) {
+            if def.row_band.is_some() {
+                row_band = def.row_band;
+            }
+            if def.col_band.is_some() {
+                col_band = def.col_band;
+            }
+        }
+        (row_band, col_band)
+    }
 }
 
 /// The state a styles-part scan is inside: the style it opened, its definition
-/// as the part states it, and whether the properties being read are the style's
-/// own (an outline level under a run's properties is no heading).
+/// as the part states it, and which of its own property containers are open (an
+/// outline level under a run's properties is no heading, and a paragraph mark's
+/// `w:pPr/w:rPr/w:vanish` is no run's).
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag states one enclosing element of the styles part"
+)]
 #[derive(Default)]
 struct StyleScan {
     current: Option<(String, StyleDef)>,
     paragraph_props: bool,
+    table_props: bool,
+    run_props: bool,
+    region: Option<String>,
+    defaults: bool,
+    default_rpr_default: bool,
+    default_run_props: bool,
+    default_vanish: Option<bool>,
 }
 
 impl StyleScan {
@@ -2370,7 +3524,35 @@ impl StyleScan {
                     self.paragraph_props = false;
                     None
                 }
-                (Some("w"), "style") => self.current.take(),
+                (Some("w"), "tblPr") => {
+                    self.table_props = false;
+                    None
+                }
+                (Some("w"), "rPr") => {
+                    self.run_props = false;
+                    self.default_run_props = false;
+                    None
+                }
+                (Some("w"), "rPrDefault") => {
+                    self.default_rpr_default = false;
+                    None
+                }
+                (Some("w"), "docDefaults") => {
+                    self.defaults = false;
+                    None
+                }
+                (Some("w"), "tblStylePr") => {
+                    self.region = None;
+                    self.run_props = false;
+                    None
+                }
+                (Some("w"), "style") => {
+                    self.paragraph_props = false;
+                    self.table_props = false;
+                    self.run_props = false;
+                    self.region = None;
+                    self.current.take()
+                }
                 _ => None,
             },
             _ => None,
@@ -2386,25 +3568,80 @@ impl StyleScan {
         }
         match elem.name.as_str() {
             "style" => {
-                // A style whose type is present and is not a paragraph style is
-                // not one a paragraph can name.
-                let paragraph = elem
-                    .attr("w:type")
-                    .is_none_or(|kind| kind.trim() == "paragraph");
+                // Paragraph, character and table styles are the ones a paragraph, run or table
+                // can name.
+                let kind = elem.attr("w:type").map_or("paragraph", str::trim);
+                let accepted = matches!(kind, "paragraph" | "character" | "table");
                 self.current = elem
                     .attr("w:styleId")
                     .map(str::trim)
-                    .filter(|id| !id.is_empty() && paragraph)
-                    .map(|id| (id.to_owned(), StyleDef::default()));
+                    .filter(|id| !id.is_empty() && accepted)
+                    .map(|id| {
+                        (
+                            id.to_owned(),
+                            StyleDef {
+                                paragraph: kind == "paragraph",
+                                table: kind == "table",
+                                default: matches!(elem.attr("w:default"), Some("1" | "true")),
+                                ..StyleDef::default()
+                            },
+                        )
+                    });
                 if empty {
                     return self.current.take();
                 }
             }
+            "tblStylePr"
+                if !empty && self.current.as_ref().is_some_and(|(_, style)| style.table) =>
+            {
+                self.region = elem.attr("w:type").map(|region| match region {
+                    "wholeTbl" => "wholeTable".to_owned(),
+                    other => other.to_owned(),
+                });
+            }
+            "docDefaults" if !empty => self.defaults = true,
+            "rPrDefault" if !empty && self.defaults => self.default_rpr_default = true,
             "pPr" if !empty => self.paragraph_props = self.current.is_some(),
+            "tblPr"
+                if !empty
+                    && self.current.as_ref().is_some_and(|(_, style)| style.table)
+                    && self.region.is_none() =>
+            {
+                self.table_props = true;
+            }
+            "tblStyleRowBandSize" if self.table_props => {
+                if let Some((_, style)) = self.current.as_mut() {
+                    style.row_band = band_size(elem);
+                }
+            }
+            "tblStyleColBandSize" if self.table_props => {
+                if let Some((_, style)) = self.current.as_mut() {
+                    style.col_band = band_size(elem);
+                }
+            }
+            "rPr" if !empty => {
+                if self.default_rpr_default {
+                    self.default_run_props = true;
+                } else if self.current.is_some() && !self.paragraph_props {
+                    self.run_props = true;
+                }
+            }
             // The two statements only count inside the style's own properties.
             "outlineLvl" if self.paragraph_props => {
                 if let Some((_, style)) = self.current.as_mut() {
                     style.outline = outline_level(elem);
+                }
+            }
+            "vanish" if self.default_run_props => {
+                self.default_vanish = Some(on_stated(elem));
+            }
+            "vanish" if self.run_props => {
+                if let Some((_, style)) = self.current.as_mut() {
+                    if let Some(region) = &self.region {
+                        style.regions.insert(region.clone(), Some(on_stated(elem)));
+                    } else {
+                        style.vanish = Some(on_stated(elem));
+                    }
                 }
             }
             "name" => {
@@ -2432,10 +3669,23 @@ fn outline_level(elem: &Elem) -> Option<usize> {
         .map(|value: usize| value.min(9))
 }
 
+/// A table style's band size: a positive `w:val`, or none when unstated.
+fn band_size(elem: &Elem) -> Option<usize> {
+    elem.attr("w:val")
+        .and_then(|value| value.trim().parse().ok())
+        .filter(|value: &usize| *value > 0)
+}
+
 /// The heading level an outline value states, or `None` for the schema's
 /// body-text value (9): the paragraph is no heading, whatever its style says.
 fn outline_heading(outline: usize) -> Option<usize> {
     (outline < 9).then_some(outline + 1)
+}
+
+/// Whether an ST_OnOff element (`w:vanish`, `w:pageBreakBefore`) states on: only `0`, `false` and
+/// `off` state it is not, as the writer's own reader reads the same token.
+fn on_stated(elem: &Elem) -> bool {
+    !matches!(elem.attr("w:val"), Some("0" | "false" | "off"))
 }
 
 /// The trimmed, non-empty `w:val` a `w:name`/`w:basedOn` carries.
@@ -2515,6 +3765,47 @@ struct Revisions {
     seen_authors: HashSet<Rc<str>>,
 }
 
+/// Wrap the text from `range.start` to `end` in the move half's markers, answering the length of
+/// the opening marker inserted, or `None` when the range holds no text or already holds a wrapper.
+fn wrap_move_range(range: &MoveRange, sink: &mut Sink, end: usize) -> Option<usize> {
+    let (open, close) = if range.to {
+        (mark("docx_moved_here_open"), mark("docx_moved_here_close"))
+    } else {
+        (mark("docx_moved_away_open"), mark("docx_moved_away_close"))
+    };
+    let wrapper = [mark("docx_moved_away_open"), mark("docx_moved_here_open")];
+    let segment = sink.text.get(range.start..end)?;
+    if segment.trim().is_empty() || wrapper.iter().any(|open| segment.contains(open)) {
+        return None;
+    }
+    sink.text.insert_str(range.start, open);
+    let close_at = sink.text.len() - usize::from(sink.text.ends_with('\n'));
+    sink.text.insert_str(close_at, close);
+    Some(open.len())
+}
+
+/// Count one move range half and remember its author.
+fn tally_move_range(counting: bool, revisions: &mut Revisions, range: &MoveRange) {
+    if !counting {
+        return;
+    }
+    revisions.author(range.author.as_deref());
+    if range.to {
+        revisions.tallies.move_to_ranges += 1;
+    } else {
+        revisions.tallies.move_from_ranges += 1;
+    }
+}
+
+/// One open move range marker: the sink and offset its content starts at, which half of the move
+/// it marks and the author it names.
+struct MoveRange {
+    to: bool,
+    depth: usize,
+    start: usize,
+    author: Option<String>,
+}
+
 /// One tally per kind of tracked change.
 #[derive(Clone, Copy, Default)]
 struct Tallies {
@@ -2528,6 +3819,9 @@ struct Tallies {
     /// one pair of range marks, so this is the move count itself rather than a
     /// count of the marks inside it.
     move_ranges: usize,
+    /// The move halves a range marker brackets with no `w:moveFrom`/`w:moveTo` wrapper inside it.
+    move_from_ranges: usize,
+    move_to_ranges: usize,
     formatting: usize,
 }
 
@@ -2537,12 +3831,10 @@ impl Tallies {
     /// and `w:moveTo` decides it where `w:moveFrom` is only the fallback. The tally covers
     /// the whole document.
     fn moves(&self) -> usize {
-        // The range marks bracket content the walk renders a marker for. A
-        // package that brackets a range and marks no moved content anywhere has
-        // no move to name — a summary naming one would name a change the text
-        // does not carry.
+        // A range whose content no wrapper marks is one move, counted by the walk when it drew
+        // the range's markers; a range that brackets no content draws none and counts none.
         if self.moved_here == 0 && self.moved_away == 0 {
-            return 0;
+            return self.move_from_ranges.max(self.move_to_ranges);
         }
         if self.move_ranges > 0 {
             self.move_ranges
@@ -2594,14 +3886,20 @@ impl Revisions {
             "moveTo" => self.tallies.moved_here += 1,
             "moveFrom" => self.tallies.moved_away += 1,
             "moveFromRangeStart" => self.tallies.move_ranges += 1,
+            "moveToRangeStart" => {}
             "cellMerge" => self.tallies.formatting += 1,
             name if is_property_change(name) => self.tallies.formatting += 1,
             _ => return,
         }
+        self.author(elem.attr("w:author"));
+    }
+
+    /// Remember the author a revision names, once.
+    fn author(&mut self, author: Option<&str>) {
         // The set is asked before anything is allocated: a revision repeating an
         // author costs a lookup, and only a new one is allocated — once, shared
         // by the list and the set.
-        let Some(author) = elem.attr("w:author") else {
+        let Some(author) = author.map(str::trim).filter(|author| !author.is_empty()) else {
             return;
         };
         if self.seen_authors.contains(author) {
@@ -2632,18 +3930,18 @@ impl Revisions {
 
 /// `[footnote 1]`, `[comment 2 ends]`, `[comment ?]`: the kind, the numbered
 /// reference (or `?` for a reference the part does not define) and a suffix.
-fn note_marker(kind: &str, number: Option<usize>, suffix: &str) -> String {
+fn note_marker(kind: &str, number: Option<&str>, suffix: &str) -> String {
     let (key, n) = match suffix {
         " starts" => (
             "docx_comment_reference_starts",
-            number.map_or_else(|| "?".to_owned(), |number| number.to_string()),
+            number.map_or_else(|| "?".to_owned(), str::to_owned),
         ),
         " ends" => (
             "docx_comment_reference_ends",
-            number.map_or_else(|| "?".to_owned(), |number| number.to_string()),
+            number.map_or_else(|| "?".to_owned(), str::to_owned),
         ),
         _ => match number {
-            Some(number) => ("docx_note_reference", number.to_string()),
+            Some(number) => ("docx_note_reference", number.to_owned()),
             None => ("docx_note_reference_unknown", String::new()),
         },
     };
@@ -3210,7 +4508,7 @@ mod tests {
                 "Before\n\
                  Table 1: 2 rows, 3 columns\n  \
                  R1: C1 (spans C1-C2): Merged | C3: X\n  \
-                 R2: C1 (part of R1C1): | C2 (part of R1C1): | C3: Y",
+                 R2: C1: | C2: | C3: Y",
             ),
             (
                 "a horizontal merge with no vertical one",
@@ -3576,12 +4874,438 @@ mod tests {
         );
         assert_eq!(
             text_of(&bytes),
-            "Claim [endnote 1][comment 1 starts]here[comment 1 ends][footnote 1][comment ?]\n\
+            "Claim [endnote i][comment 1 starts]here[comment 1 ends][footnote 1][comment ?]\n\
              Footnote 1:\n  see the appendix\n\
-             Endnote 1:\n  appendix A\n\
+             Endnote i:\n  appendix A\n\
              Comment 1 (Ivan Petrov):\n  needs a citation\n\
              Comment 2 (Anna, not referenced in the text):\n  orphan"
         );
+    }
+
+    #[test]
+    fn docx_marks_hidden_text_and_reads_a_comment_reply() {
+        let body = r#"<w:p><w:r><w:t xml:space="preserve">Show </w:t></w:r>\
+<w:r><w:rPr><w:vanish/></w:rPr><w:t>secret</w:t></w:r>\
+<w:r><w:t>.</w:t></w:r>\
+<w:commentRangeStart w:id="1"/><w:r><w:t>text</w:t></w:r>\
+<w:commentRangeEnd w:id="1"/></w:p>"#;
+        let comments = r#"<w:comments xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" \
+xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml">\
+<w:comment w:id="1" w:author="Anna"><w:p w14:paraId="11111111"><w:r><w:t>Needs a citation</w:t></w:r></w:p></w:comment>\
+<w:comment w:id="2" w:author="Ivan"><w:p w14:paraId="22222222"><w:r><w:t>Agreed</w:t></w:r></w:p></w:comment>\
+</w:comments>"#;
+        let extended = r#"<w15:commentsEx xmlns:w15="http://schemas.microsoft.com/office/word/2012/wordml">\
+<w15:commentEx w15:paraId="11111111"/><w15:commentEx w15:paraId="22222222" w15:paraIdParent="11111111"/>\
+</w15:commentsEx>"#;
+        let rels = rels(&format!(
+            "{}{}",
+            rel("rId2", "comments", "comments.xml"),
+            r#"<Relationship Id="rId3" Type="http://schemas.microsoft.com/office/2011/relationships/commentsExtended" Target="commentsExtended.xml"/>"#,
+        ));
+        let bytes = package(
+            body,
+            &[
+                ("word/_rels/document.xml.rels", &rels),
+                ("word/comments.xml", comments),
+                ("word/commentsExtended.xml", extended),
+            ],
+        );
+        let text = text_of(&bytes);
+        assert!(text.contains("[hidden]secret[/hidden]"), "{text}");
+        assert!(
+            text.contains("Comment 2 (Ivan, reply to Comment 1):"),
+            "{text}"
+        );
+        assert!(!text.contains("not referenced in the text"), "{text}");
+    }
+
+    #[test]
+    fn hidden_text_comes_from_a_style_or_the_document_default() {
+        let styles = concat!(
+            r#"<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">"#,
+            r#"<w:docDefaults><w:rPrDefault><w:rPr><w:vanish/></w:rPr></w:rPrDefault></w:docDefaults>"#,
+            r#"<w:style w:type="character" w:styleId="Secret"><w:rPr><w:vanish/></w:rPr></w:style>"#,
+            r#"<w:style w:type="character" w:styleId="Deep"><w:basedOn w:val="Secret"/></w:style>"#,
+            r#"<w:style w:type="paragraph" w:styleId="ParaSecret"><w:rPr><w:vanish/></w:rPr></w:style>"#,
+            r#"</w:styles>"#,
+        );
+        let body = concat!(
+            r#"<w:p><w:r><w:rPr><w:rStyle w:val="Deep"/></w:rPr><w:t>a</w:t></w:r></w:p>"#,
+            r#"<w:p><w:pPr><w:pStyle w:val="ParaSecret"/></w:pPr><w:r><w:t>b</w:t></w:r></w:p>"#,
+            r#"<w:p><w:pPr><w:pStyle w:val="ParaSecret"/></w:pPr>\
+<w:r><w:rPr><w:vanish w:val="0"/></w:rPr><w:t>c</w:t></w:r></w:p>"#,
+            r#"<w:p><w:r><w:t>d</w:t></w:r></w:p>"#,
+        );
+        let text = text_of(&package(body, &[("word/styles.xml", styles)]));
+        assert_eq!(
+            text,
+            "[hidden]a[/hidden]\n[hidden]b[/hidden]\nc\n[hidden]d[/hidden]"
+        );
+        let mark_only = package(
+            r"<w:p><w:pPr><w:rPr><w:vanish/></w:rPr></w:pPr>\
+<w:r><w:t>kept</w:t></w:r></w:p>",
+            &[],
+        );
+        assert_eq!(text_of(&mark_only), "kept");
+    }
+
+    #[test]
+    fn hidden_text_comes_from_the_default_paragraph_and_table_styles() {
+        let styles = concat!(
+            r#"<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">"#,
+            r#"<w:style w:type="paragraph" w:default="1" w:styleId="Default">"#,
+            r#"<w:rPr><w:vanish/></w:rPr></w:style>"#,
+            r#"<w:style w:type="paragraph" w:styleId="Plain"/>"#,
+            r#"<w:style w:type="paragraph" w:styleId="PlainOff">"#,
+            r#"<w:rPr><w:vanish w:val="0"/></w:rPr></w:style>"#,
+            r#"<w:style w:type="table" w:default="1" w:styleId="DefaultTable">"#,
+            r#"<w:rPr><w:vanish/></w:rPr></w:style>"#,
+            r#"<w:style w:type="table" w:styleId="Secret">"#,
+            r#"<w:rPr><w:vanish/></w:rPr></w:style>"#,
+            r#"</w:styles>"#,
+        );
+        let body = concat!(
+            r#"<w:p><w:r><w:t>a</w:t></w:r></w:p>"#,
+            r#"<w:p><w:pPr><w:pStyle w:val="Plain"/></w:pPr><w:r><w:t>b</w:t></w:r></w:p>"#,
+            r#"<w:tbl><w:tblPr><w:tblStyle w:val="Secret"/></w:tblPr><w:tr><w:tc>"#,
+            r#"<w:p><w:pPr><w:pStyle w:val="Plain"/></w:pPr><w:r><w:t>c</w:t></w:r></w:p>"#,
+            r#"</w:tc></w:tr></w:tbl>"#,
+            r#"<w:tbl><w:tr><w:tc><w:p><w:pPr><w:pStyle w:val="Plain"/></w:pPr>"#,
+            r#"<w:r><w:t>d</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#,
+            r#"<w:tbl><w:tblPr><w:tblStyle w:val="Secret"/></w:tblPr><w:tr><w:tc>"#,
+            r#"<w:p><w:pPr><w:pStyle w:val="PlainOff"/></w:pPr><w:r><w:t>e</w:t></w:r></w:p>"#,
+            r#"</w:tc></w:tr></w:tbl>"#,
+        );
+        let text = text_of(&package(body, &[("word/styles.xml", styles)]));
+        assert!(text.contains("[hidden]a[/hidden]"), "{text}");
+        assert!(text.contains("\nb\n"), "{text}");
+        assert!(text.contains("[hidden]c[/hidden]"), "{text}");
+        assert!(text.contains("[hidden]d[/hidden]"), "{text}");
+        assert!(!text.contains("[hidden]e"), "{text}");
+    }
+
+    #[test]
+    fn hidden_text_follows_table_conditional_regions() {
+        let styles = concat!(
+            r#"<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">"#,
+            r#"<w:style w:type="table" w:styleId="Cond">"#,
+            r#"<w:tblStylePr w:type="firstRow"><w:rPr><w:vanish/></w:rPr></w:tblStylePr>"#,
+            r#"<w:tblStylePr w:type="lastRow"><w:rPr><w:vanish/></w:rPr></w:tblStylePr>"#,
+            r#"<w:tblStylePr w:type="firstCol"><w:rPr><w:vanish/></w:rPr></w:tblStylePr>"#,
+            r#"<w:tblStylePr w:type="band1Horz"><w:rPr><w:vanish/></w:rPr></w:tblStylePr>"#,
+            r#"</w:style></w:styles>"#,
+        );
+        let cell = |text: &str| format!(r"<w:tc><w:p><w:r><w:t>{text}</w:t></w:r></w:p></w:tc>");
+        let mut rows = String::new();
+        for (a, b) in [
+            ("ha", "hb"),
+            ("hc", "hd"),
+            ("visible1", "visible2"),
+            ("hg", "hh"),
+        ] {
+            rows.push_str("<w:tr>");
+            rows.push_str(&cell(a));
+            rows.push_str(&cell(b));
+            rows.push_str("</w:tr>");
+        }
+        let body = format!(
+            concat!(
+                r#"<w:tbl><w:tblPr><w:tblStyle w:val="Cond"/>"#,
+                r#"<w:tblLook w:firstRow="1" w:lastRow="1" w:firstColumn="1"/>"#,
+                r#"</w:tblPr>{rows}</w:tbl>"#,
+            ),
+            rows = rows
+        );
+        let text = text_of(&package(&body, &[("word/styles.xml", styles)]));
+        for hidden in ["ha", "hb", "hc", "hd", "visible1", "hg", "hh"] {
+            assert!(
+                text.contains(&format!("[hidden]{hidden}[/hidden]")),
+                "{hidden} is hidden by its conditional region: {text}"
+            );
+        }
+        assert!(
+            text.contains("visible2"),
+            "the band2 cell is visible: {text}"
+        );
+        assert!(!text.contains("[hidden]visible2[/hidden]"), "{text}");
+    }
+
+    #[test]
+    fn hidden_text_comes_from_a_whole_table_region() {
+        let styles = concat!(
+            r#"<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">"#,
+            r#"<w:style w:type="table" w:styleId="Whole">"#,
+            r#"<w:tblStylePr w:type="wholeTable"><w:rPr><w:vanish/></w:rPr></w:tblStylePr>"#,
+            r#"</w:style></w:styles>"#,
+        );
+        let body = concat!(
+            r#"<w:tbl><w:tblPr><w:tblStyle w:val="Whole"/></w:tblPr>"#,
+            r#"<w:tr><w:tc><w:p><w:r><w:t>Whole</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#,
+        );
+        let text = text_of(&package(body, &[("word/styles.xml", styles)]));
+        assert!(text.contains("[hidden]Whole[/hidden]"), "{text}");
+    }
+
+    #[test]
+    fn hidden_text_follows_a_vertical_merge_span() {
+        let styles = concat!(
+            r#"<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">"#,
+            r#"<w:style w:type="table" w:styleId="Cond">"#,
+            r#"<w:tblStylePr w:type="lastRow"><w:rPr><w:vanish/></w:rPr></w:tblStylePr>"#,
+            r#"</w:style></w:styles>"#,
+        );
+        let body = concat!(
+            r#"<w:tbl><w:tblPr><w:tblStyle w:val="Cond"/>"#,
+            r#"<w:tblLook w:lastRow="1"/></w:tblPr>"#,
+            r#"<w:tblGrid><w:gridCol/></w:tblGrid>"#,
+            r#"<w:tr><w:tc><w:tcPr><w:vMerge w:val="restart"/></w:tcPr>"#,
+            r#"<w:p><w:r><w:t>Merged</w:t></w:r></w:p></w:tc></w:tr>"#,
+            r#"<w:tr><w:tc><w:tcPr><w:vMerge/></w:tcPr><w:p/></w:tc></w:tr>"#,
+            r#"</w:tbl>"#,
+        );
+        let text = text_of(&package(body, &[("word/styles.xml", styles)]));
+        assert!(text.contains("[hidden]Merged[/hidden]"), "{text}");
+    }
+
+    #[test]
+    fn hidden_text_ignores_tracked_property_change_geometry() {
+        let styles = concat!(
+            r#"<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">"#,
+            r#"<w:style w:type="table" w:styleId="Cond">"#,
+            r#"<w:tblStylePr w:type="lastCol"><w:rPr><w:vanish/></w:rPr></w:tblStylePr>"#,
+            r#"</w:style></w:styles>"#,
+        );
+        let body = concat!(
+            r#"<w:tbl><w:tblPr><w:tblStyle w:val="Cond"/>"#,
+            r#"<w:tblLook w:lastColumn="1"/></w:tblPr>"#,
+            r#"<w:tblGrid><w:gridCol/>"#,
+            r#"<w:tblGridChange w:id="1"><w:tblGrid><w:gridCol/><w:gridCol/></w:tblGrid></w:tblGridChange>"#,
+            r#"<w:gridCol/></w:tblGrid>"#,
+            r#"<w:tr><w:tc><w:p><w:r><w:t>First</w:t></w:r></w:p></w:tc>"#,
+            r#"<w:tc><w:tcPr><w:tcPrChange w:id="2"><w:tcPr><w:gridSpan w:val="2"/></w:tcPr></w:tcPrChange></w:tcPr>"#,
+            r#"<w:p><w:r><w:t>Second</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#,
+        );
+        let text = text_of(&package(body, &[("word/styles.xml", styles)]));
+        assert!(text.contains("[hidden]Second[/hidden]"), "{text}");
+    }
+
+    #[test]
+    fn a_tbl_look_none_flag_is_off() {
+        let styles = concat!(
+            r#"<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">"#,
+            r#"<w:style w:type="table" w:styleId="Cond">"#,
+            r#"<w:tblStylePr w:type="firstRow"><w:rPr><w:vanish/></w:rPr></w:tblStylePr>"#,
+            r#"</w:style></w:styles>"#,
+        );
+        let body = concat!(
+            r#"<w:tbl><w:tblPr><w:tblStyle w:val="Cond"/>"#,
+            r#"<w:tblLook w:firstRow="none"/></w:tblPr>"#,
+            r#"<w:tr><w:tc><w:p><w:r><w:t>Shown</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#,
+        );
+        let text = text_of(&package(body, &[("word/styles.xml", styles)]));
+        assert!(!text.contains("[hidden]Shown[/hidden]"), "{text}");
+    }
+
+    #[test]
+    fn a_hidden_run_does_not_number_its_note_reference() {
+        let body = concat!(
+            r#"<w:p><w:r><w:rPr><w:vanish/></w:rPr><w:t>hidden</w:t>"#,
+            r#"<w:footnoteReference w:id="1"/></w:r>"#,
+            r#"<w:r><w:footnoteReference w:id="2"/></w:r></w:p>"#,
+        );
+        let footnotes = concat!(
+            r#"<w:footnotes>"#,
+            r#"<w:footnote w:id="1"><w:p><w:r><w:t>one</w:t></w:r></w:p></w:footnote>"#,
+            r#"<w:footnote w:id="2"><w:p><w:r><w:t>two</w:t></w:r></w:p></w:footnote>"#,
+            r#"</w:footnotes>"#,
+        );
+        let text = text_of(&package(body, &[("word/footnotes.xml", footnotes)]));
+        assert!(
+            text.starts_with("[hidden]hidden[/hidden][footnote 1]\n"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn docx_numbers_footnotes_in_the_stated_format_and_restart() {
+        let body = r#"<w:p><w:r><w:t>First</w:t></w:r><w:r><w:footnoteReference w:id="9"/></w:r>\
+<w:r><w:footnoteReference w:id="3"/></w:r></w:p>\
+<w:p><w:pPr><w:sectPr><w:footnotePr><w:numFmt w:val="lowerRoman"/>\
+<w:numRestart w:val="eachSect"/></w:footnotePr></w:sectPr></w:pPr></w:p>\
+<w:p><w:r><w:t>Second</w:t></w:r><w:r><w:footnoteReference w:id="12"/></w:r></w:p>"#;
+        let footnotes = r#"<w:footnotes>\
+<w:footnote w:id="9"><w:p><w:r><w:t>nine</w:t></w:r></w:p></w:footnote>\
+<w:footnote w:id="3"><w:p><w:r><w:t>three</w:t></w:r></w:p></w:footnote>\
+<w:footnote w:id="12"><w:p><w:r><w:t>twelve</w:t></w:r></w:p></w:footnote>\
+</w:footnotes>"#;
+        let settings = r#"<w:settings><w:footnotePr><w:numFmt w:val="lowerRoman"/>\
+<w:numRestart w:val="eachSect"/></w:footnotePr></w:settings>"#;
+        let bytes = package(
+            body,
+            &[
+                ("word/footnotes.xml", footnotes),
+                ("word/settings.xml", settings),
+            ],
+        );
+        let text = text_of(&bytes);
+        assert!(
+            text.starts_with("First[footnote i][footnote ii]\nSecond[footnote i]\n"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_single_section_body_level_sect_pr_numbers_its_notes() {
+        let body = r#"<w:p><w:r><w:t>Body</w:t></w:r>\
+<w:r><w:footnoteReference w:id="1"/></w:r></w:p>\
+<w:sectPr><w:footnotePr><w:numFmt w:val="lowerRoman"/></w:footnotePr></w:sectPr>"#;
+        let footnotes = r#"<w:footnotes><w:footnote w:id="1">\
+<w:p><w:r><w:t>note</w:t></w:r></w:p></w:footnote></w:footnotes>"#;
+        let text = text_of(&package(body, &[("word/footnotes.xml", footnotes)]));
+        assert!(text.starts_with("Body[footnote i]\n"), "{text}");
+    }
+
+    #[test]
+    fn each_section_uses_its_own_note_numbering() {
+        let body = r#"<w:p><w:r><w:t>One</w:t></w:r>\
+<w:r><w:footnoteReference w:id="1"/></w:r></w:p>\
+<w:p><w:pPr><w:sectPr><w:footnotePr><w:numFmt w:val="lowerRoman"/>\
+</w:footnotePr></w:sectPr></w:pPr></w:p>\
+<w:p><w:r><w:t>Two</w:t></w:r><w:r><w:footnoteReference w:id="2"/></w:r></w:p>\
+<w:sectPr><w:footnotePr><w:numFmt w:val="upperLetter"/>\
+<w:numRestart w:val="eachSect"/></w:footnotePr></w:sectPr>"#;
+        let footnotes = r#"<w:footnotes>\
+<w:footnote w:id="1"><w:p><w:r><w:t>one</w:t></w:r></w:p></w:footnote>\
+<w:footnote w:id="2"><w:p><w:r><w:t>two</w:t></w:r></w:p></w:footnote></w:footnotes>"#;
+        let text = text_of(&package(body, &[("word/footnotes.xml", footnotes)]));
+        assert!(
+            text.starts_with("One[footnote i]\nTwo[footnote A]\n"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn each_page_restart_resets_at_a_page_break_before() {
+        let body = r#"<w:p><w:r><w:footnoteReference w:id="1"/></w:r></w:p>\
+<w:p><w:pPr><w:pageBreakBefore/></w:pPr><w:r><w:footnoteReference w:id="2"/></w:r></w:p>"#;
+        let footnotes = r#"<w:footnotes>\
+<w:footnote w:id="1"><w:p><w:r><w:t>one</w:t></w:r></w:p></w:footnote>\
+<w:footnote w:id="2"><w:p><w:r><w:t>two</w:t></w:r></w:p></w:footnote></w:footnotes>"#;
+        let settings = r#"<w:settings><w:footnotePr><w:numFmt w:val="lowerRoman"/>\
+<w:numRestart w:val="eachPage"/></w:footnotePr></w:settings>"#;
+        let text = text_of(&package(
+            body,
+            &[
+                ("word/footnotes.xml", footnotes),
+                ("word/settings.xml", settings),
+            ],
+        ));
+        assert!(text.starts_with("[footnote i]\n[footnote i]\n"), "{text}");
+    }
+
+    #[test]
+    fn each_page_restart_resets_at_a_next_page_section() {
+        let body = r#"<w:p><w:r><w:footnoteReference w:id="1"/></w:r></w:p>\
+<w:p><w:pPr><w:sectPr><w:type w:val="continuous"/></w:sectPr></w:pPr></w:p>\
+<w:p><w:r><w:footnoteReference w:id="2"/></w:r></w:p>\
+<w:sectPr><w:type w:val="nextPage"/></w:sectPr>"#;
+        let footnotes = r#"<w:footnotes>\
+<w:footnote w:id="1"><w:p><w:r><w:t>one</w:t></w:r></w:p></w:footnote>\
+<w:footnote w:id="2"><w:p><w:r><w:t>two</w:t></w:r></w:p></w:footnote></w:footnotes>"#;
+        let settings = r#"<w:settings><w:footnotePr><w:numFmt w:val="lowerRoman"/>\
+<w:numRestart w:val="eachPage"/></w:footnotePr></w:settings>"#;
+        let text = text_of(&package(
+            body,
+            &[
+                ("word/footnotes.xml", footnotes),
+                ("word/settings.xml", settings),
+            ],
+        ));
+        assert!(text.starts_with("[footnote i]\n[footnote i]\n"), "{text}");
+    }
+
+    #[test]
+    fn a_section_inside_a_property_change_is_not_a_section() {
+        let body = r#"<w:p><w:pPr><w:pPrChange><w:pPr><w:sectPr>\
+<w:footnotePr><w:numFmt w:val="upperRoman"/></w:footnotePr></w:sectPr></w:pPr></w:pPrChange></w:pPr>\
+<w:r><w:footnoteReference w:id="1"/></w:r></w:p>\
+<w:sectPr><w:footnotePr><w:numFmt w:val="lowerRoman"/></w:footnotePr></w:sectPr>"#;
+        let footnotes = r#"<w:footnotes><w:footnote w:id="1">\
+<w:p><w:r><w:t>note</w:t></w:r></w:p></w:footnote></w:footnotes>"#;
+        let text = text_of(&package(body, &[("word/footnotes.xml", footnotes)]));
+        assert!(
+            text.contains("[footnote i]") && !text.contains("[footnote I]"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_section_states_the_start_of_a_continuous_restart() {
+        let body = r#"<w:p><w:r><w:t>Body</w:t></w:r>\
+<w:r><w:footnoteReference w:id="1"/></w:r></w:p>\
+<w:sectPr><w:footnotePr><w:numFmt w:val="lowerRoman"/>\
+<w:numStart w:val="5"/></w:footnotePr></w:sectPr>"#;
+        let footnotes = r#"<w:footnotes><w:footnote w:id="1">\
+<w:p><w:r><w:t>note</w:t></w:r></w:p></w:footnote></w:footnotes>"#;
+        let text = text_of(&package(body, &[("word/footnotes.xml", footnotes)]));
+        assert!(text.starts_with("Body[footnote v]\n"), "{text}");
+    }
+
+    #[test]
+    fn each_page_restart_resets_at_an_explicit_page_break() {
+        let body = r#"<w:p><w:r><w:footnoteReference w:id="1"/></w:r>\
+<w:r><w:br w:type="page"/></w:r>\
+<w:r><w:footnoteReference w:id="2"/></w:r>\
+<w:r><w:cr/></w:r>\
+<w:r><w:lastRenderedPageBreak/></w:r>\
+<w:r><w:footnoteReference w:id="3"/></w:r></w:p>"#;
+        let footnotes = r#"<w:footnotes>\
+<w:footnote w:id="1"><w:p><w:r><w:t>one</w:t></w:r></w:p></w:footnote>\
+<w:footnote w:id="2"><w:p><w:r><w:t>two</w:t></w:r></w:p></w:footnote>\
+<w:footnote w:id="3"><w:p><w:r><w:t>three</w:t></w:r></w:p></w:footnote></w:footnotes>"#;
+        let settings = r#"<w:settings><w:footnotePr><w:numFmt w:val="lowerRoman"/>\
+<w:numRestart w:val="eachPage"/></w:footnotePr></w:settings>"#;
+        let text = text_of(&package(
+            body,
+            &[
+                ("word/footnotes.xml", footnotes),
+                ("word/settings.xml", settings),
+            ],
+        ));
+        assert!(
+            text.starts_with("[footnote i]\n[footnote i]\n[footnote i]\n"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_text_box_section_does_not_shift_the_sections_after_it() {
+        let body = r#"<w:p><w:r><w:t>One</w:t></w:r><w:r><w:footnoteReference w:id="1"/></w:r></w:p>\
+<w:p><w:r><w:drawing><w:txbxContent><w:p><w:pPr><w:sectPr><w:footnotePr>\
+<w:numFmt w:val="upperLetter"/></w:footnotePr></w:sectPr></w:pPr>\
+<w:r><w:t>box</w:t></w:r></w:p></w:txbxContent></w:drawing></w:r></w:p>\
+<w:p><w:pPr><w:sectPr><w:footnotePr><w:numFmt w:val="lowerRoman"/>\
+</w:footnotePr></w:sectPr></w:pPr></w:p>\
+<w:p><w:r><w:t>Two</w:t></w:r><w:r><w:footnoteReference w:id="2"/></w:r></w:p>\
+<w:sectPr><w:footnotePr><w:numFmt w:val="lowerRoman"/></w:footnotePr></w:sectPr>"#;
+        let footnotes = r#"<w:footnotes>\
+<w:footnote w:id="1"><w:p><w:r><w:t>one</w:t></w:r></w:p></w:footnote>\
+<w:footnote w:id="2"><w:p><w:r><w:t>two</w:t></w:r></w:p></w:footnote></w:footnotes>"#;
+        let text = text_of(&package(body, &[("word/footnotes.xml", footnotes)]));
+        assert!(
+            text.starts_with("One[footnote i]\n[text box]\n  box\nTwo[footnote ii]\n"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_note_reference_matches_its_definition_whatever_its_id_spacing() {
+        let body = r#"<w:p><w:r><w:footnoteReference w:id=" 09 "/></w:r></w:p>"#;
+        let footnotes = r#"<w:footnotes><w:footnote w:id="9">\
+<w:p><w:r><w:t>nine</w:t></w:r></w:p></w:footnote></w:footnotes>"#;
+        let text = text_of(&package(body, &[("word/footnotes.xml", footnotes)]));
+        assert!(text.starts_with("[footnote 1]\n"), "{text}");
+        assert!(text.contains("Footnote 1:\n  nine"), "{text}");
     }
 
     /// A comment range runs inside one part — after a header or a notes part as
@@ -3726,11 +5450,19 @@ mod tests {
                  [moved-here] and there[/moved-here]",
             ),
             (
-                "a range that marks no moved content",
+                "a move bracketed only by range marks",
                 r#"<w:moveFromRangeStart w:id="1" w:author="Anna" w:name="move1"/>\
 <w:p><w:r><w:t>Plain</w:t></w:r></w:p>\
 <w:moveFromRangeEnd w:id="1"/>"#,
-                "Plain",
+                "Unaccepted tracked changes: 1 move (authors: Anna).\n\n\
+                 [moved-away]Plain[/moved-away]",
+            ),
+            (
+                "a move range the part never closes",
+                r#"<w:moveFromRangeStart w:id="1" w:author="Anna" w:name="move1"/>\
+<w:p><w:r><w:t>Plain</w:t></w:r></w:p>"#,
+                "Unaccepted tracked changes: 1 move (authors: Anna).\n\n\
+                 [moved-away]Plain[/moved-away]",
             ),
         ];
         for (label, body, expected) in cases {
@@ -4252,6 +5984,7 @@ mod tests {
             r#"<w:del w:author="Anna"><w:r><w:delText xml:space="preserve"> gone</w:delText></w:r></w:del>"#,
             r#"<w:moveFrom w:author="Anna"><w:r><w:t xml:space="preserve"> away</w:t></w:r></w:moveFrom>"#,
             r#"<w:moveTo w:author="Anna"><w:r><w:t xml:space="preserve"> here</w:t></w:r></w:moveTo>"#,
+            r#"<w:r><w:rPr><w:vanish/></w:rPr><w:t xml:space="preserve"> hidden</w:t></w:r>"#,
             r#"<w:r><w:fldSimple w:instr="PAGE \* MERGEFORMAT"><w:t>1</w:t></w:fldSimple></w:r>"#,
             r#"<w:r><w:pict><v:shape><v:textbox><w:txbxContent><w:p><w:r><w:t>boxed</w:t></w:r></w:p></w:txbxContent></v:textbox></v:shape></w:pict></w:r>"#,
             r#"</w:p>"#,
@@ -4369,6 +6102,57 @@ mod tests {
         assert!(
             candidates.is_empty(),
             "the reader restates a mark instead of reading it from the vocabulary: {candidates:?}"
+        );
+    }
+
+    #[test]
+    fn a_note_number_starts_at_its_stated_value_and_never_overflows() {
+        let body = r#"<w:p><w:r><w:footnoteReference w:id="9"/></w:r>\
+<w:r><w:footnoteReference w:id="4"/></w:r></w:p>"#;
+        let footnotes = r#"<w:footnotes>\
+<w:footnote w:id="9"><w:p><w:r><w:t>one</w:t></w:r></w:p></w:footnote>\
+<w:footnote w:id="4"><w:p><w:r><w:t>two</w:t></w:r></w:p></w:footnote></w:footnotes>"#;
+        let marked = |settings: &str| -> String {
+            text_of(&package(
+                body,
+                &[
+                    ("word/footnotes.xml", footnotes),
+                    ("word/settings.xml", settings),
+                ],
+            ))
+        };
+        let started = marked(
+            r#"<w:settings><w:footnotePr><w:numStart w:val="3"/></w:footnotePr></w:settings>"#,
+        );
+        assert!(
+            started.starts_with("[footnote 3][footnote 4]\n"),
+            "{started}"
+        );
+        let huge = marked(
+            r#"<w:settings><w:footnotePr><w:numStart w:val="9223372036854775807"/></w:footnotePr></w:settings>"#,
+        );
+        assert!(
+            huge.starts_with("[footnote 9223372036854775807][footnote 9223372036854775807]\n"),
+            "{huge}"
+        );
+        let negative = marked(
+            r#"<w:settings><w:footnotePr><w:numStart w:val="-4"/></w:footnotePr></w:settings>"#,
+        );
+        assert!(
+            negative.starts_with("[footnote 0][footnote 1]\n"),
+            "{negative}"
+        );
+    }
+
+    #[test]
+    fn a_hidden_run_keeps_its_state_past_a_text_box_it_holds() {
+        let body = r"<w:p><w:r><w:rPr><w:vanish/></w:rPr><w:t>before</w:t>\
+<w:drawing><w:txbxContent><w:p><w:r><w:t>box</w:t></w:r></w:p></w:txbxContent></w:drawing>\
+<w:t>after</w:t></w:r></w:p>";
+        let text = text_of(&package(body, &[]));
+        assert!(
+            text.starts_with("[hidden]before") && text.ends_with("after[/hidden]"),
+            "{text}"
         );
     }
 }

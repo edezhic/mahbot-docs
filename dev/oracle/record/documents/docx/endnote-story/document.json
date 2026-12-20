@@ -1,0 +1,212 @@
+{
+  "shape": "sha256-105db9f9dd5f8a362f37bcbc1b301c1db0f0f200eccf679923efa7390b3bed3b",
+  "id": "docx/endnote-story",
+  "format": "docx",
+  "direct": true,
+  "chain": [],
+  "source": {
+    "digest": "sha256-5f3cdd99137e91b6776c68ee21a460f6a4174320169c912aa8d046522bd45d7d",
+    "metadata_excluded": [
+      "the two dcterms dates in docProps/core.xml, which the writer stamps with the time it wrote the file"
+    ]
+  },
+  "produced": {
+    "filter": "writer_pdf_Export",
+    "metadata_excluded": [
+      "the document dates and the trailer's identifier, which the reference stamps with the time it ran",
+      "the document checksum the reference writes into the trailer, which covers those stamps",
+      "the whole XMP packet, which carries the reference's own dates and document identifiers and is replaced by a placeholder rather than read",
+      "the six-letter tag the reference puts in front of every font subset's name",
+      "the reference's own encoding of a face — the subset it splits the face into, the program, the widths and the character map of that subset — which the reference chooses differently from one run to the next; what a page drew in is recorded by the face's name and the face file's digest instead"
+    ],
+    "digest": "sha256-a8789bec47f44dfb617cc40c28b41f518158aa2ba38b05a752766358badafb25"
+  },
+  "pages": {
+    "blank": [],
+    "pages": [
+      {
+        "page": 1,
+        "width_pt": 595.304,
+        "height_pt": 841.89,
+        "faces": [
+          "Carlito"
+        ],
+        "lines": [
+          {
+            "text": "The report cites its first sourcei and its secondii.",
+            "x_pt": 72.1,
+            "y_pt": 80.251,
+            "size_pt": 11.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 209.722,
+            "order": 0
+          },
+          {
+            "text": "Body text stands before the endnote story begins.",
+            "x_pt": 72.1,
+            "y_pt": 93.701,
+            "size_pt": 11.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 223.157,
+            "order": 5
+          },
+          {
+            "text": "i The first source.",
+            "x_pt": 72.1,
+            "y_pt": 120.601,
+            "size_pt": 11.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 76.717,
+            "order": 6
+          },
+          {
+            "text": "ii The second source.",
+            "x_pt": 72.1,
+            "y_pt": 134.051,
+            "size_pt": 11.0,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 93.363,
+            "order": 8
+          }
+        ],
+        "pictures": [],
+        "fills": [
+          {
+            "x_pt": 72.0,
+            "y_pt": 106.951,
+            "width_pt": 144.0,
+            "height_pt": 0.5,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "alpha": 255,
+            "segments": [
+              {
+                "Move": {
+                  "x_pt": 72.0,
+                  "y_pt": 107.451
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 216.0,
+                  "y_pt": 107.451
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 216.0,
+                  "y_pt": 106.951
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 72.0,
+                  "y_pt": 106.951
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 72.0,
+                  "y_pt": 107.451
+                }
+              }
+            ],
+            "order": 10
+          }
+        ],
+        "paths": [
+          {
+            "segments": [
+              {
+                "Move": {
+                  "x_pt": 72.0,
+                  "y_pt": 107.451
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 216.0,
+                  "y_pt": 107.451
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 216.0,
+                  "y_pt": 106.951
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 72.0,
+                  "y_pt": 106.951
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 72.0,
+                  "y_pt": 107.451
+                }
+              }
+            ],
+            "width_pt": 0.1,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "alpha": 255,
+            "order": 10
+          }
+        ]
+      }
+    ]
+  },
+  "faces": {
+    "named": [
+      {
+        "face": "Calibri",
+        "source": "the document's styles",
+        "metric_substitute": "Carlito"
+      }
+    ],
+    "default": null,
+    "used": [
+      "Carlito"
+    ],
+    "metric_compatible": [
+      {
+        "face": "Carlito",
+        "substitutes": "Calibri"
+      }
+    ],
+    "not_metric_compatible": [],
+    "without_metric_substitute": []
+  },
+  "engine_faces": [
+    {
+      "face": "Carlito",
+      "digest": "b4ff23ba370cc95a3c349336b73f9c28514a1371210f89832efc85c4b1ea7131"
+    }
+  ],
+  "engine_computed": [],
+  "not_shown": []
+}

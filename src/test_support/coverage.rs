@@ -370,6 +370,11 @@ pub const WITNESSES: &[Witness] = &[
         witness: "[comment 1 starts]",
     },
     Witness {
+        mark: "docx_comment_reply",
+        document: "comment-thread.docx",
+        witness: "reply to Comment 1",
+    },
+    Witness {
         mark: "docx_del_close",
         document: "tracked.docx",
         witness: "[/del]",
@@ -403,6 +408,16 @@ pub const WITNESSES: &[Witness] = &[
         mark: "docx_format_section",
         document: "tracked.docx",
         witness: "[fmt section]",
+    },
+    Witness {
+        mark: "docx_hidden_close",
+        document: "hidden-run.docx",
+        witness: "[/hidden]",
+    },
+    Witness {
+        mark: "docx_hidden_open",
+        document: "hidden-run.docx",
+        witness: "[hidden]",
     },
     Witness {
         mark: "docx_heading",
@@ -3630,6 +3645,66 @@ pub const RENDER_WITNESSES: &[Witness] = &[
         document: "cell-paint.xlsx",
         witness: "sparkline's data is missing or unreadable",
     },
+    Witness {
+        mark: "render_revision_note",
+        document: "anonymous-revision.docx",
+        witness: "this page draws 1 unaccepted change",
+    },
+    Witness {
+        mark: "render_revision_note_authors",
+        document: "tracked-render.docx",
+        witness: "unaccepted changes by Anna Petrova, Ivan Petrov, Maria",
+    },
+    Witness {
+        mark: "render_comment_note",
+        document: "comment-thread.docx",
+        witness: "this page carries 2 comments it does not draw",
+    },
+    Witness {
+        mark: "render_comment_document",
+        document: "comment-thread.docx",
+        witness: "1 comment not drawn",
+    },
+    Witness {
+        mark: "render_comment_text",
+        document: "comment-cell.xlsx",
+        witness: "comment not drawn: Legacy comment on B2",
+    },
+    Witness {
+        mark: "render_note_undefined",
+        document: "tracked.docx",
+        witness: "a reference to an undefined footnote 9 is drawn as the document gives it",
+    },
+    Witness {
+        mark: "render_unshown_paragraph_mark_revision",
+        document: "tracked-render.docx",
+        witness: "1 paragraph-mark revision not drawn",
+    },
+    Witness {
+        mark: "render_unshown_table_revision",
+        document: "tracked-render.docx",
+        witness: "1 table revision not drawn",
+    },
+    Witness {
+        mark: "render_unshown_row_revision",
+        document: "tracked-render.docx",
+        witness: "2 table row revisions not drawn",
+    },
+    Witness {
+        mark: "render_unshown_cell_revision",
+        document: "tracked-render.docx",
+        witness: "2 table cell revisions not drawn",
+    },
+    Witness {
+        mark: "render_unshown_footnote",
+        document: "footnote-heavy.docx",
+        witness: "1 unreferenced footnote not drawn",
+    },
+    Witness {
+        mark: "render_unshown_endnote",
+        document: "endnote-story.docx",
+        witness: "1 unreferenced endnote not drawn",
+    },
 ];
 
 /// The rendering marks no corpus document raises, and why.
@@ -3685,6 +3760,18 @@ pub const UNRENDERED: &[Unproducible] = &[
     Unproducible {
         reason: "a page count that never settles is contrived: the Word arm lays out until the header's stated counts agree, and no generated document oscillates",
         marks: &["render_page_count_unsettled"],
+    },
+    Unproducible {
+        reason: "a note numbering that never settles needs a document whose restart rule keeps moving a note's reference between pages as the notes reflow; the Word arm repeats until numbering and reflow agree within its bound, and no corpus document carries such a page",
+        marks: &["render_note_numbering_unsettled"],
+    },
+    Unproducible {
+        reason: "no corpus document states custom separator content; the Word arm's own test states one",
+        marks: &["render_note_separator_custom"],
+    },
+    Unproducible {
+        reason: "a page with no room for any note needs a zero page height or margins past the page; the Word arm's own test states one, and no corpus document does",
+        marks: &["render_note_no_room"],
     },
     Unproducible {
         reason: "the Word arm's own background test states a colour together with a form the renderer cannot draw; no corpus document states both",

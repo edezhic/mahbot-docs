@@ -1,0 +1,440 @@
+{
+  "shape": "sha256-efeedc56bc2c7bdce62e24dd7c3247e31ee5bee6e46a7f4bc065a87e6be7de9f",
+  "id": "xlsx/comment-cell",
+  "format": "xlsx",
+  "direct": true,
+  "chain": [],
+  "source": {
+    "digest": "sha256-1ce558bb64607a2b684efb27be390a41bcfbe716d73b2905b782014dd18f84af",
+    "metadata_excluded": [
+      "the two dcterms dates in docProps/core.xml, which the writer stamps with the time it wrote the file"
+    ]
+  },
+  "produced": {
+    "filter": "calc_pdf_Export",
+    "metadata_excluded": [
+      "the document dates and the trailer's identifier, which the reference stamps with the time it ran",
+      "the document checksum the reference writes into the trailer, which covers those stamps",
+      "the whole XMP packet, which carries the reference's own dates and document identifiers and is replaced by a placeholder rather than read",
+      "the six-letter tag the reference puts in front of every font subset's name",
+      "the reference's own encoding of a face — the subset it splits the face into, the program, the widths and the character map of that subset — which the reference chooses differently from one run to the next; what a page drew in is recorded by the face's name and the face file's digest instead"
+    ],
+    "digest": "sha256-bf721556f8936c207aa6d968a8d906071c50f8f491bf272ac10810ab20b464fd"
+  },
+  "pages": {
+    "blank": [],
+    "pages": [
+      {
+        "page": 1,
+        "width_pt": 612.0,
+        "height_pt": 792.0,
+        "faces": [
+          "LiberationSans"
+        ],
+        "lines": [
+          {
+            "text": "Item Value Notes",
+            "x_pt": 51.392,
+            "y_pt": 65.906,
+            "size_pt": 10.006,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 228.123,
+            "order": 0
+          },
+          {
+            "text": "Legacy comment cell 42 quiet",
+            "x_pt": 51.392,
+            "y_pt": 80.901,
+            "size_pt": 10.006,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 223.68,
+            "order": 3
+          },
+          {
+            "text": "Threaded comment cel 7 loud",
+            "x_pt": 51.392,
+            "y_pt": 95.896,
+            "size_pt": 10.006,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 220.908,
+            "order": 6
+          },
+          {
+            "text": "Total 49",
+            "x_pt": 51.392,
+            "y_pt": 110.891,
+            "size_pt": 10.006,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "width_pt": 200.0,
+            "order": 9
+          }
+        ],
+        "pictures": [],
+        "fills": [
+          {
+            "x_pt": 272.239,
+            "y_pt": 56.835,
+            "width_pt": 82.177,
+            "height_pt": 32.286,
+            "colour": [
+              0,
+              0,
+              0
+            ],
+            "alpha": 255,
+            "segments": [
+              {
+                "Move": {
+                  "x_pt": 310.507,
+                  "y_pt": 86.287
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 351.581,
+                  "y_pt": 86.287
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 351.581,
+                  "y_pt": 56.835
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 354.416,
+                  "y_pt": 56.835
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 354.416,
+                  "y_pt": 89.121
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 313.342,
+                  "y_pt": 89.121
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 272.239,
+                  "y_pt": 89.121
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 272.239,
+                  "y_pt": 86.287
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 310.507,
+                  "y_pt": 86.287
+                }
+              }
+            ],
+            "order": 11
+          },
+          {
+            "x_pt": 269.405,
+            "y_pt": 54.0,
+            "width_pt": 82.176,
+            "height_pt": 32.287,
+            "colour": [
+              255,
+              255,
+              192
+            ],
+            "alpha": 255,
+            "segments": [
+              {
+                "Move": {
+                  "x_pt": 310.507,
+                  "y_pt": 86.287
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 269.405,
+                  "y_pt": 86.287
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 269.405,
+                  "y_pt": 54.0
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 351.581,
+                  "y_pt": 54.0
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 351.581,
+                  "y_pt": 86.287
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 310.507,
+                  "y_pt": 86.287
+                }
+              }
+            ],
+            "order": 12
+          },
+          {
+            "x_pt": 252.113,
+            "y_pt": 67.323,
+            "width_pt": 8.759,
+            "height_pt": 5.641,
+            "colour": [
+              52,
+              101,
+              164
+            ],
+            "alpha": 255,
+            "segments": [
+              {
+                "Move": {
+                  "x_pt": 252.113,
+                  "y_pt": 69.279
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 260.277,
+                  "y_pt": 72.964
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 260.872,
+                  "y_pt": 67.323
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 252.113,
+                  "y_pt": 69.279
+                }
+              }
+            ],
+            "order": 15
+          }
+        ],
+        "paths": [
+          {
+            "segments": [
+              {
+                "Move": {
+                  "x_pt": 310.507,
+                  "y_pt": 86.287
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 269.405,
+                  "y_pt": 86.287
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 269.405,
+                  "y_pt": 54.0
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 351.581,
+                  "y_pt": 54.0
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 351.581,
+                  "y_pt": 86.287
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 310.507,
+                  "y_pt": 86.287
+                }
+              }
+            ],
+            "width_pt": 0.0,
+            "colour": [
+              52,
+              101,
+              164
+            ],
+            "alpha": 255,
+            "order": 13
+          },
+          {
+            "segments": [
+              {
+                "Move": {
+                  "x_pt": 260.192,
+                  "y_pt": 70.101
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 260.759,
+                  "y_pt": 70.157
+                }
+              },
+              {
+                "Line": {
+                  "x_pt": 269.405,
+                  "y_pt": 70.157
+                }
+              }
+            ],
+            "width_pt": 0.1,
+            "colour": [
+              52,
+              101,
+              164
+            ],
+            "alpha": 255,
+            "order": 14
+          }
+        ]
+      }
+    ]
+  },
+  "cells": {
+    "recalculation": "always",
+    "sheets": [
+      {
+        "name": "Notes",
+        "cells": [
+          {
+            "cell": "A1",
+            "value": {
+              "text": "Item"
+            }
+          },
+          {
+            "cell": "B1",
+            "value": {
+              "text": "Value"
+            }
+          },
+          {
+            "cell": "C1",
+            "value": {
+              "text": "Notes"
+            }
+          },
+          {
+            "cell": "A2",
+            "value": {
+              "text": "Legacy comment cell"
+            }
+          },
+          {
+            "cell": "B2",
+            "value": {
+              "number": 42.0
+            }
+          },
+          {
+            "cell": "C2",
+            "value": {
+              "text": "quiet"
+            }
+          },
+          {
+            "cell": "A3",
+            "value": {
+              "text": "Threaded comment cell"
+            }
+          },
+          {
+            "cell": "B3",
+            "value": {
+              "number": 7.0
+            }
+          },
+          {
+            "cell": "C3",
+            "value": {
+              "text": "loud"
+            }
+          },
+          {
+            "cell": "A4",
+            "value": {
+              "text": "Total"
+            }
+          },
+          {
+            "cell": "B4",
+            "value": {
+              "number": 49.0
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "faces": {
+    "named": [
+      {
+        "face": "Calibri",
+        "source": "the workbook's font table",
+        "metric_substitute": "Carlito"
+      }
+    ],
+    "default": null,
+    "used": [
+      "LiberationSans"
+    ],
+    "metric_compatible": [],
+    "not_metric_compatible": [
+      {
+        "face": "Liberation Sans",
+        "reason": "the reference fell back to it: it is no declared metric-compatible substitute for a face the document asks for"
+      }
+    ],
+    "without_metric_substitute": []
+  },
+  "engine_faces": [
+    {
+      "face": "Carlito",
+      "digest": "b4ff23ba370cc95a3c349336b73f9c28514a1371210f89832efc85c4b1ea7131"
+    }
+  ],
+  "engine_computed": [],
+  "not_shown": [
+    "cell comments: the export draws a comment box at the cell rather than an editor's corner indicator, and no comment text line"
+  ]
+}

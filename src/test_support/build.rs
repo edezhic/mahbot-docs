@@ -1651,6 +1651,353 @@ pub fn docx_with_unreferenced_notes() -> Vec<u8> {
     )
 }
 
+const DOCX_COMMENTS_EXTENDED_TYPE: &str = "application/vnd.ms-word.commentsExtended+xml";
+
+/// The page a directly built Word fixture states: US Letter with one-inch margins, so the engine
+/// and the reference lay the same column out.
+const DOCX_FIXTURE_SECTION: &str = concat!(
+    r#"<w:sectPr><w:pgSz w:w="12240" w:h="15840"/>"#,
+    r#"<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" "#,
+    r#"w:header="720" w:footer="720" w:gutter="0"/></w:sectPr>"#,
+);
+
+/// A Word document carrying every unaccepted change the renderer draws: an insertion, a deletion,
+/// a move in both its halves, a formatting-only change, a block-level inserted paragraph and table,
+/// a block-level deleted paragraph, and a paragraph-mark, table, row and cell revision it names as
+/// not drawn. A second page carries a change of its own.
+#[must_use]
+pub fn docx_tracked_render() -> Vec<u8> {
+    let body = format!(
+        "{}{}",
+        concat!(
+            r#"<w:p><w:r><w:t xml:space="preserve">The committee </w:t></w:r>"#,
+            r#"<w:ins w:author="Anna Petrova"><w:r><w:t xml:space="preserve">approved </w:t></w:r></w:ins>"#,
+            r#"<w:del w:author="Ivan Petrov"><w:r><w:delText xml:space="preserve">rejected </w:delText></w:r></w:del>"#,
+            r#"<w:r><w:t>the proposal.</w:t></w:r></w:p>"#,
+            r#"<w:p><w:r><w:rPr><w:rPrChange w:author="Anna Petrova"><w:rPr><w:b/></w:rPr></w:rPrChange></w:rPr>"#,
+            r#"<w:t xml:space="preserve">A formatting-only change </w:t></w:r>"#,
+            r#"<w:r><w:t>in this paragraph.</w:t></w:r></w:p>"#,
+            r#"<w:p><w:r><w:t xml:space="preserve">The plan </w:t></w:r>"#,
+            r#"<w:moveFrom w:author="Maria"><w:r><w:t xml:space="preserve">was drafted </w:t></w:r></w:moveFrom>"#,
+            r#"<w:moveTo w:author="Maria"><w:r><w:t xml:space="preserve">is final </w:t></w:r></w:moveTo>"#,
+            r#"<w:r><w:t>now.</w:t></w:r></w:p>"#,
+            r#"<w:ins w:author="Anna Petrova"><w:p><w:r><w:t>An inserted paragraph stands on its own.</w:t></w:r></w:p></w:ins>"#,
+            r#"<w:ins w:author="Anna Petrova"><w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/></w:tblPr>"#,
+            r#"<w:tblGrid><w:gridCol w:w="4675"/><w:gridCol w:w="4675"/></w:tblGrid>"#,
+            r#"<w:tr><w:tc><w:tcPr><w:tcW w:w="4675" w:type="dxa"/></w:tcPr>"#,
+            r#"<w:p><w:r><w:t>Inserted cell A</w:t></w:r></w:p></w:tc>"#,
+            r#"<w:tc><w:tcPr><w:tcW w:w="4675" w:type="dxa"/></w:tcPr>"#,
+            r#"<w:p><w:r><w:t>Inserted cell B</w:t></w:r></w:p></w:tc></w:tr></w:tbl></w:ins>"#,
+            r#"<w:del w:author="Ivan Petrov"><w:p><w:r><w:t>A deleted paragraph stays visible to a reviewer.</w:t></w:r></w:p></w:del>"#,
+            r#"<w:p><w:pPr><w:rPr><w:ins w:author="Anna Petrova"/></w:rPr></w:pPr>"#,
+            r#"<w:r><w:t>Paragraph mark revision.</w:t></w:r></w:p>"#,
+            r#"<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/><w:tblPrChange w:author="Maria"/></w:tblPr>"#,
+            r#"<w:tblGrid><w:gridCol w:w="4675"/><w:gridCol w:w="4675"/></w:tblGrid>"#,
+            r#"<w:tr><w:trPr><w:ins w:author="Ivan Petrov"/><w:trPrChange w:author="Maria"/></w:trPr>"#,
+            r#"<w:tc><w:tcPr><w:tcW w:w="4675" w:type="dxa"/><w:cellIns w:author="Ivan Petrov"/><w:tcPrChange w:author="Maria"/></w:tcPr>"#,
+            r#"<w:p><w:r><w:t>Revised row cell</w:t></w:r></w:p></w:tc>"#,
+            r#"<w:tc><w:tcPr><w:tcW w:w="4675" w:type="dxa"/></w:tcPr>"#,
+            r#"<w:p><w:r><w:t>Plain cell</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#,
+            r#"<w:p><w:r><w:br w:type="page"/></w:r></w:p>"#,
+            r#"<w:p><w:ins w:author="Maria"><w:r><w:t>A second page carries its own insertion.</w:t></w:r></w:ins></w:p>"#,
+        ),
+        DOCX_FIXTURE_SECTION
+    );
+    docx_package_around(
+        &body,
+        DOCX_NAMESPACES,
+        &docx_rels(&[("rId1", "styles", "styles.xml")]),
+        &docx_content_types(&[], &[("/word/styles.xml", DOCX_STYLES_TYPE)]),
+        &[("word/styles.xml", DOCX_STYLES.as_bytes())],
+    )
+}
+
+/// A Word document whose page carries several footnotes with non-sequential ids, a stated lower-roman
+/// format restarting each section, and one note long enough to continue on the next page. Both the
+/// separator and the continuation separator are stated.
+#[must_use]
+pub fn docx_footnote_heavy() -> Vec<u8> {
+    let long =
+        "This note keeps running down the page and goes on overleaf with its own rule. ".repeat(80);
+    let mut filler = String::new();
+    for n in 1..=45 {
+        filler.push_str(&format!(
+            r#"<w:p><w:r><w:t>Body line {n} stands above the note area and moves when the notes need room.</w:t></w:r></w:p>"#
+        ));
+    }
+    let body = format!(
+        concat!(
+            r#"<w:p><w:r><w:t xml:space="preserve">The first paragraph names two notes</w:t></w:r>"#,
+            r#"<w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:footnoteReference w:id="3"/></w:r>"#,
+            r#"<w:r><w:t xml:space="preserve"> and</w:t></w:r>"#,
+            r#"<w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:footnoteReference w:id="9"/></w:r>"#,
+            r#"<w:r><w:t>.</w:t></w:r></w:p>"#,
+            "{filler}",
+            r#"<w:p><w:pPr><w:sectPr><w:footnotePr><w:numFmt w:val="lowerRoman"/>"#,
+            r#"<w:numRestart w:val="eachSect"/></w:footnotePr>"#,
+            r#"<w:pgSz w:w="11906" w:h="16838"/>"#,
+            r#"<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/>"#,
+            r#"</w:sectPr></w:pPr><w:r><w:t>End of the first section.</w:t></w:r></w:p>"#,
+            r#"<w:p><w:r><w:t xml:space="preserve">The second section restarts its numbering</w:t></w:r>"#,
+            r#"<w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:footnoteReference w:id="12"/></w:r>"#,
+            r#"<w:r><w:t>.</w:t></w:r></w:p>"#,
+            r#"<w:sectPr><w:footnotePr><w:numFmt w:val="lowerRoman"/>"#,
+            r#"<w:numRestart w:val="eachSect"/></w:footnotePr>"#,
+            r#"<w:pgSz w:w="11906" w:h="16838"/>"#,
+            r#"<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/>"#,
+            r#"</w:sectPr>"#,
+        ),
+        filler = filler,
+    );
+    let footnotes = format!(
+        concat!(
+            r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+            r#"<w:footnotes xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">"#,
+            r#"<w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:footnote>"#,
+            r#"<w:footnote w:type="continuationSeparator" w:id="0"><w:p><w:r><w:continuationSeparator/></w:r></w:p></w:footnote>"#,
+            r#"<w:footnote w:id="3"><w:p><w:r><w:footnoteRef/></w:r><w:r><w:t xml:space="preserve"> The first note.</w:t></w:r></w:p></w:footnote>"#,
+            r#"<w:footnote w:id="9"><w:p><w:r><w:footnoteRef/></w:r><w:r><w:t xml:space="preserve"> {long}</w:t></w:r></w:p></w:footnote>"#,
+            r#"<w:footnote w:id="12"><w:p><w:r><w:footnoteRef/></w:r><w:r><w:t xml:space="preserve"> The second section's note.</w:t></w:r></w:p></w:footnote>"#,
+            r#"<w:footnote w:id="20"><w:p><w:r><w:footnoteRef/></w:r><w:r><w:t xml:space="preserve"> An unreferenced note.</w:t></w:r></w:p></w:footnote>"#,
+            r#"</w:footnotes>"#,
+        ),
+        long = long
+    );
+    let settings = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">"#,
+        r#"<w:footnotePr><w:numFmt w:val="lowerRoman"/><w:numRestart w:val="eachSect"/></w:footnotePr>"#,
+        r#"</w:settings>"#,
+    );
+    let rels = docx_rels(&[
+        ("rId1", "styles", "styles.xml"),
+        ("rId5", "footnotes", "footnotes.xml"),
+        ("rId7", "settings", "settings.xml"),
+    ]);
+    let types = docx_content_types(
+        &[],
+        &[
+            ("/word/styles.xml", DOCX_STYLES_TYPE),
+            ("/word/footnotes.xml", DOCX_FOOTNOTES_TYPE),
+            (
+                "/word/settings.xml",
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml",
+            ),
+        ],
+    );
+    docx_package_around(
+        &body,
+        DOCX_NAMESPACES,
+        &rels,
+        &types,
+        &[
+            ("word/styles.xml", DOCX_STYLES.as_bytes()),
+            ("word/footnotes.xml", footnotes.as_bytes()),
+            ("word/settings.xml", settings.as_bytes()),
+        ],
+    )
+}
+
+/// A Word document whose body references two endnotes with non-sequential ids and whose endnotes part
+/// defines a third nothing references. The document states no numbering format, so endnotes are
+/// lower roman. Both separators are stated.
+#[must_use]
+pub fn docx_endnote_story() -> Vec<u8> {
+    let body = concat!(
+        r#"<w:p><w:r><w:t xml:space="preserve">The report cites its first source</w:t></w:r>"#,
+        r#"<w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:endnoteReference w:id="2"/></w:r>"#,
+        r#"<w:r><w:t xml:space="preserve"> and its second</w:t></w:r>"#,
+        r#"<w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:endnoteReference w:id="5"/></w:r>"#,
+        r#"<w:r><w:t>.</w:t></w:r></w:p>"#,
+        r#"<w:p><w:r><w:t>Body text stands before the endnote story begins.</w:t></w:r></w:p>"#,
+        r#"<w:sectPr><w:pgSz w:w="11906" w:h="16838"/>"#,
+        r#"<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/>"#,
+        r#"</w:sectPr>"#,
+    );
+    let endnotes = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<w:endnotes xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">"#,
+        r#"<w:endnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:endnote>"#,
+        r#"<w:endnote w:type="continuationSeparator" w:id="0"><w:p><w:r><w:continuationSeparator/></w:r></w:p></w:endnote>"#,
+        r#"<w:endnote w:id="2"><w:p><w:r><w:endnoteRef/></w:r><w:r><w:t xml:space="preserve"> The first source.</w:t></w:r></w:p></w:endnote>"#,
+        r#"<w:endnote w:id="5"><w:p><w:r><w:endnoteRef/></w:r><w:r><w:t xml:space="preserve"> The second source.</w:t></w:r></w:p></w:endnote>"#,
+        r#"<w:endnote w:id="7"><w:p><w:r><w:t>An endnote nothing references.</w:t></w:r></w:p></w:endnote>"#,
+        r#"</w:endnotes>"#,
+    );
+    let rels = docx_rels(&[
+        ("rId1", "styles", "styles.xml"),
+        ("rId6", "endnotes", "endnotes.xml"),
+    ]);
+    let types = docx_content_types(
+        &[],
+        &[
+            ("/word/styles.xml", DOCX_STYLES_TYPE),
+            ("/word/endnotes.xml", DOCX_ENDNOTES_TYPE),
+        ],
+    );
+    docx_package_around(
+        body,
+        DOCX_NAMESPACES,
+        &rels,
+        &types,
+        &[
+            ("word/styles.xml", DOCX_STYLES.as_bytes()),
+            ("word/endnotes.xml", endnotes.as_bytes()),
+        ],
+    )
+}
+
+/// A Word document carrying a hidden run beside visible text, and a run that states its hidden flag
+/// off.
+#[must_use]
+pub fn docx_hidden_run() -> Vec<u8> {
+    let body = format!(
+        "{}{}",
+        concat!(
+            r#"<w:p><w:r><w:t xml:space="preserve">Visible start </w:t></w:r>"#,
+            r#"<w:r><w:rPr><w:vanish/></w:rPr><w:t>hidden middle</w:t></w:r>"#,
+            r#"<w:r><w:t xml:space="preserve"> visible end.</w:t></w:r>"#,
+            r#"<w:r><w:rPr><w:rStyle w:val="HiddenChar"/></w:rPr><w:t xml:space="preserve"> style hidden</w:t></w:r>"#,
+            r#"<w:r><w:rPr><w:vanish w:val="0"/></w:rPr><w:t xml:space="preserve"> Shown again.</w:t></w:r></w:p>"#,
+            r#"<w:p><w:pPr><w:pStyle w:val="HiddenPara"/></w:pPr><w:r><w:t>hidden paragraph text</w:t></w:r></w:p>"#,
+        ),
+        DOCX_FIXTURE_SECTION
+    );
+    let styles = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">"#,
+        r#"<w:style w:type="character" w:styleId="HiddenChar"><w:rPr><w:vanish/></w:rPr></w:style>"#,
+        r#"<w:style w:type="paragraph" w:styleId="HiddenPara"><w:rPr><w:vanish/></w:rPr></w:style>"#,
+        r#"</w:styles>"#,
+    );
+    docx_package_around(
+        &body,
+        DOCX_NAMESPACES,
+        &docx_rels(&[("rId1", "styles", "styles.xml")]),
+        &docx_content_types(&[], &[("/word/styles.xml", DOCX_STYLES_TYPE)]),
+        &[("word/styles.xml", styles.as_bytes())],
+    )
+}
+
+/// A Word document whose conditional table-style regions meet geometry the reading and the page
+/// must resolve alike: skipped grid columns, an empty row, an empty cell and overlapping merges.
+#[must_use]
+pub fn docx_conditional_hidden_geometry() -> Vec<u8> {
+    let cell = |text: &str| format!(r#"<w:tc><w:p><w:r><w:t>{text}</w:t></w:r></w:p></w:tc>"#);
+    let body = format!(
+        concat!(
+            r#"<w:tbl><w:tblPr><w:tblStyle w:val="FirstCol"/><w:tblLook w:firstColumn="1"/></w:tblPr>"#,
+            r#"<w:tblGrid><w:gridCol w:w="3000"/><w:gridCol w:w="3000"/></w:tblGrid>"#,
+            r#"<w:tr><w:trPr><w:gridBefore w:val="1"/></w:trPr>{grid_before}</w:tr>"#,
+            r#"<w:tr>{hidden}{visible}</w:tr></w:tbl>"#,
+            r#"<w:tbl><w:tblPr><w:tblStyle w:val="FirstRow"/><w:tblLook w:firstRow="1"/></w:tblPr>"#,
+            r#"<w:tblGrid><w:gridCol w:w="3000"/></w:tblGrid>"#,
+            r#"<w:tr/><w:tr>{empty_row}</w:tr></w:tbl>"#,
+            r#"<w:tbl><w:tblPr><w:tblStyle w:val="FirstCol"/><w:tblLook w:firstColumn="1"/></w:tblPr>"#,
+            r#"<w:tblGrid><w:gridCol w:w="3000"/><w:gridCol w:w="3000"/><w:gridCol w:w="3000"/></w:tblGrid>"#,
+            r#"<w:tr><w:tc/>{empty_cell_hidden}{empty_cell_visible}</w:tr></w:tbl>"#,
+            r#"<w:tbl><w:tblPr><w:tblStyle w:val="FirstCol"/><w:tblLook w:firstColumn="1"/></w:tblPr>"#,
+            r#"<w:tblGrid><w:gridCol w:w="3000"/><w:gridCol w:w="3000"/></w:tblGrid>"#,
+            r#"<w:tr><w:tc><w:tcPr><w:vMerge w:val="restart"/><w:gridSpan w:val="2"/></w:tcPr>"#,
+            r#"<w:p><w:r><w:t>T4ORIGIN</w:t></w:r></w:p></w:tc></w:tr>"#,
+            r#"<w:tr><w:tc><w:tcPr><w:vMerge/></w:tcPr>"#,
+            r#"<w:p><w:r><w:t>T4CONTINUEFIRST</w:t></w:r></w:p></w:tc>"#,
+            r#"<w:tc><w:tcPr><w:vMerge/></w:tcPr>"#,
+            r#"<w:p><w:r><w:t>T4CONTINUESECOND</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#,
+            "{section}",
+        ),
+        grid_before = cell("T1GRIDBEFORE"),
+        hidden = cell("T1HIDDEN"),
+        visible = cell("T1VISIBLE"),
+        empty_row = cell("T2EMPTYROW"),
+        empty_cell_hidden = cell("T3EMPTYCELLHIDDEN"),
+        empty_cell_visible = cell("T3EMPTYCELLVISIBLE"),
+        section = DOCX_FIXTURE_SECTION,
+    );
+    let styles = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">"#,
+        r#"<w:docDefaults><w:rPrDefault><w:rPr>"#,
+        r#"<w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/><w:sz w:val="22"/>"#,
+        r#"</w:rPr></w:rPrDefault></w:docDefaults>"#,
+        r#"<w:style w:type="table" w:styleId="FirstRow">"#,
+        r#"<w:tblStylePr w:type="firstRow"><w:rPr><w:vanish/></w:rPr></w:tblStylePr></w:style>"#,
+        r#"<w:style w:type="table" w:styleId="FirstCol">"#,
+        r#"<w:tblStylePr w:type="firstCol"><w:rPr><w:vanish/></w:rPr></w:tblStylePr></w:style>"#,
+        r#"</w:styles>"#,
+    );
+    docx_package_around(
+        &body,
+        DOCX_NAMESPACES,
+        &docx_rels(&[("rId1", "styles", "styles.xml")]),
+        &docx_content_types(&[], &[("/word/styles.xml", DOCX_STYLES_TYPE)]),
+        &[("word/styles.xml", styles.as_bytes())],
+    )
+}
+
+/// A Word document carrying a comment thread: a comment anchored to the body, a reply that answers
+/// it, and a comment nothing anchors.
+#[must_use]
+pub fn docx_comment_thread() -> Vec<u8> {
+    let body = format!(
+        "{}{}",
+        concat!(
+            r#"<w:p><w:commentRangeStart w:id="1"/>"#,
+            r#"<w:r><w:t xml:space="preserve">The sentence under review </w:t></w:r>"#,
+            r#"<w:commentRangeEnd w:id="1"/>"#,
+            r#"<w:r><w:commentReference w:id="1"/></w:r>"#,
+            r#"<w:r><w:t>stands on the first page.</w:t></w:r></w:p>"#,
+            r#"<w:p><w:r><w:t>Ordinary body text follows.</w:t></w:r></w:p>"#,
+        ),
+        DOCX_FIXTURE_SECTION
+    );
+    let comments = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<w:comments xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" "#,
+        r#"xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml">"#,
+        r#"<w:comment w:id="1" w:author="Anna Petrova"><w:p w14:paraId="11111111"><w:r><w:t>Needs a citation</w:t></w:r></w:p></w:comment>"#,
+        r#"<w:comment w:id="2" w:author="Ivan Petrov"><w:p w14:paraId="22222222"><w:r><w:t>Agreed, I will add one</w:t></w:r></w:p></w:comment>"#,
+        r#"<w:comment w:id="3" w:author="Maria"><w:p w14:paraId="33333333"><w:r><w:t>Unanchored note</w:t></w:r></w:p></w:comment>"#,
+        r#"</w:comments>"#,
+    );
+    let extended = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<w15:commentsEx xmlns:w15="http://schemas.microsoft.com/office/word/2012/wordml">"#,
+        r#"<w15:commentEx w15:paraId="11111111" w15:done="0"/>"#,
+        r#"<w15:commentEx w15:paraId="22222222" w15:paraIdParent="11111111" w15:done="0"/>"#,
+        r#"<w15:commentEx w15:paraId="33333333" w15:done="0"/>"#,
+        r#"</w15:commentsEx>"#,
+    );
+    let rels = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">"#,
+        r#"<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>"#,
+        r#"<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments" Target="comments.xml"/>"#,
+        r#"<Relationship Id="rId3" Type="http://schemas.microsoft.com/office/2011/relationships/commentsExtended" Target="commentsExtended.xml"/>"#,
+        r#"</Relationships>"#,
+    )
+    .to_string();
+    let types = docx_content_types(
+        &[],
+        &[
+            ("/word/styles.xml", DOCX_STYLES_TYPE),
+            ("/word/comments.xml", DOCX_COMMENTS_TYPE),
+            ("/word/commentsExtended.xml", DOCX_COMMENTS_EXTENDED_TYPE),
+        ],
+    );
+    docx_package_around(
+        &body,
+        DOCX_NAMESPACES,
+        &rels,
+        &types,
+        &[
+            ("word/styles.xml", DOCX_STYLES.as_bytes()),
+            ("word/comments.xml", comments.as_bytes()),
+            ("word/commentsExtended.xml", extended.as_bytes()),
+        ],
+    )
+}
+
 /// A Word document whose media and embedded parts cover every kind the Word reading reports it
 /// does not show: two videos, an audio part, a drawing, a media part of no known kind, an embedded
 /// object and a diagram.
@@ -2824,6 +3171,148 @@ pub fn xlsx_with_comments() -> Vec<u8> {
                 threaded.as_bytes(),
             ),
             ("xl/persons/person.xml", persons.as_bytes()),
+        ],
+    )
+}
+
+/// A workbook whose sheet states its geometry and whose cells carry a legacy comment and a threaded
+/// comment: each cell draws the indicator an editor draws in its corner and names the comment's own
+/// text as not drawn.
+#[must_use]
+pub fn xlsx_comment_cell() -> Vec<u8> {
+    let workbook = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" "#,
+        r#"xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
+        r#"<sheets><sheet name="Notes" sheetId="1" r:id="rId1"/></sheets></workbook>"#,
+    );
+    let workbook_rels = xlsx_rels(&[
+        ("rId1", "worksheet", "worksheets/sheet1.xml"),
+        ("rId2", "styles", "styles.xml"),
+        ("rId9", "person", "persons/person.xml"),
+    ]);
+    let content_types = xlsx_content_types(&[
+        ("/xl/worksheets/sheet1.xml", XLSX_WORKSHEET_TYPE),
+        ("/xl/styles.xml", XLSX_STYLES_TYPE),
+        ("/xl/comments1.xml", XLSX_COMMENTS_TYPE),
+        (
+            "/xl/threadedComments/threadedComment1.xml",
+            XLSX_THREADED_TYPE,
+        ),
+        ("/xl/persons/person.xml", XLSX_PERSONS_TYPE),
+    ]);
+    let styles = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">"#,
+        r#"<fonts count="1"><font><sz val="10"/><name val="Calibri"/></font></fonts>"#,
+        r#"<fills count="1"><fill><patternFill patternType="none"/></fill></fills>"#,
+        r#"<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>"#,
+        r#"<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>"#,
+        r#"<cellXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/></cellXfs>"#,
+        r#"</styleSheet>"#,
+    );
+    let sheet = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">"#,
+        r#"<sheetFormatPr defaultRowHeight="15"/>"#,
+        r#"<cols><col min="1" max="3" width="20" customWidth="1"/></cols>"#,
+        r#"<sheetData>"#,
+        r#"<row r="1"><c r="A1" t="inlineStr"><is><t>Item</t></is></c>"#,
+        r#"<c r="B1" t="inlineStr"><is><t>Value</t></is></c>"#,
+        r#"<c r="C1" t="inlineStr"><is><t>Notes</t></is></c></row>"#,
+        r#"<row r="2"><c r="A2" t="inlineStr"><is><t>Legacy comment cell</t></is></c>"#,
+        r#"<c r="B2"><v>42</v></c><c r="C2" t="inlineStr"><is><t>quiet</t></is></c></row>"#,
+        r#"<row r="3"><c r="A3" t="inlineStr"><is><t>Threaded comment cell</t></is></c>"#,
+        r#"<c r="B3"><v>7</v></c><c r="C3" t="inlineStr"><is><t>loud</t></is></c></row>"#,
+        r#"<row r="4"><c r="A4" t="inlineStr"><is><t>Total</t></is></c>"#,
+        r#"<c r="B4"><f>SUM(B2:B3)</f><v>49</v></c></row>"#,
+        r#"</sheetData>"#,
+        r#"<pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/>"#,
+        r#"<pageSetup paperSize="1"/>"#,
+        r#"</worksheet>"#,
+    );
+    let sheet_rels = xlsx_rels(&[
+        ("rId1", "comments", "../comments1.xml"),
+        (
+            "rId2",
+            "threadedComment",
+            "../threadedComments/threadedComment1.xml",
+        ),
+    ]);
+    let comments = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<comments xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">"#,
+        r#"<authors><author>Anna Petrova</author></authors><commentList>"#,
+        r#"<comment ref="B2" authorId="0"><text>Legacy comment on B2</text></comment>"#,
+        r#"</commentList></comments>"#,
+    );
+    let threaded = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<ThreadedComments xmlns="http://schemas.microsoft.com/office/spreadsheetml/2018/threadedcomments">"#,
+        r#"<threadedComment ref="B3" personId="{P1}"><text>Threaded comment on B3</text></threadedComment>"#,
+        r#"</ThreadedComments>"#,
+    );
+    let persons = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<personList xmlns="http://schemas.microsoft.com/office/spreadsheetml/2018/threadedcomments">"#,
+        r#"<person id="{P1}" displayName="Ivan Petrov"/>"#,
+        r#"</personList>"#,
+    );
+    xlsx_package_around(
+        workbook,
+        &workbook_rels,
+        &content_types,
+        &[
+            ("xl/worksheets/sheet1.xml", sheet.as_bytes()),
+            ("xl/worksheets/_rels/sheet1.xml.rels", sheet_rels.as_bytes()),
+            ("xl/comments1.xml", comments.as_bytes()),
+            (
+                "xl/threadedComments/threadedComment1.xml",
+                threaded.as_bytes(),
+            ),
+            ("xl/persons/person.xml", persons.as_bytes()),
+            ("xl/styles.xml", styles.as_bytes()),
+        ],
+    )
+}
+
+/// A deck whose one slide carries a comment by a named author.
+#[must_use]
+pub fn pptx_comment_slide() -> Vec<u8> {
+    let shape = concat!(
+        r#"<p:sp><p:nvSpPr><p:cNvPr id="3" name="Title"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>"#,
+        r#"<p:spPr><a:xfrm><a:off x="914400" y="914400"/><a:ext cx="4572000" cy="914400"/></a:xfrm>"#,
+        r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>"#,
+        r#"<p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="en-US" sz="2400"/>"#,
+        r#"<a:t>Commented slide</a:t></a:r></a:p></p:txBody></p:sp>"#,
+    );
+    let slide = PptxSlide::new(pptx_slide(shape)).with_rels(pptx_rel(
+        "rId5",
+        "comments",
+        "../comments/comment1.xml",
+    ));
+    let authors = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<p:cmAuthorLst xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">"#,
+        r#"<p:cmAuthor id="0" name="Anna Petrova" initials="AP"/>"#,
+        r#"</p:cmAuthorLst>"#,
+    );
+    let comments = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#,
+        r#"<p:cmLst xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">"#,
+        r#"<p:cm authorId="0" idx="1" dt="2026-01-01T00:00:00"><p:pos x="1" y="2"/>"#,
+        r#"<p:text>Needs a shorter title</p:text></p:cm></p:cmLst>"#,
+    );
+    let types = format!(
+        r#"<Override PartName="/ppt/commentAuthors.xml" ContentType="{PPTX_COMMENT_AUTHORS_TYPE}"/><Override PartName="/ppt/comments/comment1.xml" ContentType="{PPTX_LEGACY_COMMENTS_TYPE}"/>"#
+    );
+    pptx_deck(
+        &[slide],
+        &pptx_rel("rId7", "commentAuthors", "commentAuthors.xml"),
+        &types,
+        &[
+            ("ppt/commentAuthors.xml", authors.as_bytes()),
+            ("ppt/comments/comment1.xml", comments.as_bytes()),
         ],
     )
 }

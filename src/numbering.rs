@@ -1,10 +1,11 @@
-//! The text a list counter or a page number states in the format its level or section names.
+//! The text a list counter, a page number or a note reference states in the format its level,
+//! section or note properties name.
 
 use crate::vocabulary::vocabulary;
 
 /// The text a counter value states in `format`, and the format that had to fall back to decimal
 /// when the engine cannot write it.
-pub(super) fn format_counter(value: i64, format: &str) -> (String, Option<String>) {
+pub(crate) fn format_counter(value: i64, format: &str) -> (String, Option<String>) {
     let number = value.max(0).cast_unsigned();
     let decimal = || (number.to_string(), Some(format.to_string()));
     let (text, fallback) = match format {
@@ -56,9 +57,122 @@ pub(super) fn format_counter(value: i64, format: &str) -> (String, Option<String
 
 /// The printed label of page number `value` in `format`, and the format that had to fall back to
 /// decimal when the engine cannot write it.
-pub(super) fn page_label(value: u64, format: Option<&str>) -> (String, Option<String>) {
+pub(crate) fn page_label(value: u64, format: Option<&str>) -> (String, Option<String>) {
     let format = format.unwrap_or("decimal");
     format_counter(i64::try_from(value).unwrap_or(i64::MAX), format)
+}
+
+/// A note id as both a part's definitions and the body's references spell it: trimmed, and in
+/// canonical decimal when it is a number, so `" 09 "` and `"9"` name the same note.
+pub(crate) fn note_id(raw: &str) -> String {
+    let raw = raw.trim();
+    raw.parse::<i64>()
+        .map_or_else(|_| raw.to_owned(), |id| id.to_string())
+}
+
+/// Whether a notes part entry is a note definition rather than a separator: a note's type is absent
+/// or `normal`, and its canonical id is non-negative.
+pub(crate) fn keeps_note_definition(id: &str, type_attr: Option<&str>) -> bool {
+    type_attr.is_none_or(|value| value == "normal") && keeps_comment_id(id)
+}
+
+/// Whether a comment id names a comment both halves read: a non-negative integer.
+pub(crate) fn keeps_comment_id(id: &str) -> bool {
+    id.parse::<i64>().is_ok_and(|id| id >= 0)
+}
+
+/// When a note's number restarts.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum NoteRestart {
+    #[default]
+    Continuous,
+    EachSect,
+    EachPage,
+}
+
+/// The note-numbering properties a settings or section part states, each absent when it states none.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct NoteOverrides {
+    pub(crate) format: Option<String>,
+    pub(crate) restart: Option<NoteRestart>,
+    pub(crate) start: Option<i64>,
+}
+
+impl NoteOverrides {
+    /// Apply the stated properties over `numbering`.
+    pub(crate) fn apply(&self, numbering: &mut NoteNumbering) {
+        if let Some(format) = &self.format {
+            numbering.format.clone_from(format);
+        }
+        if let Some(restart) = self.restart {
+            numbering.restart = restart;
+        }
+        if let Some(start) = self.start {
+            numbering.start = start;
+        }
+    }
+
+    /// Apply one property element's name and value.
+    pub(crate) fn apply_element(&mut self, element: &str, value: Option<&str>) {
+        match element {
+            "numFmt" => {
+                if let Some(value) = value {
+                    self.format = Some(value.to_owned());
+                }
+            }
+            "numRestart" => {
+                self.restart = Some(match value {
+                    Some("eachSect") => NoteRestart::EachSect,
+                    Some("eachPage") => NoteRestart::EachPage,
+                    _ => NoteRestart::Continuous,
+                });
+            }
+            "numStart" => {
+                if let Some(start) = value.and_then(|value| value.trim().parse::<i64>().ok()) {
+                    // A note number is never negative: a stated negative start begins at zero.
+                    self.start = Some(start.max(0));
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// How a note kind is numbered: the format it writes, where its counter restarts and the value it
+/// starts at. A footnote defaults to decimal, an endnote to lower roman, both continuous from one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct NoteNumbering {
+    pub(crate) format: String,
+    pub(crate) restart: NoteRestart,
+    pub(crate) start: i64,
+}
+
+impl NoteNumbering {
+    pub(crate) fn new(footnote: bool) -> Self {
+        Self {
+            format: if footnote { "decimal" } else { "lowerRoman" }.to_owned(),
+            restart: NoteRestart::Continuous,
+            start: 1,
+        }
+    }
+
+    /// Apply one child of `w:footnotePr`/`w:endnotePr`: its format, restart rule or start value.
+    pub(crate) fn apply(&mut self, element: &str, value: Option<&str>) {
+        let mut overrides = NoteOverrides::default();
+        overrides.apply_element(element, value);
+        overrides.apply(self);
+    }
+
+    /// The text a note numbered `value` is drawn as, and the stated format when it fell back to
+    /// decimal.
+    pub(crate) fn text_fallback(&self, value: i64) -> (String, Option<String>) {
+        format_counter(value, &self.format)
+    }
+
+    /// The text a note numbered `value` is drawn as.
+    pub(crate) fn text(&self, value: i64) -> String {
+        self.text_fallback(value).0
+    }
 }
 
 /// Decimal digits written as the full-width forms.

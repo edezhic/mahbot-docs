@@ -78,6 +78,19 @@ pub(crate) enum UnshownKind {
     Background,
     /// A print option a renderer does not honour.
     PrintOption,
+    /// A footnote the document defines and no reference names, which the page does not draw.
+    Footnote,
+    /// An endnote the document defines and no reference names, which the endnote story does not
+    /// draw.
+    Endnote,
+    /// A paragraph-mark revision, which the renderer does not draw.
+    ParagraphMarkRevision,
+    /// A table revision, which the renderer does not draw.
+    TableRevision,
+    /// A table row revision, which the renderer does not draw.
+    RowRevision,
+    /// A table cell revision, which the renderer does not draw.
+    CellRevision,
 }
 
 impl UnshownKind {
@@ -121,6 +134,12 @@ impl UnshownKind {
             Self::PictureEffect => Words::Render("render_unshown_picture_effect"),
             Self::Background => Words::Render("render_unshown_background"),
             Self::PrintOption => Words::Render("render_unshown_print_option"),
+            Self::Footnote => Words::Render("render_unshown_footnote"),
+            Self::Endnote => Words::Render("render_unshown_endnote"),
+            Self::ParagraphMarkRevision => Words::Render("render_unshown_paragraph_mark_revision"),
+            Self::TableRevision => Words::Render("render_unshown_table_revision"),
+            Self::RowRevision => Words::Render("render_unshown_row_revision"),
+            Self::CellRevision => Words::Render("render_unshown_cell_revision"),
         }
     }
 
@@ -194,9 +213,17 @@ impl Words {
 /// deliberately absent and belongs in the model-facing description instead: a kind here is a
 /// promise the half keeps. A PDF's own description is the exception (it *is* read, see
 /// [`crate::reading::marks`]).
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 pub(crate) struct Unshown {
     counts: [usize; UnshownKind::COUNT],
+}
+
+impl Default for Unshown {
+    fn default() -> Self {
+        Self {
+            counts: [0; UnshownKind::COUNT],
+        }
+    }
 }
 
 impl std::fmt::Debug for Unshown {
@@ -217,7 +244,8 @@ impl std::fmt::Debug for Unshown {
 impl Unshown {
     /// Note `count` more of one kind. A count of zero is not a finding.
     pub(crate) fn add(&mut self, kind: UnshownKind, count: usize) {
-        self.counts[kind as usize] += count;
+        let slot = &mut self.counts[kind as usize];
+        *slot = slot.saturating_add(count);
     }
 
     /// Withdraw `count` findings of one kind, saturating at zero.
@@ -231,7 +259,7 @@ impl Unshown {
     /// the document's one report.
     pub(crate) fn merge(&mut self, other: &Self) {
         for (slot, count) in self.counts.iter_mut().zip(other.counts.iter()) {
-            *slot += count;
+            *slot = slot.saturating_add(*count);
         }
     }
 
@@ -255,7 +283,7 @@ impl Unshown {
     /// and a kind the asking half never raises left out.
     fn each(&self, line: impl Fn(UnshownKind, usize) -> Option<String>) -> Vec<String> {
         UnshownKind::iter()
-            .map(|kind| (kind, self.counts[kind as usize]))
+            .map(|kind| (kind, self.count(kind)))
             .filter(|(_, count)| *count > 0)
             .filter_map(|(kind, count)| line(kind, count))
             .collect()

@@ -507,6 +507,131 @@ fn walk<T>(
     (found, ending.finish(&scopes))
 }
 
+/// The conditional table regions a `w:tblLook` element enables.
+#[derive(Clone, Copy, Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each of the six flags chooses one conditional style region"
+)]
+pub(crate) struct TableLook {
+    pub(crate) first_row: bool,
+    pub(crate) last_row: bool,
+    pub(crate) first_column: bool,
+    pub(crate) last_column: bool,
+    pub(crate) no_h_band: bool,
+    pub(crate) no_v_band: bool,
+}
+
+impl TableLook {
+    /// Read the flags a `w:tblLook` states, its attributes over its bitmask.
+    pub(crate) fn of(val: Option<&str>, mut flag: impl FnMut(&str, bool) -> bool) -> Self {
+        let mask = val
+            .map(str::trim)
+            .map(|text| {
+                text.strip_prefix("0x")
+                    .or_else(|| text.strip_prefix("0X"))
+                    .unwrap_or(text)
+            })
+            .and_then(|text| u32::from_str_radix(text, 16).ok())
+            .unwrap_or(0);
+        let bit = |flag: u32| mask & flag != 0;
+        Self {
+            first_row: flag("w:firstRow", bit(0x0020)),
+            last_row: flag("w:lastRow", bit(0x0040)),
+            first_column: flag("w:firstColumn", bit(0x0080)),
+            last_column: flag("w:lastColumn", bit(0x0100)),
+            no_h_band: flag("w:noHBand", bit(0x0200)),
+            no_v_band: flag("w:noVBand", bit(0x0400)),
+        }
+    }
+
+    /// Whether a `w:tblLook` flag states on: `0`, `false`, `off` and `none` state off.
+    pub(crate) fn flag_on(value: &str) -> bool {
+        !matches!(
+            value.trim().to_ascii_lowercase().as_str(),
+            "0" | "false" | "off" | "none"
+        )
+    }
+}
+
+/// The conditional style regions that apply to a cell at `(row, col)`, in precedence order.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the cell and its grid position decide the regions that apply"
+)]
+pub(crate) fn conditional_regions(
+    look: TableLook,
+    row: usize,
+    row_span: usize,
+    col: usize,
+    col_span: usize,
+    rows: usize,
+    columns: usize,
+    row_band: usize,
+    col_band: usize,
+) -> Vec<&'static str> {
+    let mut regions = Vec::new();
+    let row_end = row + row_span;
+    let col_end = col + col_span;
+    if !look.no_v_band {
+        let start = usize::from(look.first_column);
+        let end = if look.last_column {
+            columns.saturating_sub(1)
+        } else {
+            columns
+        };
+        if col >= start && col_end <= end && start < end {
+            let band = (col - start) / col_band.max(1);
+            regions.push(if band.is_multiple_of(2) {
+                "band1Vert"
+            } else {
+                "band2Vert"
+            });
+        }
+    }
+    if !look.no_h_band {
+        let start = usize::from(look.first_row);
+        let end = if look.last_row {
+            rows.saturating_sub(1)
+        } else {
+            rows
+        };
+        if row >= start && row_end <= end && start < end {
+            let band = (row - start) / row_band.max(1);
+            regions.push(if band.is_multiple_of(2) {
+                "band1Horz"
+            } else {
+                "band2Horz"
+            });
+        }
+    }
+    if look.first_column && col == 0 {
+        regions.push("firstCol");
+    }
+    if look.last_column && col_end == columns {
+        regions.push("lastCol");
+    }
+    if look.first_row && row == 0 {
+        regions.push("firstRow");
+    }
+    if look.last_row && row_end == rows {
+        regions.push("lastRow");
+    }
+    if look.first_row && look.first_column && row == 0 && col == 0 {
+        regions.push("nwCell");
+    }
+    if look.first_row && look.last_column && row == 0 && col_end == columns {
+        regions.push("neCell");
+    }
+    if look.last_row && look.first_column && row_end == rows && col == 0 {
+        regions.push("swCell");
+    }
+    if look.last_row && look.last_column && row_end == rows && col_end == columns {
+        regions.push("seCell");
+    }
+    regions
+}
+
 /// The first `max` of `items`, and the rest: what a report prints whole, and what it counts instead.
 ///
 /// A crafted document cannot grow a report without bound: the caller prints the first list and counts
@@ -540,6 +665,12 @@ pub(crate) fn folded_lines(text: &str, fold: &str) -> Option<String> {
         }
     }
     Some(out)
+}
+
+/// The element's local name, whatever namespace the tree spells it in.
+pub(crate) fn local_name(name: &str) -> &str {
+    let name = name.rsplit('}').next().unwrap_or(name);
+    name.rsplit(':').next().unwrap_or(name)
 }
 
 /// `text` as one line: every break a text stack may take becomes `\n`. A line of a reading's own text

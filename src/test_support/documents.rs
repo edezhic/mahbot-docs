@@ -79,6 +79,51 @@ pub const ANONYMOUS_REVISION_DOCX: Document = Document {
     build: build::docx_anonymous_revision,
 };
 
+/// A Word document carrying every unaccepted change the renderer draws, and the revisions it names
+/// as not drawn.
+pub const TRACKED_RENDER_DOCX: Document = Document {
+    name: "tracked-render.docx",
+    build: build::docx_tracked_render,
+};
+
+/// A Word document with non-sequential footnote ids, a stated lower-roman format restarting each
+/// section, and a note continuing on the next page.
+pub const FOOTNOTE_HEAVY_DOCX: Document = Document {
+    name: "footnote-heavy.docx",
+    build: build::docx_footnote_heavy,
+};
+
+/// A Word document whose endnotes are drawn as their own story at the end of the document, with an
+/// endnote nothing references.
+pub const ENDNOTE_STORY_DOCX: Document = Document {
+    name: "endnote-story.docx",
+    build: build::docx_endnote_story,
+};
+
+/// A Word document carrying a hidden run beside visible text.
+pub const HIDDEN_RUN_DOCX: Document = Document {
+    name: "hidden-run.docx",
+    build: build::docx_hidden_run,
+};
+
+/// A Word document carrying a comment thread with a reply and an unanchored comment.
+pub const COMMENT_THREAD_DOCX: Document = Document {
+    name: "comment-thread.docx",
+    build: build::docx_comment_thread,
+};
+
+/// A workbook whose cells carry a legacy comment and a threaded comment.
+pub const COMMENT_CELL_XLSX: Document = Document {
+    name: "comment-cell.xlsx",
+    build: build::xlsx_comment_cell,
+};
+
+/// A deck whose slide carries a comment.
+pub const COMMENT_SLIDE_PPTX: Document = Document {
+    name: "comment-slide.pptx",
+    build: build::pptx_comment_slide,
+};
+
 /// A Word document whose media and embedded parts cover every kind the reading reports.
 pub const ALL_MEDIA_DOCX: Document = Document {
     name: "all-media.docx",
@@ -2668,6 +2713,13 @@ pub fn render_documents() -> Vec<Document> {
         DOCX_BACKGROUND_HIDDEN,
         XLSX_PRINT_AREA_HEADER,
         XLSX_PRINT_OPTIONS,
+        TRACKED_RENDER_DOCX,
+        FOOTNOTE_HEAVY_DOCX,
+        ENDNOTE_STORY_DOCX,
+        HIDDEN_RUN_DOCX,
+        COMMENT_THREAD_DOCX,
+        COMMENT_CELL_XLSX,
+        COMMENT_SLIDE_PPTX,
     ]
 }
 
@@ -2787,6 +2839,13 @@ pub fn reader_documents() -> Vec<Document> {
     ];
     documents.extend([
         TRACKED_DOCX,
+        TRACKED_RENDER_DOCX,
+        FOOTNOTE_HEAVY_DOCX,
+        ENDNOTE_STORY_DOCX,
+        HIDDEN_RUN_DOCX,
+        COMMENT_THREAD_DOCX,
+        COMMENT_CELL_XLSX,
+        COMMENT_SLIDE_PPTX,
         TEXT_BOX_DOCX,
         CHART_DOCX,
         EVERY_CHART_KIND_DOCX,

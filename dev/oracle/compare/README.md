@@ -481,6 +481,28 @@ attaches to:
   rule's colour, draws the icon glyphs from the carried symbols face, draws the sparkline and
   diagonal border at the stated widths in page coordinates, clips the whole run at the cell edge,
   draws the rotated run as one line and fills the cell with its own hashes.
+- **`docx/tracked-render`** — `out-of-scope`, cause `declared-departure` (observed `unexplained`).
+  Unaccepted changes are drawn as a reviewer sees them: an insertion is underlined and a deletion
+  struck through in the author's colour, a move as both halves, and a formatting-only change as a
+  change bar in the margin; the reference colours the revised text, draws its own stroked revision
+  lines and move colour, bars every revised paragraph and drops block-level inserted paragraphs,
+  tables and deleted paragraphs, which the engine draws as the blocks they contain.
+- **`docx/footnote-heavy`** and **`docx/endnote-story`** — `out-of-scope`, cause
+  `declared-departure` (observed `unexplained`). The engine reserves the note area at the page
+  bottom and reflows the body above it, continues a note that does not fit with the continuation
+  separator, restarts footnote numbering at the section boundary as the section states, and draws
+  endnotes on a new page of their own with their own separator; the reference splits the same notes
+  at its own point, continues its numbering and draws endnotes on the body's page. The engine also
+  draws the separator as the stated two-inch fill rule, where the reference strokes it at 0.1 pt,
+  and separates a note's mark from its word with a space where the reference glues them.
+- **`docx/hidden-run`** — `out-of-scope`, cause `declared-departure` (observed `unexplained`). The
+  engine draws neither a run hidden directly nor one hidden through a character or paragraph style
+  and marks each hidden in the reading; the reference export draws the hidden text.
+- **`xlsx/comment-cell`** — `out-of-scope`, cause `declared-departure` (observed `unexplained`).
+  The engine draws the editor's corner comment indicator for a commented cell and names the
+  comment's text as not drawn, where the reference draws a comment box at the cell and no comment
+  text; the engine also keeps an overflowing cell's text whole and clips it at the cell edge where
+  the reference truncates it to the column.
 Every divergence a decision or statement covers attaches to one of them, and each decision states
 how many of its kind it accounts for. The first run's generated allowance also carries the
 painted-area gaps the drawing work has not closed: the table borders and cell fills on

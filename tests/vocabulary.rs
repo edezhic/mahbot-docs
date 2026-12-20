@@ -181,6 +181,10 @@ const FORMAT_NAMES: &[(&str, &[(&str, &str)])] = &[
                 "none",
                 "the `ST_PatternType` value that states no fill, format knowledge rather than a printed word",
             ),
+            (
+                "comment",
+                "the `<comment>` element's local name, format knowledge rather than a printed word",
+            ),
         ],
     ),
     (
@@ -263,7 +267,7 @@ const FORMAT_NAMES: &[(&str, &[(&str, &str)])] = &[
         ],
     ),
     (
-        "src/render/docx/numbering.rs",
+        "src/numbering.rs",
         &[(
             "none",
             "the numbering and page-number format value for no marker, format knowledge rather \
@@ -560,6 +564,10 @@ const FORMAT_NAMES: &[(&str, &[(&str, &str)])] = &[
                 "comment",
                 "a Word package part (`word/comments.xml`) and the word the note label prints through `docx_peripheral_parts`",
             ),
+            (
+                "page",
+                "the `w:type` value a `w:br` states for a page break, not the mark's word",
+            ),
         ],
     ),
     (
@@ -683,6 +691,13 @@ const FORMAT_NAMES: &[(&str, &[(&str, &str)])] = &[
                 "the VML `<v:polyline>` element's local name, format knowledge rather than a printed word",
             ),
         ],
+    ),
+    (
+        "src/support.rs",
+        &[(
+            "none",
+            "the `w:tblLook` attribute value that states off, format knowledge rather than a printed word",
+        )],
     ),
 ];
 
@@ -1428,7 +1443,8 @@ fn half_sources() -> Vec<(Producer, String)> {
         // run it — so its sources count as each half's own, and a formula bound's `enforced`
         // entry naming all three is checked against the module that reads it. The number-format
         // module is shared the same way, by the two halves that show a cell's number: the reading
-        // that prints it and the rendering that draws it. `support` and `names` are every half's: a
+        // that prints it and the rendering that draws it; the numbering module is shared by the
+        // reading that numbers notes and the rendering that draws them. `support` and `names` are every half's: a
         // helper there reads a bound for whoever calls it, so a bound read only there is one all
         // three halves apply — `engine.part_fault_chars_max` is read by the one helper that states a
         // malformed part's fault, and every half prints that sentence, and
@@ -1438,7 +1454,14 @@ fn half_sources() -> Vec<(Producer, String)> {
         (
             Producer::Reading,
             &[
-                "reading", "formula", "numfmt", "package", "picture", "support", "names",
+                "reading",
+                "formula",
+                "numfmt",
+                "numbering",
+                "package",
+                "picture",
+                "support",
+                "names",
             ][..],
         ),
         (
@@ -1450,7 +1473,15 @@ fn half_sources() -> Vec<(Producer, String)> {
         (
             Producer::Rendering,
             &[
-                "render", "font", "formula", "numfmt", "package", "picture", "support", "names",
+                "render",
+                "font",
+                "formula",
+                "numfmt",
+                "numbering",
+                "package",
+                "picture",
+                "support",
+                "names",
             ][..],
         ),
     ] {
